@@ -20,6 +20,7 @@ scope), so section numbers cited elsewhere in the handbook mean the same thing i
 - [3. Consistency review (09)](#3-consistency-review-09)
 - [4. Module design notes (10-15)](#4-module-design-notes-10-15)
 - [5. Process (16)](#5-process-16)
+- [6. Concepts, not scheduled (18)](#6-concepts-not-scheduled-18)
 - [Related](#related)
 
 ## 1. Top-level documents
@@ -74,7 +75,12 @@ mechanism; the *content* of the non-core bindings is `15_bindings.md`.
 TCP localhost and stdio, the self-describing command catalogue (`editor.schema`), undo frozen while playing,
 play/pause/step by scene snapshot, CPU picking, synchronous screenshots, the headless runner
 (`--headless --exec`, exit codes 0/1/2/3) and Distribution stripping. Read it when adding an editor feature,
-which always means adding a command and its fixture.
+which always means adding a command and its fixture. Its section 3.16, the editor's widget kit (D28), lives in
+**[`04b_editor_widget_kit.md`](../design/04b_editor_widget_kit.md)** for length: every visible element drawn by the
+kit to the approved mockup with no stock ImGui style, the tokens (with five new colour roles), the bundled fonts
+(Inter, and Fira Code as the default code font with its ligatures), the containers and widgets, the enforcement
+checks, the docking path left to a spike, module access, the mockup comparison tests and the migration phases. Read
+it before drawing anything in the editor.
 
 **[`05_assets.md`](../design/05_assets.md)** decides the asset pipeline: uuid identity with `.meta` sidecars,
 deterministic importers cooking content-addressed blobs into a hash-validated cache, `asset_ref<T>` handles
@@ -155,6 +161,18 @@ API wiki in `docs/api/` and this handbook in `docs/handbook/`), MkDocs + Materia
 syntax for callouts with fixed meanings, the badge on every page, the page templates, link conventions,
 `tools/check_docs.py` as the CTest entry `docs.check`, and documentation as part of the definition of done.
 Read it before writing or restructuring a page.
+
+## 6. Concepts, not scheduled (18)
+
+A concept records an idea for discussion with the owner. It is not binding and nothing in it is planned until the
+owner answers its open questions and it is rewritten as a design.
+
+**[`18_editor_ui_authoring.md`](../design/18_editor_ui_authoring.md)** pitches the Widget Designer: designers build
+editor panels and reusable widgets on a live canvas from the widget kit, bind data and commands by picking, and save
+a readable text file ("Conjure UI markup", the owner's XAML idea reshaped) that programmers and agents edit too. It
+compares the markup-first and visual-builder-first concepts, sketches the phases after the kit's catalogue, lists five
+open questions and links the idea to the planned visual-scripting custom-node editor. Read it before proposing any
+authoring feature, so the kit's catalogue stays compatible with it.
 
 ## Related
 

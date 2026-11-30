@@ -35,6 +35,7 @@ build/<preset>/bin/conjure_editor --project <dir> --trust-project --headless --e
 | `--keep-going` | continue `--exec` after a failed request |
 | `--timeout-seconds <s>` | asynchronous replies time out after `s` seconds (default 120) |
 | `--offscreen` | render without a window so `view.screenshot` has pixels (falls back to the null device when the configuration refuses) |
+| `--user-config <dir>` | the folder of the per-user `editor_settings.json` (theme, recent projects) instead of the user's own; give CI and agent runs a scratch folder |
 
 The bound port is written to `<project>/.conjure/ai_port` and the two tokens to `<project>/.conjure/ai_token`
 (full control) and `ai_token_inspect` (inspect only, section 1.1), one line each; the token files exist first
@@ -145,7 +146,7 @@ therefore opens a project only after an explicit answer, and opening never impli
 | Command | Answer |
 |---|---|
 | `editor.schema` | every command with `summary`, `flags`, `args` and `result` JSON schemas; `{"command":"entity.create"}` for one |
-| `editor.state` | project, scene, play state, revision, selection, transports, and `trustPrompt`: the project the editor window is asking its user about, or null |
+| `editor.state` | project, scene, play state, revision, selection, transports (`port`; `clients`, every connection; `agents`, the TCP and stdio agents the status bar counts), and `trustPrompt`: the project the editor window is asking its user about, or null |
 | `reflection.components` | every editable component type with fields, kinds, defaults, aliases |
 | `reflection.type {"name":"camera"}` | one component, struct or enumeration |
 | `reflection.asset_types` | asset types, importers, extensions, import option schemas |
@@ -179,8 +180,22 @@ command changes nothing, so an inspect-only session may run it, section 1.1).
     `asset.create_material`, `asset.set`, `asset.restore`, `prefab.apply`, `project.set_settings`,
     `script.create`, `script.write`, `script.delete`), stay on disk (`warning` `PLAY_FILE_EDIT`, once per
     session). `play.stop` answers `fileChanges` (their count) and records them as one undo entry, `File
-    changes during play`: one `history.undo` after the stop takes them all back;
+    changes during play`: one `history.undo` after the stop takes them all back, unless the stop also applied
+    pins (`undoLabel` not empty): that entry, `Persist from play (N)`, is pushed after it and so is undone
+    first; `history.undo {"count":2}` then takes back both (check the labels with `history.list`);
   - `prefab.create`, `scene.save` and `scene.save_as` answer `WRONG_PLAY_STATE`: stop first.
+- **Keeping values from play (persist)**: while playing or paused, `play.persist {"entity":..}` pins the whole
+  entity (`"children":true` its subtree too), `{"entity":..,"component":"rigid_body"}` one component,
+  `{"entity":..,"path":"script.scripts[0].fields.speed"}` one field. The value is read at `play.stop`, which
+  restores the snapshot and then writes the pinned values back as one undo entry, `Persist from play (N)`; its
+  result adds `applied`, `skipped:[{entity, component, path, reason, message}]` and `undoLabel`. Pins are not
+  undoable and end with the session. A pin on an entity created during play is promoted to the entity
+  (`promoted: true`); a value naming an entity created during play needs that entity pinned too, or the pin is
+  skipped (`REFERENCE_NOT_PERSISTED`), also when that entity's pin failed. A pinned script field never set before
+  play is added to the edited script at the stop. `play.unpersist {entity?, component?,
+  path?, all?}` removes pins, `play.persisted` lists them with the value now (`current`) and before play
+  (`before`); a running script's `started` and `created` flags are left out of both. Events
+  `persist.changed {entries}` and `persist.applied {applied, skipped, undoLabel}`.
 - **Determinism for files**: pass `guid` / `guids` / `uuid` to `entity.create`, `entity.create_many`,
   `prefab.instantiate` and `prefab.create` so a command file replays identically.
 - **Screenshots**: `view.screenshot {"path":"shots/a.png","width":1280,"height":720,"camera":"game"}` writes a
@@ -189,6 +204,27 @@ command changes nothing, so an inspect-only session may run it, section 1.1).
   half of the bytes. `format` is `"png"` or `"jxl"` only, and one that contradicts a `.png` / `.jxl` path is
   `INVALID_ARGS`; the answer's `format` says which was written. Headless (the null device) answers
   `NOT_AVAILABLE`: run with `--offscreen` or a window.
+- **Themes** (per-user UI state: no undo, no revision; `docs/design/04_editor.md` 3.15): `editor.theme.list` gives
+  `{active, requested, themes:[{name, builtIn, valid, file?, problems?}]}`; `editor.theme.get {name?}` the theme
+  document (`theme`, null for a user file that is no theme document) and its `problems`, or without a name the
+  active theme (a Theme editor preview is UI-only: no command reports it). `editor.theme.save {theme, name?}`
+  validates and writes `<user config>/themes/<slug>.conjure-theme.json` (missing members take the `base` theme's
+  values, `"dark"` = Midnight) and answers `{name, file, active}`, `active` being the name of the active theme
+  afterwards, as for `editor.theme.delete`; a rule broken is `INVALID_ARGS` with `details.problems [{rule, path,
+  message}]`, a built-in name is refused (save a copy under another name), no user configuration folder is
+  `NOT_AVAILABLE`. `editor.theme.set {name}` chooses a valid theme and stores it in the user settings (`{active,
+  persisted}`, `persisted` false without a user configuration folder or when the settings file cannot be written);
+  it needs the windowed UI (`NOT_AVAILABLE` headless, after the name is checked). `editor.theme.delete {name}`
+  removes a user theme (deleting the chosen one chooses Midnight). The rules: text, strong, muted 4.5:1 on panel,
+  head, sunken; faint 3:1; accentText on accentSoft, playText on playSoft and the status text on every status stop
+  4.5:1; accent, play, persist pairwise CIEDE2000 >= 20 and L* >= 8 apart; those colours opaque; 2-4 linear / 2-3
+  radial stops. Event `theme.changed {active}` follows every change of the active theme (by a command, or a theme
+  file edited outside the editor: the folder is watched); the Theme editor's preview emits nothing.
+- **Preferences** (per-user UI state, flags none; `docs/design/04b_editor_widget_kit.md`, Code ligatures):
+  `editor.preferences.get` gives `{activeTheme, uiScale, codeLigatures}`; `editor.preferences.set {codeLigatures}`
+  (required boolean) switches the code font's ligatures as Edit > Preferences > Code Ligatures does and answers the
+  same plus `persisted` (false without a user configuration folder or when the settings file cannot be written).
+  Both work headless.
 - **Units and encodings**: angles cross the protocol in degrees (`view.set_camera {"fov":60}`, euler
   rotations), `input.inject {"text":...}` is UTF-8 and injects one text event per code point, and a line
   that is not valid UTF-8 answers `PARSE_ERROR` like any other unparseable line (after the client's
@@ -217,12 +253,12 @@ command changes nothing, so an inspect-only session may run it, section 1.1).
 - Never name entities, assets or scripts after copyrighted games or characters; the sample game is
   the original Grid Sweeper of `docs/design/17_demo_games.md`.
 
-## 5. Catalogue (108 commands)
+## 5. Catalogue (120 commands)
 
 | Group | Commands |
 |---|---|
 | session | `hello`, `ping`, `subscribe` |
-| editor | `schema`, `state`, `batch`, `begin_transaction`, `end_transaction`, `wait_frames`, `exec_file`, `quit` |
+| editor | `schema`, `state`, `batch`, `begin_transaction`, `end_transaction`, `wait_frames`, `exec_file`, `quit`, `layout.reset` (UI only: `NOT_AVAILABLE` headless; needs a project), `theme.list`, `theme.get`, `theme.set` (UI only), `theme.save`, `theme.delete`, `preferences.get`, `preferences.set` |
 | history | `undo`, `redo`, `list`, `clear` |
 | project | `create`, `open`, `save`, `info`, `list_scenes`, `set_settings`, `export`, `trust`, `revoke_trust`, `trust_state` |
 | scene | `new`, `open`, `save`, `save_as`, `close`, `info`, `get_hierarchy`, `query`, `set_settings` |
@@ -230,9 +266,9 @@ command changes nothing, so an inspect-only session may run it, section 1.1).
 | component | `add`, `remove`, `set`, `set_many`, `get`, `list` |
 | selection | `set`, `get`, `clear` |
 | asset | `import`, `list`, `info`, `create_folder`, `create_material`, `set`, `delete`, `restore`, `reimport` |
-| prefab | `create`, `instantiate`, `apply`, `unpack` |
+| prefab | `create`, `instantiate`, `apply`, `revert`, `unpack` |
 | script | `create`, `read`, `write`, `delete`, `list`, `compile`, `reload`, `gc`, `attach` |
-| play | `start`, `stop`, `pause`, `resume`, `step`, `state` |
+| play | `start`, `stop`, `pause`, `resume`, `step`, `state`, `persist`, `unpersist`, `persisted` |
 | input | `inject`, `clear` |
 | view | `screenshot`, `set_camera`, `get_camera`, `focus`, `pick`, `mode`, `set_mode`, `debug_draw` |
 | physics | `raycast`, `overlap_sphere` |
@@ -245,7 +281,7 @@ Events: `log`, `selection.changed`, `play.state`, `scene.changed`, `scene.loaded
 `script.compiled`, `script.reloaded`, `asset.imported`, `module.state`, `command.executed`,
 `client.connected`, `client.disconnected`, `events.dropped`, `warning` (`{code, message}`; codes
 `UNRECORDED_PLAY_EDIT`, `PLAY_FILE_EDIT` with `cmd`, `STARTUP_SCENE_DELETED` with `path`,
-`STARTUP_SCENE_FAILED`).
+`STARTUP_SCENE_FAILED`), `persist.changed`, `persist.applied`, `theme.changed`.
 
 When the project's startup scene does not load (missing, corrupt), the editor still starts, over an empty
 world, and an `--exec` run still exits by its requests alone. The first line of the output is then
@@ -300,7 +336,9 @@ Afterwards `script.compile` builds the C# project when a .NET SDK is installed; 
   one undo step.
 - Wait for asynchronous ids before depending on their results; never resend a pending request.
 - Stop play (`play.stop`) before saving: `scene.save` is refused while playing, and scene edits made while
-  playing are not kept. File edits made while playing are kept; check `fileChanges` in the `play.stop` result
-  and `history.undo` once if they were not meant to stay.
+  playing are not kept unless pinned with `play.persist` before the stop. File edits made while playing are kept;
+  check `fileChanges` in the `play.stop` result and `history.undo` once if they were not meant to stay, twice
+  when `undoLabel` is not empty too (the `Persist from play (N)` entry sits above `File changes during play`).
+  Check `skipped` too: a pin listed there did not land.
 - `scene.save` before `editor.quit`, or pass `{"saveChanges":true}` to `editor.quit` (it stops a play session
   before it saves; if the save fails the editor does not quit and stays in the editing state).
