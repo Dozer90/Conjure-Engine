@@ -56,6 +56,12 @@ class CONJURE_API renderer
 
 ### Public
 
+#### `back_buffer_clear` {#function-back-buffer-clear}
+
+<div class="function-declaration" id="function-back-buffer-clear-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../../core/math/glm-types.html#symbol-vec4">math::vec4</a>&gt; back_buffer_clear() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The colour given to <code>set_back_buffer_clear</code>, as given (display-referred), or <code>std::nullopt</code>.</p>
+
 #### `begin_extract` {#function-begin-extract}
 
 <div class="function-declaration" id="function-begin-extract-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../render-scene/render-scene.html">render_scene</a> &amp;begin_extract();</code></pre></div>
@@ -232,6 +238,13 @@ class CONJURE_API renderer
     <a href="../../core/math/glm-types.html#symbol-uvec2">math::uvec2</a> size);</code></pre></div>
 
 <p>Resizes the swapchain the <code><a href="renderer.html">renderer</a></code> presents to; the engine calls it for a framebuffer resize instead of <code>swapchain::resize</code>. The <code><a href="renderer.html">renderer</a></code> holds framebuffers over the back buffers (the view targets and the ImGui pass), and a swapchain cannot recreate buffers that are still referenced, so this waits for the GPU, drops those framebuffers and the binding sets and only then resizes. Fails with <code>INVALID_ARGUMENT</code> without a swapchain and otherwise with what <code>swapchain::resize</code> reports; after a failure the caches are empty and refill on the next frame.</p>
+
+#### `set_back_buffer_clear` {#function-set-back-buffer-clear}
+
+<div class="function-declaration" id="function-set-back-buffer-clear-1"><pre><code><span class="k">void</span> set_back_buffer_clear(
+    std::optional&lt;<a href="../../core/math/glm-types.html#symbol-vec4">math::vec4</a>&gt; colour) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Clears the swapchain&#x27;s back buffer to a colour at the start of every <code><a href="#function-render-1">render</a>()</code>, right after it is acquired and before any view or the ImGui pass, so pixels that no view and no panel covers show that colour instead of an older frame (the editor clears to its theme&#x27;s panel colour). The colour is display-referred sRGB in 0 to 1, as a theme author writes it; the <code><a href="renderer.html">renderer</a></code> converts it to the swapchain&#x27;s encoding (linear for an *<code>_SRGB</code> or float swapchain, unchanged for <code>RGBA8_UNORM</code>). Channels are clamped to [0, 1], a NaN channel reads 0. <code>std::nullopt</code> (the default) clears nothing, which suits a game whose cameras cover the whole window. Without a swapchain nothing is cleared. The clear is a transfer clear, or, where the back buffers cannot be transfer destinations (<code>rhi::swapchain::back_buffer_transfer_destination</code>, a Vulkan surface without <code>TRANSFER_DST</code>), a render pass that draws the colour over the whole back buffer (one more draw call); both store the same value. <code>render_stats::backBufferCleared</code> reports the clear. Render thread.</p>
 
 #### `set_imgui_draw_data` {#function-set-imgui-draw-data}
 

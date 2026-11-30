@@ -3,6 +3,7 @@
 #include "conjure/renderer/log_category.h"
 #include "conjure/renderer/renderer_error.h"
 #include "renderer/culling.h"
+#include "renderer/display_encoding.h"
 #include "renderer/exposure_math.h"
 #include "renderer/import/mip_generator.h"
 #include "renderer/read_back_decode.h"
@@ -32,8 +33,9 @@
 #include <string_view>
 #include <utility>
 
-// The renderer (docs/design/02_renderer.md 3.1): begin_frame (acquire, uploads), prepare (resolve
-// ids, cull, sort, fill instances, lights, shadow tiles), one render graph per view, ImGui, present.
+// The renderer (docs/design/02_renderer.md 3.1): begin_frame (acquire, the back-buffer clear, uploads),
+// prepare (resolve ids, cull, sort, fill instances, lights, shadow tiles), one render graph per view, ImGui,
+// present.
 
 namespace conjure::renderer {
 
@@ -215,6 +217,15 @@ u32 render_stats::count(std::string_view passName) const noexcept {
     return total;
 }
 
+const view_stats *render_stats::view_of(render_target_id target) const noexcept {
+    for (const view_stats &view : views) {
+        if (view.target == target) {
+            return &view;
+        }
+    }
+    return nullptr;
+}
+
 /*===========================================================================*/
 /*===========================================================================*/
 // Construction
@@ -364,7 +375,20 @@ core::result<std::unique_ptr<renderer>> renderer::create(const renderer_desc &de
     device.executeCommandLists(&initialList, 1);
 
     if (desc.swapchain != nullptr) {
-        CONJURE_TRY(state.pipelines->blit(swapchain_format(desc.swapchain)));
+        const rhi::texture_format backBufferFormat = swapchain_format(desc.swapchain);
+        CONJURE_TRY(state.pipelines->blit(backBufferFormat));
+        // The back-buffer clear through a render pass, for back buffers that cannot be transfer destinations.
+        // Built for every swapchain: the capability is read each frame, and a Vulkan resize may change it.
+        CONJURE_TRY_ASSIGN(state.backBufferClearPipeline, state.pipelines->clear(backBufferFormat));
+        nvrhi::BindingSetDesc clearBindings = {};
+        clearBindings.addItem(nvrhi::BindingSetItem::PushConstants(1, gpu::DRAW_CONSTANTS_SIZE));
+        state.backBufferClearBindings = device.createBindingSet(clearBindings, state.layouts.clear);
+        if (state.backBufferClearBindings == nullptr) {
+            return core::make_error(
+              renderer_error::RESOURCE_CREATION_FAILED,
+              "the device refused the binding set of the back-buffer clear"
+            );
+        }
     }
 
     if (CONJURE_DEV_TOOLS_ENABLED && desc.device->capabilities().timerQueries) {
@@ -1559,6 +1583,7 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
     flags |= stateOfView.autoExposure ? gpu::VIEW_FLAG_AUTO_EXPOSURE : 0u;
     flags |= stateOfView.bloom ? gpu::VIEW_FLAG_BLOOM : 0u;
     flags |= stateOfView.debugAmbientOcclusion ? gpu::VIEW_FLAG_DEBUG_AO : 0u;
+    flags |= has_flag(view.flags, view_flags::KEEP_COVERAGE_ALPHA) ? gpu::VIEW_FLAG_KEEP_COVERAGE_ALPHA : 0u;
     constants.flags = math::uvec4(
       flags,
       stateOfView.cascadeCount,
@@ -1719,6 +1744,13 @@ void render_view_graph(renderer_state &state, frame_view_state &stateOfView, con
     }
 
     graph.compile(*state.pool, state.frameIndex);
+    // The view's own share of the frame: the draw calls its graph records, and the target its passes are timed
+    // under (resolved into its view_stats when the frame ends).
+    const render_target_id target = stateOfView.view != nullptr ? stateOfView.view->target : render_target_id();
+    const u32 drawCallsBefore = state.stats.drawCalls;
+    if (state.timers != nullptr) {
+        state.timers->set_target(target);
+    }
     graph.execute(*state.commandList, *state.framebuffers, stateOfView.constants, state.stats, state.timers.get());
 
     // The owned target depth holds this frame's scene depth even when no pass bound it (a view with
@@ -1736,6 +1768,55 @@ void render_view_graph(renderer_state &state, frame_view_state &stateOfView, con
         stateOfView.depthCleared = true;
     }
     ++state.stats.viewsRendered;
+    if (state.stats.views.size() < state.stats.views.INLINE_CAPACITY) {
+        view_stats rendered = {};
+        rendered.target = target;
+        rendered.drawCalls = state.stats.drawCalls - drawCallsBefore;
+        state.stats.views.push_back(rendered);
+    }
+}
+
+/// <summary>
+/// Clears the acquired back buffer to set_back_buffer_clear's colour, already in the swapchain's encoding
+/// (code sweep F374). A transfer clear where the back buffers allow one; otherwise a render pass whose
+/// fullscreen triangle writes the colour, since a Vulkan surface may not offer TRANSFER_DST usage and
+/// clearTextureFloat would then be invalid. Both store the same value.
+/// </summary>
+void record_back_buffer_clear(renderer_state &state, const rhi::swapchain &swapchain, nvrhi::ITexture *backBuffer) {
+    static_assert(sizeof(math::vec4) == gpu::DRAW_CONSTANTS_SIZE, "the clear pushes one float4");
+    const math::vec4 &value = state.backBufferClearValue;
+    state.commandList->beginMarker("clear_back_buffer");
+    if (swapchain.back_buffer_transfer_destination()) {
+        state.commandList->clearTextureFloat(
+          backBuffer,
+          nvrhi::AllSubresources,
+          nvrhi::Color(value.x, value.y, value.z, value.w)
+        );
+        state.commandList->endMarker();
+        state.stats.backBufferCleared = true;
+        return;
+    }
+
+    nvrhi::FramebufferDesc framebufferDesc = {};
+    framebufferDesc.addColorAttachment(backBuffer);
+    nvrhi::IFramebuffer *framebuffer = state.framebuffers->get(framebufferDesc);
+    if (framebuffer == nullptr || state.backBufferClearPipeline == nullptr) {
+        state.commandList->endMarker();
+        return;
+    }
+    nvrhi::GraphicsState graphics = {};
+    graphics.pipeline = state.backBufferClearPipeline;
+    graphics.framebuffer = framebuffer;
+    graphics.viewport.addViewportAndScissorRect(framebuffer->getFramebufferInfo().getViewport());
+    graphics.addBindingSet(state.backBufferClearBindings);
+    state.commandList->setGraphicsState(graphics);
+    state.commandList->setPushConstants(&value, sizeof(value));
+    nvrhi::DrawArguments arguments = {};
+    arguments.vertexCount = 3;
+    state.commandList->draw(arguments);
+    state.commandList->endMarker();
+    ++state.stats.drawCalls;
+    state.stats.backBufferCleared = true;
 }
 
 }
@@ -1788,6 +1869,12 @@ core::result<void> renderer::render(const render_scene &scene) {
     }
     state.desc.device->run_garbage_collection();
     state.commandList->open();
+
+    // The clear comes before every view and the ImGui pass (code sweep F374): what none of them covers
+    // shows the requested colour instead of whatever an older frame left in this back buffer.
+    if (backBuffer != nullptr && state.backBufferClear.has_value()) {
+        record_back_buffer_clear(state, *swapchain, backBuffer);
+    }
     const upload_report uploads = state.resources->flush_uploads(
       *state.commandList,
       state.frameIndex,
@@ -1862,6 +1949,15 @@ core::result<void> renderer::render(const render_scene &scene) {
                 state.stats.passTimings.push_back(timing);
             }
         }
+        // The null device creates and resolves timer queries but reads 0: its timings are no measurement.
+        state.stats.gpuTimed = state.desc.device->backend() != rhi::graphics_backend::NULL_DEVICE;
+        state.stats.passTimingsWhole = state.timers->whole();
+        // A view loses its time only to a pass of its own that went untimed: another view's (one past the cap)
+        // leaves it timed.
+        state.timers->resolve_views(
+          std::span<view_stats>(state.stats.views.data(), state.stats.views.size()),
+          state.stats.gpuTimed
+        );
     }
     return core::result<void>();
 }
@@ -1905,6 +2001,18 @@ void renderer::on_device_lost() {
 
 void renderer::set_imgui_draw_data(ImDrawData *drawData) noexcept {
     mImpl->imguiDrawData = drawData;
+}
+
+void renderer::set_back_buffer_clear(std::optional<math::vec4> colour) noexcept {
+    impl &state = *mImpl;
+    state.backBufferClear = colour;
+    if (colour.has_value()) {
+        state.backBufferClearValue = display_clear_value(*colour, swapchain_format(state.desc.swapchain));
+    }
+}
+
+std::optional<math::vec4> renderer::back_buffer_clear() const noexcept {
+    return mImpl->backBufferClear;
 }
 
 /*===========================================================================*/

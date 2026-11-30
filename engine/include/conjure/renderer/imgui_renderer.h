@@ -4,7 +4,12 @@
 
 // The Dear ImGui render backend (docs/design/02_renderer.md 3.11, R16). Compiled only in editor
 // builds (CONJURE_BUILD_EDITOR, never in Distribution); the header is empty otherwise so it still
-// compiles alone. The ImGui context belongs to engine::imgui_layer (R9): this class only draws.
+// compiles alone. The ImGui context belongs to engine::imgui_layer (R9): this class only draws, and
+// declares itself in the context (attach_to_current_context) once the layer has created it.
+// Colour (code sweep F400, option B): on an RGBA8_UNORM target (the editor's swapchain) ImGui's
+// display-referred vertex colours are written as authored and blend in sRGB space; a draw that samples a
+// texture holding linear values, an *_SRGB one (a render target, a thumbnail) or a float one (an HDR render
+// target or texture), encodes the texel to sRGB in the shader. On an *_SRGB target nothing is converted.
 // With ImGui >= 1.92 it implements the texture protocol (ImGuiBackendFlags_RendererHasTextures);
 // with the pinned 1.91 it uploads the font atlas once and again when the atlas changed: a new pixel
 // pointer, a new size, a TexID that is not the backend's (io.Fonts->SetTexID(0) after a rebuild), or
@@ -51,6 +56,8 @@ namespace conjure::renderer {
         u32 texturesUpdated = 0;
         u32 texturesDestroyed = 0;
         u32 commandsClipped = 0;        // draw commands whose scissor was empty after clamping
+        // draws whose texel the shader encoded to sRGB: an *_SRGB or float texture on a UNORM target
+        u32 srgbEncodedDraws = 0;
     };
 
     class CONJURE_API imgui_renderer {
@@ -70,13 +77,14 @@ namespace conjure::renderer {
         public:
             /// <summary>
             /// Builds the pipeline (imgui.hlsl: premultiplied alpha, scissor, no depth) for the given
-            /// framebuffer colour format from the "imgui" program of shader_asset's built-in table.
+            /// framebuffer colour format from the "imgui" program of shader_asset's built-in table, and
+            /// declares the backend in the current ImGui context, if there is one (attach_to_current_context).
             /// Fails with renderer_error::SHADER_NOT_FOUND naming the shader key when the library's
             /// index lacks a stage of that program (both stages are checked before any device object
             /// is created) or a listed blob file cannot be read (found when that stage is loaded), with
             /// PIPELINE_CREATION_FAILED when the device refuses a shader, the layouts or the pipeline,
-            /// and with RESOURCE_CREATION_FAILED when it refuses the sampler or the buffers. A null
-            /// resolver makes register_texture always fail.
+            /// and with RESOURCE_CREATION_FAILED when it refuses the sampler or the buffers. With a null
+            /// resolver no registered texture ever resolves, so each draws with the font atlas texture.
             /// </summary>
             [[nodiscard]] static core::result<std::unique_ptr<imgui_renderer>> create(
               rhi::device &device,
@@ -88,14 +96,25 @@ namespace conjure::renderer {
             /// <summary>
             /// Draws one frame of ImGui output into 'target' (whose colour format matches the one given at
             /// creation). Handles the texture requests carried by the draw data first (ImGui >= 1.92) or
-            /// the font atlas (1.91). A null drawData or an empty frame draws nothing.
+            /// the font atlas (1.91). Declares the backend in the current context first when that context
+            /// has no renderer backend yet. A null drawData or an empty frame draws nothing.
             /// </summary>
             void render(ImDrawData *drawData, nvrhi::IFramebuffer *target, nvrhi::ICommandList &commandList);
 
             /// <summary>
+            /// Declares this backend in the current ImGui context: io.BackendRendererName and the capability
+            /// flags (ImGuiBackendFlags_RendererHasVtxOffset, and RendererHasTextures under ImGui >= 1.92),
+            /// which ImGui reads at NewFrame. create() does it for a context that is current then; the owner
+            /// of a context created later (engine::imgui_layer::on_attach) calls it right after creating the
+            /// context, and render() does it for a context that has no renderer backend yet. Without a
+            /// current context it does nothing; calling it again is harmless.
+            /// </summary>
+            void attach_to_current_context() noexcept;
+
+            /// <summary>
             /// Makes a renderer texture usable as an ImTextureID (returned packed as a u64). The id stays
-            /// valid until unregister_texture or destruction; a stale texture draws the font atlas white
-            /// texel instead.
+            /// valid until unregister_texture or destruction; a stale texture draws with the font atlas
+            /// texture instead.
             /// </summary>
             [[nodiscard]] u64 register_texture(gpu_texture_id texture);
 
@@ -112,11 +131,22 @@ namespace conjure::renderer {
             void invalidate_font_atlas() noexcept;
 
             /// <summary>
+            /// How many times invalidate_font_atlas() was called on this backend: what an owner that rebuilds the
+            /// atlas (the editor's theme applier) is checked against.
+            /// </summary>
+            [[nodiscard]] u64 font_atlas_invalidations() const noexcept;
+
+            /// <summary>
             /// Number of textures the backend currently knows (font atlas and registered ones).
             /// </summary>
             [[nodiscard]] u32 texture_count() const noexcept;
 
             [[nodiscard]] const imgui_render_stats &stats() const noexcept;
+
+            /// <summary>
+            /// The framebuffer colour format the pipeline was built for (the swapchain's).
+            /// </summary>
+            [[nodiscard]] rhi::texture_format target_format() const noexcept;
 
             /// <summary>
             /// True when the running ImGui implements the 1.92 texture protocol.

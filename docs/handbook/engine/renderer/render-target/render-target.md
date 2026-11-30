@@ -59,7 +59,7 @@ class CONJURE_API render_target
 
 <div class="function-declaration" id="function-colour-texture-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../gpu-ids.html#symbol-gpu-texture-id">gpu_texture_id</a> colour_texture() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The colour texture registered with the renderer&#x27;s texture table, so the editor can bind it through <code>imgui_renderer::register_texture</code>. The id stays the same across <code>renderer::resize_render_target</code> and then resolves to the new texture, so a registered ImGui handle or a sprite holding it keeps showing the target.</p>
+<p>The colour texture registered with the renderer&#x27;s texture table, so the editor can bind it through <code>imgui_renderer::register_texture</code>. The id stays the same across <code>renderer::resize_render_target</code> and then resolves to the new texture, so a registered ImGui handle or a sprite holding it keeps showing the target. ImGui shows every colour format right; a sprite shows an <code>RGBA8_SRGB</code>, <code>BGRA8_SRGB</code> or float target right but an <code>RGBA8_UNORM</code> one too light, because that target holds display values a sprite samples as linear (<code>render_target_desc::colourFormat</code>).</p>
 
 #### `desc` {#function-desc}
 

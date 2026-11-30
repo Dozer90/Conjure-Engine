@@ -29,6 +29,11 @@ namespace conjure::renderer {
 
     struct render_target_desc {
         math::uvec2 size = math::uvec2(0, 0);
+        // What the colour texture holds (code sweep F400): RGBA8_SRGB (the default) and BGRA8_SRGB store linear
+        // values the hardware encodes, the float formats linear values, and RGBA8_UNORM display-referred
+        // (sRGB-encoded) values, which is what read_back returns and ImGui shows as they are. A target drawn
+        // as a sprite or sampled as colour anywhere else must not be RGBA8_UNORM: the sample would be taken as
+        // linear and encoded a second time (washed out). Use the default or a float format there.
         rhi::texture_format colourFormat = rhi::texture_format::RGBA8_SRGB;
         bool withDepth = true;                  // keep the scene depth (32-bit float, reverse-Z) in the target
 
@@ -79,7 +84,10 @@ namespace conjure::renderer {
             /// The colour texture registered with the renderer's texture table, so the editor can bind
             /// it through imgui_renderer::register_texture. The id stays the same across
             /// renderer::resize_render_target and then resolves to the new texture, so a registered ImGui
-            /// handle or a sprite holding it keeps showing the target.
+            /// handle or a sprite holding it keeps showing the target. ImGui shows every colour format right;
+            /// a sprite shows an RGBA8_SRGB, BGRA8_SRGB or float target right but an RGBA8_UNORM one too
+            /// light, because that target holds display values a sprite samples as linear
+            /// (render_target_desc::colourFormat).
             /// </summary>
             [[nodiscard]] gpu_texture_id colour_texture() const noexcept;
 
@@ -97,7 +105,8 @@ namespace conjure::renderer {
 
     /// <summary>
     /// True for the colour formats a render target may use: RGBA8_UNORM, RGBA8_SRGB, BGRA8_SRGB,
-    /// RGBA16_FLOAT and R11G11B10_FLOAT.
+    /// RGBA16_FLOAT and R11G11B10_FLOAT. RGBA8_UNORM holds display-referred values: right for read_back and
+    /// ImGui, wrong as a sprite's texture (render_target_desc::colourFormat).
     /// </summary>
     [[nodiscard]] CONJURE_API bool is_render_target_colour_format(rhi::texture_format format) noexcept;
 }

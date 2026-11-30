@@ -24,6 +24,7 @@
 #include "conjure/rhi/swapchain.h"
 
 #include <memory>
+#include <optional>
 
 // The renderer (docs/design/02_renderer.md 1, 3, 4.2, 5, 6, 7): a render graph over the rhi that
 // turns a render_scene into one command list per frame. Owns the render_scene_pair (R8), every GPU
@@ -58,6 +59,21 @@ namespace conjure::renderer {
     struct pass_timing {
         const char *name = "";
         f32 gpuMilliseconds = 0.0f;
+        render_target_id target = {};       // the target of the view the pass drew; invalid = the swapchain
+    };
+
+    /// <summary>
+    /// What one view of the last render() drew, in the order it was rendered: the draw calls it recorded and, where
+    /// render_stats::gpuTimed, the GPU time of the passes timed into its target, from the frame passTimings
+    /// resolved (four frames back, once no command list of it can still be in flight: timer queries are read
+    /// without waiting for the GPU).
+    /// </summary>
+    struct view_stats {
+        render_target_id target = {};       // invalid = the swapchain
+        u32 drawCalls = 0;
+        f32 gpuMilliseconds = 0.0f;         // 0 unless gpuTimed
+        bool gpuTimed = false;              // the device measures (gpuTimed), a timing of this target resolved and
+                                            // no pass of it went untimed in that frame (never a partial sum)
     };
 
     /// <summary>
@@ -102,9 +118,19 @@ namespace conjure::renderer {
         u32 transientTexturesLive = 0;
         u32 transientTexturesCreated = 0;
         u64 uploadBytes = 0;
+        bool backBufferCleared = false;     // set_back_buffer_clear's colour was cleared into the back buffer
         // Executed passes in order (every view); holds the largest frame, MAX_VIEWS full view graphs.
         core::small_vector<const char *, MAX_VIEWS * MAX_PASSES_PER_VIEW> passNames = {};
         core::small_vector<pass_timing, 48> passTimings = {};    // Development builds with timer queries
+        // Every view rendered, its draw calls and GPU time (ImGui's draws, the back-buffer clear and uploads are
+        // the frame's alone).
+        core::small_vector<view_stats, MAX_VIEWS> views = {};
+        // passTimings are a GPU's measurements: a timer ring exists (Development and Debug builds on a device with
+        // timer queries) and the device is not the null device, whose queries create and resolve but read 0.
+        bool gpuTimed = false;
+        // Every pass of the frame passTimings came from was timed: none went past the timer ring's per-frame cap or
+        // found its query refused or not ready, so their sum is the frame's whole GPU time.
+        bool passTimingsWhole = false;
 
         /// <summary>
         /// Resets every counter and list.
@@ -120,6 +146,11 @@ namespace conjure::renderer {
         /// Number of executed passes with this name.
         /// </summary>
         [[nodiscard]] u32 count(std::string_view passName) const noexcept;
+
+        /// <summary>
+        /// The first view rendered into 'target' (invalid: the swapchain), or nullptr when none was.
+        /// </summary>
+        [[nodiscard]] const view_stats *view_of(render_target_id target) const noexcept;
     };
 
     class CONJURE_API renderer {
@@ -276,6 +307,27 @@ namespace conjure::renderer {
             /// next render() into the swapchain. Ignored without a swapchain or outside editor builds.
             /// </summary>
             void set_imgui_draw_data(ImDrawData *drawData) noexcept;
+
+            /// <summary>
+            /// Clears the swapchain's back buffer to a colour at the start of every render(), right after it
+            /// is acquired and before any view or the ImGui pass, so pixels that no view and no panel covers
+            /// show that colour instead of an older frame (code sweep F374; the editor clears to its theme's
+            /// panel colour, 04_editor.md 3.14). The colour is display-referred sRGB in 0 to 1, as a theme
+            /// author writes it; the renderer converts it to the swapchain's encoding (linear for an *_SRGB or
+            /// float swapchain, unchanged for RGBA8_UNORM). Channels are clamped to [0, 1], a NaN channel reads
+            /// 0. std::nullopt (the default) clears nothing, which suits a game whose cameras cover the whole
+            /// window. Without a swapchain nothing is cleared. The clear is a transfer clear, or, where the back
+            /// buffers cannot be transfer destinations (rhi::swapchain::back_buffer_transfer_destination, a
+            /// Vulkan surface without TRANSFER_DST), a render pass that draws the colour over the whole back
+            /// buffer (one more draw call); both store the same value. render_stats::backBufferCleared reports
+            /// the clear. Render thread.
+            /// </summary>
+            void set_back_buffer_clear(std::optional<math::vec4> colour) noexcept;
+
+            /// <summary>
+            /// The colour given to set_back_buffer_clear, as given (display-referred), or std::nullopt.
+            /// </summary>
+            [[nodiscard]] std::optional<math::vec4> back_buffer_clear() const noexcept;
 
             /// <summary>
             /// Registers this module's asset types (mesh, texture, material, model, environment) and

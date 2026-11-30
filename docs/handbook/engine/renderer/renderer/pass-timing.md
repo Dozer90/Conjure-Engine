@@ -33,6 +33,7 @@ struct pass_timing
 <tbody>
 <tr><td>public</td><td><code class="signature">gpu<wbr>Milliseconds</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">name</code></td><td><code class="signature"><span class="k">const</span> <span class="k">char</span> *</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">target</code></td><td><code class="signature"><a href="../gpu-ids.html#symbol-render-target-id">render_target_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
 

@@ -44,6 +44,7 @@
         "tests/editor/ui/test_imgui_frame_scope.cpp": "imgui_frame_scope owns an ImGui context; the test checks the current context and the built font atlas through ImGui",
         "tests/editor/ui/test_property_drawer.cpp": "the editor UI is drawn with Dear ImGui: the test opens the ImGui windows the code under test draws into and drives or reads their frames, input and widget state through ImGui (04_editor.md)",
         "tests/engine/test_imgui_layer.cpp": "imgui_layer exposes its ImGui context (editor builds only); the test checks the display size and input it forwards through ImGui",
+        "tests/renderer/test_display_encoding.cpp": "whether a texture samples as linear values is decided on its NVRHI format, the one the renderer's textures carry (02_renderer.md R15): the test names those formats through NVRHI",
         "tests/renderer/test_gpu_resource_cache.cpp": "the renderer records into NVRHI command lists and hands out NVRHI handles (02_renderer.md R15), so the test creates targets and command lists on the null device and reads the recorded state through NVRHI",
         "tests/renderer/test_imgui_renderer.cpp": "the Dear ImGui backend of the renderer: the test builds ImGui draw data and renders it into an NVRHI target on the null device, both libraries being the interfaces under test (02_renderer.md 3.11, R16)",
         "tests/renderer/test_pipeline_cache.cpp": "the cached pipelines and binding layouts are NVRHI objects; the test reads their descriptions (bindings, raster state) through NVRHI (02_renderer.md R15)",

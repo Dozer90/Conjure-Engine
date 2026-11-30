@@ -5,8 +5,10 @@
 #include "renderer/shader_program_loader.h"
 #include "conjure/renderer/log_category.h"
 #include "conjure/renderer/renderer_error.h"
-#include "rhi/texture_format_mapping.h"
+#include "renderer/display_encoding.h"
+#include "renderer/gpu_types.h"
 
+#include "rhi/texture_format_mapping.h"
 #include "conjure/core/containers/slot_map.h"
 #include "conjure/core/error.h"
 
@@ -22,7 +24,9 @@
 // Dear ImGui backend (docs/design/02_renderer.md 3.11, R16). With ImGui >= 1.92 (IMGUI_HAS_TEXTURES)
 // the backend serves the texture requests carried by the draw data; with the pinned 1.91 it uploads
 // the font atlas and re-uploads it when the atlas pixels change. Vertices and indices of every draw
-// list are concatenated into two growing buffers written once per frame.
+// list are concatenated into two growing buffers written once per frame. Each draw pushes the display
+// rectangle and, on a target that stores display values, the flag that has imgui.hlsl encode the texel
+// of a texture whose samples are linear, an *_SRGB or float one (code sweep F400, display_encoding.h).
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -32,14 +36,19 @@ namespace {
     constexpr u32 INITIAL_INDEX_CAPACITY = 8192;
     constexpr std::string_view IMGUI_PROGRAM_NAME = "imgui";
 
-    struct imgui_push_constants {
-        f32 displayX = 0.0f;
-        f32 displayY = 0.0f;
-        f32 sizeX = 1.0f;
-        f32 sizeY = 1.0f;
-    };
+    // io.BackendRendererName points at this string while the backend is declared in a context.
+    constexpr const char *BACKEND_NAME = "conjure_renderer";
 
-    static_assert(sizeof(imgui_push_constants) == 16, "imgui push constants are 16 bytes");
+    /// <summary>
+    /// The capability flags the backend declares in an ImGui context.
+    /// </summary>
+    [[nodiscard]] constexpr ImGuiBackendFlags backend_flags() noexcept {
+#ifdef IMGUI_HAS_TEXTURES
+        return ImGuiBackendFlags_RendererHasVtxOffset | ImGuiBackendFlags_RendererHasTextures;
+#else
+        return ImGuiBackendFlags_RendererHasVtxOffset;
+#endif
+    }
 
     /// <summary>
     /// One texture the backend knows: owned (font atlas, protocol textures) or external (a renderer
@@ -50,6 +59,7 @@ namespace {
         gpu_texture_id external = {};
         nvrhi::ITexture *bound = nullptr;           // the texture the binding set was built for
         nvrhi::BindingSetHandle bindingSet = nullptr;
+        bool linear = false;                        // 'bound' samples as linear values (*_SRGB or float format)
         u32 width = 0;
         u32 height = 0;
     };
@@ -78,6 +88,7 @@ struct imgui_renderer::impl {
     core::slot_map<imgui_texture> textures = {};
     core::slot_key fontTexture = {};
     const void *fontPixels = nullptr;           // the atlas pixel pointer last uploaded (1.91 path)
+    u64 fontAtlasInvalidations = 0;             // invalidate_font_atlas() calls
     std::vector<ImDrawVert> vertexScratch = {};
     std::vector<ImDrawIdx> indexScratch = {};
     std::vector<std::byte> pixelScratch = {};
@@ -97,13 +108,21 @@ struct imgui_renderer::impl {
         }
         if (texture.bindingSet == nullptr || texture.bound != current) {
             nvrhi::BindingSetDesc desc = {};
-            desc.addItem(nvrhi::BindingSetItem::PushConstants(1, sizeof(imgui_push_constants)));
+            desc.addItem(nvrhi::BindingSetItem::PushConstants(1, gpu::IMGUI_CONSTANTS_SIZE));
             desc.addItem(nvrhi::BindingSetItem::Texture_SRV(0, current));
             desc.addItem(nvrhi::BindingSetItem::Sampler(0, sampler));
             texture.bindingSet = device->createBindingSet(desc, layout);
             texture.bound = current;
+            texture.linear = texture_samples_linear(current->getDesc().format);
         }
         return texture.bindingSet.Get();
+    }
+
+    /// <summary>
+    /// The imgui.hlsl flags of one draw with a texture whose binding set is current.
+    /// </summary>
+    [[nodiscard]] u32 draw_flags(const imgui_texture &texture) const noexcept {
+        return imgui_encodes_texture(targetFormat, texture.linear) ? gpu::IMGUI_FLAG_ENCODE_SRGB : 0u;
     }
 
     [[nodiscard]] nvrhi::TextureHandle create_rgba8(u32 width, u32 height, const char *name) {
@@ -275,6 +294,12 @@ imgui_renderer::imgui_renderer(create_tag) :
     mImpl(std::make_unique<impl>()) {}
 
 imgui_renderer::~imgui_renderer() {
+    // A context that outlives the backend no longer has it, so ImGui must not count on its capabilities.
+    if (ImGui::GetCurrentContext() != nullptr && ImGui::GetIO().BackendRendererName == BACKEND_NAME) {
+        ImGuiIO &io = ImGui::GetIO();
+        io.BackendRendererName = nullptr;
+        io.BackendFlags &= ~backend_flags();
+    }
 #ifdef IMGUI_HAS_TEXTURES
     if (ImGui::GetCurrentContext() != nullptr) {
         for (ImTextureData *texture : ImGui::GetPlatformIO().Textures) {
@@ -324,7 +349,7 @@ core::result<std::unique_ptr<imgui_renderer>> imgui_renderer::create(
     layout.visibility = nvrhi::ShaderType::All;
     layout.registerSpace = 0;
     layout.registerSpaceIsDescriptorSet = true;
-    layout.addItem(nvrhi::BindingLayoutItem::PushConstants(1, sizeof(imgui_push_constants)));
+    layout.addItem(nvrhi::BindingLayoutItem::PushConstants(1, gpu::IMGUI_CONSTANTS_SIZE));
     layout.addItem(nvrhi::BindingLayoutItem::Texture_SRV(0));
     layout.addItem(nvrhi::BindingLayoutItem::Sampler(0));
     state.layout = native.createBindingLayout(layout);
@@ -392,14 +417,7 @@ core::result<std::unique_ptr<imgui_renderer>> imgui_renderer::create(
         return core::make_error(renderer_error::RESOURCE_CREATION_FAILED, "the device refused the imgui buffers");
     }
 
-    if (ImGui::GetCurrentContext() != nullptr) {
-        ImGuiIO &io = ImGui::GetIO();
-        io.BackendRendererName = "conjure_renderer";
-        io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
-#ifdef IMGUI_HAS_TEXTURES
-        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
-#endif
-    }
+    created->attach_to_current_context();
     return created;
 }
 
@@ -408,6 +426,11 @@ void imgui_renderer::render(ImDrawData *drawData, nvrhi::IFramebuffer *target, n
     state.stats = imgui_render_stats();
     if (drawData == nullptr || target == nullptr) {
         return;
+    }
+    // A context created after this backend whose owner did not declare it learns the capabilities here,
+    // in time for its next NewFrame.
+    if (ImGui::GetCurrentContext() != nullptr && ImGui::GetIO().BackendRendererName == nullptr) {
+        attach_to_current_context();
     }
 
 #ifdef IMGUI_HAS_TEXTURES
@@ -464,7 +487,7 @@ void imgui_renderer::render(ImDrawData *drawData, nvrhi::IFramebuffer *target, n
     const f32 framebufferWidth = static_cast<f32>(colourDesc.width);
     const f32 framebufferHeight = static_cast<f32>(colourDesc.height);
 
-    imgui_push_constants constants = {};
+    gpu::imgui_constants constants = {};
     constants.displayX = drawData->DisplayPos.x;
     constants.displayY = drawData->DisplayPos.y;
     constants.sizeX = std::max(drawData->DisplaySize.x, 1.0f);
@@ -505,6 +528,7 @@ void imgui_renderer::render(ImDrawData *drawData, nvrhi::IFramebuffer *target, n
             if (set == nullptr) {
                 continue;
             }
+            constants.flags = state.draw_flags(*texture);
 
             nvrhi::GraphicsState graphics = {};
             graphics.pipeline = state.pipeline;
@@ -536,10 +560,22 @@ void imgui_renderer::render(ImDrawData *drawData, nvrhi::IFramebuffer *target, n
             arguments.startVertexLocation = command.VtxOffset;
             commandList.drawIndexed(arguments);
             ++state.stats.drawCalls;
+            if (constants.flags != 0) {
+                ++state.stats.srgbEncodedDraws;
+            }
         }
         globalVertexOffset += static_cast<u32>(list->VtxBuffer.Size);
         globalIndexOffset += static_cast<u32>(list->IdxBuffer.Size);
     }
+}
+
+void imgui_renderer::attach_to_current_context() noexcept {
+    if (ImGui::GetCurrentContext() == nullptr) {
+        return;
+    }
+    ImGuiIO &io = ImGui::GetIO();
+    io.BackendRendererName = BACKEND_NAME;
+    io.BackendFlags |= backend_flags();
 }
 
 u64 imgui_renderer::register_texture(gpu_texture_id texture) {
@@ -560,6 +596,11 @@ void imgui_renderer::invalidate_font_atlas() noexcept {
     // 1.91: forgetting the uploaded pixel pointer forces update_font_atlas to upload again even when
     // the rebuilt atlas reuses the old allocation. 1.92: ImGui carries the request in the draw data.
     mImpl->fontPixels = nullptr;
+    ++mImpl->fontAtlasInvalidations;
+}
+
+u64 imgui_renderer::font_atlas_invalidations() const noexcept {
+    return mImpl->fontAtlasInvalidations;
 }
 
 u32 imgui_renderer::texture_count() const noexcept {
@@ -568,6 +609,10 @@ u32 imgui_renderer::texture_count() const noexcept {
 
 const imgui_render_stats &imgui_renderer::stats() const noexcept {
     return mImpl->stats;
+}
+
+rhi::texture_format imgui_renderer::target_format() const noexcept {
+    return mImpl->targetFormat;
 }
 
 #endif

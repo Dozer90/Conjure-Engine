@@ -31,7 +31,7 @@ TEST_SUITE("renderer/shader_asset") {
 
     TEST_CASE("shader_asset - built_in_programs lists every pass program once") {
         const std::span<const shader_program_desc> programs = shader_asset::built_in_programs();
-        CHECK(programs.size() == 24);
+        CHECK(programs.size() == 26);
         std::set<std::string> keys = {};
         for (const shader_program_desc &program : programs) {
             CHECK_FALSE(program.name.empty());
@@ -55,7 +55,11 @@ TEST_SUITE("renderer/shader_asset") {
         CHECK(keys.contains("ssao_gtao||"));
         CHECK(keys.contains("bloom_up||"));
         CHECK(keys.contains("tonemap||"));
-        CHECK(keys.contains("blit||"));
+        // The blit exists plain and encoding sRGB for targets that store display values (code sweep F400).
+        CHECK(keys.contains("blit|ENCODE_SRGB=0|"));
+        CHECK(keys.contains("blit|ENCODE_SRGB=1|"));
+        // The back-buffer clear of a swapchain whose back buffers are not transfer destinations (code sweep F374).
+        CHECK(keys.contains("clear||"));
         CHECK(keys.contains("imgui||"));
         CHECK(keys.contains("ibl_brdf_lut||"));
     }

@@ -46,7 +46,12 @@ namespace conjure::renderer {
         // Local-light (atlas) shadows use only casters on this view's layerMask, as its cascades do, instead of
         // the union of the masks of the shadowing views that are not isolated; this view's mask stays out of that
         // union. Each change of caster set along the view order re-renders the atlas once. SKIP_SHADOWS wins.
-        ISOLATED_SHADOWS = 1 << 3
+        ISOLATED_SHADOWS = 1 << 3,
+        // The view's final image keeps the coverage the HDR frame carries as its alpha (0 where nothing drew, 1 under
+        // a solid surface or the sky) and render_view::background is not composited: for a picture shown over a
+        // backdrop of its own (the editor's Scene panel, whose themed backdrop and grid show where the scene drew
+        // nothing). Every other view's image is opaque.
+        KEEP_COVERAGE_ALPHA = 1 << 4
     };
     CONJURE_ENUM_FLAGS(view_flags);
 
@@ -82,10 +87,11 @@ namespace conjure::renderer {
         // (its alpha: 0 where nothing drew, 1 under a solid surface or the sky), as
         // final = tonemapped + linear(background) * (1 - coverage), after exposure, bloom and the tonemap curve,
         // so it is never exposed, bloomed or tonemapped itself. It is converted to linear because the pass
-        // writes linear values that the RGBA8_SRGB image encodes; a view into an RGBA8_UNORM target therefore
-        // stores it linear, as it stores every other colour. A scene with an environment covers it with the
-        // sky, and the ambient-occlusion debug mode with its white. Opaque black, the default, leaves the image
-        // exactly as it is without a background.
+        // writes linear values that the RGBA8_SRGB image encodes; an RGBA8_UNORM target stores display values
+        // (its blit encodes sRGB in the shader, code sweep F400 option B), so the background reads back as the
+        // same bytes there too. A scene with an environment covers it with the sky, and the ambient-occlusion
+        // debug mode with its white. Opaque black, the default, leaves the image exactly as it is without a
+        // background. Ignored with view_flags::KEEP_COVERAGE_ALPHA, whose image is transparent where nothing drew.
         core::rgba8 background = {};
     };
 

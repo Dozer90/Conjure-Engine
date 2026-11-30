@@ -20,8 +20,8 @@ namespace {
     /// HDR resolves, FXAA); they are listed ahead of the pipeline variants and passes that load them
     /// (anti-aliasing design, lanes L3 and L4), so no pipeline resolves them yet.
     /// </summary>
-    const std::array<shader_program_desc, 24> &program_table() {
-        static const std::array<shader_program_desc, 24> table = {{
+    const std::array<shader_program_desc, 26> &program_table() {
+        static const std::array<shader_program_desc, 26> table = {{
           {"shadow_depth", "vs_main", "", "", "", "ALPHA_MASK=0"},
           {"shadow_depth", "vs_main", "ps_main", "", "ALPHA_MASK=1", "ALPHA_MASK=1"},
           {"depth_prepass", "vs_main", "ps_main", "", "ALPHA_MASK=0", ""},
@@ -32,7 +32,9 @@ namespace {
           {"sprite", "vs_main", "ps_main", "", "", ""},
           {"debug_draw", "vs_main", "ps_main", "", "", ""},
           {"tonemap", "vs_main", "ps_main", "", "", ""},
-          {"blit", "vs_main", "ps_main", "", "", ""},
+          {"blit", "vs_main", "ps_main", "", "ENCODE_SRGB=0", ""},
+          {"blit", "vs_main", "ps_main", "", "ENCODE_SRGB=1", ""},
+          {"clear", "vs_main", "ps_main", "", "", ""},
           {"ibl_brdf_lut", "vs_main", "ps_main", "", "", ""},
           {"imgui", "vs_main", "ps_main", "", "", ""},
           {"light_cull", "", "", "cs_main", "", ""},

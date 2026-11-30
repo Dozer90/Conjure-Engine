@@ -5,6 +5,7 @@
 #include "conjure/testing/log_capture.h"
 #include "renderer_test_support.h"
 
+#include "renderer/frame_resources.h"
 #include "renderer/framebuffer_cache.h"
 #include "renderer/gpu_types.h"
 #include "renderer/render_graph.h"
@@ -23,9 +24,11 @@
 
 #include <nvrhi/nvrhi.h>
 
+#include <array>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -476,8 +479,8 @@ TEST_SUITE("renderer/render_graph") {
     TEST_CASE("timer_ring - queries are created for every slot when first needed, never at a steady pass count") {
         // An idle ring takes nothing from the device's timer-query budget (NVRHI's default is 256 per
         // device, shared by every renderer on it); the first frame that needs more queries than any
-        // frame before it creates them for all three slots at once, so the next frames (the other
-        // slots) create none and a steady pass count is allocation-free from its second frame.
+        // frame before it creates them for every slot at once, so the next frames (the other slots)
+        // create none and a steady pass count is allocation-free from its second frame.
         log_capture logs = {};
         std::unique_ptr<rhi::device> device = renderer_support::make_raw_device();   // allocation gate below
         nvrhi::IDevice &native = *device->native_device();
@@ -504,10 +507,11 @@ TEST_SUITE("renderer/render_graph") {
         frame(5);
         CHECK(created() == 5 * timer_ring::FRAME_COUNT);
         CHECK(ring.query_count() == 5 * timer_ring::FRAME_COUNT);
-        frame(5);
-        frame(5);
+        for (usize index = 1; index < timer_ring::FRAME_COUNT; ++index) {
+            frame(5);
+        }
         CHECK(created() == 5 * timer_ring::FRAME_COUNT);
-        CHECK(ring.resolved().empty());         // the slot of frame 1 comes round with frame 4
+        CHECK(ring.resolved().empty());         // the slot of frame 1 comes round with frame FRAME_COUNT + 1
         frame(5);
         CHECK(ring.resolved().size() == 5);
         CONJURE_CHECK_NO_ALLOCATIONS(frame(5));
@@ -519,17 +523,252 @@ TEST_SUITE("renderer/render_graph") {
         frame(3);
         frame(7);
         CHECK(created() == 7 * timer_ring::FRAME_COUNT);
-        frame(1);
-        CHECK(ring.resolved().size() == 7);     // the first seven-pass frame, three begin_frames ago
+        for (usize index = 2; index < timer_ring::FRAME_COUNT; ++index) {
+            frame(1);
+        }
+        CHECK(ring.resolved().size() == 7);     // the first seven-pass frame, FRAME_COUNT begin_frames ago
 
         // The per-frame cap bounds what one renderer can take from the budget.
         frame(timer_ring::MAX_QUERIES_PER_FRAME + 20);
         CHECK(created() == timer_ring::MAX_QUERIES_PER_FRAME * timer_ring::FRAME_COUNT);
-        frame(timer_ring::MAX_QUERIES_PER_FRAME + 20);
-        frame(timer_ring::MAX_QUERIES_PER_FRAME + 20);
+        for (usize index = 1; index < timer_ring::FRAME_COUNT; ++index) {
+            frame(timer_ring::MAX_QUERIES_PER_FRAME + 20);
+        }
         frame(1);
         CHECK(ring.resolved().size() == timer_ring::MAX_QUERIES_PER_FRAME);
         CHECK(created() == timer_ring::MAX_QUERIES_PER_FRAME * timer_ring::FRAME_COUNT);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("timer_ring - each resolved timing names the target of the view whose passes it timed") {
+        log_capture logs = {};
+        std::unique_ptr<rhi::device> device = renderer_support::make_raw_device();
+        nvrhi::IDevice &native = *device->native_device();
+        timer_ring ring(native);
+        nvrhi::CommandListHandle commandList = native.createCommandList();
+        REQUIRE(commandList != nullptr);
+        const render_target_id scene = render_target_id::from_u64(0x0000000100000003ull);
+        const render_target_id game = render_target_id::from_u64(0x0000000200000007ull);
+        // Two views of two passes, then a pass of the swapchain's (no target).
+        const auto frame = [&]() {
+            ring.begin_frame();
+            commandList->open();
+            ring.set_target(scene);
+            ring.begin(*commandList, "sprites");
+            ring.end(*commandList);
+            ring.begin(*commandList, "tonemap");
+            ring.end(*commandList);
+            ring.set_target(game);
+            ring.begin(*commandList, "sprites");
+            ring.end(*commandList);
+            ring.set_target(render_target_id());
+            ring.begin(*commandList, "blit");
+            ring.end(*commandList);
+            commandList->close();
+            nvrhi::ICommandList *list = commandList.Get();
+            native.executeCommandLists(&list, 1);
+        };
+        for (usize index = 0; index <= timer_ring::FRAME_COUNT; ++index) {
+            frame();
+        }
+        const std::span<const pass_timing> resolved = ring.resolved();
+        REQUIRE(resolved.size() == 4);
+        CHECK(resolved[0].target == scene);
+        CHECK(resolved[1].target == scene);
+        CHECK(resolved[2].target == game);
+        CHECK_FALSE(resolved[3].target.is_valid());
+        CHECK(std::string_view(resolved[2].name) == "sprites");
+        CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("timer_ring - a pass past the per-frame cap leaves its view's target incomplete in that frame") {
+        log_capture logs = {};
+        std::unique_ptr<rhi::device> device = renderer_support::make_raw_device();
+        nvrhi::IDevice &native = *device->native_device();
+        timer_ring ring(native);
+        nvrhi::CommandListHandle commandList = native.createCommandList();
+        REQUIRE(commandList != nullptr);
+        const render_target_id scene = render_target_id::from_u64(0x0000000100000003ull);
+        const render_target_id game = render_target_id::from_u64(0x0000000200000007ull);
+        // The game's view takes every query of the frame; the scene's passes after it go untimed.
+        const auto frame = [&](u32 gamePasses, u32 scenePasses) {
+            ring.begin_frame();
+            commandList->open();
+            ring.set_target(game);
+            for (u32 pass = 0; pass < gamePasses; ++pass) {
+                ring.begin(*commandList, "game");
+                ring.end(*commandList);
+            }
+            ring.set_target(scene);
+            for (u32 pass = 0; pass < scenePasses; ++pass) {
+                ring.begin(*commandList, "scene");
+                ring.end(*commandList);
+            }
+            commandList->close();
+            nvrhi::ICommandList *list = commandList.Get();
+            native.executeCommandLists(&list, 1);
+        };
+        frame(timer_ring::MAX_QUERIES_PER_FRAME, 3);
+        for (usize index = 0; index < timer_ring::FRAME_COUNT; ++index) {
+            frame(1, 1);
+        }
+        // The cap frame comes round: its scene passes went untimed, its game ones were all timed.
+        CHECK(ring.resolved().size() == timer_ring::MAX_QUERIES_PER_FRAME);
+        CHECK_FALSE(ring.whole());
+        REQUIRE(ring.incomplete().size() == 1);
+        CHECK(ring.incomplete()[0] == scene);
+        // A frame within the cap comes round whole.
+        frame(1, 1);
+        CHECK(ring.whole());
+        CHECK(ring.incomplete().empty());
+        CHECK(ring.resolved().size() == 2);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("resolve_view_gpu - a view's time is its target's timings summed, timed only measured and with every "
+              "untimed target named") {
+        const render_target_id scene = render_target_id::from_u64(0x0000000100000003ull);
+        const render_target_id game = render_target_id::from_u64(0x0000000200000007ull);
+        const render_target_id idle = render_target_id::from_u64(0x0000000300000009ull);
+        const std::array<pass_timing, 4> timings = {{
+            {"sprites", 1.5f, scene},
+            {"sprites", 2.0f, game},
+            {"tonemap", 0.25f, scene},
+            {"blit", 0.5f, render_target_id()},
+        }};
+        std::array<view_stats, 4> views = {};
+        views[0].target = scene;
+        views[1].target = game;
+        views[2].target = idle;
+        views[3].target = render_target_id();
+        const auto resolve = [&](
+          std::span<const render_target_id> incomplete,
+          bool everyIncompleteNamed,
+          bool measured
+        ) {
+            resolve_view_gpu(views, timings, incomplete, everyIncompleteNamed, measured);
+        };
+        // Measured, nothing untimed: each view its own target's passes, the swapchain's its own, a view no pass named
+        // none.
+        resolve({}, true, true);
+        CHECK(views[0].gpuTimed);
+        CHECK(views[0].gpuMilliseconds == doctest::Approx(1.75f));
+        CHECK(views[1].gpuTimed);
+        CHECK(views[1].gpuMilliseconds == doctest::Approx(2.0f));
+        CHECK_FALSE(views[2].gpuTimed);
+        CHECK(views[2].gpuMilliseconds == 0.0f);
+        CHECK(views[3].gpuTimed);
+        CHECK(views[3].gpuMilliseconds == doctest::Approx(0.5f));
+        // Resolved again: the sums are set, never added to the last ones.
+        resolve({}, true, true);
+        CHECK(views[0].gpuMilliseconds == doctest::Approx(1.75f));
+        // A target with a pass untimed in that frame: its view has no time (never a partial sum), the others theirs.
+        const std::array<render_target_id, 1> partial = {game};
+        resolve(partial, true, true);
+        CHECK_FALSE(views[1].gpuTimed);
+        CHECK(views[1].gpuMilliseconds == 0.0f);
+        CHECK(views[0].gpuTimed);
+        CHECK(views[0].gpuMilliseconds == doctest::Approx(1.75f));
+        // More targets untimed than the ring could name: no view is timed.
+        resolve({}, false, true);
+        for (const view_stats &view : views) {
+            CHECK_FALSE(view.gpuTimed);
+            CHECK(view.gpuMilliseconds == 0.0f);
+        }
+        // A device that does not measure (the null device's zeros): none either.
+        resolve({}, true, false);
+        for (const view_stats &view : views) {
+            CHECK_FALSE(view.gpuTimed);
+            CHECK(view.gpuMilliseconds == 0.0f);
+        }
+    }
+
+    TEST_CASE("regression - real-window v13-1: a frame is read only once none of its command lists can be in flight") {
+        // With the CPU ahead (vsync, the editor at rest), up to MAX_FRAMES_IN_FLIGHT frames' command lists are in
+        // flight at once (three submitted, one being recorded). A ring shorter than that reads frame N while its
+        // command lists can still be on the GPU, so its queries can be unready and the views they time lose their GPU
+        // time: the probable cause of real-window v13 item 1, the Scene view's stats chip losing its GPU time (not
+        // reproduced; a real-window recheck is owed). The ring holds a slot for each frame in flight, so frame N is
+        // read when frame N + MAX_FRAMES_IN_FLIGHT begins, never earlier.
+        log_capture logs = {};
+        std::unique_ptr<rhi::device> device = renderer_support::make_raw_device();
+        nvrhi::IDevice &native = *device->native_device();
+        timer_ring ring(native);
+        nvrhi::CommandListHandle commandList = native.createCommandList();
+        REQUIRE(commandList != nullptr);
+        const auto frame = [&](u32 passCount) {
+            ring.begin_frame();
+            commandList->open();
+            for (u32 pass = 0; pass < passCount; ++pass) {
+                ring.begin(*commandList, "pass");
+                ring.end(*commandList);
+            }
+            commandList->close();
+            nvrhi::ICommandList *list = commandList.Get();
+            native.executeCommandLists(&list, 1);
+        };
+        // Frame 1 times two passes, the frames after it one each: a resolved frame of two passes is frame 1.
+        frame(2);
+        for (u32 later = 1; later < MAX_FRAMES_IN_FLIGHT; ++later) {
+            CAPTURE(later);
+            frame(1);
+            // Frame 1 may still be in flight while frame 1 + 'later' is recorded: it is not read yet.
+            CHECK(ring.resolved().size() != 2);
+        }
+        frame(1);
+        CHECK(ring.resolved().size() == 2);
+        CHECK(ring.whole());
+        CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("regression - real-window v13-1: a pass another view left untimed keeps a view's own GPU time") {
+        // The renderer handed resolve_view_gpu timer_ring::whole(), false whenever any target had a pass untimed: one
+        // view past the per-frame cap took every other view's GPU time away. A view loses its time only to a pass of
+        // its own; every view loses it only when the ring could not name every target that had one.
+        log_capture logs = {};
+        std::unique_ptr<rhi::device> device = renderer_support::make_raw_device();
+        nvrhi::IDevice &native = *device->native_device();
+        timer_ring ring(native);
+        nvrhi::CommandListHandle commandList = native.createCommandList();
+        REQUIRE(commandList != nullptr);
+        const render_target_id scene = render_target_id::from_u64(0x0000000100000003ull);
+        const render_target_id game = render_target_id::from_u64(0x0000000200000007ull);
+        // The Scene view's three passes first; the Game view's run past the cap.
+        const auto frame = [&](u32 gamePasses) {
+            ring.begin_frame();
+            commandList->open();
+            ring.set_target(scene);
+            for (u32 pass = 0; pass < 3; ++pass) {
+                ring.begin(*commandList, "scene");
+                ring.end(*commandList);
+            }
+            ring.set_target(game);
+            for (u32 pass = 0; pass < gamePasses; ++pass) {
+                ring.begin(*commandList, "game");
+                ring.end(*commandList);
+            }
+            commandList->close();
+            nvrhi::ICommandList *list = commandList.Get();
+            native.executeCommandLists(&list, 1);
+        };
+        frame(timer_ring::MAX_QUERIES_PER_FRAME);
+        for (usize index = 0; index < timer_ring::FRAME_COUNT; ++index) {
+            frame(1);
+        }
+        // The cap frame comes round: not whole, its only incomplete target the game's, and that one named.
+        REQUIRE(ring.resolved().size() == timer_ring::MAX_QUERIES_PER_FRAME);
+        CHECK_FALSE(ring.whole());
+        CHECK(ring.is_every_incomplete_named());
+        REQUIRE(ring.incomplete().size() == 1);
+        CHECK(ring.incomplete()[0] == game);
+        std::array<view_stats, 2> views = {};
+        views[0].target = scene;
+        views[1].target = game;
+        // Through the call the renderer resolves them with, on a device that measures: the scene keeps its time, the
+        // game has none.
+        ring.resolve_views(views, true);
+        CHECK(views[0].gpuTimed);
+        CHECK_FALSE(views[1].gpuTimed);
         CHECK(logs.count(core::log_level::WARN) == 0);
     }
 

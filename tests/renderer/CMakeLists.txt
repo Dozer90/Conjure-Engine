@@ -1,11 +1,12 @@
 # renderer tests: one file per public header of conjure::renderer plus the topic files
 # docs/design/02_renderer.md 10 names (culling, draw lists, cascades, the atlas allocator, the render
 # graph, the transient pool, the GPU type mirror, the tonemap reference, exposure maths, the
-# pipeline and resource caches, the warning latches, the null-device frame and the failure paths).
-# Everything runs on the null device; the [gpu] cases create a WARP D3D12 device and skip (exit 77)
-# when precondition::SOFTWARE_GPU_ADAPTER does not hold. The shader index conjure_shaders produces is
-# read through CONJURE_TEST_SHADER_DIR; the HLSL sources (gpu_types.hlsli, tonemap.hlsli) through
-# CONJURE_TEST_SHADER_SOURCE_DIR and CONJURE_TEST_TONEMAP_HLSLI. Private renderer headers
+# pipeline and resource caches, the warning latches, the display encoding, the null-device frame and the
+# failure paths). Everything runs on the null device; the [gpu] cases create a WARP D3D12 device and skip
+# (exit 77) when precondition::SOFTWARE_GPU_ADAPTER does not hold. The shader index conjure_shaders produces is
+# read through CONJURE_TEST_SHADER_DIR; the HLSL sources (gpu_types.hlsli, imgui.hlsl, tonemap.hlsli,
+# colour.hlsli) through CONJURE_TEST_SHADER_SOURCE_DIR, CONJURE_TEST_TONEMAP_HLSLI and
+# CONJURE_TEST_COLOUR_HLSLI. Private renderer headers
 # (engine/src/renderer) are reachable because the topic tests exercise the internals directly.
 
 if(NOT TARGET conjure::renderer)
@@ -24,6 +25,7 @@ set(CONJURE_RENDERER_TEST_SOURCES
     test_culling.cpp
     test_debug_draw.cpp
     test_debug_font.cpp
+    test_display_encoding.cpp
     test_draw_list_builder.cpp
     test_environment_asset.cpp
     test_exposure_math.cpp
@@ -79,6 +81,7 @@ target_compile_definitions(conjure_renderer_tests PRIVATE
     CONJURE_TEST_SHADER_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${shaderOutputDir}>"
     CONJURE_TEST_SHADER_SOURCE_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}/engine/shaders>"
     CONJURE_TEST_TONEMAP_HLSLI="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}/engine/shaders/shared/tonemap.hlsli>"
+    CONJURE_TEST_COLOUR_HLSLI="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}/engine/shaders/shared/colour.hlsli>"
 )
 target_include_directories(conjure_renderer_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/src")
 

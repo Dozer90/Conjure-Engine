@@ -24,6 +24,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -368,6 +369,7 @@ TEST_SUITE("renderer/gpu_types") {
         CHECK(value_of(defines, "CONJURE_VIEW_FLAG_BLOOM") == gpu::VIEW_FLAG_BLOOM);
         CHECK(value_of(defines, "CONJURE_VIEW_FLAG_DEBUG_AO") == gpu::VIEW_FLAG_DEBUG_AO);
         CHECK(gpu::VIEW_FLAG_DEBUG_AO == 64);
+        CHECK(value_of(defines, "CONJURE_VIEW_FLAG_KEEP_COVERAGE_ALPHA") == gpu::VIEW_FLAG_KEEP_COVERAGE_ALPHA);
         CHECK(value_of(defines, "CONJURE_MATERIAL_DOUBLE_SIDED") == gpu::MATERIAL_FLAG_DOUBLE_SIDED);
         CHECK(value_of(defines, "CONJURE_MATERIAL_UNLIT") == gpu::MATERIAL_FLAG_UNLIT);
         CHECK(value_of(defines, "CONJURE_INSTANCE_RECEIVES_SHADOWS") == gpu::INSTANCE_FLAG_RECEIVES_SHADOWS);
@@ -375,6 +377,19 @@ TEST_SUITE("renderer/gpu_types") {
         CHECK(value_of(defines, "CONJURE_DRAW_FLAG_SCREEN_SPACE") == gpu::DRAW_FLAG_SCREEN_SPACE);
         CHECK(value_of(defines, "CONJURE_DRAW_FLAG_POINT_SAMPLER") == gpu::DRAW_FLAG_POINT_SAMPLER);
         CHECK(value_of(defines, "CONJURE_DRAW_FLAG_KARIS_AVERAGE") == gpu::DRAW_FLAG_KARIS_AVERAGE);
+    }
+
+    TEST_CASE("gpu_types - imgui.hlsl defines the push-constant size and flags the C++ side pushes") {
+        // imgui.hlsl declares its own push-constant block (it cannot include gpu_types.hlsli, whose
+        // draw_constants block sits at the same register), so its defines are compared here.
+        const std::filesystem::path path = renderer_support::shader_source_directory() / "imgui.hlsl";
+        REQUIRE(std::filesystem::exists(path));
+        const std::map<std::string, std::string> defines = read_defines(path);
+        CHECK(value_of(defines, "CONJURE_IMGUI_CONSTANTS_SIZE") == gpu::IMGUI_CONSTANTS_SIZE);
+        CHECK(value_of(defines, "CONJURE_IMGUI_CONSTANTS_SIZE") == sizeof(gpu::imgui_constants));
+        CHECK(value_of(defines, "CONJURE_IMGUI_FLAG_ENCODE_SRGB") == gpu::IMGUI_FLAG_ENCODE_SRGB);
+        CHECK(offsetof(gpu::imgui_constants, flags) == 16);
+        CHECK(std::is_trivially_copyable_v<gpu::imgui_constants>);
     }
 
     TEST_CASE("gpu_types - the local shadow near plane define equals the C++ constant") {

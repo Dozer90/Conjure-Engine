@@ -3,8 +3,11 @@
 #include "conjure/testing/log_capture.h"
 #include "renderer_test_support.h"
 
+#include "renderer/display_encoding.h"
+
 #include "conjure/renderer/environment_asset.h"
 #include "conjure/renderer/gltf_importer.h"
+#include "conjure/renderer/imgui_renderer.h"
 #include "conjure/renderer/light.h"
 #include "conjure/renderer/material_asset.h"
 #include "conjure/renderer/mesh_asset.h"
@@ -27,7 +30,9 @@
 #include "conjure/rhi/shader_library.h"
 #include "conjure/rhi/swapchain.h"
 
+#include <algorithm>
 #include <array>
+#include <cstring>
 #include <memory>
 #include <optional>
 #include <string_view>
@@ -214,6 +219,58 @@ TEST_SUITE("renderer/renderer") {
         CONJURE_REQUIRE_OK(fixture->render_frame());
         CHECK(fixture->stats().viewsRendered == 0);
         CHECK(fixture->frame_count() == 2);
+    }
+
+    TEST_CASE("renderer - each view's draw calls and timings are its own, and the null device times nothing") {
+        headless_renderer fixture = make_headless_renderer();
+        render_target_desc desc = {};
+        desc.size = math::uvec2(16, 16);
+        const core::result<render_target_id> scene = fixture->create_render_target(desc);
+        const core::result<render_target_id> game = fixture->create_render_target(desc);
+        CONJURE_REQUIRE_OK(scene);
+        CONJURE_REQUIRE_OK(game);
+        const auto frame = [&]() {
+            render_scene &write = fixture->begin_extract();
+            write.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 5.0f), math::vec3(0.0f), scene.value()));
+            render_view plain = look_at_view(math::vec3(0.0f, 0.0f, 5.0f), math::vec3(0.0f), game.value());
+            plain.flags = view_flags::NO_POST_PROCESS;
+            write.views.push_back(plain);
+            fixture->end_extract();
+            CONJURE_REQUIRE_OK(fixture->render_frame());
+        };
+        frame();
+        const render_stats &stats = fixture->stats();
+        REQUIRE(stats.views.size() == 2);
+        CHECK(stats.views[0].target == scene.value());
+        CHECK(stats.views[1].target == game.value());
+        // Headless: no swapchain to clear and no ImGui, so every draw call of the frame is one view's.
+        CHECK(stats.views[0].drawCalls > 0);
+        CHECK(stats.views[1].drawCalls > 0);
+        CHECK(stats.views[0].drawCalls + stats.views[1].drawCalls == stats.drawCalls);
+        REQUIRE(stats.view_of(scene.value()) != nullptr);
+        CHECK(stats.view_of(scene.value()) == &stats.views[0]);
+        CHECK(stats.view_of(game.value()) == &stats.views[1]);
+        CHECK(stats.view_of(render_target_id()) == nullptr);
+
+        // Once the timer queries of the first frame resolve, each timing names its view's target; the null device's
+        // read 0 and are no measurement, so no view claims a GPU time.
+        for (int index = 0; index < 4; ++index) {
+            frame();
+        }
+        CHECK_FALSE(stats.gpuTimed);
+        for (const view_stats &view : stats.views) {
+            CHECK_FALSE(view.gpuTimed);
+            CHECK(view.gpuMilliseconds == 0.0f);
+        }
+        for (const pass_timing &timing : stats.passTimings) {
+            CHECK((timing.target == scene.value() || timing.target == game.value()));
+        }
+        // A frame without views has none.
+        render_scene &empty = fixture->begin_extract();
+        (void) empty;
+        fixture->end_extract();
+        CONJURE_REQUIRE_OK(fixture->render_frame());
+        CHECK(stats.views.empty());
     }
 
     TEST_CASE("renderer - read_back returns a zero-filled image of the target size on the null device") {
@@ -421,6 +478,313 @@ TEST_SUITE("renderer/renderer") {
         CONJURE_CHECK_ERROR(instance.resize_swapchain(math::uvec2(0, 64)), rhi::rhi_error::INVALID_DESC);
         CONJURE_REQUIRE_OK(instance.render(scene));
         CHECK(instance.stats().viewsRendered == 1);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+        created.value().reset();
+    }
+
+    // The order against the ImGui pass is checked where ImGui draw data can be built: test_imgui_renderer.cpp,
+    // "imgui_renderer - the renderer owns a backend only with a swapchain in editor builds and draws it after
+    // the views".
+    TEST_CASE("regression - code sweep F374 the back buffer is cleared before every view") {
+        log_capture logs = {};
+        std::unique_ptr<rhi::device> device = make_device();
+        std::unique_ptr<rhi::shader_library> shaders = open_shaders(*device);
+        rhi::swapchain_desc swapchainDesc = {};
+        swapchainDesc.width = 64;
+        swapchainDesc.height = 32;
+        swapchainDesc.bufferCount = 2;
+        core::result<std::unique_ptr<rhi::swapchain>> swapchain = rhi::swapchain::create(
+          *device,
+          rhi::native_window(),
+          swapchainDesc
+        );
+        CONJURE_REQUIRE_OK(swapchain);
+        renderer_desc desc = headless_desc(*device, *shaders);
+        desc.swapchain = swapchain.value().get();
+        core::result<std::unique_ptr<renderer_type>> created = renderer_type::create(desc);
+        CONJURE_REQUIRE_OK(created);
+        renderer_type &instance = *created.value();
+        CHECK_FALSE(instance.back_buffer_clear().has_value());
+
+        // A frame with no view at all is where the stale pixels used to show: with a colour it clears once.
+        const math::vec4 panel = math::vec4(0.1f, 0.2f, 0.3f, 1.0f);
+        instance.set_back_buffer_clear(panel);
+        REQUIRE(instance.back_buffer_clear().has_value());
+        CHECK(*instance.back_buffer_clear() == panel);   // as given, not converted
+        device->reset_null_stats();
+        CONJURE_REQUIRE_OK(instance.render(render_scene()));
+        CHECK(instance.stats().backBufferCleared);
+        std::optional<rhi::null_device_stats> stats = device->null_stats();
+        REQUIRE(stats.has_value());
+        CHECK(stats->textureClears == 1);
+        CHECK(stats->presents == 1);
+        REQUIRE(stats->markerNames.size() == 1);
+        CHECK(stats->markerNames[0] == "clear_back_buffer");
+
+        // With a view into the back buffer the clear is the first thing recorded, the view's passes after it.
+        render_scene scene = {};
+        scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 5.0f), math::vec3(0.0f), render_target_id()));
+        device->reset_null_stats();
+        CONJURE_REQUIRE_OK(instance.render(scene));
+        CHECK(instance.stats().backBufferCleared);
+        CHECK(instance.stats().viewsRendered == 1);
+        stats = device->null_stats();
+        REQUIRE(stats.has_value());
+        REQUIRE(stats->markerNames.size() >= 2);
+        CHECK(stats->markerNames.front() == "clear_back_buffer");
+        CHECK(std::count(stats->markerNames.begin(), stats->markerNames.end(), "clear_back_buffer") == 1);
+        CHECK(std::find(stats->markerNames.begin(), stats->markerNames.end(), "tonemap") != stats->markerNames.end());
+        const u32 clearsWithColour = stats->textureClears;
+
+        // The same frame without a colour records exactly one clear less: nothing else depends on it.
+        instance.set_back_buffer_clear(std::nullopt);
+        CHECK_FALSE(instance.back_buffer_clear().has_value());
+        device->reset_null_stats();
+        CONJURE_REQUIRE_OK(instance.render(scene));
+        CHECK_FALSE(instance.stats().backBufferCleared);
+        stats = device->null_stats();
+        REQUIRE(stats.has_value());
+        CHECK(stats->textureClears == clearsWithColour - 1);
+        const auto clearMarker = std::find(stats->markerNames.begin(), stats->markerNames.end(), "clear_back_buffer");
+        CHECK(clearMarker == stats->markerNames.end());
+        CHECK(logs.count(core::log_level::ERR) == 0);
+        created.value().reset();
+    }
+
+    TEST_CASE("renderer - the back buffer is cleared with the colour in the swapchain's encoding") {
+        // set_back_buffer_clear takes a display-referred colour and the clear stores it in the swapchain's
+        // encoding: as given on the editor's RGBA8_UNORM swapchain, linearised on an RGBA8_SRGB one (the
+        // hardware encodes it back on write). The value checked is the one the null device recorded.
+        log_capture logs = {};
+        const math::vec4 panel = math::vec4(0.5f, 0.0f, 1.0f, 0.25f);
+        constexpr std::array<rhi::texture_format, 2> FORMATS = {
+          rhi::texture_format::RGBA8_UNORM,
+          rhi::texture_format::RGBA8_SRGB,
+        };
+        std::array<std::array<f32, 4>, 2> recorded = {};
+        for (usize index = 0; index < FORMATS.size(); ++index) {
+            CAPTURE(rhi::to_string(FORMATS[index]));
+            std::unique_ptr<rhi::device> device = make_device();
+            std::unique_ptr<rhi::shader_library> shaders = open_shaders(*device);
+            rhi::swapchain_desc swapchainDesc = {};
+            swapchainDesc.width = 32;
+            swapchainDesc.height = 16;
+            swapchainDesc.format = FORMATS[index];
+            core::result<std::unique_ptr<rhi::swapchain>> swapchain = rhi::swapchain::create(
+              *device,
+              rhi::native_window(),
+              swapchainDesc
+            );
+            CONJURE_REQUIRE_OK(swapchain);
+            renderer_desc desc = headless_desc(*device, *shaders);
+            desc.swapchain = swapchain.value().get();
+            core::result<std::unique_ptr<renderer_type>> created = renderer_type::create(desc);
+            CONJURE_REQUIRE_OK(created);
+            created.value()->set_back_buffer_clear(panel);
+            device->reset_null_stats();
+            CONJURE_REQUIRE_OK(created.value()->render(render_scene()));
+            CHECK(created.value()->stats().backBufferCleared);
+            const std::optional<rhi::null_device_stats> stats = device->null_stats();
+            REQUIRE(stats.has_value());
+            REQUIRE(stats->textureClears == 1);
+            recorded[index] = stats->lastTextureClearColour;
+            const math::vec4 expected = display_clear_value(panel, FORMATS[index]);
+            CHECK(recorded[index][0] == doctest::Approx(expected.x));
+            CHECK(recorded[index][1] == doctest::Approx(expected.y));
+            CHECK(recorded[index][2] == doctest::Approx(expected.z));
+            CHECK(recorded[index][3] == doctest::Approx(expected.w));
+            created.value().reset();
+        }
+        // Spelled out: sRGB 0.5 stays 0.5 on the UNORM swapchain and is 21.4 % linear light on the sRGB one;
+        // 0 and 1 are fixed points and alpha is never converted.
+        CHECK(recorded[0][0] == doctest::Approx(0.5f));
+        CHECK(recorded[1][0] == doctest::Approx(0.214041f).epsilon(1.0e-4));
+        CHECK(recorded[0][2] == doctest::Approx(1.0f));
+        CHECK(recorded[1][2] == doctest::Approx(1.0f));
+        CHECK(recorded[0][3] == doctest::Approx(0.25f));
+        CHECK(recorded[1][3] == doctest::Approx(0.25f));
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("renderer - back buffers that cannot be transfer destinations are cleared through a render pass") {
+        // A Vulkan surface may not offer TRANSFER_DST usage, and clearTextureFloat is then invalid on its back
+        // buffers. The null device simulates such a surface and reports any transfer into one as an ERROR, so
+        // the clear must be the fullscreen draw of clear.hlsl, with the same converted colour in its constants.
+        log_capture logs = {};
+        rhi::device_desc deviceDesc = null_device_desc(true);
+        deviceDesc.nullBackBufferTransferDestination = false;
+        core::result<std::unique_ptr<rhi::device>> device = rhi::device::create(deviceDesc);
+        CONJURE_REQUIRE_OK(device);
+        std::unique_ptr<rhi::shader_library> shaders = open_shaders(*device.value());
+        rhi::swapchain_desc swapchainDesc = {};
+        swapchainDesc.width = 64;
+        swapchainDesc.height = 32;
+        swapchainDesc.bufferCount = 2;
+        swapchainDesc.format = rhi::texture_format::RGBA8_UNORM;
+        core::result<std::unique_ptr<rhi::swapchain>> swapchain = rhi::swapchain::create(
+          *device.value(),
+          rhi::native_window(),
+          swapchainDesc
+        );
+        CONJURE_REQUIRE_OK(swapchain);
+        REQUIRE_FALSE(swapchain.value()->back_buffer_transfer_destination());
+        renderer_desc desc = headless_desc(*device.value(), *shaders);
+        desc.swapchain = swapchain.value().get();
+        core::result<std::unique_ptr<renderer_type>> created = renderer_type::create(desc);
+        CONJURE_REQUIRE_OK(created);
+        renderer_type &instance = *created.value();
+        const math::vec4 panel = math::vec4(30.0f / 255.0f, 31.0f / 255.0f, 36.0f / 255.0f, 1.0f);
+        instance.set_back_buffer_clear(panel);
+
+        // A frame with no view: the clear is one draw inside its marker and no transfer at all.
+        device.value()->reset_null_stats();
+        CONJURE_REQUIRE_OK(instance.render(render_scene()));
+        CHECK(instance.stats().backBufferCleared);
+        CHECK(instance.stats().drawCalls == 1);
+        std::optional<rhi::null_device_stats> stats = device.value()->null_stats();
+        REQUIRE(stats.has_value());
+        CHECK(stats->textureClears == 0);
+        CHECK(stats->draws == 1);
+        CHECK(stats->presents == 1);
+        REQUIRE(stats->markerNames.size() == 1);
+        CHECK(stats->markerNames[0] == "clear_back_buffer");
+        REQUIRE(stats->lastPushConstantBytes == sizeof(math::vec4));
+        math::vec4 pushed = math::vec4(0.0f);
+        std::memcpy(&pushed, stats->lastPushConstants.data(), sizeof(pushed));
+        const math::vec4 expected = display_clear_value(panel, rhi::texture_format::RGBA8_UNORM);
+        CHECK(pushed.x == doctest::Approx(expected.x));
+        CHECK(pushed.y == doctest::Approx(expected.y));
+        CHECK(pushed.z == doctest::Approx(expected.z));
+        CHECK(pushed.w == doctest::Approx(expected.w));
+
+        // With a view into the back buffer, on every back buffer in turn: the clear is still first and the
+        // view's passes and blit follow it without a transfer into the back buffer.
+        render_scene scene = {};
+        scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 5.0f), math::vec3(0.0f), render_target_id()));
+        for (u32 frame = 0; frame < 3; ++frame) {
+            CAPTURE(frame);
+            device.value()->reset_null_stats();
+            CONJURE_REQUIRE_OK(instance.render(scene));
+            CHECK(instance.stats().backBufferCleared);
+            CHECK(instance.stats().executed("blit"));
+            stats = device.value()->null_stats();
+            REQUIRE(stats.has_value());
+            REQUIRE_FALSE(stats->markerNames.empty());
+            CHECK(stats->markerNames.front() == "clear_back_buffer");
+        }
+
+        // A resize keeps the capability and the render-pass clear.
+        CONJURE_REQUIRE_OK(instance.resize_swapchain(math::uvec2(48, 24)));
+        CHECK_FALSE(swapchain.value()->back_buffer_transfer_destination());
+        CONJURE_REQUIRE_OK(instance.render(render_scene()));
+        CHECK(instance.stats().backBufferCleared);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+        created.value().reset();
+    }
+
+    TEST_CASE("renderer - the back buffer is not cleared without a colour or without a swapchain") {
+        log_capture logs = {};
+        // Unset (the runtime): a zero-view frame on a swapchain still records no clear.
+        std::unique_ptr<rhi::device> device = make_device();
+        std::unique_ptr<rhi::shader_library> shaders = open_shaders(*device);
+        rhi::swapchain_desc swapchainDesc = {};
+        swapchainDesc.width = 32;
+        swapchainDesc.height = 32;
+        core::result<std::unique_ptr<rhi::swapchain>> swapchain = rhi::swapchain::create(
+          *device,
+          rhi::native_window(),
+          swapchainDesc
+        );
+        CONJURE_REQUIRE_OK(swapchain);
+        renderer_desc desc = headless_desc(*device, *shaders);
+        desc.swapchain = swapchain.value().get();
+        core::result<std::unique_ptr<renderer_type>> created = renderer_type::create(desc);
+        CONJURE_REQUIRE_OK(created);
+        device->reset_null_stats();
+        CONJURE_REQUIRE_OK(created.value()->render(render_scene()));
+        CHECK_FALSE(created.value()->stats().backBufferCleared);
+        CHECK(device->null_stats()->textureClears == 0);
+        CHECK(device->null_stats()->presents == 1);
+        created.value().reset();
+
+        // Headless: a colour is kept but there is no back buffer to clear, and the zero-view frame stays a no-op.
+        headless_renderer fixture = make_headless_renderer();
+        fixture->set_back_buffer_clear(math::vec4(1.0f));
+        CHECK(fixture->back_buffer_clear().has_value());
+        fixture.device->reset_null_stats();
+        CONJURE_REQUIRE_OK(fixture->render(render_scene()));
+        CHECK_FALSE(fixture->stats().backBufferCleared);
+        CHECK(fixture.device->null_stats()->textureClears == 0);
+        CHECK(fixture.device->null_stats()->draws == 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("renderer - a lost device records no back-buffer clear and the frame fails with DEVICE_LOST") {
+        log_capture logs = {};
+        logs.allow_errors();
+        std::unique_ptr<rhi::device> device = make_device();
+        std::unique_ptr<rhi::shader_library> shaders = open_shaders(*device);
+        rhi::swapchain_desc swapchainDesc = {};
+        swapchainDesc.width = 32;
+        swapchainDesc.height = 32;
+        core::result<std::unique_ptr<rhi::swapchain>> swapchain = rhi::swapchain::create(
+          *device,
+          rhi::native_window(),
+          swapchainDesc
+        );
+        CONJURE_REQUIRE_OK(swapchain);
+        renderer_desc desc = headless_desc(*device, *shaders);
+        desc.swapchain = swapchain.value().get();
+        core::result<std::unique_ptr<renderer_type>> created = renderer_type::create(desc);
+        CONJURE_REQUIRE_OK(created);
+        renderer_type &instance = *created.value();
+        instance.set_back_buffer_clear(math::vec4(0.5f, 0.5f, 0.5f, 1.0f));
+        CONJURE_REQUIRE_OK(instance.render(render_scene()));
+        CHECK(instance.stats().backBufferCleared);
+        device->simulate_device_loss();
+        device->reset_null_stats();
+        CONJURE_CHECK_ERROR(instance.render(render_scene()), rhi::rhi_error::DEVICE_LOST);
+        CHECK(device->null_stats()->textureClears == 0);
+        CHECK(device->null_stats()->acquires == 0);
+        created.value().reset();
+    }
+
+    TEST_CASE("renderer - an RGBA8_UNORM swapchain is drawn through the blit and its ImGui backend targets it") {
+        // Code sweep F400 option B (the editor's swapchain): the tonemap writes its transient RGBA8_SRGB LDR
+        // and the blit encodes into the back buffer, so the back buffer never holds linear values. NVRHI's
+        // validation layer checks every pipeline against its framebuffer's formats, so no ERROR also means
+        // the blit and the ImGui pipeline were built for RGBA8_UNORM.
+        log_capture logs = {};
+        std::unique_ptr<rhi::device> device = make_device();
+        std::unique_ptr<rhi::shader_library> shaders = open_shaders(*device);
+        rhi::swapchain_desc swapchainDesc = {};
+        swapchainDesc.width = 64;
+        swapchainDesc.height = 32;
+        swapchainDesc.format = rhi::texture_format::RGBA8_UNORM;
+        core::result<std::unique_ptr<rhi::swapchain>> swapchain = rhi::swapchain::create(
+          *device,
+          rhi::native_window(),
+          swapchainDesc
+        );
+        CONJURE_REQUIRE_OK(swapchain);
+        renderer_desc desc = headless_desc(*device, *shaders);
+        desc.swapchain = swapchain.value().get();
+        desc.enableImGui = true;
+        core::result<std::unique_ptr<renderer_type>> created = renderer_type::create(desc);
+        CONJURE_REQUIRE_OK(created);
+        renderer_type &instance = *created.value();
+#if defined(CONJURE_BUILD_EDITOR) && CONJURE_BUILD_EDITOR
+        REQUIRE(instance.imgui() != nullptr);
+        CHECK(instance.imgui()->target_format() == rhi::texture_format::RGBA8_UNORM);
+#endif
+        instance.set_back_buffer_clear(math::vec4(0.25f, 0.5f, 0.75f, 1.0f));
+        render_scene scene = {};
+        scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 5.0f), math::vec3(0.0f), render_target_id()));
+        CONJURE_REQUIRE_OK(instance.render(scene));
+        CHECK(instance.stats().viewsRendered == 1);
+        CHECK(instance.stats().executed("tonemap"));
+        CHECK(instance.stats().executed("blit"));
+        CHECK(instance.stats().backBufferCleared);
         CHECK(logs.count(core::log_level::ERR) == 0);
         created.value().reset();
     }

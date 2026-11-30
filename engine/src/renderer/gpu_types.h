@@ -35,6 +35,7 @@ namespace conjure::renderer::gpu {
     inline constexpr u32 VIEW_FLAG_AUTO_EXPOSURE = 16;
     inline constexpr u32 VIEW_FLAG_BLOOM = 32;
     inline constexpr u32 VIEW_FLAG_DEBUG_AO = 64;              // render_view::debugMode AMBIENT_OCCLUSION
+    inline constexpr u32 VIEW_FLAG_KEEP_COVERAGE_ALPHA = 128;  // view_flags::KEEP_COVERAGE_ALPHA
 
     inline constexpr u32 MATERIAL_FLAG_DOUBLE_SIDED = 1;
     inline constexpr u32 MATERIAL_FLAG_UNLIT = 2;
@@ -46,6 +47,11 @@ namespace conjure::renderer::gpu {
     inline constexpr u32 DRAW_FLAG_SCREEN_SPACE = 2;
     inline constexpr u32 DRAW_FLAG_POINT_SAMPLER = 4;
     inline constexpr u32 DRAW_FLAG_KARIS_AVERAGE = 8;
+
+    // imgui.hlsl declares its own push-constant block (CONJURE_IMGUI_CONSTANTS_SIZE, CONJURE_IMGUI_FLAG_*):
+    // it cannot include gpu_types.hlsli, whose draw_constants block sits at the same register.
+    inline constexpr u32 IMGUI_CONSTANTS_SIZE = 32;
+    inline constexpr u32 IMGUI_FLAG_ENCODE_SRGB = 1;
 
     /// <summary>
     /// Near plane of every local-light shadow projection (CONJURE_LOCAL_SHADOW_NEAR_PLANE in the HLSL
@@ -122,6 +128,21 @@ namespace conjure::renderer::gpu {
         f32 pad = 0.0f;
     };
 
+    /// <summary>
+    /// The push constants of imgui.hlsl: the display rectangle the vertices are projected from and the
+    /// per-draw flags (IMGUI_FLAG_ENCODE_SRGB). Scalars only, so the D3D12 and Vulkan layouts agree.
+    /// </summary>
+    struct imgui_constants {
+        f32 displayX = 0.0f;
+        f32 displayY = 0.0f;
+        f32 sizeX = 1.0f;
+        f32 sizeY = 1.0f;
+        u32 flags = 0;
+        u32 padding0 = 0;
+        u32 padding1 = 0;
+        u32 padding2 = 0;
+    };
+
     static_assert(sizeof(view_constants) == VIEW_CONSTANTS_SIZE, "gpu_view_constants is 1024 bytes");
     static_assert(offsetof(view_constants, cameraPosition) == 320, "gpu_view_constants::cameraPosition offset");
     static_assert(offsetof(view_constants, counts) == 368, "gpu_view_constants::counts offset");
@@ -145,6 +166,7 @@ namespace conjure::renderer::gpu {
     static_assert(sizeof(material_constants) == MATERIAL_CONSTANTS_SIZE, "gpu_material_constants is 64 bytes");
     static_assert(sizeof(draw_constants) == DRAW_CONSTANTS_SIZE, "gpu_draw_constants is 16 bytes");
     static_assert(sizeof(exposure_state) == EXPOSURE_STATE_SIZE, "gpu_exposure_state is 16 bytes");
+    static_assert(sizeof(imgui_constants) == IMGUI_CONSTANTS_SIZE, "imgui_constants is 32 bytes");
     static_assert(std::is_trivially_copyable_v<view_constants>, "view constants are uploaded verbatim");
     static_assert(std::is_trivially_copyable_v<instance>, "instances are uploaded verbatim");
 

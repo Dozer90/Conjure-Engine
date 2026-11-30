@@ -1140,6 +1140,7 @@ nav:
                   - "renderer": handbook/engine/renderer/renderer/renderer.md
                   - "renderer::create_tag": handbook/engine/renderer/renderer/renderer-create-tag.md
                   - "renderer_desc": handbook/engine/renderer/renderer/renderer-desc.md
+                  - "view_stats": handbook/engine/renderer/renderer/view-stats.md
               - "renderer_error.h": handbook/engine/renderer/renderer-error.md
               - "shader_asset.h":
                   - handbook/engine/renderer/shader-asset.md

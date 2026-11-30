@@ -51,7 +51,7 @@ struct renderer_access;
 <div class="function-declaration" id="function-is-render-target-colour-format-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> is_render_target_colour_format(
     <a href="../rhi/texture-format.html#symbol-texture-format">rhi::texture_format</a> format) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True for the colour formats a render target may use: <code>RGBA8_UNORM</code>, <code>RGBA8_SRGB</code>, <code>BGRA8_SRGB</code>, <code>RGBA16_FLOAT</code> and <code>R11G11B10_FLOAT</code>.</p>
+<p>True for the colour formats a render target may use: <code>RGBA8_UNORM</code>, <code>RGBA8_SRGB</code>, <code>BGRA8_SRGB</code>, <code>RGBA16_FLOAT</code> and <code>R11G11B10_FLOAT</code>. <code>RGBA8_UNORM</code> holds display-referred values: right for <code>read_back</code> and ImGui, wrong as a sprite&#x27;s texture (<code>render_target_desc::colourFormat</code>).</p>
 
 <!-- doc-content:notes:start -->
 

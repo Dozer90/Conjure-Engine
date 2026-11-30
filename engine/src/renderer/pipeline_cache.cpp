@@ -1,4 +1,5 @@
 #include "renderer/pipeline_cache.h"
+#include "renderer/display_encoding.h"
 #include "renderer/gpu_types.h"
 #include "renderer/shader_program_loader.h"
 #include "conjure/renderer/debug_draw.h"
@@ -64,7 +65,11 @@ namespace {
         std::string_view vertexDefines = "";
     };
 
-    constexpr program_key BLIT_PROGRAM = {"blit", "", ""};
+    // The blit into a target that takes the sample as it is, and the one into a target that stores display values
+    // the hardware does not encode (shader_encodes_srgb). Their vertex stages are the same blob.
+    constexpr program_key BLIT_PROGRAM = {"blit", "ENCODE_SRGB=0", ""};
+    constexpr program_key ENCODING_BLIT_PROGRAM = {"blit", "ENCODE_SRGB=1", ""};
+    constexpr program_key CLEAR_PROGRAM = {"clear", "", ""};
 
     [[nodiscard]] program_key key_of(graphics_variant variant) noexcept {
         switch (variant) {
@@ -119,6 +124,13 @@ namespace {
                 break;
         }
         return {};
+    }
+
+    /// <summary>
+    /// The program of a key, looked up in shader_asset's built-in table without a shader library.
+    /// </summary>
+    [[nodiscard]] core::result<shader_asset> find_program(const program_key &key) {
+        return shader_asset::find_built_in(key.name, key.pixelDefines, key.vertexDefines);
     }
 
     /// <summary>
@@ -252,7 +264,9 @@ core::result<std::unique_ptr<pipeline_cache>> pipeline_cache::create(
     for (usize index = 0; index < COMPUTE_COUNT; ++index) {
         CONJURE_TRY(cache->create_compute(static_cast<compute_variant>(index)));
     }
+    // The two blit programs differ in their pixel stage only: both pipelines share the plain one's vertex shader.
     CONJURE_TRY_ASSIGN(const shader_asset blitProgram, resolve(shaders, BLIT_PROGRAM));
+    CONJURE_TRY_ASSIGN(const shader_asset encodingBlitProgram, resolve(shaders, ENCODING_BLIT_PROGRAM));
     CONJURE_TRY_ASSIGN(
       cache->mBlitVertex,
       create_program_shader(device, shaders, blitProgram, nvrhi::ShaderType::Vertex)
@@ -261,21 +275,40 @@ core::result<std::unique_ptr<pipeline_cache>> pipeline_cache::create(
       cache->mBlitPixel,
       create_program_shader(device, shaders, blitProgram, nvrhi::ShaderType::Pixel)
     );
+    CONJURE_TRY_ASSIGN(
+      cache->mBlitPixelEncode,
+      create_program_shader(device, shaders, encodingBlitProgram, nvrhi::ShaderType::Pixel)
+    );
+    CONJURE_TRY_ASSIGN(const shader_asset clearProgram, resolve(shaders, CLEAR_PROGRAM));
+    CONJURE_TRY_ASSIGN(
+      cache->mClearVertex,
+      create_program_shader(device, shaders, clearProgram, nvrhi::ShaderType::Vertex)
+    );
+    CONJURE_TRY_ASSIGN(
+      cache->mClearPixel,
+      create_program_shader(device, shaders, clearProgram, nvrhi::ShaderType::Pixel)
+    );
     return cache;
 }
 
 core::result<shader_asset> pipeline_cache::program_of(graphics_variant variant) {
-    const program_key key = key_of(variant);
-    return shader_asset::find_built_in(key.name, key.pixelDefines, key.vertexDefines);
+    return find_program(key_of(variant));
 }
 
 core::result<shader_asset> pipeline_cache::program_of(compute_variant variant) {
-    const program_key key = key_of(variant);
-    return shader_asset::find_built_in(key.name, key.pixelDefines, key.vertexDefines);
+    return find_program(key_of(variant));
 }
 
 core::result<shader_asset> pipeline_cache::blit_program() {
-    return shader_asset::find_built_in(BLIT_PROGRAM.name, BLIT_PROGRAM.pixelDefines, BLIT_PROGRAM.vertexDefines);
+    return find_program(BLIT_PROGRAM);
+}
+
+core::result<shader_asset> pipeline_cache::encoding_blit_program() {
+    return find_program(ENCODING_BLIT_PROGRAM);
+}
+
+core::result<shader_asset> pipeline_cache::clear_program() {
+    return find_program(CLEAR_PROGRAM);
 }
 
 core::result<nvrhi::ShaderHandle> pipeline_cache::create_vertex_shader(graphics_variant variant) {
@@ -609,7 +642,7 @@ core::result<nvrhi::IGraphicsPipeline *> pipeline_cache::blit(rhi::texture_forma
     }
     nvrhi::GraphicsPipelineDesc desc = {};
     desc.VS = mBlitVertex;
-    desc.PS = mBlitPixel;
+    desc.PS = shader_encodes_srgb(targetFormat) ? mBlitPixelEncode : mBlitPixel;
     desc.primType = nvrhi::PrimitiveType::TriangleList;
     desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
     desc.renderState.rasterState.scissorEnable = true;
@@ -628,5 +661,35 @@ core::result<nvrhi::IGraphicsPipeline *> pipeline_cache::blit(rhi::texture_forma
     ++mPipelinesCreated;
     nvrhi::IGraphicsPipeline *raw = pipeline.Get();
     mBlit.emplace(static_cast<u8>(targetFormat), std::move(pipeline));
+    return raw;
+}
+
+core::result<nvrhi::IGraphicsPipeline *> pipeline_cache::clear(rhi::texture_format targetFormat) {
+    const auto found = mClear.find(static_cast<u8>(targetFormat));
+    if (found != mClear.end()) {
+        return found->second.Get();
+    }
+    // A clear writes every pixel unconditionally: no blending, no depth, no culling of the one triangle.
+    nvrhi::GraphicsPipelineDesc desc = {};
+    desc.VS = mClearVertex;
+    desc.PS = mClearPixel;
+    desc.primType = nvrhi::PrimitiveType::TriangleList;
+    desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
+    desc.renderState.rasterState.scissorEnable = true;
+    desc.renderState.depthStencilState = depth_state(false, false, nvrhi::ComparisonFunc::Always);
+    desc.bindingLayouts.push_back(mLayouts->clear);
+    nvrhi::FramebufferInfo info = {};
+    info.addColorFormat(rhi::to_nvrhi_format(targetFormat));
+    nvrhi::GraphicsPipelineHandle pipeline = mDevice->createGraphicsPipeline(desc, info);
+    if (pipeline == nullptr) {
+        return core::make_error(
+          renderer_error::PIPELINE_CREATION_FAILED,
+          "clear pipeline for {} was refused by the device",
+          rhi::to_string(targetFormat)
+        );
+    }
+    ++mPipelinesCreated;
+    nvrhi::IGraphicsPipeline *raw = pipeline.Get();
+    mClear.emplace(static_cast<u8>(targetFormat), std::move(pipeline));
     return raw;
 }

@@ -25,6 +25,7 @@
 #include "conjure/rhi/swapchain.h"
 #include "conjure/rhi/texture_format.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdlib>
@@ -176,8 +177,8 @@ namespace {
 
     /// <summary>
     /// A render target colour format, its name for CAPTURE, and the byte a linear 0.5 reads back as from it:
-    /// sRGB-encoded for the sRGB formats and for RGBA16_FLOAT (read_back encodes a float target as sRGB),
-    /// linear for RGBA8_UNORM.
+    /// sRGB-encoded for the sRGB formats, for RGBA16_FLOAT (read_back encodes a float target as sRGB) and for
+    /// RGBA8_UNORM, which holds display values its blit encodes in the shader (code sweep F400 option B).
     /// </summary>
     struct target_format_case {
         rhi::texture_format format = rhi::texture_format::RGBA8_SRGB;
@@ -834,6 +835,122 @@ TEST_SUITE("renderer/gpu") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("regression - code sweep F400 [gpu] an RGBA8_UNORM target holds the display values an sRGB one does") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        // The editor's swapchain is RGBA8_UNORM: the blit into it encodes sRGB in the shader (ENCODE_SRGB=1)
+        // where an RGBA8_SRGB target is encoded by the hardware. The same view into both kinds of target must
+        // read back the same bytes; a blit that copied the linear sample would read back far darker mid-tones.
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id srgb = make_target(*fixture, TARGET_SIZE);
+        const render_target_id unorm = make_target(*fixture, TARGET_SIZE, true, rhi::texture_format::RGBA8_UNORM);
+        const mesh_asset sphereMesh = mesh_asset::uv_sphere(1.0f, 32, 64);
+        const gpu_mesh_id sphere = fixture->upload_mesh(test_asset_id(1), sphereMesh);
+        const gpu_material_id material = fixture->upload_material(test_asset_id(2), white_rough());
+
+        render_scene scene = {};
+        render_view view = look_at_view(math::vec3(0.0f, 0.0f, 5.0f), math::vec3(0.0f), srgb, 0.6f);
+        view.flags = view_flags::NO_POST_PROCESS;
+        scene.views.push_back(view);
+        view.target = unorm;
+        scene.views.push_back(view);
+        scene.meshes.push_back(instance_at(sphere, material, math::vec3(0.0f), sphereMesh.bounds()));
+        light sun = {};
+        sun.type = light_type::DIRECTIONAL;
+        sun.direction = math::vec3(0.0f, 0.0f, -1.0f);
+        sun.intensity = math::HALF_PI;
+        sun.castsShadows = false;
+        scene.lights.push_back(sun);
+        scene.shadows.enabled = false;
+        scene.ssao.enabled = false;
+
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().viewsRendered == 2);
+        CHECK(fixture->stats().count("blit") == 1);   // only the UNORM target needs one
+        core::result<core::image> srgbImage = fixture->read_back(srgb);
+        core::result<core::image> unormImage = fixture->read_back(unorm);
+        CONJURE_REQUIRE_OK(srgbImage);
+        CONJURE_REQUIRE_OK(unormImage);
+
+        // Byte for byte, up to the rounding of the hardware encoder against the shader's.
+        i32 largestDifference = 0;
+        u32 midTones = 0;
+        for (u32 y = 0; y < TARGET_SIZE.y; ++y) {
+            for (u32 x = 0; x < TARGET_SIZE.x; ++x) {
+                const core::rgba8 expected = srgbImage.value().pixel(x, y);
+                const core::rgba8 actual = unormImage.value().pixel(x, y);
+                largestDifference = std::max(largestDifference, std::abs(i32{expected.r} - i32{actual.r}));
+                largestDifference = std::max(largestDifference, std::abs(i32{expected.g} - i32{actual.g}));
+                largestDifference = std::max(largestDifference, std::abs(i32{expected.b} - i32{actual.b}));
+                largestDifference = std::max(largestDifference, std::abs(i32{expected.a} - i32{actual.a}));
+                midTones += (expected.g > 40 && expected.g < 220) ? 1u : 0u;
+            }
+        }
+        CHECK(largestDifference <= 1);
+        // The comparison means something: the shaded sphere covers many mid-tone pixels, where a linear copy
+        // would differ by far more than one step (linear 0.5 is sRGB 188, not 128).
+        CHECK(midTones > 500);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("regression - code sweep F374 [gpu] a UNORM swapchain clears, blits and presents under the debug layer") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        // The editor's presentation on a real D3D12 device: the back-buffer clear before the views, the encoding
+        // blit into the UNORM back buffer, present. The debug layer's messages reach the log, so a clear in the
+        // wrong resource state or a pipeline built for another format fails the case.
+        log_capture logs = {};
+        rhi::device_desc deviceDesc = software_device_desc();
+        deviceDesc.enableDebugLayer = true;
+        core::result<std::unique_ptr<rhi::device>> device = rhi::device::create(deviceDesc);
+        CONJURE_REQUIRE_OK(device);
+        std::unique_ptr<rhi::shader_library> shaders = open_shaders(*device.value());
+        rhi::swapchain_desc swapchainDesc = {};
+        swapchainDesc.width = 160;
+        swapchainDesc.height = 96;
+        swapchainDesc.format = rhi::texture_format::RGBA8_UNORM;
+        core::result<std::unique_ptr<rhi::swapchain>> swapchain = rhi::swapchain::create(
+          *device.value(),
+          rhi::native_window(),
+          swapchainDesc
+        );
+        CONJURE_REQUIRE_OK(swapchain);
+        renderer_desc desc = headless_desc(*device.value(), *shaders);
+        desc.swapchain = swapchain.value().get();
+        core::result<std::unique_ptr<renderer_type>> created = renderer_type::create(desc);
+        CONJURE_REQUIRE_OK(created);
+        renderer_type &instance = *created.value();
+        instance.set_back_buffer_clear(math::vec4(30.0f / 255.0f, 31.0f / 255.0f, 36.0f / 255.0f, 1.0f));
+
+        const mesh_asset sphereMesh = mesh_asset::uv_sphere(1.0f, 16, 32);
+        const gpu_mesh_id sphere = instance.upload_mesh(test_asset_id(1), sphereMesh);
+        const gpu_material_id material = instance.upload_material(test_asset_id(2), white_rough());
+        render_scene scene = {};
+        render_view view = look_at_view(math::vec3(0.0f, 0.0f, 5.0f), math::vec3(0.0f), render_target_id(), 0.6f);
+        view.viewport = math::urect{20, 10, 100, 70};   // the clear shows around it
+        scene.views.push_back(view);
+        scene.meshes.push_back(instance_at(sphere, material, math::vec3(0.0f), sphereMesh.bounds()));
+        light sun = {};
+        sun.type = light_type::DIRECTIONAL;
+        sun.direction = math::vec3(0.0f, 0.0f, -1.0f);
+        sun.intensity = math::HALF_PI;
+        scene.lights.push_back(sun);
+
+        // More frames than back buffers, and one without a view: every buffer is cleared and presented.
+        for (u32 frame = 0; frame < 4; ++frame) {
+            CONJURE_REQUIRE_OK(instance.render(scene));
+            CHECK(instance.stats().backBufferCleared);
+            CHECK(instance.stats().executed("blit"));
+        }
+        CONJURE_REQUIRE_OK(instance.render(render_scene()));
+        CHECK(instance.stats().backBufferCleared);
+        CHECK_FALSE(device.value()->is_lost());
+        CHECK(logs.count(core::log_level::ERR) == 0);
+
+        created.value().reset();
+        swapchain.value().reset();
+    }
+
     TEST_CASE("regression - code sweep F104 [gpu] a submitted view shows the scene in its own render target") {
         CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
         // What the editor's viewport does: the scene's own camera draws to the swapchain while a second view,
@@ -1273,11 +1390,12 @@ TEST_SUITE("renderer/gpu") {
         log_capture logs = {};
         headless_renderer fixture = make_headless_renderer(true);
         // The tonemap writes an RGBA8_SRGB target itself; the other formats take the blit, BGRA8_SRGB as into a
-        // swapchain back buffer (which cannot be read back). R11G11B10_FLOAT has no alpha to check.
+        // swapchain back buffer (which cannot be read back), RGBA8_UNORM as into the editor's swapchain (its blit
+        // encodes sRGB, code sweep F400 option B). R11G11B10_FLOAT has no alpha to check.
         const std::array<target_format_case, 4> formats = {{
           {rhi::texture_format::RGBA8_SRGB, "RGBA8_SRGB", 188},
           {rhi::texture_format::BGRA8_SRGB, "BGRA8_SRGB", 188},
-          {rhi::texture_format::RGBA8_UNORM, "RGBA8_UNORM", 128},
+          {rhi::texture_format::RGBA8_UNORM, "RGBA8_UNORM", 188},
           {rhi::texture_format::RGBA16_FLOAT, "RGBA16_FLOAT", 188},
         }};
         std::array<render_target_id, 4> targets = {};
@@ -1465,6 +1583,94 @@ TEST_SUITE("renderer/gpu") {
             CHECK(farCorner == corner);
             // A solid surface covers the background completely: the quad reads as in the black view.
             CHECK(centre == blackCentre);
+        }
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("render_view - KEEP_COVERAGE_ALPHA leaves the image transparent where nothing drew, without the "
+              "background [gpu]") {
+        // The editor's Scene panel paints its themed backdrop and grid under its picture (04_editor.md 3.15): its
+        // view keeps the coverage as alpha, while every other view, the Scene view's screenshots included, stays
+        // opaque over its background (real-window RW2).
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        // The tonemap's own RGBA8_SRGB target, and RGBA8_UNORM through the encoding blit (code sweep F400 option B).
+        constexpr core::rgba8 GREY = {30, 31, 36, 255};
+        const std::array<target_format_case, 2> formats = {{
+          {rhi::texture_format::RGBA8_SRGB, "RGBA8_SRGB", 0},
+          {rhi::texture_format::RGBA8_UNORM, "RGBA8_UNORM", 0},
+        }};
+        std::array<render_target_id, 2> coverageTargets = {};
+        for (usize index = 0; index < formats.size(); ++index) {
+            coverageTargets[index] = make_target(*fixture, TARGET_SIZE, true, formats[index].format);
+        }
+        const render_target_id opaqueTarget = make_target(*fixture, TARGET_SIZE);
+        const mesh_asset quadMesh = mesh_asset::quad(0.5f);
+        const gpu_mesh_id quad = fixture->upload_mesh(test_asset_id(1), quadMesh);
+        material_asset white = {};
+        white.desc().unlit = true;
+        const gpu_material_id whiteMaterial = fixture->upload_material(test_asset_id(2), white);
+
+        render_scene scene = {};
+        scene.meshes.push_back(instance_at(quad, whiteMaterial, math::vec3(0.0f), quadMesh.bounds()));
+        scene.ssao.enabled = false;
+        scene.shadows.enabled = false;
+        view_flags flags = view_flags::NO_POST_PROCESS;
+        SUBCASE("without post-processing, as the 2D Scene view draws") {}
+        SUBCASE("post-processed with automatic exposure, bloom and ACES, as the 3D Scene view draws") {
+            flags = view_flags::NONE;
+            scene.postProcess.exposure = exposure_mode::AUTOMATIC;
+            scene.postProcess.bloomEnabled = true;
+            scene.postProcess.tonemap = tonemap_operator::ACES_FITTED;
+        }
+        CAPTURE(flags == view_flags::NONE);
+        render_view view = look_at_view(math::vec3(0.0f, 0.0f, 6.0f), math::vec3(0.0f), opaqueTarget, 0.9f);
+        view.flags = flags;
+        view.background = GREY;
+        scene.views.push_back(view);
+        view.flags = flags | view_flags::KEEP_COVERAGE_ALPHA;
+        for (const render_target_id target : coverageTargets) {
+            view.target = target;
+            scene.views.push_back(view);
+        }
+        const core::image opaque = render_and_read(*fixture, scene, opaqueTarget);
+        CHECK(fixture->stats().viewsRendered == formats.size() + 1);
+
+        const math::mat4 clipFromWorld = clip_from_world_of(view);
+        const core::rgba8 opaqueCentre = pixel_at(opaque, clipFromWorld, math::vec3(0.0f));
+        // Without the flag: opaque, the background where nothing drew (bloom spilling past the quad adds to it when
+        // post-processed, so the exact grey is checked without).
+        CHECK(translucent_pixel_count(opaque) == 0);
+        CHECK(opaqueCentre.a == 255);
+        if (flags != view_flags::NONE) {
+            CHECK(opaque.pixel(2, 2) == GREY);
+        }
+        for (usize index = 0; index < formats.size(); ++index) {
+            CAPTURE(formats[index].name);
+            core::result<core::image> readBack = fixture->read_back(coverageTargets[index]);
+            CONJURE_REQUIRE_OK(readBack);
+            const core::image &image = readBack.value();
+            const core::rgba8 corner = image.pixel(2, 2);
+            const core::rgba8 farCorner = image.pixel(TARGET_SIZE.x - 3, TARGET_SIZE.y - 3);
+            const core::rgba8 centre = pixel_at(image, clipFromWorld, math::vec3(0.0f));
+            CAPTURE(static_cast<i32>(corner.r));
+            CAPTURE(static_cast<i32>(corner.a));
+            CAPTURE(static_cast<i32>(centre.r));
+            CAPTURE(static_cast<i32>(centre.a));
+            // Where nothing drew: no coverage and no background, so what lies under the picture shows.
+            CHECK(corner.a == 0);
+            CHECK(farCorner.a == 0);
+            CHECK(translucent_pixel_count(image) > 0);
+            // A solid surface is fully covered.
+            CHECK(centre.a == 255);
+            if (flags == view_flags::NONE) {
+                continue;
+            }
+            // Colour is untouched without post-processing: nothing where nothing drew, not the grey, and the quad
+            // reads as in the opaque view.
+            CHECK(corner == core::rgba8{0, 0, 0, 0});
+            CHECK(centre == opaqueCentre);
         }
         CHECK(logs.count(core::log_level::ERR) == 0);
     }

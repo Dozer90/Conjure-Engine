@@ -26,6 +26,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The pipeline cache, the shader program loader, the binding layouts and the binding set cache
@@ -98,6 +99,12 @@ TEST_SUITE("renderer/pipeline_cache") {
         CHECK(layouts.exposureAdapt != nullptr);
         CHECK(layouts.bloom != nullptr);
         CHECK(layouts.imgui != nullptr);
+        REQUIRE(layouts.clear != nullptr);
+        // The clear's layout holds the 16-byte push constant block at b1 and nothing else.
+        REQUIRE(layouts.clear->getDesc()->bindings.size() == 1);
+        CHECK(layouts.clear->getDesc()->bindings[0].type == nvrhi::ResourceType::PushConstants);
+        CHECK(layouts.clear->getDesc()->bindings[0].slot == 1);
+        CHECK(layouts.clear->getDesc()->bindings[0].size == 16);
         CHECK(layouts.meshView->getDesc()->registerSpaceIsDescriptorSet);
         CHECK(layouts.material->getDesc()->registerSpace == 1);
         CHECK(layouts.meshView->getDesc()->registerSpace == 0);
@@ -110,7 +117,7 @@ TEST_SUITE("renderer/pipeline_cache") {
         }
         CHECK(sawConstants);
         CHECK(sawPush);
-        CHECK(device->null_stats()->bindingLayoutsCreated == 10);
+        CHECK(device->null_stats()->bindingLayoutsCreated == 11);
     }
 
     TEST_CASE(
@@ -241,6 +248,30 @@ TEST_SUITE("renderer/pipeline_cache") {
         CHECK(fixture.pipelines->pipeline_count() == before + 4);
     }
 
+    TEST_CASE("pipeline_cache - only the blit into an RGBA8_UNORM target encodes sRGB in its pixel shader") {
+        // Code sweep F400 option B: the editor's swapchain is RGBA8_UNORM, which stores display values the
+        // hardware does not encode, so its blit runs the ENCODE_SRGB=1 permutation. Every other target either
+        // encodes in hardware (*_SRGB) or holds linear values (float) and takes the sample as it is.
+        cache_fixture fixture = {};
+        const auto pixelShaderName = [&](rhi::texture_format format) -> std::string {
+            core::result<nvrhi::IGraphicsPipeline *> pipeline = fixture.pipelines->blit(format);
+            REQUIRE(pipeline.has_value());
+            REQUIRE(pipeline.value()->getDesc().PS != nullptr);
+            return pipeline.value()->getDesc().PS->getDesc().debugName;
+        };
+        CHECK(pixelShaderName(rhi::texture_format::RGBA8_UNORM).find("ENCODE_SRGB=1") != std::string::npos);
+        CHECK(pixelShaderName(rhi::texture_format::RGBA8_SRGB).find("ENCODE_SRGB=0") != std::string::npos);
+        CHECK(pixelShaderName(rhi::texture_format::BGRA8_SRGB).find("ENCODE_SRGB=0") != std::string::npos);
+        CHECK(pixelShaderName(rhi::texture_format::RGBA16_FLOAT).find("ENCODE_SRGB=0") != std::string::npos);
+        CHECK(pixelShaderName(rhi::texture_format::R11G11B10_FLOAT).find("ENCODE_SRGB=0") != std::string::npos);
+        // The two permutations share the vertex shader and differ only in the pixel stage.
+        const nvrhi::IGraphicsPipeline *encoding = fixture.pipelines->blit(rhi::texture_format::RGBA8_UNORM).value();
+        const nvrhi::IGraphicsPipeline *plain = fixture.pipelines->blit(rhi::texture_format::RGBA8_SRGB).value();
+        CHECK(encoding->getDesc().VS == plain->getDesc().VS);
+        CHECK(encoding->getDesc().PS != plain->getDesc().PS);
+        CHECK(encoding->getFramebufferInfo().colorFormats[0] == nvrhi::Format::RGBA8_UNORM);
+    }
+
     TEST_CASE("pipeline_cache - a missing shader fails creation with SHADER_NOT_FOUND naming the key") {
         temp_directory directory("pipeline_shaders");
         std::unique_ptr<rhi::device> device = renderer_support::make_device();
@@ -312,26 +343,59 @@ TEST_SUITE("renderer/pipeline_cache") {
         CONJURE_CHECK_ERROR(pipeline_cache::program_of(compute_variant::COUNT), core::error_code::NOT_FOUND);
     }
 
-    TEST_CASE("pipeline_cache - the blit pipelines are created from the blit program of the built-in table") {
+    TEST_CASE("pipeline_cache - the blit pipelines are created from the blit programs of the built-in table") {
+        // Code sweep F400 option B: an RGBA8_UNORM target takes the encoding blit (ENCODE_SRGB=1), every other
+        // target the plain one. Both share the plain program's vertex stage.
         cache_fixture fixture = {};
-        const core::result<shader_asset> program = pipeline_cache::blit_program();
+        const core::result<shader_asset> plainProgram = pipeline_cache::blit_program();
+        CONJURE_REQUIRE_OK(plainProgram);
+        const core::result<shader_asset> encodingProgram = pipeline_cache::encoding_blit_program();
+        CONJURE_REQUIRE_OK(encodingProgram);
+        const shader_program_desc &plain = plainProgram.value().desc();
+        const shader_program_desc &encoding = encodingProgram.value().desc();
+        CHECK(plain.name == "blit");
+        CHECK(encoding.name == "blit");
+        const std::array<std::pair<rhi::texture_format, const shader_program_desc *>, 2> blits = {{
+          {rhi::texture_format::RGBA8_SRGB, &plain},
+          {rhi::texture_format::RGBA8_UNORM, &encoding},
+        }};
+        for (const auto &[format, program] : blits) {
+            CAPTURE(rhi::to_string(format));
+            core::result<nvrhi::IGraphicsPipeline *> blit = fixture.pipelines->blit(format);
+            CONJURE_REQUIRE_OK(blit);
+            const nvrhi::GraphicsPipelineDesc &pipeline = blit.value()->getDesc();
+            REQUIRE(pipeline.VS != nullptr);
+            REQUIRE(pipeline.PS != nullptr);
+            CHECK(pipeline.VS->getDesc().debugName == stage_name(plain.name, plain.vertexEntry, plain.vertexDefines));
+            CHECK(
+              pipeline.PS->getDesc().debugName == stage_name(program->name, program->pixelEntry, program->pixelDefines)
+            );
+        }
+    }
+
+    TEST_CASE("pipeline_cache - the clear pipelines are created from the clear program of the built-in table") {
+        cache_fixture fixture = {};
+        const core::result<shader_asset> program = pipeline_cache::clear_program();
         CONJURE_REQUIRE_OK(program);
         const shader_program_desc &desc = program.value().desc();
-        CHECK(desc.name == "blit");
-        core::result<nvrhi::IGraphicsPipeline *> blit = fixture.pipelines->blit(rhi::texture_format::RGBA8_UNORM);
-        CONJURE_REQUIRE_OK(blit);
-        const nvrhi::GraphicsPipelineDesc &pipeline = blit.value()->getDesc();
+        CHECK(desc.name == "clear");
+        core::result<nvrhi::IGraphicsPipeline *> clear = fixture.pipelines->clear(rhi::texture_format::RGBA8_UNORM);
+        CONJURE_REQUIRE_OK(clear);
+        const nvrhi::GraphicsPipelineDesc &pipeline = clear.value()->getDesc();
         REQUIRE(pipeline.VS != nullptr);
         REQUIRE(pipeline.PS != nullptr);
         CHECK(pipeline.VS->getDesc().debugName == stage_name(desc.name, desc.vertexEntry, desc.vertexDefines));
         CHECK(pipeline.PS->getDesc().debugName == stage_name(desc.name, desc.pixelEntry, desc.pixelDefines));
     }
 
-    TEST_CASE("pipeline_cache - the variants, the blit and the ImGui backend use every built-in program") {
-        // The table lists what the renderer loads: every entry is the program of a variant, the blit, or the
-        // one program imgui_renderer.cpp resolves by name in editor builds. Interim exception, removed by
-        // anti-aliasing lane L3 when it maps its variants to them: the four anti-aliasing programs are listed
-        // ahead of the pipelines that will load them, so they are checked to exist and to be still unused.
+    TEST_CASE(
+      "pipeline_cache - the variants, the blits, the clear and the ImGui backend use every built-in program"
+    ) {
+        // The table lists what the renderer loads: every entry is the program of a variant, one of the two blits,
+        // the back-buffer clear, or the one program imgui_renderer.cpp resolves by name in editor builds. Interim
+        // exception, removed by anti-aliasing lane L3 when it maps its variants to them: the four anti-aliasing
+        // programs are listed ahead of the pipelines that will load them, so they are checked to exist and to be
+        // still unused.
         // The second check fails as soon as L3 maps them, and L3 then deletes antiAliasingPrograms and its branch.
         const std::array<std::string_view, 4> antiAliasingPrograms = {{
           "light_cull_msaa", "msaa_depth_resolve", "msaa_hdr_resolve", "fxaa",
@@ -355,9 +419,13 @@ TEST_SUITE("renderer/pipeline_cache") {
             CONJURE_REQUIRE_OK(program);
             used.push_back(program.value().desc());
         }
-        const core::result<shader_asset> blit = pipeline_cache::blit_program();
-        CONJURE_REQUIRE_OK(blit);
-        used.push_back(blit.value().desc());
+        const std::array<core::result<shader_asset>, 3> drawPrograms = {
+          pipeline_cache::blit_program(), pipeline_cache::encoding_blit_program(), pipeline_cache::clear_program(),
+        };
+        for (const core::result<shader_asset> &program : drawPrograms) {
+            CONJURE_REQUIRE_OK(program);
+            used.push_back(program.value().desc());
+        }
         const core::result<shader_asset> imgui = shader_asset::find_built_in("imgui");
         CONJURE_REQUIRE_OK(imgui);
         used.push_back(imgui.value().desc());

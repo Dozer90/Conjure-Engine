@@ -9,7 +9,7 @@
 
 // The binding layouts of every pass (docs/design/02_renderer.md R2): classic NVRHI binding sets,
 // registerSpaceIsDescriptorSet = true everywhere, register space 0 for per-view / per-pass resources
-// plus the 16-byte push constant block, space 1 for the material set cached on the GPU material. The
+// plus the push constant block (16 bytes, 32 for imgui), space 1 for the material set cached on the GPU material. The
 // slots mirror the register declarations of the shaders (mesh_pass.hlsli and the pass sources).
 
 namespace conjure::renderer {
@@ -26,6 +26,7 @@ namespace conjure::renderer {
         nvrhi::BindingLayoutHandle exposureAdapt = nullptr;
         nvrhi::BindingLayoutHandle bloom = nullptr;             // bloom_down and bloom_up
         nvrhi::BindingLayoutHandle imgui = nullptr;
+        nvrhi::BindingLayoutHandle clear = nullptr;             // clear.hlsl: the push constant block alone
 
         /// <summary>
         /// Creates every layout. Fails with renderer_error::PIPELINE_CREATION_FAILED naming the layout

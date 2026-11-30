@@ -26,12 +26,12 @@ rhi (wave 2): device / swapchain / shader_library over nvrhi backends null | d3d
 | # | Decision | Rationale |
 |---|---|---|
 | R1 | **Forward renderer with a depth + normal prepass and tiled (16x16) compute light culling.** No G-buffer. Reverse-Z `D32_FLOAT`, finite far plane. Single `RGBA16_FLOAT` HDR colour target. | One shading path for opaque, alpha-masked, blended and world-space sprites; 2D and 3D share a pipeline. The prepass feeds SSAO (depth + normals) and the light culler, and removes forward overdraw. Clustered culling was rejected for v1: tiled is half the code and the pass is isolated so clustered can replace it later. |
-| R2 | **Classic NVRHI binding sets, no bindless in v1.** Set 0 (`space0`) = per-pass/per-view resources + push constants, set 1 (`space1`) = per-material binding set cached on the GPU material. One 16-byte push constant block per draw. `registerSpaceIsDescriptorSet = true` on every layout. | Identical behaviour on D3D12, Vulkan and MoltenVK. NVRHI's programming guide states descriptor tables keep no strong references and have no barrier tracking; that is exactly the class of lifetime bug a team of parallel implementers must not debug. Draws are sorted by (pipeline, material, mesh) and instanced, so a binding-set switch happens once per material run, not per instance; a few hundred `setGraphicsState` calls per frame is far inside budget for the 10,000-entity target. Bindless remains a v2 optimisation behind `material_binding` (see 11). |
+| R2 | **Classic NVRHI binding sets, no bindless in v1.** Set 0 (`space0`) = per-pass/per-view resources + push constants, set 1 (`space1`) = per-material binding set cached on the GPU material. One push constant block per draw: 16 bytes (`gpu_draw_constants`) for every scene and post pass and for the back-buffer clear, 32 bytes (`imgui_constants`: display rectangle plus flags) for imgui.hlsl (as built 2026-11-17, code sweep F400). `registerSpaceIsDescriptorSet = true` on every layout. | Identical behaviour on D3D12, Vulkan and MoltenVK. NVRHI's programming guide states descriptor tables keep no strong references and have no barrier tracking; that is exactly the class of lifetime bug a team of parallel implementers must not debug. Draws are sorted by (pipeline, material, mesh) and instanced, so a binding-set switch happens once per material run, not per instance; a few hundred `setGraphicsState` calls per frame is far inside budget for the 10,000-entity target. Bindless remains a v2 optimisation behind `material_binding` (see 11). |
 | R3 | **Render graph rebuilt every frame**: declaration order is execution order, dead passes are culled, transient textures are pooled by descriptor hash, **no memory aliasing**, **NVRHI automatic barriers stay enabled**. Static assets use permanent resource states. | Fewer than 40 passes per view; compile cost is microseconds. Aliasing and manual barriers are the two leading sources of GPU hazards; neither is needed at 1080p for this scope. Manual barriers are listed as a measured, future optimisation. |
 | R4 | **Double-buffered `render_scene` (AoS vectors) is the only ECS -> renderer bridge.** The renderer never touches the ECS. The engine module writes it; disjoint-range writes from jobs are supported through `allocate_meshes()`. | Clear ownership, trivially testable (tests build a `render_scene` by hand), and a render thread (area F) becomes a flip, not a redesign. |
 | R5 | **Render-thread ownership**: all NVRHI object creation, command recording and `render()` run on one thread (main thread in v1). Asset uploads are queued from any thread and flushed at the start of `render()`. Culling, sorting and instance-buffer filling are job-parallel over disjoint ranges. One command list per frame. | NVRHI permits concurrent recording of different command lists, but a single list in v1 removes ordering bugs; recording a few hundred draws is < 1 ms. Parallel recording is a v2 item. |
 | R6 | **All per-frame GPU data goes through `ICommandList::writeBuffer`** into persistent buffers (instances, lights, tile lists, sprites, debug lines) and volatile constant buffers for view/pass constants. No application-level ring buffers. | NVRHI's command-list upload manager recycles staging memory on fence completion and the copy executes in queue order before the frame's draws, so frame N's write cannot race frame N-1's reads. Removes an entire category of frames-in-flight bugs. |
-| R7 | **One PBR material model (glTF metallic-roughness).** Texture presence, double-sided, unlit, UV transform are **uniform-driven**. The only static shader permutation axis is `ALPHA_MASK` (forward PS, prepass PS, shadow PS). Blend mode is pipeline state, not a shader permutation. Every permutation is enumerated in CMake and created at `renderer::create` ("fail at init, never mid-frame"); the C++ list of what is loaded is `shader_asset`'s table (R18). | Branches on constant-buffer values are coherent and free; permutation explosion is the classic source of untested shader paths. |
+| R7 | **One PBR material model (glTF metallic-roughness).** Texture presence, double-sided, unlit, UV transform are **uniform-driven**. The static shader permutation axes are `ALPHA_MASK` (forward PS, prepass PS, shadow VS/PS) and `ENCODE_SRGB` on the blit PS, which encodes the linear LDR sample for an `RGBA8_UNORM` target such as the editor's swapchain (as built 2026-11-17, code sweep F400 option B). Blend mode is pipeline state, not a shader permutation. Every permutation is enumerated in CMake and created at `renderer::create` ("fail at init, never mid-frame"); the C++ list of what is loaded is `shader_asset`'s table (R18). | Branches on constant-buffer values are coherent and free; permutation explosion is the classic source of untested shader paths. |
 | R8 | **Vertex layout: two streams.** Stream 0 = position `RGB32_FLOAT` (12 B). Stream 1 = normal `RGBA16_SNORM` (w = tangent sign), tangent `RGBA16_SNORM`, uv0 `RG32_FLOAT`, uv1 `RG16_FLOAT`, colour `RGBA8_UNORM` (32 B). Indices `R32_UINT`. | Shadow and depth-only passes bind stream 0 only (one third of the bandwidth of an interleaved layout) while keeping full-precision positions and UV0. Meshes without colours get white, without uv1 get zero, so no permutations. |
 | R9 | **Shadows**: directional = 4 stabilised cascades in a `D32_FLOAT` `Texture2DArray` (2048^2 per slice, tunable), practical split lambda 0.7, texel snapping; spot/point = one 4096^2 `D32_FLOAT` atlas with a quadtree tile allocator (1024 / 512 / 256 tiles), point lights take 6 tiles. Filter is **per light**: `HARD`, `PCF` (16-tap rotated Poisson), `PCSS`; `DEFAULT` resolves to `shadow_settings::defaultFilter` so the editor can flip all lights at once. | Two shadow SRVs for the whole scene; fixed budgets mean no in-frame allocation; per-light filter lets the sun use PCSS while cheap point lights stay hard. |
 | R10 | **SSAO = GTAO-style horizon search at half resolution** (2 slices x 4 steps), 4x4 interleaved rotation pattern, separable depth-aware 4-tap blur, bilateral upsample in the forward shader. Output `R8_UNORM`. No temporal filter in v1. | Matches the brief; temporal filtering needs motion vectors and history, deferred to the TAA work item. |
@@ -162,6 +162,7 @@ struct light {
 | `gpu_shadow_matrix` | 64 B | structured `t2, space0` | one `clipFromWorld` per atlas tile (6 per point light) |
 | `gpu_material_constants` | 64 B | static CB `b0, space1` | baseColourFactor, emissiveFactor + strength, metallic, roughness, normalScale, occlusionStrength, alphaCutoff, textureFlags, flags (DOUBLE_SIDED, UNLIT), pad |
 | `gpu_draw_constants` | 16 B | push constants `b1, space0` | firstInstance, materialSlot, viewIndex, pad |
+| `imgui_constants` | 32 B | push constants `b1, space0` (imgui.hlsl only) | display rectangle (scale, translate), flags (`IMGUI_FLAG_ENCODE_SRGB`), pad |
 | `gpu_sprite_vertex` | 32 B | vertex stream | position (xyz), uv, colour (RGBA8), pad |
 | `gpu_debug_vertex` | 16 B | vertex stream | position, colour (RGBA8) |
 
@@ -232,7 +233,17 @@ the cascade or tile frustum. Sorting uses `core::radix_sort_u64`.
 1. `begin_frame`: `swapchain::acquire()` (if present), `device.run_garbage_collection()`,
    `transient_pool.end_frame()`, open the frame command list, `gpu_uploader.flush()` (texture/mesh/
    material/environment uploads and IBL bakes queued since the previous frame, bounded to 64 MB of
-   payload per frame; the remainder waits), `timer_queries.resolve_previous()`.
+   payload per frame; the remainder waits), `timer_queries.resolve_previous()`. As built (code sweep F374): with
+   a colour from `renderer::set_back_buffer_clear` the acquired back buffer is cleared to it right after the
+   command list opens, before every view and the ImGui pass (the editor clears to its theme's panel colour,
+   04_editor.md 3.14); the colour is display-referred and converted to the swapchain's encoding; unset, nothing
+   is cleared. The clear is `clearTextureFloat` where the back buffers can be transfer destinations
+   (`rhi::swapchain::back_buffer_transfer_destination`: always on D3D12, on Vulkan when the surface offers
+   `TRANSFER_DST`). Otherwise it is a render pass: `clear.hlsl`'s fullscreen triangle writes the same value from its
+   16-byte push constants (`pipeline_cache::clear`, layout `clear`, built for every swapchain at
+   `renderer::create`), one more draw call. The null device simulates such a surface with
+   `device_desc::nullBackBufferTransferDestination = false` and reports a transfer into its back buffers as an
+   error.
 2. `prepare`: resolve ids through `gpu_resource_cache`, write `gpu_instance` array (job-parallel
    fill of a CPU vector, one `writeBuffer`), build `gpu_light` array per view (clamp to
    `MAX_LIGHTS_PER_VIEW`, importance = `intensity * range^2 / distance^2`), allocate shadow atlas
@@ -387,6 +398,18 @@ colour id is stable across `resize_render_target`: the resize waits for the GPU,
 the new texture (`gpu_resource_cache::replace_external_texture`) and retires the replacement's id, so the handle
 the viewport registered once follows every panel resize (sweep-2026-11-12 F385).
 Shutdown destroys everything in `ImGui::GetPlatformIO().Textures`. ImGuizmo needs nothing extra.
+
+As built (code sweep F400, decision B): the editor's swapchain is `RGBA8_UNORM`, so ImGui's display-referred
+vertex colours land as authored and blend in sRGB space. A draw whose resolved texture samples as linear values
+(`display_encoding.h` `texture_samples_linear`: an `*_SRGB` texture such as a render target's colour, decoded to
+linear by the sampler, or a float one such as an `RGBA16_FLOAT` target or an HDR texture) sets a flag in the push
+constants (now 32 bytes) and `imgui.hlsl` encodes the texel to sRGB; the font atlas and UNORM textures pass
+through, and on an sRGB target nothing is converted. An `RGBA8_UNORM` render target therefore holds display values:
+`read_back` and ImGui show it right, a sprite sampling it as linear colour would encode it twice, so a target meant
+for a sprite uses `RGBA8_SRGB` or a float format (`render_target_desc::colourFormat`). Everything else the renderer writes into an `RGBA8_UNORM` target goes through the `blit`
+pass's `ENCODE_SRGB=1` permutation (the tonemapper writes its `RGBA8_SRGB` LDR first), so the back buffer never
+holds linear values. The backend declares itself (`BackendRendererName`, `RendererHasVtxOffset`) in a context
+created after it through `attach_to_current_context()`, which `engine::imgui_layer` calls on attach.
 
 ### 3.12 Shader build (`cmake/ConjureShaders.cmake`)
 
@@ -626,6 +649,12 @@ namespace conjure::rhi {
             [[nodiscard]] nvrhi::ITexture *back_buffer(std::uint32_t index) const noexcept;
             [[nodiscard]] std::uint32_t buffer_count() const noexcept;
             [[nodiscard]] std::uint32_t current_index() const noexcept;
+
+            /// <summary>
+            /// True when the back buffers accept transfers (clearTextureFloat, copies): always on D3D12, on Vulkan
+            /// when the surface offered TRANSFER_DST (as built, code sweep F374 review).
+            /// </summary>
+            [[nodiscard]] bool back_buffer_transfer_destination() const noexcept;
     };
 
     struct shader_key {
@@ -960,9 +989,12 @@ clamped and logged, so a bad scene never aborts a frame.
   `WaveLaneCountMinMax` (`Feature::TimerQueries` does not exist in the pinned NVRHI; timer queries
   are created and read as objects, `getTimerQueryTime` returns 0); `executeCommandLists` returns
   incrementing fence values; `mapStagingTexture` returns zero-filled memory. `null_swapchain` has `bufferCount`
-  stub textures and `acquire` cycles indices. `null_device::stats()` exposes `rhi::null_device_stats`
-  (resource creations by type, command-list submissions, draws, dispatches, debug-marker pass names) for
-  area H's recorder-style assertions.
+  stub textures and `acquire` cycles indices; created on a device whose `device_desc::nullBackBufferTransferDestination`
+  is false, it simulates a Vulkan surface without `TRANSFER_DST`: `back_buffer_transfer_destination()` is false and
+  the null command list reports a clear, copy, resolve or texture write into its back buffers as an error.
+  `null_device::stats()` exposes `rhi::null_device_stats` (resource creations by type, command-list submissions,
+  draws, dispatches, debug-marker pass names, the last float clear colour and push constant bytes) for area H's
+  recorder-style assertions.
 - On the null device the entire CPU path (extraction contract, uploads, id resolution, culling,
   cascades, atlas allocation, sorting, batching, graph compile/cull, pipeline creation from real
   compiled blobs, exposure math, glTF import, CPU IBL bake) runs identically and `render_stats` is

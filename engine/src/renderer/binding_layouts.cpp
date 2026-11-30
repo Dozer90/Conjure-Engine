@@ -139,10 +139,14 @@ core::result<binding_layouts> binding_layouts::create(nvrhi::IDevice &device) {
     CONJURE_TRY_ASSIGN(layouts.bloom, make_layout(device, bloom, "bloom"));
 
     nvrhi::BindingLayoutDesc imgui = base_layout(0);
-    imgui.addItem(nvrhi::BindingLayoutItem::PushConstants(1, 16));
+    imgui.addItem(nvrhi::BindingLayoutItem::PushConstants(1, gpu::IMGUI_CONSTANTS_SIZE));
     imgui.addItem(nvrhi::BindingLayoutItem::Texture_SRV(0));
     imgui.addItem(nvrhi::BindingLayoutItem::Sampler(0));
     CONJURE_TRY_ASSIGN(layouts.imgui, make_layout(device, imgui, "imgui"));
+
+    nvrhi::BindingLayoutDesc clear = base_layout(0);
+    clear.addItem(nvrhi::BindingLayoutItem::PushConstants(1, gpu::DRAW_CONSTANTS_SIZE));
+    CONJURE_TRY_ASSIGN(layouts.clear, make_layout(device, clear, "clear"));
 
     return layouts;
 }

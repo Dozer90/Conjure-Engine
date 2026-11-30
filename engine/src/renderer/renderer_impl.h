@@ -25,12 +25,14 @@
 
 #include "conjure/core/containers/flat_hash_map.h"
 #include "conjure/core/containers/slot_map.h"
+#include "conjure/core/math.h"
 #include "conjure/core/types.h"
 
 #include <nvrhi/nvrhi.h>
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <span>
 #include <thread>
 #include <vector>
@@ -147,6 +149,12 @@ namespace conjure::renderer {
         std::unique_ptr<blit_pass> blit = nullptr;
 
         ImDrawData *imguiDrawData = nullptr;
+        std::optional<math::vec4> backBufferClear = std::nullopt;     // set_back_buffer_clear(), display-referred
+        math::vec4 backBufferClearValue = math::vec4(0.0f);           // the same colour in the swapchain's encoding
+        // The render-pass clear of back buffers that cannot be transfer destinations (swapchain renderers only):
+        // the pipeline belongs to the pipeline cache, the binding set holds its push constants.
+        nvrhi::IGraphicsPipeline *backBufferClearPipeline = nullptr;
+        nvrhi::BindingSetHandle backBufferClearBindings = nullptr;
 #if defined(CONJURE_BUILD_EDITOR) && CONJURE_BUILD_EDITOR
         std::unique_ptr<imgui_renderer> imgui = nullptr;
 #endif

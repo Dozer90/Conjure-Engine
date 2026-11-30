@@ -52,7 +52,12 @@ enum class view_flags : u8 {
     // Local-light (atlas) shadows use only casters on this view's layerMask, as its cascades do, instead of
     // the union of the masks of the shadowing views that are not isolated; this view's mask stays out of that
     // union. Each change of caster set along the view order re-renders the atlas once. SKIP_SHADOWS wins.
-    ISOLATED_SHADOWS = 1 << 3
+    ISOLATED_SHADOWS = 1 << 3,
+    // The view's final image keeps the coverage the HDR frame carries as its alpha (0 where nothing drew, 1 under
+    // a solid surface or the sky) and render_view::background is not composited: for a picture shown over a
+    // backdrop of its own (the editor's Scene panel, whose themed backdrop and grid show where the scene drew
+    // nothing). Every other view's image is opaque.
+    KEEP_COVERAGE_ALPHA = 1 << 4
 };
 ```
 

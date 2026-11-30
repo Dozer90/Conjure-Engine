@@ -13,6 +13,10 @@
 // after the tonemap curve so the background is never exposed, bloomed or tonemapped (the HDR colour is
 // premultiplied, so this is "over" in display space; bloom spilling past an object still adds to it). The SCREEN
 // sprites drawn afterwards blend over the opaque image with premultiplied alpha, which keeps it at 1.
+//
+// The one exception is a view with view_flags::KEEP_COVERAGE_ALPHA (CONJURE_VIEW_FLAG_KEEP_COVERAGE_ALPHA): the
+// editor's Scene panel, which shows its picture over a themed backdrop and grid of its own. Its image keeps the
+// coverage as its alpha (0 where nothing drew) and no background is added, so the backdrop shows there.
 
 #include "gpu_types.hlsli"
 #include "fullscreen.hlsli"
@@ -39,6 +43,9 @@ float4 ps_main(fullscreen_output input) : SV_Target0 {
         colour += gBloom.SampleLevel(gLinearClampSampler, input.uv, 0.0).rgb * gView.postProcess.x * exposure;
     }
     float3 mapped = apply_tonemap(colour, gView.postProcess.y, gView.postProcess.z, gView.postProcess.w);
+    if ((gView.flags.x & CONJURE_VIEW_FLAG_KEEP_COVERAGE_ALPHA) != 0) {
+        return float4(mapped, saturate(hdr.a));
+    }
     mapped += gView.exposureParams2.yzw * (1.0 - saturate(hdr.a));
     return float4(mapped, 1.0);
 }
