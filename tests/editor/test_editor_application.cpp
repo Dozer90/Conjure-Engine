@@ -10,6 +10,7 @@
 #include "conjure/editor/editor_application.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/editor_options.h"
+#include "conjure/editor/log_category.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/project_trust.h"
 #include "conjure/editor/protocol/protocol_message.h"
@@ -1045,6 +1046,115 @@ TEST_SUITE("editor/editor_application") {
             CHECK(editor.context().project()->description().name == "editor_test");
             CHECK(editor.application().options().projectPath == previous);
         }
+    }
+
+    TEST_CASE("regression - real-window RW1: --log-file keeps every line of the run across a project.open restart") {
+        // Each engine opened --log-file for itself: the engine project.open started emptied the file, and what
+        // the editor logged between the two engines reached the console only.
+        testing::temp_directory logs("editor_log_file");
+        const std::filesystem::path logFile = logs.path() / "editor.log";
+        editor_test::headless_editor_options options = {};
+        options.engineArguments = {"--log-file", logFile.generic_string()};
+        editor_test::headless_editor editor(options);
+        editor.log().allow_errors();
+        bool fails = false;
+        bool fallbackFails = false;
+        std::filesystem::path next = editor.project_directory() / "next";
+        // project::load accepts the broken project; the engine refuses to start over it (no cooked root).
+        const std::string_view brokenMembers = R"("cooked": true, "cooked_root": "nowhere")";
+        SUBCASE("a restart into another project") {
+            write_project(next, "next");
+        }
+        SUBCASE("a restart that fails and falls back to the previous project") {
+            fails = true;
+            next = editor.project_directory() / "broken";
+            write_project(next, "broken", brokenMembers);
+        }
+        SUBCASE("a restart that fails and whose fall-back to the previous project fails too") {
+            fails = true;
+            fallbackFails = true;
+            next = editor.project_directory() / "broken";
+            write_project(next, "broken", brokenMembers);
+            // The running project breaks while it is open, so its engine does not start again either.
+            write_project(editor.project_directory(), "editor_test", brokenMembers);
+        }
+        editor.trust_project(next);
+
+        CONJURE_LOG_WARN(LOG_EDITOR, "a line before the restart");
+        CONJURE_REQUIRE_OK(editor.application().request_open_project(next));
+        if (fallbackFails) {
+            CHECK_FALSE(editor.application().pump_frame().has_value());
+            CHECK(editor.application().is_quit_requested());
+        } else {
+            editor.pump(1);
+        }
+        CONJURE_LOG_WARN(LOG_EDITOR, "a line after the restart");
+
+        // Read while the editor runs: each line is on disk as soon as it is written.
+        const std::string text = editor_test::read_text_file(logFile);
+        REQUIRE_FALSE(text.empty());
+        CHECK(text.back() == '\n');
+        const usize before = text.find("[WARN ] [editor] a line before the restart");
+        REQUIRE(before != std::string::npos);
+        usize failure = std::string::npos;
+        if (fails) {
+            // Logged after the failed engine stopped and before the previous project's engine started.
+            failure = text.find("[ERROR] [editor] project.open '");
+            REQUIRE(failure != std::string::npos);
+            CHECK(before < failure);
+        }
+        if (fallbackFails) {
+            // The reason the run ends is in the file, logged before the editor let go of it; nothing holds the file
+            // afterwards, so the case's own last line is not.
+            const usize ending = text.find("[ERROR] [editor] the previous project '");
+            REQUIRE(ending != std::string::npos);
+            CHECK(failure < ending);
+            CHECK(text.find("a line after the restart") == std::string::npos);
+            return;
+        }
+        const usize after = text.find("[WARN ] [editor] a line after the restart");
+        REQUIRE(after != std::string::npos);
+        CHECK(before < after);
+        if (fails) {
+            CHECK(failure < after);
+        }
+        REQUIRE(editor.context().project() != nullptr);
+        CHECK(editor.context().project()->description().name == (fails ? "editor_test" : "next"));
+    }
+
+    TEST_CASE("editor_application - a refusal of initialise before an engine starts is logged to --log-file, which is "
+              "then given back") {
+        testing::log_capture logs = {};
+        logs.allow_errors();
+        testing::temp_directory directory("editor_log_file_refused");
+        const std::filesystem::path logFile = directory.path() / "editor.log";
+        write_project(directory.path() / "project", "refused");
+        editor_options options = bare_options();
+        options.engineArguments.emplace_back("--log-file");
+        options.engineArguments.push_back(logFile.generic_string());
+
+        // Both refusals come after the log file opened and before any engine starts, so the editor alone holds
+        // the file when it logs them.
+        editor_application application = {};
+        std::string reason = {};
+        SUBCASE("a project nobody can answer for, headless") {
+            options.projectPath = directory.path() / "project";
+            CONJURE_CHECK_ERROR(application.initialise(options, {}), protocol_error_code::PROJECT_NOT_TRUSTED);
+            reason = std::format("the project '{}' is not trusted", options.projectPath.generic_string());
+        }
+        SUBCASE("a command file that cannot be read") {
+            options.execFile = directory.path() / "missing.json";
+            CONJURE_CHECK_ERROR(application.initialise(options, {}), engine::engine_error::BAD_ARGUMENTS);
+            reason = std::format("--exec: cannot read '{}'", options.execFile.generic_string());
+        }
+        CONJURE_LOG_WARN(LOG_EDITOR, "after the refusal");
+
+        CAPTURE(reason);
+        const std::string text = editor_test::read_text_file(logFile);
+        const usize refused = text.find("[ERROR] [editor] startup refused: ");
+        REQUIRE(refused != std::string::npos);
+        CHECK(text.find(reason, refused) != std::string::npos);
+        CHECK(text.find("after the refusal") == std::string::npos);
     }
 
     TEST_CASE("editor_application - run without initialise reports INIT_FAILURE") {

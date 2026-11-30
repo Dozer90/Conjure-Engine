@@ -120,7 +120,10 @@ namespace conjure::engine {
             /// <summary>
             /// Starts every subsystem in the documented order (3.4). On the first failure the already-started
             /// subsystems are shut down in reverse and the error is returned; the object is then reusable.
-            /// ALREADY_INITIALISED when the state is not CREATED or STOPPED.
+            /// ALREADY_INITIALISED when the state is not CREATED or STOPPED. Step 1 holds engine_config::logFile
+            /// with core::log::hold_log_file until the failure or shutdown(): a file a host holds as well (the
+            /// editor across a project restart) goes on through the host's sink, and a file the process held
+            /// before (an earlier start of this or another application) is appended to instead of emptied.
             /// </summary>
             [[nodiscard]] core::result<void> initialise();
 

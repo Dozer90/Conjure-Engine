@@ -4,6 +4,7 @@
 #include "conjure/editor/headless_runner.h"
 #include "conjure/editor/log_category.h"
 
+#include "conjure/core/log.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/engine/command_line.h"
 #include "conjure/engine/engine_config.h"
@@ -21,6 +22,7 @@
 #include <filesystem>
 #include <format>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -58,6 +60,46 @@ namespace conjure::editor {
                     mApplication->engine_stopping();
                 }
         };
+
+        /// <summary>
+        /// A hold on the run's --log-file (core::log::hold_log_file) for the length of a scope. While it lasts the
+        /// file stays installed even when no engine runs, so the lines the editor logs before its first engine
+        /// starts, and between the engine project.open stops and the one it starts, reach the file, and every
+        /// engine started meanwhile continues the same sink instead of opening the file again, which emptied it
+        /// (real-window run RW1). Nothing is held for an empty path.
+        /// </summary>
+        class log_file_hold final {
+            private:
+                std::shared_ptr<core::file_log_sink> mSink = nullptr;
+
+            public:
+                explicit log_file_hold(const std::filesystem::path &path) :
+                    mSink(core::log::hold_log_file(path)) {}
+
+                ~log_file_hold() {
+                    core::log::release_log_file(mSink);
+                }
+
+                log_file_hold(const log_file_hold &) = delete;
+                log_file_hold &operator=(const log_file_hold &) = delete;
+
+            public:
+                [[nodiscard]] bool holds() const noexcept {
+                    return mSink != nullptr;
+                }
+        };
+
+        /// <summary>
+        /// Returns a refusal of initialise() that comes after the run's log file was opened, logged first while
+        /// the file is held, so the file the run just emptied says why the run ended. conjure_editor's main prints
+        /// the refusal on standard error either way, so without a log file nothing is logged here.
+        /// </summary>
+        core::error refuse_startup(const log_file_hold &logFile, core::error failure) {
+            if (logFile.holds()) {
+                CONJURE_LOG_ERROR(LOG_EDITOR, "startup refused: {}", failure.to_string());
+            }
+            return failure;
+        }
 
         /// <summary>
         /// The absolute form of a command-line path, resolved against the working directory, as text for a
@@ -176,23 +218,37 @@ namespace conjure::editor {
         mExecRequests.clear();
         // Fail fast (decision D22): everything that can be wrong without an engine is checked before one starts.
         // The arguments and the project come first, so a bad flag or a missing project is still what is reported
-        // when the command file is unusable as well. Only checked here: the description the engine starts
-        // from is made further down, from the project the trust check lets through.
-        CONJURE_TRY(make_engine_desc(options, options.projectPath));
+        // when the command file is unusable as well. Only checked here, and the log file read from it: the
+        // description the engine starts from is made further down, from the project the trust check lets through.
+        CONJURE_TRY_ASSIGN(const engine::application_desc checked, make_engine_desc(options, options.projectPath));
+        // The log file opens once the arguments are known to be good, before the rest of the startup logs; the
+        // engine joins this hold and keeps the file open after initialise() lets go of it. From here on every
+        // refusal goes through refuse_startup, so the file says why the run ended.
+        const log_file_hold logFile(checked.config.logFile);
         if (!options.execFile.empty() && options.exportDirectory.empty()) {
             core::result<std::vector<protocol_request>> requests = headless_runner::load_command_file(options.execFile);
             if (!requests.has_value()) {
                 // The file is an argument: BAD_ARGUMENTS is what conjure_editor's main turns into exit code 3.
-                return core::make_error(engine::engine_error::BAD_ARGUMENTS, requests.get_error().message());
+                return refuse_startup(
+                  logFile,
+                  core::make_error(engine::engine_error::BAD_ARGUMENTS, requests.get_error().message())
+                );
             }
             mExecRequests = std::move(requests).value();
         }
         // The last check that needs no engine (decision D27): starting the engine over a project loads the
         // project's native modules and its game assembly, so nothing of it may start before somebody answered.
         mTrust.set_store_file(options.trustStoreFile);
-        CONJURE_TRY_ASSIGN(startup_plan plan, plan_startup(options, mTrust));
+        core::result<startup_plan> planned = plan_startup(options, mTrust);
+        if (!planned.has_value()) {
+            return refuse_startup(logFile, std::move(planned).get_error());
+        }
+        startup_plan plan = std::move(planned).value();
         mOptions.projectPath = plan.desc.project.has_value() ? options.projectPath : std::filesystem::path();
-        CONJURE_TRY(boot_engine(std::move(plan.desc)));
+        core::result<void> booted = boot_engine(std::move(plan.desc));
+        if (!booted.has_value()) {
+            return refuse_startup(logFile, std::move(booted).get_error());
+        }
         mContext->set_trust(&mTrust);
         mContext->set_trust_prompt_enabled(can_ask_about_trust(options));
         if (mContext->raise_trust_prompt(plan.unanswered)) {
@@ -211,7 +267,7 @@ namespace conjure::editor {
         const core::result<void> started = mServer->start(options, projectRoot);
         if (!started.has_value()) {
             if (options.headless) {
-                return started;
+                return refuse_startup(logFile, started.get_error());
             }
             CONJURE_LOG_ERROR(
               LOG_EDITOR,
@@ -426,6 +482,9 @@ namespace conjure::editor {
         }
         const std::filesystem::path previous = mOptions.projectPath;
         CONJURE_LOG_INFO(LOG_EDITOR, "opening project '{}'", next.generic_string());
+        // The log file outlives the engine it was opened for: the next engine continues it, and what is logged
+        // in between (a failed start, the fall-back to the previous project) reaches it too.
+        const log_file_hold logFile(mEngine->desc().config.logFile);
         if (mContext != nullptr && !mContext->play().is_editing()) {
             // As in shutdown(): the play snapshot and the frozen undo stack refer to the old engine's scene, and
             // rebind keeps the play controller, so no play session may cross the restart.
@@ -454,6 +513,14 @@ namespace conjure::editor {
             }
             started = start_engine(fallback);
             if (!started.has_value()) {
+                // Logged here, while the hold above keeps the log file: no engine holds it any more, so what the
+                // caller logs about the returned error reaches the console only.
+                CONJURE_LOG_ERROR(
+                  LOG_EDITOR,
+                  "the previous project '{}' did not start again either: {}; the editor quits",
+                  fallback.generic_string(),
+                  started.get_error().to_string()
+                );
                 request_quit(static_cast<int>(engine::exit_code::INIT_FAILURE));
                 return started;
             }

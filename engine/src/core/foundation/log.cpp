@@ -10,7 +10,9 @@
 #include <cstdio>
 #include <ctime>
 #include <fstream>
+#include <iterator>
 #include <mutex>
+#include <system_error>
 
 using namespace conjure::core;
 
@@ -62,6 +64,18 @@ std::optional<log_level> conjure::core::parse_log_level(std::string_view name) n
 // Logger state
 
 namespace {
+    /// <summary>
+    /// A file log::hold_log_file was asked for in this process. The entry stays after the last hold ends, so a
+    /// later hold appends to the file instead of emptying it once a sink of the entry has opened it.
+    /// </summary>
+    struct log_file_entry {
+        std::filesystem::path path = {};                    // absolute and normal
+        std::shared_ptr<file_log_sink> sink = nullptr;      // while held
+        std::weak_ptr<file_log_sink> lastSink = {};         // after the last hold, while a write still uses it
+        conjure::usize holds = 0;
+        bool opened = false;                                // a sink of the entry opened the file: append from now
+    };
+
     struct logger_state {
         std::mutex mutex = {};
         std::vector<std::shared_ptr<log_sink>> sinks = {};
@@ -69,6 +83,11 @@ namespace {
         std::shared_ptr<console_log_sink> console = nullptr;
         std::atomic<bool> consoleEnabled = true;
         std::atomic<log_level> globalLevel = log_level::TRACE;
+
+        // The files of hold_log_file. A lock of their own, taken before 'mutex', so opening a file never blocks
+        // the threads that log meanwhile.
+        std::mutex fileMutex = {};
+        std::vector<log_file_entry> logFiles = {};
     };
 
     // Function-local static so the logger is usable from the constructors of global categories,
@@ -96,6 +115,44 @@ namespace {
         }
         snapshot.sinks = logger.sinks;
         return snapshot;
+    }
+
+    /// <summary>
+    /// The form a log file path is compared in: absolute and normal (normal only when the working directory
+    /// cannot be read).
+    /// </summary>
+    std::filesystem::path log_file_key(const std::filesystem::path &path) {
+        std::error_code failure = {};
+        const std::filesystem::path absolute = std::filesystem::absolute(path, failure);
+        if (failure) {
+            return path.lexically_normal();
+        }
+        return absolute.lexically_normal();
+    }
+
+    /// <summary>
+    /// True when two keys name one file: the same text, or the same file on disk (another spelling on a
+    /// case-insensitive volume, a hard link, a symbolic link, all of which std::filesystem::equivalent resolves).
+    /// A file that does not exist matches by text only.
+    /// </summary>
+    bool is_same_log_file(const std::filesystem::path &lhs, const std::filesystem::path &rhs) {
+        if (lhs == rhs) {
+            return true;
+        }
+        std::error_code failure = {};
+        const bool sameFile = std::filesystem::equivalent(lhs, rhs, failure);
+        return !failure && sameFile;
+    }
+
+    /// <summary>
+    /// Adds the sink to the log unless it is there already.
+    /// </summary>
+    void install_sink(logger_state &logger, const std::shared_ptr<log_sink> &sink) {
+        const std::scoped_lock lock(logger.mutex);
+        if (std::find(logger.sinks.begin(), logger.sinks.end(), sink) != logger.sinks.end()) {
+            return;
+        }
+        logger.sinks.push_back(sink);
     }
 }
 
@@ -236,8 +293,14 @@ file_log_sink::file_log_sink(const std::filesystem::path &path, bool truncate) :
         std::filesystem::create_directories(path.parent_path(), ignored);
     }
 
-    const std::ios::openmode mode = std::ios::out | (truncate ? std::ios::trunc : std::ios::app);
-    mState->stream.open(path, mode);
+    if (truncate) {
+        std::ofstream emptied(path, std::ios::out | std::ios::trunc);
+    }
+    // Append mode either way, as a safeguard: inside one process log::hold_log_file keeps one sink per file, so
+    // only a sink built by hand or another process writes beside this one. Between two handles lines can still
+    // tear, and on Windows overwrite each other (the C runtime seeks to the end before each write, which is not
+    // atomic); POSIX O_APPEND puts each write at the end atomically.
+    mState->stream.open(path, std::ios::out | std::ios::app);
 }
 
 file_log_sink::~file_log_sink() {
@@ -252,16 +315,17 @@ bool file_log_sink::is_open() const noexcept {
 }
 
 void file_log_sink::write(const log_message &message) {
-    const std::string line = format_log_line(message);
+    std::string line = format_log_line(message);
+    line.push_back('\n');
 
     const std::scoped_lock lock(mState->mutex);
     if (!mState->stream.is_open()) {
         return;
     }
-    mState->stream << line << '\n';
-    if (message.level >= log_level::ERR) {
-        mState->stream.flush();
-    }
+    // One write and a flush per line: a process that ends without a shutdown (a crash, a kill) keeps every
+    // complete line, and a reader of the file while the process runs never waits for a buffer to fill.
+    mState->stream.write(line.data(), static_cast<std::streamsize>(line.size()));
+    mState->stream.flush();
 }
 
 void file_log_sink::flush() {
@@ -312,6 +376,78 @@ void log::clear_sinks() {
     logger_state &logger = state();
     const std::scoped_lock lock(logger.mutex);
     logger.sinks.clear();
+}
+
+std::shared_ptr<file_log_sink> log::hold_log_file(const std::filesystem::path &path) {
+    if (path.empty()) {
+        return nullptr;
+    }
+    const std::filesystem::path key = log_file_key(path);
+    logger_state &logger = state();
+    const std::scoped_lock fileLock(logger.fileMutex);
+    auto found = std::find_if(
+      logger.logFiles.begin(),
+      logger.logFiles.end(),
+      [&key](const log_file_entry &entry) {
+          return is_same_log_file(entry.path, key);
+      }
+    );
+    if (found == logger.logFiles.end()) {
+        log_file_entry created = {};
+        created.path = key;
+        logger.logFiles.push_back(std::move(created));
+        found = std::prev(logger.logFiles.end());
+    }
+
+    log_file_entry &entry = *found;
+    if (entry.holds == 0) {
+        // The previous sink is taken back while a write in progress still uses it, so a new sink opens the file
+        // only once the old one is out of use. A closed one is not: the file may open now.
+        std::shared_ptr<file_log_sink> previous = entry.lastSink.lock();
+        entry.lastSink.reset();
+        if (previous != nullptr && previous->is_open()) {
+            entry.sink = std::move(previous);
+        } else {
+            // Emptied only by the first sink that opens the file; once one did, every later one appends.
+            entry.sink = std::make_shared<file_log_sink>(entry.path, !entry.opened);
+            entry.opened = entry.opened || entry.sink->is_open();
+        }
+    }
+    ++entry.holds;
+    // Installed again on every hold: clear_sinks() may have taken it out of the log meanwhile.
+    install_sink(logger, entry.sink);
+    return entry.sink;
+}
+
+void log::release_log_file(const std::shared_ptr<log_sink> &sink) {
+    if (sink == nullptr) {
+        return;
+    }
+    logger_state &logger = state();
+    std::shared_ptr<file_log_sink> released = nullptr;
+    {
+        const std::scoped_lock fileLock(logger.fileMutex);
+        const auto found = std::find_if(
+          logger.logFiles.begin(),
+          logger.logFiles.end(),
+          [&sink](const log_file_entry &entry) {
+              return entry.holds > 0 && entry.sink == sink;
+          }
+        );
+        if (found == logger.logFiles.end()) {
+            return;
+        }
+        --found->holds;
+        if (found->holds > 0) {
+            return;
+        }
+        released = std::move(found->sink);
+        found->sink = nullptr;
+        found->lastSink = released;
+        const std::scoped_lock lock(logger.mutex);
+        std::erase(logger.sinks, released);
+    }
+    released->flush();
 }
 
 void log::set_console_enabled(bool enabled) {

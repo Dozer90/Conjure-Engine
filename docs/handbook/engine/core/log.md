@@ -25,7 +25,7 @@ kind: header
 |---|---|
 | [`callback_log_sink`](log/callback-log-sink.md) | Forwards every message to a callable. Used by the editor console and by tests. The callable is invoked from the logging thread and must be thread-safe. |
 | [`console_log_sink`](log/console-log-sink.md) | Writes to stdout (below <code>WARN</code>) and stderr (<code>WARN</code> and above) with optional ANSI colours. |
-| [`file_log_sink`](log/file-log-sink.md) | Appends to a file. The file is created (with parent directories) on construction. |
+| [`file_log_sink`](log/file-log-sink.md) | Writes to a file, created (with parent directories) on construction: emptied first, or appended to when truncate is <code>false</code>. Every line is flushed as it is written, so the file holds each complete line written so far even when the process ends without a shutdown (a crash, a kill); only a line still being written then can be cut short. Writes go to the end of the file, but two sinks over one file can tear or overwrite each other&#x27;s lines (on Windows the <code>C</code> runtime seeks to the end before each write): a file that several owners share in a process goes through <code>log::hold_log_file</code>. <code>A</code> flush per line costs one operating-system write per line. |
 | [`log_category`](log/log-category.md) | <code>A</code> named channel with its own minimum level. Instances are global and register themselves so tools can list and adjust categories at runtime. |
 | [`log_sink`](log/log-sink.md) | Destination for log messages. The logger calls <code>write()</code> from any thread, possibly concurrently, and without holding its own lock, so a sink must synchronise itself and may safely log or add/remove sinks from inside <code>write()</code>. |
 
@@ -86,7 +86,7 @@ struct state;
 
 <div class="function-declaration" id="function-log-clear-sinks-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> clear_sinks();</code></pre></div>
 
-<p>Removes every sink.</p>
+<p>Removes every sink. <code>A</code> log file held with <code>hold_log_file</code> stays open for its holders; the next <code>hold_log_file</code> of it installs it again.</p>
 
 #### `log::console_enabled` {#function-log-console-enabled}
 
@@ -108,11 +108,23 @@ struct state;
 
 <div class="function-declaration" id="function-log-global-level-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="log.html#symbol-log-level">log_level</a> global_level() <span class="k">noexcept</span>;</code></pre></div>
 
+#### `log::hold_log_file` {#function-log-hold-log-file}
+
+<div class="function-declaration" id="function-log-hold-log-file-1"><pre><code><span class="na">CONJURE_API</span> std::shared_ptr&lt;<a href="log/file-log-sink.html">file_log_sink</a>&gt; hold_log_file(<span class="k">const</span> std::filesystem::path &amp;path);</code></pre></div>
+
+<p>Takes a hold on the process&#x27;s sink for the log file at <code>path</code>, installs it and returns it. Every holder of one file shares one <code><a href="log/file-log-sink.html">file_log_sink</a></code>, and a new sink is opened only once the previous one is no longer in use, so two sinks of <code>hold_log_file</code> do not write the file at the same time. One file is the same path once made absolute and normal or, once the file exists, the same file on disk (two spellings on a case-insensitive volume, a hard link, a symbolic link); two spellings of a file that does not exist yet are two files until it does. The file is emptied only the first time the process opens it; a hold after every hold was given back appends, so one process run leaves one file however often its holders come and go (each engine the editor starts holds --log-file for its own run). Every hold is given back with <code>release_log_file</code>. An empty path takes no hold and returns <code>nullptr</code>. <code>A</code> file that cannot be opened still yields a sink, whose <code>is_open()</code> is <code>false</code> and which drops messages while it is held; the next hold after every hold was given back tries to open the file again (and empties it if it opens for the first time).</p>
+
 #### `log::is_enabled` {#function-log-is-enabled}
 
 <div class="function-declaration" id="function-log-is-enabled-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> is_enabled(<span class="k">const</span> <a href="log/log-category.html">log_category</a> &amp;category, <a href="log.html#symbol-log-level">log_level</a> level) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True when a message at <code>level</code> for <code>category</code> would reach the sinks.</p>
+
+#### `log::release_log_file` {#function-log-release-log-file}
+
+<div class="function-declaration" id="function-log-release-log-file-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> release_log_file(<span class="k">const</span> std::shared_ptr&lt;<a href="log/log-sink.html">log_sink</a>&gt; &amp;sink);</code></pre></div>
+
+<p>Gives back one hold on the sink <code>hold_log_file</code> returned (by the sink, not by path, so a working directory that changed in between does not matter). The last hold removes the sink from the log and flushes it; the file closes once nothing keeps the sink any more (a copy the caller kept, a write in progress on another thread). <code>A</code> sink without a hold, and <code>nullptr</code>, are ignored.</p>
 
 #### `log::remove_sink` {#function-log-remove-sink}
 

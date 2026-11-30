@@ -337,12 +337,13 @@ core::result<void> application::start_core() {
     mServices = std::make_unique<engine_services>();
     engine_services &services = *mServices;
 
-    // 1. Log.
+    // 1. Log. The log file is held, not owned: while a host holds it too (conjure_editor across the engine
+    // restart of project.open) this start continues the same sink, and a later start in the same process
+    // appends to the file instead of emptying it (real-window run RW1).
     services.previousGlobalLevel = core::log::global_level();
     core::log::set_global_level(config.logLevel);
     if (!config.logFile.empty()) {
-        services.logFileSink = std::make_shared<core::file_log_sink>(config.logFile);
-        core::log::add_sink(services.logFileSink);
+        services.logFileSink = core::log::hold_log_file(config.logFile);
     }
 
     // 3. Jobs.
@@ -434,7 +435,8 @@ void application::stop_core() {
     services.jobs.stop();
     mMainThreadQueue->clear();
     if (services.logFileSink != nullptr) {
-        core::log::remove_sink(services.logFileSink);
+        // The last hold removes the sink and flushes it; a host's hold keeps it installed for what follows.
+        core::log::release_log_file(services.logFileSink);
         services.logFileSink.reset();
     }
     core::log::flush();

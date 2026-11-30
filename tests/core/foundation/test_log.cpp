@@ -12,11 +12,14 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <optional>
+#include <regex>
 #include <source_location>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -286,6 +289,274 @@ TEST_SUITE("core/log") {
         sink->flush();
         log::remove_sink(sink);
         CHECK(true);
+    }
+
+    TEST_CASE("regression - code sweep F721 a file sink puts every line on disk as it is written, below ERROR too") {
+        // The sink flushed from ERROR up only: a process killed after a WARN left the file cut mid-line, and a
+        // reader of the file while the editor ran saw nothing of the last lines (real-window run RW1).
+        testing::log_capture quiet = {};
+        testing::temp_directory directory("core_log_flush");
+        const std::filesystem::path path = directory.path() / "engine.log";
+        const std::shared_ptr<file_log_sink> sink = std::make_shared<file_log_sink>(path);
+        REQUIRE(sink->is_open());
+
+        log::add_sink(sink);
+        CONJURE_LOG_INFO(LOG_TEST, "info line");
+        CONJURE_LOG_WARN(LOG_TEST, "warn line");
+        // Read while the sink is open and nobody flushed it: what a crash or a kill at this point leaves.
+        const std::string contents = read_file(path);
+        log::remove_sink(sink);
+
+        CHECK(contents.find("[INFO ] [test] info line\n") != std::string::npos);
+        CHECK(contents.find("[WARN ] [test] warn line\n") != std::string::npos);
+    }
+
+    TEST_CASE("log - hold_log_file shares one sink per file and the last release removes it") {
+        testing::log_capture quiet = {};
+        testing::temp_directory directory("core_log_hold");
+        const std::filesystem::path path = directory.path() / "logs" / "engine.log";
+        const std::filesystem::path otherSpelling = directory.path() / "logs" / "." / ".." / "logs" / "engine.log";
+
+        std::shared_ptr<file_log_sink> first = log::hold_log_file(path);
+        std::shared_ptr<file_log_sink> second = log::hold_log_file(otherSpelling);
+        REQUIRE(first != nullptr);
+        CHECK(first->is_open());
+        CHECK(first == second);
+
+        CONJURE_LOG_WARN(LOG_TEST, "held twice");
+        log::release_log_file(first);
+        CONJURE_LOG_WARN(LOG_TEST, "held once");
+        log::release_log_file(second);
+        CONJURE_LOG_WARN(LOG_TEST, "not held");
+        // No hold is left: a further release changes nothing.
+        log::release_log_file(second);
+        first.reset();
+        second.reset();
+
+        const std::string contents = read_file(path);
+        const std::string_view heldTwice = "[WARN ] [test] held twice\n";
+        const usize firstLine = contents.find(heldTwice);
+        REQUIRE(firstLine != std::string::npos);
+        // One sink for both holds: the line is in the file once, not once per hold.
+        CHECK(contents.find(heldTwice, firstLine + heldTwice.size()) == std::string::npos);
+        CHECK(contents.find("[WARN ] [test] held once\n") != std::string::npos);
+        CHECK(contents.find("not held") == std::string::npos);
+    }
+
+    TEST_CASE("log - hold_log_file empties a file only the first time the process opens it") {
+        testing::log_capture quiet = {};
+        testing::temp_directory directory("core_log_hold_append");
+        const std::filesystem::path path = directory.write_file("engine.log", "left by an earlier run\n");
+
+        std::shared_ptr<file_log_sink> sink = log::hold_log_file(path);
+        REQUIRE(sink != nullptr);
+        CHECK(read_file(path).empty());
+        CONJURE_LOG_WARN(LOG_TEST, "first hold");
+        log::release_log_file(sink);
+        sink.reset();
+
+        // Every hold was given back and the sink is gone; the next hold opens the file again and appends.
+        sink = log::hold_log_file(path);
+        REQUIRE(sink != nullptr);
+        CONJURE_LOG_WARN(LOG_TEST, "second hold");
+        log::release_log_file(sink);
+        sink.reset();
+
+        const std::string contents = read_file(path);
+        CHECK(contents.find("left by an earlier run") == std::string::npos);
+        const usize firstHold = contents.find("[WARN ] [test] first hold\n");
+        const usize secondHold = contents.find("[WARN ] [test] second hold\n");
+        REQUIRE(firstHold != std::string::npos);
+        REQUIRE(secondHold != std::string::npos);
+        CHECK(firstHold < secondHold);
+    }
+
+    TEST_CASE("log - hold_log_file takes back a released sink that a write still uses") {
+        testing::log_capture quiet = {};
+        testing::temp_directory directory("core_log_hold_reuse");
+        const std::filesystem::path path = directory.path() / "engine.log";
+
+        const std::shared_ptr<file_log_sink> kept = log::hold_log_file(path);
+        REQUIRE(kept != nullptr);
+        log::release_log_file(kept);
+        // 'kept' stands for a write still in progress on the released sink: a new sink would have the file open
+        // a second time beside it.
+        const std::shared_ptr<file_log_sink> again = log::hold_log_file(path);
+        CHECK(again == kept);
+        log::release_log_file(again);
+    }
+
+    TEST_CASE("log - hold_log_file matches another name of a held file") {
+        testing::log_capture quiet = {};
+        testing::temp_directory directory("core_log_hold_link");
+        const std::filesystem::path path = directory.path() / "engine.log";
+
+        const std::shared_ptr<file_log_sink> held = log::hold_log_file(path);
+        REQUIRE(held != nullptr);
+        REQUIRE(held->is_open());
+        std::filesystem::path otherName = {};
+        std::string unavailable = {};
+        std::error_code failure = {};
+        SUBCASE("a hard link") {
+            otherName = directory.path() / "linked.log";
+            std::filesystem::create_hard_link(path, otherName, failure);
+            if (failure) {
+                unavailable = "this volume makes no hard links (" + failure.message() + ")";
+            }
+        }
+        SUBCASE("a symbolic link") {
+            otherName = directory.path() / "symbolic.log";
+            // Windows makes one only in developer mode or for an administrator.
+            std::filesystem::create_symlink(path, otherName, failure);
+            if (failure) {
+                unavailable = "this process makes no symbolic links here (" + failure.message() + ")";
+            }
+        }
+        SUBCASE("another letter case on a case-insensitive volume") {
+            otherName = directory.path() / "ENGINE.LOG";
+            // Linux volumes, and macOS and Windows folders made case-sensitive, tell the two names apart.
+            if (!std::filesystem::exists(otherName, failure)) {
+                unavailable = "this volume tells letter cases apart";
+            }
+        }
+        if (!unavailable.empty()) {
+            log::release_log_file(held);
+            MESSAGE(unavailable, ": the case did not run");
+            return;
+        }
+        const std::shared_ptr<file_log_sink> other = log::hold_log_file(otherName);
+        CHECK(other == held);
+        log::release_log_file(other);
+        log::release_log_file(held);
+    }
+
+    TEST_CASE("log - hold_log_file empties a file the first time it opens it, after a hold that could not") {
+        testing::log_capture quiet = {};
+        testing::temp_directory directory("core_log_hold_retry");
+        const std::filesystem::path blocker = directory.write_file("logs", "x");
+        const std::filesystem::path path = blocker / "engine.log";
+
+        // 'logs' is a file, so the first hold cannot open the file below it; 'closed' stays alive past the release.
+        const std::shared_ptr<file_log_sink> closed = log::hold_log_file(path);
+        REQUIRE(closed != nullptr);
+        CHECK_FALSE(closed->is_open());
+        log::release_log_file(closed);
+
+        // The folder appears, with a file an earlier run left there.
+        std::error_code failure = {};
+        std::filesystem::remove(blocker, failure);
+        REQUIRE_FALSE(failure);
+        std::filesystem::create_directory(blocker, failure);
+        REQUIRE_FALSE(failure);
+        {
+            std::ofstream stale(path, std::ios::binary);
+            REQUIRE(stale.is_open());
+            stale << "left by an earlier run\n";
+        }
+
+        const std::shared_ptr<file_log_sink> opened = log::hold_log_file(path);
+        REQUIRE(opened != nullptr);
+        CHECK(opened != closed);
+        CHECK(opened->is_open());
+        CONJURE_LOG_WARN(LOG_TEST, "first line this process wrote");
+        log::release_log_file(opened);
+
+        const std::string contents = read_file(path);
+        CHECK(contents.find("left by an earlier run") == std::string::npos);
+        CHECK(contents.find("[WARN ] [test] first line this process wrote\n") != std::string::npos);
+    }
+
+    TEST_CASE("log - hold_log_file of an empty path holds nothing and release_log_file ignores what it did not hold") {
+        testing::log_capture quiet = {};
+        testing::temp_directory directory("core_log_hold_none");
+        const std::filesystem::path path = directory.path() / "engine.log";
+
+        CHECK(log::hold_log_file({}) == nullptr);
+        log::release_log_file(nullptr);
+
+        // A sink added by hand is not a hold: release_log_file leaves it installed.
+        const std::shared_ptr<file_log_sink> added = std::make_shared<file_log_sink>(path);
+        REQUIRE(added->is_open());
+        log::add_sink(added);
+        log::release_log_file(added);
+        CONJURE_LOG_WARN(LOG_TEST, "still installed");
+        log::remove_sink(added);
+        CHECK(read_file(path).find("[WARN ] [test] still installed\n") != std::string::npos);
+    }
+
+    TEST_CASE("log - hold_log_file of an unwritable path yields a closed sink that drops messages") {
+        testing::log_capture quiet = {};
+        testing::temp_directory directory("core_log_hold_bad");
+        const std::filesystem::path blocker = directory.write_file("not_a_directory", "x");
+
+        const std::shared_ptr<file_log_sink> sink = log::hold_log_file(blocker / "engine.log");
+        REQUIRE(sink != nullptr);
+        CHECK_FALSE(sink->is_open());
+        CONJURE_LOG_WARN(LOG_TEST, "dropped");
+        log::release_log_file(sink);
+        CHECK(read_file(blocker) == "x");
+    }
+
+    TEST_CASE("log - clear_sinks leaves a held file to its holders and the next hold installs it again") {
+        testing::log_capture quiet = {};
+        testing::temp_directory directory("core_log_hold_clear");
+        const std::filesystem::path path = directory.path() / "engine.log";
+
+        const std::shared_ptr<file_log_sink> first = log::hold_log_file(path);
+        REQUIRE(first != nullptr);
+        log::clear_sinks();
+        CONJURE_LOG_WARN(LOG_TEST, "while cleared");
+        const std::shared_ptr<file_log_sink> second = log::hold_log_file(path);
+        CHECK(second == first);
+        CONJURE_LOG_WARN(LOG_TEST, "installed again");
+        log::release_log_file(second);
+        log::release_log_file(first);
+
+        const std::string contents = read_file(path);
+        CHECK(contents.find("while cleared") == std::string::npos);
+        CHECK(contents.find("[WARN ] [test] installed again\n") != std::string::npos);
+    }
+
+    TEST_CASE("log - lines written while holds of the file come and go stay whole") {
+        testing::log_capture quiet = {};
+        testing::temp_directory directory("core_log_hold_threads");
+        const std::filesystem::path path = directory.path() / "engine.log";
+        constexpr int THREAD_COUNT = 4;
+        constexpr int PER_THREAD = 300;
+        constexpr int HOLD_ROUNDS = 100;
+
+        std::shared_ptr<file_log_sink> held = log::hold_log_file(path);
+        REQUIRE(held != nullptr);
+        std::vector<std::thread> threads = {};
+        for (int threadIndex = 0; threadIndex < THREAD_COUNT; ++threadIndex) {
+            threads.emplace_back([threadIndex] {
+                for (int index = 0; index < PER_THREAD; ++index) {
+                    CONJURE_LOG_WARN(LOG_TEST, "worker {} line {}", threadIndex, index);
+                }
+            });
+        }
+        // Meanwhile the file is given back and held again, as the editor's engines do across restarts.
+        for (int round = 0; round < HOLD_ROUNDS; ++round) {
+            log::release_log_file(held);
+            held = log::hold_log_file(path);
+        }
+        for (std::thread &thread : threads) {
+            thread.join();
+        }
+        log::release_log_file(held);
+        held.reset();
+
+        // Lines logged while nobody held the file are not in it; every line that is must be whole.
+        const std::string contents = read_file(path);
+        REQUIRE_FALSE(contents.empty());
+        CHECK(contents.back() == '\n');
+        const std::regex wholeLine(R"(\d{2}:\d{2}:\d{2}\.\d{3} \[WARN \] \[test\] worker \d+ line \d+)");
+        std::istringstream lines(contents);
+        std::string line = {};
+        while (std::getline(lines, line)) {
+            CAPTURE(line);
+            CHECK(std::regex_match(line, wholeLine));
+        }
     }
 
     TEST_CASE("log - callback sink receives messages and sinks can be removed") {

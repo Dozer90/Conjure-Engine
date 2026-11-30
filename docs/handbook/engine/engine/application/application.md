@@ -132,7 +132,7 @@ class CONJURE_API application
 
 <div class="function-declaration" id="function-initialise-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; initialise();</code></pre></div>
 
-<p>Starts every subsystem in the documented order (3.4). On the first failure the already-started subsystems are shut down in reverse and the error is returned; the object is then reusable. <code>ALREADY_INITIALISED</code> when the state is not <code>CREATED</code> or <code>STOPPED</code>.</p>
+<p>Starts every subsystem in the documented order (3.4). On the first failure the already-started subsystems are shut down in reverse and the error is returned; the object is then reusable. <code>ALREADY_INITIALISED</code> when the state is not <code>CREATED</code> or <code>STOPPED</code>. Step 1 holds <code>engine_config::logFile</code> with <code>core::log::hold_log_file</code> until the failure or <code><a href="#function-shutdown-1">shutdown</a>()</code>: a file a host holds as well (the editor across a project restart) goes on through the host&#x27;s sink, and a file the process held before (an earlier start of this or another <code><a href="application.html">application</a></code>) is appended to instead of emptied.</p>
 
 #### `inject_render_failure` {#function-inject-render-failure}
 

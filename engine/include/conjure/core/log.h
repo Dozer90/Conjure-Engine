@@ -146,7 +146,13 @@ namespace conjure::core {
     };
 
     /// <summary>
-    /// Appends to a file. The file is created (with parent directories) on construction.
+    /// Writes to a file, created (with parent directories) on construction: emptied first, or appended to when
+    /// truncate is false. Every line is flushed as it is written, so the file holds each complete line written so
+    /// far even when the process ends without a shutdown (a crash, a kill); only a line still being written then
+    /// can be cut short. Writes go to the end of the file, but two sinks over one file can tear or overwrite each
+    /// other's lines (on Windows the C runtime seeks to the end before each write): a file that several owners
+    /// share in a process goes through log::hold_log_file. A flush per line costs one operating-system write per
+    /// line.
     /// </summary>
     class CONJURE_API file_log_sink final : public log_sink {
         private:
@@ -201,9 +207,34 @@ namespace conjure::core {
         CONJURE_API void remove_sink(const std::shared_ptr<log_sink> &sink);
 
         /// <summary>
-        /// Removes every sink.
+        /// Removes every sink. A log file held with hold_log_file stays open for its holders; the next
+        /// hold_log_file of it installs it again.
         /// </summary>
         CONJURE_API void clear_sinks();
+
+        /// <summary>
+        /// Takes a hold on the process's sink for the log file at 'path', installs it and returns it. Every
+        /// holder of one file shares one file_log_sink, and a new sink is opened only once the previous one is no
+        /// longer in use, so two sinks of hold_log_file do not write the file at the same time. One file is the
+        /// same path once made absolute and normal or, once the file exists, the same file on disk (two spellings
+        /// on a case-insensitive volume, a hard link, a symbolic link); two spellings of a file that does not
+        /// exist yet are two files until it does. The file is emptied only the first time the process opens it;
+        /// a hold after every hold was given back appends, so one process run leaves one file however often its
+        /// holders come and go (each engine the editor starts holds --log-file for its own run). Every hold is
+        /// given back with release_log_file. An empty path takes no hold and returns nullptr. A file that cannot
+        /// be opened still yields a sink, whose is_open() is false and which drops messages while it is held; the
+        /// next hold after every hold was given back tries to open the file again (and empties it if it opens
+        /// for the first time).
+        /// </summary>
+        CONJURE_API std::shared_ptr<file_log_sink> hold_log_file(const std::filesystem::path &path);
+
+        /// <summary>
+        /// Gives back one hold on the sink hold_log_file returned (by the sink, not by path, so a working
+        /// directory that changed in between does not matter). The last hold removes the sink from the log and
+        /// flushes it; the file closes once nothing keeps the sink any more (a copy the caller kept, a write in
+        /// progress on another thread). A sink without a hold, and nullptr, are ignored.
+        /// </summary>
+        CONJURE_API void release_log_file(const std::shared_ptr<log_sink> &sink);
 
         /// <summary>
         /// The console sink that exists until disabled. On by default so early messages are

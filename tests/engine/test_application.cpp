@@ -18,6 +18,7 @@
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/exit_code.h"
+#include "conjure/engine/log_category.h"
 #include "conjure/engine/project.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
@@ -29,6 +30,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -450,6 +452,88 @@ TEST_SUITE("engine/application") {
         app.add_subsystem(std::make_unique<engine_test::probe_subsystem>("failing", log, true));
         CHECK_FALSE(app.initialise().has_value());
         CHECK_FALSE(app.startup_scene_failure().has_value());
+    }
+
+    TEST_CASE("regression - real-window RW1: an application started after another over the same log file appends") {
+        // Each application opened engine_config::logFile itself and emptied it, so the editor's engine restart
+        // left a file that began at the restart (and, flushed from ERROR up only, ended mid-line).
+        log_capture logs = {};
+        temp_directory directory("engine_log_file_restart");
+        engine_config config = engine_test::inline_config();
+        config.logFile = directory.path() / "engine.log";
+        {
+            application first(engine_test::make_desc(config));
+            CONJURE_REQUIRE_OK(first.initialise());
+            CONJURE_LOG_WARN(LOG_ENGINE, "a line of the first application");
+            first.shutdown();
+        }
+        {
+            application second(engine_test::make_desc(config));
+            CONJURE_REQUIRE_OK(second.initialise());
+            CONJURE_LOG_WARN(LOG_ENGINE, "a line of the second application");
+            second.shutdown();
+        }
+
+        core::vfs::native_file_system files(directory.path(), true);
+        const core::result<std::string> text = files.read_text_file("engine.log");
+        CONJURE_REQUIRE_OK(text);
+        const usize firstAt = text.value().find("[WARN ] [engine] a line of the first application");
+        const usize secondAt = text.value().find("[WARN ] [engine] a line of the second application");
+        REQUIRE(firstAt != std::string::npos);
+        REQUIRE(secondAt != std::string::npos);
+        CHECK(firstAt < secondAt);
+    }
+
+    TEST_CASE("application - a log file a host holds goes on through the host's sink and outlives the shutdown") {
+        log_capture logs = {};
+        temp_directory directory("engine_log_file_hosted");
+        engine_config config = engine_test::inline_config();
+        config.logFile = directory.path() / "engine.log";
+        std::shared_ptr<core::file_log_sink> host = core::log::hold_log_file(config.logFile);
+        REQUIRE(host != nullptr);
+        CONJURE_LOG_WARN(LOG_ENGINE, "the host before the application");
+        {
+            application app(engine_test::make_desc(config));
+            CONJURE_REQUIRE_OK(app.initialise());
+            CONJURE_LOG_WARN(LOG_ENGINE, "the application");
+            app.shutdown();
+        }
+        CONJURE_LOG_WARN(LOG_ENGINE, "the host after the application");
+        core::log::release_log_file(host);
+        host.reset();
+        CONJURE_LOG_WARN(LOG_ENGINE, "nobody holds the file");
+
+        core::vfs::native_file_system files(directory.path(), true);
+        const core::result<std::string> text = files.read_text_file("engine.log");
+        CONJURE_REQUIRE_OK(text);
+        const std::string_view applicationLine = "[WARN ] [engine] the application";
+        const usize applicationAt = text.value().find(applicationLine);
+        REQUIRE(applicationAt != std::string::npos);
+        // One sink for host and application: the application's line is there once, not once per opener.
+        CHECK(text.value().find(applicationLine, applicationAt + applicationLine.size()) == std::string::npos);
+        CHECK(text.value().find("[WARN ] [engine] the host before the application") != std::string::npos);
+        CHECK(text.value().find("[WARN ] [engine] the host after the application") != std::string::npos);
+        CHECK(text.value().find("nobody holds the file") == std::string::npos);
+    }
+
+    TEST_CASE("application - a failed initialise gives the log file back after logging why") {
+        log_capture logs = {};
+        logs.allow_errors();
+        temp_directory directory("engine_log_file_failed");
+        engine_config config = engine_test::inline_config();
+        config.logFile = directory.path() / "engine.log";
+        std::vector<std::string> log = {};
+
+        application app(engine_test::make_desc(config));
+        app.add_subsystem(std::make_unique<engine_test::probe_subsystem>("failing", log, true));
+        CHECK_FALSE(app.initialise().has_value());
+        CONJURE_LOG_WARN(LOG_ENGINE, "after the failed start");
+
+        core::vfs::native_file_system files(directory.path(), true);
+        const core::result<std::string> text = files.read_text_file("engine.log");
+        CONJURE_REQUIRE_OK(text);
+        CHECK(text.value().find("[ERROR] [engine] startup failed") != std::string::npos);
+        CHECK(text.value().find("after the failed start") == std::string::npos);
     }
 
     TEST_CASE("application - add_subsystem rejects null and late additions") {
