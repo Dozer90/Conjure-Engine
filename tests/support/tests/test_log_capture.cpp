@@ -192,16 +192,37 @@ TEST_SUITE("testing/log_capture") {
         CHECK(testing::detail::global_log_ring_capacity() == GLOBAL_RING_CAPACITY);
     }
 
-    TEST_CASE("global ring - truncates long messages instead of allocating") {
+    TEST_CASE("global ring - keeps a long message whole") {
         testing::detail::clear_global_log_ring();
-        const std::string longText(1000, 'x');
+        // Longer than a D3D12 debug-layer message, whose end (the access it refused) is the part that matters.
+        const std::string longText = std::string(2000, 'x') + " the end";
 
         CONJURE_LOG_INFO(LOG_SUPPORT_TEST, "{}", longText);
 
         const std::vector<std::string> lines = testing::detail::global_log_ring_lines();
         REQUIRE(lines.size() == 1);
-        CHECK(lines[0].size() < 400);
-        CHECK(lines[0].find("xxxx") != std::string::npos);
+        CHECK(lines[0].find(longText) != std::string::npos);
+    }
+
+    TEST_CASE("global ring - drops the oldest lines when long texts fill its text storage") {
+        // Four entries share at least 64 KiB of text: three 30,000-character lines do not fit, two do.
+        testing::detail::install_global_log_ring(4);
+        testing::detail::clear_global_log_ring();
+        const std::string first = "first " + std::string(30000, 'a');
+        const std::string second = "second " + std::string(30000, 'b');
+        const std::string third = "third " + std::string(30000, 'c');
+
+        CONJURE_LOG_INFO(LOG_SUPPORT_TEST, "{}", first);
+        CONJURE_LOG_INFO(LOG_SUPPORT_TEST, "{}", second);
+        CONJURE_LOG_INFO(LOG_SUPPORT_TEST, "{}", third);
+
+        const std::vector<std::string> lines = testing::detail::global_log_ring_lines();
+        REQUIRE(lines.size() == 2);
+        CHECK(lines[0].find(second) != std::string::npos);
+        CHECK(lines[1].find(third) != std::string::npos);
+
+        testing::detail::install_global_log_ring(GLOBAL_RING_CAPACITY);
+        testing::detail::clear_global_log_ring();
     }
 
     TEST_CASE("global ring - survives clear_sinks through re-installation") {
