@@ -543,6 +543,127 @@ if(CONJURE_BUILD_EDITOR)
 endif()
 
 #------------------------------------------------------------------------------
+# Editor fonts: Inter, Fira Code, JetBrains Mono - editor only, data (no code)
+#------------------------------------------------------------------------------
+# The families the built-in themes name (docs/design/04_editor.md 3.15): Inter for the UI, Fira Code for numbers,
+# logs, paths and code, JetBrains Mono selectable. Each is its family's official release archive, pinned by version
+# and by SHA-256 (FetchContent refuses a download that does not match), all under the SIL Open Font License 1.1.
+# Nothing is compiled: the static Regular, Medium and SemiBold TrueType files (never the variable fonts or the .ttc)
+# are copied into <bin>/fonts, next to the executables, where the editor's font loader looks
+# (engine/src/editor/kit/text/font_loader.h), each family's licence beside them as LICENSE-<Family>.txt. A licence is
+# the dependency's own licence file, which the third-party notices print too: Inter's and JetBrains Mono's come from
+# their pinned archives; the Fira Code archive carries none, so Fira Code's own LICENSE is fetched from the
+# repository's 6.2 tag, pinned by its SHA-256 like the archives (one small file, not extracted). As every declaration
+# is named by a notice, Fira Code has two: the fonts, and the licence text they ship under. The block is editor-only:
+# a Distribution tree (CONJURE_BUILD_EDITOR is off there) neither downloads nor installs the fonts, and an export
+# copies named runtime files only, never fonts/.
+conjure_third_party_notice(font_inter
+    NAME "Inter" VERSION v4.1 LICENSE_ID "OFL-1.1" SCOPE EDITOR
+    URL "https://github.com/rsms/inter"
+    NOTE "The editor's interface font: Inter-Regular.ttf, Inter-Medium.ttf and Inter-SemiBold.ttf in bin/fonts."
+    FETCH font_inter LICENSE_FILES LICENSE.txt
+)
+conjure_third_party_notice(font_fira_code
+    NAME "Fira Code" VERSION 6.2 LICENSE_ID "OFL-1.1" SCOPE EDITOR
+    URL "https://github.com/tonsky/FiraCode"
+    NOTE "The editor's font for numbers, logs, paths and code: FiraCode-Regular.ttf, FiraCode-Medium.ttf and \
+FiraCode-SemiBold.ttf in bin/fonts. The release archive carries no licence file: its licence text is the entry \
+Fira Code licence."
+    FETCH font_fira_code
+)
+conjure_third_party_notice(font_fira_code_license
+    NAME "Fira Code licence" VERSION 6.2 LICENSE_ID "OFL-1.1" SCOPE EDITOR
+    URL "https://github.com/tonsky/FiraCode/blob/6.2/LICENSE"
+    NOTE "The licence of the Fira Code fonts, the repository's LICENSE at the release tag, in bin/fonts as \
+LICENSE-FiraCode.txt."
+    FETCH font_fira_code_license LICENSE_FILES LICENSE
+)
+conjure_third_party_notice(font_jetbrains_mono
+    NAME "JetBrains Mono" VERSION v2.304 LICENSE_ID "OFL-1.1" SCOPE EDITOR
+    URL "https://github.com/JetBrains/JetBrainsMono"
+    NOTE "A selectable editor font for code: JetBrainsMono-Regular.ttf, JetBrainsMono-Medium.ttf and \
+JetBrainsMono-SemiBold.ttf in bin/fonts."
+    FETCH font_jetbrains_mono LICENSE_FILES OFL.txt
+)
+if(CONJURE_BUILD_EDITOR)
+    FetchContent_Declare(font_inter  # tag v4.1
+        URL      https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip
+        URL_HASH SHA256=9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e
+    )
+    FetchContent_Declare(font_fira_code  # tag 6.2
+        URL      https://github.com/tonsky/FiraCode/releases/download/6.2/Fira_Code_v6.2.zip
+        URL_HASH SHA256=0949915ba8eb24d89fd93d10a7ff623f42830d7c5ffc3ecbf960e4ecad3e3e79
+    )
+    FetchContent_Declare(font_fira_code_license  # tag 6.2
+        URL      https://raw.githubusercontent.com/tonsky/FiraCode/6.2/LICENSE
+        URL_HASH SHA256=1d41e10031ab125302780a05ec4c91d218e47db0c7e37cf315cce5e608cdc25c
+        DOWNLOAD_NO_EXTRACT TRUE
+    )
+    FetchContent_Declare(font_jetbrains_mono  # tag v2.304
+        URL      https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip
+        URL_HASH SHA256=6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf
+    )
+    FetchContent_MakeAvailable(font_inter font_fira_code font_fira_code_license font_jetbrains_mono)
+
+    # "<source>|<name in fonts/>": the font files keep their release names, which the loader's file name rule reads.
+    set(editorFontFiles
+        "${font_inter_SOURCE_DIR}/extras/ttf/Inter-Regular.ttf|Inter-Regular.ttf"
+        "${font_inter_SOURCE_DIR}/extras/ttf/Inter-Medium.ttf|Inter-Medium.ttf"
+        "${font_inter_SOURCE_DIR}/extras/ttf/Inter-SemiBold.ttf|Inter-SemiBold.ttf"
+        "${font_inter_SOURCE_DIR}/LICENSE.txt|LICENSE-Inter.txt"
+        "${font_fira_code_SOURCE_DIR}/ttf/FiraCode-Regular.ttf|FiraCode-Regular.ttf"
+        "${font_fira_code_SOURCE_DIR}/ttf/FiraCode-Medium.ttf|FiraCode-Medium.ttf"
+        "${font_fira_code_SOURCE_DIR}/ttf/FiraCode-SemiBold.ttf|FiraCode-SemiBold.ttf"
+        "${font_fira_code_license_SOURCE_DIR}/LICENSE|LICENSE-FiraCode.txt"
+        "${font_jetbrains_mono_SOURCE_DIR}/fonts/ttf/JetBrainsMono-Regular.ttf|JetBrainsMono-Regular.ttf"
+        "${font_jetbrains_mono_SOURCE_DIR}/fonts/ttf/JetBrainsMono-Medium.ttf|JetBrainsMono-Medium.ttf"
+        "${font_jetbrains_mono_SOURCE_DIR}/fonts/ttf/JetBrainsMono-SemiBold.ttf|JetBrainsMono-SemiBold.ttf"
+        "${font_jetbrains_mono_SOURCE_DIR}/OFL.txt|LICENSE-JetBrainsMono.txt"
+    )
+    # Executables land in bin (CMakeLists.txt) plus a per-configuration folder on multi-config generators.
+    if(CMAKE_CONFIGURATION_TYPES)
+        set(editorFontDirectory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>/fonts")
+    else()
+        set(editorFontDirectory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/fonts")
+    endif()
+    set(editorFontSources "")
+    set(editorFontOutputs "")
+    set(editorFontCommands "")
+    foreach(entry IN LISTS editorFontFiles)
+        string(REPLACE "|" ";" entryParts "${entry}")
+        list(GET entryParts 0 fontSource)
+        list(GET entryParts 1 fontName)
+        if(NOT EXISTS "${fontSource}")
+            message(FATAL_ERROR "third_party: the editor fonts need '${fontSource}': the pinned archive does not "
+                                "hold it, or it was never downloaded (FETCHCONTENT_FULLY_DISCONNECTED needs it there)")
+        endif()
+        list(APPEND editorFontSources "${fontSource}")
+        list(APPEND editorFontOutputs "${editorFontDirectory}/${fontName}")
+        list(APPEND editorFontCommands
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${fontSource}" "${editorFontDirectory}/${fontName}"
+        )
+    endforeach()
+    # The copies are declared outputs, so a removed bin/fonts is filled again although nothing else changed.
+    add_custom_command(
+        OUTPUT ${editorFontOutputs}
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${editorFontDirectory}"
+        ${editorFontCommands}
+        DEPENDS ${editorFontSources}
+        COMMENT "third_party: installing the editor fonts and their licences into bin/fonts"
+        VERBATIM
+    )
+    add_custom_target(conjure_thirdparty_editor_font_files DEPENDS ${editorFontOutputs})
+    set_target_properties(conjure_thirdparty_editor_font_files PROPERTIES FOLDER "ThirdParty")
+
+    # Linking the interface target orders the copy before the consumer (an interface library's dependencies are
+    # followed in its place): conjure_editor_ui links it, so the editor and every test executable that links the
+    # editor find the fonts next to them.
+    add_library(conjure_thirdparty_editor_fonts INTERFACE)
+    add_library(conjure::thirdparty::editor_fonts ALIAS conjure_thirdparty_editor_fonts)
+    add_dependencies(conjure_thirdparty_editor_fonts conjure_thirdparty_editor_font_files)
+endif()
+
+#------------------------------------------------------------------------------
 # .NET hosting (nethost / hostfxr) - scripting only
 #------------------------------------------------------------------------------
 if(CONJURE_WITH_SCRIPTING)

@@ -1095,7 +1095,7 @@ TEST_SUITE("engine/export") {
         CHECK_FALSE(std::filesystem::exists(outputDir / "managed"));
     }
 
-    TEST_CASE("export_pipeline - copy_runtime ships the shader indexes and blobs but not the build depfiles") {
+    TEST_CASE("export_pipeline - copy_runtime ships the shader indexes and blobs, not depfiles or editor fonts") {
         log_capture logs = {};
         temp_directory directory("engine_export_shaders");
         const std::filesystem::path projectDir = directory.path() / "project";
@@ -1119,6 +1119,9 @@ TEST_SUITE("engine/export") {
             CAPTURE(file);
             CONJURE_REQUIRE_OK(directory.write_text("dist/shaders/" + std::string(file), "blob"));
         }
+        // An editor build's bin/ also holds the editor's bundled fonts (third_party/CMakeLists.txt): never shipped.
+        CONJURE_REQUIRE_OK(directory.write_text("dist/fonts/Inter-Regular.ttf", "font"));
+        CONJURE_REQUIRE_OK(directory.write_text("dist/fonts/LICENSE-Inter.txt", "licence"));
 
         const core::result<export_report> ran = export_with_runtime(loaded, directory, outputDir, true);
         CONJURE_REQUIRE_OK(ran);
@@ -1133,9 +1136,11 @@ TEST_SUITE("engine/export") {
         CHECK_FALSE(std::filesystem::exists(shaders / "a.vs_main.dxil.d"));
         CHECK_FALSE(std::filesystem::exists(shaders / "a.vs_main.spv.d"));
         CHECK_FALSE(std::filesystem::exists(shaders / "particles" / "p.ps_main.spv.d"));
+        CHECK_FALSE(std::filesystem::exists(outputDir / "fonts"));
         const std::vector<std::string> &copied = report.copiedFiles;
         CHECK(std::find(copied.begin(), copied.end(), "shaders") != copied.end());
         CHECK(std::find(copied.begin(), copied.end(), runtimeName) != copied.end());
+        CHECK(std::find(copied.begin(), copied.end(), "fonts") == copied.end());
     }
 
     TEST_CASE("regression - code sweep F790 copy_runtime ships every Visual C++ runtime DLL of the distribution "
