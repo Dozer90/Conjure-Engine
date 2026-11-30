@@ -91,6 +91,20 @@ TEST_SUITE("core/enum_flags") {
         CHECK(to_underlying(huge_flags::TOP | huge_flags::NONE) == (1ull << 63));
         CHECK(to_underlying(~huge_flags::NONE) == ~0ull);
         CHECK(without_flag(huge_flags::TOP, huge_flags::TOP) == huge_flags::NONE);
+
+        wide_flags wide = wide_flags::NONE;
+        wide |= wide_flags::TOP;
+        wide ^= wide_flags::LOW;
+        CHECK(to_underlying(wide) == 0x80000001u);
+        wide &= wide_flags::TOP;
+        CHECK(wide == wide_flags::TOP);
+
+        huge_flags huge = huge_flags::NONE;
+        huge |= huge_flags::TOP;
+        huge &= huge_flags::TOP;
+        CHECK(huge == huge_flags::TOP);
+        huge ^= huge_flags::TOP;
+        CHECK(huge == huge_flags::NONE);
     }
 
     TEST_CASE("enum_flags - operators are constexpr") {

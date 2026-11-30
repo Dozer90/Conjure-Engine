@@ -23,8 +23,6 @@ using namespace conjure::engine;
 
 namespace {
 
-    constexpr core::string_id EXTENSION_POINT_COMPONENT{"ecs.component"};
-
     [[nodiscard]] std::string_view module_name(const modules::module_registry &registry, modules::module_id id) {
         if (!registry.is_valid(id)) {
             return "<unknown>";

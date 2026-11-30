@@ -39,6 +39,7 @@ TEST_SUITE("modules/module_service") {
         CHECK(make_service_id("conjure::test::world_service").hash == hash::fnv1a64("conjure::test::world_service"));
         CHECK(world_service::SERVICE_ID == make_service_id("conjure::test::world_service"));
         CHECK(world_service::SERVICE_NAME == "conjure::test::world_service");
+        CHECK(unprovided_service::SERVICE_NAME == "conjure::test::unprovided_service");
         CHECK(world_service::SERVICE_ID != asset_service::SERVICE_ID);
         CHECK(service_id{}.hash == 0);
         CHECK(service_id{1} < service_id{2});

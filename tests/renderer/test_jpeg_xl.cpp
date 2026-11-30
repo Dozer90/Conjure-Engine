@@ -1112,7 +1112,8 @@ TEST_SUITE("renderer/jpeg_xl") {
                             const u8 high = pattern_value(x, y, channel);
                             const f32 middle = static_cast<f32>(2 * high + 1) / 512.0f;
                             bytes8.push_back(high);
-                            bytes16.push_back(static_cast<u16>((high << 8) | ((x * 13 + channel * 7) & 0xFFu)));
+                            const u32 noise = (x * 13 + channel * 7) & 0xFFu;
+                            bytes16.push_back(static_cast<u16>((static_cast<u32>(high) << 8) | noise));
                             halves.push_back(half_bits(middle));
                             floats.push_back(middle);
                         }
@@ -1647,7 +1648,8 @@ TEST_SUITE("renderer/jpeg_xl") {
                 const core::rgba8 got = srgb.pixel(x, y);
                 const std::array<u8, 3> bytes = {got.r, got.g, got.b};
                 for (u32 channel = 0; channel < 3; ++channel) {
-                    const f64 linear = hdr.value().rgb[(static_cast<usize>(y) * SIZE + x) * 3 + channel];
+                    const usize sample = (static_cast<usize>(y) * SIZE + x) * 3 + channel;
+                    const f64 linear = static_cast<f64>(hdr.value().rgb[sample]);
                     const int expected = static_cast<int>(std::lround(srgb_encode(std::min(linear, 1.0)) * 255.0));
                     apart += within(expected, bytes[channel], 1) ? 0u : 1u;
                 }
@@ -1738,7 +1740,7 @@ TEST_SUITE("renderer/jpeg_xl") {
             const core::rgba8 got = fromPremultiplied.pixel(index, 0);
             const core::rgba8 reference = fromStraight.pixel(index, 0);
             // Float samples keep the high byte of 16 bits, colour and alpha alike.
-            const u32 expected16 = static_cast<u32>(std::lround(srgb_encode(GREYS[index]) * 65535.0));
+            const u32 expected16 = static_cast<u32>(std::lround(srgb_encode(static_cast<f64>(GREYS[index])) * 65535.0));
             const int expected = static_cast<int>(expected16 >> 8);
             const u32 alpha16 = static_cast<u32>(std::lround(static_cast<f64>(ALPHAS[index]) * 65535.0));
             const u8 alpha = static_cast<u8>(alpha16 >> 8);
@@ -1791,7 +1793,8 @@ TEST_SUITE("renderer/jpeg_xl") {
                     const core::rgba8 got = decoded.pixel(x, y);
                     const std::array<u8, 3> bytes = {got.r, got.g, got.b};
                     for (u32 channel = 0; channel < 3; ++channel) {
-                        const f64 value = linear.value().rgb[(static_cast<usize>(y) * SIZE + x) * 3 + channel];
+                        const f64 value =
+                          static_cast<f64>(linear.value().rgb[(static_cast<usize>(y) * SIZE + x) * 3 + channel]);
                         const f64 exact = srgb_encode(std::clamp(value, 0.0, 1.0)) * 255.0;
                         largest = std::max(largest, std::abs(bytes[channel] - exact));
                     }

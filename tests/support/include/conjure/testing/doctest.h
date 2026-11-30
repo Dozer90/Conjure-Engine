@@ -20,7 +20,17 @@
 
 #define DOCTEST_CONFIG_SUPER_FAST_ASSERTS
 #define DOCTEST_CONFIG_USE_STD_HEADERS
+// doctest 2.4.11 includes <ciso646> under Clang to detect libc++. The header is gone from C++20, and
+// libstdc++ 15 answers the include with a #warning, an error under -Werror; the warning is silenced for
+// this include only.
+#if CONJURE_COMPILER_CLANG
+    #pragma clang diagnostic push
+    #pragma clang diagnostic ignored "-W#warnings"
+#endif
 #include <doctest/doctest.h>
+#if CONJURE_COMPILER_CLANG
+    #pragma clang diagnostic pop
+#endif
 
 #include <string>
 #include <string_view>

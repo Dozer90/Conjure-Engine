@@ -310,7 +310,7 @@ namespace conjure::editor::ui {
                       ImGuiSliderFlags_AlwaysClamp
                     );
                 }
-                shown = single;
+                shown = static_cast<f64>(single);
             } else {
                 changed = ImGui::InputDouble(
                   label_of(context),

@@ -7,6 +7,7 @@
 
 #include "conjure/core/assert.h"
 #include "conjure/core/log.h"
+#include "conjure/core/platform_detect.h"
 
 #include <Jolt/Core/Factory.h>
 #include <Jolt/Core/IssueReporting.h>
@@ -29,7 +30,16 @@ namespace {
         char buffer[1024] = {};
         va_list arguments = {};
         va_start(arguments, format);
+        // Jolt hands its trace callback a printf format and the arguments, so the format is never a literal.
+        // Clang's -Wformat-nonliteral (part of -Wformat=2) reports the forwarding; GCC exempts va_list calls.
+#if CONJURE_COMPILER_CLANG
+    #pragma clang diagnostic push
+    #pragma clang diagnostic ignored "-Wformat-nonliteral"
+#endif
         std::vsnprintf(buffer, sizeof(buffer), format, arguments);
+#if CONJURE_COMPILER_CLANG
+    #pragma clang diagnostic pop
+#endif
         va_end(arguments);
         CONJURE_LOG_DEBUG(LOG_PHYSICS, "jolt: {}", buffer);
     }
