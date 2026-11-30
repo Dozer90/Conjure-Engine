@@ -273,9 +273,14 @@ namespace conjure::editor::support {
                 return "";
             }
             const std::filesystem::path &scene = project->description().startupScene;
-            const std::string given = scene.generic_string();
-            if (given.find("://") != std::string::npos) {
-                return given;
+            const std::string given = scene.string();
+            const usize scheme = given.find("://");
+            if (scheme != std::string::npos) {
+                // Only the part after the scheme in generic form: on POSIX the generic form of the whole text
+                // collapses the scheme's "//" (libstdc++ gives "assets:/scenes/x.scene.json").
+                const usize pathStart = scheme + 3;
+                const std::string rest = std::filesystem::path(given.substr(pathStart)).generic_string();
+                return given.substr(0, pathStart) + rest;
             }
             return normalise_asset_path(scene.lexically_normal().generic_string());
         }

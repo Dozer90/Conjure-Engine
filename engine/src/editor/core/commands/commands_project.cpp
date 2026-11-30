@@ -32,6 +32,18 @@ namespace conjure::editor::support {
         // The game's scripts project below the project root, as script.create writes it (commands_script.cpp).
         constexpr std::string_view SCRIPTS_PROJECT = "scripts/Game.csproj";
 
+        // A project path as project.json spells it. A scheme-qualified startup scene ("assets://scenes/x.scene.json")
+        // keeps its scheme: on POSIX the generic form of the whole text collapses the scheme's "//".
+        std::string path_text(const std::filesystem::path &path) {
+            const std::string given = path.string();
+            const usize scheme = given.find("://");
+            if (scheme == std::string::npos) {
+                return path.generic_string();
+            }
+            const usize pathStart = scheme + 3;
+            return given.substr(0, pathStart) + std::filesystem::path(given.substr(pathStart)).generic_string();
+        }
+
         core::json::document describe_project(const engine::project &project) {
             const engine::project_description &description = project.description();
             core::json::document layers = core::json::document::array();
@@ -44,7 +56,7 @@ namespace conjure::editor::support {
               {"version", std::string_view(description.version)},
               {"engineVersion", std::string_view(description.engineVersion)},
               {"assetsRoot", description.assetsRoot.generic_string()},
-              {"startupScene", description.startupScene.generic_string()},
+              {"startupScene", path_text(description.startupScene)},
               {"cooked", description.cooked},
               {"layers", layers},
               {"window", core::json::object({

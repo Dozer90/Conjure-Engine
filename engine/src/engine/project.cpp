@@ -354,7 +354,15 @@ namespace {
     }
 
     [[nodiscard]] std::string path_text(const std::filesystem::path &path) {
-        return path.generic_string();
+        // A scheme-qualified startup scene ("assets://scenes/x.scene.json") keeps its scheme as written: on POSIX
+        // the generic form of the whole text collapses the scheme's "//" (libstdc++ gives "assets:/...").
+        const std::string given = path.string();
+        const usize scheme = given.find("://");
+        if (scheme == std::string::npos) {
+            return path.generic_string();
+        }
+        const usize pathStart = scheme + 3;
+        return given.substr(0, pathStart) + std::filesystem::path(given.substr(pathStart)).generic_string();
     }
 
     /// <summary>

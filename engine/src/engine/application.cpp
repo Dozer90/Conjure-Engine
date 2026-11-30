@@ -55,9 +55,13 @@ namespace {
     /// is used as given, anything else is relative to the assets root.
     /// </summary>
     [[nodiscard]] std::string asset_path_of(const std::filesystem::path &scene) {
-        const std::string given = scene.generic_string();
-        if (given.find("://") != std::string::npos) {
-            return given;
+        const std::string given = scene.string();
+        const usize scheme = given.find("://");
+        if (scheme != std::string::npos) {
+            // Only the part after the scheme in generic form: on POSIX the generic form of the whole text
+            // collapses the scheme's "//" (libstdc++ gives "assets:/scenes/x.scene.json").
+            const usize pathStart = scheme + 3;
+            return given.substr(0, pathStart) + std::filesystem::path(given.substr(pathStart)).generic_string();
         }
         std::string text = scene.lexically_normal().generic_string();
         while (!text.empty() && text.front() == '/') {

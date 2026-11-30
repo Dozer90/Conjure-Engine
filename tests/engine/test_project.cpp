@@ -580,4 +580,19 @@ TEST_SUITE("engine/project") {
         CHECK(entries[2].name == "beta");
         CHECK(entries[2].required);
     }
+
+    TEST_CASE("regression - linux port 1 a scheme-qualified startup scene is written back with its scheme") {
+        // On POSIX the generic form of "assets://levels/main.scene.json" collapses the scheme's "//", which
+        // to_json wrote into project.json as "assets:/levels/main.scene.json".
+        temp_directory directory("engine_project_scheme_scene");
+        std::string text(FULL_PROJECT);
+        constexpr std::string_view RELATIVE_SCENE = "\"levels/main.scene.json\"";
+        const usize at = text.find(RELATIVE_SCENE);
+        REQUIRE(at != std::string::npos);
+        text.replace(at, RELATIVE_SCENE.size(), "\"assets://levels/main.scene.json\"");
+        const core::result<project> parsed = project::parse(text, directory.path());
+        CONJURE_REQUIRE_OK(parsed);
+        const core::json::document written = parsed.value().to_json();
+        CHECK(written.root()["startup_scene"].as_string() == "assets://levels/main.scene.json");
+    }
 }

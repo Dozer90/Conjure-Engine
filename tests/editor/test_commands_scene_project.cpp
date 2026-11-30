@@ -234,6 +234,17 @@ TEST_SUITE("editor/commands_scene_project") {
         (void) editor.ok("project.save");
     }
 
+    TEST_CASE("regression - linux port 2 project.info reports a scheme-qualified startup scene with its scheme") {
+        // On POSIX the generic form of "assets://levels/main.scene.json" collapses the scheme's "//", which
+        // project.info reported as "assets:/levels/main.scene.json".
+        editor_test::headless_editor editor = {};
+        (void) editor.ok(
+          "project.set_settings",
+          core::json::object({{"settings", core::json::object({{"startup_scene", "assets://levels/main.scene.json"}})}})
+        );
+        CHECK(editor.ok("project.info").root()["startupScene"].as_string() == "assets://levels/main.scene.json");
+    }
+
     TEST_CASE("regression - project.create serialises a name with quotes, backslashes and control characters") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path other = editor.project_directory() / "odd_name";
