@@ -40,6 +40,8 @@ namespace conjure::renderer::gpu {
     inline constexpr u32 MATERIAL_FLAG_UNLIT = 2;
     inline constexpr u32 INSTANCE_FLAG_RECEIVES_SHADOWS = 1;
 
+    // Tile list B, set only by the blended forward pass, so the shader also reads it as "blended draw: write
+    // the base-colour alpha" (forward_pbr.hlsl output_alpha; every other draw writes alpha 1).
     inline constexpr u32 DRAW_FLAG_LIGHT_LIST_B = 1;
     inline constexpr u32 DRAW_FLAG_SCREEN_SPACE = 2;
     inline constexpr u32 DRAW_FLAG_POINT_SAMPLER = 4;
@@ -70,7 +72,7 @@ namespace conjure::renderer::gpu {
         std::array<math::mat4, MAX_SHADOW_CASCADES> cascadeClipFromWorld = {};
         std::array<math::vec4, 7> shCoefficients = {};
         math::vec4 exposureParams = math::vec4(0.0f);
-        math::vec4 exposureParams2 = math::vec4(0.0f);
+        math::vec4 exposureParams2 = math::vec4(0.0f);  // max EV, background colour (linear rgb)
         math::vec4 shadowParams2 = math::vec4(0.0f);    // directional source radius (radians, PCSS), unused x3
         std::array<math::vec4, 8> reserved = {};
     };

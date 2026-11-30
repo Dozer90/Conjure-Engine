@@ -165,7 +165,7 @@ class CONJURE_API renderer
 <div class="function-declaration" id="function-read-back-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../../core/image/image.html">core::image</a>&gt; read_back(
     <a href="../gpu-ids.html#symbol-render-target-id">render_target_id</a> target);</code></pre></div>
 
-<p>Synchronous readback of a render target&#x27;s colour texture as RGBA8 (waits for the GPU). On the <code>null</code> device the image is zero-filled and the right size. Fails with <code>NOT_FOUND</code> for an unknown target, <code>rhi_error::DEVICE_LOST</code> on a lost device and <code>renderer_error::RESOURCE_CREATION_FAILED</code> when the staging texture cannot be created or mapped.</p>
+<p>Synchronous readback of a render target&#x27;s colour texture as RGBA8 (waits for the GPU). Every pixel inside the viewport of a view that drew into the target is opaque (alpha 255), holding what that view drew, the sky, or the view&#x27;s background colour where neither is (<code>render_view::background</code>); pixels outside every such viewport are not written by the frame. On the <code>null</code> device the image is zero-filled and the right size. Fails with <code>NOT_FOUND</code> for an unknown target, <code>rhi_error::DEVICE_LOST</code> on a lost device and <code>renderer_error::RESOURCE_CREATION_FAILED</code> when the staging texture cannot be created or mapped.</p>
 
 #### `read_back_depth` {#function-read-back-depth}
 

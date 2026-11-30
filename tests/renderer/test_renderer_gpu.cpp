@@ -11,6 +11,7 @@
 #include "conjure/renderer/render_scene.h"
 #include "conjure/renderer/render_target.h"
 #include "conjure/renderer/renderer.h"
+#include "conjure/renderer/sprite_batch.h"
 #include "conjure/renderer/texture_asset.h"
 
 #include "conjure/assets/asset_ref.h"
@@ -22,12 +23,14 @@
 #include "conjure/rhi/rhi_error.h"
 #include "conjure/rhi/shader_library.h"
 #include "conjure/rhi/swapchain.h"
+#include "conjure/rhi/texture_format.h"
 
 #include <array>
 #include <cmath>
 #include <cstdlib>
 #include <limits>
 #include <memory>
+#include <string_view>
 #include <vector>
 
 // [gpu] cases (docs/design/02_renderer.md 10): the frame on the WARP D3D12 device with analytic
@@ -169,6 +172,32 @@ namespace {
         render_view view = look_at_view(eye, math::vec3(0.0f), target, verticalFovRadians);
         view.viewFromWorld = math::look_at(eye, math::vec3(0.0f), math::vec3(0.0f, 0.0f, -1.0f));
         return view;
+    }
+
+    /// <summary>
+    /// A render target colour format, its name for CAPTURE, and the byte a linear 0.5 reads back as from it:
+    /// sRGB-encoded for the sRGB formats and for RGBA16_FLOAT (read_back encodes a float target as sRGB),
+    /// linear for RGBA8_UNORM.
+    /// </summary>
+    struct target_format_case {
+        rhi::texture_format format = rhi::texture_format::RGBA8_SRGB;
+        std::string_view name = "";
+        i32 halfByte = 0;
+    };
+
+    /// <summary>
+    /// How many pixels of the image have an alpha below 255.
+    /// </summary>
+    [[nodiscard]] u32 translucent_pixel_count(const core::image &image) {
+        u32 count = 0;
+        for (u32 y = 0; y < image.height(); ++y) {
+            for (u32 x = 0; x < image.width(); ++x) {
+                if (image.pixel(x, y).a != 255) {
+                    ++count;
+                }
+            }
+        }
+        return count;
     }
 
     /// <summary>
@@ -1235,6 +1264,208 @@ TEST_SUITE("renderer/gpu") {
         CHECK(clipped.b == 0);
         CHECK(compressed.r > compressed.g);
         CHECK(compressed.g < 250);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("regression - real-window RW2: a view reads back opaque where nothing drew and over a solid material "
+              "of alpha 0.5 [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        // The tonemap writes an RGBA8_SRGB target itself; the other formats take the blit, BGRA8_SRGB as into a
+        // swapchain back buffer (which cannot be read back). R11G11B10_FLOAT has no alpha to check.
+        const std::array<target_format_case, 4> formats = {{
+          {rhi::texture_format::RGBA8_SRGB, "RGBA8_SRGB", 188},
+          {rhi::texture_format::BGRA8_SRGB, "BGRA8_SRGB", 188},
+          {rhi::texture_format::RGBA8_UNORM, "RGBA8_UNORM", 128},
+          {rhi::texture_format::RGBA16_FLOAT, "RGBA16_FLOAT", 188},
+        }};
+        std::array<render_target_id, 4> targets = {};
+        for (usize index = 0; index < formats.size(); ++index) {
+            targets[index] = make_target(*fixture, TARGET_SIZE, true, formats[index].format);
+        }
+        const mesh_asset quadMesh = mesh_asset::quad(0.5f);
+        const gpu_mesh_id quad = fixture->upload_mesh(test_asset_id(1), quadMesh);
+        // Unlit white at half alpha: a SOLID quad left of the centre, a BLEND one right of it.
+        material_asset solid = {};
+        solid.desc().unlit = true;
+        solid.desc().baseColourFactor = math::vec4(1.0f, 1.0f, 1.0f, 0.5f);
+        material_asset blended = solid;
+        blended.desc().alphaMode = alpha_mode::BLEND;
+        const gpu_material_id solidMaterial = fixture->upload_material(test_asset_id(2), solid);
+        const gpu_material_id blendedMaterial = fixture->upload_material(test_asset_id(3), blended);
+
+        // From 6 m a 0.9 rad view covers 2.9 m to each side of the centre, so the quads lie 22 pixels either side
+        // of it, and the image corners and the half-transparent SCREEN sprite in the lower left are over nothing.
+        const math::vec3 solidCentre = math::vec3(-1.0f, 0.0f, 0.0f);
+        const math::vec3 blendedCentre = math::vec3(1.0f, 0.0f, 0.0f);
+        const math::uvec2 spritePixel = math::uvec2(20, 108);
+        render_scene scene = {};
+        scene.meshes.push_back(instance_at(quad, solidMaterial, solidCentre, quadMesh.bounds()));
+        scene.meshes.push_back(instance_at(quad, blendedMaterial, blendedCentre, quadMesh.bounds()));
+        sprite overlay = {};
+        overlay.space = sprite_space::SCREEN;
+        overlay.worldFromLocal = glm::translate(
+          math::mat4(1.0f),
+          math::vec3(static_cast<f32>(spritePixel.x) + 0.5f, static_cast<f32>(spritePixel.y) + 0.5f, 0.0f)
+        );
+        overlay.size = math::vec2(16.0f);
+        overlay.colour = math::vec4(1.0f, 1.0f, 1.0f, 0.5f);
+        scene.sprites.push_back(overlay);
+        scene.ssao.enabled = false;
+        scene.shadows.enabled = false;
+
+        view_flags flags = view_flags::NONE;
+        SUBCASE("without post-processing the tonemap pass still writes the image, with exposure 1 and no curve") {
+            flags = view_flags::NO_POST_PROCESS;
+        }
+        SUBCASE("post-processed with automatic exposure, bloom and ACES") {
+            scene.postProcess.exposure = exposure_mode::AUTOMATIC;
+            scene.postProcess.bloomEnabled = true;
+            scene.postProcess.tonemap = tonemap_operator::ACES_FITTED;
+        }
+        const bool postProcessed = flags == view_flags::NONE;
+        CAPTURE(postProcessed);
+        render_view view = look_at_view(math::vec3(0.0f, 0.0f, 6.0f), math::vec3(0.0f), render_target_id(), 0.9f);
+        view.flags = flags;
+        for (const render_target_id target : targets) {
+            view.target = target;
+            scene.views.push_back(view);
+        }
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().viewsRendered == formats.size());
+        CHECK(fixture->stats().executed("tonemap"));
+        CHECK(fixture->stats().executed("blit"));
+        CHECK(fixture->stats().executed("screen_sprites"));
+        CHECK(fixture->stats().executed("bloom_down_0") == postProcessed);
+
+        const math::mat4 clipFromWorld = clip_from_world_of(view);
+        for (usize index = 0; index < formats.size(); ++index) {
+            const target_format_case &formatCase = formats[index];
+            CAPTURE(formatCase.name);
+            core::result<core::image> readBack = fixture->read_back(targets[index]);
+            CONJURE_REQUIRE_OK(readBack);
+            const core::image &image = readBack.value();
+            const core::rgba8 empty = image.pixel(2, 2);
+            const core::rgba8 solidColour = pixel_at(image, clipFromWorld, solidCentre);
+            const core::rgba8 blendedColour = pixel_at(image, clipFromWorld, blendedCentre);
+            const core::rgba8 spriteColour = image.pixel(spritePixel.x, spritePixel.y);
+            CHECK(translucent_pixel_count(image) == 0);
+            CHECK(empty.a == 255);
+            // The tonemap's alpha 1 alone keeps this at 255: the forward pass's own rule that SOLID and MASK draws
+            // write alpha 1 into the HDR frame (forward_pbr.hlsl output_alpha) cannot be seen through read_back,
+            // and was proven once by reverting the tonemap alone (the solid quad stayed at 255, the rest fell).
+            CHECK(solidColour.a == 255);
+            CHECK(blendedColour.a == 255);
+            CHECK(spriteColour.a == 255);
+            if (postProcessed) {
+                continue;
+            }
+            // Colour is untouched without post-processing: black where nothing drew, the solid quad white whatever
+            // its alpha, and the blended quad and the sprite half way to white, so they still blend by their alpha.
+            CAPTURE(static_cast<i32>(blendedColour.r));
+            CAPTURE(static_cast<i32>(spriteColour.r));
+            CHECK(empty.r == 0);
+            CHECK(solidColour.r == 255);
+            CHECK(std::abs(static_cast<i32>(blendedColour.r) - formatCase.halfByte) <= 2);
+            CHECK(std::abs(static_cast<i32>(spriteColour.r) - formatCase.halfByte) <= 2);
+        }
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("regression - real-window RW2: a view's background shows exactly where nothing drew, the sky covers it "
+              "[gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        // The Scene view's grey into the tonemap's own RGBA8_SRGB target, through the blit into BGRA8_SRGB, and into
+        // RGBA16_FLOAT (read_back encodes it as sRGB); the last target keeps the default background.
+        constexpr core::rgba8 GREY = {30, 31, 36, 255};
+        const std::array<target_format_case, 3> formats = {{
+          {rhi::texture_format::RGBA8_SRGB, "RGBA8_SRGB", 0},
+          {rhi::texture_format::BGRA8_SRGB, "BGRA8_SRGB", 0},
+          {rhi::texture_format::RGBA16_FLOAT, "RGBA16_FLOAT", 0},
+        }};
+        std::array<render_target_id, 3> greyTargets = {};
+        for (usize index = 0; index < formats.size(); ++index) {
+            greyTargets[index] = make_target(*fixture, TARGET_SIZE, true, formats[index].format);
+        }
+        const render_target_id blackTarget = make_target(*fixture, TARGET_SIZE);
+        const mesh_asset quadMesh = mesh_asset::quad(0.5f);
+        const gpu_mesh_id quad = fixture->upload_mesh(test_asset_id(1), quadMesh);
+        material_asset white = {};
+        white.desc().unlit = true;
+        const gpu_material_id whiteMaterial = fixture->upload_material(test_asset_id(2), white);
+        const gpu_environment_id sky = fixture->upload_environment(
+          test_asset_id(3),
+          environment_asset::uniform(math::vec3(0.5f), 4)
+        );
+
+        render_scene scene = {};
+        scene.meshes.push_back(instance_at(quad, whiteMaterial, math::vec3(0.0f), quadMesh.bounds()));
+        scene.ssao.enabled = false;
+        scene.shadows.enabled = false;
+        scene.postProcess.bloomEnabled = false;
+        view_flags flags = view_flags::NO_POST_PROCESS;
+        bool withSky = false;
+        SUBCASE("without post-processing") {}
+        SUBCASE("post-processed: a strong manual exposure and ACES leave the background alone") {
+            flags = view_flags::NONE;
+            scene.postProcess.exposure = exposure_mode::MANUAL;
+            scene.postProcess.manualEv100 = -2.0f;
+            scene.postProcess.tonemap = tonemap_operator::ACES_FITTED;
+        }
+        SUBCASE("an environment's sky covers the background") {
+            withSky = true;
+            scene.environment.environment = sky;
+        }
+        CAPTURE(withSky);
+        CAPTURE(flags == view_flags::NONE);
+        render_view view = look_at_view(math::vec3(0.0f, 0.0f, 6.0f), math::vec3(0.0f), blackTarget, 0.9f);
+        view.flags = flags;
+        scene.views.push_back(view);
+        view.background = GREY;
+        for (const render_target_id target : greyTargets) {
+            view.target = target;
+            scene.views.push_back(view);
+        }
+        const core::image black = render_and_read(*fixture, scene, blackTarget);
+        CHECK(fixture->stats().viewsRendered == formats.size() + 1);
+        CHECK(fixture->stats().executed("skybox") == withSky);
+
+        const math::mat4 clipFromWorld = clip_from_world_of(view);
+        const core::rgba8 blackCorner = black.pixel(2, 2);
+        const core::rgba8 blackCentre = pixel_at(black, clipFromWorld, math::vec3(0.0f));
+        CAPTURE(static_cast<i32>(blackCorner.r));
+        CHECK(blackCentre.a == 255);
+        if (withSky) {
+            // A uniform sky of linear 0.5: sRGB 188 on every channel.
+            CHECK(std::abs(static_cast<i32>(blackCorner.r) - 188) <= 2);
+            CHECK(blackCorner.r == blackCorner.b);
+            CHECK(blackCorner.a == 255);
+        } else {
+            CHECK(blackCorner == core::rgba8{});
+        }
+        for (usize index = 0; index < formats.size(); ++index) {
+            CAPTURE(formats[index].name);
+            core::result<core::image> readBack = fixture->read_back(greyTargets[index]);
+            CONJURE_REQUIRE_OK(readBack);
+            const core::image &image = readBack.value();
+            const core::rgba8 corner = image.pixel(2, 2);
+            const core::rgba8 farCorner = image.pixel(TARGET_SIZE.x - 3, TARGET_SIZE.y - 3);
+            const core::rgba8 centre = pixel_at(image, clipFromWorld, math::vec3(0.0f));
+            CAPTURE(static_cast<i32>(corner.r));
+            CAPTURE(static_cast<i32>(corner.g));
+            CAPTURE(static_cast<i32>(corner.b));
+            CAPTURE(static_cast<i32>(corner.a));
+            CHECK(translucent_pixel_count(image) == 0);
+            // Where nothing drew: exactly the background, or the sky that covers it.
+            CHECK(corner == (withSky ? blackCorner : GREY));
+            CHECK(farCorner == corner);
+            // A solid surface covers the background completely: the quad reads as in the black view.
+            CHECK(centre == blackCentre);
+        }
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 }

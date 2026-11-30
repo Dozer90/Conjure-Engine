@@ -2,6 +2,8 @@
 // and blended meshes. Directional lights come first in the light list and use the cascades; local
 // lights come from the tile list (A for opaque, B for blended, chosen by gDrawFlags); ambient is
 // SH9 irradiance plus the split-sum prefiltered specular, both scaled by SSAO and material occlusion.
+// Opaque and masked surfaces write alpha 1 whatever their base-colour alpha; blended ones write that alpha,
+// which their pipeline's blend state uses (output_alpha).
 
 #include "mesh_pass.hlsli"
 #include "brdf.hlsli"
@@ -208,6 +210,16 @@ float sample_ambient_occlusion(float2 pixel, float viewDepth) {
     return total / weightSum;
 }
 
+// The alpha a draw writes. The blended forward pass is the only one that selects tile list B (forward_pass.cpp),
+// so the flag also tells a blended draw, which keeps its base-colour alpha for the blend, from an opaque or a
+// masked one, which covers its pixel fully: alpha 1, so the HDR frame is opaque wherever a solid surface is.
+float output_alpha(float baseAlpha) {
+    if ((gDrawFlags & CONJURE_DRAW_FLAG_LIGHT_LIST_B) != 0) {
+        return baseAlpha;
+    }
+    return 1.0;
+}
+
 float4 ps_main(forward_output input, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
     float4 baseColour = material_base_colour(input.uv0, input.uv1, input.colour);
 #if ALPHA_MASK
@@ -228,7 +240,7 @@ float4 ps_main(forward_output input, bool isFrontFace : SV_IsFrontFace) : SV_Tar
         emissive *= gEmissiveTexture.Sample(gMaterialSampler, material_uv(4, input.uv0, input.uv1)).rgb;
     }
     if ((gMaterial.flags.y & CONJURE_MATERIAL_UNLIT) != 0) {
-        return float4(baseColour.rgb + emissive, baseColour.a);
+        return float4(baseColour.rgb + emissive, output_alpha(baseColour.a));
     }
 
     float metallic = gMaterial.params.x;
@@ -285,5 +297,5 @@ float4 ps_main(forward_output input, bool isFrontFace : SV_IsFrontFace) : SV_Tar
     float3 ambient = surface.diffuseColour * irradiance / CONJURE_PI + ambient_specular(surface, prefiltered, lut);
     colour += ambient * ambientOcclusion;
     colour += emissive;
-    return float4(colour, baseColour.a);
+    return float4(colour, output_alpha(baseColour.a));
 }

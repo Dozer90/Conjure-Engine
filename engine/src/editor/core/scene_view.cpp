@@ -181,6 +181,7 @@ namespace conjure::editor {
         if (!postProcess) {
             view.flags |= renderer::view_flags::NO_POST_PROCESS;
         }
+        view.background = SCENE_VIEW_BACKGROUND;
         return view;
     }
 

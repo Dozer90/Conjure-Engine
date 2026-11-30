@@ -31,6 +31,7 @@ struct render_view
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">background</code></td><td><code class="signature"><a href="../../core/image/rgba8.html">core::rgba8</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">cameraData</code></td><td><code class="signature"><a href="../camera/camera.html">camera</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">camera<wbr>Position</code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a></code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a>(<span class="mi">0.0</span>f)</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">debugMode</code></td><td><code class="signature"><a href="../render-scene.html#symbol-view-debug-mode">view_debug_mode</a></code></td><td><code class="signature">view_<wbr>debug_<wbr>mode::<wbr>NONE</code></td><td></td></tr>

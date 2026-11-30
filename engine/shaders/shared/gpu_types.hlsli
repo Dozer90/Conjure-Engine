@@ -72,7 +72,9 @@
 // plane is the light's range. Reverse-Z atlas depths are linearised from the pair.
 #define CONJURE_LOCAL_SHADOW_NEAR_PLANE 0.05
 
-// Draw constants flags bits of the forward and sprite passes.
+// Draw constants flags bits of the forward and sprite passes. LIGHT_LIST_B selects tile list B and is set only
+// by the blended forward pass, so it also marks a blended draw: forward_pbr.hlsl output_alpha writes the
+// base-colour alpha for it and alpha 1 for every other draw.
 #define CONJURE_DRAW_FLAG_LIGHT_LIST_B 1
 #define CONJURE_DRAW_FLAG_SCREEN_SPACE 2
 #define CONJURE_DRAW_FLAG_POINT_SAMPLER 4
@@ -97,7 +99,7 @@ struct gpu_view_constants {
     float4x4 cascadeClipFromWorld[4];   // 480
     float4 shCoefficients[7];           // 736: 27 irradiance coefficients, xyz per entry (9 vec3 packed)
     float4 exposureParams;              // 848: compensation EV, speed up, speed down, min EV
-    float4 exposureParams2;             // 864: max EV, unused x3
+    float4 exposureParams2;             // 864: max EV, background colour (linear rgb, render_view::background)
     float4 shadowParams2;               // 880: directional light source radius (radians, PCSS), unused x3
     float4 reserved[8];                 // 896 .. 1024
 };

@@ -4,6 +4,7 @@
 #include "conjure/renderer/renderer_error.h"
 #include "renderer/culling.h"
 #include "renderer/exposure_math.h"
+#include "renderer/import/mip_generator.h"
 #include "renderer/read_back_decode.h"
 #include "renderer/render_target_impl.h"
 #include "renderer/renderer_impl.h"
@@ -1482,7 +1483,14 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
       settings.postProcess.adaptationSpeedDown,
       settings.postProcess.minEv100
     );
-    constants.exposureParams2 = math::vec4(settings.postProcess.maxEv100, 0.0f, 0.0f, 0.0f);
+    // The background is a display colour (sRGB 8-bit); the tonemap pass writes linear values, which the sRGB image
+    // encodes back to the same bytes.
+    constants.exposureParams2 = math::vec4(
+      settings.postProcess.maxEv100,
+      detail::srgb_to_linear(static_cast<f32>(view.background.r) / 255.0f),
+      detail::srgb_to_linear(static_cast<f32>(view.background.g) / 255.0f),
+      detail::srgb_to_linear(static_cast<f32>(view.background.b) / 255.0f)
+    );
 }
 
 // A pass added to this graph must be counted in MAX_PASSES_PER_VIEW (limits.h), which sizes render_stats::passNames.

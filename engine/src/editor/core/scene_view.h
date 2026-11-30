@@ -1,5 +1,6 @@
 #pragma once
 
+#include "conjure/core/image.h"
 #include "conjure/core/math.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
@@ -35,10 +36,16 @@ namespace conjure::editor {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
 
     /// <summary>
+    /// The grey the Scene view (the viewport panel's picture and an "editor" camera screenshot) shows where the
+    /// scene draws nothing and has no sky: render_view::background, sRGB-encoded. Game views keep black.
+    /// </summary>
+    inline constexpr core::rgba8 SCENE_VIEW_BACKGROUND = {30, 31, 36, 255};
+
+    /// <summary>
     /// The view that shows the scene through the editor camera into 'target': the camera's view matrix and a
     /// projection that equals editor_camera::projection_matrix for the target's aspect, so picking
     /// (editor_camera::screen_ray) and the gizmos, which use the camera's own matrices, agree with the picture.
-    /// 'postProcess' false keeps authored colours (the 2D view mode).
+    /// 'postProcess' false keeps authored colours (the 2D view mode). The background is SCENE_VIEW_BACKGROUND.
     /// </summary>
     [[nodiscard]] renderer::render_view make_editor_camera_view(
       const editor_camera &camera,

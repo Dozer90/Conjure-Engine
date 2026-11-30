@@ -59,6 +59,9 @@ void forward_pass::execute(pass_context &context) {
     nvrhi::ITexture *aoDepth = useAo ? context.texture(mShared.graph.aoDepthHalf) : nullptr;
     nvrhi::IBindingSet *viewSet = mShared.mesh_view_set(ao, aoDepth);
     const mesh_pass_kind kind = mBlended ? mesh_pass_kind::FORWARD_BLEND : mesh_pass_kind::FORWARD_OPAQUE;
+    // The flag selects tile list B and also tells forward_pbr.hlsl (output_alpha) that the draw is blended: it
+    // writes the base-colour alpha the blend state uses, where opaque and masked draws write alpha 1. No other
+    // pass may set it.
     const u32 flags = mBlended ? gpu::DRAW_FLAG_LIGHT_LIST_B : 0u;
     draw_mesh_region(context, mShared, framebuffer, mShared.viewport_state(), viewSet, mShared.view->main, kind, flags);
 }

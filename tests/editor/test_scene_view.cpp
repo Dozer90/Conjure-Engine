@@ -20,6 +20,10 @@
 #include "editor/core/scene_view.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/testing/test_environment.h"
+    #include "renderer_test_support.h"
+
+    #include "conjure/core/image.h"
     #include "conjure/renderer/camera.h"
     #include "conjure/renderer/render_scene.h"
     #include "conjure/renderer/render_target.h"
@@ -35,7 +39,8 @@
 // the scene. The view built from the editor camera must be the camera picking and the gizmos use, a
 // screenshot's camera name must resolve to the view the engine would draw, and a scene_view must own its render
 // target through resizes, releases and an engine that went away. Everything runs on the null device: what the
-// pixels look like is the renderer's [gpu] cases' business.
+// pixels look like is the renderer's [gpu] cases' business, except the one [gpu] case here that takes a
+// view.screenshot through the backend on WARP and reads the written PNG (real-window RW2).
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -116,6 +121,36 @@ TEST_SUITE("editor/scene_view") {
           renderer::clip_from_view(orthographic.cameraData, 1.5f),
           camera.projection_matrix(1.5f)
         );
+    }
+
+    TEST_CASE("regression - real-window RW2: the Scene view asks for the panel grey, a scene camera keeps black") {
+        // The Scene view's picture became opaque, which hid the grey the panel drew behind it; the grey is now the
+        // view's background, so empty space in the Scene view stays grey while a game view stays black.
+        CHECK(SCENE_VIEW_BACKGROUND == core::rgba8{30, 31, 36, 255});
+        editor_test::headless_editor editor = {};
+        editor_context &context = editor.context();
+        const renderer::render_target_id target = renderer::render_target_id::from_u64(0x0000000100000001ull);
+        for (const bool twoD : {false, true}) {
+            CAPTURE(twoD);
+            (void) editor.ok("view.set_mode", core::json::object({{"mode", twoD ? "2d" : "3d"}}));
+            CHECK(make_editor_camera_view(context.camera(), target, !twoD).background == SCENE_VIEW_BACKGROUND);
+            const core::result<renderer::render_view> shot = resolve_camera_view(context, "editor", target);
+            CONJURE_REQUIRE_OK(shot);
+            CHECK(shot.value().background == SCENE_VIEW_BACKGROUND);
+        }
+        const std::string camera = add_camera(
+          editor,
+          "Main",
+          core::json::object({{"isMain", true}}),
+          math::vec3(0.0f, 0.0f, 4.0f)
+        );
+        editor.pump(2);
+        const core::result<renderer::render_view> game = resolve_camera_view(context, "game", target);
+        CONJURE_REQUIRE_OK(game);
+        CHECK(game.value().background == core::rgba8{});
+        const core::result<renderer::render_view> named = resolve_camera_view(context, camera, target);
+        CONJURE_REQUIRE_OK(named);
+        CHECK(named.value().background == core::rgba8{});
     }
 
     TEST_CASE("resolve_camera_view - editor, game and an entity name the view the engine would draw") {
@@ -363,6 +398,86 @@ TEST_SUITE("editor/scene_view") {
             context.events().unregister_client(client);
             application.shutdown();
         }
+    }
+
+    TEST_CASE("regression - real-window RW2: view.screenshot is the opaque Scene view grey where nothing drew [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        temp_directory directory("editor_scene_view_opaque_shot");
+        engine::application application(null_rendering_desc());
+        CONJURE_REQUIRE_OK(application.initialise());
+        // The editor's engine renders on the null device; the screenshot backend draws on a WARP renderer of its
+        // own, which this case drives one frame at a time as the engine's frame loop would.
+        renderer_support::headless_renderer gpu = renderer_support::make_headless_renderer(true);
+        {
+            // Declared after the application and the WARP renderer, so it and its backend go first.
+            editor_context context(application, nullptr, editor_display_mode::HEADLESS_OFFSCREEN);
+            context.screenshots().set_backend(make_renderer_screenshot_backend(context, *gpu));
+            // The 3D editor camera is post-processed (automatic exposure, bloom, the tonemap curve); the 2D one
+            // draws with NO_POST_PROCESS. Either way the PNG must be what the panel shows: opaque.
+            SUBCASE("the 3D view, post-processed") {
+                context.set_view_mode(editor_context::view_mode::THREE_D);
+            }
+            SUBCASE("the 2D view, without post-processing") {
+                context.set_view_mode(editor_context::view_mode::TWO_D);
+            }
+            const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
+            CAPTURE(twoD);
+            std::optional<protocol_response> answer = std::nullopt;
+            const u32 client = context.events().register_client({});
+            context.register_response_sink(client, [&answer](const protocol_response &response) {
+                answer = response;
+            });
+
+            const std::filesystem::path path = directory.path() / "empty.png";
+            protocol_request request = {};
+            request.id = make_id(1);
+            request.command = "view.screenshot";
+            request.args = core::json::object({
+              {"path", path.generic_string()},
+              {"camera", "editor"},
+              {"width", 48},
+              {"height", 32},
+              {"waitFrames", 1},
+            });
+            request.clientId = client;
+            CHECK_FALSE(context.dispatcher().dispatch(request).has_value());
+            REQUIRE(context.screenshots().pending_count() == 1);
+            for (u32 frame = 0; frame < 200 && !answer.has_value(); ++frame) {
+                (void) gpu->begin_extract();
+                gpu->end_extract();
+                CONJURE_REQUIRE_OK(gpu->render_frame());
+                CONJURE_REQUIRE_OK(application.step_frame());
+                context.tick();
+            }
+            REQUIRE(answer.has_value());
+            REQUIRE_MESSAGE(answer->ok, answer->errorMessage);
+
+            const core::result<core::image> written = core::image::load_file(path);
+            CONJURE_REQUIRE_OK(written);
+            const core::image &image = written.value();
+            REQUIRE(image.width() == 48);
+            REQUIRE(image.height() == 32);
+            // The scene is empty, so every pixel is "where nothing drew": the Scene view's grey, exactly as the
+            // panel shows it, and opaque.
+            u32 otherPixels = 0;
+            for (u32 y = 0; y < image.height(); ++y) {
+                for (u32 x = 0; x < image.width(); ++x) {
+                    otherPixels += image.pixel(x, y) != SCENE_VIEW_BACKGROUND ? 1u : 0u;
+                }
+            }
+            const core::rgba8 centre = image.pixel(24, 16);
+            CAPTURE(static_cast<i32>(centre.r));
+            CAPTURE(static_cast<i32>(centre.g));
+            CAPTURE(static_cast<i32>(centre.b));
+            CAPTURE(static_cast<i32>(centre.a));
+            CHECK(otherPixels == 0);
+            CHECK(centre == SCENE_VIEW_BACKGROUND);
+            context.unregister_response_sink(client);
+            context.events().unregister_client(client);
+            application.shutdown();
+        }
+        CHECK(logs.count(core::log_level::ERR) == 0);
     }
 }
 

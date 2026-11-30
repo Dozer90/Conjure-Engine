@@ -291,6 +291,9 @@ namespace conjure::renderer {
 
             /// <summary>
             /// Synchronous readback of a render target's colour texture as RGBA8 (waits for the GPU).
+            /// Every pixel inside the viewport of a view that drew into the target is opaque (alpha 255),
+            /// holding what that view drew, the sky, or the view's background colour where neither is
+            /// (render_view::background); pixels outside every such viewport are not written by the frame.
             /// On the null device the image is zero-filled and the right size. Fails with NOT_FOUND for
             /// an unknown target, rhi_error::DEVICE_LOST on a lost device and
             /// renderer_error::RESOURCE_CREATION_FAILED when the staging texture cannot be created or mapped.

@@ -33,7 +33,6 @@ namespace conjure::editor::ui {
         constexpr f32 ZOOM_PER_WHEEL_TICK = 0.9f;
         constexpr f32 SNAP_FIELD_WIDTH = 70.0f;
         constexpr f32 MIN_SNAP_STEP = 0.001f;           // ImGuizmo silently skips steps near zero
-        constexpr ImU32 BACKDROP_COLOUR = IM_COL32(30, 31, 36, 255);    // behind the scene picture, opaque
     }
 
     viewport_panel::viewport_panel() :
@@ -155,14 +154,8 @@ namespace conjure::editor::ui {
         if (mSceneTexture == 0) {
             return false;
         }
-        // The target is transparent where the scene drew nothing. An opaque backdrop keeps what lies behind
-        // the panel from showing through the picture: the window's translucent background and, behind it,
-        // whatever a scene camera drew into the back buffer.
-        ImGui::GetWindowDrawList()->AddRectFilled(
-          support::to_imvec(origin),
-          support::to_imvec(origin + size),
-          BACKDROP_COLOUR
-        );
+        // The picture is opaque (the Scene view's grey where the scene drew nothing, SCENE_VIEW_BACKGROUND), so
+        // nothing behind the panel shows through it.
         ImGui::SetCursorScreenPos(support::to_imvec(origin));
         ImGui::Image(static_cast<ImTextureID>(mSceneTexture), support::to_imvec(size));
         return true;

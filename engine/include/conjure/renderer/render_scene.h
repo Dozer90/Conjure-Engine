@@ -10,6 +10,7 @@
 
 #include "conjure/core/api.h"
 #include "conjure/core/enum_flags.h"
+#include "conjure/core/image.h"
 #include "conjure/core/math.h"
 #include "conjure/core/types.h"
 
@@ -70,6 +71,18 @@ namespace conjure::renderer {
         view_debug_mode debugMode = view_debug_mode::NONE;
         post_process_settings postProcess = {};
         ssao_settings ssao = {};
+        // What the view's final image shows where nothing drew (no geometry, sprite or debug line and no sky):
+        // a display colour, sRGB-encoded 8 bits per channel like a UI colour, so a value taken from the editor's
+        // theme reads back as the same bytes from an sRGB target. Its alpha is not used: the image is opaque.
+        // The tonemap pass composites it over the tonemapped picture by the coverage the HDR frame carries
+        // (its alpha: 0 where nothing drew, 1 under a solid surface or the sky), as
+        // final = tonemapped + linear(background) * (1 - coverage), after exposure, bloom and the tonemap curve,
+        // so it is never exposed, bloomed or tonemapped itself. It is converted to linear because the pass
+        // writes linear values that the RGBA8_SRGB image encodes; a view into an RGBA8_UNORM target therefore
+        // stores it linear, as it stores every other colour. A scene with an environment covers it with the
+        // sky, and the ambient-occlusion debug mode with its white. Opaque black, the default, leaves the image
+        // exactly as it is without a background.
+        core::rgba8 background = {};
     };
 
     /// <summary>
