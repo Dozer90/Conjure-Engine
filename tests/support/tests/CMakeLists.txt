@@ -23,6 +23,7 @@ conjure_add_test_module(support
         test_temp_directory.cpp
         test_test_assets.cpp
         test_test_environment.cpp
+        test_tracked_global_new.cpp
     DEPS
         conjure::core
     LABELS

@@ -16,7 +16,9 @@
 namespace conjure::testing {
 
     /// <summary>
-    /// Counts heap allocations made (on any thread) since construction or the last reset().
+    /// Counts heap allocations made (on any thread) since construction or the last reset(). On
+    /// Windows the blocks the C runtime allocates while it constructs a new thread's thread_local
+    /// objects, and their frees at that thread's exit, are not counted (tracked_global_new.cpp).
     /// </summary>
     class allocation_scope {
         private:

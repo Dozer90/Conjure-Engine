@@ -12,6 +12,10 @@
 // The counters are process-wide and cumulative (allocation_counters.h); the guard compares the live
 // allocation count (allocations minus frees) with its baseline. Test executables route global
 // operator new/delete through the counters (tracked_global_new.cpp), so std containers count too.
+// Not counted, on Windows only: the blocks the C runtime allocates while it constructs a thread's
+// thread_local objects as the thread starts, and their frees as it exits, so a thread the system
+// starts inside a guard leaves no live delta; what the thread's own code allocates stays counted
+// (tracked_global_new.cpp has the details and limits).
 //
 // Because the counter is process-wide it also sees doctest's own bookkeeping, and doctest keeps
 // some of it alive past the point where a guard checks:
