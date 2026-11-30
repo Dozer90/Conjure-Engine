@@ -54,6 +54,63 @@ namespace {
         }
     }
 
+    /// <summary>
+    /// True when 'format' reports every flag of 'required' in D3D12_FEATURE_FORMAT_SUPPORT's Support1.
+    /// </summary>
+    bool has_format_support(ID3D12Device &device, DXGI_FORMAT format, D3D12_FORMAT_SUPPORT1 required) noexcept {
+        D3D12_FEATURE_DATA_FORMAT_SUPPORT support = {};
+        support.Format = format;
+        const HRESULT queried = device.CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support));
+        if (FAILED(queried)) {
+            return false;
+        }
+        return (support.Support1 & required) == required;
+    }
+
+    /// <summary>
+    /// True when 'format' has at least one quality level at 'sampleCount' samples.
+    /// </summary>
+    bool has_quality_levels(ID3D12Device &device, DXGI_FORMAT format, u32 sampleCount) noexcept {
+        D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS levels = {};
+        levels.Format = format;
+        levels.SampleCount = sampleCount;
+        const HRESULT queried = device.CheckFeatureSupport(
+          D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS,
+          &levels,
+          sizeof(levels)
+        );
+        return SUCCEEDED(queried) && levels.NumQualityLevels > 0;
+    }
+
+    /// <summary>
+    /// The MSAA sample counts (bit value = count, 1x always) of device_capabilities::msaaSampleCounts. A count
+    /// above 1 needs the formats the renderer multisamples to support it: RGBA16_FLOAT (HDR colour) and
+    /// RG16_SNORM (view normals) as multisampled render target and multisample load, R32_FLOAT (the shader view
+    /// of the D32 depth) as multisample load, and at least one quality level at that count for RGBA16_FLOAT,
+    /// RG16_SNORM and D32_FLOAT. A query the device refuses counts as unsupported.
+    /// </summary>
+    u32 query_msaa_sample_counts(ID3D12Device &device) noexcept {
+        constexpr D3D12_FORMAT_SUPPORT1 COLOUR_SUPPORT = D3D12_FORMAT_SUPPORT1_MULTISAMPLE_RENDERTARGET |
+          D3D12_FORMAT_SUPPORT1_MULTISAMPLE_LOAD;
+        const bool formatsSupported = has_format_support(device, DXGI_FORMAT_R16G16B16A16_FLOAT, COLOUR_SUPPORT) &&
+          has_format_support(device, DXGI_FORMAT_R16G16_SNORM, COLOUR_SUPPORT) &&
+          has_format_support(device, DXGI_FORMAT_R32_FLOAT, D3D12_FORMAT_SUPPORT1_MULTISAMPLE_LOAD);
+        if (!formatsSupported) {
+            return 1;
+        }
+
+        u32 supported = 1;
+        for (u32 count = 2; count <= MSAA_SAMPLE_COUNT_MAX; count *= 2) {
+            const bool levelsPresent = has_quality_levels(device, DXGI_FORMAT_R16G16B16A16_FLOAT, count) &&
+              has_quality_levels(device, DXGI_FORMAT_R16G16_SNORM, count) &&
+              has_quality_levels(device, DXGI_FORMAT_D32_FLOAT, count);
+            if (levelsPresent) {
+                supported |= count;
+            }
+        }
+        return supported;
+    }
+
     core::error creation_failure(const char *what, HRESULT result) {
         return core::make_error(rhi_error::DEVICE_CREATION_FAILED, "{} failed with {}", what, describe_hresult(result));
     }
@@ -181,6 +238,7 @@ core::result<void> d3d12_device_backend::initialise(const device_desc &desc) {
     mCapabilities.maxTextureDimension2d = D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION;
     mCapabilities.computeQueue = mNvrhiDevice->queryFeatureSupport(nvrhi::Feature::ComputeQueue);
     mCapabilities.timerQueries = true;
+    mCapabilities.msaaSampleCounts = query_msaa_sample_counts(*mDevice.Get());
     return core::result<void>::success();
 }
 

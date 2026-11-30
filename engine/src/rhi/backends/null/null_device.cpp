@@ -7,6 +7,7 @@
 
 #include "conjure/rhi/log_category.h"
 
+#include "conjure/core/assert.h"
 #include "conjure/core/log.h"
 
 #include <algorithm>
@@ -774,6 +775,13 @@ null_device_backend::null_device_backend(const device_desc &desc, message_callba
     mCapabilities.computeQueue = true;
     mCapabilities.timerQueries = true;
     mCapabilities.softwareAdapter = true;
+    // device::create rejected a mask without 1x or with an unknown count before the backend was created.
+    CONJURE_ASSERT(
+      is_valid_msaa_sample_counts(desc.nullMsaaSampleCounts),
+      "device::create must reject nullMsaaSampleCounts {:#x}",
+      desc.nullMsaaSampleCounts
+    );
+    mCapabilities.msaaSampleCounts = desc.nullMsaaSampleCounts;
     CONJURE_LOG_INFO(
       LOG_RHI,
       "created null device (debug layer {}, software adapter requested {})",

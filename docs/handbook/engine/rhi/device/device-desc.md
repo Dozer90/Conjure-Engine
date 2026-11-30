@@ -35,6 +35,7 @@ struct device_desc
 <tr><td>public</td><td><code class="signature">backend</code></td><td><code class="signature"><a href="../backend.html#symbol-graphics-backend">graphics_backend</a></code></td><td><code class="signature">graphics_<wbr>backend::<wbr>NULL_<wbr>DEVICE</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">enable<wbr>Debug<wbr>Layer</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">enable<wbr>Gpu<wbr>Validation</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">null<wbr>Msaa<wbr>Sample<wbr>Counts</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature">MSAA_<wbr>SAMPLE_<wbr>COUNTS_<wbr>ALL</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">prefer<wbr>Software<wbr>Adapter</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">window</code></td><td><code class="signature"><a href="../native-window/native-window.html">native_window</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>

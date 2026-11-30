@@ -32,6 +32,13 @@ enum class graphics_backend : u8 {
 };
 ```
 
+## Constants
+
+| Name | Type | Value | Description |
+|---|---|---|---|
+| <a id="variable-MSAA_SAMPLE_COUNT_MAX"></a><code>MSAA_SAMPLE_COUNT_MAX</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">8</span></code> | The highest MSAA sample count the engine uses: the highest bit of <code>MSAA_SAMPLE_COUNTS_ALL</code>. Loops over the counts run &#x27;count &lt;= <code>MSAA_SAMPLE_COUNT_MAX</code>; count *= 2&#x27;. |
+| <a id="variable-MSAA_SAMPLE_COUNTS_ALL"></a><code>MSAA_SAMPLE_COUNTS_ALL</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">1</span>u \| <span class="mi">2</span>u \| <span class="mi">4</span>u \| <span class="mi">8</span>u</code> | Every MSAA sample count the engine uses, as a mask whose bit value is the sample count: 1x, 2x, 4x and 8x. |
+
 ## Functions
 
 ### Public
@@ -48,6 +55,13 @@ enum class graphics_backend : u8 {
     <a href="backend.html#symbol-graphics-backend">graphics_backend</a> backend) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True when the backend was compiled into this build. <code>NULL_DEVICE</code> is always <code>true</code>.</p>
+
+#### `is_valid_msaa_sample_counts` {#function-is-valid-msaa-sample-counts}
+
+<div class="function-declaration" id="function-is-valid-msaa-sample-counts-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">constexpr</span> <span class="k">bool</span> is_valid_msaa_sample_counts(
+    <a href="../core/types.html#symbol-u32">u32</a> mask) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when <code>mask</code> is a valid <code>device_capabilities::msaaSampleCounts</code>: it holds bit 1 (1x is always possible) and no bit outside <code>MSAA_SAMPLE_COUNTS_ALL</code>.</p>
 
 #### `parse_graphics_backend` {#function-parse-graphics-backend}
 

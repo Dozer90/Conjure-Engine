@@ -2,6 +2,7 @@
 
 #include "rhi/backends/vulkan/swapchain_vulkan.h"
 #include "rhi/message_callback.h"
+#include "rhi/msaa_sample_counts.h"
 
 #include "conjure/rhi/log_category.h"
 #include "conjure/rhi/rhi_error.h"
@@ -27,6 +28,27 @@ namespace {
     // VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR, spelled out because the portability
     // enumeration header is not part of the core Vulkan headers.
     constexpr VkInstanceCreateFlags PORTABILITY_ENUMERATION_FLAG = 0x00000001;
+
+    // VkSampleCountFlagBits are the sample counts themselves, so the limits map onto msaaSampleCounts bit for bit.
+    static_assert(static_cast<u32>(VK_SAMPLE_COUNT_1_BIT) == 1u);
+    static_assert(static_cast<u32>(VK_SAMPLE_COUNT_2_BIT) == 2u);
+    static_assert(static_cast<u32>(VK_SAMPLE_COUNT_4_BIT) == 4u);
+    static_assert(static_cast<u32>(VK_SAMPLE_COUNT_8_BIT) == 8u);
+
+    /// <summary>
+    /// The MSAA sample counts (bit value = count, 1x always) of device_capabilities::msaaSampleCounts: the counts
+    /// the device supports for colour and depth framebuffer attachments and for sampled colour and depth images
+    /// alike, limited to MSAA_SAMPLE_COUNTS_ALL. The arithmetic is common_msaa_sample_counts
+    /// (rhi/msaa_sample_counts.h), which tests/rhi/test_backend.cpp covers on every platform.
+    /// </summary>
+    u32 msaa_sample_counts_of(const VkPhysicalDeviceLimits &limits) noexcept {
+        return common_msaa_sample_counts(
+          limits.framebufferColorSampleCounts,
+          limits.framebufferDepthSampleCounts,
+          limits.sampledImageColorSampleCounts,
+          limits.sampledImageDepthSampleCounts
+        );
+    }
 
     core::error creation_failure(const char *what, VkResult result) {
         return core::make_error(
@@ -577,6 +599,7 @@ void vulkan_device_backend::fill_capabilities() {
     mCapabilities.computeQueue = mComputeQueue != VK_NULL_HANDLE;
     mCapabilities.timerQueries = properties.limits.timestampComputeAndGraphics == VK_TRUE;
     mCapabilities.softwareAdapter = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
+    mCapabilities.msaaSampleCounts = msaa_sample_counts_of(properties.limits);
 }
 
 

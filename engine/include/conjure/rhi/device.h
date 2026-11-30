@@ -47,6 +47,11 @@ namespace conjure::rhi {
         u32 adapterIndex = 0;                   // index among the hardware adapters, highest performance first
         bool preferSoftwareAdapter = false;     // WARP (D3D12) / a CPU ICD (Vulkan); golden tests and CI
         native_window window = {};              // Vulkan: selects the surface instance extensions; NONE = headless
+        // NULL_DEVICE only: the device_capabilities::msaaSampleCounts the null device reports, so tests can stand
+        // in for a device with fewer counts (Vulkan guarantees only 1 | 4). Must satisfy
+        // is_valid_msaa_sample_counts on every backend. The null device only reports it: it creates textures and
+        // pipelines of any sample count.
+        u32 nullMsaaSampleCounts = MSAA_SAMPLE_COUNTS_ALL;
     };
 
     class CONJURE_API device {
@@ -70,8 +75,9 @@ namespace conjure::rhi {
             /// <summary>
             /// Creates the NVRHI device for the requested backend. Fails with core::error_code::UNSUPPORTED
             /// when the backend is not compiled in, rhi_error::INVALID_DESC when the description is
-            /// inconsistent, and rhi_error::DEVICE_CREATION_FAILED when the API refuses (its message is
-            /// quoted).
+            /// inconsistent (backend out of range, GPU validation without the debug layer, nullMsaaSampleCounts
+            /// failing is_valid_msaa_sample_counts), and rhi_error::DEVICE_CREATION_FAILED when the API refuses
+            /// (its message is quoted).
             /// </summary>
             [[nodiscard]] static core::result<std::unique_ptr<device>> create(const device_desc &desc);
 

@@ -13,6 +13,8 @@
 #include <nvrhi/nvrhi.h>
 #include <nvrhi/validation.h>
 
+#include <format>
+#include <string>
 #include <utility>
 
 #if CONJURE_RHI_D3D12
@@ -26,6 +28,23 @@ using namespace conjure;
 using namespace conjure::rhi;
 
 namespace {
+    /// <summary>
+    /// "1x/2x/4x/8x"-style text of a device_capabilities::msaaSampleCounts mask, for the creation log line.
+    /// </summary>
+    std::string describe_msaa_sample_counts(u32 mask) {
+        std::string text = {};
+        for (u32 count = 1; count <= MSAA_SAMPLE_COUNT_MAX; count *= 2) {
+            if ((mask & count) == 0) {
+                continue;
+            }
+            if (!text.empty()) {
+                text += '/';
+            }
+            text += std::format("{}x", count);
+        }
+        return text;
+    }
+
     core::result<std::unique_ptr<device_backend>> create_backend(const device_desc &desc, message_callback &messages) {
         switch (desc.backend) {
             case graphics_backend::NULL_DEVICE: {
@@ -92,6 +111,13 @@ core::result<std::unique_ptr<device>> device::create(const device_desc &desc) {
     if (desc.enableGpuValidation && !desc.enableDebugLayer) {
         return core::make_error(rhi_error::INVALID_DESC, "device_desc: enableGpuValidation requires enableDebugLayer");
     }
+    if (!is_valid_msaa_sample_counts(desc.nullMsaaSampleCounts)) {
+        return core::make_error(
+          rhi_error::INVALID_DESC,
+          "device_desc: nullMsaaSampleCounts {:#x} must hold bit 1 and no bit other than 1, 2, 4 and 8",
+          desc.nullMsaaSampleCounts
+        );
+    }
     if (!is_backend_compiled(desc.backend)) {
         return core::make_error(
           core::error_code::UNSUPPORTED,
@@ -125,11 +151,12 @@ core::result<std::unique_ptr<device>> device::create(const device_desc &desc) {
     }
     CONJURE_LOG_INFO(
       LOG_RHI,
-      "created {} device on '{}' ({} MiB dedicated video memory, compute queue {}, debug layer {})",
+      "created {} device on '{}' ({} MiB dedicated video memory, compute queue {}, MSAA {}, debug layer {})",
       to_string(desc.backend),
       capabilities.adapterName,
       capabilities.dedicatedVideoMemoryBytes / MIB,
       capabilities.computeQueue ? "yes" : "no",
+      describe_msaa_sample_counts(capabilities.msaaSampleCounts),
       debugLayer
     );
     return created;

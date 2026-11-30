@@ -24,6 +24,28 @@ namespace conjure::rhi {
     };
 
     /// <summary>
+    /// Every MSAA sample count the engine uses, as a mask whose bit value is the sample count: 1x, 2x, 4x and 8x.
+    /// </summary>
+    inline constexpr u32 MSAA_SAMPLE_COUNTS_ALL = 1u | 2u | 4u | 8u;
+
+    /// <summary>
+    /// The highest MSAA sample count the engine uses: the highest bit of MSAA_SAMPLE_COUNTS_ALL. Loops over the
+    /// counts run 'count <= MSAA_SAMPLE_COUNT_MAX; count *= 2'.
+    /// </summary>
+    inline constexpr u32 MSAA_SAMPLE_COUNT_MAX = 8;
+
+    // The counts are every power of two up to the maximum, so the loop above visits exactly the bits of the mask.
+    static_assert(MSAA_SAMPLE_COUNTS_ALL == 2u * MSAA_SAMPLE_COUNT_MAX - 1u);
+
+    /// <summary>
+    /// True when 'mask' is a valid device_capabilities::msaaSampleCounts: it holds bit 1 (1x is always possible)
+    /// and no bit outside MSAA_SAMPLE_COUNTS_ALL.
+    /// </summary>
+    [[nodiscard]] constexpr bool is_valid_msaa_sample_counts(u32 mask) noexcept {
+        return (mask & 1u) != 0 && (mask & ~MSAA_SAMPLE_COUNTS_ALL) == 0;
+    }
+
+    /// <summary>
     /// What the created device can do; filled by device::create from the adapter.
     /// </summary>
     struct device_capabilities {
@@ -34,6 +56,13 @@ namespace conjure::rhi {
         bool computeQueue = false;
         bool timerQueries = false;
         bool softwareAdapter = false;       // WARP, lavapipe or the null device
+        // The MSAA sample counts the device supports, as a mask whose bit value is the count (4 = 4x); bit 1 is
+        // always set and no bit outside MSAA_SAMPLE_COUNTS_ALL ever is. D3D12 sets a count when RGBA16_FLOAT
+        // and RG16_SNORM support multisampled render target and multisample load, R32_FLOAT (the shader view of
+        // depth) supports multisample load, and RGBA16_FLOAT, RG16_SNORM and D32_FLOAT each report at least one
+        // quality level at that count. Vulkan sets the counts common to the framebuffer colour and depth limits
+        // and the sampled colour and depth image limits. The null device reports device_desc::nullMsaaSampleCounts.
+        u32 msaaSampleCounts = 1;
     };
 
     /// <summary>

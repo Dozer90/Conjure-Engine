@@ -20,6 +20,7 @@ set(CONJURE_RHI_SOURCES
     log_category.cpp
     message_callback.cpp
     message_callback.h
+    msaa_sample_counts.h
     native_window.cpp
     null_device_stats.cpp
     rhi_error.cpp

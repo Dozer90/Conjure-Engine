@@ -821,6 +821,51 @@ TEST_SUITE("rhi/null_device") {
         CHECK(tiles == 0);
     }
 
+    TEST_CASE("null_device - the MSAA mask is reported only and resources of any sample count are created") {
+        // nullMsaaSampleCounts stands in for a device's capabilities; the null device itself refuses no count, so
+        // counts both inside (4) and outside (2, 8, 16) the reported mask are created.
+        log_capture logs = {};
+        device_desc desc = null_device_desc();
+        desc.nullMsaaSampleCounts = 1u | 4u;
+        const core::result<std::unique_ptr<device>> created = device::create(desc);
+        CONJURE_REQUIRE_OK(created);
+        CHECK(created.value()->capabilities().msaaSampleCounts == (1u | 4u));
+        nvrhi::IDevice &native = *created.value()->native_device();
+        const std::array<u32, 4> sampleCounts = {2, 4, 8, 16};
+        for (const u32 sampleCount : sampleCounts) {
+            CAPTURE(sampleCount);
+            nvrhi::TextureDesc multisampled = colour_texture_desc(8, 4);
+            multisampled.dimension = nvrhi::TextureDimension::Texture2DMS;
+            multisampled.sampleCount = sampleCount;
+            const nvrhi::TextureHandle texture = native.createTexture(multisampled);
+            REQUIRE(texture != nullptr);
+            CHECK(texture->getDesc().sampleCount == sampleCount);
+            CHECK(native.getTextureMemoryRequirements(texture).size == u64{8} * 4 * 4 * sampleCount);
+        }
+        CHECK(stats_of(*created.value()).texturesCreated == sampleCounts.size());
+
+        // A framebuffer and a graphics pipeline at 8x, a count the reported mask leaves out.
+        nvrhi::TextureDesc eightSamples = colour_texture_desc(8, 4);
+        eightSamples.dimension = nvrhi::TextureDimension::Texture2DMS;
+        eightSamples.sampleCount = 8;
+        const nvrhi::TextureHandle target = native.createTexture(eightSamples);
+        REQUIRE(target != nullptr);
+        nvrhi::FramebufferDesc framebufferDesc = {};
+        framebufferDesc.addColorAttachment(target);
+        const nvrhi::FramebufferHandle framebuffer = native.createFramebuffer(framebufferDesc);
+        REQUIRE(framebuffer != nullptr);
+        CHECK(framebuffer->getFramebufferInfo().sampleCount == 8);
+        nvrhi::GraphicsPipelineDesc pipelineDesc = {};
+        pipelineDesc.setVertexShader(make_shader(native, nvrhi::ShaderType::Vertex));
+        pipelineDesc.setPixelShader(make_shader(native, nvrhi::ShaderType::Pixel));
+        const nvrhi::GraphicsPipelineHandle pipeline = native.createGraphicsPipeline(
+          pipelineDesc,
+          framebuffer->getFramebufferInfo()
+        );
+        REQUIRE(pipeline != nullptr);
+        CHECK(pipeline->getFramebufferInfo().sampleCount == 8);
+    }
+
     TEST_CASE("null_device - explicit resource states are reported and implicit transitions are not modelled") {
         log_capture logs = {};
         const std::unique_ptr<device> created = make_null_device();

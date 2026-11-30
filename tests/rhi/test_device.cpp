@@ -16,6 +16,7 @@
 #include <array>
 #include <memory>
 #include <optional>
+#include <string>
 
 using namespace conjure;
 using namespace conjure::rhi;
@@ -42,7 +43,59 @@ TEST_SUITE("rhi/device") {
         CHECK(capabilities.computeQueue);
         CHECK(capabilities.timerQueries);
         CHECK(capabilities.softwareAdapter);
+        CHECK(capabilities.msaaSampleCounts == MSAA_SAMPLE_COUNTS_ALL);
         CHECK(logs.contains(core::log_level::INFO, "created null device on 'Conjure Null Device'"));
+        CHECK(logs.contains(core::log_level::INFO, "MSAA 1x/2x/4x/8x"));
+    }
+
+    TEST_CASE("regression - code sweep W3-AA-L1 the null device reports the MSAA sample counts of its description") {
+        // The renderer's fallback tests stand in for a Vulkan device that guarantees only 1x and 4x.
+        log_capture logs = {};
+        device_desc desc = null_device_desc();
+        desc.nullMsaaSampleCounts = 1u | 4u;
+        const core::result<std::unique_ptr<device>> created = device::create(desc);
+        CONJURE_REQUIRE_OK(created);
+        CHECK(created.value()->capabilities().msaaSampleCounts == (1u | 4u));
+        CHECK(created.value()->desc().nullMsaaSampleCounts == (1u | 4u));
+        CHECK(logs.contains(core::log_level::INFO, "MSAA 1x/4x,"));
+    }
+
+    TEST_CASE("device - every valid nullMsaaSampleCounts is reported verbatim and always holds 1x") {
+        log_capture logs = {};
+        for (u32 mask = 1; mask <= MSAA_SAMPLE_COUNTS_ALL; mask += 2) {
+            CAPTURE(mask);
+            device_desc desc = null_device_desc();
+            desc.nullMsaaSampleCounts = mask;
+            const core::result<std::unique_ptr<device>> created = device::create(desc);
+            CONJURE_REQUIRE_OK(created);
+            const u32 reported = created.value()->capabilities().msaaSampleCounts;
+            CHECK(reported == mask);
+            CHECK((reported & 1u) != 0);
+        }
+        CHECK(logs.contains(core::log_level::INFO, "MSAA 1x,"));
+        CHECK(logs.contains(core::log_level::INFO, "MSAA 1x/2x/8x,"));
+    }
+
+    TEST_CASE("device - a nullMsaaSampleCounts without 1x or with an unknown count is an invalid description") {
+        // Checked before the backend is looked at, so the rule is the same for every backend and every build.
+        const std::array<u32, 7> rejected = {0u, 2u, 4u | 8u, 2u | 4u | 8u, 1u | 16u, 1u | 0x80000000u, 0xFFFFFFFFu};
+        const std::array<graphics_backend, 3> backends = {
+            graphics_backend::NULL_DEVICE,
+            graphics_backend::D3D12,
+            graphics_backend::VULKAN,
+        };
+        for (const graphics_backend backend : backends) {
+            for (const u32 mask : rejected) {
+                CAPTURE(to_string(backend));
+                CAPTURE(mask);
+                device_desc desc = {};
+                desc.backend = backend;
+                desc.nullMsaaSampleCounts = mask;
+                const core::result<std::unique_ptr<device>> created = device::create(desc);
+                CONJURE_CHECK_ERROR(created, rhi_error::INVALID_DESC);
+                CHECK(created.get_error().message().find("nullMsaaSampleCounts") != std::string::npos);
+            }
+        }
     }
 
     TEST_CASE("device - create and destroy leak nothing") {
@@ -226,12 +279,16 @@ TEST_SUITE("rhi/device") {
         CHECK(capabilities.maxTextureDimension2d == 16384);
         CHECK(capabilities.computeQueue);
         CHECK(capabilities.timerQueries);
+        // WARP supports every count the engine uses for the HDR, normal and depth formats.
+        CHECK(capabilities.msaaSampleCounts == MSAA_SAMPLE_COUNTS_ALL);
+        CHECK(is_valid_msaa_sample_counts(capabilities.msaaSampleCounts));
         CHECK_FALSE(created->null_stats().has_value());
 
         created->run_garbage_collection();
         created->wait_idle();
         CHECK_FALSE(created->is_lost());
         CHECK(logs.contains(core::log_level::INFO, "created d3d12 device"));
+        CHECK(logs.contains(core::log_level::INFO, "MSAA 1x/2x/4x/8x"));
     }
 
     TEST_CASE("device - [gpu] the D3D12 debug layer is accepted when requested") {
