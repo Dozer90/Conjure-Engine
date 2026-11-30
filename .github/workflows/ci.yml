@@ -58,6 +58,10 @@ jobs:
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: "10.0.x"
+        env:
+          # A newer 10.0.x than the machine has is installed here: the runner's user cannot write
+          # C:\Program Files\dotnet, and the tool cache persists between jobs.
+          DOTNET_INSTALL_DIR: ${{ runner.tool_cache }}\dotnet
 
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
@@ -145,6 +149,10 @@ jobs:
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: "10.0.x"
+        env:
+          # A newer 10.0.x than the machine has is installed here: the runner's user cannot write
+          # C:\Program Files\dotnet, and the tool cache persists between jobs.
+          DOTNET_INSTALL_DIR: ${{ runner.tool_cache }}\dotnet
 
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
