@@ -354,6 +354,10 @@ const swapchain_desc &vulkan_swapchain::desc() const noexcept {
     return mDesc;
 }
 
+bool vulkan_swapchain::back_buffer_transfer_destination() const noexcept {
+    return mTransferDestination;
+}
+
 
 /*===========================================================================*/
 /*===========================================================================*/
@@ -520,7 +524,8 @@ core::result<void> vulkan_swapchain::create_swapchain(
     }
 
     // Only COLOR_ATTACHMENT is guaranteed by the specification; TRANSFER_DST (what NVRHI's
-    // clearTextureFloat uses on a non-UAV image) is requested only where the surface offers it.
+    // clearTextureFloat uses on a non-UAV image) is requested only where the surface offers it, and
+    // back_buffer_transfer_destination() reports which, so the renderer clears through a render pass otherwise.
     const VkImageUsageFlags transferDestination = capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     if (transferDestination == 0) {
         CONJURE_LOG_WARN(
@@ -564,6 +569,7 @@ core::result<void> vulkan_swapchain::create_swapchain(
 
     mSwapchain = created;
     mDesc.bufferCount = static_cast<u32>(mImages.size());
+    mTransferDestination = transferDestination != 0;
     return core::result<void>::success();
 }
 

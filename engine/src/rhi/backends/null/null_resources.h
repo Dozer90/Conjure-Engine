@@ -46,6 +46,7 @@ namespace conjure::rhi::null_backend {
         private:
             nvrhi::TextureDesc mDesc = {};
             std::optional<nvrhi::ResourceStates> mPermanentState = std::nullopt;
+            bool mTransferDestination = true;
 
         public:
             explicit null_texture(nvrhi::TextureDesc desc);
@@ -72,6 +73,18 @@ namespace conjure::rhi::null_backend {
             }
             void set_permanent_state(nvrhi::ResourceStates state) noexcept {
                 mPermanentState = state;
+            }
+
+            /// <summary>
+            /// False for the back buffers of a null swapchain that simulates a surface without TRANSFER_DST
+            /// (device_desc::nullBackBufferTransferDestination): the null command list then reports a clear,
+            /// copy or write into the texture as an error, as the Vulkan validation layer would.
+            /// </summary>
+            [[nodiscard]] bool transfer_destination() const noexcept {
+                return mTransferDestination;
+            }
+            void set_transfer_destination(bool transferDestination) noexcept {
+                mTransferDestination = transferDestination;
             }
     };
 

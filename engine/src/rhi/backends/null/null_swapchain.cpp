@@ -1,6 +1,7 @@
 #include "rhi/backends/null/null_swapchain.h"
 
 #include "rhi/backends/null/null_device.h"
+#include "rhi/backends/null/null_resources.h"
 #include "rhi/message_callback.h"
 #include "rhi/texture_format_mapping.h"
 
@@ -9,6 +10,7 @@
 #include "conjure/core/error.h"
 
 #include <format>
+#include <utility>
 
 using namespace conjure;
 using namespace conjure::rhi;
@@ -18,9 +20,10 @@ using namespace conjure::rhi::null_backend;
 /*===========================================================================*/
 // Constructors and destructors
 
-null_swapchain::null_swapchain(null_device &device, const swapchain_desc &desc) :
+null_swapchain::null_swapchain(null_device &device, const swapchain_desc &desc, bool transferDestination) :
     mDevice(device),
-    mDesc(desc) {
+    mDesc(desc),
+    mTransferDestination(transferDestination) {
     create_back_buffers();
     mDevice.record([](null_device_stats &stats) {
         ++stats.swapchainsCreated;
@@ -115,6 +118,10 @@ const swapchain_desc &null_swapchain::desc() const noexcept {
     return mDesc;
 }
 
+bool null_swapchain::back_buffer_transfer_destination() const noexcept {
+    return mTransferDestination;
+}
+
 
 /*===========================================================================*/
 /*===========================================================================*/
@@ -133,8 +140,12 @@ void null_swapchain::create_back_buffers() {
         textureDesc.initialState = nvrhi::ResourceStates::Present;
         textureDesc.keepInitialState = true;
         textureDesc.debugName = std::format("swapchain buffer {}", index);
-        mBackBuffers.emplace_back(
-          mDevice.createHandleForNativeTexture(nvrhi::ObjectTypes::SharedHandle, nullptr, textureDesc)
-        );
+        nvrhi::TextureHandle texture =
+          mDevice.createHandleForNativeTexture(nvrhi::ObjectTypes::SharedHandle, nullptr, textureDesc);
+        null_texture *created = dynamic_cast<null_texture *>(texture.Get());
+        if (created != nullptr) {
+            created->set_transfer_destination(mTransferDestination);
+        }
+        mBackBuffers.emplace_back(std::move(texture));
     }
 }

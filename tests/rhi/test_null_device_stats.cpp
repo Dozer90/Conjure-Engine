@@ -2,6 +2,10 @@
 
 #include "conjure/rhi/null_device_stats.h"
 
+#include "conjure/core/types.h"
+
+#include <array>
+
 using namespace conjure;
 using namespace conjure::rhi;
 
@@ -17,6 +21,9 @@ TEST_SUITE("rhi/null_device_stats") {
         CHECK(stats.dispatches == 0);
         CHECK(stats.bufferWriteBytes == 0);
         CHECK(stats.presents == 0);
+        CHECK(stats.lastTextureClearColour == std::array<f32, 4>{0.0f, 0.0f, 0.0f, 0.0f});
+        CHECK(stats.lastPushConstantBytes == 0);
+        CHECK(stats.lastPushConstants == std::array<u8, 128>{});
         CHECK(stats.markerNames.empty());
     }
 
@@ -28,6 +35,9 @@ TEST_SUITE("rhi/null_device_stats") {
         stats.bufferWriteBytes = 4096;
         stats.presents = 2;
         stats.markersBegun = 2;
+        stats.lastTextureClearColour = {0.25f, 0.5f, 0.75f, 1.0f};
+        stats.lastPushConstants[0] = 7;
+        stats.lastPushConstantBytes = 16;
         stats.markerNames = {"depth_prepass", "forward_opaque"};
 
         stats.reset();
@@ -38,6 +48,9 @@ TEST_SUITE("rhi/null_device_stats") {
         CHECK(stats.bufferWriteBytes == 0);
         CHECK(stats.presents == 0);
         CHECK(stats.markersBegun == 0);
+        CHECK(stats.lastTextureClearColour == std::array<f32, 4>{0.0f, 0.0f, 0.0f, 0.0f});
+        CHECK(stats.lastPushConstants[0] == 0);
+        CHECK(stats.lastPushConstantBytes == 0);
         CHECK(stats.markerNames.empty());
     }
 

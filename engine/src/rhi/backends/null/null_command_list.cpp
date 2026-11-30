@@ -6,10 +6,14 @@
 
 #include "conjure/core/hash.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <format>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 
 using namespace conjure;
@@ -68,10 +72,16 @@ void null_command_list::clearState() {}
 /*===========================================================================*/
 // Clears, copies and writes
 
-void null_command_list::clearTextureFloat(nvrhi::ITexture *t, nvrhi::TextureSubresourceSet, const nvrhi::Color &) {
+void null_command_list::clearTextureFloat(
+  nvrhi::ITexture *t,
+  nvrhi::TextureSubresourceSet,
+  const nvrhi::Color &clearColor
+) {
     reference(t);
-    mDevice.record([](null_device_stats &stats) {
+    check_transfer_destination(t, "clearTextureFloat");
+    mDevice.record([&clearColor](null_device_stats &stats) {
         ++stats.textureClears;
+        stats.lastTextureClearColour = {clearColor.r, clearColor.g, clearColor.b, clearColor.a};
     });
 }
 
@@ -91,6 +101,7 @@ void null_command_list::clearDepthStencilTexture(
 
 void null_command_list::clearTextureUInt(nvrhi::ITexture *t, nvrhi::TextureSubresourceSet, uint32_t) {
     reference(t);
+    check_transfer_destination(t, "clearTextureUInt");
     mDevice.record([](null_device_stats &stats) {
         ++stats.textureClears;
     });
@@ -104,6 +115,7 @@ void null_command_list::copyTexture(
 ) {
     reference(dest);
     reference(src);
+    check_transfer_destination(dest, "copyTexture");
     mDevice.record([](null_device_stats &stats) {
         ++stats.textureCopies;
     });
@@ -130,6 +142,7 @@ void null_command_list::copyTexture(
 ) {
     reference(dest);
     reference(src);
+    check_transfer_destination(dest, "copyTexture");
     mDevice.record([](null_device_stats &stats) {
         ++stats.textureCopies;
     });
@@ -137,6 +150,7 @@ void null_command_list::copyTexture(
 
 void null_command_list::writeTexture(nvrhi::ITexture *dest, uint32_t, uint32_t, const void *, size_t, size_t) {
     reference(dest);
+    check_transfer_destination(dest, "writeTexture");
     mDevice.record([](null_device_stats &stats) {
         ++stats.textureWrites;
     });
@@ -150,6 +164,7 @@ void null_command_list::resolveTexture(
 ) {
     reference(dest);
     reference(src);
+    check_transfer_destination(dest, "resolveTexture");
     mDevice.record([](null_device_stats &stats) {
         ++stats.textureCopies;
     });
@@ -238,9 +253,14 @@ void null_command_list::setSamplerFeedbackTextureState(nvrhi::ISamplerFeedbackTe
 /*===========================================================================*/
 // Draws and dispatches
 
-void null_command_list::setPushConstants(const void *, size_t) {
-    mDevice.record([](null_device_stats &stats) {
+void null_command_list::setPushConstants(const void *data, size_t byteSize) {
+    mDevice.record([data, byteSize](null_device_stats &stats) {
         ++stats.pushConstantWrites;
+        const usize stored = data != nullptr ? std::min<usize>(byteSize, stats.lastPushConstants.size()) : 0;
+        if (stored > 0) {
+            std::memcpy(stats.lastPushConstants.data(), data, stored);
+        }
+        stats.lastPushConstantBytes = static_cast<u32>(stored);
     });
 }
 
@@ -610,6 +630,22 @@ void null_command_list::reference(nvrhi::IResource *resource) {
 
 void null_command_list::report_error(const char *text) {
     mDevice.messages().message(nvrhi::MessageSeverity::Error, text);
+}
+
+void null_command_list::check_transfer_destination(nvrhi::ITexture *texture, const char *operation) {
+    const null_texture *target = dynamic_cast<const null_texture *>(texture);
+    if (target == nullptr || target->transfer_destination()) {
+        return;
+    }
+    // Only a null swapchain created with device_desc::nullBackBufferTransferDestination = false gets here, so
+    // the message is built on an error path the renderer's allocation gates never take.
+    const std::string message = std::format(
+      "{}: '{}' cannot be a transfer destination (a back buffer of a surface without TRANSFER_DST usage); "
+      "write it through a render pass",
+      operation,
+      target->getDesc().debugName
+    );
+    report_error(message.c_str());
 }
 
 u64 null_command_list::store_buffer_write(nvrhi::IBuffer *b, const void *data, usize dataSize, u64 destOffsetBytes) {

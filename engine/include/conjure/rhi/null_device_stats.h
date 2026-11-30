@@ -3,6 +3,7 @@
 #include "conjure/core/api.h"
 #include "conjure/core/types.h"
 
+#include <array>
 #include <string>
 #include <vector>
 
@@ -63,7 +64,14 @@ namespace conjure::rhi {
         u32 graphicsStateChanges = 0;
         u32 computeStateChanges = 0;
         u32 pushConstantWrites = 0;
+        // The bytes of the last setPushConstants (its first lastPushConstantBytes, at most 128, NVRHI's limit),
+        // so a test can check what a caller pushed; zero until one is recorded.
+        std::array<u8, 128> lastPushConstants = {};
+        u32 lastPushConstantBytes = 0;
         u32 textureClears = 0;          // clearTextureFloat + clearTextureUInt
+        // The colour of the last clearTextureFloat (r, g, b, a) as recorded, so a test can check the value a
+        // caller converted; zero until one is recorded.
+        std::array<f32, 4> lastTextureClearColour = {};
         u32 depthClears = 0;
         u32 bufferClears = 0;
         u32 bufferWrites = 0;           // every writeBuffer, an out-of-range one included

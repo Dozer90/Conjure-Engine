@@ -69,6 +69,12 @@ class CONJURE_API swapchain
 
 <p>Non-owning back buffer texture, or <code>nullptr</code> for an index &gt;= <code><a href="#function-buffer-count-1">buffer_count</a>()</code>.</p>
 
+#### `back_buffer_transfer_destination` {#function-back-buffer-transfer-destination}
+
+<div class="function-declaration" id="function-back-buffer-transfer-destination-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> back_buffer_transfer_destination() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when the back buffers can be the destination of a transfer command (clearTextureFloat, a copy or a writeTexture into them). Always on <code>D3D12</code>. On Vulkan, whether the surface offered <code>TRANSFER_DST</code> usage at the last create or resize: only <code>COLOR_ATTACHMENT</code> is guaranteed. On the <code>null</code> backend, <code>device_desc::nullBackBufferTransferDestination</code>. When <code>false</code>, write the back buffers through render passes only; <code>renderer::render</code> then clears them with a draw.</p>
+
 #### `buffer_count` {#function-buffer-count}
 
 <div class="function-declaration" id="function-buffer-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> buffer_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>

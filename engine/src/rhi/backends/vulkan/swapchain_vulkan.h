@@ -43,6 +43,7 @@ namespace conjure::rhi::vulkan_backend {
             u32 mCurrentImage = 0;
             u32 mFrameSlot = 0;
             bool mImageAcquired = false;
+            bool mTransferDestination = false;  // the images were created with TRANSFER_DST (surface allowed it)
 
         public:
             vulkan_swapchain(vulkan_device_backend &backend, const swapchain_desc &desc);
@@ -63,6 +64,7 @@ namespace conjure::rhi::vulkan_backend {
             [[nodiscard]] u32 buffer_count() const noexcept override;
             [[nodiscard]] u32 current_index() const noexcept override;
             [[nodiscard]] const swapchain_desc &desc() const noexcept override;
+            [[nodiscard]] bool back_buffer_transfer_destination() const noexcept override;
 
         private:
             [[nodiscard]] bool is_usable() const noexcept;

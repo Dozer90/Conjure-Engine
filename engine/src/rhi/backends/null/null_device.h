@@ -271,6 +271,7 @@ namespace conjure::rhi::null_backend {
         private:
             device_capabilities mCapabilities = {};
             nvrhi::RefCountPtr<null_device> mDevice = nullptr;
+            bool mBackBufferTransferDestination = true;     // device_desc::nullBackBufferTransferDestination
 
         public:
             null_device_backend(const device_desc &desc, message_callback &messages);

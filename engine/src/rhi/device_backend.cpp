@@ -30,6 +30,10 @@ device_backend::~device_backend() {}
 /*===========================================================================*/
 // Public methods
 
+bool swapchain_backend::back_buffer_transfer_destination() const noexcept {
+    return true;
+}
+
 null_backend::null_device *device_backend::as_null() noexcept {
     return nullptr;
 }

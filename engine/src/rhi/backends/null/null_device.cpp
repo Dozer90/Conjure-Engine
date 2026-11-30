@@ -767,10 +767,11 @@ void null_device::report_error(const char *text) {
 // null_device_backend
 
 null_device_backend::null_device_backend(const device_desc &desc, message_callback &messages) :
-    mDevice(make_resource<null_device>(messages)) {
+    mDevice(make_resource<null_device>(messages)),
+    mBackBufferTransferDestination(desc.nullBackBufferTransferDestination) {
     mCapabilities.backend = graphics_backend::NULL_DEVICE;
     mCapabilities.adapterName = "Conjure Null Device";
-    mCapabilities.maxTextureDimension2d = 16384;
+    mCapabilities.maxTextureDimension2d = desc.nullMaxTextureDimension2d;
     mCapabilities.dedicatedVideoMemoryBytes = 0;
     mCapabilities.computeQueue = true;
     mCapabilities.timerQueries = true;
@@ -804,7 +805,9 @@ core::result<std::unique_ptr<swapchain_backend>> null_device_backend::create_swa
   const native_window &,
   const swapchain_desc &desc
 ) {
-    return std::unique_ptr<swapchain_backend>(std::make_unique<null_swapchain>(*mDevice, desc));
+    return std::unique_ptr<swapchain_backend>(
+      std::make_unique<null_swapchain>(*mDevice, desc, mBackBufferTransferDestination)
+    );
 }
 
 bool null_device_backend::poll_device_removed() noexcept {

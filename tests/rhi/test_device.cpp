@@ -149,6 +149,29 @@ TEST_SUITE("rhi/device") {
         CHECK(created.get_error().message().find("enableGpuValidation") != std::string::npos);
     }
 
+    TEST_CASE("device - the null device reports nullMaxTextureDimension2d as its texture limit") {
+        // A test stands in for a smaller GPU this way: Vulkan only guarantees 4096.
+        log_capture logs = {};
+        device_desc desc = null_device_desc();
+        CHECK(desc.nullMaxTextureDimension2d == 16384);
+        for (const u32 limit : {4096u, 8192u, 1u}) {
+            CAPTURE(limit);
+            desc.nullMaxTextureDimension2d = limit;
+            const core::result<std::unique_ptr<device>> created = device::create(desc);
+            CONJURE_REQUIRE_OK(created);
+            CHECK(created.value()->capabilities().maxTextureDimension2d == limit);
+            CHECK(created.value()->desc().nullMaxTextureDimension2d == limit);
+        }
+    }
+
+    TEST_CASE("device - a null texture limit of 0 is an invalid description") {
+        device_desc desc = null_device_desc();
+        desc.nullMaxTextureDimension2d = 0;
+        const core::result<std::unique_ptr<device>> created = device::create(desc);
+        CONJURE_CHECK_ERROR(created, rhi_error::INVALID_DESC);
+        CHECK(created.get_error().message().find("nullMaxTextureDimension2d") != std::string::npos);
+    }
+
     TEST_CASE("device - create reports UNSUPPORTED exactly for the backends that are not compiled in") {
         // Every optional backend is exercised in every build: one that is compiled out must answer
         // UNSUPPORTED, one that is compiled in must never answer UNSUPPORTED. The compiled case asks

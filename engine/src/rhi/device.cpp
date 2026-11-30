@@ -118,6 +118,9 @@ core::result<std::unique_ptr<device>> device::create(const device_desc &desc) {
           desc.nullMsaaSampleCounts
         );
     }
+    if (desc.backend == graphics_backend::NULL_DEVICE && desc.nullMaxTextureDimension2d == 0) {
+        return core::make_error(rhi_error::INVALID_DESC, "device_desc: nullMaxTextureDimension2d must be at least 1");
+    }
     if (!is_backend_compiled(desc.backend)) {
         return core::make_error(
           core::error_code::UNSUPPORTED,

@@ -617,7 +617,7 @@ TEST_SUITE("rhi/null_device") {
         commandList->dispatchMeshIndirect(0, 1);
         commandList->dispatchMeshIndirectCount(0, 0, 1);
         commandList->endMarker();
-        commandList->clearTextureFloat(texture, nvrhi::AllSubresources, nvrhi::Color(0.0f));
+        commandList->clearTextureFloat(texture, nvrhi::AllSubresources, nvrhi::Color(0.125f, 0.25f, 0.5f, 1.0f));
         commandList->clearTextureUInt(texture, nvrhi::AllSubresources, 0);
         commandList->clearDepthStencilTexture(texture, nvrhi::AllSubresources, true, 0.0f, false, 0);
         commandList->clearBufferUInt(buffer, 0);
@@ -641,6 +641,12 @@ TEST_SUITE("rhi/null_device") {
         CHECK(stats.graphicsStateChanges == 2);
         CHECK(stats.computeStateChanges == 1);
         CHECK(stats.pushConstantWrites == 1);
+        // The last push and the last float clear keep their values, for tests of what a caller recorded.
+        REQUIRE(stats.lastPushConstantBytes == 16);
+        std::array<u32, 4> pushed = {};
+        std::memcpy(pushed.data(), stats.lastPushConstants.data(), sizeof(pushed));
+        CHECK(pushed == payload);
+        CHECK(stats.lastTextureClearColour == std::array<f32, 4>{0.125f, 0.25f, 0.5f, 1.0f});
         CHECK(stats.textureClears == 2);
         CHECK(stats.depthClears == 1);
         CHECK(stats.bufferClears == 1);

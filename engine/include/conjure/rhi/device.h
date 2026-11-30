@@ -52,6 +52,13 @@ namespace conjure::rhi {
         // is_valid_msaa_sample_counts on every backend. The null device only reports it: it creates textures and
         // pipelines of any sample count.
         u32 nullMsaaSampleCounts = MSAA_SAMPLE_COUNTS_ALL;
+        // Null backend only: false gives its swapchains back buffers that cannot be transfer destinations, like
+        // a Vulkan surface without TRANSFER_DST, so the render-pass clear runs in CTest. Ignored elsewhere.
+        bool nullBackBufferTransferDestination = true;
+        // Null backend only: the maxTextureDimension2d its capabilities report (at least 1, or the description is
+        // INVALID_DESC), so a test stands in for a GPU with a smaller limit, such as a Vulkan GPU at the 4096 minimum.
+        // The null device does not refuse a larger texture. Ignored elsewhere.
+        u32 nullMaxTextureDimension2d = 16384;
     };
 
     class CONJURE_API device {
@@ -76,8 +83,8 @@ namespace conjure::rhi {
             /// Creates the NVRHI device for the requested backend. Fails with core::error_code::UNSUPPORTED
             /// when the backend is not compiled in, rhi_error::INVALID_DESC when the description is
             /// inconsistent (backend out of range, GPU validation without the debug layer, nullMsaaSampleCounts
-            /// failing is_valid_msaa_sample_counts), and rhi_error::DEVICE_CREATION_FAILED when the API refuses
-            /// (its message is quoted).
+            /// failing is_valid_msaa_sample_counts, a null device with nullMaxTextureDimension2d 0), and
+            /// rhi_error::DEVICE_CREATION_FAILED when the API refuses (its message is quoted).
             /// </summary>
             [[nodiscard]] static core::result<std::unique_ptr<device>> create(const device_desc &desc);
 

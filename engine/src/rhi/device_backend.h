@@ -41,6 +41,12 @@ namespace conjure::rhi {
             [[nodiscard]] virtual u32 buffer_count() const noexcept = 0;
             [[nodiscard]] virtual u32 current_index() const noexcept = 0;
             [[nodiscard]] virtual const swapchain_desc &desc() const noexcept = 0;
+
+            /// <summary>
+            /// Whether the back buffers accept transfer commands (swapchain::back_buffer_transfer_destination).
+            /// The default, true, is D3D12's: DXGI back buffers take clears and copies.
+            /// </summary>
+            [[nodiscard]] virtual bool back_buffer_transfer_destination() const noexcept;
     };
 
     class device_backend {

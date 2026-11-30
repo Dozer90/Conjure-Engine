@@ -10,7 +10,9 @@
 
 // The null backend's command list (docs/design/02_renderer.md R17): records counters and debug
 // marker names into the owning null_device's stats, applies buffer writes and copies to the CPU
-// storage of null buffers (an out-of-range one reports an Error and stores nothing), and tracks the
+// storage of null buffers (an out-of-range one reports an Error and stores nothing), reports an Error for a
+// clear, copy, resolve or texture write into a back buffer that cannot be a transfer destination
+// (device_desc::nullBackBufferTransferDestination; the call is still counted), and tracks the
 // states set explicitly (beginTracking*State, set*State, setPermanent*State) so
 // getTextureSubresourceState / getBufferState report them. The implicit transitions of automatic
 // barriers (setGraphicsState, clears, copies, writes) are not modelled, and an untracked resource
@@ -230,6 +232,10 @@ namespace conjure::rhi::null_backend {
         private:
             void reference(nvrhi::IResource *resource);
             void report_error(const char *text);
+
+            // Reports an Error when 'texture' cannot be a transfer destination (null_texture::transfer_destination,
+            // a back buffer simulating a surface without TRANSFER_DST): Vulkan forbids the clear or copy there.
+            void check_transfer_destination(nvrhi::ITexture *texture, const char *operation);
 
             // Applies a writeBuffer to the null buffer's storage and returns the bytes stored: 0 for a
             // null buffer or empty data, and 0 with an Error for a range past the end of the buffer.

@@ -73,7 +73,7 @@ class CONJURE_API device
 <div class="function-declaration" id="function-create-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/result/result.html">core::result</a>&lt;std::unique_ptr&lt;<a href="device.html">device</a>&gt;&gt; create(
     <span class="k">const</span> <a href="device-desc.html">device_desc</a> &amp;desc);</code></pre></div>
 
-<p>Creates the NVRHI <code><a href="device.html">device</a></code> for the requested backend. Fails with <code>core::error_code::UNSUPPORTED</code> when the backend is not compiled in, <code>rhi_error::INVALID_DESC</code> when the description is inconsistent (backend out of range, GPU validation without the debug layer, <code>nullMsaaSampleCounts</code> failing <code>is_valid_msaa_sample_counts</code>), and <code>rhi_error::DEVICE_CREATION_FAILED</code> when the API refuses (its message is quoted).</p>
+<p>Creates the NVRHI <code><a href="device.html">device</a></code> for the requested backend. Fails with <code>core::error_code::UNSUPPORTED</code> when the backend is not compiled in, <code>rhi_error::INVALID_DESC</code> when the description is inconsistent (backend out of range, GPU validation without the debug layer, <code>nullMsaaSampleCounts</code> failing <code>is_valid_msaa_sample_counts</code>, a <code>null</code> <code><a href="device.html">device</a></code> with <code>nullMaxTextureDimension2d</code> 0), and <code>rhi_error::DEVICE_CREATION_FAILED</code> when the API refuses (its message is quoted).</p>
 
 #### `desc` {#function-desc}
 

@@ -18,7 +18,10 @@
 // null_fault::ACQUIRE_OUT_OF_DATE and null_fault::PRESENT_FAILED make one acquire() or present()
 // refuse with OUT_OF_DATE or PRESENT_FAILED and leave the device healthy and the index where it was.
 // resize() refuses with SWAPCHAIN_CREATION_FAILED while a back buffer is referenced outside the
-// swapchain, as IDXGISwapChain::ResizeBuffers does (the chain is left as it was).
+// swapchain, as IDXGISwapChain::ResizeBuffers does (the chain is left as it was). Created with
+// transferDestination false (device_desc::nullBackBufferTransferDestination), it simulates a Vulkan surface
+// without TRANSFER_DST: back_buffer_transfer_destination() is false and its back buffers are null textures
+// the null command list refuses to clear, copy or write into.
 
 namespace conjure::rhi::null_backend {
 
@@ -30,9 +33,10 @@ namespace conjure::rhi::null_backend {
             swapchain_desc mDesc = {};
             std::vector<nvrhi::TextureHandle> mBackBuffers = {};
             u32 mCurrentIndex = 0;
+            bool mTransferDestination = true;
 
         public:
-            null_swapchain(null_device &device, const swapchain_desc &desc);
+            null_swapchain(null_device &device, const swapchain_desc &desc, bool transferDestination);
             ~null_swapchain() override;
 
         public:
@@ -43,6 +47,7 @@ namespace conjure::rhi::null_backend {
             [[nodiscard]] u32 buffer_count() const noexcept override;
             [[nodiscard]] u32 current_index() const noexcept override;
             [[nodiscard]] const swapchain_desc &desc() const noexcept override;
+            [[nodiscard]] bool back_buffer_transfer_destination() const noexcept override;
 
         private:
             void create_back_buffers();

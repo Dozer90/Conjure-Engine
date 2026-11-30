@@ -129,6 +129,10 @@ u32 swapchain::current_index() const noexcept {
     return mImpl->backend->current_index();
 }
 
+bool swapchain::back_buffer_transfer_destination() const noexcept {
+    return mImpl->backend->back_buffer_transfer_destination();
+}
+
 const swapchain_desc &swapchain::desc() const noexcept {
     return mImpl->backend->desc();
 }

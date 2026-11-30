@@ -106,6 +106,15 @@ namespace conjure::rhi {
             [[nodiscard]] u32 current_index() const noexcept;
 
             /// <summary>
+            /// True when the back buffers can be the destination of a transfer command (clearTextureFloat, a
+            /// copy or a writeTexture into them). Always on D3D12. On Vulkan, whether the surface offered
+            /// TRANSFER_DST usage at the last create or resize: only COLOR_ATTACHMENT is guaranteed. On the
+            /// null backend, device_desc::nullBackBufferTransferDestination. When false, write the back
+            /// buffers through render passes only; renderer::render then clears them with a draw.
+            /// </summary>
+            [[nodiscard]] bool back_buffer_transfer_destination() const noexcept;
+
+            /// <summary>
             /// The current description: size after resize(), format and buffer count as created.
             /// </summary>
             [[nodiscard]] const swapchain_desc &desc() const noexcept;

@@ -14,6 +14,7 @@
 
 #include <nvrhi/nvrhi.h>
 
+#include <array>
 #include <memory>
 #include <string>
 
@@ -191,6 +192,67 @@ TEST_SUITE("rhi/null_swapchain") {
             }
         }
         CHECK(chain->buffer_count() == nonNull);
+    }
+
+    TEST_CASE("null_swapchain - back buffers take transfers unless the device simulates a surface without them") {
+        log_capture logs = {};
+        logs.allow_errors();
+        // The default: back buffers are transfer destinations and a clear into one is recorded quietly.
+        const std::unique_ptr<device> regular = make_null_device();
+        const std::unique_ptr<swapchain> regularChain = make_chain(*regular, small_swapchain_desc());
+        CHECK(regularChain->back_buffer_transfer_destination());
+        nvrhi::CommandListHandle regularList = regular->native_device()->createCommandList();
+        REQUIRE(regularList != nullptr);
+        regularList->open();
+        regularList->clearTextureFloat(
+          regularChain->back_buffer(0),
+          nvrhi::AllSubresources,
+          nvrhi::Color(0.25f, 0.5f, 0.75f, 1.0f)
+        );
+        regularList->close();
+        CHECK(logs.count(core::log_level::ERR) == 0);
+        CHECK(regular->null_stats()->textureClears == 1);
+        CHECK(regular->null_stats()->lastTextureClearColour == std::array<f32, 4>{0.25f, 0.5f, 0.75f, 1.0f});
+
+        // A Vulkan surface without TRANSFER_DST, simulated: the capability reads false, survives a resize, and
+        // every transfer into a back buffer is an Error naming the operation and the buffer.
+        device_desc withoutTransfers = null_device_desc();
+        withoutTransfers.nullBackBufferTransferDestination = false;
+        core::result<std::unique_ptr<device>> created = device::create(withoutTransfers);
+        CONJURE_REQUIRE_OK(created);
+        device &simulated = *created.value();
+        const std::unique_ptr<swapchain> chain = make_chain(simulated, small_swapchain_desc());
+        CHECK_FALSE(chain->back_buffer_transfer_destination());
+        CONJURE_REQUIRE_OK(chain->resize(96, 48));
+        CHECK_FALSE(chain->back_buffer_transfer_destination());
+        nvrhi::IDevice &native = *simulated.native_device();
+        nvrhi::TextureDesc ordinaryDesc = {};
+        ordinaryDesc.width = 4;
+        ordinaryDesc.height = 4;
+        ordinaryDesc.format = nvrhi::Format::RGBA8_UNORM;
+        ordinaryDesc.isRenderTarget = true;
+        ordinaryDesc.debugName = "ordinary";
+        const nvrhi::TextureHandle ordinary = native.createTexture(ordinaryDesc);
+        REQUIRE(ordinary != nullptr);
+        nvrhi::CommandListHandle list = native.createCommandList();
+        REQUIRE(list != nullptr);
+        list->open();
+        list->clearTextureFloat(ordinary, nvrhi::AllSubresources, nvrhi::Color(1.0f));
+        list->close();
+        CHECK(logs.count(core::log_level::ERR) == 0);   // only the back buffers are affected
+
+        list->open();
+        list->clearTextureFloat(chain->back_buffer(0), nvrhi::AllSubresources, nvrhi::Color(1.0f));
+        list->close();
+        CHECK(logs.count(core::log_level::ERR) == 1);
+        CHECK(logs.contains(core::log_level::ERR, "clearTextureFloat: 'swapchain buffer 0' cannot be a transfer"));
+        list->open();
+        list->copyTexture(chain->back_buffer(1), nvrhi::TextureSlice(), ordinary, nvrhi::TextureSlice());
+        list->close();
+        CHECK(logs.count(core::log_level::ERR) == 2);
+        CHECK(logs.contains(core::log_level::ERR, "copyTexture: 'swapchain buffer 1'"));
+        CHECK(simulated.null_stats()->textureClears == 2);    // recorded and counted, as Vulkan would record it
+        CHECK(simulated.null_stats()->textureCopies == 1);
     }
 
     TEST_CASE("null_swapchain - the window handle is ignored") {
