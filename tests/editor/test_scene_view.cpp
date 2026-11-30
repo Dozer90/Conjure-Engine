@@ -485,11 +485,15 @@ TEST_SUITE("editor/scene_view") {
             CHECK(instance->stats().viewsRendered == 1);
             context.tick();
             CHECK(context.screenshots().pending_count() == 0);
-            for (u32 frame = 0; frame < 200 && !answer.has_value(); ++frame) {
-                CONJURE_REQUIRE_OK(application.step_frame());
-                context.tick();
-            }
-            REQUIRE(answer.has_value());
+            // The PNG is written on a job-system worker: the wait is bounded by time, not by frames (code sweep FT2).
+            const bool answered = editor_test::step_until(
+              [&application, &context]() {
+                  CONJURE_REQUIRE_OK(application.step_frame());
+                  context.tick();
+              },
+              [&answer]() { return answer.has_value(); }
+            );
+            REQUIRE(answered);
             REQUIRE_MESSAGE(answer->ok, answer->errorMessage);
             CHECK(answer->result.root()["width"].as_i64() == 48);
             CHECK(answer->result.root()["height"].as_i64() == 32);
@@ -570,14 +574,19 @@ TEST_SUITE("editor/scene_view") {
             request.clientId = client;
             CHECK_FALSE(context.dispatcher().dispatch(request).has_value());
             REQUIRE(context.screenshots().pending_count() == 1);
-            for (u32 frame = 0; frame < 200 && !answer.has_value(); ++frame) {
-                (void) gpu->begin_extract();
-                gpu->end_extract();
-                CONJURE_REQUIRE_OK(gpu->render_frame());
-                CONJURE_REQUIRE_OK(application.step_frame());
-                context.tick();
-            }
-            REQUIRE(answer.has_value());
+            // The capture waits for drawn frames and its PNG is written on a job-system worker: the wait is bounded
+            // by time, not by frames (code sweep FT2).
+            const bool answered = editor_test::step_until(
+              [&gpu, &application, &context]() {
+                  (void) gpu->begin_extract();
+                  gpu->end_extract();
+                  CONJURE_REQUIRE_OK(gpu->render_frame());
+                  CONJURE_REQUIRE_OK(application.step_frame());
+                  context.tick();
+              },
+              [&answer]() { return answer.has_value(); }
+            );
+            REQUIRE(answered);
             REQUIRE_MESSAGE(answer->ok, answer->errorMessage);
 
             const core::result<core::image> written = core::image::load_file(path);

@@ -18,8 +18,6 @@
 #include "editor/core/protocol/tcp_transport.h"
 
 #include <algorithm>
-#include <array>
-#include <cstddef>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -112,9 +110,13 @@ namespace {
             const usize before = server.client_count();
             core::result<net::socket_handle> socket = net::connect_loopback(server.bound_port());
             REQUIRE_MESSAGE(socket.has_value(), testing::describe_error(socket));
-            for (u32 attempt = 0; attempt < 2000 && server.client_count() == before; ++attempt) {
-                server.poll(requests);
-            }
+            // The operating system completes the loopback handshake on its own time: polled until the server
+            // accepted the client, bounded by time (code sweep FT2).
+            const bool accepted = editor_test::step_until(
+              [this]() { server.poll(requests); },
+              [this, before]() { return server.client_count() != before; }
+            );
+            REQUIRE(accepted);
             REQUIRE(server.client_count() == before + 1);
             return std::move(socket).value();
         }
@@ -140,19 +142,18 @@ namespace {
         [[nodiscard]] std::string send_until_closed(const net::socket_handle &socket, std::string_view text) {
             editor_test::send_all(socket, text);
             std::string received = {};
-            std::array<std::byte, 4096> buffer = {};
             bool closed = false;
-            for (u32 attempt = 0; attempt < 200000 && !closed; ++attempt) {
-                server.poll(requests);
-                server.flush();
-                usize count = 0;
-                const net::io_status status = net::receive(socket, buffer, count);
-                if (status == net::io_status::OK) {
-                    received.append(reinterpret_cast<const char *>(buffer.data()), count);
-                }
-                closed = status == net::io_status::CLOSED || status == net::io_status::FAILED;
-            }
-            REQUIRE(closed);
+            const bool ended = editor_test::step_until(
+              [this, &socket, &received, &closed]() {
+                  server.poll(requests);
+                  server.flush();
+                  const editor_test::received_bytes taken = editor_test::receive_available(socket);
+                  received += taken.text;
+                  closed = taken.closed;
+              },
+              [&closed]() { return closed; }
+            );
+            REQUIRE(ended);
             return received;
         }
 
@@ -161,29 +162,33 @@ namespace {
         /// </summary>
         void send_until_accepted(const net::socket_handle &socket, std::string_view text, usize total) {
             editor_test::send_all(socket, text);
-            for (u32 attempt = 0; attempt < 200000 && requests.size() < total; ++attempt) {
-                server.poll(requests);
-            }
+            const bool accepted = editor_test::step_until(
+              [this]() { server.poll(requests); },
+              [this, total]() { return requests.size() >= total; }
+            );
+            REQUIRE(accepted);
             REQUIRE(requests.size() == total);
         }
 
         /// <summary>
-        /// Flushes the server and reads the socket until 'count' complete lines arrived (or the attempts ran
-        /// out); returns them without their line ends.
+        /// Flushes the server and reads the socket until 'count' complete lines arrived, the connection closed or
+        /// editor_test::PACED_WAIT_TIMEOUT_SECONDS passed; returns the lines without their line ends (the caller
+        /// checks how many).
         /// </summary>
         [[nodiscard]] std::vector<std::string> read_lines(const net::socket_handle &socket, usize count) {
             std::string received = {};
-            std::array<std::byte, 4096> buffer = {};
-            for (u32 attempt = 0; attempt < 200000; ++attempt) {
-                if (static_cast<usize>(std::ranges::count(received, '\n')) >= count) {
-                    break;
-                }
-                server.flush();
-                usize taken = 0;
-                if (net::receive(socket, buffer, taken) == net::io_status::OK) {
-                    received.append(reinterpret_cast<const char *>(buffer.data()), taken);
-                }
-            }
+            bool closed = false;
+            (void) editor_test::step_until(
+              [this, &socket, &received, &closed]() {
+                  server.flush();
+                  const editor_test::received_bytes taken = editor_test::receive_available(socket);
+                  received += taken.text;
+                  closed = taken.closed;
+              },
+              [&received, &closed, count]() {
+                  return closed || static_cast<usize>(std::ranges::count(received, '\n')) >= count;
+              }
+            );
             return editor_test::non_empty_lines(received);
         }
     };
@@ -899,7 +904,7 @@ TEST_SUITE("editor/protocol/protocol_server") {
         const net::socket_handle socket = fixture.connect();
         (void) fixture.events.emit(editor_event::SCENE_CHANGED, core::json::object({{"revision", 1}}));
         fixture.server.flush();
-        CHECK(editor_test::receive_some(socket, 1, 200).empty());
+        CHECK(editor_test::receive_available(socket).text.empty());
 
         fixture.send_until_accepted(
           socket,

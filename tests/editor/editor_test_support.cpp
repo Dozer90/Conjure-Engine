@@ -24,6 +24,8 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <format>
 #include <fstream>
@@ -31,6 +33,7 @@
 #include <span>
 #include <sstream>
 #include <system_error>
+#include <thread>
 #include <utility>
 
 #ifndef CONJURE_EDITOR_TEST_DATA_DIR
@@ -245,25 +248,26 @@ namespace editor_test {
         if (response.has_value()) {
             return *response;
         }
-        // An asynchronous reply arrives through the sink some frames later. Frames are pumped until it does.
-        // The application clock is wall time (the headless forced 1/60 s delta shapes each frame's delta, not the
-        // clock), and the dispatcher's own timeout runs on that clock and answers every pending request with
-        // TIMEOUT, so a reply always arrives in a well-behaved editor; the loop is a fallback for a dispatcher
-        // that never answers and gives up after twice the dispatcher's timeout. There is no frame cap: a request
-        // that waits on a real process (script.compile runs dotnet) needs real seconds, and a Development build
-        // pumps an allocation-free headless frame in microseconds, so 100,000 frames passed before dotnet could
-        // answer (performance round).
-        const f64 pumpStart = mApplication.engine().clock().now_seconds();
+        // An asynchronous reply arrives through the sink some frames later. Frames are pumped until it does, paced
+        // like every wait on work on other threads (code sweep FT2): the reply waits on job-system workers (a
+        // prefab load, a screenshot write) or a process (script.compile runs dotnet). The dispatcher's own timeout
+        // runs on the application clock, which is wall time (the headless forced 1/60 s delta shapes each frame's
+        // delta, not the clock), and answers every pending request with TIMEOUT, so a reply always arrives in a
+        // well-behaved editor; the deadline is a fallback for a dispatcher that never answers and gives up after
+        // twice the dispatcher's timeout. It is wall time on core::default_clock, not read through the engine: a
+        // project.open applied in one of these frames replaces the engine and the clock it owns. There is no frame
+        // cap: a Development build pumps an allocation-free headless frame in microseconds, so 100,000 frames passed
+        // before dotnet could answer (performance round).
         const f64 pumpLimit = mApplication.options().timeoutSeconds * 2.0 + 5.0;
-        while (!mCaptured.has_value()) {
-            const core::result<void> stepped = mApplication.pump_frame();
-            REQUIRE_MESSAGE(stepped.has_value(), testing::describe_error(stepped));
-            const f64 elapsed = mApplication.engine().clock().now_seconds() - pumpStart;
-            if (elapsed >= pumpLimit) {
-                break;
-            }
-        }
-        REQUIRE_MESSAGE(mCaptured.has_value(), std::format("'{}' never answered", command));
+        const bool answered = step_until(
+          [this]() {
+              const core::result<void> stepped = mApplication.pump_frame();
+              REQUIRE_MESSAGE(stepped.has_value(), testing::describe_error(stepped));
+          },
+          [this]() { return mCaptured.has_value(); },
+          pumpLimit
+        );
+        REQUIRE_MESSAGE(answered, std::format("'{}' never answered", command));
         editor::protocol_response captured = *mCaptured;
         mCaptured.reset();
         return captured;
@@ -338,6 +342,54 @@ namespace editor_test {
 
     /*===========================================================================*/
     /*===========================================================================*/
+    // Paced waits
+
+    bool step_until(
+      const std::function<void()> &step,
+      const std::function<bool()> &done,
+      f64 timeoutSeconds,
+      core::clock &clock
+    ) {
+        REQUIRE_MESSAGE(static_cast<bool>(step), "step_until: no step to run");
+        REQUIRE_MESSAGE(static_cast<bool>(done), "step_until: no condition to wait for");
+        const bool validTimeout = std::isfinite(timeoutSeconds) && timeoutSeconds >= 0.0;
+        REQUIRE_MESSAGE(
+          validTimeout,
+          std::format("step_until: the timeout must be finite and non-negative seconds, not {}", timeoutSeconds)
+        );
+        // The deadline is time on 'clock', wall time unless a case injects another clock, and never a frame count
+        // (code sweep FT2): the work waited for runs on other threads, and only wall time says how long it may take
+        // on a loaded machine. It counts from the call, before the first question. The pause between frames is real
+        // time whatever the clock, the time a real frame loop leaves the workers; it comes only before a next frame,
+        // never after the frame that met the condition.
+        const f64 deadline = clock.now_seconds() + timeoutSeconds;
+        if (done()) {
+            return true;
+        }
+        const std::chrono::duration<f64> pause(PACED_WAIT_PAUSE_SECONDS);
+        while (true) {
+            step();
+            if (done()) {
+                return true;
+            }
+            if (clock.now_seconds() >= deadline) {
+                return false;
+            }
+            std::this_thread::sleep_for(pause);
+        }
+    }
+
+    bool pump_until(
+      headless_editor &editor,
+      const std::function<bool()> &done,
+      f64 timeoutSeconds,
+      core::clock &clock
+    ) {
+        return step_until([&editor]() { editor.pump(1); }, done, timeoutSeconds, clock);
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
     // release_probe_task
 
     release_probe_task::release_probe_task(int *releases, bool *assetsAlive) :
@@ -388,11 +440,9 @@ namespace editor_test {
         return mEditor->context().dispatcher().dispatch(request);
     }
 
-    editor::protocol_response parked_client::wait(u32 maxFrames) {
-        for (u32 frame = 0; frame < maxFrames && !mReply.has_value(); ++frame) {
-            mEditor->pump(1);
-        }
-        REQUIRE_MESSAGE(mReply.has_value(), std::format("no reply within {} frames", maxFrames));
+    editor::protocol_response parked_client::wait(f64 timeoutSeconds) {
+        const bool replied = pump_until(*mEditor, [this]() { return mReply.has_value(); }, timeoutSeconds);
+        REQUIRE_MESSAGE(replied, std::format("no reply within {} s", timeoutSeconds));
         return *mReply;
     }
 
@@ -420,8 +470,8 @@ namespace editor_test {
 
     editor::protocol_response loopback_session::send_line(const std::string &line, i64 expectedId) {
         mClient.send(line);
-        for (u32 frame = 0; frame < 20000; ++frame) {
-            mEditor->pump(1);
+        std::optional<editor::protocol_response> answer = std::nullopt;
+        const auto answered = [this, expectedId, &answer]() {
             for (std::string &received : mClient.receive_all()) {
                 const core::result<editor::protocol_event> event = editor::parse_event(received);
                 if (event.has_value()) {
@@ -431,12 +481,17 @@ namespace editor_test {
                 core::result<editor::protocol_response> response = editor::parse_response(received);
                 REQUIRE_MESSAGE(response.has_value(), received);
                 if (response.value().id.root().as_i64(-1) == expectedId) {
-                    return std::move(response).value();
+                    answer = std::move(response).value();
+                    return true;
                 }
             }
+            return false;
+        };
+        if (!pump_until(*mEditor, answered)) {
+            FAIL("no response to " << line);
+            return {};
         }
-        FAIL("no response to " << line);
-        return {};
+        return std::move(answer).value();
     }
 
     core::json::document loopback_session::ok(std::string_view command, core::json::document args) {
@@ -662,36 +717,60 @@ namespace editor_test {
         return buffer.str();
     }
 
-    void send_all(const editor::net::socket_handle &socket, std::string_view text) {
+    void send_all(const editor::net::socket_handle &socket, std::string_view text, f64 timeoutSeconds) {
+        // The socket takes no more bytes while the peer's receive buffer is full, until the peer reads: the wait is
+        // bounded by time, not by attempts (code sweep FT2).
         usize offset = 0;
-        u32 spins = 0;
-        while (offset < text.size() && spins < 100000) {
-            usize sent = 0;
-            const std::span<const std::byte> bytes(
-              reinterpret_cast<const std::byte *>(text.data()) + offset,
-              text.size() - offset
-            );
-            const editor::net::io_status status = editor::net::send(socket, bytes, sent);
-            REQUIRE(status != editor::net::io_status::FAILED);
-            REQUIRE(status != editor::net::io_status::CLOSED);
-            offset += sent;
-            ++spins;
-        }
-        REQUIRE(offset == text.size());
+        const bool sentAll = step_until(
+          [&socket, text, &offset]() {
+              usize sent = 0;
+              const std::span<const std::byte> bytes(
+                reinterpret_cast<const std::byte *>(text.data()) + offset,
+                text.size() - offset
+              );
+              const editor::net::io_status status = editor::net::send(socket, bytes, sent);
+              REQUIRE(status != editor::net::io_status::FAILED);
+              REQUIRE(status != editor::net::io_status::CLOSED);
+              offset += sent;
+          },
+          [text, &offset]() { return offset == text.size(); },
+          timeoutSeconds
+        );
+        REQUIRE_MESSAGE(
+          sentAll,
+          std::format("the socket took {} of {} bytes within {} s", offset, text.size(), timeoutSeconds)
+        );
     }
 
-    std::string receive_some(const editor::net::socket_handle &socket, usize atLeast, u32 attempts) {
-        std::string received = {};
+    received_bytes receive_available(const editor::net::socket_handle &socket) {
+        received_bytes received = {};
         std::array<std::byte, 4096> buffer = {};
-        for (u32 attempt = 0; attempt < attempts && received.size() < atLeast; ++attempt) {
+        while (true) {
             usize count = 0;
             const editor::net::io_status status = editor::net::receive(socket, buffer, count);
             if (status == editor::net::io_status::OK) {
-                received.append(reinterpret_cast<const char *>(buffer.data()), count);
-            } else if (status == editor::net::io_status::CLOSED || status == editor::net::io_status::FAILED) {
-                break;
+                received.text.append(reinterpret_cast<const char *>(buffer.data()), count);
+                continue;
             }
+            received.closed = status == editor::net::io_status::CLOSED || status == editor::net::io_status::FAILED;
+            return received;
         }
+    }
+
+    std::string receive_some(const editor::net::socket_handle &socket, usize atLeast, f64 timeoutSeconds) {
+        // The bytes cross the operating system's socket layer: the wait is bounded by time, not by attempts (code
+        // sweep FT2). Its outcome is in what it returns, which the caller checks.
+        std::string received = {};
+        bool closed = false;
+        (void) step_until(
+          [&socket, &received, &closed]() {
+              received_bytes taken = receive_available(socket);
+              received += taken.text;
+              closed = taken.closed;
+          },
+          [&received, &closed, atLeast]() { return closed || received.size() >= atLeast; },
+          timeoutSeconds
+        );
         return received;
     }
 

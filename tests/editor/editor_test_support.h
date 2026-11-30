@@ -5,6 +5,7 @@
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
 
+#include "conjure/core/clock.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
@@ -18,6 +19,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -26,10 +28,11 @@
 
 // Shared fixtures of the editor tests (docs/design/04_editor.md 10, 08_testing.md 6.3): a headless editor over a
 // scratch project (null platform, rhi and audio, scripting on the null host), request helpers that pump frames
-// until an asynchronous reply arrives, a second in-process client that leaves a request parked, a protocol client
-// of that editor on a loopback transport, state snapshots for the inverse round trips of the command catalogue,
-// the fixture file format of tests/editor/data/commands/, the LOOPBACK_TCP precondition probe and the two helpers
-// that move bytes over a test's loopback socket.
+// until an asynchronous reply arrives, a paced wait for work on other threads bounded by wall time instead of a
+// frame count, a second in-process client that leaves a request parked, a protocol client of that editor on a
+// loopback transport, state snapshots for the inverse round trips of the command catalogue, the fixture file format
+// of tests/editor/data/commands/, the LOOPBACK_TCP precondition probe and the helpers that move bytes over a test's
+// loopback socket.
 
 namespace conjure::editor::net {
     class socket_handle;
@@ -124,7 +127,9 @@ namespace editor_test {
             }
 
             /// <summary>
-            /// Dispatches a request and, when it is asynchronous, pumps frames until its response arrives.
+            /// Dispatches a request and, when it is asynchronous, pumps frames with step_until, paced, until its
+            /// response arrives; fails the case when none arrived within twice the editor's asynchronous timeout and
+            /// 5 s of wall time. A reply returned from the dispatch itself pumps no frame.
             /// </summary>
             [[nodiscard]] conjure::editor::protocol_response send(
               std::string_view command,
@@ -193,6 +198,50 @@ namespace editor_test {
     };
 
     /// <summary>
+    /// How long step_until, pump_until and the waits built on them (parked_client::wait, loopback_session,
+    /// receive_some, send_all) give work on other threads by default before they fail the wait: a minute, so a
+    /// machine that runs builds and CI at once still finishes the work, and well inside each case's CTest timeout
+    /// (300 s, tests/editor/CMakeLists.txt), so a broken wait fails its case instead of hanging it.
+    /// </summary>
+    inline constexpr conjure::f64 PACED_WAIT_TIMEOUT_SECONDS = 60.0;
+
+    /// <summary>
+    /// The real time a paced wait leaves between two frames, as a real frame loop leaves time between frames. The
+    /// operating system rounds it up to its timer resolution, on Windows often 10 to 16 ms for a process that asks
+    /// for no finer one, so a wait of many paced frames takes seconds.
+    /// </summary>
+    inline constexpr conjure::f64 PACED_WAIT_PAUSE_SECONDS = 0.001;
+
+    /// <summary>
+    /// Waits for work on other threads (job-system workers, a process, a socket) the way a frame loop leaves time for
+    /// it (code sweep FT2): true at once, without a step, when 'done' already holds; otherwise runs 'step' (one
+    /// frame), asks 'done' again and pauses PACED_WAIT_PAUSE_SECONDS of real time before the next frame, until
+    /// 'done' holds (true) or 'timeoutSeconds' have passed on 'clock' since the call, read before the first question
+    /// (false; 'step' ran at least once and 'done' was asked after the last step, so a condition the last step made
+    /// true counts as met). A frame or iteration count is no bound for such a wait: a loop that spins runs a
+    /// thousand headless frames in milliseconds and starves the workers of a loaded machine. A wait whose condition
+    /// only the frames change (a reply completed on the main thread) keeps its plain loop. 'clock' measures the
+    /// deadline only; a test may pass a core::manual_clock that 'step' advances. An empty 'step' or 'done', or a
+    /// negative or non-finite timeout, fails the case before anything runs.
+    /// </summary>
+    [[nodiscard]] bool step_until(
+      const std::function<void()> &step,
+      const std::function<bool()> &done,
+      conjure::f64 timeoutSeconds = PACED_WAIT_TIMEOUT_SECONDS,
+      conjure::core::clock &clock = conjure::core::default_clock()
+    );
+
+    /// <summary>
+    /// step_until with one headless_editor::pump(1) as the step.
+    /// </summary>
+    [[nodiscard]] bool pump_until(
+      headless_editor &editor,
+      const std::function<bool()> &done,
+      conjure::f64 timeoutSeconds = PACED_WAIT_TIMEOUT_SECONDS,
+      conjure::core::clock &clock = conjure::core::default_clock()
+    );
+
+    /// <summary>
     /// A frame task that never finishes by itself and records how often release_engine() reached it and whether
     /// the engine's asset manager was still running then (code sweep F736: tasks let go of the engine before its
     /// assets are torn down). Both pointers must outlive the task.
@@ -249,9 +298,13 @@ namespace editor_test {
             }
 
             /// <summary>
-            /// Pumps frames until the parked reply arrives and returns it; fails the case after 'maxFrames'.
+            /// Pumps frames with pump_until until the parked reply arrives and returns it; fails the case when it
+            /// has not arrived within 'timeoutSeconds' of wall time (a parked request waits on job-system workers:
+            /// a prefab load, a compile).
             /// </summary>
-            [[nodiscard]] conjure::editor::protocol_response wait(conjure::u32 maxFrames = 600);
+            [[nodiscard]] conjure::editor::protocol_response wait(
+              conjure::f64 timeoutSeconds = PACED_WAIT_TIMEOUT_SECONDS
+            );
 
             /// <summary>
             /// Events that reached this client so far.
@@ -291,8 +344,8 @@ namespace editor_test {
             );
 
             /// <summary>
-            /// Sends 'line' as it is and pumps frames until the response that echoes 'expectedId' arrived; fails
-            /// the case when none does.
+            /// Sends 'line' as it is and pumps frames with pump_until until the response that echoes 'expectedId'
+            /// arrived; fails the case when none does within PACED_WAIT_TIMEOUT_SECONDS.
             /// </summary>
             [[nodiscard]] conjure::editor::protocol_response send_line(
               const std::string &line,
@@ -469,19 +522,40 @@ namespace editor_test {
     [[nodiscard]] std::string read_text_file(const std::filesystem::path &path);
 
     /// <summary>
-    /// Writes all of 'text' to a non-blocking loopback socket of a test (editor/core/net/socket.h); fails the
-    /// case when the socket breaks or does not take the bytes.
+    /// Writes all of 'text' to a non-blocking loopback socket of a test (editor/core/net/socket.h), retrying with
+    /// step_until while the socket takes no more bytes; fails the case when the socket breaks or has not taken all
+    /// of them within 'timeoutSeconds' of wall time.
     /// </summary>
-    void send_all(const conjure::editor::net::socket_handle &socket, std::string_view text);
+    void send_all(
+      const conjure::editor::net::socket_handle &socket,
+      std::string_view text,
+      conjure::f64 timeoutSeconds = PACED_WAIT_TIMEOUT_SECONDS
+    );
 
     /// <summary>
-    /// Reads from a non-blocking loopback socket of a test until 'atLeast' bytes arrived, the peer closed the
-    /// connection or the attempts ran out, and returns what arrived.
+    /// What one receive_available call read from a loopback socket.
+    /// </summary>
+    struct received_bytes {
+        std::string text = {};
+        bool closed = false;    // the peer closed the connection or the socket broke: nothing more will arrive
+    };
+
+    /// <summary>
+    /// Reads what a non-blocking loopback socket of a test holds now, without waiting: until it has nothing more
+    /// to give, the peer closed the connection or the socket broke. For a check that nothing arrived, and for the
+    /// read inside a wait that steps something else.
+    /// </summary>
+    [[nodiscard]] received_bytes receive_available(const conjure::editor::net::socket_handle &socket);
+
+    /// <summary>
+    /// Reads from a non-blocking loopback socket of a test with step_until until 'atLeast' bytes arrived, the peer
+    /// closed the connection or 'timeoutSeconds' of wall time passed, and returns what arrived (shorter than
+    /// 'atLeast' in the last two cases; the caller checks it).
     /// </summary>
     [[nodiscard]] std::string receive_some(
       const conjure::editor::net::socket_handle &socket,
       conjure::usize atLeast,
-      conjure::u32 attempts = 200000
+      conjure::f64 timeoutSeconds = PACED_WAIT_TIMEOUT_SECONDS
     );
 
     /// <summary>

@@ -2,7 +2,8 @@
 # header of conjure/editor (and conjure/editor/ui) plus the topic files the design names: the command
 # catalogue fixtures under data/commands/, the batch command, the per-area command files, the protocol
 # robustness and golden cases, the loopback end-to-end session, the headless runner and the Grid Sweeper
-# command file. Everything runs headless over the null platform, rhi and audio backends, except the [gpu]
+# command file. test_editor_test_support tests the paced wait of the shared fixtures (code sweep FT2).
+# Everything runs headless over the null platform, rhi and audio backends, except the [gpu]
 # screenshot case of test_scene_view, which draws on WARP and skips (exit 77) without
 # precondition::SOFTWARE_GPU_ADAPTER; the UI cases build an ImGui frame without a renderer backend
 # (imgui_frame_scope). test_editor_process (label process) spawns the real conjure_editor executable and the
@@ -42,6 +43,7 @@ set(CONJURE_EDITOR_TEST_SOURCES
     test_editor_module_consumer.cpp
     test_editor_options.cpp
     test_editor_process.cpp
+    test_editor_test_support.cpp
     test_editor_ui_host.cpp
     test_entity_ref.cpp
     test_event_broadcaster.cpp

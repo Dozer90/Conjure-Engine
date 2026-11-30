@@ -595,12 +595,26 @@ TEST_SUITE("editor/commands_asset_prefab") {
             CHECK(applied->ok);
         }
         SUBCASE("a prefab reloading after prefab.apply is waited for, so the next instance holds the applied state") {
+            // The prefab is not resident: this apply loads it over frames, writes the file and starts a reload.
             (void) editor.ok("component.set", sprite_size_args(root, 2.0f));
             (void) editor.ok("prefab.apply", core::json::object({{"entity", root}}));
-            REQUIRE(manager->state_of(*id) == assets::asset_state::RELOADING);
+            // That reply arrives a frame after the reload started, and a worker may finish the reload before that
+            // frame finalises it, so its state is not known here (code sweep FT2). Once it has finished, an apply
+            // of the resident prefab answers inside its dispatch: no frame runs before the check, and only a frame
+            // finalises a reload, so the prefab is RELOADING, still holding the payload of the first apply.
+            REQUIRE(editor_test::pump_until(editor, [manager, &id]() {
+                return assets::is_terminal(manager->state_of(*id));
+            }));
+            REQUIRE(manager->state_of(*id) == assets::asset_state::LOADED);
+            (void) editor.ok("component.set", sprite_size_args(root, 3.0f));
+            std::optional<protocol_response> applied = std::nullopt;
             std::optional<protocol_response> immediate = std::nullopt;
             {
                 const asset_frame_scope frame(*manager);
+                applied = client.dispatch("prefab.apply", core::json::object({{"entity", root}}));
+                REQUIRE(applied.has_value());
+                REQUIRE_MESSAGE(applied->ok, applied->errorMessage);
+                REQUIRE(manager->state_of(*id) == assets::asset_state::RELOADING);
                 immediate = client.dispatch("prefab.instantiate", core::json::object({{"prefab", uuid}}));
             }
             CHECK_FALSE(immediate.has_value());
@@ -608,7 +622,7 @@ TEST_SUITE("editor/commands_asset_prefab") {
             REQUIRE(made.ok);
             REQUIRE(made.result.root()["guids"].size() == 1);
             const std::string instance = std::string(made.result.root()["guids"][0].as_string());
-            CHECK(sprite_width(editor, instance) == doctest::Approx(2.0f));
+            CHECK(sprite_width(editor, instance) == doctest::Approx(3.0f));
             CHECK(manager->state_of(*id) == assets::asset_state::LOADED);
         }
         CHECK_FALSE(logs.contains(core::log_level::WARN, "load_blocking"));
@@ -827,24 +841,41 @@ TEST_SUITE("editor/commands_asset_prefab") {
               "file behind") {
         editor_test::headless_editor editor = {};
         const std::string root = editor.create_entity("Cell");
+        // The subtree holds an instance of a prefab that is not resident, so prefabs/gone depends on it. Its load
+        // then cannot finish in the frame that runs its worker stage: the dependency is only queued in that frame's
+        // asset update and dispatched in the next one, so the restart at the end of the first frame always comes
+        // before prefab.create could complete, however fast the workers are (code sweep FT2).
+        std::string innerUuid = "";
+        const std::string inner = unloaded_prefab(editor, "prefabs/inner", innerUuid);
+        (void) editor.ok("entity.set_parent", core::json::object({{"entity", inner}, {"parent", root}}));
+        const std::optional<core::uuid> innerId = core::uuid::parse(innerUuid);
+        REQUIRE(innerId.has_value());
+        assets::asset_manager *manager = editor.context().assets();
+        assets::asset_database *database = editor.context().asset_database();
+        REQUIRE(database != nullptr);
         editor_test::parked_client client(editor);
         const usize entries = editor.context().undo().size();
         protocol_error_code expected = protocol_error_code::NONE;
+        const auto dispatchCreate = [&client, &root, manager, database, &innerId]() {
+            CHECK_FALSE(client.dispatch(
+              "prefab.create",
+              core::json::object({{"entity", root}, {"path", "prefabs/gone"}})
+            ).has_value());
+            const std::optional<assets::asset_id> goneId = database->find_by_path("assets://prefabs/gone.prefab.json");
+            REQUIRE(goneId.has_value());
+            const std::vector<assets::asset_id> dependencies = database->dependencies_of(*goneId);
+            REQUIRE(std::find(dependencies.begin(), dependencies.end(), *innerId) != dependencies.end());
+            REQUIRE(manager->state_of(*innerId) == assets::asset_state::UNLOADED);
+        };
 
         SUBCASE("the request timed out") {
             editor.context().dispatcher().set_async_timeout_seconds(0.0);
             expected = protocol_error_code::TIMEOUT;
-            CHECK_FALSE(client.dispatch(
-              "prefab.create",
-              core::json::object({{"entity", root}, {"path", "prefabs/gone"}})
-            ).has_value());
+            dispatchCreate();
         }
         SUBCASE("the engine restarted over another project") {
             expected = protocol_error_code::CANCELLED;
-            CHECK_FALSE(client.dispatch(
-              "prefab.create",
-              core::json::object({{"entity", root}, {"path", "prefabs/gone"}})
-            ).has_value());
+            dispatchCreate();
             const std::filesystem::path second = editor.project_directory() / "second";
             editor_test::write_project(second, "second");
             editor.trust_project(second);

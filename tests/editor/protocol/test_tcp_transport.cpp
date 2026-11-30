@@ -32,21 +32,29 @@ namespace {
     };
 
     /// <summary>
-    /// Polls up to 'attempts' times until the predicate holds (the sockets are non-blocking on both ends).
+    /// Polls the transport once and adds what it reported to 'all'.
+    /// </summary>
+    void poll_into(tcp_transport &transport, polled &all) {
+        polled step = {};
+        transport.poll(step.opened, step.lines, step.closed);
+        all.opened.insert(all.opened.end(), step.opened.begin(), step.opened.end());
+        all.lines.insert(all.lines.end(), step.lines.begin(), step.lines.end());
+        all.closed.insert(all.closed.end(), step.closed.begin(), step.closed.end());
+    }
+
+    /// <summary>
+    /// Polls with editor_test::step_until until the predicate holds or editor_test::PACED_WAIT_TIMEOUT_SECONDS
+    /// passed, and returns everything the polls reported (the caller checks it). The sockets are non-blocking on
+    /// both ends and the bytes cross the operating system's socket layer, so the wait is bounded by time, not by
+    /// attempts (code sweep FT2).
     /// </summary>
     template <typename Predicate>
-    polled poll_until(tcp_transport &transport, Predicate &&predicate, u32 attempts = 2000) {
+    polled poll_until(tcp_transport &transport, Predicate &&predicate) {
         polled all = {};
-        for (u32 attempt = 0; attempt < attempts; ++attempt) {
-            polled step = {};
-            transport.poll(step.opened, step.lines, step.closed);
-            all.opened.insert(all.opened.end(), step.opened.begin(), step.opened.end());
-            all.lines.insert(all.lines.end(), step.lines.begin(), step.lines.end());
-            all.closed.insert(all.closed.end(), step.closed.begin(), step.closed.end());
-            if (predicate(all)) {
-                break;
-            }
-        }
+        (void) editor_test::step_until(
+          [&transport, &all]() { poll_into(transport, all); },
+          [&predicate, &all]() { return predicate(all); }
+        );
         return all;
     }
 
@@ -84,9 +92,10 @@ TEST_SUITE("editor/protocol/tcp_transport") {
         CHECK(lines.lines[0].text == "{\"id\":1,\"cmd\":\"a\"}");
         CHECK(lines.lines[1].clientId == clientId);
         send_all(client.value(), "{\"id\":3,");
-        (void) poll_until(transport, [](const polled &) {
-            return true;
-        }, 20);
+        // One poll between the two halves, so the transport may hold a partial line when the rest arrives.
+        polled between = {};
+        poll_into(transport, between);
+        CHECK(between.lines.empty());
         send_all(client.value(), "\"cmd\":\"c\"}\n");
         lines = poll_until(transport, [](const polled &state) {
             return !state.lines.empty();
@@ -95,8 +104,9 @@ TEST_SUITE("editor/protocol/tcp_transport") {
         CHECK(lines.lines[0].text == "{\"id\":3,\"cmd\":\"c\"}");
         transport.send(clientId, "{\"id\":3,\"ok\":true}");
         transport.flush();
-        const std::string reply = receive_some(client.value(), 20);
-        CHECK(reply == "{\"id\":3,\"ok\":true}\n");
+        const std::string expected = "{\"id\":3,\"ok\":true}\n";
+        const std::string reply = receive_some(client.value(), expected.size());
+        CHECK(reply == expected);
         transport.stop();
         net::shutdown_sockets();
     }
@@ -183,12 +193,14 @@ TEST_SUITE("editor/protocol/tcp_transport") {
                 clients.push_back(std::move(client).value());
             }
         }
-        (void) poll_until(transport, [](const polled &state) {
+        const polled opened = poll_until(transport, [](const polled &state) {
             return state.opened.size() >= tcp_transport::MAX_CLIENTS;
         });
-        (void) poll_until(transport, [](const polled &) {
-            return true;
-        }, 50);
+        CHECK(opened.opened.size() == tcp_transport::MAX_CLIENTS);
+        // A further poll opens none of the connections beyond the limit.
+        polled later = {};
+        poll_into(transport, later);
+        CHECK(later.opened.empty());
         CHECK(transport.client_count() == tcp_transport::MAX_CLIENTS);
         transport.stop();
         net::shutdown_sockets();
@@ -212,12 +224,23 @@ TEST_SUITE("editor/protocol/tcp_transport") {
 
         const core::result<net::socket_handle> extra = net::connect_loopback(transport.bound_port());
         CONJURE_REQUIRE_OK(extra);
-        const polled after = poll_until(transport, [](const polled &) {
-            return false;
-        }, 50);
+        // Polled until the transport accepted the extra connection, wrote its refusal and closed it: the client
+        // reads the end of the connection (code sweep FT2: bounded by time, not by a number of polls).
+        polled after = {};
+        std::string refusal = {};
+        bool refused = false;
+        const bool ended = editor_test::step_until(
+          [&transport, &after, &extra, &refusal, &refused]() {
+              poll_into(transport, after);
+              const editor_test::received_bytes taken = editor_test::receive_available(extra.value());
+              refusal += taken.text;
+              refused = taken.closed;
+          },
+          [&refused]() { return refused; }
+        );
+        REQUIRE(ended);
         CHECK(after.opened.empty());
         CHECK(transport.client_count() == tcp_transport::MAX_CLIENTS);
-        const std::string refusal = receive_some(extra.value(), 1024);
         CHECK(refusal.find(R"("code":"BUSY")") != std::string::npos);
         CHECK(refusal.find(R"("id":null)") != std::string::npos);
         REQUIRE_FALSE(refusal.empty());
@@ -254,10 +277,14 @@ TEST_SUITE("editor/protocol/tcp_transport") {
         const core::result<net::socket_handle> client = net::connect_loopback(bound);
         CONJURE_REQUIRE_OK(client);
         CHECK((fcntl(static_cast<int>(client.value().get()), F_GETFD) & FD_CLOEXEC) != 0);
+        // The operating system completes the loopback handshake on its own time: accepted until a connection is
+        // pending, bounded by time (code sweep FT2).
         core::result<net::socket_handle> accepted = net::accept(listener.value());
-        for (u32 attempt = 0; attempt < 200000 && accepted.has_value() && !accepted.value().is_valid(); ++attempt) {
-            accepted = net::accept(listener.value());
-        }
+        const bool ended = editor_test::step_until(
+          [&accepted, &listener]() { accepted = net::accept(listener.value()); },
+          [&accepted]() { return !accepted.has_value() || accepted.value().is_valid(); }
+        );
+        REQUIRE(ended);
         CONJURE_REQUIRE_OK(accepted);
         REQUIRE(accepted.value().is_valid());
         CHECK((fcntl(static_cast<int>(accepted.value().get()), F_GETFD) & FD_CLOEXEC) != 0);

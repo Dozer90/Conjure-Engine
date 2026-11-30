@@ -669,10 +669,8 @@ TEST_SUITE("editor/commands_script") {
         REQUIRE_FALSE(immediate.has_value());
         CHECK(editor.context().script_compile_pending());
         CHECK(editor.fail("script.compile") == protocol_error_code::BUSY);
-        for (u32 frame = 0; frame < 100000 && !captured.has_value(); ++frame) {
-            editor.pump(1);
-        }
-        REQUIRE(captured.has_value());
+        // The compile and the SDK probe after it run on the engine's job system (code sweep FT2: bounded by time).
+        REQUIRE(editor_test::pump_until(editor, [&captured]() { return captured.has_value(); }));
         CHECK(captured->errorCode == protocol_error_code::NOT_AVAILABLE);
         CHECK_FALSE(editor.context().script_compile_pending());
         // The guard is gone with the first compile: the next one runs (and fails for the missing dotnet again).

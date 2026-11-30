@@ -34,8 +34,10 @@ using namespace conjure::editor;
 
 namespace {
     /// <summary>
-    /// Sends one request line over a real socket and pumps the editor until a response came back (events on
-    /// the way are skipped). nullopt when the server closed the connection or never answered.
+    /// Sends one request line over a real socket and pumps the editor with pump_until until a response came back
+    /// (events on the way are skipped). nullopt at once when the server closed the connection without one, and
+    /// when none arrived within editor_test::PACED_WAIT_TIMEOUT_SECONDS: the bytes cross the operating system's
+    /// socket layer, so the wait is bounded by time, not by frames (code sweep FT2).
     /// </summary>
     [[nodiscard]] std::optional<protocol_response> socket_request(
       editor_test::headless_editor &editor,
@@ -44,22 +46,28 @@ namespace {
     ) {
         editor_test::send_all(socket, std::string(line) + "\n");
         std::string received = {};
-        for (u32 frame = 0; frame < 20000; ++frame) {
-            editor.pump(1);
-            received += editor_test::receive_some(socket, 1, 4);
+        std::optional<protocol_response> answer = std::nullopt;
+        const auto answered = [&socket, &received, &answer]() {
+            const editor_test::received_bytes taken = editor_test::receive_available(socket);
+            received += taken.text;
             const usize lineEnd = received.rfind('\n');
-            if (lineEnd == std::string::npos) {
-                continue;
-            }
-            for (const std::string &complete : editor_test::non_empty_lines(received.substr(0, lineEnd))) {
-                core::result<protocol_response> response = parse_response(complete);
-                if (response.has_value()) {
-                    return std::move(response).value();
+            if (lineEnd != std::string::npos) {
+                for (const std::string &complete : editor_test::non_empty_lines(received.substr(0, lineEnd))) {
+                    core::result<protocol_response> response = parse_response(complete);
+                    if (response.has_value()) {
+                        answer = std::move(response).value();
+                        return true;
+                    }
                 }
+                received.erase(0, lineEnd + 1);
             }
-            received.erase(0, lineEnd + 1);
+            // A closed connection ends the wait: nothing more will arrive.
+            return taken.closed;
+        };
+        if (!editor_test::pump_until(editor, answered)) {
+            return std::nullopt;
         }
-        return std::nullopt;
+        return answer;
     }
 }
 

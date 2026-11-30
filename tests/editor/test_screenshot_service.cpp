@@ -204,10 +204,8 @@ TEST_SUITE("editor/screenshot_service") {
         // drain of the main-thread queue, so pending drops before completed rises.
         service.tick();
         CHECK(service.pending_count() == 0);
-        for (u32 frame = 0; frame < 1000 && !captured.has_value(); ++frame) {
-            editor.pump(1);
-        }
-        REQUIRE(captured.has_value());
+        // The PNG is written on a job-system worker: the wait is bounded by time, not by frames (code sweep FT2).
+        REQUIRE(editor_test::pump_until(editor, [&captured]() { return captured.has_value(); }));
         CHECK(captured->ok);
         CHECK(captured->result.root()["width"].as_i64() == 64);
         CHECK(service.completed_count() == 1);
@@ -410,10 +408,8 @@ TEST_SUITE("editor/screenshot_service") {
         service.tick();
         CHECK(backend->captured == 1);
         CHECK(service.pending_count() == 0);
-        for (u32 frame = 0; frame < 1000 && !captured.has_value(); ++frame) {
-            editor.pump(1);
-        }
-        REQUIRE(captured.has_value());
+        // The PNG is written on a job-system worker: the wait is bounded by time, not by frames (code sweep FT2).
+        REQUIRE(editor_test::pump_until(editor, [&captured]() { return captured.has_value(); }));
         CHECK(captured->ok);
 
         // Cancelling tells the backend to let go without touching the engine.
@@ -480,9 +476,9 @@ TEST_SUITE("editor/screenshot_service") {
         service.tick();
         CHECK(backend->capturedPaths == std::vector<std::string>{first, third});
         CHECK(service.pending_count() == 0);
-        for (u32 frame = 0; frame < 1000 && answers.size() < 3; ++frame) {
-            editor.pump(1);
-        }
+        // Both PNGs are written on job-system workers: on a loaded machine they may take any number of frames, so
+        // the wait is bounded by time (code sweep FT2).
+        REQUIRE(editor_test::pump_until(editor, [&answers]() { return answers.size() >= 3; }));
         REQUIRE(answers.size() == 3);
         u32 succeeded = 0;
         for (const protocol_response &answer : answers) {
