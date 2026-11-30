@@ -955,14 +955,13 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
         cook.platform = std::string(database.platform());
         const std::filesystem::path &startupScene = loaded->description().startupScene;
         if (!startupScene.empty()) {
-            const std::optional<assets::asset_id> scene =
-              database.find_by_path("assets://" + startupScene.lexically_normal().generic_string());
+            // The asset path the application loads the scene from: a scheme-qualified scene keeps its scheme.
+            const std::string scenePath = engine::detail::startup_scene_asset_path(startupScene);
+            const std::optional<assets::asset_id> scene = database.find_by_path(scenePath);
             if (scene.has_value()) {
                 cook.roots.push_back(*scene);
             } else {
-                report.warnings.push_back(
-                  std::format("startup scene '{}' is not a known asset", startupScene.generic_string())
-                );
+                report.warnings.push_back(std::format("startup scene '{}' is not a known asset", scenePath));
             }
         }
         for (const std::string &path : settings.alwaysInclude) {

@@ -33,6 +33,22 @@ kind: header
 | <a id="variable-PROJECT_FILE_NAME"></a><code>PROJECT_FILE_NAME</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"project.json"</span></code> |  |
 | <a id="variable-PROJECT_SCHEMA_VERSION"></a><code>PROJECT_SCHEMA_VERSION</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">1</span></code> |  |
 
+## Functions
+
+### Public
+
+#### `detail::generic_path_text` {#function-detail-generic-path-text}
+
+<div class="function-declaration" id="function-detail-generic-path-text-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string generic_path_text(<span class="k">const</span> std::filesystem::path &amp;path);</code></pre></div>
+
+<p><code>A</code> <code><a href="project/project.html">project</a></code> path as text in generic form (&#x27;/&#x27; separators). <code>A</code> scheme-qualified path (&quot;assets://scenes/<code>x.scene.json</code>&quot;, a scheme <code>core::vfs::mount_table::split</code> accepts) keeps its &quot;//&quot;, which the generic form of the whole text collapses on POSIX (libstdc++ gives &quot;assets:/scenes/<code>x.scene.json</code>&quot;), and the part after the scheme is made lexically normal (&quot;assets://a//b&quot; gives &quot;assets://a/b&quot;). Any other path is <code>path.generic_string()</code>.</p>
+
+#### `detail::startup_scene_asset_path` {#function-detail-startup-scene-asset-path}
+
+<div class="function-declaration" id="function-detail-startup-scene-asset-path-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string startup_scene_asset_path(<span class="k">const</span> std::filesystem::path &amp;scene);</code></pre></div>
+
+<p>The asset path the engine loads a startup scene from: a scheme-qualified path as <code>generic_path_text()</code> spells it, anything else lexically normal and relative to the assets root (&quot;levels/<code>main.scene.json</code>&quot; and &quot;/levels/<code>main.scene.json</code>&quot; both give &quot;assets://levels/<code>main.scene.json</code>&quot;).</p>
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
@@ -56,7 +72,6 @@ kind: header
 <a id="dependencies"></a>
 <a id="direct-header-dependencies"></a>
 <a id="extension-points"></a>
-<a id="functions"></a>
 <a id="internals-and-algorithms"></a>
 <a id="project"></a>
 <a id="project_description"></a>

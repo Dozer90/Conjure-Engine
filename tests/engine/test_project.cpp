@@ -7,6 +7,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/json.h"
 #include "conjure/core/log.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/types.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_error.h"
@@ -594,5 +595,31 @@ TEST_SUITE("engine/project") {
         CONJURE_REQUIRE_OK(parsed);
         const core::json::document written = parsed.value().to_json();
         CHECK(written.root()["startup_scene"].as_string() == "assets://levels/main.scene.json");
+    }
+
+    TEST_CASE("generic_path_text - keeps a scheme's slashes, normalises the rest and leaves other paths generic") {
+        const auto text_of = [](std::string_view given) {
+            return engine::detail::generic_path_text(std::filesystem::path(given));
+        };
+        CHECK(text_of("assets://a//b") == "assets://a/b");
+        CHECK(text_of("assets://levels/./main.scene.json") == "assets://levels/main.scene.json");
+        CHECK(text_of("levels/main.scene.json") == "levels/main.scene.json");
+        CHECK(text_of("assets") == "assets");
+        CHECK(text_of("").empty());
+        // A scheme mount_table::split rejects is not a scheme: the text is only put in generic form.
+        CHECK(text_of("a b://c") == std::filesystem::path("a b://c").generic_string());
+        if constexpr (CONJURE_PLATFORM_WINDOWS == 1) {
+            CHECK(text_of("levels\\x") == "levels/x");
+            CHECK(text_of("assets://levels\\x") == "assets://levels/x");
+        }
+    }
+
+    TEST_CASE("startup_scene_asset_path - a scheme-qualified scene as given, anything else under assets://") {
+        const auto asset_path_of = [](std::string_view given) {
+            return engine::detail::startup_scene_asset_path(std::filesystem::path(given));
+        };
+        CHECK(asset_path_of("assets://levels/main.scene.json") == "assets://levels/main.scene.json");
+        CHECK(asset_path_of("levels/main.scene.json") == "assets://levels/main.scene.json");
+        CHECK(asset_path_of("/levels/../levels/main.scene.json") == "assets://levels/main.scene.json");
     }
 }

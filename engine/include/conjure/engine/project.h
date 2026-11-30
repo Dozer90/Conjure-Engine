@@ -60,6 +60,25 @@ namespace conjure::engine {
         bool cooked = false;                        // true in an exported build: only cookedRoot is mounted
     };
 
+    // Shared by the engine and the editor, not part of the API games use.
+    namespace detail {
+        /// <summary>
+        /// A project path as text in generic form ('/' separators). A scheme-qualified path
+        /// ("assets://scenes/x.scene.json", a scheme core::vfs::mount_table::split accepts) keeps its "//", which the
+        /// generic form of the whole text collapses on POSIX (libstdc++ gives "assets:/scenes/x.scene.json"), and the
+        /// part after the scheme is made lexically normal ("assets://a//b" gives "assets://a/b"). Any other path is
+        /// path.generic_string().
+        /// </summary>
+        [[nodiscard]] CONJURE_API std::string generic_path_text(const std::filesystem::path &path);
+
+        /// <summary>
+        /// The asset path the engine loads a startup scene from: a scheme-qualified path as generic_path_text()
+        /// spells it, anything else lexically normal and relative to the assets root ("levels/main.scene.json" and
+        /// "/levels/main.scene.json" both give "assets://levels/main.scene.json").
+        /// </summary>
+        [[nodiscard]] CONJURE_API std::string startup_scene_asset_path(const std::filesystem::path &scene);
+    }
+
     class CONJURE_API project {
         private:
             std::filesystem::path mRootDirectory = {};

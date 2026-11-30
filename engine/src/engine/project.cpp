@@ -7,6 +7,7 @@
 #include "conjure/core/json/value.h"
 #include "conjure/core/log.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/core/vfs/mount_table.h"
 
 #include <algorithm>
 #include <array>
@@ -353,16 +354,20 @@ namespace {
         return core::result<void>::success();
     }
 
-    [[nodiscard]] std::string path_text(const std::filesystem::path &path) {
-        // A scheme-qualified startup scene ("assets://scenes/x.scene.json") keeps its scheme as written: on POSIX
-        // the generic form of the whole text collapses the scheme's "//" (libstdc++ gives "assets:/...").
+    /// <summary>
+    /// "scheme://" and the generic, lexically normal form of the rest, or nullopt when the path has no scheme
+    /// mount_table::split accepts. The rest alone is put in generic form: on POSIX the generic form of the whole text
+    /// collapses the scheme's "//".
+    /// </summary>
+    [[nodiscard]] std::optional<std::string> scheme_qualified_text(const std::filesystem::path &path) {
+        using split_result = std::pair<std::string_view, std::string_view>;
         const std::string given = path.string();
-        const usize scheme = given.find("://");
-        if (scheme == std::string::npos) {
-            return path.generic_string();
+        const core::result<split_result> parts = core::vfs::mount_table::split(given);
+        if (!parts.has_value()) {
+            return std::nullopt;
         }
-        const usize pathStart = scheme + 3;
-        return given.substr(0, pathStart) + std::filesystem::path(given.substr(pathStart)).generic_string();
+        const std::string rest = std::filesystem::path(parts.value().second).lexically_normal().generic_string();
+        return std::format("{}://{}", parts.value().first, rest);
     }
 
     /// <summary>
@@ -374,6 +379,31 @@ namespace {
         return shortest.value_or(static_cast<f64>(value));
     }
 }
+
+/*===========================================================================*/
+/*===========================================================================*/
+// Free functions
+
+std::string conjure::engine::detail::generic_path_text(const std::filesystem::path &path) {
+    std::optional<std::string> qualified = scheme_qualified_text(path);
+    if (qualified.has_value()) {
+        return std::move(*qualified);
+    }
+    return path.generic_string();
+}
+
+std::string conjure::engine::detail::startup_scene_asset_path(const std::filesystem::path &scene) {
+    std::optional<std::string> qualified = scheme_qualified_text(scene);
+    if (qualified.has_value()) {
+        return std::move(*qualified);
+    }
+    std::string text = scene.lexically_normal().generic_string();
+    while (!text.empty() && text.front() == '/') {
+        text.erase(text.begin());
+    }
+    return "assets://" + text;
+}
+
 
 /*===========================================================================*/
 /*===========================================================================*/
@@ -507,15 +537,15 @@ core::json::document project::to_json() const {
     root.set("name", desc.name);
     root.set("version", desc.version);
     root.set("engine_version", desc.engineVersion.empty() ? std::string(engine_version_string()) : desc.engineVersion);
-    root.set("assets_root", path_text(desc.assetsRoot));
-    root.set("cooked_root", path_text(desc.cookedRoot));
-    root.set("startup_scene", path_text(desc.startupScene));
+    root.set("assets_root", engine::detail::generic_path_text(desc.assetsRoot));
+    root.set("cooked_root", engine::detail::generic_path_text(desc.cookedRoot));
+    root.set("startup_scene", engine::detail::generic_path_text(desc.startupScene));
     root.set("cooked", desc.cooked);
 
     core::json::document modules = core::json::document::object();
     core::json::document searchPaths = core::json::document::array();
     for (const std::filesystem::path &path : desc.modules.searchPaths) {
-        searchPaths.push_back(path_text(path));
+        searchPaths.push_back(engine::detail::generic_path_text(path));
     }
     modules.set("search_paths", searchPaths);
     modules.set("engine_plugins", desc.modules.enginePlugins);
@@ -596,7 +626,7 @@ core::json::document project::to_json() const {
     core::json::document scripting = core::json::document::object();
     scripting.set("enabled", desc.scripting.enabled);
     scripting.set("required", desc.scripting.required);
-    scripting.set("assembly", path_text(desc.scripting.gameAssembly));
+    scripting.set("assembly", engine::detail::generic_path_text(desc.scripting.gameAssembly));
     scripting.set("hot_reload", desc.scripting.hotReload);
     scripting.set("export_mode", to_string(desc.scripting.exportMode));
     scripting.set("debug_symbols", desc.scripting.exportDebugSymbols);

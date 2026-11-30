@@ -10,6 +10,7 @@
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/path_utils.h"
+#include "conjure/engine/project.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/material_asset.h"
@@ -272,17 +273,7 @@ namespace conjure::editor::support {
             if (project == nullptr || project->description().startupScene.empty()) {
                 return "";
             }
-            const std::filesystem::path &scene = project->description().startupScene;
-            const std::string given = scene.string();
-            const usize scheme = given.find("://");
-            if (scheme != std::string::npos) {
-                // Only the part after the scheme in generic form: on POSIX the generic form of the whole text
-                // collapses the scheme's "//" (libstdc++ gives "assets:/scenes/x.scene.json").
-                const usize pathStart = scheme + 3;
-                const std::string rest = std::filesystem::path(given.substr(pathStart)).generic_string();
-                return given.substr(0, pathStart) + rest;
-            }
-            return normalise_asset_path(scene.lexically_normal().generic_string());
+            return engine::detail::startup_scene_asset_path(project->description().startupScene);
         }
 
         /// <summary>

@@ -48,29 +48,6 @@
 using namespace conjure;
 using namespace conjure::engine;
 
-namespace {
-
-    /// <summary>
-    /// The asset path of a startup scene: an already scheme-qualified path ("assets://scenes/x.scene.json")
-    /// is used as given, anything else is relative to the assets root.
-    /// </summary>
-    [[nodiscard]] std::string asset_path_of(const std::filesystem::path &scene) {
-        const std::string given = scene.string();
-        const usize scheme = given.find("://");
-        if (scheme != std::string::npos) {
-            // Only the part after the scheme in generic form: on POSIX the generic form of the whole text
-            // collapses the scheme's "//" (libstdc++ gives "assets:/scenes/x.scene.json").
-            const usize pathStart = scheme + 3;
-            return given.substr(0, pathStart) + std::filesystem::path(given.substr(pathStart)).generic_string();
-        }
-        std::string text = scene.lexically_normal().generic_string();
-        while (!text.empty() && text.front() == '/') {
-            text.erase(text.begin());
-        }
-        return "assets://" + text;
-    }
-}
-
 /*===========================================================================*/
 /*===========================================================================*/
 // Free functions
@@ -592,7 +569,7 @@ core::result<void> application::load_startup_scene() {
         return core::result<void>::success();
     }
 
-    const std::string assetPath = asset_path_of(config.startupSceneOverride);
+    const std::string assetPath = engine::detail::startup_scene_asset_path(config.startupSceneOverride);
     std::optional<core::error> failure = std::nullopt;
     const std::optional<assets::asset_id> id = mServices->assetManager->find(assetPath);
     // A source that no longer imports keeps its previous blob in the cache; a runtime must not run that stale

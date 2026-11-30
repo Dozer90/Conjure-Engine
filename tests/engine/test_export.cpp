@@ -14,12 +14,16 @@
 #include "conjure/core/process.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/types.h"
+#include "conjure/core/vfs/native_file_system.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
 #include "conjure/modules/module_abi.h"
+#include "conjure/scene/scene.h"
+#include "conjure/scene/scene_manager.h"
+#include "conjure/scene/scene_serializer.h"
 #include "conjure/scripting/native_api_hash.h"
 #include "engine/export_commands.h"
 
@@ -698,6 +702,54 @@ TEST_SUITE("engine/export") {
         CHECK(cooked.context().filesystem->exists("cooked://content.cpak"));
         CHECK(cooked.run() == 0);
         CHECK(cooked.time().frameIndex == 60);
+    }
+
+    TEST_CASE("regression - linux port 3 the export cooks from a scheme-qualified startup scene") {
+        // The cook step put "assets://" in front of the startup scene whatever it held, so
+        // "assets://scenes/start.scene.json" was looked up as "assets://assets:/scenes/start.scene.json" (on POSIX
+        // the generic form collapses the scheme's "//"): the export warned that the scene was not a known asset and
+        // cooked every asset instead of what the scene needs.
+        log_capture logs = {};
+        temp_directory directory("engine_export_scheme_scene");
+        const std::filesystem::path projectDir = directory.path() / "project";
+        const std::filesystem::path outputDir = directory.path() / "out";
+        project loaded = engine_test::write_project(projectDir, "scheme_scene", "assets://scenes/start.scene.json");
+        {
+            application authoring(engine_test::make_desc(engine_test::inline_config()));
+            CONJURE_REQUIRE_OK(authoring.initialise());
+            scene::scene &draft = authoring.context().scenes->active();
+            draft.set_name("start");
+            core::vfs::native_file_system files(loaded.assets_directory(), false);
+            CONJURE_REQUIRE_OK(scene::scene_serializer::save_scene_file(draft, files, "scenes/start.scene.json"));
+            authoring.shutdown();
+        }
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/unused.bytes", "not needed by the scene"));
+
+        export_report report = {};
+        {
+            application app(project_desc(loaded, 0));
+            CONJURE_REQUIRE_OK(app.initialise());
+            export_pipeline pipeline(app.context());
+            export_settings settings = {};
+            settings.outputDirectory = outputDir;
+            settings.buildNativeModule = false;
+            settings.publishManaged = false;
+            settings.copyRuntime = false;
+            const core::result<export_report> ran = pipeline.run(settings);
+            CONJURE_REQUIRE_OK(ran);
+            report = ran.value();
+            app.shutdown();
+        }
+        CHECK(count_warnings(report, "startup scene") == 0);
+
+        core::result<project> exported = project::load(outputDir);
+        CONJURE_REQUIRE_OK(exported);
+        application cooked(project_desc(std::move(exported).value(), 1));
+        CONJURE_REQUIRE_OK(cooked.initialise());
+        REQUIRE(cooked.context().assets != nullptr);
+        CHECK(cooked.context().assets->find("assets://scenes/start.scene.json").has_value());
+        CHECK_FALSE(cooked.context().assets->find("assets://data/unused.bytes").has_value());
+        cooked.shutdown();
     }
 
     TEST_CASE("regression - code sweep F458 an exported project.json turns GPU validation off") {
