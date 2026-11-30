@@ -5,9 +5,12 @@
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/engine_phase.h"
 
+#include <chrono>
+#include <cmath>
 #include <format>
 #include <fstream>
 #include <system_error>
+#include <thread>
 #include <utility>
 
 #ifndef CONJURE_TEST_SHADER_DIR
@@ -46,6 +49,49 @@ void engine_test::enable_null_rendering(engine_config &config) {
     config.rendering.enabled = true;
     config.rendering.backend = rhi_backend_choice::NULL_DEVICE;
     config.rendering.gpuValidation = gpu_validation_level::OFF;
+}
+
+core::result<u32> engine_test::step_until(
+  application &app,
+  const std::function<bool()> &ready,
+  f64 timeoutSeconds,
+  core::clock &clock
+) {
+    if (!ready) {
+        return core::error(core::error_code::INVALID_ARGUMENT, "step_until: no condition to wait for");
+    }
+    if (!std::isfinite(timeoutSeconds) || timeoutSeconds < 0.0) {
+        return core::error(
+          core::error_code::INVALID_ARGUMENT,
+          std::format("step_until: the timeout must be finite and non-negative seconds, not {}", timeoutSeconds)
+        );
+    }
+
+    // The deadline counts from the call, before the first check. The pause comes only before a next frame, never
+    // after the frame that made the condition hold, so a wait that succeeds costs no pause beyond its last frame.
+    const f64 deadline = clock.now_seconds() + timeoutSeconds;
+    if (ready()) {
+        return 0u;
+    }
+    const std::chrono::duration<f64> pause(STEP_UNTIL_PAUSE_SECONDS);
+    u32 frames = 0;
+    while (true) {
+        const core::result<void> stepped = app.step_frame();
+        if (!stepped.has_value()) {
+            return stepped.get_error();
+        }
+        ++frames;
+        if (ready()) {
+            return frames;
+        }
+        if (clock.now_seconds() >= deadline) {
+            return core::error(
+              core::error_code::TIMEOUT,
+              std::format("step_until: the condition did not hold after {} frame(s) in {} s", frames, timeoutSeconds)
+            );
+        }
+        std::this_thread::sleep_for(pause);
+    }
 }
 
 bool engine_test::scripting_module_built() noexcept {

@@ -1,14 +1,16 @@
 #pragma once
 
 // Shared helpers of the engine tests (docs/design/06_engine_loop.md 10): the headless configuration every
-// application test starts from (null devices, forced delta, the shader index conjure_shaders wrote), probe
-// subsystems and layers that record the calls they receive into a shared log, a scratch project written
-// into a temp_directory, and the phase names used by the sequence tests.
+// application test starts from (null devices, forced delta, the shader index conjure_shaders wrote), the
+// wall-clock bounded wait on work a frame count does not bound (step_until), probe subsystems and layers that
+// record the calls they receive into a shared log, a scratch project written into a temp_directory, and the
+// phase names used by the sequence tests.
 
 #include "conjure/testing/doctest.h"
 
 #include "conjure/testing/temp_directory.h"
 
+#include "conjure/core/clock.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 #include "conjure/ecs/scheduler.h"
@@ -23,6 +25,7 @@
 #include "conjure/platform/event.h"
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -51,6 +54,44 @@ namespace engine_test {
     /// OFF whatever the build's default level.
     /// </summary>
     void enable_null_rendering(conjure::engine::engine_config &config);
+
+    /// <summary>
+    /// The wall time step_until gives a condition by default: far more than a load needs on a heavily loaded
+    /// machine, and well inside the module's CTest timeout, so work that never completes fails its case instead
+    /// of hanging it.
+    /// </summary>
+    inline constexpr conjure::f64 STEP_UNTIL_TIMEOUT_SECONDS = 60.0;
+
+    /// <summary>
+    /// The least real time step_until leaves between two frames, as a real frame loop leaves time between frames: a
+    /// loop that spins can outrun the job workers on a loaded machine and starve the work it waits for. The
+    /// operating system rounds the pause up to its timer resolution, on Windows often 10 to 16 ms for a process
+    /// that asks for no finer one, so a wait of many frames takes seconds.
+    /// </summary>
+    inline constexpr conjure::f64 STEP_UNTIL_PAUSE_SECONDS = 0.001;
+
+    /// <summary>
+    /// Steps 'app' with step_frame() until 'ready' holds, for a condition that waits on work a frame count does not
+    /// bound: an asset load (its CPU stage runs as a job, and each asset_manager::update() stops finalising once
+    /// asset_manager_desc::finaliseBudgetSeconds of wall time have passed, so a load queued behind others needs
+    /// more frames the slower the machine), audio decoding, a file write. A condition that only the frames
+    /// themselves advance steps a fixed number of frames instead. A wait on an asset load waits for
+    /// asset_handle::is_terminal() and then requires LOADED, so that a load that fails ends the wait at once instead
+    /// of at the deadline. 'ready' is checked once before the first frame and after every frame; after a frame
+    /// that leaves it false and the deadline not yet reached, step_until pauses at least STEP_UNTIL_PAUSE_SECONDS
+    /// of real time before the next frame. At least one frame runs before the deadline can end the wait, and a
+    /// condition that holds after the deadline has passed counts as met. Returns the number of frames stepped.
+    /// Fails with step_frame()'s error when a frame fails, with core::error_code::TIMEOUT once 'timeoutSeconds'
+    /// have passed on 'clock' since the call and 'ready' still does not hold, and with
+    /// core::error_code::INVALID_ARGUMENT, before stepping, for an empty 'ready' or a negative or non-finite
+    /// timeout. 'clock' measures the deadline only; the pause between frames is real time.
+    /// </summary>
+    [[nodiscard]] conjure::core::result<conjure::u32> step_until(
+      conjure::engine::application &app,
+      const std::function<bool()> &ready,
+      conjure::f64 timeoutSeconds = STEP_UNTIL_TIMEOUT_SECONDS,
+      conjure::core::clock &clock = conjure::core::default_clock()
+    );
 
     /// <summary>
     /// True when this build has the scripting module, so that the application owns a scripting subsystem.

@@ -1,6 +1,7 @@
 # engine tests: one test_<header>.cpp per public header of conjure/engine plus the topic files of
 # docs/design/06_engine_loop.md 10 (startup order, phase order, frame pacer, main-thread queue, the headless
-# application, render transforms) and the subsystem / module consumer files. Everything is headless: the null
+# application, render transforms), the subsystem / module consumer files and the cases of the shared helpers'
+# step_until (test_engine_test_support.cpp). Everything is headless: the null
 # window, the null device (when rendering is enabled at all), the null audio backend, memory or temp-directory
 # file systems. The renderer-backed cases read the shader index conjure_shaders built (CONJURE_TEST_SHADER_DIR)
 # and the scripting cases run on the null script host.
@@ -25,6 +26,7 @@ set(CONJURE_ENGINE_TEST_SOURCES
     test_engine_error.cpp
     test_engine_phase.cpp
     test_engine_subsystem.cpp
+    test_engine_test_support.cpp
     test_engine_time.cpp
     test_engine_version.cpp
     test_executable_path.cpp

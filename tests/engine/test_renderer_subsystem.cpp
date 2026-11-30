@@ -259,9 +259,9 @@ TEST_SUITE("engine/renderer_subsystem") {
         CONJURE_REQUIRE_OK(app.context().world->add<renderer::light_component>(hidden.value()));
         CONJURE_REQUIRE_OK(app.context().world->add<scene::disabled>(hidden.value()));
 
-        for (u32 frame = 0; frame < 8 && handle.state() != assets::asset_state::LOADED; ++frame) {
-            CONJURE_REQUIRE_OK(app.step_frame());
-        }
+        CONJURE_REQUIRE_OK(engine_test::step_until(app, [&handle] {
+            return handle.is_terminal();
+        }));
         REQUIRE(handle.state() == assets::asset_state::LOADED);
         CONJURE_REQUIRE_OK(app.step_frame());
 
@@ -452,9 +452,9 @@ TEST_SUITE("engine/renderer_subsystem") {
             );
         }
 
-        for (u32 frame = 0; frame < 8 && handle.state() != assets::asset_state::LOADED; ++frame) {
-            CONJURE_REQUIRE_OK(app.step_frame());
-        }
+        CONJURE_REQUIRE_OK(engine_test::step_until(app, [&handle] {
+            return handle.is_terminal();
+        }));
         REQUIRE(handle.state() == assets::asset_state::LOADED);
         CONJURE_REQUIRE_OK(app.step_frame());
         CHECK(subsystem->stats().meshes == 2);

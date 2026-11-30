@@ -130,9 +130,9 @@ namespace {
             source->add(assets::make_cooked_blob(header, {}, cooked.value()), "assets://sounds/beep.wav");
             app.context().assets->add_source(std::move(source));
             clip = app.context().assets->load(clipId);
-            for (u32 frame = 0; frame < 16 && clip.state() != assets::asset_state::LOADED; ++frame) {
-                CONJURE_REQUIRE_OK(app.step_frame());
-            }
+            CONJURE_REQUIRE_OK(engine_test::step_until(app, [this] {
+                return clip.is_terminal();
+            }));
             REQUIRE(clip.state() == assets::asset_state::LOADED);
         }
 
