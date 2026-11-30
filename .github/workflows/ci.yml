@@ -1,6 +1,7 @@
 # Pull-request matrix (docs/design/08_testing.md 7.3 and D15, docs/handbook/development/continuous-integration.md):
 # two build-and-test legs with the presets developers use locally plus the style-and-headers job. Expensive and
-# noisy checks (golden images, benchmarks, the Distribution export) run in nightly.yml.
+# noisy checks (GPU golden images, benchmarks, the Distribution export) run in nightly.yml; the widget kit's CPU
+# goldens run here.
 #
 # Every job runs on the owner's self-hosted Windows runner (labels self-hosted, Windows, X64): GitHub-hosted
 # runners are not available to this account. The Linux legs (linux-gcc-debug, linux-clang-sanitize) and the macOS
@@ -26,7 +27,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # Skips of these labels are expected on pull requests (golden images are nightly only). Skips by case-name
+  # Skips of these labels are expected on pull requests (GPU golden images are nightly only). Skips by case-name
   # tag are allowed per leg through skip-tags below (08_testing.md D12): [window] and [downloaded] everywhere,
   # [audio_device] everywhere (the runner may run as a Windows service, where a playback endpoint is not
   # guaranteed). [gpu] is allowed nowhere: every leg runs on Windows, where a [gpu] skip means the D3D12 WARP
@@ -107,10 +108,22 @@ jobs:
           ctest --test-dir build/${{ matrix.preset }} --output-on-failure -L "downloaded|process"
           --no-tests=error --output-junit junit_labels.xml
 
+      # The widget kit's goldens (docs/design/04b_editor_widget_kit.md 3.16.10 item 5): CPU-rasterised renders of the
+      # Widget gallery and the default layout, compared with tests/editor/data/kit_golden. They need no GPU; the test
+      # presets leave their label, kit_visual, out by name and their references were made with MSVC, so they gate the
+      # Windows legs. A failure leaves actual.png and diff.png under test_output/conjure_editor_tests/kit_golden,
+      # uploaded with the reports.
+      - name: Kit goldens
+        if: runner.os == 'Windows'
+        run: >
+          ctest --test-dir build/${{ matrix.preset }} --output-on-failure -L kit_visual
+          --no-tests=error --output-junit junit_kit_golden.xml
+
       - name: Check skips
         run: >
           python tools/ctest_check_skips.py --build-dir build/${{ matrix.preset }}
           --junit build/${{ matrix.preset }}/junit.xml --junit build/${{ matrix.preset }}/junit_labels.xml
+          ${{ runner.os == 'Windows' && format('--junit build/{0}/junit_kit_golden.xml', matrix.preset) || '' }}
           ${{ matrix.skip-tags }}
 
       # The Development leg exports a project with the editor and boots the result with the runtime for 120
@@ -138,6 +151,7 @@ jobs:
           path: |
             build/${{ matrix.preset }}/junit.xml
             build/${{ matrix.preset }}/junit_labels.xml
+            build/${{ matrix.preset }}/junit_kit_golden.xml
             build/${{ matrix.preset }}/test_output
           if-no-files-found: ignore
 

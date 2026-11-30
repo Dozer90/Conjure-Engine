@@ -78,15 +78,16 @@ jobs:
         run: cmake --preset ${{ matrix.preset }}
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }} --parallel
-      # The *-nightly test presets exclude only the benchmark label (slow, process and downloaded cases run);
+      # The *-nightly test presets exclude only the benchmark label and the widget kit's goldens, kit_visual (slow,
+      # process and downloaded cases run; the kit goldens' references are MSVC's and pull-request CI runs them);
       # legs without one run the same filter through --test-dir.
       - name: Test (nightly preset)
         if: matrix.test-preset != ''
         run: ctest --preset ${{ matrix.test-preset }} --output-junit junit.xml
-      - name: Test (benchmark label excluded)
+      - name: Test (benchmark and kit_visual labels excluded)
         if: matrix.test-preset == ''
         run: >
-          ctest --test-dir build/${{ matrix.preset }} --output-on-failure -j 4 -LE benchmark
+          ctest --test-dir build/${{ matrix.preset }} --output-on-failure -j 4 -LE "benchmark|kit_visual"
           --output-junit junit.xml
       - name: Check skips
         run: >
@@ -244,7 +245,7 @@ jobs:
       # The whole unit suite in the shipping configuration (08_testing.md D16, code sweep F332): asserts and
       # TRACE/DEBUG logging are compiled out here and in no other job, so code that leans on an assert's side
       # effect fails only in this run. The test executables are part of the Distribution build above; the preset
-      # applies the pull-request label filter (benchmark, golden, downloaded, slow and process excluded, the
+      # applies the pull-request label filter (benchmark, golden, kit_visual, downloaded, slow and process excluded, the
       # process cases ran in the step before the export). The step comes last and depends on the Distribution
       # build alone, so a red unit suite never hides the export round trip and a red export never hides the suite.
       - name: Distribution unit tests
