@@ -86,7 +86,20 @@ core::result<entity> world::create_entity(const component_mask &mask) {
 }
 
 core::result<void> world::create_entities(const component_mask &mask, std::span<entity> out) {
+    return create_entities(mask, out, {});
+}
+
+core::result<void> world::create_entities(
+  const component_mask &mask,
+  std::span<entity> out,
+  std::span<const component_init> inits
+) {
     CONJURE_TRY(check_structural());
+    for (const component_init &init : inits) {
+        if (!mRegistry->is_registered(init.id) || !mask.test(init.id)) {
+            return core::make_error(ecs_error::UNKNOWN_COMPONENT, "create_entities init outside the mask");
+        }
+    }
     if (out.empty()) {
         return core::result<void>::success();
     }
@@ -111,6 +124,8 @@ core::result<void> world::create_entities(const component_mask &mask, std::span<
         end_structural();
         return placed.get_error();
     }
+    // The values land before any observer runs, so an ADDED observer reads them as it does after add().
+    write_inits(*target, out, inits);
     for (const entity value : out) {
         fire_added(value, mask);
     }
@@ -254,6 +269,30 @@ core::result<void> world::place_rows(archetype &target, std::span<const entity> 
     }
     placed.clear();
     return core::result<void>::success();
+}
+
+void world::write_inits(
+  archetype &target,
+  std::span<const entity> ids,
+  std::span<const component_init> inits
+) noexcept {
+    // place_rows stamped every column of the new rows with the current version, so the copies below are
+    // already stamped as written by this structural call.
+    const chunk_layout &layout = target.mLayout;
+    for (const component_init &init : inits) {
+        const u16 column = layout.column_of(init.id);
+        if (init.data == nullptr || column == chunk_layout::NO_COLUMN) {
+            continue;
+        }
+        const component_info &info = mRegistry->info(init.id);
+        const std::byte *source = static_cast<const std::byte *>(init.data);
+        for (usize index = 0; index < ids.size(); ++index) {
+            const entity_record &record = mRecords[ids[index].index];
+            chunk &block = *target.mChunks[record.chunkIndex];
+            const std::byte *value = source + static_cast<usize>(init.stride) * index;
+            copy_into_cell(info, block.cell(layout, column, record.row), value);
+        }
+    }
 }
 
 void world::discard_placed(entity target) {
@@ -498,7 +537,9 @@ void world::drain_deferred() {
             mDeferred->clear();
             return;
         }
-        std::swap(*mDeferred, *mDeferredFlushing);
+        // The buffers trade places by pointer: swapping the objects moves one through a temporary command_buffer,
+        // whose members cost an allocation per drain under debug iterators. The recording one keeps its arena.
+        mDeferred.swap(mDeferredFlushing);
         begin_structural();
         const flush_report report = flush_internal(*mDeferredFlushing);
         --mStructuralDepth;

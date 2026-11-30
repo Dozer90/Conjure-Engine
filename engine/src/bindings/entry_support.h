@@ -49,6 +49,18 @@ namespace conjure::bindings::detail {
     [[nodiscard]] ecs::entity resolve_alive(native_function_id id, uint64_t packed, int32_t &status) noexcept;
 
     /// <summary>
+    /// Resolves a parent argument: 0 is "no parent" (NULL_ENTITY, true); anything else must be a live entity, and
+    /// otherwise resolve_alive records ENTITY_NOT_ALIVE (NOT_SUPPORTED without a world) into 'status' and this
+    /// returns false.
+    /// </summary>
+    [[nodiscard]] bool resolve_parent(
+      native_function_id id,
+      uint64_t packed,
+      ecs::entity &parent,
+      int32_t &status
+    ) noexcept;
+
+    /// <summary>
     /// The component of a live entity for writing (stamps the column); records COMPONENT_MISSING naming
     /// the component, or ENTITY_NOT_ALIVE, and yields nullptr otherwise.
     /// </summary>

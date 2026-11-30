@@ -28,20 +28,6 @@ namespace {
         return std::as_bytes(std::span<const T, 1>(&value, 1));
     }
 
-    [[nodiscard]] bool resolve_parent(
-      native_function_id id,
-      uint64_t packed,
-      ecs::entity &parent,
-      int32_t &status
-    ) noexcept {
-        if (packed == 0) {
-            parent = ecs::NULL_ENTITY;
-            return true;
-        }
-        parent = resolve_alive(id, packed, status);
-        return !parent.is_null();
-    }
-
     [[nodiscard]] int32_t locked_refused(native_function_id id) noexcept {
         return fail_entry(id, bindings_error::STRUCTURE_LOCKED, "no deferred command buffer");
     }

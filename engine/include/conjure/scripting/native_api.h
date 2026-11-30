@@ -307,7 +307,8 @@ struct conjure_frame_stats_block {
 /// <summary>
 /// One component of an entity_spawn request: type_id is the id component_lookup_type or
 /// component_register_managed returned, stride the bytes between two entities' values (0: 'data' is one value
-/// for every entity) and data the values (nullptr: the registered default value).
+/// for every entity) and data the values (nullptr: the registered default value). A stride below the component
+/// size and a value of a component that is not blittable are refused; a tag ignores data and stride.
 /// </summary>
 struct conjure_spawn_component {
     uint32_t type_id;
@@ -317,7 +318,9 @@ struct conjure_spawn_component {
 
 /// <summary>
 /// An entity_spawn request: 'count' entities (1..65536) holding the 'component_count' components (0..8) each.
-/// parent is read with SCENE_ENTITIES only (0: scene roots); flags is a set of conjure_spawn_flags.
+/// parent (0: scene roots) needs SCENE_ENTITIES: a non-zero parent without it is refused with INVALID_ARGUMENT,
+/// and a parent that is not alive with ENTITY_NOT_ALIVE. flags is a set of conjure_spawn_flags; an unknown bit is
+/// refused.
 /// </summary>
 struct conjure_spawn_desc {
     const conjure_spawn_component *components;

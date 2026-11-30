@@ -121,7 +121,14 @@ class CONJURE_API world
     <span class="k">const</span> <a href="../component/component-mask.html">component_mask</a> &amp;mask,
     std::span&lt;<a href="../entity/entity.html">entity</a>&gt; out);</code></pre></div>
 
-<p>Creates <code>out.size()</code> entities of one archetype chunk by chunk and writes their ids.</p>
+<p>Creates <code>out.size()</code> entities of one archetype chunk by chunk, writes their ids and fires <code>ADDED</code> observers for each, which see the default values. <code><a href="#function-create-entities-1">create_entities</a>(mask, out, {})</code>.</p>
+
+<div class="function-declaration" id="function-create-entities-2"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; create_entities(
+    <span class="k">const</span> <a href="../component/component-mask.html">component_mask</a> &amp;mask,
+    std::span&lt;<a href="../entity/entity.html">entity</a>&gt; out,
+    std::span&lt;<span class="k">const</span> <a href="component-init.html">component_init</a>&gt; inits);</code></pre></div>
+
+<p>Like <code><a href="#function-create-entities-1">create_entities</a>(mask, out)</code>, but copies each init into the new rows (the registered copy, a memcpy for a trivial type) after placement and before the <code>ADDED</code> observers fire, so the observers see the values, as with <code><a href="#function-add-1">add</a>()</code>. Inits apply in order, so a later init of the same id wins. Every new column is stamped as written by this call, the copied ones included. The caller&#x27;s values must cover <code>out.size()</code> entities at each stride; a non-zero stride below the component size overlaps the values, which is the caller&#x27;s choice. <code>UNKNOWN_COMPONENT</code>, before anything is placed, when an init id is unregistered or not in <code>mask</code> (also for an empty <code>out</code>); otherwise the errors of <code>create_entity</code>, and a failed call creates no entity.</p>
 
 #### `create_entity` {#function-create-entity}
 
@@ -509,6 +516,13 @@ class CONJURE_API world
     <a href="../archetype/archetype.html">archetype</a> &amp;owner,
     <a href="../../core/types.html#symbol-u32">u32</a> chunkIndex,
     <a href="../../core/types.html#symbol-u32">u32</a> row);</code></pre></div>
+
+#### `write_inits` {#function-write-inits}
+
+<div class="function-declaration" id="function-write-inits-1"><pre><code><span class="k">void</span> write_inits(
+    <a href="../archetype/archetype.html">archetype</a> &amp;target,
+    std::span&lt;<span class="k">const</span> <a href="../entity/entity.html">entity</a>&gt; ids,
+    std::span&lt;<span class="k">const</span> <a href="component-init.html">component_init</a>&gt; inits) <span class="k">noexcept</span>;</code></pre></div>
 
 <!-- doc-content:notes:start -->
 

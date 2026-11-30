@@ -2,19 +2,60 @@
 
 #include "ecs_test_fixture.h"
 
+#include "conjure/testing/allocation_scope.h"
 #include "conjure/testing/assert_capture.h"
 
+#include "conjure/ecs/archetype.h"
 #include "conjure/ecs/command_buffer.h"
 #include "conjure/ecs/ecs_error.h"
 #include "conjure/ecs/observer.h"
 #include "conjure/ecs/world.h"
 
+#include <array>
+#include <span>
 #include <string>
 #include <vector>
 
 using namespace conjure;
 using namespace conjure::ecs;
 using namespace ecs_test;
+
+namespace {
+
+    /// <summary>
+    /// What ADDED observers of position, health and name_component read inside a create_entities call.
+    /// </summary>
+    struct added_values {
+        std::vector<f32> positionX = {};
+        std::vector<i32> health = {};
+        std::vector<std::string> names = {};
+    };
+
+    /// <summary>
+    /// Registers the observers that fill 'seen'; each reads the component of the entity it fires for.
+    /// </summary>
+    void observe_added_values(ecs_fixture &fixture, added_values &seen) {
+        world &target = fixture.world;
+        CHECK(target.observe(fixture.id<position>(), component_event::ADDED,
+          [&seen](ecs::world &owner, entity added, component_id, command_buffer &) {
+              const position *value = owner.get<position>(added);
+              REQUIRE(value != nullptr);
+              seen.positionX.push_back(value->x);
+          }).is_valid());
+        CHECK(target.observe(fixture.id<health>(), component_event::ADDED,
+          [&seen](ecs::world &owner, entity added, component_id, command_buffer &) {
+              const health *value = owner.get<health>(added);
+              REQUIRE(value != nullptr);
+              seen.health.push_back(value->value);
+          }).is_valid());
+        CHECK(target.observe(fixture.id<name_component>(), component_event::ADDED,
+          [&seen](ecs::world &owner, entity added, component_id, command_buffer &) {
+              const name_component *value = owner.get<name_component>(added);
+              REQUIRE(value != nullptr);
+              seen.names.push_back(value->value);
+          }).is_valid());
+    }
+}
 
 TEST_SUITE("ecs/observer") {
 
@@ -429,5 +470,227 @@ TEST_SUITE("ecs/observer") {
         CHECK(guard.count() == 4 * ASSERTS_PER_VIOLATION);
         CONJURE_REQUIRE_OK(fixture.world.create_entity(fixture.mask<position>()));
         CHECK(fired == 0);
+    }
+
+    TEST_CASE("regression - code sweep W3-CS-L2 ADDED observers of create_entities see the init values") {
+        // create_entities(mask, out, inits) copies the values between placement and ADDED, so an observer of a
+        // batch reads what the caller gave, as it does after add(); the stored values and the change stamps agree.
+        ecs_fixture fixture = {};
+        world &world = fixture.world;
+        added_values seen = {};
+        observe_added_values(fixture, seen);
+        const std::array<position, 3> positions = {
+            position{1.0f, 0.0f, 0.0f},
+            position{2.0f, 0.0f, 0.0f},
+            position{3.0f, 0.0f, 0.0f},
+        };
+        const health wounded{7, 100};
+        std::vector<f32> expectedX = {};
+        std::array<component_init, 2> inits = {};
+        inits[1] = component_init{fixture.id<health>(), &wounded, 0};
+        SUBCASE("strided: one value per entity") {
+            inits[0] = component_init{fixture.id<position>(), positions.data(), static_cast<u32>(sizeof(position))};
+            expectedX = {1.0f, 2.0f, 3.0f};
+        }
+        SUBCASE("broadcast: stride 0 gives every entity the one value") {
+            inits[0] = component_init{fixture.id<position>(), &positions[1], 0};
+            expectedX = {2.0f, 2.0f, 2.0f};
+        }
+        world.bump_version();
+        const u64 since = world.version();
+        std::array<entity, 3> ids = {};
+        CONJURE_REQUIRE_OK(world.create_entities(fixture.mask<position, health, player_tag>(), ids, inits));
+        CHECK(seen.positionX == expectedX);
+        CHECK(seen.health == std::vector<i32>{7, 7, 7});
+        for (usize index = 0; index < ids.size(); ++index) {
+            CAPTURE(index);
+            CHECK(world.has<player_tag>(ids[index]));
+            REQUIRE(world.get<const position>(ids[index]) != nullptr);
+            CHECK(world.get<const position>(ids[index])->x == expectedX[index]);
+            CHECK(*world.get<const health>(ids[index]) == wounded);
+        }
+        // Every new column, the copied ones included, is stamped by this call.
+        CHECK(world.view<const position>().changed<position>(since).entity_count() == 3);
+        CHECK(world.view<const health>().changed<health>(since).entity_count() == 3);
+    }
+
+    TEST_CASE(
+      "observer - create_entities with inits keeps defaults, copies non-trivial values and lets a later init win"
+    ) {
+        ecs_fixture fixture = {};
+        world &world = fixture.world;
+        added_values seen = {};
+        observe_added_values(fixture, seen);
+        const std::array<name_component, 2> names = {name_component{"first"}, name_component{"second"}};
+        const position early{1.0f, 0.0f, 0.0f};
+        const position late{9.0f, 0.0f, 0.0f};
+        const u32 nameStride = static_cast<u32>(sizeof(name_component));
+        // health has a null 'data' (its registered default, 100), the tag ignores its data and stride, the
+        // strings go through the registered copy and the second position init replaces the first.
+        const std::array<component_init, 5> inits = {
+            component_init{fixture.id<health>(), nullptr, 0},
+            component_init{fixture.id<player_tag>(), &early, 4},
+            component_init{fixture.id<name_component>(), names.data(), nameStride},
+            component_init{fixture.id<position>(), &early, 0},
+            component_init{fixture.id<position>(), &late, 0},
+        };
+        std::array<entity, 2> ids = {};
+        const component_mask mask = fixture.mask<position, health, name_component, player_tag>();
+        CONJURE_REQUIRE_OK(world.create_entities(mask, ids, inits));
+        CHECK(seen.health == std::vector<i32>{100, 100});
+        CHECK(seen.names == std::vector<std::string>{"first", "second"});
+        CHECK(seen.positionX == std::vector<f32>{9.0f, 9.0f});
+        REQUIRE(world.get<const name_component>(ids[1]) != nullptr);
+        CHECK(world.get<const name_component>(ids[1])->value == "second");
+        CHECK(world.has<player_tag>(ids[0]));
+        // The caller's values are copied, never moved from.
+        CHECK(names[0].value == "first");
+    }
+
+    TEST_CASE("observer - create_entities refuses an init outside the mask before placing anything") {
+        ecs_fixture fixture = {};
+        world &world = fixture.world;
+        added_values seen = {};
+        observe_added_values(fixture, seen);
+        const velocity value{1.0f, 2.0f, 3.0f};
+        component_init refused = {};
+        usize count = 2;
+        SUBCASE("a registered id the mask lacks") {
+            refused = component_init{fixture.id<velocity>(), &value, 0};
+        }
+        SUBCASE("an unregistered id") {
+            refused = component_init{component_id{800}, &value, 0};
+        }
+        SUBCASE("the invalid id") {
+            refused = component_init{component_id{}, &value, 0};
+        }
+        SUBCASE("with no entity to create") {
+            refused = component_init{fixture.id<velocity>(), &value, 0};
+            count = 0;
+        }
+        CAPTURE(refused.id.value);
+        CAPTURE(count);
+        const std::array<component_init, 2> inits = {component_init{fixture.id<position>(), nullptr, 0}, refused};
+        std::vector<entity> ids(count);
+        CONJURE_CHECK_ERROR(world.create_entities(fixture.mask<position>(), ids, inits), ecs_error::UNKNOWN_COMPONENT);
+        CHECK(world.entity_count() == 0);
+        CHECK(seen.positionX.empty());
+        for (const entity id : ids) {
+            CAPTURE(id.index);
+            CHECK(id.is_null());
+        }
+    }
+
+    TEST_CASE("observer - create_entities without inits fires ADDED with the default values") {
+        ecs_fixture fixture = {};
+        world &world = fixture.world;
+        added_values seen = {};
+        observe_added_values(fixture, seen);
+        std::array<entity, 2> ids = {};
+        SUBCASE("the two-argument overload") {
+            CONJURE_REQUIRE_OK(world.create_entities(fixture.mask<position, health>(), ids));
+        }
+        SUBCASE("an empty init list") {
+            CONJURE_REQUIRE_OK(world.create_entities(fixture.mask<position, health>(), ids, {}));
+        }
+        CHECK(seen.positionX == std::vector<f32>{0.0f, 0.0f});
+        CHECK(seen.health == std::vector<i32>{100, 100});
+        CHECK(world.entity_count() == 2);
+    }
+
+    TEST_CASE("observer - a create_entities with inits that cannot place fires nothing and creates nothing") {
+        ecs_fixture fixture = {};
+        world &world = fixture.world;
+        const zero_capacity_archetype zero = make_zero_capacity_archetype(fixture);
+        u32 fired = 0;
+        CHECK(world.observe(zero.ids[3], component_event::ADDED,
+          [&fired](ecs::world &, entity, component_id, command_buffer &) {
+              ++fired;
+          }).is_valid());
+        const f32 small = 4.0f;
+        const std::array<component_init, 1> inits = {component_init{zero.ids[3], &small, 0}};
+        std::array<entity, 4> ids = {};
+        CONJURE_CHECK_ERROR(world.create_entities(zero.mask, ids, inits), ecs_error::ARCHETYPE_TOO_LARGE);
+        CHECK(fired == 0);
+        CHECK(world.entity_count() == 0);
+        CONJURE_CHECK_OK(world.validate());
+    }
+
+    TEST_CASE("observer - a create_entities with inits the pool runs out of mid-placement leaves the world unchanged") {
+        // One slab of one chunk: the first chunk of the batch fills, the second is refused, and the rows placed
+        // so far are undone before any value is copied or any observer runs.
+        component_registry registry = {};
+        register_test_components(registry);
+        world_desc desc = {};
+        desc.chunksPerSlab = 1;
+        desc.maxChunkSlabs = 1;
+        world world(registry, desc);
+        u32 fired = 0;
+        CHECK(world.observe(registry.id_of<health>(), component_event::ADDED,
+          [&fired](ecs::world &, entity, component_id, command_buffer &) {
+              ++fired;
+          }).is_valid());
+        component_mask mask = {};
+        mask.set(registry.id_of<position>());
+        mask.set(registry.id_of<health>());
+        const health wounded{7, 100};
+        const std::array<component_init, 1> inits = {component_init{registry.id_of<health>(), &wounded, 0}};
+        // More entities than one chunk of this archetype holds.
+        const core::result<chunk_layout> layout = chunk_layout::compute(mask, registry);
+        CONJURE_REQUIRE_OK(layout);
+        std::vector<entity> ids(static_cast<usize>(layout.value().capacity) + 1);
+        CONJURE_CHECK_ERROR(world.create_entities(mask, ids, inits), ecs_error::OUT_OF_MEMORY);
+        CHECK(fired == 0);
+        CHECK(world.entity_count() == 0);
+        CONJURE_CHECK_OK(world.validate());
+
+        // The undo left the chunk usable: a batch that fits is placed with its values.
+        std::vector<entity> fitting(static_cast<usize>(layout.value().capacity));
+        CONJURE_REQUIRE_OK(world.create_entities(mask, fitting, inits));
+        CHECK(fired == static_cast<u32>(fitting.size()));
+        for (const entity id : fitting) {
+            CAPTURE(id.index);
+            REQUIRE(world.get<const health>(id) != nullptr);
+            CHECK(*world.get<const health>(id) == wounded);
+        }
+        CONJURE_CHECK_OK(world.validate());
+    }
+
+    TEST_CASE("regression - code sweep W3-CS-L2 draining the observers' deferred buffer allocates nothing once warm") {
+        // An observer that adds components to every entity a flush creates fills the deferred buffer, which the
+        // world drains after the flush; the drain traded the two buffers through a temporary command_buffer, an
+        // allocation per drain under debug iterators.
+        ecs_fixture fixture = {};
+        world &world = fixture.world;
+        const component_id healthId = fixture.id<health>();
+        const component_id velocityId = fixture.id<velocity>();
+        const component_id tagId = fixture.id<player_tag>();
+        CHECK(world.observe(fixture.id<position>(), component_event::ADDED,
+          [healthId, velocityId, tagId](ecs::world &, entity added, component_id, command_buffer &later) {
+              later.add_raw(added, healthId);
+              later.add_raw(added, velocityId);
+              later.add_raw(added, tagId);
+          }).is_valid());
+        std::vector<entity> ids(1000);
+        command_buffer commands(world);
+        u64 allocations = 0;
+        // The two buffers take turns, so each reaches its size in every second round: four rounds warm both.
+        for (u32 pass = 0; pass < 5; ++pass) {
+            CAPTURE(pass);
+            for (entity &id : ids) {
+                id = commands.create_entity();
+                commands.add_raw(id, fixture.id<position>());
+            }
+            const conjure::testing::allocation_scope scope = {};
+            const flush_report report = world.flush(commands);
+            allocations = scope.allocation_count();
+            CHECK(report.skipped == 0);
+            for (const entity id : ids) {
+                CAPTURE(id.index);
+                REQUIRE(world.has<player_tag>(id));
+                CONJURE_REQUIRE_OK(world.destroy_entity(id));
+            }
+        }
+        CHECK(allocations == 0);
     }
 }

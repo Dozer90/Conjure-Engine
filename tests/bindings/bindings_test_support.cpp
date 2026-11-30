@@ -291,7 +291,7 @@ namespace {
 }
 
 bindings_test::bare_fixture::bare_fixture(const bare_fixture_options &options) :
-    world(prepare_registry(registry, options)),
+    world(prepare_registry(registry, options), options.worldDesc),
     assets(make_asset_desc()),
     scenes(world, assets),
     scheduler(world, nullptr, make_scheduler_desc()) {

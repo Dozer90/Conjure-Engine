@@ -44,23 +44,12 @@ namespace {
         }
 
         /// <summary>
-        /// Runs 'body' inside UPDATE with a query scope over local_transform open; closes it unless told not to.
+        /// bare_fixture::inside_scope: 'body' inside UPDATE with a query scope over local_transform open; closes it
+        /// unless told not to.
         /// </summary>
         template <typename Body>
         void inside_scope(Body &&body, bool close = true) {
-            conjure_native_api &api = base.api();
-            base.null_host().set_phase_hook([&](scripting::script_phase, f32) {
-                conjure_query_scope scope = {};
-                REQUIRE(api.query_begin(transformIds.data(), 1, nullptr, 0, &scope) == 0);
-                REQUIRE(base.world.is_locked());
-                body(scope);
-                if (close) {
-                    api.query_end(scope.scope_id);
-                    CHECK_FALSE(base.world.is_locked());
-                }
-            });
-            base.runtime->run_phase(scripting::script_phase::UPDATE, 1.0f / 60.0f);
-            base.null_host().set_phase_hook({});
+            base.inside_scope(std::forward<Body>(body), close);
         }
     };
 }

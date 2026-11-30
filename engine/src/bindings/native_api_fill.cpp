@@ -418,6 +418,20 @@ ecs::entity conjure::bindings::detail::resolve_alive(native_function_id id, uint
     return entity;
 }
 
+bool conjure::bindings::detail::resolve_parent(
+  native_function_id id,
+  uint64_t packed,
+  ecs::entity &parent,
+  int32_t &status
+) noexcept {
+    if (packed == 0) {
+        parent = ecs::NULL_ENTITY;
+        return true;
+    }
+    parent = resolve_alive(id, packed, status);
+    return !parent.is_null();
+}
+
 ecs::component_id conjure::bindings::detail::component_id_of(std::string_view registeredName) noexcept {
     if (sActiveContext.world == nullptr) {
         return ecs::component_id{};

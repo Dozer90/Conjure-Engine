@@ -17,6 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
+| [`component_init`](world/component-init.md) | An initial value of one component for <code>world::create_entities</code>: <code>data</code> holds the value of the first entity and every next entity&#x27;s value starts <code>stride</code> bytes further; stride 0 gives every entity the one value at <code>data</code>. <code>A</code> <code>null</code> <code>data</code> keeps the registered default value, and a tag ignores <code>data</code> and <code>stride</code>. |
 | [`world::entity_record`](world/world-entity-record.md) | Where an entity lives. The generation is the current occupant&#x27;s (<code>ALIVE</code>) or the next one to be issued for the index (<code>FREE</code>), which is how flush recognises reserved ids. |
 | [`world::flush_entry`](world/world-flush-entry.md) | One entry of the flush plan: everything a command buffer says about one entity, folded into a single archetype move. The plan vector is kept across flushes. |
 | [`world::flush_slot`](world/world-flush-slot.md) | One entry of the flush-stamped slot table: the plan index of an entity, valid only while <code>stamp</code> equals the current flush&#x27;s stamp, so the table is never cleared between flushes. |

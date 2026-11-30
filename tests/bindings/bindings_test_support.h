@@ -49,6 +49,7 @@
     #include "conjure/audio/audio_engine.h"
 #endif
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -108,6 +109,7 @@ namespace bindings_test {
         bool audio = false;         // a null-backend audio_engine (CONJURE_WITH_AUDIO)
         bool window = true;         // the null window and an input accumulator
         bool fill = true;           // fill the table and wrap it in the constructor
+        conjure::ecs::world_desc worldDesc = {};    // the world's creation parameters (a case lowers maxChunkSlabs)
     };
 
     /// <summary>
@@ -164,6 +166,29 @@ namespace bindings_test {
             /// The null host behind the runtime (REQUIREs scripting).
             /// </summary>
             [[nodiscard]] conjure::scripting::null_script_host &null_host() noexcept;
+
+            /// <summary>
+            /// Runs 'body(scope)' inside a script UPDATE phase with a query scope over local_transform open, then
+            /// closes the scope and checks the world is unlocked. With 'close' false the scope is left to 'body'
+            /// (query_end of the scope it is given) or to the phase-end force-close. REQUIREs scripting.
+            /// </summary>
+            template <typename Body>
+            void inside_scope(Body &&body, bool close = true) {
+                conjure_native_api &table = api();
+                const std::array<std::uint32_t, 1> scoped = {active().ids().localTransform.value};
+                null_host().set_phase_hook([&](conjure::scripting::script_phase, float) {
+                    conjure_query_scope scope = {};
+                    REQUIRE(table.query_begin(scoped.data(), 1, nullptr, 0, &scope) == 0);
+                    REQUIRE(world.is_locked());
+                    body(scope);
+                    if (close) {
+                        table.query_end(scope.scope_id);
+                        CHECK_FALSE(world.is_locked());
+                    }
+                });
+                runtime->run_phase(conjure::scripting::script_phase::UPDATE, 1.0f / 60.0f);
+                null_host().set_phase_hook({});
+            }
 
             /// <summary>
             /// fill_native_table + wrap_with_counters over 'context' and installs the residency.

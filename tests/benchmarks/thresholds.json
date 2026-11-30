@@ -112,6 +112,26 @@
             "desktop": { "p50_ms": 5.00, "p99_ms": 10.0 },
             "ci": { "p50_ms": 15.0 },
             "allocs": 0
+        },
+        "bindings.entity_spawn_1k": {
+            "desktop": { "p50_ms": 0.26 },
+            "ci": { "p50_ms": 0.78 },
+            "allocs": 0
+        },
+        "bindings.entity_spawn_1k_in_scope": {
+            "desktop": { "p50_ms": 0.80 },
+            "ci": { "p50_ms": 2.40 },
+            "allocs": 0
+        },
+        "bindings.entity_spawn_1k_plain_fourth": {
+            "desktop": { "p50_ms": 0.28 },
+            "ci": { "p50_ms": 0.84 },
+            "allocs": 0
+        },
+        "bindings.entity_spawn_1k_asset_ref": {
+            "desktop": { "p50_ms": 0.28 },
+            "ci": { "p50_ms": 0.84 },
+            "allocs": 0
         }
     }
 }

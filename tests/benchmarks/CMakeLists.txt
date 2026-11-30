@@ -103,6 +103,16 @@ if(CONJURE_WITH_SCRIPTING AND TARGET conjure::scripting)
     )
     list(APPEND CONJURE_BENCHMARK_DEPS conjure::scripting)
 endif()
+if(TARGET conjure::bindings)
+    list(APPEND CONJURE_BENCHMARK_SOURCES bench_bindings_spawn.cpp)
+    list(APPEND CONJURE_BENCHMARK_SCENARIOS
+        bindings.entity_spawn_1k
+        bindings.entity_spawn_1k_in_scope
+        bindings.entity_spawn_1k_plain_fourth
+        bindings.entity_spawn_1k_asset_ref
+    )
+    list(APPEND CONJURE_BENCHMARK_DEPS conjure::bindings conjure::scripting)
+endif()
 
 # The benchmark executable has its own main (no doctest) but the same global operator new replacement as
 # every test executable, so allocation_scope counts std containers exactly (08_testing.md D3).

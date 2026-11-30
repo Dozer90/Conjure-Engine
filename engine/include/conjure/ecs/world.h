@@ -60,6 +60,17 @@ namespace conjure::ecs {
     };
 
     /// <summary>
+    /// An initial value of one component for world::create_entities: 'data' holds the value of the first entity
+    /// and every next entity's value starts 'stride' bytes further; stride 0 gives every entity the one value at
+    /// 'data'. A null 'data' keeps the registered default value, and a tag ignores 'data' and 'stride'.
+    /// </summary>
+    struct component_init {
+        component_id id = {};
+        const void *data = nullptr;
+        u32 stride = 0;
+    };
+
+    /// <summary>
     /// Snapshot of a world's size.
     /// </summary>
     struct world_stats {
@@ -224,9 +235,26 @@ namespace conjure::ecs {
             [[nodiscard]] core::result<entity> create_entity(const component_mask &mask = {});
 
             /// <summary>
-            /// Creates out.size() entities of one archetype chunk by chunk and writes their ids.
+            /// Creates out.size() entities of one archetype chunk by chunk, writes their ids and fires ADDED
+            /// observers for each, which see the default values. create_entities(mask, out, {}).
             /// </summary>
             [[nodiscard]] core::result<void> create_entities(const component_mask &mask, std::span<entity> out);
+
+            /// <summary>
+            /// Like create_entities(mask, out), but copies each init into the new rows (the registered copy, a
+            /// memcpy for a trivial type) after placement and before the ADDED observers fire, so the observers see
+            /// the values, as with add(). Inits apply in order, so a later init of the same id wins. Every new
+            /// column is stamped as written by this call, the copied ones included. The caller's values must cover
+            /// out.size() entities at each stride; a non-zero stride below the component size overlaps the values,
+            /// which is the caller's choice. UNKNOWN_COMPONENT, before anything is placed, when an init id is
+            /// unregistered or not in 'mask' (also for an empty 'out'); otherwise the errors of create_entity, and
+            /// a failed call creates no entity.
+            /// </summary>
+            [[nodiscard]] core::result<void> create_entities(
+              const component_mask &mask,
+              std::span<entity> out,
+              std::span<const component_init> inits
+            );
 
             /// <summary>
             /// Fires REMOVED and destroyed observers, destroys the components and frees the id. The
@@ -579,6 +607,11 @@ namespace conjure::ecs {
             // Rows (world_structural.cpp)
 
             [[nodiscard]] core::result<void> place_rows(archetype &target, std::span<const entity> ids);
+            void write_inits(
+              archetype &target,
+              std::span<const entity> ids,
+              std::span<const component_init> inits
+            ) noexcept;
             void discard_placed(entity target);
             void release_reserved(entity target);
             void remove_row(archetype &owner, u32 chunkIndex, u32 row);

@@ -352,22 +352,24 @@ TEST_SUITE("bindings/native_api_entries") {
     }
 
     TEST_CASE(
-      "native_api_entries - entity_spawn answers NOT_SUPPORTED by name, the camera group is a stub without the "
-      "renderer"
+      "native_api_entries - entity_spawn is the entity group's implementation, the camera group is a stub without "
+      "the renderer"
     ) {
         bare_fixture fixture = {};
         const conjure_native_api &api = fixture.api();
         clear_last_error();
 
-        // entity_spawn: installed as the entity group's implementation, which refuses every request.
+        // entity_spawn: installed as the entity group's implementation (test_entity_spawn_bindings.cpp covers it).
         CHECK(is_implementation_installed(api, native_function_id::entity_spawn));
         conjure_spawn_desc desc = {};
         desc.count = 1;
         std::array<uint64_t, 1> spawned = {};
-        CHECK(api.entity_spawn(&desc, spawned.data()) == to_status(bindings_error::NOT_SUPPORTED));
-        CHECK(last_error_code() == bindings_error::NOT_SUPPORTED);
-        CHECK(last_error_message() == "entity_spawn: not implemented in this build");
+        CHECK(api.entity_spawn(nullptr, spawned.data()) == to_status(bindings_error::INVALID_ARGUMENT));
+        CHECK(last_error_message() == "entity_spawn: desc");
         CHECK(spawned[0] == 0);
+        CHECK(api.entity_spawn(&desc, spawned.data()) == 1);
+        CHECK(fixture.world.is_alive(ecs::entity::from_u64(spawned[0])));
+        CHECK(fixture.world.mask_of(ecs::entity::from_u64(spawned[0])).count() == 0);
 
         // camera_*: the implementation with the renderer (test_camera_bindings.cpp covers it), the stubs without it.
         CHECK(is_implementation_installed(api, native_function_id::camera_main) == group_compiled("camera"));

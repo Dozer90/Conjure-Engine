@@ -18,23 +18,6 @@ namespace {
 
     constexpr std::string_view LOCAL_TRANSFORM = "local_transform";
 
-    /// <summary>
-    /// Resolves the parent argument: 0 means "root", anything else must be alive.
-    /// </summary>
-    [[nodiscard]] bool resolve_parent(
-      native_function_id id,
-      uint64_t packed,
-      ecs::entity &parent,
-      int32_t &status
-    ) noexcept {
-        if (packed == 0) {
-            parent = ecs::NULL_ENTITY;
-            return true;
-        }
-        parent = resolve_alive(id, packed, status);
-        return !parent.is_null();
-    }
-
     [[nodiscard]] int32_t write_world(native_function_id id, uint64_t packed, conjure_transform *out) noexcept {
         if (out == nullptr) {
             return fail_entry(id, bindings_error::INVALID_ARGUMENT, "out");

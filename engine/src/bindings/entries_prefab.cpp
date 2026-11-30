@@ -90,20 +90,6 @@ namespace {
         return true;
     }
 
-    [[nodiscard]] bool resolve_parent(
-      native_function_id id,
-      uint64_t packed,
-      ecs::entity &parent,
-      int32_t &status
-    ) noexcept {
-        if (packed == 0) {
-            parent = ecs::NULL_ENTITY;
-            return true;
-        }
-        parent = resolve_alive(id, packed, status);
-        return !parent.is_null();
-    }
-
     /// <summary>
     /// The locked path of one instance (3.3): instantiate command, root transform and the prefab_instance
     /// marker applied at the flush, the parent link through a scene fixup right after it. prefab_link markers

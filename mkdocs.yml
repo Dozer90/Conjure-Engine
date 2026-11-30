@@ -763,6 +763,7 @@ nav:
                   - "view_access": handbook/engine/ecs/view/view-access.md
               - "world.h":
                   - handbook/engine/ecs/world.md
+                  - "component_init": handbook/engine/ecs/world/component-init.md
                   - "iteration_scope": handbook/engine/ecs/world/iteration-scope.md
                   - "world": handbook/engine/ecs/world/world.md
                   - "world::entity_record": handbook/engine/ecs/world/world-entity-record.md
