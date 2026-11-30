@@ -42,20 +42,34 @@ namespace editor_test {
         bool withScene = true;                          // scene.new after start (needs a project)
         bool scripting = true;                          // the null-host script runtime
         bool dotnetHost = false;                        // --dotnet: the real .NET host (DOTNET_RUNTIME cases)
+        bool recordRecentProjects = false;              // record opened projects as a windowed editor does
         std::string projectName = "editor_test";
         std::string extraProjectJson = "";              // extra members of project.json
+        std::string userSettingsJson = "";              // editor_settings.json written before the start ("" = none)
         std::vector<std::string> engineArguments = {};  // forwarded to the engine
     };
 
     /// <summary>
+    /// The options of a headless editor without a protocol server that logs warnings and above, whose --user-config is
+    /// 'userConfigDirectory' (a scratch folder of the test), so the editor never reads or writes the user's real
+    /// settings. Every test that starts an editor_application from options of its own begins with these.
+    /// </summary>
+    [[nodiscard]] conjure::editor::editor_options scratch_editor_options(
+      const std::filesystem::path &userConfigDirectory
+    );
+
+    /// <summary>
     /// A fully initialised editor_application in headless mode with no protocol transport (requests go straight to
     /// the dispatcher as an in-process client) and a temp project, trusted for the session and without a trust
-    /// store. Owns a log_capture: an ERROR fails the case unless allow_errors() was called.
+    /// store. Its user configuration folder is a temp folder of its own (--user-config, scratch_editor_options), so
+    /// no test reads or writes the real one. Owns a log_capture: an ERROR fails the case unless allow_errors() was
+    /// called.
     /// </summary>
     class headless_editor {
         private:
             conjure::testing::log_capture mLog = {};
             conjure::testing::temp_directory mDirectory = {};
+            conjure::testing::temp_directory mUserConfig = {};
             conjure::editor::editor_application mApplication = {};
             std::optional<conjure::editor::protocol_response> mCaptured = std::nullopt;
             std::vector<conjure::editor::protocol_event> mEvents = {};
@@ -89,6 +103,13 @@ namespace editor_test {
 
             [[nodiscard]] const std::filesystem::path &project_directory() const noexcept {
                 return mDirectory.path();
+            }
+
+            /// <summary>
+            /// The temp folder passed as --user-config (empty until a test or the editor writes to it).
+            /// </summary>
+            [[nodiscard]] const std::filesystem::path &user_config_directory() const noexcept {
+                return mUserConfig.path();
             }
 
             [[nodiscard]] conjure::testing::log_capture &log() noexcept {

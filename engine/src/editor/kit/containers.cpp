@@ -1,0 +1,3078 @@
+#include "conjure/editor/kit/containers.h"
+
+#include "conjure/editor/kit/controls.h"
+#include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/popups.h"
+#include "editor/kit/item_probe.h"
+#include "editor/kit/typography.h"
+#include "editor/kit/view_frame.h"
+#include "editor/kit/widget_look.h"
+
+#include "conjure/core/assert.h"
+
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+// The kit's containers (docs/design/04b_editor_widget_kit.md 3.16.5): the viewport bars, the toolbar and status strips,
+// and the panel shell with the dock chrome of 3.16.8 (path 1).
+
+namespace conjure::editor::kit {
+
+    namespace {
+        // The window state storage keys of a strip's last-frame totals, under the strip's id.
+        constexpr const char *FIXED_WIDTH_KEY = "toolbar_strip.fixed_width";
+        constexpr const char *WEIGHTS_KEY = "toolbar_strip.weights";
+        constexpr f32 NO_TOTAL = -1.0f;
+        constexpr std::string_view FALLBACK_BAR_NAME = "##kit_viewport_bar";
+        constexpr std::string_view FALLBACK_SCREEN_NAME = "##kit_screen";
+
+        // The most floating dock nodes one frame frames (dock_chrome::paint): far above any layout's.
+        constexpr usize MOST_FLOATING_NODES = 32;
+
+        // A screen is the window behind every other one: it takes no part in docking, layouts or the window order. It
+        // has no title bar, but keeps its vertical scrollbar, which shows when the column runs past the work area.
+        constexpr ImGuiWindowFlags SCREEN_FLAGS = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
+          ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings |
+          ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoBringToFrontOnFocus;
+
+        /// <summary>
+        /// Copies a window name into a NUL-terminated buffer: 'fallback' for an empty one, cut at MAX_BAR_NAME bytes.
+        /// </summary>
+        void copy_window_name(
+          std::string_view name,
+          std::string_view fallback,
+          std::array<char, MAX_BAR_NAME + 1> &out
+        ) {
+            // ImGui refuses an empty window name: a build without asserts gets the kit's own.
+            const std::string_view shown = name.empty() ? fallback : name;
+            const usize length = std::min(shown.size(), MAX_BAR_NAME);
+            std::copy_n(shown.data(), length, out.data());
+            out[length] = '\0';
+        }
+
+        /// <summary>
+        /// The current window's draw list, read without GetWindowDrawList: that marks the window written, and painting
+        /// never does (layers opened right after Begin() would make IsItemHovered() say no for its title bar or tab).
+        /// </summary>
+        [[nodiscard]] ImDrawList &window_draw_list() {
+            ImGuiWindow *window = ImGui::GetCurrentWindowRead();
+            CONJURE_ASSERT(window != nullptr, "a toolbar_strip paints inside an ImGui window");
+            return *window->DrawList;
+        }
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Viewport bars
+
+    std::string_view to_string(bar_edge edge) noexcept {
+        switch (edge) {
+            case bar_edge::TOP:
+                return "top";
+            case bar_edge::BOTTOM:
+                return "bottom";
+            default:
+                return {};
+        }
+    }
+
+    viewport_bar::viewport_bar(std::string_view name, bar_edge edge, f32 height, bool navigable) {
+        CONJURE_ASSERT(ImGui::GetCurrentContext() != nullptr, "a viewport_bar opens inside an ImGui frame");
+        CONJURE_ASSERT(!name.empty() && name.size() <= MAX_BAR_NAME, "a viewport_bar needs a name of 1 to 63 bytes");
+        copy_window_name(name, FALLBACK_BAR_NAME, mName);
+
+        ImGuiWindowFlags flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
+          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing;
+        if (!navigable) {
+            flags |= ImGuiWindowFlags_NoNav;
+        }
+        // The strips inside draw their own edges: no padding and no border around them.
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+        mVisible = ImGui::BeginViewportSideBar(
+          mName.data(),
+          ImGui::GetMainViewport(),
+          edge == bar_edge::BOTTOM ? ImGuiDir_Down : ImGuiDir_Up,
+          std::max(0.0f, height),
+          flags
+        );
+        ImGui::PopStyleVar(2);
+    }
+
+    viewport_bar::~viewport_bar() {
+        // BeginViewportSideBar is a Begin: End is due whatever it returned.
+        ImGui::End();
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Screens
+
+    screen::screen(std::string_view name, const screen_props &props) {
+        CONJURE_ASSERT(ImGui::GetCurrentContext() != nullptr, "a screen opens inside an ImGui frame");
+        CONJURE_ASSERT(!name.empty() && name.size() <= MAX_BAR_NAME, "a screen needs a name of 1 to 63 bytes");
+        copy_window_name(name, FALLBACK_SCREEN_NAME, mName);
+        const token_set &tokens = require_kit().tokens();
+        // A size that is not finite or not positive is none.
+        const auto scaled = [&tokens](f32 base) {
+            return std::isfinite(base) ? std::round(std::max(0.0f, base) * tokens.scale) : 0.0f;
+        };
+        const f32 margin = scaled(props.margin);
+        const f32 column = scaled(props.columnWidth);
+        const f32 gap = tokens.px(metric::GAP_ROW);
+        const ImGuiViewport *viewport = ImGui::GetMainViewport();
+        // The column is centred by the window's padding, so every widget in it fills the column's width; a work area
+        // narrower than the column and two margins keeps the margins.
+        const f32 side = column > 0.0f ? std::max(margin, std::floor((viewport->WorkSize.x - column) * 0.5f)) : margin;
+        ImGui::SetNextWindowPos(viewport->WorkPos);
+        ImGui::SetNextWindowSize(viewport->WorkSize);
+        // The spacing stays pushed while the content is laid out (the destructor pops it); the padding and the border
+        // only for Begin, which takes both into the window. A screen has no frame: the global WindowBorderSize would
+        // draw a 1 px line2 border around the work area, a second rule under the menu bar's (the phase 2 checkpoint).
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, gap));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(side, margin));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+        mVisible = ImGui::Begin(mName.data(), nullptr, SCREEN_FLAGS);
+        ImGui::PopStyleVar(2);
+    }
+
+    screen::~screen() {
+        // A Begin: End is due whatever it returned.
+        ImGui::End();
+        ImGui::PopStyleVar();
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Toolbar strips
+
+    std::string_view to_string(strip_size size) noexcept {
+        switch (size) {
+            case strip_size::MAIN:
+                return "main";
+            case strip_size::SUB:
+                return "sub";
+            case strip_size::TOOL:
+                return "tool";
+            default:
+                return {};
+        }
+    }
+
+    f32 height_of(strip_size size, const token_set &tokens) noexcept {
+        switch (size) {
+            case strip_size::SUB:
+                return tokens.px(metric::SUB_STRIP);
+            case strip_size::TOOL:
+                return tokens.px(metric::TOOL_ROW);
+            case strip_size::MAIN:
+            default:
+                return tokens.px(metric::TOOLBAR);
+        }
+    }
+
+    toolbar_strip::toolbar_strip(std::string_view key, strip_size size) :
+        mKit(&require_kit()) {
+        const token_set &tokens = mKit->tokens();
+        const f32 height = height_of(size, tokens);
+        const f32 line = tokens.px(metric::LINE_WIDTH);
+        mGap = tokens.px(size == strip_size::MAIN ? metric::GAP_TOOLBAR : metric::GAP_HEADER);
+        mPadding = tokens.px(size == strip_size::SUB ? metric::PAD_SEARCH : metric::PAD_CONTROL);
+
+        // The strip's own registration and record: a passive frame across the line, its bottom line included, at
+        // the cursor even inside another host (strips are rows of a window, never items of a container).
+        const math::vec2 extent(std::max(0.0f, available_width()), height + line);
+        {
+            widget_scope scope(key, rect::at(layout_cursor(), extent), detail::frame_options(widget_kind::CONTAINER));
+            mId = scope.id();
+            mBounds = rect{scope.bounds().min, math::vec2(scope.bounds().max.x, scope.bounds().min.y + height)};
+            scope.describe(colour_token::CLEAR, colour_token::LINE2, colour_token::CLEAR, type_role::CONTROL);
+            if (scope.visible()) {
+                const painter paint = scope.paint();
+                if (size == strip_size::MAIN) {
+                    (void) paint.fill(mBounds, fill_token::TOOLBAR);
+                }
+                const rect bottom{math::vec2(mBounds.min.x, mBounds.max.y), scope.bounds().max};
+                paint.fill(bottom, colour_token::LINE2);
+            }
+        }
+        mAfter = save_layout_state();
+        mCursor = mBounds.min.x + mPadding;
+
+        // The last frame's totals, for the spacers (graft 3: the kit's one previous-frame cache).
+        const ImGuiStorage *storage = ImGui::GetStateStorage();
+        mLastFixedWidth = storage->GetFloat(ImHashStr(FIXED_WIDTH_KEY, 0, mId), NO_TOTAL);
+        mLastWeights = storage->GetFloat(ImHashStr(WEIGHTS_KEY, 0, mId), NO_TOTAL);
+        mKnown = mLastFixedWidth >= 0.0f && mLastWeights >= 0.0f;
+
+        mPreviousHost = mKit->host();
+        mKit->set_host(this);
+    }
+
+    toolbar_strip::~toolbar_strip() {
+        CONJURE_ASSERT(!mInGroup, "a toolbar_group outlives its strip");
+        if (mHidden) {
+            ImGui::PopClipRect();
+        }
+        if (mSplitter != nullptr) {
+            mSplitter->Merge(&window_draw_list());
+            mKit->release_splitter();
+        }
+        ImGuiStorage *storage = ImGui::GetStateStorage();
+        storage->SetFloat(ImHashStr(FIXED_WIDTH_KEY, 0, mId), mFixedWidth);
+        storage->SetFloat(ImHashStr(WEIGHTS_KEY, 0, mId), mWeights);
+        mKit->set_host(mPreviousHost);
+        restore_layout_state(mAfter);
+    }
+
+    rect toolbar_strip::place(const math::vec2 &size) {
+        CONJURE_ASSERT(!mInGroup, "a widget is placed in a strip while one of its groups is open");
+        return take(size.x, size.y, true);
+    }
+
+    rect toolbar_strip::spacer(f32 weight) {
+        CONJURE_ASSERT(!mInGroup, "a spacer is added to a strip while one of its groups is open");
+        const f32 share = weight > 0.0f ? weight : 1.0f;
+        mWeights += share;
+        f32 width = 0.0f;
+        if (mKnown && mLastWeights > 0.0f) {
+            const f32 free = mBounds.width() - mPadding * 2.0f - mLastFixedWidth;
+            width = std::max(0.0f, free) * share / mLastWeights;
+        }
+        const rect area = take(width, mBounds.height(), false);
+        if (!mKnown && !mHidden) {
+            // Without the last frame's totals the items after the spacer would land wrong for one frame: they are
+            // laid out and measured, but clipped, so they never show out of place.
+            ImGui::PushClipRect(ImVec2(mBounds.min.x, mBounds.min.y), ImVec2(mBounds.min.x, mBounds.min.y), true);
+            mHidden = true;
+        }
+        return area;
+    }
+
+    void toolbar_strip::separator() {
+        CONJURE_ASSERT(!mInGroup, "a separator is added to a strip while one of its groups is open");
+        const separator_props props = {};
+        const math::vec2 size = measure(props, mKit->metrics(), mKit->tokens());
+        kit::separator(props, take(size.x, size.y, true));
+    }
+
+    rect toolbar_strip::slot(f32 width) {
+        CONJURE_ASSERT(!mInGroup, "a slot is added to a strip while one of its groups is open");
+        return take(std::max(0.0f, width), mBounds.height(), true);
+    }
+
+    f32 toolbar_strip::next_start() const noexcept {
+        return mCursor + (mItems > 0 ? mGap : 0.0f);
+    }
+
+    rect toolbar_strip::take(f32 width, f32 height, bool counts) {
+        const f32 start = next_start();
+        if (mItems > 0) {
+            mFixedWidth += mGap;
+        }
+        if (counts) {
+            mFixedWidth += width;
+        }
+        ++mItems;
+        mCursor = start + width;
+        const f32 top = centre_in(mBounds.min.y, mBounds.height(), height);
+        return rect{math::vec2(start, top), math::vec2(start + width, top + height)};
+    }
+
+    void toolbar_strip::open_layers() {
+        if (mSplitter != nullptr) {
+            return;
+        }
+        // Everything drawn so far stays in layer 0 and what follows goes to layer 1, so a track painted into layer 0
+        // when its group closes lies under the group's widgets.
+        mSplitter = &mKit->acquire_splitter();
+        mSplitter->Split(&window_draw_list(), 2);
+        mSplitter->SetCurrentChannel(&window_draw_list(), 1);
+    }
+
+    void toolbar_strip::paint_behind(const rect &area, colour_token colour, f32 radius) {
+        open_layers();
+        ImDrawList &drawList = window_draw_list();
+        mSplitter->SetCurrentChannel(&drawList, 0);
+        painter(drawList, *mKit).fill(area, colour, radius);
+        mSplitter->SetCurrentChannel(&drawList, 1);
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Toolbar groups
+
+    toolbar_group::toolbar_group(toolbar_strip &strip, group_look look) :
+        mStrip(&strip),
+        mLook(look) {
+        CONJURE_ASSERT(!strip.mInGroup, "a toolbar_strip holds one toolbar_group at a time");
+        strip.mInGroup = true;
+        const token_set &tokens = strip.mKit->tokens();
+        if (look == group_look::SEGMENTED) {
+            mPadding = tokens.px(metric::PAD_SEGMENT);
+            mGap = tokens.px(metric::GAP_SEGMENT);
+            mHeight = tokens.px(metric::SEGMENT_HEIGHT);
+            strip.open_layers();
+        } else {
+            mGap = strip.mGap;
+            mHeight = strip.mBounds.height();
+        }
+        mStart = strip.next_start();
+        mCursor = mStart + mPadding;
+        mPreviousHost = strip.mKit->host();
+        strip.mKit->set_host(this);
+    }
+
+    toolbar_group::~toolbar_group() {
+        kit_context &kit = *mStrip->mKit;
+        kit.set_host(mPreviousHost);
+        mStrip->mInGroup = false;
+        const f32 width = (mCursor - mStart) + mPadding;
+        const rect area = mStrip->take(width, mHeight, true);
+        if (mLook == group_look::SEGMENTED) {
+            mStrip->paint_behind(area, colour_token::SUNKEN, kit.tokens().px(metric::RADIUS_GROUP));
+        }
+    }
+
+    rect toolbar_group::place(const math::vec2 &size) {
+        const f32 start = mCursor + (mItems > 0 ? mGap : 0.0f);
+        ++mItems;
+        mCursor = start + size.x;
+        const rect &strip = mStrip->mBounds;
+        const f32 top = centre_in(strip.min.y, strip.height(), size.y);
+        return rect{math::vec2(start, top), math::vec2(start + size.x, top + size.y)};
+    }
+
+    rect toolbar_group::bounds() const noexcept {
+        const rect &strip = mStrip->mBounds;
+        const f32 top = centre_in(strip.min.y, strip.height(), mHeight);
+        return rect{math::vec2(mStart, top), math::vec2(mCursor + mPadding, top + mHeight)};
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Status strip
+
+    namespace {
+        /// <summary>
+        /// The width of a segment's lead (its dot or icon and the gap after it); 0 without one.
+        /// </summary>
+        [[nodiscard]] f32 lead_width(const status_segment &segment, const token_set &tokens) noexcept {
+            if (segment.dot) {
+                return tokens.px(metric::STATUS_DOT) + tokens.px(metric::GAP_CHECK);
+            }
+            if (!segment.icon.empty()) {
+                return tokens.px(metric::ICON_STATUS) + tokens.px(metric::GAP_ICON_TEXT);
+            }
+            return 0.0f;
+        }
+    }
+
+    math::vec2 measure(const status_segment &segment, const text_metrics &metrics, const token_set &tokens) {
+        const f32 text = metrics.measure(segment.role, segment.text).x;
+        return math::vec2(lead_width(segment, tokens) + text, tokens.px(metric::STATUS_BAR));
+    }
+
+    status_arrangement arrange_status(
+      std::span<const status_segment> segments,
+      f32 origin,
+      f32 width,
+      const text_metrics &metrics,
+      const token_set &tokens
+    ) {
+        status_arrangement placed = {};
+        const usize count = std::min(segments.size(), MAX_STATUS_SEGMENTS);
+        const f32 padding = tokens.px(metric::PAD_CONTROL);
+        row_layout row(tokens.px(metric::GAP_STATUS), padding, padding);
+
+        // The leading segments, the flexible space, the trailing ones, each kind in its own order.
+        std::array<usize, MAX_STATUS_SEGMENTS> slots = {};
+        for (usize index = 0; index < count; ++index) {
+            if (!segments[index].trailing) {
+                slots[index] = row.fit(measure(segments[index], metrics, tokens).x);
+            }
+        }
+        (void) row.fill();
+        for (usize index = 0; index < count; ++index) {
+            if (segments[index].trailing) {
+                slots[index] = row.fit(measure(segments[index], metrics, tokens).x);
+            }
+        }
+        const row_arrangement arranged = row.arrange(origin, width);
+        for (usize index = 0; index < count; ++index) {
+            placed.boxes[index] = arranged.box(slots[index]);
+        }
+        placed.count = count;
+        placed.overflow = arranged.overflow;
+        return placed;
+    }
+
+    status_strip::status_strip(std::string_view key) :
+        mKey(key) {}
+
+    status_strip::~status_strip() {
+        kit_context &kit = require_kit();
+        const token_set &tokens = kit.tokens();
+        const math::vec2 extent(std::max(0.0f, available_width()), tokens.px(metric::STATUS_BAR));
+        widget_scope scope(mKey, rect::at(layout_cursor(), extent), detail::frame_options(widget_kind::CONTAINER));
+        scope.describe(colour_token::CLEAR, colour_token::CLEAR, colour_token::STATUS_TEXT, type_role::CAPTION);
+        const layout_guard layout;
+        const rect &strip = scope.bounds();
+        const painter paint = scope.paint();
+        if (scope.visible()) {
+            (void) paint.fill(strip, fill_token::STATUS);
+        }
+        const std::span<const status_segment> all = segments();
+        const status_arrangement placed = arrange_status(all, strip.min.x, strip.width(), kit.metrics(), tokens);
+        for (usize index = 0; index < placed.count; ++index) {
+            const status_segment &segment = all[index];
+            const slot_box box = placed.boxes[index];
+            const f32 lead = lead_width(segment, tokens);
+            if (scope.visible() && segment.dot) {
+                const f32 dot = tokens.px(metric::STATUS_DOT);
+                paint.dot(math::vec2(box.start + dot * 0.5f, strip.centre().y), dot, colour_token::ONLINE);
+            } else if (scope.visible() && !segment.icon.empty()) {
+                const f32 icon = tokens.px(metric::ICON_STATUS);
+                const math::vec2 corner(box.start, centre_in(strip.min.y, strip.height(), icon));
+                paint.icon(segment.icon, corner, icon, segment.colour);
+            }
+            const rect text{math::vec2(box.start + lead, strip.min.y), math::vec2(box.end(), strip.max.y)};
+            label({segment.text, segment.role, segment.colour}, text);
+        }
+    }
+
+    void status_strip::segment(const status_segment &segment) {
+        CONJURE_ASSERT(mCount < MAX_STATUS_SEGMENTS, "a status_strip holds at most MAX_STATUS_SEGMENTS segments");
+        if (mCount >= MAX_STATUS_SEGMENTS) {
+            return;
+        }
+        mSegments[mCount] = segment;
+        ++mCount;
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Panel shells and the dock chrome
+
+    namespace {
+        // The part of a window name from which ImGui takes the window's identity.
+        constexpr std::string_view WINDOW_ID_MARKER = "###";
+        constexpr const char *CONTENT_CHILD = "##panel_content";
+        constexpr std::string_view FOOTER_KEY = "panel_footer";
+
+        // The widest tab a window name spells: far wider than any dock node, so a runaway measure cannot fill the name
+        // with spacers.
+        constexpr f32 MAX_SPELT_WIDTH = 65536.0f;
+
+        [[nodiscard]] rect to_rect(const ImRect &value) noexcept {
+            return rect{math::vec2(value.Min.x, value.Min.y), math::vec2(value.Max.x, value.Max.y)};
+        }
+
+        /// <summary>
+        /// The chrome font of the current ImGui context's atlas with its spacer glyphs; nullptr when there is none.
+        /// </summary>
+        [[nodiscard]] ImFont *current_chrome_font() {
+            const ImGuiContext *context = ImGui::GetCurrentContext();
+            if (context == nullptr || context->IO.Fonts == nullptr) {
+                return nullptr;
+            }
+            ImFont *font = find_chrome_font(*context->IO.Fonts);
+            if (font == nullptr || !ensure_chrome_glyphs(*font)) {
+                return nullptr;
+            }
+            return font;
+        }
+
+        /// <summary>
+        /// Asks ImGui for a window's first size and place (ImGuiCond_FirstUseEver: only a window it has no settings
+        /// for, one no layout file and no dock builder placed) from first_floating_place, unless the caller set them
+        /// this frame. Never undocks: ImGui would take a position set for a window as a request to undock it.
+        /// </summary>
+        void place_first_float(const token_set &tokens, const math::vec2 &size) {
+            ImGuiContext &context = *ImGui::GetCurrentContext();
+            const ImGuiViewport &viewport = *ImGui::GetMainViewport();
+            const rect place = first_floating_place(
+              size,
+              math::vec2(viewport.WorkPos.x, viewport.WorkPos.y),
+              math::vec2(viewport.WorkSize.x, viewport.WorkSize.y),
+              tokens
+            );
+            if (place.empty()) {
+                return;
+            }
+            ImGuiNextWindowData &next = context.NextWindowData;
+            if ((next.HasFlags & ImGuiNextWindowDataFlags_HasSize) == 0) {
+                ImGui::SetNextWindowSize(ImVec2(place.width(), place.height()), ImGuiCond_FirstUseEver);
+            }
+            if ((next.HasFlags & ImGuiNextWindowDataFlags_HasPos) == 0) {
+                ImGui::SetNextWindowPos(ImVec2(place.min.x, place.min.y), ImGuiCond_FirstUseEver);
+                next.PosUndock = false;
+            }
+        }
+
+        /// <summary>
+        /// The FramePadding.y that makes a bar of 'barHeight' pixels in 'font' (ImGui's bar is the font's size plus
+        /// twice it).
+        /// </summary>
+        [[nodiscard]] f32 bar_padding(f32 barHeight, const ImFont &font) noexcept {
+            return std::max(0.0f, (barHeight - font.FontSize) * 0.5f);
+        }
+
+        /// <summary>
+        /// Pushes the chrome font and metrics and counts what is submitted as the kit's (the tab items' labels are
+        /// spacers, phase 0 memo section 3); nothing without a font. Paired with pop_chrome.
+        /// </summary>
+        void push_chrome(ImFont *font, f32 barHeight) {
+            if (font == nullptr) {
+                return;
+            }
+            ImGui::PushFont(font);
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, bar_padding(barHeight, *font)));
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemInnerSpacing, ImVec2(0.0f, ImGui::GetStyle().ItemInnerSpacing.y));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+            detail::enter_kit_submission();
+        }
+
+        void pop_chrome() {
+            detail::leave_kit_submission();
+            ImGui::PopStyleVar(3);
+            ImGui::PopFont();
+        }
+
+        /// <summary>
+        /// The bar of a node with a tab bar: across the node's width, as tall as ImGui laid the tab bar out this frame.
+        /// False for a node without one (hidden, or none yet).
+        /// </summary>
+        [[nodiscard]] bool bar_of(const ImGuiDockNode &node, rect &bar) noexcept {
+            if (node.TabBar == nullptr || node.IsHiddenTabBar() || node.IsNoTabBar()) {
+                return false;
+            }
+            const ImRect &tabs = node.TabBar->BarRect;
+            bar = rect{math::vec2(node.Pos.x, tabs.Min.y), math::vec2(node.Pos.x + node.Size.x, tabs.Max.y)};
+            return !bar.empty();
+        }
+
+        /// <summary>
+        /// True when the window is docked in a node whose tab bar ImGui submitted this frame.
+        /// </summary>
+        [[nodiscard]] bool docked_with_bar(const ImGuiWindow &window, rect &bar) noexcept {
+            const ImGuiDockNode *node = window.DockNode;
+            if (!window.DockIsActive || node == nullptr || node->HostWindow == nullptr) {
+                return false;
+            }
+            return bar_of(*node, bar);
+        }
+
+        /// <summary>
+        /// The dock node the window is docked in this frame; nullptr while it is loose.
+        /// </summary>
+        [[nodiscard]] const ImGuiDockNode *docked_node(const ImGuiWindow &window) noexcept {
+            return window.DockIsActive ? window.DockNode : nullptr;
+        }
+
+        /// <summary>
+        /// True when undocking would take the window out of a node: one of the dockspace, or a floating one that holds
+        /// other windows (as tabs, or in another part of a split). Alone in a floating node, it would only float again.
+        /// </summary>
+        [[nodiscard]] bool undockable(const ImGuiWindow &window) noexcept {
+            const ImGuiDockNode *node = docked_node(window);
+            if (node == nullptr) {
+                return false;
+            }
+            const ImGuiDockNode *root = node;
+            while (root->ParentNode != nullptr) {
+                root = root->ParentNode;
+            }
+            return root->IsDockSpace() || root != node || node->Windows.Size > 1;
+        }
+
+        /// <summary>
+        /// True when the chrome paints its 1 px line under a bar as the window's first row (paint_bar_line): docked in
+        /// a node with a tab bar or a header, or loose under its title bar.
+        /// </summary>
+        [[nodiscard]] bool under_bar_line(const ImGuiWindow &window) noexcept {
+            rect bar = {};
+            if (docked_with_bar(window, bar)) {
+                return true;
+            }
+            const bool titled = (window.Flags & ImGuiWindowFlags_NoTitleBar) == 0;
+            return !window.DockIsActive && titled && !to_rect(window.TitleBarRect()).empty();
+        }
+
+        /// <summary>
+        /// Starts a window's layout 'offset' pixels lower: its cursor and the origin its content size is measured from
+        /// move together, so the rows given up count as no content and never make the window scroll.
+        /// </summary>
+        void start_lower(ImGuiWindow &window, f32 offset) noexcept {
+            window.DC.CursorPos.y += offset;
+            window.DC.CursorPosPrevLine.y += offset;
+            window.DC.CursorStartPos.y += offset;
+            window.DC.CursorMaxPos.y += offset;
+            window.DC.IdealMaxPos.y += offset;
+        }
+
+        /// <summary>
+        /// Gives a node whose tab bar a layout file hid (the stock window menu could hide it) its tab bar back, before
+        /// its window begins: a hidden bar shows ImGui's unhide triangle, and the dock chrome has no menu to hide one.
+        /// </summary>
+        void reveal_tab_bar(const std::string &windowName) {
+            ImGuiWindow *window = ImGui::FindWindowByName(windowName.c_str());
+            if (window == nullptr || window->DockNode == nullptr || !window->DockNode->IsHiddenTabBar()) {
+                return;
+            }
+            ImGuiDockNode &node = *window->DockNode;
+            node.SetLocalFlags(node.LocalFlags & ~ImGuiDockNodeFlags_HiddenTabBar);
+        }
+
+        /// <summary>
+        /// True when the right mouse button was released this frame over the window's tab, its header (a node of its
+        /// own) or, loose, its title bar, with nothing over them (a popup, another window), after it went down there
+        /// too, and with no item active: as ImGui's context menus (IsItemHovered without AllowWhenBlockedByActiveItem),
+        /// a drag that began elsewhere (the Scene view's orbit, released over a bar) asks for nothing.
+        /// </summary>
+        [[nodiscard]] bool tab_menu_clicked(const ImGuiWindow &window) {
+            if (!ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
+                return false;
+            }
+            const ImGuiContext &context = *ImGui::GetCurrentContext();
+            if (context.ActiveId != 0) {
+                return false;
+            }
+            rect area = {};
+            const ImGuiWindow *owner = nullptr;
+            if (rect bar = {}; docked_with_bar(window, bar)) {
+                owner = window.DockNode->HostWindow;
+                area = window.DockNode->Windows.Size == 1 ? bar : to_rect(window.DC.DockTabItemRect);
+            } else if (!window.DockIsActive && (window.Flags & ImGuiWindowFlags_NoTitleBar) == 0) {
+                owner = &window;
+                area = to_rect(window.TitleBarRect());
+            }
+            const ImGuiWindow *hovered = context.HoveredWindow;
+            if (owner == nullptr || hovered == nullptr || hovered->RootWindowDockTree != owner->RootWindowDockTree) {
+                return false;
+            }
+            const ImVec2 mouse = context.IO.MousePos;
+            const ImVec2 pressed = context.IO.MouseClickedPos[ImGuiMouseButton_Right];
+            return area.contains(math::vec2(mouse.x, mouse.y)) && area.contains(math::vec2(pressed.x, pressed.y));
+        }
+
+        /// <summary>
+        /// The width of what follows the title in a tab or header: the badge, the connected dot and the unsaved dot,
+        /// each after a gap.
+        /// </summary>
+        [[nodiscard]] f32 trailing_width(
+          const tab_decoration &decoration,
+          f32 gap,
+          const text_metrics &metrics,
+          const token_set &tokens
+        ) {
+            f32 width = 0.0f;
+            if (!decoration.badge.empty()) {
+                width += gap + measure(badge_props{decoration.badge, decoration.badgeTone}, metrics, tokens).x;
+            }
+            if (decoration.statusDot) {
+                width += gap + tokens.px(metric::STATUS_DOT);
+            }
+            if (decoration.unsaved) {
+                width += gap + tokens.px(metric::DOT);
+            }
+            return width;
+        }
+
+        /// <summary>
+        /// Paints a decoration's title and what follows it, from 'left' to at most 'right', centred on the bar: an icon
+        /// first when there is one (in the title's colour), the title in its role (ellipsised where the trailing parts
+        /// need its room), then the badge, the connected dot and the unsaved dot, each left out where it would cross
+        /// 'right' (a clip would cut it).
+        /// </summary>
+        void paint_title_row(
+          const painter &paint,
+          const rect &bar,
+          f32 left,
+          f32 right,
+          f32 gap,
+          const panel_chrome &chrome,
+          type_role role,
+          colour_token colour
+        ) {
+            const kit_context &kit = *paint.kit();
+            const token_set &tokens = kit.tokens();
+            const text_metrics &metrics = kit.metrics();
+            const tab_decoration &decoration = chrome.decoration();
+            f32 x = left;
+            if (!decoration.icon.empty()) {
+                const f32 icon = tokens.px(metric::ICON_SMALL);
+                paint.icon(decoration.icon, math::vec2(x, centre_in(bar.min.y, bar.height(), icon)), icon, colour);
+                x += icon + gap;
+            }
+            const f32 trailing = trailing_width(decoration, gap, metrics, tokens);
+            const f32 room = std::max(0.0f, right - trailing - x);
+            const f32 title = std::min(metrics.measure(role, chrome.title()).x, room);
+            const rect titleArea{math::vec2(x, bar.min.y), math::vec2(x + title, bar.max.y)};
+            paint.text_in(role, titleArea, colour, chrome.title());
+            x += title;
+            if (!decoration.badge.empty()) {
+                const badge_props badge = {decoration.badge, decoration.badgeTone};
+                const math::vec2 size = measure(badge, metrics, tokens);
+                const rect pill = rect::at(math::vec2(x + gap, centre_in(bar.min.y, bar.height(), size.y)), size);
+                if (pill.max.x <= right) {
+                    const tone_colours toned = colours_of(decoration.badgeTone);
+                    const colour_token ink = decoration.badgeTone == tone::NONE ? colour_token::MUTED : toned.text;
+                    paint.fill(pill, toned.fill, tokens.px(metric::RADIUS_BADGE));
+                    paint.text_in(type_role::BADGE, pill, ink, decoration.badge, text_align::CENTRE);
+                }
+                x = pill.max.x;
+            }
+            if (decoration.statusDot) {
+                const f32 dot = tokens.px(metric::STATUS_DOT);
+                if (x + gap + dot <= right) {
+                    paint.dot(math::vec2(x + gap + dot * 0.5f, bar.centre().y), dot, colour_token::ONLINE);
+                }
+                x += gap + dot;
+            }
+            if (decoration.unsaved) {
+                const f32 dot = tokens.px(metric::DOT);
+                if (x + gap + dot <= right) {
+                    paint.dot(math::vec2(x + gap + dot * 0.5f, bar.centre().y), dot, colour_token::PLAY);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The left edge of the header actions 'chrome' submitted in 'frame'; 'fallback' when it submitted none.
+        /// </summary>
+        [[nodiscard]] f32 actions_left(const panel_chrome &chrome, u64 frame, f32 fallback) noexcept {
+            f32 left = fallback;
+            for (const header_action_state &action : chrome.header_actions()) {
+                if (action.frame == frame) {
+                    left = std::min(left, action.bounds.min.x);
+                }
+            }
+            return left;
+        }
+
+        /// <summary>
+        /// Paints the header actions 'chrome' submitted in 'frame' as header icon buttons (3.16.3 .ib, 22 x 22): the
+        /// ghost's fills by their look, the icon in text (wholly in the disabled text while disabled), the focus ring.
+        /// </summary>
+        void paint_actions(const painter &paint, const panel_chrome &chrome, u64 frame) {
+            const token_set &tokens = paint.tokens();
+            const f32 radius = tokens.px(metric::RADIUS_CONTROL);
+            const f32 icon = tokens.px(metric::ICON_SMALL);
+            for (const header_action_state &action : chrome.header_actions()) {
+                if (action.frame != frame) {
+                    continue;
+                }
+                const colour_token fill = action.disabled ? colour_token::CLEAR : detail::GHOST_FILLS.pick(action.look);
+                const colour_token ink = action.disabled ? colour_token::DISABLED_TEXT : colour_token::BODY_TEXT;
+                paint.fill(action.bounds, fill, radius);
+                {
+                    // Every paint of a disabled icon takes the ink, as a disabled icon button's does.
+                    const disabled_scope dimmed(action.disabled);
+                    const math::vec2 corner(
+                      centre_in(action.bounds.min.x, action.bounds.width(), icon),
+                      centre_in(action.bounds.min.y, action.bounds.height(), icon)
+                    );
+                    paint.icon(action.icon, corner, icon, ink);
+                }
+                detail::focus_ring(paint, action.look, action.bounds, radius);
+            }
+        }
+
+        /// <summary>
+        /// Records a tab or a header in the frame record (a CONTAINER keyed by the registry name); returns its index.
+        /// </summary>
+        [[nodiscard]] u32 record_bar_item(
+          kit_context &kit,
+          const panel_chrome &chrome,
+          u32 id,
+          const rect &bounds,
+          colour_token fill,
+          colour_token text,
+          type_role role
+        ) {
+            record_item item = {};
+            item.kind = widget_kind::CONTAINER;
+            item.id = id;
+            item.bounds = bounds;
+            item.state = item_state_flags::VISIBLE;
+            item.fill = fill;
+            item.text = text;
+            item.role = role;
+            return kit.record().add(item, chrome.registry_name());
+        }
+
+        /// <summary>
+        /// A header across 'bar' (a panel alone in its node, or loose for its undock frame): head, the title row in
+        /// HEADING strong after PAD_CONTROL, and, with 'actions', the header actions at the trailing edge.
+        /// </summary>
+        void paint_header(
+          kit_context &kit,
+          ImDrawList &drawList,
+          const rect &bar,
+          const panel_chrome &chrome,
+          u32 id,
+          u64 frame,
+          bool actions
+        ) {
+            const token_set &tokens = kit.tokens();
+            const f32 padding = tokens.px(metric::PAD_CONTROL);
+            const f32 gap = tokens.px(metric::GAP_HEADER);
+            const colour_token ink = colour_token::STRONG;
+            const u32 item = record_bar_item(kit, chrome, id, bar, colour_token::HEAD, ink, type_role::HEADING);
+            const painter paint(drawList, kit, item);
+            drawList.PushClipRect(ImVec2(bar.min.x, bar.min.y), ImVec2(bar.max.x, bar.max.y), false);
+            paint.fill(bar, colour_token::HEAD);
+            f32 right = bar.max.x - padding;
+            if (actions) {
+                const f32 left = actions_left(chrome, frame, right + gap);
+                right = left - gap;
+            }
+            paint_title_row(paint, bar, bar.min.x + padding, right, gap, chrome, type_role::HEADING, ink);
+            if (actions) {
+                paint_actions(paint, chrome, frame);
+            }
+            drawList.PopClipRect();
+        }
+
+        /// <summary>
+        /// One tab of a node of several panels: clipped to 'visible' (the tab within the bar, left of the node's header
+        /// actions), the selected one's 2 px accent overline, the title row in BODY (strong when selected, muted
+        /// otherwise) inside PAD_TAB of the tab, and of the visible part where the actions cut the tab (the title is
+        /// ellipsised there, never cut by the clip), and the 1 px line2 divider at its right edge.
+        /// </summary>
+        void paint_tab(
+          kit_context &kit,
+          ImDrawList &drawList,
+          const rect &tab,
+          const rect &visible,
+          const panel_chrome &chrome,
+          u32 id,
+          bool selected
+        ) {
+            if (visible.empty()) {
+                return;
+            }
+            const token_set &tokens = kit.tokens();
+            const f32 line = tokens.px(metric::LINE_WIDTH);
+            const f32 padding = tokens.px(metric::PAD_TAB);
+            const colour_token ink = selected ? colour_token::STRONG : colour_token::MUTED;
+            const colour_token fill = selected ? colour_token::PANEL : colour_token::TABBAR;
+            const u32 item = record_bar_item(kit, chrome, id, tab, fill, ink, type_role::BODY);
+            const painter paint(drawList, kit, item);
+            drawList.PushClipRect(ImVec2(visible.min.x, visible.min.y), ImVec2(visible.max.x, visible.max.y), false);
+            if (selected) {
+                const rect overline{tab.min, math::vec2(tab.max.x - line, tab.min.y + tokens.px(metric::OVERLINE))};
+                paint.fill(overline, colour_token::ACCENT);
+            }
+            const f32 left = tab.min.x + padding;
+            const f32 right = std::min(tab.max.x - line - padding, visible.max.x - padding);
+            const f32 gap = tokens.px(metric::GAP_ROW);
+            paint_title_row(paint, tab, left, right, gap, chrome, type_role::BODY, ink);
+            paint.fill(rect{math::vec2(tab.max.x - line, tab.min.y), tab.max}, colour_token::LINE2);
+            drawList.PopClipRect();
+        }
+
+        /// <summary>
+        /// The 1 px line2 line under a bar, the first row of the window below it (its own draw list: the window covers
+        /// the dock host there).
+        /// </summary>
+        void paint_bar_line(kit_context &kit, ImDrawList &drawList, const rect &bar) {
+            const f32 line = kit.tokens().px(metric::LINE_WIDTH);
+            const rect under{math::vec2(bar.min.x, bar.max.y), math::vec2(bar.max.x, bar.max.y + line)};
+            drawList.PushClipRect(ImVec2(under.min.x, under.min.y), ImVec2(under.max.x, under.max.y), false);
+            painter(drawList, kit).fill(under, colour_token::LINE2);
+            drawList.PopClipRect();
+        }
+
+        /// <summary>
+        /// The window (among 'panels') a node shows; nullptr when none of them is.
+        /// </summary>
+        [[nodiscard]] const panel_chrome *shown_panel(
+          const ImGuiDockNode &node,
+          std::span<const panel_chrome *const> panels
+        ) noexcept {
+            if (node.VisibleWindow == nullptr) {
+                return nullptr;
+            }
+            for (const panel_chrome *chrome : panels) {
+                if (chrome != nullptr && chrome->window_id() == node.VisibleWindow->ID) {
+                    return chrome;
+                }
+            }
+            return nullptr;
+        }
+
+        /// <summary>
+        /// The draw list ImGui renders last of a window and the windows docked or begun inside it (sorted as ImGui
+        /// sorts them to render: by begin order, popups and tooltips last, which are left out: they open over the
+        /// window): an edge painted there lies over everything the window's tree drew this frame.
+        /// </summary>
+        [[nodiscard]] ImDrawList *topmost_list(ImGuiWindow &window) noexcept {
+            constexpr ImGuiWindowFlags OVER = ImGuiWindowFlags_Popup | ImGuiWindowFlags_Tooltip;
+            constexpr u32 MOST_DEPTH = 64;
+            ImGuiWindow *current = &window;
+            for (u32 depth = 0; depth < MOST_DEPTH; ++depth) {
+                ImGuiWindow *last = nullptr;
+                for (ImGuiWindow *child : current->DC.ChildWindows) {
+                    if (!child->Active || child->Hidden || (child->Flags & OVER) != 0 || child->DrawList == nullptr) {
+                        continue;
+                    }
+                    if (last == nullptr || child->BeginOrderWithinParent > last->BeginOrderWithinParent) {
+                        last = child;
+                    }
+                }
+                if (last == nullptr) {
+                    break;
+                }
+                current = last;
+            }
+            return current->DrawList;
+        }
+
+        /// <summary>
+        /// The work area of the viewport a window is on (the main one's without a viewport): the rectangle the fixed
+        /// bars (the menu bar, the toolbar, the status bar) leave, as ImGui's WorkPos and WorkSize give it.
+        /// </summary>
+        [[nodiscard]] rect work_area_of(const ImGuiWindow &window) {
+            const ImGuiViewport *viewport = window.Viewport != nullptr ? window.Viewport : ImGui::GetMainViewport();
+            return rect::at(
+              math::vec2(viewport->WorkPos.x, viewport->WorkPos.y),
+              math::vec2(viewport->WorkSize.x, viewport->WorkSize.y)
+            );
+        }
+
+        /// <summary>
+        /// A floating dock node's frame (3.16.12): a soft SHADE shadow outside it, on its host window's list (under
+        /// the node's windows, over every window behind it), and a 1 px POPUP_LINE edge inside it over everything its
+        /// windows drew, as a popup's, so a floating panel stands apart from the docked ones under it in every theme
+        /// (High contrast's black on black by its edge). The shadow stays inside its viewport's work area: the fixed
+        /// bars around it are chrome a floating panel lies over, not beside, and a panel held to the work area's edge
+        /// darkened the status bar's fill in a band under it (the v12 images).
+        /// </summary>
+        void paint_floating_frame(kit_context &kit, const ImGuiDockNode &root) {
+            ImGuiWindow *host = root.HostWindow;
+            if (host == nullptr || host->DrawList == nullptr || !host->Active || host->Hidden) {
+                return;
+            }
+            const rect area = rect::at(math::vec2(root.Pos.x, root.Pos.y), math::vec2(root.Size.x, root.Size.y));
+            if (area.empty()) {
+                return;
+            }
+            const token_set &tokens = kit.tokens();
+            const f32 shadow = std::round(FLOATING_PANEL_SHADOW * tokens.scale);
+            if (shadow > 0.0f) {
+                // Only outside the node and inside the work area: four bands around it, each held to the work area,
+                // clipping the shadow's layers (which grow by its size and sit half of it lower).
+                ImDrawList &list = *host->DrawList;
+                const f32 reach = shadow * 2.0f;
+                const rect work = work_area_of(*host);
+                const std::array<rect, 4> bands = {
+                    rect{area.min - math::vec2(reach, reach), math::vec2(area.max.x + reach, area.min.y)},
+                    rect{math::vec2(area.min.x - reach, area.max.y), area.max + math::vec2(reach, reach)},
+                    rect{math::vec2(area.min.x - reach, area.min.y), math::vec2(area.min.x, area.max.y)},
+                    rect{math::vec2(area.max.x, area.min.y), math::vec2(area.max.x + reach, area.max.y)},
+                };
+                const painter paint(list, kit);
+                for (const rect &band : bands) {
+                    const rect held{
+                      math::vec2(std::max(band.min.x, work.min.x), std::max(band.min.y, work.min.y)),
+                      math::vec2(std::min(band.max.x, work.max.x), std::min(band.max.y, work.max.y)),
+                    };
+                    if (!(held.max.x > held.min.x) || !(held.max.y > held.min.y)) {
+                        continue;
+                    }
+                    list.PushClipRect(ImVec2(held.min.x, held.min.y), ImVec2(held.max.x, held.max.y), false);
+                    paint.shadow(area, 0.0f, shadow);
+                    list.PopClipRect();
+                }
+            }
+            ImDrawList &top = *topmost_list(*host);
+            top.PushClipRect(ImVec2(area.min.x, area.min.y), ImVec2(area.max.x, area.max.y), false);
+            painter(top, kit).stroke(area, colour_token::POPUP_LINE);
+            top.PopClipRect();
+        }
+
+        /// <summary>
+        /// Paints one panel's decoration for this frame (dock_chrome::paint).
+        /// </summary>
+        void paint_panel(
+          kit_context &kit,
+          ImGuiWindow &window,
+          const panel_chrome &chrome,
+          std::span<const panel_chrome *const> panels,
+          u64 frame
+        ) {
+            rect bar = {};
+            if (docked_with_bar(window, bar)) {
+                ImGuiDockNode &node = *window.DockNode;
+                const ImGuiTabItem *tab = ImGui::TabBarFindTabByID(node.TabBar, window.TabId);
+                if (tab == nullptr || static_cast<u64>(tab->LastFrameVisible) != frame) {
+                    return;
+                }
+                const bool shown = node.VisibleWindow == &window;
+                ImDrawList &host = *node.HostWindow->DrawList;
+                if (node.Windows.Size == 1) {
+                    if (shown) {
+                        paint_header(kit, host, bar, chrome, window.TabId, frame, true);
+                    }
+                } else {
+                    // The node's actions (its shown panel's) sit over the bar's end: no tab paints under them.
+                    const panel_chrome *front = shown_panel(node, panels);
+                    const f32 gap = kit.tokens().px(metric::GAP_HEADER);
+                    const f32 limit = front != nullptr ? actions_left(*front, frame, bar.max.x + gap) - gap : bar.max.x;
+                    const rect drawn = to_rect(window.DC.DockTabItemRect);
+                    const rect visible{
+                      math::vec2(std::max(drawn.min.x, bar.min.x), std::max(drawn.min.y, bar.min.y)),
+                      math::vec2(std::min({drawn.max.x, bar.max.x, limit}), std::min(drawn.max.y, bar.max.y))
+                    };
+                    paint_tab(kit, host, drawn, visible, chrome, window.TabId, shown);
+                    if (shown) {
+                        const painter paint(host, kit);
+                        host.PushClipRect(ImVec2(bar.min.x, bar.min.y), ImVec2(bar.max.x, bar.max.y), false);
+                        paint_actions(paint, chrome, frame);
+                        host.PopClipRect();
+                    }
+                }
+                if (shown && window.DrawList != nullptr) {
+                    paint_bar_line(kit, *window.DrawList, bar);
+                }
+                return;
+            }
+            // Loose: the frame between an undock (or a panel's first frame afloat) and its own node shows a title bar,
+            // which ImGui fills in the bar colour and labels with spacers. The header goes over it.
+            const bool titled = (window.Flags & ImGuiWindowFlags_NoTitleBar) == 0;
+            if (window.DockIsActive || !titled || window.DrawList == nullptr) {
+                return;
+            }
+            const rect title = to_rect(window.TitleBarRect());
+            if (title.empty()) {
+                return;
+            }
+            paint_header(kit, *window.DrawList, title, chrome, window.ID, frame, false);
+            paint_bar_line(kit, *window.DrawList, title);
+        }
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // Tab widths and window names
+
+    f32 tab_width(
+      std::string_view title,
+      const tab_decoration &decoration,
+      const text_metrics &metrics,
+      const token_set &tokens
+    ) {
+        const f32 gap = tokens.px(metric::GAP_ROW);
+        f32 width = tokens.px(metric::PAD_TAB) * 2.0f + tokens.px(metric::LINE_WIDTH);
+        if (!decoration.icon.empty()) {
+            width += tokens.px(metric::ICON_SMALL) + gap;
+        }
+        width += metrics.measure(type_role::BODY, title).x;
+        width += trailing_width(decoration, gap, metrics, tokens);
+        return std::ceil(width);
+    }
+
+    void spell_window_name(std::string &name, f32 width, std::string_view registryName) {
+        name.clear();
+        // ImGui lays a tab out as its label plus FramePadding.x on each side plus 1 (TabItemCalcSize), and the
+        // chrome's FramePadding.x is 0.
+        const f32 whole = std::isfinite(width) ? std::clamp(std::floor(width), 0.0f, MAX_SPELT_WIDTH) : 0.0f;
+        u32 label = whole >= 1.0f ? static_cast<u32>(whole) - 1 : 0;
+        const auto append_spacer = [&name](u32 index) {
+            // The spacer's codepoint in UTF-8 (three bytes: every spacer lies in U+0800 to U+FFFF).
+            const u32 codepoint = CHROME_SPACER_FIRST + index;
+            name.push_back(static_cast<char>(0xE0u | (codepoint >> 12)));
+            name.push_back(static_cast<char>(0x80u | ((codepoint >> 6) & 0x3Fu)));
+            name.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
+        };
+        const u32 largest = 1u << (CHROME_SPACER_COUNT - 1);
+        while (label >= largest) {
+            append_spacer(CHROME_SPACER_COUNT - 1);
+            label -= largest;
+        }
+        for (u32 index = CHROME_SPACER_COUNT - 1; index > 0; --index) {
+            if ((label & (1u << (index - 1))) != 0) {
+                append_spacer(index - 1);
+            }
+        }
+        name.append(WINDOW_ID_MARKER);
+        name.append(registryName);
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // panel_chrome
+
+    panel_chrome::panel_chrome(std::string_view title, std::string_view registryName) {
+        set_identity(title, registryName);
+    }
+
+    panel_chrome::~panel_chrome() = default;
+
+    void panel_chrome::set_identity(std::string_view title, std::string_view registryName) {
+        mTitle.assign(title);
+        mRegistryName.assign(registryName);
+        use_plain_name();
+    }
+
+    void panel_chrome::use_plain_name() {
+        mWindowName.assign(mTitle);
+        if (!mRegistryName.empty()) {
+            mWindowName.append(WINDOW_ID_MARKER);
+            mWindowName.append(mRegistryName);
+        }
+        mSpacerName = false;
+        mTabWidth = 0.0f;
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // panel_shell
+
+    panel_shell::panel_shell(panel_chrome &chrome) :
+        mChrome(&chrome) {
+        // Each frame publishes its own decoration (the strings keep their memory).
+        tab_decoration &decoration = chrome.mDecoration;
+        decoration.icon.clear();
+        decoration.badge.clear();
+        decoration.badgeTone = tone::PERSIST;
+        decoration.statusDot = false;
+        decoration.unsaved = false;
+    }
+
+    panel_shell::~panel_shell() {
+        if (!mBegun) {
+            return;
+        }
+        if (mContentOpen) {
+            if (mOverlaid != nullptr) {
+                // A flush body's grab, over its contents: the child's clip rectangle covers the bar, which no gutter
+                // took from it.
+                detail::paint_overlay_scrollbar(*mOverlaid);
+            }
+            ImGui::EndChild();
+        }
+        if (mVisible) {
+            if (mFooter) {
+                draw_footer();
+            }
+            mChrome->mFooterShown = mFooter;
+        }
+        // Begin is always paired with End, whatever it returned.
+        ImGui::End();
+    }
+
+    void panel_shell::set_icon(std::string_view icon) {
+        if (!decorating()) {
+            return;
+        }
+        mChrome->mDecoration.icon.assign(icon);
+    }
+
+    void panel_shell::set_badge(std::string_view text, tone emphasis) {
+        if (!decorating()) {
+            return;
+        }
+        mChrome->mDecoration.badge.assign(text);
+        mChrome->mDecoration.badgeTone = emphasis;
+    }
+
+    void panel_shell::set_status_dot(bool shown) noexcept {
+        if (!decorating()) {
+            return;
+        }
+        mChrome->mDecoration.statusDot = shown;
+    }
+
+    void panel_shell::set_unsaved(bool unsaved) noexcept {
+        if (!decorating()) {
+            return;
+        }
+        mChrome->mDecoration.unsaved = unsaved;
+    }
+
+    void panel_shell::set_flush(bool flush) noexcept {
+        if (!decorating()) {
+            return;
+        }
+        mFlush = flush;
+    }
+
+    void panel_shell::set_scrollable(bool scrollable) noexcept {
+        if (!decorating()) {
+            return;
+        }
+        mScrollable = scrollable;
+    }
+
+    void panel_shell::set_floating_size(const math::vec2 &size) noexcept {
+        if (!decorating()) {
+            return;
+        }
+        mFloatingSize = size;
+    }
+
+    rect first_floating_place(
+      const math::vec2 &size,
+      const math::vec2 &workMin,
+      const math::vec2 &workSize,
+      const token_set &tokens
+    ) noexcept {
+        const f32 margin = tokens.px(metric::TAB_BAR);
+        const f32 scale = tokens.scale;
+        const auto held = [margin, scale](f32 wanted, f32 room) noexcept {
+            const f32 scaled = std::isfinite(wanted) && wanted > 0.0f ? std::round(wanted * scale) : margin;
+            const f32 most = std::isfinite(room) ? room - margin * 2.0f : scaled;
+            return std::max(margin, std::min(scaled, most));
+        };
+        const math::vec2 extent(held(size.x, workSize.x), held(size.y, workSize.y));
+        const math::vec2 corner(
+          std::round(workMin.x + (workSize.x - extent.x) * 0.5f),
+          std::round(workMin.y + (workSize.y - extent.y) * 0.5f)
+        );
+        return rect::at(corner, extent);
+    }
+
+    bool panel_shell::begin() {
+        CONJURE_ASSERT(!mBegun, "a panel_shell begins its window once");
+        CONJURE_ASSERT(ImGui::GetCurrentContext() != nullptr, "a panel_shell begins inside an ImGui frame");
+        if (mBegun || ImGui::GetCurrentContext() == nullptr) {
+            return mVisible;
+        }
+        mBegun = true;
+        panel_chrome &chrome = *mChrome;
+        chrome.mTabMenuRequested = false;
+        mKit = current();
+        ImFont *chromeFont = mKit != nullptr && !chrome.mRegistryName.empty() ? current_chrome_font() : nullptr;
+        mChromeOn = chromeFont != nullptr;
+        f32 barHeight = 0.0f;
+        if (mChromeOn) {
+            // A new name only when the width changes: a badge or title of the same width keeps it.
+            const f32 width = tab_width(chrome.mTitle, chrome.mDecoration, mKit->metrics(), mKit->tokens());
+            if (!chrome.mSpacerName || width != chrome.mTabWidth) {
+                spell_window_name(chrome.mWindowName, width, chrome.mRegistryName);
+                chrome.mTabWidth = width;
+                chrome.mSpacerName = true;
+            }
+            barHeight = mKit->tokens().px(metric::TAB_BAR);
+            reveal_tab_bar(chrome.mWindowName);
+            ImGuiWindowClass windowClass = {};
+            windowClass.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoWindowMenuButton |
+              ImGuiDockNodeFlags_NoCloseButton;
+            // A clipped tab's tooltip would show its label, which is spacers: an empty box.
+            windowClass.TabItemFlagsOverrideSet = ImGuiTabItemFlags_NoTooltip;
+            // A lone floating panel gets a node, and with it the chrome's bar, instead of ImGui's title bar.
+            windowClass.DockingAlwaysTabBar = true;
+            ImGui::SetNextWindowClass(&windowClass);
+        } else if (chrome.mSpacerName) {
+            chrome.use_plain_name();
+        }
+
+        // A panel first opened floating (no layout file places its window): a usable size, centred in the work area,
+        // never the size of its first frame's contents (the Theme editor's tool row alone, 234 x 67, the v11 images).
+        // A window its caller sized or placed this frame (a test's) keeps that; ImGui applies these only to a window
+        // it has no settings for, so a docked or saved window keeps its place.
+        if (mKit != nullptr) {
+            place_first_float(mKit->tokens(), mFloatingSize);
+        }
+
+        // The window's bar height and the offset of its contents under the bar are taken at Begin, and so is its
+        // padding (none for a flush panel; the windows and popups its body opens keep the global padding).
+        if (mFlush) {
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+        }
+        push_chrome(chromeFont, barHeight);
+        ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse;
+        if (!mScrollable) {
+            flags |= ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+        }
+        mVisible = ImGui::Begin(chrome.mWindowName.c_str(), nullptr, flags);
+        // GetCurrentWindowRead: GetCurrentWindow marks the window written, and IsItemHovered() then fails for its tab.
+        mWindow = ImGui::GetCurrentWindowRead();
+        if (mChromeOn) {
+            pop_chrome();
+            // Begin took the window's reference font size from the chrome font, and ImGui scrolls a wheel notch, the
+            // keyboard and a page by it: the body's font, current again, is the reference.
+            if (mWindow != nullptr) {
+                mWindow->FontRefSize = ImGui::GetFontSize();
+            }
+        }
+        if (mFlush) {
+            // Pushed before the chrome's, popped after them.
+            ImGui::PopStyleVar();
+            // The bar's line is the window's first row: a flush body starts under it (3.16.3: a tab strip or header
+            // 28 tall plus its 1 px line), so its first row is never hidden by the line painted over it.
+            if (mChromeOn && mVisible && mWindow != nullptr && under_bar_line(*mWindow)) {
+                start_lower(*mWindow, mKit->tokens().px(metric::LINE_WIDTH));
+            }
+        }
+        chrome.mWindowId = mWindow != nullptr ? mWindow->ID : 0;
+        chrome.mFrame = static_cast<u64>(ImGui::GetFrameCount());
+        // What the tab's context menu acts on: the node the panel is docked in and whether it can leave it.
+        const ImGuiDockNode *node = mWindow != nullptr ? docked_node(*mWindow) : nullptr;
+        chrome.mDockNode = node != nullptr ? node->ID : 0;
+        chrome.mCanUndock = mWindow != nullptr && undockable(*mWindow);
+        // ImGui's own tabs and title bars ask for the menu too: without the chrome font the panel still closes there.
+        chrome.mTabMenuRequested = mWindow != nullptr && !chrome.mRegistryName.empty() && tab_menu_clicked(*mWindow);
+        if (chrome.mTabMenuRequested) {
+            const ImVec2 mouse = ImGui::GetIO().MousePos;
+            chrome.mTabMenuAt = math::vec2(mouse.x, mouse.y);
+        }
+        return mVisible;
+    }
+
+    bool panel_shell::header_action(std::string_view key, std::string_view icon, std::string_view label) {
+        CONJURE_ASSERT(mBegun && mVisible, "header actions are added to a visible panel_shell");
+        CONJURE_ASSERT(!mContentOpen, "header actions are added before begin_content");
+        if (!mBegun || !mVisible || mContentOpen || mWindow == nullptr) {
+            return false;
+        }
+        if (!mChromeOn) {
+            // Without the dock chrome the action is an icon button in the body, so the panel keeps it.
+            if (current() == nullptr) {
+                return false;
+            }
+            icon_button_props props = {};
+            props.icon = icon;
+            props.label = label;
+            props.size = icon_button_size::HEADER;
+            props.iconSize = metric::ICON_SMALL;
+            const bool pressed = icon_button(key, props);
+            (void) tooltip(label);
+            return pressed;
+        }
+        rect bar = {};
+        if (!action_bar(bar)) {
+            return false;
+        }
+        const token_set &tokens = mKit->tokens();
+        const f32 size = tokens.px(metric::HEADER_ACTION);
+        const f32 step = size + tokens.px(metric::GAP_HEADER);
+        const f32 right = bar.max.x - tokens.px(metric::PAD_CONTROL) - static_cast<f32>(mActions) * step;
+        const math::vec2 corner(right - size, centre_in(bar.min.y, bar.height(), size));
+        const rect bounds = rect::at(corner, math::vec2(size, size));
+        ++mActions;
+
+        header_action_state *state = nullptr;
+        for (header_action_state &existing : mChrome->mActions) {
+            if (existing.key == key) {
+                state = &existing;
+                break;
+            }
+        }
+        if (state == nullptr) {
+            state = &mChrome->mActions.emplace_back();
+            state->key.assign(key);
+        }
+        if (state->icon != icon) {
+            state->icon.assign(icon);
+        }
+
+        // Into the dock host's tab bar, after its tabs and its title bar's own button: the action wins the hover by
+        // ImGui's overlap rule. The host's layout is left as it was.
+        ImGuiDockNode *node = mWindow->DockNode;
+        if (!ImGui::DockNodeBeginAmendTabBar(node)) {
+            return false;
+        }
+        bool pressed = false;
+        {
+            const layout_guard layout;
+            const id_scope panel(mChrome->mRegistryName);
+            widget_scope scope(key, bounds, detail::options_of(widget_kind::ICON_BUTTON));
+            mKit->record().append_text(scope.record_index(), label);
+            pressed = scope.pressed();
+            state->bounds = scope.bounds();
+            state->look = scope.look();
+            state->disabled = scope.disabled();
+            state->frame = static_cast<u64>(ImGui::GetFrameCount());
+            const colour_token fill = state->disabled ? colour_token::CLEAR : detail::GHOST_FILLS.pick(state->look);
+            const colour_token ink = state->disabled ? colour_token::DISABLED_TEXT : colour_token::BODY_TEXT;
+            scope.describe(fill, colour_token::CLEAR, ink, type_role::CONTROL);
+        }
+        // An icon alone says what it does in a tooltip, also while disabled, as each icon of the toolbar does: asked
+        // here, while the action is the last item (ending the amend gives the panel's last item back).
+        (void) tooltip(label);
+        ImGui::DockNodeEndAmendTabBar();
+        return pressed;
+    }
+
+    bool panel_shell::begin_content() {
+        CONJURE_ASSERT(mBegun && mVisible, "begin_content runs in a visible panel_shell");
+        CONJURE_ASSERT(!mContentOpen, "a panel_shell opens its content once");
+        if (!mBegun || !mVisible || mContentOpen) {
+            return false;
+        }
+        f32 footer = 0.0f;
+        if (const kit_context *kit = current(); kit != nullptr && (mFooter || mChrome->mFooterShown)) {
+            footer = kit->tokens().px(metric::FOOTER) + kit->tokens().px(metric::LINE_WIDTH);
+        }
+        mContentOpen = true;
+        // A flush body keeps the panel's width while it scrolls: its scrollbar is the kit's, over its right edge
+        // (ImGui reserves no gutter for a scrollbar it does not draw, and the wheel scrolls the child still).
+        const ImGuiWindowFlags flags = mFlush ? ImGuiWindowFlags_NoScrollbar : ImGuiWindowFlags_None;
+        const bool visible = ImGui::BeginChild(
+          CONTENT_CHILD,
+          ImVec2(0.0f, -footer),
+          ImGuiChildFlags_NavFlattened,
+          flags
+        );
+        if (visible && mFlush) {
+            mOverlaid = ImGui::GetCurrentWindowRead();
+            if (mOverlaid != nullptr) {
+                detail::run_overlay_scrollbar(*mOverlaid);
+            }
+        }
+        return visible;
+    }
+
+    void panel_shell::footer(std::string_view start, std::string_view end) {
+        mFooter = true;
+        mChrome->mFooterStart.assign(start);
+        mChrome->mFooterEnd.assign(end);
+    }
+
+    bool panel_shell::decorating() const noexcept {
+        // begin() spells the window name, the tab's width, from the decoration: one set after it would be painted in
+        // a tab never sized for it, frame after frame (the shell clears the decoration each frame).
+        CONJURE_ASSERT(!mBegun, "a panel's tab decoration is published before panel_shell::begin (decorate())");
+        return !mBegun;
+    }
+
+    bool panel_shell::action_bar(rect &bar) const {
+        if (mWindow == nullptr || !docked_with_bar(*mWindow, bar)) {
+            return false;
+        }
+        return mWindow->DockNode->VisibleWindow == mWindow;
+    }
+
+    void panel_shell::draw_footer() {
+        kit_context *kit = current();
+        if (kit == nullptr) {
+            return;
+        }
+        const token_set &tokens = kit->tokens();
+        const f32 line = tokens.px(metric::LINE_WIDTH);
+        const f32 padding = tokens.px(metric::PAD_CONTROL);
+        // Under the content child, which kept the footer's height free (not where the cursor went after it, which is
+        // an item spacing lower); otherwise after the body.
+        math::vec2 origin = layout_cursor();
+        f32 width = std::max(0.0f, available_width());
+        if (mContentOpen) {
+            const ImVec2 childMin = ImGui::GetItemRectMin();
+            const ImVec2 childMax = ImGui::GetItemRectMax();
+            origin = math::vec2(childMin.x, childMax.y);
+            width = std::max(0.0f, childMax.x - childMin.x);
+        }
+        const rect area = rect::at(origin, math::vec2(width, tokens.px(metric::FOOTER) + line));
+        widget_scope scope(FOOTER_KEY, area, detail::frame_options(widget_kind::CONTAINER));
+        scope.describe(colour_token::CLEAR, colour_token::LINE2, colour_token::FAINT, type_role::CAPTION);
+        if (scope.visible()) {
+            scope.paint().fill(rect{area.min, math::vec2(area.max.x, area.min.y + line)}, colour_token::LINE2);
+        }
+        // 'end' keeps its width, up to the whole footer; 'start' takes what is left and gives way with an ellipsis.
+        const math::vec2 innerMin(area.min.x + padding, area.min.y + line);
+        const rect inner{innerMin, math::vec2(area.max.x - padding, area.max.y)};
+        const std::string_view start = mChrome->mFooterStart;
+        const std::string_view end = mChrome->mFooterEnd;
+        const f32 endText = end.empty() ? 0.0f : kit->metrics().measure(type_role::CAPTION, end).x;
+        const f32 endWidth = std::min(endText, std::max(0.0f, inner.width()));
+        const f32 startRight = end.empty() ? inner.max.x : inner.max.x - endWidth - tokens.px(metric::GAP_HEADER);
+        label({start, type_role::CAPTION, colour_token::FAINT}, rect{inner.min, math::vec2(startRight, inner.max.y)});
+        if (!end.empty()) {
+            const rect endArea{math::vec2(inner.max.x - endWidth, inner.min.y), inner.max};
+            label({end, type_role::CAPTION, colour_token::FAINT, text_align::RIGHT}, endArea);
+        }
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // dock_chrome
+
+    struct dock_chrome::hook_bridge {
+        static void pre_new_frame(ImGuiContext *context, ImGuiContextHook *hook) {
+            dock_chrome &chrome = *static_cast<dock_chrome *>(hook->UserData);
+            chrome.mSwapped = false;
+            ImGuiIO &io = context->IO;
+            if (io.Fonts == nullptr || !io.Fonts->IsBuilt() || !(chrome.mBarHeight > 0.0f)) {
+                return;
+            }
+            ImFont *font = find_chrome_font(*io.Fonts);
+            if (font == nullptr || !ensure_chrome_glyphs(*font) || io.FontDefault == font) {
+                // No chrome font, or another dock chrome on this context swapped it in first.
+                return;
+            }
+            ImGuiStyle &style = context->Style;
+            chrome.mSavedFont = io.FontDefault;
+            chrome.mSavedFramePadding = math::vec2(style.FramePadding.x, style.FramePadding.y);
+            chrome.mSavedItemInnerSpacing = math::vec2(style.ItemInnerSpacing.x, style.ItemInnerSpacing.y);
+            chrome.mSavedWindowBorderSize = style.WindowBorderSize;
+            io.FontDefault = font;
+            style.FramePadding = ImVec2(0.0f, bar_padding(chrome.mBarHeight, *font));
+            style.ItemInnerSpacing.x = 0.0f;
+            style.WindowBorderSize = 0.0f;
+            detail::enter_kit_submission();
+            chrome.mSwapped = true;
+        }
+
+        static void post_new_frame(ImGuiContext *context, ImGuiContextHook *hook) {
+            dock_chrome &chrome = *static_cast<dock_chrome *>(hook->UserData);
+            // NewFrame carried out the undock requests: the windows are out of their nodes now.
+            chrome.place_undocked();
+            if (!chrome.mSwapped) {
+                return;
+            }
+            chrome.mSwapped = false;
+            detail::leave_kit_submission();
+            ImGuiStyle &style = context->Style;
+            context->IO.FontDefault = chrome.mSavedFont;
+            style.FramePadding = ImVec2(chrome.mSavedFramePadding.x, chrome.mSavedFramePadding.y);
+            style.ItemInnerSpacing = ImVec2(chrome.mSavedItemInnerSpacing.x, chrome.mSavedItemInnerSpacing.y);
+            style.WindowBorderSize = chrome.mSavedWindowBorderSize;
+            // NewFrame made the chrome font current: the rest of the frame starts on the default font.
+            ImGui::SetCurrentFont(ImGui::GetDefaultFont());
+        }
+
+        static void shutdown(ImGuiContext *context, ImGuiContextHook *hook) {
+            (void) context;
+            // The context dies with its hooks: nothing is left to take off.
+            dock_chrome &chrome = *static_cast<dock_chrome *>(hook->UserData);
+            chrome.mContext = nullptr;
+            chrome.mPreHook = 0;
+            chrome.mPostHook = 0;
+            chrome.mShutdownHook = 0;
+            chrome.mSwapped = false;
+            chrome.mUndocks.clear();
+        }
+    };
+
+    dock_chrome::dock_chrome() = default;
+
+    dock_chrome::~dock_chrome() {
+        release();
+    }
+
+    void dock_chrome::begin_frame() {
+        ImGuiContext *context = ImGui::GetCurrentContext();
+        if (context == nullptr) {
+            return;
+        }
+        if (const kit_context *kit = current(); kit != nullptr) {
+            mBarHeight = kit->tokens().px(metric::TAB_BAR);
+        }
+        if (context == mContext) {
+            return;
+        }
+        // A context of an earlier attach (a project switch makes a new one) lets go of the hooks first.
+        release();
+        ImGuiContextHook hook = {};
+        hook.UserData = this;
+        hook.Type = ImGuiContextHookType_NewFramePre;
+        hook.Callback = &hook_bridge::pre_new_frame;
+        mPreHook = ImGui::AddContextHook(context, &hook);
+        hook.Type = ImGuiContextHookType_NewFramePost;
+        hook.Callback = &hook_bridge::post_new_frame;
+        mPostHook = ImGui::AddContextHook(context, &hook);
+        hook.Type = ImGuiContextHookType_Shutdown;
+        hook.Callback = &hook_bridge::shutdown;
+        mShutdownHook = ImGui::AddContextHook(context, &hook);
+        mContext = context;
+        // Ctrl+Tab's window list shows window names, which are spacers (3.16.8).
+        context->ConfigNavWindowingKeyNext = 0;
+        context->ConfigNavWindowingKeyPrev = 0;
+    }
+
+    void dock_chrome::paint(std::span<const panel_chrome *const> panels) const {
+        kit_context *kit = current();
+        const ImGuiContext *context = ImGui::GetCurrentContext();
+        if (kit == nullptr || context == nullptr) {
+            return;
+        }
+        const u64 frame = static_cast<u64>(context->FrameCount);
+        // The floating nodes the panels drawn this frame are in, each framed once (a node may hold several panels).
+        std::array<const ImGuiDockNode *, MOST_FLOATING_NODES> floating = {};
+        usize floatingCount = 0;
+        for (const panel_chrome *chrome : panels) {
+            if (chrome == nullptr || !chrome->spacer_name() || chrome->frame() != frame) {
+                continue;
+            }
+            ImGuiWindow *window = ImGui::FindWindowByID(chrome->window_id());
+            if (window == nullptr || window->LastFrameActive != context->FrameCount) {
+                continue;
+            }
+            paint_panel(*kit, *window, *chrome, panels, frame);
+            const ImGuiDockNode *node = docked_node(*window);
+            const ImGuiDockNode *root = node != nullptr ? ImGui::DockNodeGetRootNode(const_cast<ImGuiDockNode *>(node))
+                                                        : nullptr;
+            if (root == nullptr || !root->IsFloatingNode()) {
+                continue;
+            }
+            const auto end = floating.begin() + static_cast<std::ptrdiff_t>(floatingCount);
+            if (std::find(floating.begin(), end, root) == end && floatingCount < floating.size()) {
+                floating[floatingCount] = root;
+                ++floatingCount;
+            }
+        }
+        for (usize index = 0; index < floatingCount; ++index) {
+            paint_floating_frame(*kit, *floating[index]);
+        }
+    }
+
+    bool dock_chrome::undock(const panel_chrome &chrome) {
+        ImGuiContext *context = ImGui::GetCurrentContext();
+        if (context == nullptr || chrome.window_id() == 0) {
+            return false;
+        }
+        ImGuiWindow *window = ImGui::FindWindowByID(chrome.window_id());
+        if (window == nullptr || !undockable(*window)) {
+            return false;
+        }
+        // ImGui leaves an undocked window where its node was: moved by a bar it shows as floating, over the node it
+        // left (whose other tabs stay in sight), and the move waits until NewFrame has taken it out (place_undocked).
+        ImGui::DockContextQueueUndockWindow(context, window);
+        const f32 step = mBarHeight > 0.0f ? mBarHeight : window->TitleBarHeight;
+        pending_undock pending = {};
+        pending.window = window->ID;
+        pending.corner = math::vec2(window->Pos.x + step, window->Pos.y + step);
+        mUndocks.push_back(pending);
+        return true;
+    }
+
+    bool dock_chrome::close(const panel_chrome &chrome) {
+        if (ImGui::GetCurrentContext() == nullptr || chrome.window_id() == 0) {
+            return false;
+        }
+        ImGuiWindow *window = ImGui::FindWindowByID(chrome.window_id());
+        if (window == nullptr || window->DockNode == nullptr || window->DockNode->TabBar == nullptr) {
+            return false;
+        }
+        ImGuiTabBar &tabs = *window->DockNode->TabBar;
+        if (ImGui::TabBarFindTabByID(&tabs, window->TabId) == nullptr) {
+            return false;
+        }
+        // ImGui's SetTabItemClosed for a docked window, by id (the name is spacers): the tab leaves the bar now, and
+        // the node lets go of the window at its next update, before it lays the bar out, keeping the window's dock id.
+        // A window that only stops being begun stays a tab for one more frame, which nothing decorates.
+        ImGui::TabBarRemoveTab(&tabs, window->TabId);
+        window->DockTabWantClose = true;
+        return true;
+    }
+
+    bool dock_chrome::installed() const noexcept {
+        return mContext != nullptr && mContext == ImGui::GetCurrentContext();
+    }
+
+    void dock_chrome::release() noexcept {
+        mUndocks.clear();
+        if (mContext == nullptr) {
+            return;
+        }
+        ImGui::RemoveContextHook(mContext, mPreHook);
+        ImGui::RemoveContextHook(mContext, mPostHook);
+        ImGui::RemoveContextHook(mContext, mShutdownHook);
+        mContext = nullptr;
+        mPreHook = 0;
+        mPostHook = 0;
+        mShutdownHook = 0;
+        mSwapped = false;
+    }
+
+    void dock_chrome::place_undocked() {
+        if (mUndocks.empty()) {
+            return;
+        }
+        const ImGuiViewport &viewport = *ImGui::GetMainViewport();
+        const ImVec2 workMin = viewport.WorkPos;
+        const ImVec2 workMax(viewport.WorkPos.x + viewport.WorkSize.x, viewport.WorkPos.y + viewport.WorkSize.y);
+        for (const pending_undock &pending : mUndocks) {
+            ImGuiWindow *window = ImGui::FindWindowByID(pending.window);
+            // Still in a node (the request was dropped, or a dock came after it): the node places the window.
+            if (window == nullptr || window->DockNode != nullptr) {
+                continue;
+            }
+            // Inside the work area as far as it holds the window; one larger than the area keeps its corner there.
+            const f32 x = std::max(workMin.x, std::min(pending.corner.x, workMax.x - window->SizeFull.x));
+            const f32 y = std::max(workMin.y, std::min(pending.corner.y, workMax.y - window->SizeFull.y));
+            ImGui::SetWindowPos(window, ImVec2(x, y), ImGuiCond_Always);
+        }
+        mUndocks.clear();
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // dockspace_scope
+
+    dockspace_scope::dockspace_scope() {
+        const kit_context *kit = current();
+        ImFont *font = kit != nullptr ? current_chrome_font() : nullptr;
+        if (font == nullptr) {
+            return;
+        }
+        push_chrome(font, kit->tokens().px(metric::TAB_BAR));
+        mActive = true;
+    }
+
+    dockspace_scope::~dockspace_scope() {
+        if (!mActive) {
+            return;
+        }
+        pop_chrome();
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Property containers
+
+    namespace {
+        // A section's body padding at the top and the bottom, in pixels at 100 % (3.16.3: 8 10 10; the sides are
+        // PAD_CONTROL).
+        constexpr f32 SECTION_BODY_TOP = 8.0f;
+        constexpr f32 SECTION_BODY_BOTTOM = 10.0f;
+
+        // How far a revealed row's highlight reaches past the row, in pixels at 100 %: across into the body's padding,
+        // and down and up into half of the gap to its neighbours (which is 5).
+        constexpr f32 REVEAL_BAND_ACROSS = 4.0f;
+        constexpr f32 REVEAL_BAND_DOWN = 2.0f;
+
+        // The id scopes of a section header's trailing parts and of a row's or group's marks, inside the section's,
+        // row's or group's own. Row keys are member names or paths, which never start with '#', so no row meets them.
+        constexpr std::string_view HEADER_PARTS_KEY = "#header";
+        constexpr std::string_view MARKS_KEY = "#marks";
+
+        /// <summary>
+        /// A constant given at 100 % in pixels at the tokens' scale, rounded to whole pixels as the metrics are.
+        /// </summary>
+        [[nodiscard]] f32 scaled_px(f32 base, const token_set &tokens) noexcept {
+            return std::round(base * tokens.scale);
+        }
+
+        /// <summary>
+        /// How many lines a property row's label takes wrapped between words at 'width' pixels of BODY (one where it
+        /// fits); one for a slot without width, where it cannot wrap.
+        /// </summary>
+        [[nodiscard]] u32 wrapped_label_lines(std::string_view label, f32 width, const text_metrics &metrics) {
+            if (!(width > 0.0f)) {
+                return 1;
+            }
+            u32 lines = 0;
+            detail::for_each_wrapped_line(label, width, metrics, type_role::BODY, [&lines](std::string_view) {
+                ++lines;
+            });
+            return lines;
+        }
+
+        /// <summary>
+        /// Pushes a container's key on ImGui's id stack, as id_scope does: an empty key pushes what ImGui's empty label
+        /// does, the current seed (ImGui would read an empty range as a zero-terminated string). Paired with PopID.
+        /// </summary>
+        void push_key(std::string_view key) {
+            if (key.empty()) {
+                ImGui::PushOverrideID(ImGui::GetCurrentWindowRead()->IDStack.back());
+                return;
+            }
+            ImGui::PushID(key.data(), key.data() + key.size());
+        }
+
+        /// <summary>
+        /// The open state of a section or group, kept in the window's state storage under its id as ImGui's tree
+        /// nodes keep theirs; 'defaultOpen' until it is first toggled.
+        /// </summary>
+        [[nodiscard]] bool stored_open(u32 id, bool defaultOpen) {
+            return ImGui::GetStateStorage()->GetInt(id, defaultOpen ? 1 : 0) != 0;
+        }
+
+        void store_open(u32 id, bool open) {
+            ImGui::GetStateStorage()->SetInt(id, open ? 1 : 0);
+        }
+
+        /// <summary>
+        /// True when an arrow key toggles the header the keyboard is on: Left closes an open one, Right opens a closed
+        /// one, and the move is cancelled so the arrow does not also move the focus (ImGui's tree nodes).
+        /// </summary>
+        [[nodiscard]] bool arrow_toggles(u32 id, bool open) {
+            ImGuiContext &context = *ImGui::GetCurrentContext();
+            if (id == 0 || context.NavId != id) {
+                return false;
+            }
+            const bool closes = context.NavMoveDir == ImGuiDir_Left && open;
+            const bool opens = context.NavMoveDir == ImGuiDir_Right && !open;
+            if (!closes && !opens) {
+                return false;
+            }
+            ImGui::NavClearPreferredPosForAxis(ImGuiAxis_X);
+            ImGui::NavMoveRequestCancel();
+            return true;
+        }
+
+        /// <summary>
+        /// The fills of a header or group row, ghosts on their surface ('rest'): the ghost's hovered fill under the
+        /// pointer or the keyboard (as a menu row's), its held fill pressed (the one state rule, 3.16.12).
+        /// </summary>
+        [[nodiscard]] colour_token header_fill(colour_token rest, item_state_flags look) noexcept {
+            if (has_flag(look, item_state_flags::HELD)) {
+                return colour_token::GHOST_HELD;
+            }
+            if (has_flag(look, item_state_flags::HOVERED) || has_flag(look, item_state_flags::FOCUSED)) {
+                return colour_token::GHOST_HOVERED;
+            }
+            return rest;
+        }
+
+        /// <summary>
+        /// A pin toggle's props for a pin_state; 'highlighted' over a reveal's band (its faint outline takes muted).
+        /// </summary>
+        [[nodiscard]] pin_toggle_props pin_props_of(
+          pin_state state,
+          std::string_view label,
+          bool highlighted
+        ) noexcept {
+            pin_toggle_props props = {};
+            props.label = label;
+            props.on = state == pin_state::PINNED;
+            props.covered = state == pin_state::COVERED;
+            props.partial = state == pin_state::PARTIAL;
+            props.highlighted = highlighted;
+            return props;
+        }
+
+        /// <summary>
+        /// A square of 'size' centred in 'area', on whole pixels.
+        /// </summary>
+        [[nodiscard]] rect centred_square(const rect &area, f32 size) noexcept {
+            const math::vec2 corner(
+              centre_in(area.min.x, area.width(), size),
+              centre_in(area.min.y, area.height(), size)
+            );
+            return rect::at(corner, math::vec2(size, size));
+        }
+
+        /// <summary>
+        /// The longest default name of a pin (DEFAULT_PIN_PREFIX and what it names), in bytes: a longer one is cut at
+        /// a character boundary, so a steady frame builds it without allocating.
+        /// </summary>
+        constexpr usize MAX_DEFAULT_PIN_NAME = 127;
+
+        /// <summary>
+        /// What a pin given no label is called before the name of what it pins ("Persist Position").
+        /// </summary>
+        constexpr std::string_view DEFAULT_PIN_PREFIX = "Persist ";
+
+        /// <summary>
+        /// A pin's accessible name and tooltip: 'pinLabel', or, without one, "Persist <name>" written into 'buffer'
+        /// (cut at a character boundary past MAX_DEFAULT_PIN_NAME bytes), so no pin is left without a name.
+        /// </summary>
+        [[nodiscard]] std::string_view pin_name(
+          std::string_view pinLabel,
+          std::string_view name,
+          std::array<char, MAX_DEFAULT_PIN_NAME> &buffer
+        ) noexcept {
+            if (!pinLabel.empty()) {
+                return pinLabel;
+            }
+            if (name.empty()) {
+                // "Persist" alone, without the space that would lead a name.
+                return DEFAULT_PIN_PREFIX.substr(0, DEFAULT_PIN_PREFIX.size() - 1);
+            }
+            usize length = std::min(DEFAULT_PIN_PREFIX.size() + name.size(), buffer.size());
+            // Never part of a character: back off over its continuation bytes, then off its lead byte too.
+            if (length < DEFAULT_PIN_PREFIX.size() + name.size()) {
+                while (length > DEFAULT_PIN_PREFIX.size() &&
+                       (static_cast<u8>(name[length - DEFAULT_PIN_PREFIX.size()]) & 0xC0u) == 0x80u) {
+                    --length;
+                }
+            }
+            std::copy(DEFAULT_PIN_PREFIX.begin(), DEFAULT_PIN_PREFIX.end(), buffer.begin());
+            const usize copied = length - DEFAULT_PIN_PREFIX.size();
+            std::copy_n(name.begin(), copied, buffer.begin() + static_cast<std::ptrdiff_t>(DEFAULT_PIN_PREFIX.size()));
+            return std::string_view(buffer.data(), length);
+        }
+
+        /// <summary>
+        /// Copies 'text' into 'buffer', cut at a character boundary where it does not fit; returns the bytes copied.
+        /// </summary>
+        template <usize Size>
+        [[nodiscard]] usize cut_copy(std::string_view text, std::array<char, Size> &buffer) noexcept {
+            usize length = std::min(text.size(), buffer.size());
+            if (length < text.size()) {
+                // Never part of a character: back off over its continuation bytes, then off its lead byte too.
+                while (length > 0 && (static_cast<u8>(text[length]) & 0xC0u) == 0x80u) {
+                    --length;
+                }
+            }
+            std::copy_n(text.begin(), length, buffer.begin());
+            return length;
+        }
+
+        /// <summary>
+        /// The marks of a row (a property row, a group row, a section's header): the change dot in 'change' and the
+        /// pin in 'pin', each with its tooltip, keyed "change" and "pin" in the current id scope. A pin without a label
+        /// is named after what it pins, 'name' (pin_name); 'highlighted' while a reveal's band lies under it. True when
+        /// the pin was pressed.
+        /// </summary>
+        bool submit_marks(
+          const row_marks &marks,
+          std::string_view pinLabel,
+          std::string_view changeLabel,
+          std::string_view name,
+          const rect &change,
+          const rect &pin,
+          const token_set &tokens,
+          bool highlighted
+        ) {
+            if (marks.changedByPlay && !change.empty()) {
+                const f32 size = tokens.px(metric::DOT);
+                dot({colour_token::PLAY, metric::DOT}, centred_square(change, size));
+                if (!changeLabel.empty()) {
+                    (void) tooltip(changeLabel);
+                }
+            }
+            if (!marks.pinnable || pin.empty()) {
+                return false;
+            }
+            std::array<char, MAX_DEFAULT_PIN_NAME> buffer = {};
+            const std::string_view label = pin_name(pinLabel, name, buffer);
+            const rect square = centred_square(pin, tokens.px(metric::PIN));
+            const bool pressed = pin_toggle("pin", pin_props_of(marks.pin, label, highlighted), square);
+            (void) tooltip(label);
+            return pressed;
+        }
+    }
+
+    std::string_view to_string(pin_state state) noexcept {
+        switch (state) {
+            case pin_state::OFF:
+                return "off";
+            case pin_state::PINNED:
+                return "pinned";
+            case pin_state::COVERED:
+                return "covered";
+            case pin_state::PARTIAL:
+                return "partial";
+            default:
+                return {};
+        }
+    }
+
+    f32 reveal_strength(f64 elapsed) noexcept {
+        if (std::isnan(elapsed)) {
+            return 0.0f;
+        }
+        const f64 hold = static_cast<f64>(REVEAL_HOLD_SECONDS);
+        if (elapsed <= hold) {
+            return 1.0f;
+        }
+        const f64 fade = static_cast<f64>(REVEAL_FADE_SECONDS);
+        const f64 left = 1.0 - (elapsed - hold) / fade;
+        return static_cast<f32>(std::clamp(left, 0.0, 1.0));
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // property_reveal
+
+    property_reveal::property_reveal() = default;
+
+    property_reveal::~property_reveal() = default;
+
+    void property_reveal::request(std::string_view section, std::string_view row) {
+        mSection.assign(section);
+        mRow.assign(row);
+        mMisses = 0;
+        mPending = true;
+    }
+
+    void property_reveal::cancel() noexcept {
+        mPending = false;
+        mMisses = 0;
+        mHighlight = 0;
+    }
+
+    f32 property_reveal::strength(u32 id, f64 now) const noexcept {
+        if (id == 0 || id != mHighlight) {
+            return 0.0f;
+        }
+        return reveal_strength(now - mStart);
+    }
+
+    bool property_reveal::wants_section(std::string_view key) const noexcept {
+        return mPending && mSection == key;
+    }
+
+    bool property_reveal::wants_row(std::string_view key) const noexcept {
+        return mPending && !mRow.empty() && mRow == key;
+    }
+
+    bool property_reveal::passes_through(std::string_view groupKey) const noexcept {
+        if (!mPending || groupKey.empty() || mRow.size() <= groupKey.size() || !mRow.starts_with(groupKey)) {
+            return false;
+        }
+        // The row's key extends the group's as a path does: a member ("/x", ".x") or an element ("[0]").
+        const char next = mRow[groupKey.size()];
+        return next == '/' || next == '.' || next == '[';
+    }
+
+    void property_reveal::meet(u32 id) noexcept {
+        mPending = false;
+        mMisses = 0;
+        mHighlight = id;
+        mStart = ImGui::GetTime();
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // Rows (pure)
+
+    f32 property_label_width(f32 labelWidth, const token_set &tokens) noexcept {
+        const f32 least = tokens.px(metric::LABEL_WIDTH);
+        if (!std::isfinite(labelWidth)) {
+            return least;
+        }
+        return std::max(least, std::round(labelWidth * tokens.scale));
+    }
+
+    f32 property_label_room(f32 gridWidth, bool pinColumn, const token_set &tokens) noexcept {
+        const f32 scale = tokens.scale > 0.0f ? tokens.scale : 1.0f;
+        const f32 least = tokens.px(metric::LABEL_WIDTH) / scale;
+        if (!std::isfinite(gridWidth)) {
+            return least;
+        }
+        const f32 gap = tokens.px(metric::GAP_ROW);
+        f32 room = gridWidth - 2.0f * tokens.px(metric::PAD_CONTROL) - tokens.px(metric::DOT) - 2.0f * gap -
+          scaled_px(PROPERTY_VALUES_WIDTH, tokens);
+        if (pinColumn) {
+            room -= tokens.px(metric::PIN) + gap;
+        }
+        return std::max(least, std::floor(room / scale));
+    }
+
+    property_row_slots arrange_property_row(
+      const rect &row,
+      bool pinColumn,
+      const token_set &tokens,
+      f32 labelWidth
+    ) noexcept {
+        row_layout layout(tokens.px(metric::GAP_ROW));
+        (void) layout.fixed(tokens.px(metric::DOT));
+        (void) layout.fixed(property_label_width(labelWidth, tokens));
+        (void) layout.fill();
+        if (pinColumn) {
+            (void) layout.fixed(tokens.px(metric::PIN));
+        }
+        const row_arrangement placed = layout.arrange(row.min.x, row.width());
+        const auto box = [&placed, &row](usize index) noexcept {
+            const slot_box slot = placed.box(index);
+            return rect{math::vec2(slot.start, row.min.y), math::vec2(slot.end(), row.max.y)};
+        };
+        property_row_slots slots = {};
+        slots.change = box(0);
+        slots.label = box(1);
+        slots.values = box(2);
+        slots.pin = pinColumn ? box(3) : rect{
+          math::vec2(slots.values.max.x, row.min.y),
+          math::vec2(slots.values.max.x, row.max.y)
+        };
+        return slots;
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // property_grid
+
+    property_grid::property_grid(std::string_view key, const property_grid_props &props) :
+        mKit(&require_kit()),
+        mReveal(props.reveal),
+        mLabelWidth(props.labelWidth),
+        mPinColumn(props.pinColumn),
+        mRuleNext(props.firstRule) {
+        CONJURE_ASSERT(!key.empty(), "a property_grid needs a key");
+        mLeft = layout_cursor().x;
+        const bool sized = props.width > 0.0f && std::isfinite(props.width);
+        mWidth = sized ? props.width : std::max(0.0f, available_width());
+        push_key(key);
+        // The sections and blocks stack exactly: the kit's own gaps, none of ImGui's.
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
+    }
+
+    property_grid::~property_grid() {
+        ImGui::PopStyleVar();
+        ImGui::PopID();
+        if (mReveal == nullptr || !mReveal->mPending || mMet) {
+            return;
+        }
+        ++mReveal->mMisses;
+        if (mReveal->mMisses >= REVEAL_PATIENCE) {
+            mReveal->mPending = false;
+        }
+    }
+
+    f32 property_grid::label_width() const noexcept {
+        return property_label_width(mLabelWidth, mKit->tokens());
+    }
+
+    bool property_grid::reveal(std::string_view key, const rect &bounds) {
+        if (mReveal == nullptr || key.empty()) {
+            return false;
+        }
+        const u32 id = widget_id(key);
+        if (mReveal->wants_section(key) && mReveal->mRow.empty()) {
+            scroll_to(bounds);
+            mReveal->meet(id);
+            mMet = true;
+        }
+        if (mReveal->strength(id, ImGui::GetTime()) <= 0.0f) {
+            return false;
+        }
+        paint_highlight(bounds, id);
+        return true;
+    }
+
+    bool property_grid::section_open(std::string_view key, bool defaultOpen) const {
+        if (key.empty()) {
+            return false;
+        }
+        // The section's id in the grid's scope, which the grid pushed: the id its header takes.
+        if (stored_open(widget_id(key), defaultOpen)) {
+            return true;
+        }
+        return mReveal != nullptr && mReveal->wants_section(key);
+    }
+
+    void property_grid::scroll_to(const rect &bounds) const {
+        ImGuiWindow *window = ImGui::GetCurrentWindowRead();
+        if (window == nullptr || bounds.empty()) {
+            return;
+        }
+        // Into view only when it is not (then centred), so a target already shown does not jump.
+        const ImRect area(ImVec2(bounds.min.x, bounds.min.y), ImVec2(bounds.max.x, bounds.max.y));
+        ImGui::ScrollToRect(window, area, ImGuiScrollFlags_KeepVisibleEdgeX | ImGuiScrollFlags_KeepVisibleCenterY);
+    }
+
+    void property_grid::paint_highlight(const rect &bounds, u32 id) const {
+        if (mReveal == nullptr) {
+            return;
+        }
+        const f32 strength = mReveal->strength(id, ImGui::GetTime());
+        if (strength <= 0.0f) {
+            return;
+        }
+        // The persist tone, fading: the colour of a token with its alpha taken down, never a literal.
+        theme_colour band = mKit->tokens().colour(colour_token::PERSIST_SOFT);
+        band.a = static_cast<u8>(std::lround(static_cast<f32>(band.a) * strength));
+        painter::window().fill_colour(bounds, band, mKit->tokens().px(metric::RADIUS_FIELD));
+    }
+
+    bool property_grid::lit(u32 id) const {
+        return mReveal != nullptr && mReveal->strength(id, ImGui::GetTime()) > 0.0f;
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // property_section
+
+    property_section::property_section(
+      property_grid &grid,
+      std::string_view key,
+      const property_section_props &props
+    ) :
+        mGrid(&grid),
+        mKit(&require_kit()) {
+        const token_set &tokens = mKit->tokens();
+        const text_metrics &metrics = mKit->metrics();
+        const f32 line = tokens.px(metric::LINE_WIDTH);
+        const f32 padding = tokens.px(metric::PAD_CONTROL);
+        const f32 gap = tokens.px(metric::GAP_HEADER);
+        mTop = save_layout_state();
+        const math::vec2 top = layout_cursor();
+        const f32 left = grid.mLeft;
+        const f32 right = grid.mLeft + grid.mWidth;
+        // The line above, unless the grid's first section lies under a rule already (property_grid_props::firstRule).
+        const f32 rule = grid.mRuleNext ? line : 0.0f;
+        grid.mRuleNext = true;
+        mHeader = rect{math::vec2(left, top.y + rule), math::vec2(right, top.y + rule + tokens.px(metric::HEADER))};
+        mBottom = mHeader.max.y;
+        mId = widget_id(key);
+        property_reveal *reveal = grid.mReveal;
+        mRevealHere = reveal != nullptr && reveal->wants_section(key);
+        mOpen = stored_open(mId, props.defaultOpen);
+        if (mRevealHere && !mOpen) {
+            // Opened on the way to a revealed row, and kept open.
+            mOpen = true;
+            store_open(mId, true);
+        }
+
+        // The header repeats what its rows show only while they are hidden (3.16.12, the mockup's Transform): the
+        // change dot and a PARTIAL pin's persist outline show on a collapsed section; open, the rows inside carry their
+        // own dots and lit pins, and the header's pin is drawn plain (pressing it still pins the whole component). An
+        // open section's dot waits for its rows: drawn as the section ends when none of them drew one (a section of no
+        // rows, or a change no row shows), so a change never goes unmarked.
+        row_marks marks = props.marks;
+        if (mOpen) {
+            marks.changedByPlay = false;
+            if (marks.pin == pin_state::PARTIAL) {
+                marks.pin = pin_state::OFF;
+            }
+        }
+
+        // Where the trailing parts go, from the outside in: the pin (aligned with the rows' pin column), the change
+        // dot, the checkbox and the tag, each the header's height; the title ends before them.
+        f32 trailing = right - padding;
+        const auto take_trailing = [this, &trailing, gap](f32 width) {
+            const f32 start = trailing - width;
+            trailing = start - gap;
+            return rect{math::vec2(start, mHeader.min.y), math::vec2(start + width, mHeader.max.y)};
+        };
+        rect pin = {};
+        rect change = {};
+        rect check = {};
+        rect tag = {};
+        // The pin only while the rows keep their pin column: it lines up with theirs.
+        if (marks.pinnable && grid.mPinColumn) {
+            pin = take_trailing(tokens.px(metric::PIN));
+        }
+        // The dot's place is kept open or collapsed, so the title and tag do not move as the section toggles.
+        if (props.marks.changedByPlay) {
+            change = take_trailing(tokens.px(metric::DOT));
+        }
+        if (mOpen && props.marks.changedByPlay) {
+            mLateDot = true;
+            mChange = change;
+            mChangeLabelLength = cut_copy(props.changeLabel, mChangeLabel);
+        }
+        if (props.checked.has_value()) {
+            check = take_trailing(tokens.px(metric::CHECKBOX));
+        }
+        if (!props.tag.empty()) {
+            tag = take_trailing(metrics.measure(type_role::MONO, props.tag).x);
+        }
+
+        // The line above, structural.
+        if (rule > 0.0f) {
+            const painter window = painter::window();
+            window.fill(rect{math::vec2(left, top.y), math::vec2(right, top.y + rule)}, colour_token::LINE2);
+        }
+
+        if (mRevealHere && reveal->mRow.empty()) {
+            grid.scroll_to(mHeader);
+            reveal->meet(mId);
+            grid.mMet = true;
+        }
+
+        // The header: a ghost on head, which the trailing parts overlap (submitted after it, they take the hover).
+        {
+            widget_options options = detail::options_of(widget_kind::SECTION);
+            options.allowOverlap = true;
+            widget_scope scope(key, mHeader, options);
+            if (scope.pressed() || (!scope.disabled() && arrow_toggles(scope.id(), mOpen))) {
+                mOpen = !mOpen;
+                store_open(mId, mOpen);
+            }
+            const ImGuiIO &io = ImGui::GetIO();
+            const ImVec2 pressedAt = io.MouseClickedPos[ImGuiMouseButton_Right];
+            mMenuRequested = scope.hovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Right) &&
+              ImGui::GetCurrentContext()->ActiveId == 0 && mHeader.contains(math::vec2(pressedAt.x, pressedAt.y));
+            if (mMenuRequested) {
+                mMenuAt = math::vec2(io.MousePos.x, io.MousePos.y);
+            }
+            const bool disabled = scope.disabled();
+            const colour_token fill = disabled ? colour_token::HEAD : header_fill(colour_token::HEAD, scope.look());
+            const colour_token ink = disabled ? colour_token::DISABLED_TEXT : colour_token::STRONG;
+            const colour_token chevron = disabled ? colour_token::DISABLED_TEXT : colour_token::MUTED;
+            scope.describe(fill, colour_token::CLEAR, ink, type_role::HEADING);
+            if (scope.visible()) {
+                const painter paint = scope.paint();
+                paint.fill(mHeader, fill);
+                grid.paint_highlight(mHeader, mId);
+                f32 x = mHeader.min.x + padding;
+                const f32 tiny = tokens.px(metric::ICON_TINY);
+                const icon_turn turn = mOpen ? icon_turn::NONE : icon_turn::QUARTER;
+                paint.icon(
+                  "chevron.down",
+                  math::vec2(x, centre_in(mHeader.min.y, mHeader.height(), tiny)),
+                  tiny,
+                  chevron,
+                  turn
+                );
+                x += tiny + gap;
+                if (!props.icon.empty()) {
+                    const f32 icon = tokens.px(metric::ICON);
+                    paint.icon(props.icon, math::vec2(x, centre_in(mHeader.min.y, mHeader.height(), icon)), icon, ink);
+                    x += icon + gap;
+                }
+                const rect title{math::vec2(x, mHeader.min.y), math::vec2(std::max(x, trailing), mHeader.max.y)};
+                paint.text_in(type_role::HEADING, title, ink, props.title);
+            }
+        }
+
+        // The body's ids under the section's key, and the trailing parts' under a scope of their own in it, so a row
+        // keyed "enabled" or "pin" (a script's field) never shares an id with the header's checkbox or pin.
+        push_key(key);
+        {
+            const id_scope parts(HEADER_PARTS_KEY);
+            if (!tag.empty()) {
+                label({props.tag, type_role::MONO, colour_token::ACCENT}, tag);
+            }
+            if (props.checked.has_value()) {
+                checkbox_props enabled = {};
+                enabled.name = props.checkLabel;
+                enabled.checked = *props.checked;
+                mCheckPressed = checkbox("enabled", enabled, centred_square(check, check.width()));
+                if (!props.checkLabel.empty()) {
+                    (void) tooltip(props.checkLabel);
+                }
+            }
+            mPinPressed = submit_marks(
+              marks,
+              props.pinLabel,
+              props.changeLabel,
+              props.title,
+              change,
+              pin,
+              tokens,
+              grid.lit(mId)
+            );
+        }
+
+        if (!mOpen) {
+            return;
+        }
+        mBodyLeft = left + padding;
+        mBodyRight = std::max(mBodyLeft, right - padding);
+        mCursor = mHeader.max.y + scaled_px(SECTION_BODY_TOP, tokens);
+        mPreviousHost = mKit->host();
+        mKit->set_host(this);
+    }
+
+    property_section::~property_section() {
+        CONJURE_ASSERT(!mRowOpen, "a property_row outlives its section");
+        CONJURE_ASSERT(mDepth == 0, "a property_group outlives its section");
+        if (mOpen) {
+            mKit->set_host(mPreviousHost);
+            if (mLines > 0) {
+                const token_set &tokens = mKit->tokens();
+                mBottom = mCursor - tokens.px(metric::GAP_SECTION_ROW) + scaled_px(SECTION_BODY_BOTTOM, tokens);
+            }
+        }
+        if (mLateDot && mChangeDots == 0 && !mChange.empty()) {
+            // Open, and no row showed the change: the header shows it after all, in the place it kept for it, under
+            // the header parts' own scope as a collapsed section's dot.
+            const id_scope parts(HEADER_PARTS_KEY);
+            const f32 size = mKit->tokens().px(metric::DOT);
+            dot({colour_token::PLAY, metric::DOT}, centred_square(mChange, size));
+            if (mChangeLabelLength > 0) {
+                (void) tooltip(std::string_view(mChangeLabel.data(), mChangeLabelLength));
+            }
+        }
+        ImGui::PopID();
+        // Below the section: its whole height as one item from its top, which validates the window's content there
+        // (a cursor set past it by hand would assert at End).
+        restore_layout_state(mTop);
+        ImGui::ItemSize(ImVec2(mGrid->mWidth, std::max(0.0f, mBottom - mTop.cursor.y)));
+    }
+
+    rect property_section::place(const math::vec2 &size) {
+        rect area = take_line(std::max(0.0f, size.y));
+        if (size.x > 0.0f && size.x < area.width()) {
+            area.max.x = area.min.x + size.x;
+        }
+        return area;
+    }
+
+    void property_section::note(std::string_view text, colour_token colour) {
+        const f32 height = mKit->metrics().measure(type_role::CAPTION, text).y;
+        label({text, type_role::CAPTION, colour}, take_line(height));
+    }
+
+    f32 property_section::indent() const noexcept {
+        const token_set &tokens = mKit->tokens();
+        return static_cast<f32>(mDepth) * (tokens.px(metric::ICON_TINY) + tokens.px(metric::GAP_ICON_TEXT));
+    }
+
+    rect property_section::take_line(f32 height) {
+        CONJURE_ASSERT(mOpen, "a line is added to a property_section that is closed");
+        CONJURE_ASSERT(!mRowOpen, "a line is added to a property_section while one of its rows is open");
+        const f32 left = std::min(mBodyLeft + indent(), mBodyRight);
+        const rect area{math::vec2(left, mCursor), math::vec2(mBodyRight, mCursor + height)};
+        mCursor += height + mKit->tokens().px(metric::GAP_SECTION_ROW);
+        ++mLines;
+        return area;
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // property_row
+
+    property_row::property_row(property_section &section, std::string_view key, const property_row_props &props) :
+        mSection(&section) {
+        CONJURE_ASSERT(section.mOpen, "a property_row is added to a property_section that is closed");
+        kit_context &kit = *section.mKit;
+        const token_set &tokens = kit.tokens();
+        property_grid &grid = *section.mGrid;
+        const f32 gap = tokens.px(metric::GAP_SECTION_ROW);
+        mLineHeight = tokens.px(metric::ROW);
+        // The row spans the body from its left edge: only its label moves in under the groups around it.
+        const f32 indent = section.indent();
+        // A label that wraps (wrapLabel) takes a line of the row for each of its lines: its slot is the one the body's
+        // width gives it, less the indent.
+        u32 labelLines = 1;
+        if (props.wrapLabel) {
+            const rect bodyRow{math::vec2(section.mBodyLeft, 0.0f), math::vec2(section.mBodyRight, mLineHeight)};
+            const f32 slot = arrange_property_row(bodyRow, grid.mPinColumn, tokens, grid.mLabelWidth).label.width();
+            labelLines = std::max(1u, wrapped_label_lines(props.label, slot - indent, kit.metrics()));
+        }
+        const u32 lines = std::max({1u, props.lines, labelLines});
+        const f32 height = static_cast<f32>(lines) * mLineHeight + static_cast<f32>(lines - 1) * gap;
+        rect area = section.take_line(height);
+        area.min.x = section.mBodyLeft;
+        mBounds = area;
+        const rect first{area.min, math::vec2(area.max.x, area.min.y + mLineHeight)};
+        mSlots = arrange_property_row(first, grid.mPinColumn, tokens, grid.mLabelWidth);
+        mSlots.values.max.y = area.max.y;
+        mSlots.label.min.x = std::min(mSlots.label.min.x + indent, mSlots.label.max.x);
+        if (props.marks.persisted) {
+            mFieldMarks |= field_mark_flags::PERSISTED;
+        }
+        if (props.readOnly) {
+            mFieldMarks |= field_mark_flags::READ_ONLY;
+        }
+        if (props.mixed) {
+            mFieldMarks |= field_mark_flags::MIXED;
+        }
+
+        const u32 id = widget_id(key);
+        property_reveal *reveal = grid.mReveal;
+        // A row draws its value whole (a vector's components, a matrix's cells), so a request for a part of it (a pin
+        // of "position.x", "/position/0") is met by the row: a row's key never extends another row's.
+        if (section.mRevealHere && (reveal->wants_row(key) || reveal->passes_through(key))) {
+            grid.scroll_to(area);
+            reveal->meet(id);
+            grid.mMet = true;
+        }
+        // The highlight goes behind everything the row draws.
+        const f32 across = scaled_px(REVEAL_BAND_ACROSS, tokens);
+        const f32 down = scaled_px(REVEAL_BAND_DOWN, tokens);
+        grid.paint_highlight(rect{area.min - math::vec2(across, down), area.max + math::vec2(across, down)}, id);
+
+        // Every ink on a reveal's band reads on it (3.16.12): the label takes text there, as muted falls to 4.39:1 on
+        // persistSoft (Synthwave), and the pin's faint outline muted.
+        const bool lit = grid.lit(id);
+
+        // The row's own item, under its values and pin (they take the hover over it), for its tooltip and record.
+        {
+            widget_options options = detail::options_of(widget_kind::PROPERTY_ROW, true);
+            options.allowOverlap = true;
+            widget_scope scope(key, area, options);
+            const colour_token rest = lit ? colour_token::BODY_TEXT : colour_token::MUTED;
+            const colour_token ink = scope.disabled() ? colour_token::DISABLED_TEXT : rest;
+            scope.describe(colour_token::CLEAR, colour_token::CLEAR, ink, type_role::BODY);
+            if (scope.visible() && labelLines > 1) {
+                // Each line of the wrapped label on a line of the row, the slot's width each.
+                const painter paint = scope.paint();
+                f32 top = mSlots.label.min.y;
+                detail::for_each_wrapped_line(
+                  props.label,
+                  mSlots.label.width(),
+                  kit.metrics(),
+                  type_role::BODY,
+                  [&](std::string_view shown) {
+                      const rect lineArea{
+                        math::vec2(mSlots.label.min.x, top),
+                        math::vec2(mSlots.label.max.x, top + mLineHeight),
+                      };
+                      paint.text_in(type_role::BODY, lineArea, ink, shown);
+                      top += mLineHeight + gap;
+                  }
+                );
+            } else if (scope.visible()) {
+                scope.paint().text_in(type_role::BODY, mSlots.label, ink, props.label);
+            } else {
+                kit.record().append_text(scope.record_index(), props.label);
+            }
+        }
+        // A label its slot cuts reads whole in the row's tooltip, unless the row has a hint of its own (3.16.12); a
+        // wrapped one is whole in the row.
+        const bool labelCut = labelLines == 1 &&
+          cuts_text(kit.metrics().measure(type_role::BODY, props.label).x, mSlots.label.width());
+        const std::string_view hint = !props.hint.empty() || !labelCut ? props.hint : props.label;
+        if (!hint.empty()) {
+            // The hint shows over the label and over the values, which are submitted after the row and take the hover
+            // over it: the row's own item is asked whether the pointer rests in it whoever has the hover there. Over
+            // the marks it does not, as they show their own tooltips.
+            const ImVec2 pointer = ImGui::GetIO().MousePos;
+            const math::vec2 at(pointer.x, pointer.y);
+            const f32 labelBottom = mSlots.label.max.y + static_cast<f32>(labelLines - 1) * (mLineHeight + gap);
+            const rect labelArea{mSlots.label.min, math::vec2(mSlots.label.max.x, labelBottom)};
+            const bool overSlots = labelArea.contains(at) || mSlots.values.contains(at);
+            constexpr ImGuiHoveredFlags OVER_VALUES = ImGuiHoveredFlags_AllowWhenDisabled |
+              ImGuiHoveredFlags_AllowWhenOverlappedByItem;
+            if (overSlots && detail::tooltip_due(OVER_VALUES)) {
+                show_tooltip(hint);
+            }
+        }
+
+        push_key(key);
+        const rect change = rect{mSlots.change.min, math::vec2(mSlots.change.max.x, first.max.y)};
+        const rect pin = rect{mSlots.pin.min, math::vec2(mSlots.pin.max.x, first.max.y)};
+        {
+            // The marks under a scope of their own in the row's, so a value keyed "pin" never shares the pin's id.
+            const id_scope marks(MARKS_KEY);
+            mPinPressed = submit_marks(
+              props.marks,
+              props.pinLabel,
+              props.changeLabel,
+              props.label,
+              change,
+              pin,
+              tokens,
+              lit
+            );
+        }
+        if (props.marks.changedByPlay && !change.empty()) {
+            ++section.mChangeDots;
+        }
+        mCursor = mSlots.values.min.x;
+        mPreviousHost = kit.host();
+        kit.set_host(this);
+        section.mRowOpen = true;
+    }
+
+    property_row::~property_row() {
+        mSection->mKit->set_host(mPreviousHost);
+        mSection->mRowOpen = false;
+        ImGui::PopID();
+    }
+
+    rect property_row::line(u32 index) const noexcept {
+        const token_set &tokens = mSection->mKit->tokens();
+        const f32 step = mLineHeight + tokens.px(metric::GAP_SECTION_ROW);
+        const f32 lines = std::floor((mBounds.height() + tokens.px(metric::GAP_SECTION_ROW)) / step);
+        const f32 last = std::max(0.0f, lines - 1.0f);
+        const f32 top = mSlots.values.min.y + std::min(static_cast<f32>(index), last) * step;
+        return rect{math::vec2(mSlots.values.min.x, top), math::vec2(mSlots.values.max.x, top + mLineHeight)};
+    }
+
+    rect property_row::place(const math::vec2 &size) {
+        const token_set &tokens = mSection->mKit->tokens();
+        const f32 end = mSlots.values.max.x;
+        const f32 start = std::min(mCursor + (mPlaced > 0 ? tokens.px(metric::GAP_ROW) : 0.0f), end);
+        const f32 width = size.x > 0.0f ? std::min(size.x, end - start) : end - start;
+        const f32 top = centre_in(mSlots.values.min.y, mLineHeight, size.y);
+        mCursor = start + width;
+        ++mPlaced;
+        return rect{math::vec2(start, top), math::vec2(start + width, top + size.y)};
+    }
+
+    void property_row::note(std::string_view text, colour_token colour) {
+        const f32 height = mSection->mKit->metrics().measure(type_role::CAPTION, text).y;
+        label({text, type_role::CAPTION, colour}, place(math::vec2(0.0f, height)));
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // property_group
+
+    property_group::property_group(
+      property_section &section,
+      std::string_view key,
+      const property_group_props &props
+    ) :
+        mSection(&section) {
+        CONJURE_ASSERT(section.mOpen, "a property_group is added to a property_section that is closed");
+        kit_context &kit = *section.mKit;
+        const token_set &tokens = kit.tokens();
+        property_grid &grid = *section.mGrid;
+        const f32 indent = section.indent();
+        rect area = section.take_line(tokens.px(metric::ROW));
+        area.min.x = section.mBodyLeft;
+        property_row_slots slots = arrange_property_row(area, grid.mPinColumn, tokens, grid.mLabelWidth);
+        slots.label.min.x = std::min(slots.label.min.x + indent, slots.label.max.x);
+
+        const u32 id = widget_id(key);
+        property_reveal *reveal = grid.mReveal;
+        mOpen = stored_open(id, props.defaultOpen);
+        if (section.mRevealHere && reveal->passes_through(key) && !mOpen) {
+            mOpen = true;
+            store_open(id, true);
+        }
+        if (section.mRevealHere && reveal->wants_row(key)) {
+            grid.scroll_to(area);
+            reveal->meet(id);
+            grid.mMet = true;
+        }
+        const f32 across = scaled_px(REVEAL_BAND_ACROSS, tokens);
+        const f32 down = scaled_px(REVEAL_BAND_DOWN, tokens);
+        grid.paint_highlight(rect{area.min - math::vec2(across, down), area.max + math::vec2(across, down)}, id);
+        // On a reveal's band its inks read (as a row's): the label in text, the pin's outline muted.
+        const bool lit = grid.lit(id);
+        // The label after the chevron and its gap.
+        const f32 tiny = tokens.px(metric::ICON_TINY);
+        const f32 after = std::min(slots.label.min.x + tiny + tokens.px(metric::GAP_ICON_TEXT), slots.label.max.x);
+        const rect labelArea{math::vec2(after, area.min.y), slots.label.max};
+
+        {
+            widget_options options = detail::options_of(widget_kind::PROPERTY_GROUP);
+            options.allowOverlap = true;
+            widget_scope scope(key, area, options);
+            if (scope.pressed() || (!scope.disabled() && arrow_toggles(scope.id(), mOpen))) {
+                mOpen = !mOpen;
+                store_open(id, mOpen);
+            }
+            const bool disabled = scope.disabled();
+            const colour_token fill = disabled ? colour_token::CLEAR : header_fill(colour_token::CLEAR, scope.look());
+            const colour_token rest = lit ? colour_token::BODY_TEXT : colour_token::MUTED;
+            const colour_token ink = disabled ? colour_token::DISABLED_TEXT : rest;
+            scope.describe(fill, colour_token::CLEAR, ink, type_role::BODY);
+            if (scope.visible()) {
+                const painter paint = scope.paint();
+                paint.fill(area, fill, tokens.px(metric::RADIUS_FIELD));
+                const icon_turn turn = mOpen ? icon_turn::NONE : icon_turn::QUARTER;
+                const math::vec2 corner(slots.label.min.x, centre_in(area.min.y, area.height(), tiny));
+                paint.icon("chevron.down", corner, tiny, ink, turn);
+                paint.text_in(type_role::BODY, labelArea, ink, props.label);
+                if (!props.detail.empty()) {
+                    paint.text_in(type_role::BODY, slots.values, ink, props.detail);
+                }
+            }
+        }
+        // A label its slot cuts reads whole in the group's tooltip, unless the group has a hint of its own (3.16.12).
+        const bool labelCut = cuts_text(kit.metrics().measure(type_role::BODY, props.label).x, labelArea.width());
+        const std::string_view hint = !props.hint.empty() || !labelCut ? props.hint : props.label;
+        if (!hint.empty()) {
+            (void) tooltip(hint);
+        }
+        push_key(key);
+        {
+            // The marks under a scope of their own in the group's, so a row inside keyed "pin" never shares its id.
+            const id_scope marks(MARKS_KEY);
+            mPinPressed = submit_marks(
+              props.marks,
+              props.pinLabel,
+              props.changeLabel,
+              props.label,
+              slots.change,
+              slots.pin,
+              tokens,
+              lit
+            );
+        }
+        if (props.marks.changedByPlay && !slots.change.empty()) {
+            ++section.mChangeDots;
+        }
+        if (mOpen) {
+            ++section.mDepth;
+        }
+    }
+
+    property_group::~property_group() {
+        if (mOpen && mSection->mDepth > 0) {
+            --mSection->mDepth;
+        }
+        ImGui::PopID();
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Overlays
+
+    namespace {
+        // An overlay card's padding, in pixels at 100 % (3.16.3: the cursor chip's 4 8, the stats chip's 8 10).
+        constexpr math::vec2 CHIP_PADDING = math::vec2(8.0f, 4.0f);
+        constexpr math::vec2 CARD_PADDING = math::vec2(10.0f, 8.0f);
+
+        // A banner's padding, in pixels at 100 % (3.16.3: the prefab banner's 5 8, the play banner's 4 10).
+        constexpr math::vec2 PREFAB_BANNER_PADDING = math::vec2(8.0f, 5.0f);
+        constexpr math::vec2 PLAY_BANNER_PADDING = math::vec2(10.0f, 4.0f);
+
+        /// <summary>
+        /// The width of a span's lead (its icon and the gap after it); 0 without one.
+        /// </summary>
+        [[nodiscard]] f32 span_lead(const overlay_span &span, const token_set &tokens) noexcept {
+            return span.icon.empty() ? 0.0f : tokens.px(metric::ICON_STATUS) + tokens.px(metric::GAP_ICON_TEXT);
+        }
+
+        /// <summary>
+        /// Paints arranged spans at 'origin': each one's icon in its colour, then its text as a LABEL.
+        /// </summary>
+        void paint_spans(
+          const painter &paint,
+          std::span<const overlay_span> spans,
+          const overlay_arrangement &placed,
+          const math::vec2 &origin,
+          bool visible
+        ) {
+            const token_set &tokens = paint.tokens();
+            const f32 icon = tokens.px(metric::ICON_STATUS);
+            for (usize index = 0; index < placed.count && index < spans.size(); ++index) {
+                const overlay_span &span = spans[index];
+                const rect area{origin + placed.spans[index].min, origin + placed.spans[index].max};
+                const f32 lead = span_lead(span, tokens);
+                // A span cut narrower than its icon (fit_line) shows neither icon nor text.
+                if (visible && !span.icon.empty() && area.width() >= icon) {
+                    const math::vec2 corner(area.min.x, centre_in(area.min.y, area.height(), icon));
+                    paint.icon(span.icon, corner, icon, span.colour);
+                }
+                label({span.text, span.role, span.colour}, rect{math::vec2(area.min.x + lead, area.min.y), area.max});
+            }
+        }
+
+        /// <summary>
+        /// Fits a one-line banner's arranged spans into 'width' when they run past it (a narrow panel, a long prefab
+        /// path), relative to the banner's left edge: the trailing spans go to the right edge before the padding,
+        /// whole while they fit and never left of the left padding; the leading spans end a gap before the first of
+        /// them, the last ones giving up their width first. paint_spans draws a cut span with an ellipsis (the label's)
+        /// and one left without width not at all. The arrangement then has 'width'.
+        /// </summary>
+        void fit_line(
+          overlay_arrangement &placed,
+          std::span<const overlay_span> spans,
+          f32 width,
+          f32 padding,
+          f32 gap
+        ) noexcept {
+            const usize count = std::min(placed.count, spans.size());
+            const f32 left = padding;
+            f32 right = std::max(left, width - padding);
+            for (usize index = count; index > 0; --index) {
+                const usize at = index - 1;
+                if (!spans[at].trailing) {
+                    continue;
+                }
+                rect &span = placed.spans[at];
+                const f32 start = std::max(left, right - span.width());
+                span = rect{math::vec2(start, span.min.y), math::vec2(std::max(start, right), span.max.y)};
+                right = std::max(left, start - gap);
+            }
+            for (usize index = 0; index < count; ++index) {
+                if (spans[index].trailing) {
+                    continue;
+                }
+                rect &span = placed.spans[index];
+                span.min.x = std::min(span.min.x, right);
+                span.max.x = std::clamp(span.max.x, span.min.x, right);
+            }
+            placed.size.x = width;
+        }
+
+        [[nodiscard]] widget_options overlay_options() noexcept {
+            // Never hovered: a card or banner over a picture leaves the pointer to the picture under it.
+            return detail::frame_options(widget_kind::OVERLAY);
+        }
+
+        /// <summary>
+        /// Copies an overlay's key into its own storage, cut at a character boundary where it is longer; returns the
+        /// bytes kept.
+        /// </summary>
+        usize copy_overlay_key(std::string_view key, std::array<char, MAX_OVERLAY_KEY> &storage) noexcept {
+            usize length = std::min(key.size(), storage.size());
+            while (length > 0 && length < key.size() && (static_cast<u8>(key[length]) & 0xC0u) == 0x80u) {
+                --length;
+            }
+            std::copy_n(key.data(), length, storage.data());
+            return length;
+        }
+    }
+
+    std::string_view to_string(overlay_corner corner) noexcept {
+        switch (corner) {
+            case overlay_corner::TOP_LEFT:
+                return "top_left";
+            case overlay_corner::TOP_RIGHT:
+                return "top_right";
+            case overlay_corner::BOTTOM_LEFT:
+                return "bottom_left";
+            case overlay_corner::BOTTOM_RIGHT:
+                return "bottom_right";
+            default:
+                return {};
+        }
+    }
+
+    rect place_overlay(const overlay_anchor &anchor, const math::vec2 &size, const token_set &tokens) noexcept {
+        const auto offset_of = [&tokens](f32 base) noexcept {
+            return std::isfinite(base) ? std::round(base * tokens.scale) : 0.0f;
+        };
+        const math::vec2 offset(offset_of(anchor.offset.x), offset_of(anchor.offset.y));
+        const bool right = anchor.corner == overlay_corner::TOP_RIGHT || anchor.corner == overlay_corner::BOTTOM_RIGHT;
+        const bool bottom = anchor.corner == overlay_corner::BOTTOM_LEFT ||
+          anchor.corner == overlay_corner::BOTTOM_RIGHT;
+        const f32 x = right ? anchor.area.max.x - offset.x - size.x : anchor.area.min.x + offset.x;
+        const f32 y = bottom ? anchor.area.max.y - offset.y - size.y : anchor.area.min.y + offset.y;
+        return rect::at(math::vec2(std::round(x), std::round(y)), size);
+    }
+
+    overlay_arrangement arrange_overlay(
+      std::span<const overlay_span> spans,
+      const math::vec2 &padding,
+      f32 lineGap,
+      f32 width,
+      const text_metrics &metrics,
+      const token_set &tokens
+    ) {
+        overlay_arrangement placed = {};
+        const usize count = std::min(spans.size(), MAX_OVERLAY_SPANS);
+        const f32 gap = tokens.px(metric::GAP_ROW);
+        std::array<math::vec2, MAX_OVERLAY_SPANS> sizes = {};
+        for (usize index = 0; index < count; ++index) {
+            const overlay_span &span = spans[index];
+            const math::vec2 text = metrics.measure(span.role, span.text);
+            const f32 icon = span.icon.empty() ? 0.0f : tokens.px(metric::ICON_STATUS);
+            sizes[index] = math::vec2(span_lead(span, tokens) + text.x, std::max(text.y, icon));
+        }
+
+        // The lines: [first, end) of the spans, the widest of them and their heights.
+        f32 widest = 0.0f;
+        f32 height = 0.0f;
+        usize lineCount = 0;
+        usize first = 0;
+        while (first < count) {
+            usize end = first + 1;
+            while (end < count && !spans[end].lineBreak) {
+                ++end;
+            }
+            f32 lineWidth = 0.0f;
+            f32 lineHeight = 0.0f;
+            for (usize index = first; index < end; ++index) {
+                lineWidth += sizes[index].x + (index > first ? gap : 0.0f);
+                lineHeight = std::max(lineHeight, sizes[index].y);
+            }
+            widest = std::max(widest, lineWidth);
+            height += lineHeight + (lineCount > 0 ? lineGap : 0.0f);
+            ++lineCount;
+            first = end;
+        }
+        // Whole pixels, so an overlay placed with one corner on a whole pixel has all four there.
+        placed.size = math::vec2(
+          std::ceil(std::max(width, widest + padding.x * 2.0f)),
+          std::ceil(height + padding.y * 2.0f)
+        );
+
+        // Each line's leading spans from the left, its trailing ones right-aligned before the padding.
+        f32 top = padding.y;
+        first = 0;
+        while (first < count) {
+            usize end = first + 1;
+            while (end < count && !spans[end].lineBreak) {
+                ++end;
+            }
+            f32 lineHeight = 0.0f;
+            for (usize index = first; index < end; ++index) {
+                lineHeight = std::max(lineHeight, sizes[index].y);
+            }
+            f32 x = padding.x;
+            for (usize index = first; index < end; ++index) {
+                if (spans[index].trailing) {
+                    continue;
+                }
+                const f32 y = top + std::floor((lineHeight - sizes[index].y) * 0.5f);
+                placed.spans[index] = rect::at(math::vec2(x, y), sizes[index]);
+                x += sizes[index].x + gap;
+            }
+            f32 right = placed.size.x - padding.x;
+            for (usize index = end; index > first; --index) {
+                const usize at = index - 1;
+                if (!spans[at].trailing) {
+                    continue;
+                }
+                const f32 y = top + std::floor((lineHeight - sizes[at].y) * 0.5f);
+                placed.spans[at] = rect::at(math::vec2(right - sizes[at].x, y), sizes[at]);
+                right -= sizes[at].x + gap;
+            }
+            top += lineHeight + lineGap;
+            first = end;
+        }
+        placed.count = count;
+        return placed;
+    }
+
+    math::vec2 banner_padding(tone emphasis, const token_set &tokens) noexcept {
+        const math::vec2 base = emphasis == tone::PLAY ? PLAY_BANNER_PADDING : PREFAB_BANNER_PADDING;
+        return math::vec2(scaled_px(base.x, tokens), scaled_px(base.y, tokens));
+    }
+
+    f32 banner_height(
+      tone emphasis,
+      std::span<const overlay_span> spans,
+      const text_metrics &metrics,
+      const token_set &tokens
+    ) {
+        const math::vec2 padding = banner_padding(emphasis, tokens);
+        const f32 arranged = arrange_overlay(spans, padding, 0.0f, 0.0f, metrics, tokens).size.y;
+        // Every tone but PLAY draws as PREFAB (banner_props), and takes the mockup's prefab banner height: its CSS line
+        // box is taller than the roles' own line heights (25 px of spans and padding at 100 %, against its 28).
+        if (emphasis == tone::PLAY) {
+            return arranged;
+        }
+        return std::max(arranged, scaled_px(PREFAB_BANNER_HEIGHT, tokens));
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // overlay_card
+
+    overlay_card::overlay_card(std::string_view key, const overlay_card_props &props) :
+        mProps(props) {
+        CONJURE_ASSERT(key.size() <= MAX_OVERLAY_KEY, "an overlay_card's key is at most MAX_OVERLAY_KEY bytes");
+        mKeyLength = copy_overlay_key(key, mKey);
+    }
+
+    overlay_card::~overlay_card() {
+        kit_context &kit = require_kit();
+        const token_set &tokens = kit.tokens();
+        const bool chip = mProps.look == overlay_look::CHIP;
+        const math::vec2 base = chip ? CHIP_PADDING : CARD_PADDING;
+        const math::vec2 padding(scaled_px(base.x, tokens), scaled_px(base.y, tokens));
+        const std::span<const overlay_span> spans(mSpans.data(), mCount);
+        const overlay_arrangement placed = arrange_overlay(
+          spans,
+          padding,
+          scaled_px(OVERLAY_LINE_GAP, tokens),
+          0.0f,
+          kit.metrics(),
+          tokens
+        );
+        const rect bounds = place_overlay(mProps.anchor, placed.size, tokens);
+        // A card over a picture is no item of the window's flow: the layout cursor stays where it was.
+        const layout_guard layout;
+        widget_scope scope(std::string_view(mKey.data(), mKeyLength), bounds, overlay_options());
+        scope.describe(colour_token::OVERLAY, colour_token::LINE, colour_token::BODY_TEXT, type_role::MONO_SMALL);
+        const painter paint = scope.paint();
+        if (scope.visible()) {
+            // The 1 px line edge keeps the card apart from an empty picture: the overlay fill alone lies 0 to 2.7 in
+            // CIEDE2000 from some built-in backdrops (High contrast's black on black), the line at least 7.3 from the
+            // card over every stop of all six (3.16.12, the v8 images). A chip's fill is the overlay colour made
+            // opaque: at the mockup's 82 to 90 % the scene's lines showed through behind its one line (the camera
+            // frame's dashes in the cursor chip, the v11 images). A card keeps the theme's overlay, translucent as the
+            // mockup's stats card and as the view-axes disc, so the Theme editor's overlay alpha reaches them.
+            const f32 radius = tokens.px(chip ? metric::RADIUS_CONTROL : metric::RADIUS_GROUP);
+            theme_colour fill = tokens.colour(colour_token::OVERLAY);
+            if (chip) {
+                fill.a = 255;
+            }
+            paint.fill_colour(bounds, fill, radius);
+            paint.stroke(bounds, colour_token::LINE, radius);
+        }
+        paint_spans(paint, spans, placed, bounds.min, scope.visible());
+    }
+
+    void overlay_card::span(const overlay_span &span) {
+        CONJURE_ASSERT(mCount < MAX_OVERLAY_SPANS, "an overlay_card holds at most MAX_OVERLAY_SPANS spans");
+        if (mCount >= MAX_OVERLAY_SPANS) {
+            return;
+        }
+        mSpans[mCount] = span;
+        ++mCount;
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // banner
+
+    banner::banner(std::string_view key, const banner_props &props) :
+        mProps(props) {
+        CONJURE_ASSERT(key.size() <= MAX_OVERLAY_KEY, "a banner's key is at most MAX_OVERLAY_KEY bytes");
+        mKeyLength = copy_overlay_key(key, mKey);
+    }
+
+    banner::~banner() {
+        kit_context &kit = require_kit();
+        const token_set &tokens = kit.tokens();
+        const bool play = mProps.emphasis == tone::PLAY;
+        const colour_token fill = play ? colour_token::PLAY_SOFT : colour_token::PREFAB_SOFT;
+        const colour_token line = play ? colour_token::CLEAR : colour_token::PREFAB_LINE;
+        const colour_token text = play ? colour_token::PLAY_TEXT : colour_token::STRONG;
+        const math::vec2 padding = banner_padding(mProps.emphasis, tokens);
+        const std::span<const overlay_span> spans(mSpans.data(), mCount);
+        overlay_arrangement placed = arrange_overlay(spans, padding, 0.0f, 0.0f, kit.metrics(), tokens);
+
+        std::optional<rect> bounds = std::nullopt;
+        std::optional<layout_guard> layout = std::nullopt;
+        // A prefab banner is at least the mockup's height, its spans centred in it (banner_height).
+        math::vec2 size(placed.size.x, banner_height(mProps.emphasis, spans, kit.metrics(), tokens));
+        if (mProps.anchor.has_value()) {
+            // Over a picture, as a card: no item of the window's flow, so the layout cursor stays where it was.
+            bounds = place_overlay(*mProps.anchor, size, tokens);
+            layout.emplace();
+        } else {
+            // Across the line in the flow: the width left, or what the layout host gives a widget of width 0; spans
+            // wider than that are cut to fit it.
+            size.x = kit.host() == nullptr ? std::max(0.0f, available_width()) : 0.0f;
+        }
+        const std::string_view key(mKey.data(), mKeyLength);
+        detail::with_scope(key, bounds, size, overlay_options(), [&](widget_scope &scope) {
+            // The spans are laid at explicit rectangles: the layout cursor stays below the banner.
+            const layout_guard spansLayout;
+            const rect &area = scope.bounds();
+            if (area.width() > placed.size.x) {
+                // The trailing spans go to the banner's own right edge.
+                placed = arrange_overlay(spans, padding, 0.0f, area.width(), kit.metrics(), tokens);
+            } else if (area.width() < placed.size.x) {
+                // Narrower than its spans: they are cut to lie inside it, the trailing ones kept whole first.
+                fit_line(placed, spans, area.width(), padding.x, tokens.px(metric::GAP_ROW));
+            }
+            scope.describe(fill, line, text, type_role::BODY);
+            const painter paint = scope.paint();
+            if (scope.visible()) {
+                const f32 radius = tokens.px(metric::RADIUS_CONTROL);
+                paint.fill(area, fill, radius);
+                paint.stroke(area, line, radius);
+            }
+            const f32 lift = std::floor(std::max(0.0f, area.height() - placed.size.y) * 0.5f);
+            paint_spans(paint, spans, placed, area.min + math::vec2(0.0f, lift), scope.visible());
+        });
+    }
+
+    void banner::span(const overlay_span &span) {
+        CONJURE_ASSERT(mCount < MAX_OVERLAY_SPANS, "a banner holds at most MAX_OVERLAY_SPANS spans");
+        if (mCount >= MAX_OVERLAY_SPANS) {
+            return;
+        }
+        // A banner is one line.
+        mSpans[mCount] = span;
+        mSpans[mCount].lineBreak = false;
+        ++mCount;
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Pictures
+
+    namespace {
+        // What a shipped game shows behind its picture where it draws nothing: the game's own black, data rather than
+        // a theme colour, as a colour swatch's value is.
+        constexpr theme_colour GAME_BLACK = {0, 0, 0, 255};
+    }
+
+    picture_reply picture(std::string_view key, const picture_props &props, const std::optional<rect> &bounds) {
+        kit_context &kit = require_kit();
+        widget_options options = detail::frame_options(widget_kind::PICTURE);
+        if (props.input == picture_input::SURFACE) {
+            // Every button holds and presses it, the keyboard never reaches it (keys the game reads would activate
+            // it), and what is drawn over it later (a gizmo's handle) may take the pointer.
+            options = detail::options_of(widget_kind::PICTURE);
+            options.buttons = mouse_button_flags::ALL;
+            options.focusable = false;
+            options.allowOverlap = true;
+        }
+        math::vec2 size(0.0f, 0.0f);
+        if (!bounds.has_value()) {
+            const math::vec2 available = available_size();
+            size = math::vec2(std::max(0.0f, available.x), std::max(0.0f, available.y));
+        }
+        return detail::with_scope(key, bounds, size, options, [&](widget_scope &scope) {
+            const token_set &tokens = kit.tokens();
+            const rect &area = scope.bounds();
+            const colour_token border = props.playBorder ? colour_token::PLAY : colour_token::CLEAR;
+            // The backdrop is a chrome fill or data, neither a colour token: the record names the border alone.
+            scope.describe(colour_token::CLEAR, border, colour_token::CLEAR, type_role::BODY);
+            if (scope.visible()) {
+                const painter paint = scope.paint();
+                if (props.backdrop == picture_backdrop::VIEWPORT) {
+                    (void) paint.fill(area, fill_token::VIEWPORT);
+                } else if (props.backdrop == picture_backdrop::BLACK) {
+                    paint.fill_colour(area, GAME_BLACK);
+                }
+                paint.image(props.texture, area, props.uvMin, props.uvMax);
+                if (props.playBorder) {
+                    paint.stroke(area, colour_token::PLAY, 0.0f, tokens.px(metric::OVERLINE));
+                }
+            }
+            picture_reply reply = {};
+            reply.bounds = area;
+            reply.hovered = scope.hovered();
+            reply.held = scope.held();
+            reply.pressed = scope.pressed();
+            return reply;
+        });
+    }
+}

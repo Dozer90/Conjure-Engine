@@ -1,0 +1,15 @@
+{
+  "setup": [],
+  "request": {
+    "cmd": "editor.preferences.get",
+    "args": {}
+  },
+  "expect": {
+    "ok": true,
+    "result": {
+      "activeTheme": "Midnight",
+      "uiScale": 100,
+      "codeLigatures": true
+    }
+  }
+}

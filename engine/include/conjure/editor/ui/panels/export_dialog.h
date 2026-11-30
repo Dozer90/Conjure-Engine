@@ -8,16 +8,26 @@
 
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 
 // The export dialog: the output directory, the project.export command and the progress events it emits. An
 // export is always a Distribution export, so there is no configuration to choose (code sweep F650). Each dialog
 // owns its export's state; the event client and response sink it registers are released when the export completes
-// or the dialog is destroyed, whichever comes first.
+// or the dialog is destroyed, whichever comes first. It is drawn with the widget kit alone
+// (docs/design/04b_editor_widget_kit.md 3.16.11): the directory field, the Export button, a progress bar while the
+// export runs and the status line.
 
 namespace conjure::editor::ui {
 
     class CONJURE_API export_dialog final : public editor_panel {
+        public:
+            /// <summary>
+            /// The kit keys of the directory field (its id is kit::field_id of it) and of the Export button.
+            /// </summary>
+            static constexpr std::string_view DIRECTORY_KEY = "directory";
+            static constexpr std::string_view EXPORT_KEY = "export";
+
         private:
             // Shared with the callbacks the export registers, so a late callback never touches a dead dialog.
             struct export_state;
@@ -28,6 +38,7 @@ namespace conjure::editor::ui {
             std::string mStatus = "";
             f32 mProgress = 0.0f;
             bool mRunning = false;
+            bool mFailed = false;                       // the last export ended in an error: mStatus says which
 
         public:
             export_dialog();
@@ -35,7 +46,13 @@ namespace conjure::editor::ui {
 
         public:
             void update(editor_context &context) override;
-            void draw_contents(editor_context &context) override;
+
+            /// <summary>
+            /// The directory field (DIRECTORY_KEY), Export (EXPORT_KEY, disabled while an export runs), the
+            /// progress of the running export and the status of the last one; without a project, a hint alone.
+            /// Drawn with the kit alone: nothing without a current kit context.
+            /// </summary>
+            void draw_contents(editor_context &context, kit::panel_shell &shell) override;
 
             [[nodiscard]] bool is_running() const noexcept {
                 return mRunning;
@@ -43,6 +60,14 @@ namespace conjure::editor::ui {
 
             [[nodiscard]] const std::string &status() const noexcept {
                 return mStatus;
+            }
+
+            /// <summary>
+            /// True when the last export ended in an error (status() says which; it is drawn as a problem, in the
+            /// error colour), until the next export starts.
+            /// </summary>
+            [[nodiscard]] bool failed() const noexcept {
+                return mFailed;
             }
 
             /// <summary>

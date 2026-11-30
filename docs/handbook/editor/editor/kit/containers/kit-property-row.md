@@ -1,0 +1,124 @@
+---
+kind: class
+---
+
+[Editor](../../../../editor.md) → [User Interface](../../../user-interface.md) → [containers.h](../containers.md)
+
+# kit::property_row
+<!-- doc-template:type -->
+
+|---|---|
+| Type | Class |
+| Namespace | `conjure::editor::kit` |
+| Include File Path | `engine/include/conjure/editor/kit/containers.h` |
+| Source File Path | `engine/src/editor/kit/containers.cpp` |
+| API ↗ | [The editor](../../../../../api/editor/index.md) |
+
+## Syntax
+
+```cpp
+class CONJURE_API property_row final : public layout_host
+```
+
+## Inheritance Hierarchy
+
+
+[`kit::layout_host`](../widget/kit-layout-host.md) → `kit::property_row`
+
+## Constructors
+
+<table class="member-table">
+<thead><tr><th>Access</th><th>Signature</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td>public</td><td><code class="signature">property_row(
+    <a href="kit-property-section.html">property_section</a> &amp;section,
+    std::string_view key,
+    <span class="k">const</span> <a href="kit-property-row-props.html">property_row_props</a> &amp;props);</code></td><td>Submits the row on the section&#x27;s next line (the section must be open; a row inside another asserts) and makes it the layout host.</td></tr>
+</tbody>
+</table>
+
+## Destructors
+
+<table class="member-table">
+<thead><tr><th>Access</th><th>Signature</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td>public</td><td><code class="signature">~property_row() <span class="k">override</span>;</code></td><td>Gives the layout host back to the section.</td></tr>
+</tbody>
+</table>
+
+## Variables
+
+<table class="variable-table">
+<thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td>private</td><td><code class="signature">mBounds</code></td><td><code class="signature"><a href="../layout/kit-rect.html">rect</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mCursor</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mFieldMarks</code></td><td><code class="signature"><a href="../widget.html#symbol-kit-field-mark-flags">field_mark_flags</a></code></td><td><code class="signature">field_<wbr>mark_<wbr>flags::<wbr>NONE</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mLineHeight</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mPinPressed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mPlaced</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Previous<wbr>Host</code></td><td><code class="signature"><a href="../widget/kit-layout-host.html">layout_host</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSection</code></td><td><code class="signature"><a href="kit-property-section.html">property_section</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSlots</code></td><td><code class="signature"><a href="kit-property-row-slots.html">property_row_slots</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+</tbody>
+</table>
+
+## Functions
+
+### Public
+
+#### `bounds` {#function-bounds}
+
+<div class="function-declaration" id="function-bounds-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../layout/kit-rect.html">rect</a> &amp;bounds() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The whole row (every value line).</p>
+
+#### `field_marks` {#function-field-marks}
+
+<div class="function-declaration" id="function-field-marks-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../widget.html#symbol-kit-field-mark-flags">field_mark_flags</a> field_marks() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The marks the row&#x27;s fields take: <code>PERSISTED</code> when <code>marks.persisted</code>, <code>READ_ONLY</code> for a read-only row, <code>MIXED</code> for a mixed one. Pass them in the fields&#x27; props (or with others: marks | <code>INVALID</code>).</p>
+
+#### `line` {#function-line}
+
+<div class="function-declaration" id="function-line-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../layout/kit-rect.html">rect</a> line(
+    <a href="../../../../engine/core/types.html#symbol-u32">u32</a> index) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The values&#x27; slot of value line <code>index</code> (<code>ROW</code> tall); the last line for an index past the end.</p>
+
+#### `note` {#function-note}
+
+<div class="function-declaration" id="function-note-1"><pre><code><span class="k">void</span> note(
+    std::string_view text,
+    <a href="../tokens.html#symbol-kit-colour-token">colour_token</a> colour = colour_token::FAINT);</code></pre></div>
+
+<p>An inline note after the values placed so far (&quot;changed by play&quot;): <code>CAPTION</code> in <code>colour</code>, in the rest of the first value line, ellipsised.</p>
+
+#### `pin_pressed` {#function-pin-pressed}
+
+<div class="function-declaration" id="function-pin-pressed-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> pin_pressed() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True in the frame the row&#x27;s pin was pressed (never while covered).</p>
+
+#### `place` {#function-place}
+
+<div class="function-declaration" id="function-place-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../layout/kit-rect.html">rect</a> place(
+    <span class="k">const</span> <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;size) <span class="k">override</span>;</code></pre></div>
+
+<p>The next value&#x27;s rectangle on the first value line: after <code>GAP_ROW</code> (from the second value on), <code>size.x</code> wide (0: the rest of the line), <code>size.y</code> tall centred on the line.</p>
+
+#### `slots` {#function-slots}
+
+<div class="function-declaration" id="function-slots-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="kit-property-row-slots.html">property_row_slots</a> &amp;slots() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The row&#x27;s slots.</p>
+
+#### `values` {#function-values}
+
+<div class="function-declaration" id="function-values-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../layout/kit-rect.html">rect</a> &amp;values() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The values&#x27; slot across every line.</p>
+
+<!-- doc-content:notes:start -->
+
+<!-- doc-content:notes:end -->

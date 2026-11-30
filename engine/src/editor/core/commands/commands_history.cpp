@@ -119,6 +119,14 @@ namespace conjure::editor::support {
 
         core::result<command_outcome> history_clear(command_invocation &invocation) {
             undo_stack &stack = invocation.context.undo();
+            if (stack.frozen()) {
+                // As undo and redo (04b 3.16.12): play.stop pushes what the session kept onto the stack it froze, so
+                // the history is left as it was until then.
+                return core::make_error(
+                  protocol_error_code::WRONG_PLAY_STATE,
+                  "the undo stack is frozen while playing"
+                );
+            }
             if (stack.has_open_transaction()) {
                 return core::make_error(
                   protocol_error_code::INVALID_REQUEST,
@@ -171,7 +179,7 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "history.clear",
-            "Forgets every undo entry.",
+            "Forgets every undo entry; refused while play freezes the stack.",
             R"({"type":"object"})",
             R"({"type":"object","properties":{"cleared":{"type":"integer"}}})",
             command_flags::NONE,

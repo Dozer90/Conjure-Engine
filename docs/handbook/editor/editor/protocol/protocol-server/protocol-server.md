@@ -83,7 +83,7 @@ class CONJURE_API protocol_server
     <a href="../../../../engine/core/types.html#symbol-u32">u32</a> clientId,
     std::string_view presented) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Decides the <code>session.hello</code> of a client that already passed the handshake (the command handler calls it); the last accepted hello decides what the client may do. On a transport that requires a token: <code>false</code> when <code>presented</code> is neither token, and the client keeps the access it had; otherwise the client gets what the token grants, which lowers a full-control client that presents the inspect token and raises an inspect-only one that presents the other. On a transport that requires none: always <code>true</code>, and a client that presents one of the tokens all the same gets what it grants, so a client can restrict itself; any other text leaves it as it was. True for a client id no transport knows: an in-process client (an --exec file, the UI) is trusted with any token or none.</p>
+<p>Decides the <code>session.hello</code> of a client that already passed the handshake (the command handler calls it); the last accepted hello decides what the client may do. On a transport that requires a token: <code>false</code> when <code>presented</code> is neither token, and the client keeps the access it had; otherwise the client gets what the token grants, which lowers a full-control client that presents the inspect token and raises an inspect-only one that presents the other. On a transport that requires none: always <code>true</code>, and a client that presents one of the tokens all the same gets what it grants, so a client can restrict itself; any other text leaves it as it was. True for a client id no transport knows: an in-process client (an --exec file, the <code>UI</code>) is trusted with any token or none.</p>
 
 #### `access_of` {#function-access-of}
 
@@ -105,6 +105,12 @@ class CONJURE_API protocol_server
     std::unique_ptr&lt;<a href="../protocol-transport/protocol-transport.html">protocol_transport</a>&gt; transport);</code></pre></div>
 
 <p>Adds and starts a transport (tests add a <code><a href="../loopback-transport/loopback-transport.html">loopback_transport</a></code>). <code>A</code> <code>TCP</code> transport added while no token is set gets generated ones, as in <code><a href="#function-start-1">start</a>()</code>.</p>
+
+#### `agent_count` {#function-agent-count}
+
+<div class="function-declaration" id="function-agent-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-usize">usize</a> agent_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Connected agents: the <code>TCP</code> and stdio clients from the <code><a href="#function-poll-1">poll</a>()</code> that accepted them until the <code><a href="#function-poll-1">poll</a>()</code> that reports them closed, less any the server is disconnecting (an oversized line, a failed handshake, a backlog past the limit). <code>A</code> client that must present a token (every <code>TCP</code> client, a stdio one when a token was set) counts only once its <code>session.hello</code> carried one (<code>client_state::authenticated</code>), so a connection that sends nothing is not an agent. In-process loopback clients (the AI session panel, tests) are not agents. The status bar shows it (&quot;Connected&quot;, &quot;AI port 47820, 1 client&quot;), <code>editor.state</code> as &quot;agents&quot;.</p>
 
 #### `audit` {#function-audit}
 
@@ -132,6 +138,8 @@ class CONJURE_API protocol_server
 #### `client_count` {#function-client-count}
 
 <div class="function-declaration" id="function-client-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-usize">usize</a> client_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Connected clients of every transport, in-process loopback clients included.</p>
 
 #### `contains_token` {#function-contains-token}
 
@@ -208,7 +216,7 @@ class CONJURE_API protocol_server
 <div class="function-declaration" id="function-send-1"><pre><code><span class="k">void</span> send(
     <span class="k">const</span> <a href="../protocol-message/protocol-response.html">protocol_response</a> &amp;response);</code></pre></div>
 
-<p>Queues a response for its client (<code>clientId</code> 0 is the local UI: nothing is sent).</p>
+<p>Queues a response for its client (<code>clientId</code> 0 is the local <code>UI</code>: nothing is sent).</p>
 
 #### `set_inspect_token` {#function-set-inspect-token}
 

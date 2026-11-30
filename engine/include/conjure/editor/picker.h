@@ -5,6 +5,7 @@
 #include "conjure/core/math.h"
 #include "conjure/core/types.h"
 #include "conjure/core/uuid.h"
+#include "conjure/ecs/component.h"
 #include "conjure/ecs/entity.h"
 #include "conjure/scene/scene.h"
 
@@ -80,6 +81,40 @@ namespace conjure::editor {
     /// box around their position. Entities without a transform are skipped.
     /// </summary>
     [[nodiscard]] CONJURE_API std::vector<pick_candidate> gather_pick_candidates(const scene::scene &scene);
+
+    /// <summary>
+    /// One entity's part of gather_pick_candidates: the world bounds a click picks it by (its candidate's
+    /// worldBounds), without walking the scene; nullopt for an entity the gather skips (inactive, without a world
+    /// transform, or with nothing drawn or framed). The Scene view outlines its selection with these.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::optional<math::aabb> pick_bounds(const scene::scene &scene, ecs::entity entity);
+
+    /// <summary>
+    /// The components that make an entity pickable (a mesh renderer, a sprite, a camera, a light), by id in a scene's
+    /// registry; an invalid id for one whose module is not loaded.
+    /// </summary>
+    struct pick_components {
+        ecs::component_id mesh = {};
+        ecs::component_id sprite = {};
+        ecs::component_id camera = {};
+        ecs::component_id light = {};
+    };
+
+    /// <summary>
+    /// The scene's pick_components, looked up in its registry (one lookup each, each under the registry's lock):
+    /// looked up once for many pick_bounds calls.
+    /// </summary>
+    [[nodiscard]] CONJURE_API pick_components pick_component_ids(const scene::scene &scene);
+
+    /// <summary>
+    /// pick_bounds with the components already looked up (pick_component_ids of the same scene): what a caller that
+    /// asks for many entities in one frame uses (the Scene view's selection outline).
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::optional<math::aabb> pick_bounds(
+      const scene::scene &scene,
+      const pick_components &components,
+      ecs::entity entity
+    );
 
     /// <summary>
     /// Picks among the candidates (see the header comment). With mode PHYSICS the candidates are ignored and

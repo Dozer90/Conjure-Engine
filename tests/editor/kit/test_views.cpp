@@ -1,0 +1,4244 @@
+#include "conjure/testing/doctest.h"
+
+#include "conjure/testing/allocation_scope.h"
+#include "conjure/testing/assert_capture.h"
+#include "conjure/testing/soft_raster.h"
+
+#include "kit/support/kit_test_support.h"
+#include "kit/text/bundled_font_support.h"
+
+#include "editor/kit/typography.h"
+#include "editor/kit/view_frame.h"
+
+#include "conjure/core/log.h"
+#include "conjure/core/math.h"
+#include "conjure/core/types.h"
+#include "conjure/editor/kit/controls.h"
+#include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/layout.h"
+#include "conjure/editor/kit/paint.h"
+#include "conjure/editor/kit/record.h"
+#include "conjure/editor/kit/tokens.h"
+#include "conjure/editor/kit/views.h"
+#include "conjure/editor/kit/widget.h"
+#include "conjure/editor/theme.h"
+
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <filesystem>
+#include <functional>
+#include <limits>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// views.h (docs/design/04b_editor_widget_kit.md 3.16.5): the pure layout of tree rows, log lines, table columns and the
+// empty state; the tree view's rows, selection, keyboard, drag and drop, rename and budget; the list view's log lines
+// (follow, the cut message's tooltip) and history entries; the table view's header (sort, resize) and rows; the empty
+// state; and that every one is drawn by the kit alone (zero canary vertices and zero stock items in six themes at 100
+// and 150 %) and allocates nothing in steady frames.
+
+using namespace conjure;
+using namespace conjure::editor;
+using namespace conjure::editor::kit;
+
+namespace {
+    constexpr std::array<std::string_view, 6> THEMES = {
+        "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
+    };
+    constexpr std::array<f32, 2> SCALES = {1.0f, 1.5f};
+
+    // A display wide enough for the mockup's Persist table (946 px, the bottom dock's left half).
+    constexpr math::vec2 TABLE_DISPLAY = math::vec2(1000.0f, 600.0f);
+
+    // Every row name a synthetic tree uses: views of any size draw the same texts, so their frames compare exactly.
+    constexpr std::array<std::string_view, 4> NAMES = {"Cell", "Board", "Camera", "GameState"};
+
+    // What a table row with a payload shows at the pointer while it is carried (the asset's path beside its uuid).
+    constexpr std::array<std::string_view, 4> DRAG_LABELS = {
+        "assets://cell", "assets://board", "assets://camera", "assets://game_state",
+    };
+
+    /*-----------------------------------------------------------------------*/
+    // Frames, input and windows
+
+    void frames(kit_test::kit_test_frame &frame, const std::function<void()> &body, i32 count = 1) {
+        for (i32 index = 0; index < count; ++index) {
+            (void) frame.frame(body);
+        }
+    }
+
+    /// <summary>
+    /// Lets ImGui's double-click time pass (20 frames at 1/60 s), so the next click is a single one.
+    /// </summary>
+    void wait(kit_test::kit_test_frame &frame, const std::function<void()> &body) {
+        frames(frame, body, 20);
+    }
+
+    /// <summary>
+    /// A left click at 'at': the pointer moves there, the button goes down in one frame and up in the next.
+    /// </summary>
+    void click(kit_test::kit_test_frame &frame, const math::vec2 &at, const std::function<void()> &body) {
+        frame.set_mouse(at, false);
+        frames(frame, body);
+        frame.set_mouse(at, true);
+        frames(frame, body);
+        frame.set_mouse(at, false);
+        frames(frame, body);
+    }
+
+    /// <summary>
+    /// A click with a modifier held (ImGuiMod_Ctrl, ImGuiMod_Shift or both).
+    /// </summary>
+    void click_with(
+      kit_test::kit_test_frame &frame,
+      const math::vec2 &at,
+      ImGuiKeyChord modifiers,
+      const std::function<void()> &body
+    ) {
+        if ((modifiers & ImGuiMod_Ctrl) != 0) {
+            kit_test::key(ImGuiMod_Ctrl, true);
+        }
+        if ((modifiers & ImGuiMod_Shift) != 0) {
+            kit_test::key(ImGuiMod_Shift, true);
+        }
+        click(frame, at, body);
+        kit_test::key(ImGuiMod_Ctrl, false);
+        kit_test::key(ImGuiMod_Shift, false);
+        frames(frame, body);
+    }
+
+    /// <summary>
+    /// A right click at 'at': the button goes down in one frame and up in the next.
+    /// </summary>
+    void right_click(kit_test::kit_test_frame &frame, const math::vec2 &at, const std::function<void()> &body) {
+        frame.set_mouse(at, false);
+        frames(frame, body);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        frames(frame, body);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        frames(frame, body);
+    }
+
+    /// <summary>
+    /// A key going down in one frame and up in the next, with modifiers held over both.
+    /// </summary>
+    void press(
+      kit_test::kit_test_frame &frame,
+      ImGuiKey which,
+      const std::function<void()> &body,
+      ImGuiKeyChord modifiers = 0
+    ) {
+        if ((modifiers & ImGuiMod_Shift) != 0) {
+            kit_test::key(ImGuiMod_Shift, true);
+            frames(frame, body);
+        }
+        kit_test::key(which, true);
+        frames(frame, body);
+        kit_test::key(which, false);
+        frames(frame, body);
+        if ((modifiers & ImGuiMod_Shift) != 0) {
+            kit_test::key(ImGuiMod_Shift, false);
+            frames(frame, body);
+        }
+    }
+
+    void enable_keyboard() {
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    }
+
+    [[nodiscard]] u32 active_id() {
+        return ImGui::GetCurrentContext()->ActiveId;
+    }
+
+    /// <summary>
+    /// The child window a view keyed 'key' opened in the last frame.
+    /// </summary>
+    [[nodiscard]] ImGuiWindow *view_window(kit_test::kit_test_frame &frame, std::string_view key) {
+        const record_item *item = frame.kit().record().find(key);
+        REQUIRE(item != nullptr);
+        REQUIRE(item->kind == widget_kind::CONTAINER);
+        for (ImGuiWindow *window : ImGui::GetCurrentContext()->Windows) {
+            if (window->ChildId == item->id && (window->Flags & ImGuiWindowFlags_ChildWindow) != 0) {
+                return window;
+            }
+        }
+        FAIL("the view's window is missing");
+        return nullptr;
+    }
+
+    /// <summary>
+    /// The recorded items of a kind, in submission order.
+    /// </summary>
+    [[nodiscard]] std::vector<record_item> items_of(kit_test::kit_test_frame &frame, widget_kind kind) {
+        std::vector<record_item> found = {};
+        for (const record_item &item : frame.kit().record().items()) {
+            if (item.kind == kind) {
+                found.push_back(item);
+            }
+        }
+        return found;
+    }
+
+    /// <summary>
+    /// The first recorded item of a kind whose text is 'text' or begins with it and a space.
+    /// </summary>
+    [[nodiscard]] const record_item *item_with(
+      kit_test::kit_test_frame &frame,
+      widget_kind kind,
+      std::string_view text
+    ) {
+        for (const record_item &item : frame.kit().record().items()) {
+            if (item.kind != kind) {
+                continue;
+            }
+            const std::string_view recorded = frame.kit().record().text_of(item);
+            const bool starts = recorded.size() > text.size() && recorded.substr(0, text.size()) == text &&
+              recorded[text.size()] == ' ';
+            if (recorded == text || starts) {
+                return &item;
+            }
+        }
+        return nullptr;
+    }
+
+    /// <summary>
+    /// The resize grips of a table's header (TABLE_HEADER items keyed "resize"), in submission order.
+    /// </summary>
+    [[nodiscard]] std::vector<record_item> all_grips(kit_test::kit_test_frame &frame) {
+        std::vector<record_item> found = {};
+        for (const record_item &item : frame.kit().record().items()) {
+            if (item.kind == widget_kind::TABLE_HEADER && frame.kit().record().key_of(item) == "resize") {
+                found.push_back(item);
+            }
+        }
+        return found;
+    }
+
+    /// <summary>
+    /// Bakes the bundled fonts, so texts draw glyphs (without fonts the typography draws none).
+    /// </summary>
+    void load_fonts(kit_test::kit_test_frame &frame) {
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        CONJURE_REQUIRE_OK(frame.kit().type().try_rebuild(kit_test::builtin("Midnight"), 1.0f, folders));
+    }
+
+    [[nodiscard]] math::vec2 centre_of(kit_test::kit_test_frame &frame, widget_kind kind, std::string_view text) {
+        const record_item *item = item_with(frame, kind, text);
+        REQUIRE(item != nullptr);
+        return item->bounds.centre();
+    }
+
+    [[nodiscard]] ImU32 packed(const theme_colour &colour) noexcept {
+        return IM_COL32(colour.r, colour.g, colour.b, colour.a);
+    }
+
+    [[nodiscard]] theme_colour colour_of(kit_test::kit_test_frame &frame, colour_token token) {
+        return frame.kit().tokens().colour(token);
+    }
+
+    /// <summary>
+    /// The colour of the pixel at a point, opaque.
+    /// </summary>
+    [[nodiscard]] theme_colour pixel_of(const testing::soft_raster &raster, const math::vec2 &at) {
+        const core::rgba8 pixel = raster.pixel(static_cast<u32>(at.x), static_cast<u32>(at.y));
+        return theme_colour{pixel.r, pixel.g, pixel.b, 255};
+    }
+
+    /// <summary>
+    /// True when two colours are one within two levels a channel (the rasteriser's fixed-point sampling).
+    /// </summary>
+    [[nodiscard]] bool same_colour(const theme_colour &left, const theme_colour &right) noexcept {
+        constexpr int SLACK = 2;
+        return std::abs(left.r - right.r) <= SLACK && std::abs(left.g - right.g) <= SLACK &&
+          std::abs(left.b - right.b) <= SLACK;
+    }
+
+    /// <summary>
+    /// The vertices of a draw list in exactly this colour whose position lies inside 'area' (edges included).
+    /// </summary>
+    [[nodiscard]] usize vertices_in(const ImDrawList &list, const theme_colour &colour, const rect &area) {
+        const ImU32 wanted = packed(colour);
+        usize count = 0;
+        for (const ImDrawVert &vertex : list.VtxBuffer) {
+            const bool across = vertex.pos.x >= area.min.x && vertex.pos.x <= area.max.x;
+            const bool down = vertex.pos.y >= area.min.y && vertex.pos.y <= area.max.y;
+            if (vertex.col == wanted && across && down) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    /// <summary>
+    /// The bounding rectangle of a draw list's vertices in exactly this colour inside 'area'; nullopt when none.
+    /// </summary>
+    [[nodiscard]] std::optional<rect> bounds_in(const ImDrawList &list, const theme_colour &colour, const rect &area) {
+        const ImU32 wanted = packed(colour);
+        std::optional<rect> found = std::nullopt;
+        for (const ImDrawVert &vertex : list.VtxBuffer) {
+            const bool across = vertex.pos.x >= area.min.x && vertex.pos.x <= area.max.x;
+            const bool down = vertex.pos.y >= area.min.y && vertex.pos.y <= area.max.y;
+            if (vertex.col != wanted || !across || !down) {
+                continue;
+            }
+            const math::vec2 at(vertex.pos.x, vertex.pos.y);
+            if (!found.has_value()) {
+                found = rect{at, at};
+                continue;
+            }
+            found->min = math::vec2(std::min(found->min.x, at.x), std::min(found->min.y, at.y));
+            found->max = math::vec2(std::max(found->max.x, at.x), std::max(found->max.y, at.y));
+        }
+        return found;
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // Fixtures
+
+    /// <summary>
+    /// What a tree reported over the frames since the last clear().
+    /// </summary>
+    struct tree_log {
+        std::vector<tree_select> selects = {};
+        std::vector<tree_toggle> toggles = {};
+        std::vector<usize> activates = {};
+        std::vector<usize> contexts = {};
+        std::vector<tree_drop> drops = {};
+        edit_result rename = {};
+
+        void take(const tree_view_events &events) {
+            if (events.select.has_value()) {
+                selects.push_back(*events.select);
+            }
+            if (events.toggle.has_value()) {
+                toggles.push_back(*events.toggle);
+            }
+            if (events.activate.has_value()) {
+                activates.push_back(*events.activate);
+            }
+            if (events.context.has_value()) {
+                contexts.push_back(*events.context);
+            }
+            if (events.drop.has_value()) {
+                drops.push_back(*events.drop);
+            }
+            rename.started = rename.started || events.rename.started;
+            rename.changed = rename.changed || events.rename.changed;
+            rename.committed = rename.committed || events.rename.committed;
+            rename.cancelled = rename.cancelled || events.rename.cancelled;
+        }
+
+        void clear() {
+            selects.clear();
+            toggles.clear();
+            activates.clear();
+            contexts.clear();
+            drops.clear();
+            rename = {};
+        }
+    };
+
+    /// <summary>
+    /// A synthetic flat row: one of NAMES, nothing trailing. Rows of any count draw the same texts.
+    /// </summary>
+    [[nodiscard]] tree_row synthetic_row(usize index) {
+        tree_row row = {};
+        row.name = NAMES[index % NAMES.size()];
+        row.icon = "entity.group";
+        return row;
+    }
+
+    /// <summary>
+    /// A tree over 'rows' (or, with 'count', over that many synthetic rows), with its log, the rows it drew last frame
+    /// and the requests to pass to it in the next frame (reveal, rename).
+    /// </summary>
+    struct tree_fixture {
+        std::vector<tree_row> rows = {};
+        usize count = 0;                        // synthetic rows when 'rows' is empty
+        tree_view_props props = {};
+        tree_log log = {};
+        std::string renameText = {};
+        std::optional<usize> renameRow = std::nullopt;
+        std::optional<usize> reveal = std::nullopt;
+        std::optional<usize> dragSource = std::nullopt;
+        std::optional<u64> dragKey = std::nullopt;
+        usize drawn = 0;                        // rows drawn in the last frame
+        usize cursor = NO_VIEW_ROW;
+        bool renameStart = false;
+        bool keyboard = false;
+        bool disabled = false;
+
+        [[nodiscard]] usize size() const noexcept {
+            return rows.empty() ? count : rows.size();
+        }
+
+        void draw() {
+            const disabled_scope off(disabled);
+            tree_view_props shown = props;
+            shown.rows = size();
+            tree_view tree("tree", shown);
+            if (reveal.has_value()) {
+                tree.reveal(*reveal);
+                reveal.reset();
+            }
+            if (renameRow.has_value()) {
+                tree.rename(*renameRow, renameText, renameStart);
+                renameStart = false;
+            }
+            drawn = 0;
+            while (tree.step()) {
+                for (usize index = tree.first(); index < tree.last(); ++index) {
+                    tree.row(index, rows.empty() ? synthetic_row(index) : rows[index]);
+                    ++drawn;
+                }
+            }
+            log.take(tree.events());
+            if (tree.events().rename.committed || tree.events().rename.cancelled) {
+                renameRow.reset();
+            }
+            dragSource = tree.drag_source();
+            dragKey = tree.drag_key();
+            cursor = tree.cursor();
+            keyboard = tree.has_keyboard();
+        }
+    };
+
+    /// <summary>
+    /// The mockup's hierarchy (3.16.3): the scene root, Camera with an entity pin, GameState changed, Board with 64
+    /// children and some of its cells, one selected with two pins and a change.
+    /// </summary>
+    [[nodiscard]] std::vector<tree_row> mockup_rows() {
+        std::vector<tree_row> rows = {};
+        rows.push_back({
+            .name = "grid_sweeper",
+            .icon = "entity.scene",
+            .hasChildren = true,
+            .expanded = true,
+            .heading = true,
+        });
+        rows.push_back({
+            .name = "Camera",
+            .icon = "entity.camera",
+            .badge = "entity",
+            .badgeIcon = "persist.pin",
+            .parent = 0,
+            .depth = 1,
+        });
+        rows.push_back({.name = "GameState", .icon = "entity.script", .parent = 0, .depth = 1, .changed = true});
+        rows.push_back({
+            .name = "Board",
+            .icon = "entity.group",
+            .count = "64",
+            .parent = 0,
+            .depth = 1,
+            .hasChildren = true,
+            .expanded = true,
+        });
+        rows.push_back({.name = "Cell", .icon = "entity.prefab", .parent = 3, .depth = 2});
+        rows.push_back({.name = "Cell (1)", .icon = "entity.prefab", .parent = 3, .depth = 2, .changed = true});
+        rows.push_back({
+            .name = "Cell (19)",
+            .icon = "entity.prefab",
+            .badge = "2 pinned",
+            .parent = 3,
+            .depth = 2,
+            .selected = true,
+            .changed = true,
+        });
+        rows.push_back({.name = "Cell (20)", .icon = "entity.prefab", .parent = 3, .depth = 2, .hasChildren = true});
+        rows.push_back({.name = "Disabled", .icon = "entity.group", .parent = 0, .depth = 1, .dimmed = true});
+        return rows;
+    }
+
+    /// <summary>
+    /// A list of log lines or history entries, with what the last frame pressed.
+    /// </summary>
+    struct list_fixture {
+        std::vector<log_line> lines = {};
+        std::vector<history_entry> entries = {};
+        list_view_props props = {};
+        std::optional<usize> pressed = std::nullopt;
+        std::optional<usize> reveal = std::nullopt;
+        usize drawn = 0;
+        bool atBottom = false;
+
+        void draw() {
+            list_view_props shown = props;
+            shown.rows = props.look == list_look::LOG ? lines.size() : entries.size();
+            list_view list(props.look == list_look::LOG ? "log" : "history", shown);
+            if (reveal.has_value()) {
+                list.reveal(*reveal);
+                reveal.reset();
+            }
+            atBottom = list.at_bottom();
+            drawn = 0;
+            while (list.step()) {
+                for (usize index = list.first(); index < list.last(); ++index) {
+                    if (props.look == list_look::LOG) {
+                        list.line(index, lines[index]);
+                    } else if (list.entry(index, entries[index])) {
+                        pressed = index;
+                    }
+                    ++drawn;
+                }
+            }
+        }
+    };
+
+    /// <summary>
+    /// The Persist table of the mockup (3.16.3): entity, value, the edit before to now, changed by, and an unpin icon
+    /// button, on the template "150 170 1fr 150 26".
+    /// </summary>
+    struct table_fixture {
+        std::array<table_column, 5> columns = {
+            table_column{.header = "Entity", .track = {slot_kind::FIXED, 150.0f}, .sortable = true, .resizable = true},
+            table_column{.header = "Value", .track = {slot_kind::FIXED, 170.0f}, .sortable = true},
+            table_column{.header = "Edit, before to now", .track = {slot_kind::FILL, 0.0f, 1.0f}},
+            table_column{.header = "Changed by", .track = {slot_kind::FIXED, 150.0f}, .resizable = true},
+            table_column{.header = "", .track = {slot_kind::FIXED, 26.0f}},
+        };
+        std::string_view key = "pins";
+        usize rows = 4;
+        usize synthetic = 0;                    // rows beyond the four of the mockup draw this many plain rows
+        table_view_props props = {};
+        std::optional<usize> pressed = std::nullopt;
+        std::optional<usize> unpinned = std::nullopt;
+        std::optional<usize> selected = std::nullopt;
+        table_sort sort = {};
+        usize drawn = 0;
+        bool sortChanged = false;
+        std::vector<usize> activates = {};
+        bool payloads = false;                  // each row carries NAMES[index % 4] (its DRAG_LABELS entry shown)
+        bool labelled = true;                   // false: the rows carry a payload without a label
+        bool disabled = false;                  // the whole table in a disabled scope
+
+        void draw() {
+            const disabled_scope off(disabled);
+            table_view_props shown = props;
+            shown.columns = columns;
+            shown.rows = synthetic > 0 ? synthetic : rows;
+            table_view table(key, shown);
+            sort = table.sort();
+            sortChanged = table.sort_changed();
+            drawn = 0;
+            while (table.step()) {
+                for (usize index = table.first(); index < table.last(); ++index) {
+                    table_row_props rowProps = {.selected = selected == index};
+                    if (payloads) {
+                        rowProps.payload = NAMES[index % NAMES.size()];
+                        rowProps.dragLabel = labelled ? DRAG_LABELS[index % DRAG_LABELS.size()] : std::string_view();
+                    }
+                    const table_row row(table, index, rowProps);
+                    if (row.activated()) {
+                        activates.push_back(index);
+                    }
+                    row.text(0, "Cell (19)");
+                    row.text(1, "transform.position", type_role::MONO);
+                    const std::array<text_run, 3> runs = {
+                        text_run{"(-1.5, -0.5, 0)", colour_token::FAINT},
+                        text_run{" -> ", colour_token::BODY_TEXT},
+                        text_run{"(-1.25, -0.5, 0)", colour_token::PERSIST},
+                    };
+                    row.runs(2, runs, type_role::LOG);
+                    row.text(3, "gizmo drag");
+                    const rect action = row.cell(4);
+                    const rect button = rect::at(
+                      math::vec2(action.min.x, centre_in(action.min.y, action.height(), 20.0f)),
+                      math::vec2(20.0f, 20.0f)
+                    );
+                    if (icon_button("unpin", {.icon = "action.remove", .label = "Unpin"}, button)) {
+                        unpinned = index;
+                    }
+                    if (row.pressed()) {
+                        pressed = index;
+                    }
+                    ++drawn;
+                }
+            }
+        }
+    };
+}
+
+TEST_SUITE("editor/kit/views") {
+
+    /*=======================================================================*/
+    // Pure layout
+
+    TEST_CASE("view_px - a size at 100 % at the tokens' scale, rounded to a whole pixel") {
+        token_set tokens = make_token_set(kit_test::builtin("Midnight"));
+        CHECK(view_px(VIEW_ROW_INSET, tokens) == 4.0f);
+        CHECK(view_px(VIEW_ROW_PADDING, tokens) == 8.0f);
+        tokens = make_token_set(kit_test::builtin("Midnight"), 1.5f);
+        CHECK(view_px(VIEW_ROW_INSET, tokens) == 6.0f);
+        CHECK(view_px(EMPTY_STATE_ICON, tokens) == 36.0f);
+        tokens = make_token_set(kit_test::builtin("Midnight"), 1.25f);
+        CHECK(view_px(VIEW_ROW_INSET, tokens) == 5.0f);
+        CHECK(view_px(VIEW_ROW_PADDING, tokens) == 10.0f);
+    }
+
+    TEST_CASE("to_string - select modes, drop places, list looks and sort directions") {
+        CHECK(to_string(select_mode::REPLACE) == "replace");
+        CHECK(to_string(select_mode::TOGGLE) == "toggle");
+        CHECK(to_string(select_mode::RANGE) == "range");
+        CHECK(to_string(select_mode::RANGE_ADD) == "range_add");
+        CHECK(to_string(select_mode::CLEAR) == "clear");
+        CHECK(to_string(static_cast<select_mode>(99)).empty());
+        CHECK(to_string(drop_place::BEFORE) == "before");
+        CHECK(to_string(drop_place::AFTER) == "after");
+        CHECK(to_string(drop_place::INSIDE) == "inside");
+        CHECK(to_string(drop_place::END) == "end");
+        CHECK(to_string(static_cast<drop_place>(99)).empty());
+        CHECK(to_string(list_look::LOG) == "log");
+        CHECK(to_string(list_look::HISTORY) == "history");
+        CHECK(to_string(static_cast<list_look>(99)).empty());
+        CHECK(to_string(sort_direction::NONE) == "none");
+        CHECK(to_string(sort_direction::ASCENDING) == "ascending");
+        CHECK(to_string(sort_direction::DESCENDING) == "descending");
+        CHECK(to_string(static_cast<sort_direction>(99)).empty());
+    }
+
+    TEST_CASE("arrange_tree_row - the mockup's hierarchy: fill 4 to 258, chevron at 10, icon at 26, name at 46") {
+        const fixed_text_metrics metrics;
+        const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
+        const rect area = rect::at(math::vec2(0.0f, 100.0f), math::vec2(262.0f, 22.0f));
+        // The root: a chevron, the scene icon and its name.
+        const tree_row root = {.name = "grid_sweeper", .icon = "entity.scene", .hasChildren = true, .heading = true};
+        const tree_row_parts top = arrange_tree_row(root, area, metrics, tokens);
+        CHECK(top.fill == rect{math::vec2(4.0f, 100.0f), math::vec2(258.0f, 122.0f)});
+        CHECK(top.chevron == rect{math::vec2(10.0f, 100.0f), math::vec2(20.0f, 122.0f)});
+        CHECK(top.icon == rect::at(math::vec2(26.0f, 104.0f), math::vec2(14.0f, 14.0f)));
+        CHECK(top.name.min.x == 46.0f);
+        CHECK(top.name.max.x == 250.0f);
+        CHECK(top.badge.empty());
+        CHECK(top.dot.empty());
+        // A child one level down: no chevron, the space kept; 16 px further in.
+        const tree_row child = {.name = "Camera", .icon = "entity.camera", .depth = 1};
+        const tree_row_parts camera = arrange_tree_row(child, area, metrics, tokens);
+        CHECK(camera.chevron.empty());
+        CHECK(camera.icon.min.x == 42.0f);
+        CHECK(camera.name.min.x == 62.0f);
+        // Two levels down (the cells of the Board).
+        const tree_row cell = {.name = "Cell", .icon = "entity.prefab", .depth = 2};
+        CHECK(arrange_tree_row(cell, area, metrics, tokens).icon.min.x == 58.0f);
+    }
+
+    TEST_CASE("arrange_tree_row - trailing parts from the end: the dot, the count, the badge and its icon") {
+        const fixed_text_metrics metrics;      // BODY: 7.2 px a character
+        const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
+        const rect area = rect::at(math::vec2(0.0f, 0.0f), math::vec2(262.0f, 22.0f));
+
+        // "2 pinned" and the change dot: the dot ends 8 inside the fill, the text 5 before it.
+        const tree_row pinned = {
+            .name = "Cell (19)",
+            .icon = "entity.prefab",
+            .badge = "2 pinned",
+            .depth = 2,
+            .changed = true,
+        };
+        const tree_row_parts parts = arrange_tree_row(pinned, area, metrics, tokens);
+        CHECK(parts.dot == rect::at(math::vec2(244.0f, 8.0f), math::vec2(6.0f, 6.0f)));
+        CHECK(parts.badge.max.x == doctest::Approx(239.0f));
+        CHECK(parts.badge.width() == doctest::Approx(8.0f * 7.2f));
+        CHECK(parts.name.max.x == doctest::Approx(parts.badge.min.x - 6.0f));
+        CHECK(parts.count.empty());
+        CHECK(parts.badgeIcon.empty());
+
+        // A pin and "entity": the icon 4 before its text, both ending 8 inside the fill.
+        const tree_row camera = {.name = "Camera", .badge = "entity", .badgeIcon = "persist.pin", .depth = 1};
+        const tree_row_parts pin = arrange_tree_row(camera, area, metrics, tokens);
+        CHECK(pin.badge.max.x == 250.0f);
+        CHECK(pin.badgeIcon.max.x == doctest::Approx(pin.badge.min.x - 4.0f));
+        CHECK(pin.badgeIcon.width() == 11.0f);
+        CHECK(pin.badgeIcon.min.y == 5.0f);
+        CHECK(pin.icon.empty());
+        CHECK(pin.name.min.x == 42.0f);
+
+        // A child count, then a dot after it: a gap of 5 to the dot.
+        const tree_row board = {.name = "Board", .count = "64", .depth = 1, .changed = true};
+        const tree_row_parts counted = arrange_tree_row(board, area, metrics, tokens);
+        CHECK(counted.count.max.x == 239.0f);
+        CHECK(counted.count.width() == doctest::Approx(2.0f * 7.2f));
+
+        // A count and a badge: GAP_ROW between them.
+        const tree_row both = {.name = "Board", .badge = "entity", .count = "64", .depth = 1};
+        const tree_row_parts pair = arrange_tree_row(both, area, metrics, tokens);
+        CHECK(pair.count.max.x == 250.0f);
+        CHECK(pair.badge.max.x == doctest::Approx(pair.count.min.x - 6.0f));
+    }
+
+    TEST_CASE("arrange_tree_row - at 150 %, and a row too narrow for its parts keeps no negative width") {
+        const fixed_text_metrics metrics(0.6f, 1.5f);
+        const token_set tokens = make_token_set(kit_test::builtin("Midnight"), 1.5f);
+        const rect area = rect::at(math::vec2(0.0f, 0.0f), math::vec2(393.0f, 33.0f));
+        const tree_row root = {.name = "grid_sweeper", .icon = "entity.scene", .hasChildren = true};
+        const tree_row_parts parts = arrange_tree_row(root, area, metrics, tokens);
+        CHECK(parts.fill.min.x == 6.0f);
+        CHECK(parts.chevron.min.x == 15.0f);
+        CHECK(parts.chevron.width() == 15.0f);
+        CHECK(parts.icon.min.x == 39.0f);
+        CHECK(parts.icon.width() == 21.0f);
+        CHECK(parts.name.min.x == 69.0f);
+
+        const rect narrow = rect::at(math::vec2(0.0f, 0.0f), math::vec2(40.0f, 22.0f));
+        const tree_row deep = {
+            .name = "Cell",
+            .icon = "entity.prefab",
+            .badge = "2 pinned",
+            .depth = 6,
+            .changed = true,
+        };
+        const tree_row_parts squeezed = arrange_tree_row(deep, narrow, metrics, tokens);
+        CHECK(squeezed.name.width() >= 0.0f);
+        CHECK(squeezed.fill.width() >= 0.0f);
+    }
+
+    TEST_CASE("arrange_log_line - time 12 cells, level 40, category 64, the message the rest, 10 apart") {
+        const fixed_text_metrics metrics;       // LOG: 11.5 px, 6.9 px a cell, as the mockup's
+        const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
+        CHECK(log_time_width(metrics) == doctest::Approx(82.8f));
+        const rect area = rect::at(math::vec2(947.0f, 650.0f), math::vec2(653.0f, 19.0f));
+        const log_line_columns columns = arrange_log_line(area, true, metrics, tokens);
+        CHECK(columns.time.min.x == doctest::Approx(957.0f));
+        CHECK(columns.time.width() == doctest::Approx(82.8f));
+        CHECK(columns.level.min.x == doctest::Approx(1049.8f));
+        CHECK(columns.level.width() == doctest::Approx(40.0f));
+        CHECK(columns.category.min.x == doctest::Approx(1099.8f));
+        CHECK(columns.category.width() == doctest::Approx(64.0f));
+        CHECK(columns.message.min.x == doctest::Approx(1173.8f));
+        CHECK(columns.message.max.x == doctest::Approx(1590.0f));
+        CHECK(columns.level.min.y == 650.0f);
+        CHECK(columns.level.max.y == 669.0f);
+
+        // Without the time column (lines without a time): the level starts after the padding.
+        const log_line_columns timeless = arrange_log_line(area, false, metrics, tokens);
+        CHECK(timeless.time.empty());
+        CHECK(timeless.level.min.x == doctest::Approx(957.0f));
+        CHECK(timeless.message.max.x == doctest::Approx(1590.0f));
+
+        // The time column follows the code font's advance, not a fixed width.
+        const fixed_text_metrics wide(0.7f);
+        CHECK(log_time_width(wide) == doctest::Approx(11.5f * 0.7f * 12.0f));
+    }
+
+    TEST_CASE("regression - phase3b images-7 a log line's category holds scripting and its level ERROR at 125 %") {
+        // The code font's advance is snapped to whole pixels at each size: at 125 % a cell of the 11.5 px LOG role is
+        // 9 px, not 8.625, so nine cells ("scripting") take 81 px where the mockup's 64 px scaled give 80.
+        const fixed_text_metrics snapped(9.0f / (11.5f * 1.25f), 1.25f);
+        const token_set tokens = make_token_set(kit_test::builtin("Midnight"), 1.25f);
+        const f32 scripting = snapped.measure(type_role::LOG, "scripting").x;
+        REQUIRE(scripting == doctest::Approx(81.0f));
+        REQUIRE(view_px(64.0f, tokens) < scripting);
+        const rect area = rect::at(math::vec2(0.0f, 0.0f), math::vec2(816.0f, 24.0f));
+        const log_line_columns columns = arrange_log_line(area, true, snapped, tokens);
+        CHECK(columns.category.width() >= scripting);
+        CHECK(columns.level.width() >= snapped.measure(type_role::LOG, "ERROR").x);
+        CHECK(columns.level.width() >= view_px(40.0f, tokens));
+        CHECK(columns.message.min.x == doctest::Approx(columns.category.max.x + tokens.px(metric::GAP_LOG)));
+        // A code font wider still: both columns grow with it, whole pixels.
+        const fixed_text_metrics wide(12.0f / (11.5f * 1.25f), 1.25f);
+        const log_line_columns wider = arrange_log_line(area, false, wide, tokens);
+        CHECK(wider.level.width() == doctest::Approx(60.0f));
+        CHECK(wider.category.width() == doctest::Approx(108.0f));
+    }
+
+    TEST_CASE("colours_of - a log level's label and message colours") {
+        CHECK(colours_of(core::log_level::TRACE) == log_level_colours{colour_token::MUTED, colour_token::MUTED});
+        CHECK(colours_of(core::log_level::DEBUG) == log_level_colours{colour_token::MUTED, colour_token::MUTED});
+        CHECK(colours_of(core::log_level::INFO) == log_level_colours{colour_token::ACCENT, colour_token::BODY_TEXT});
+        CHECK(colours_of(core::log_level::WARN) == log_level_colours{colour_token::PLAY, colour_token::PLAY_TEXT});
+        CHECK(colours_of(core::log_level::ERR) == log_level_colours{colour_token::ERR, colour_token::ERR});
+        CHECK(colours_of(core::log_level::FATAL) == log_level_colours{colour_token::ERR, colour_token::ERR});
+        CHECK(colours_of(core::log_level::OFF) == log_level_colours{colour_token::ACCENT, colour_token::BODY_TEXT});
+    }
+
+    TEST_CASE("arrange_columns - the Persist template 150 170 1fr 150 26, gap 10, padding 10, and dragged widths") {
+        const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
+        const table_fixture fixture;
+        // The bottom dock's left half (3.16.3): 946.3 px.
+        const row_arrangement placed = arrange_columns(fixture.columns, 0.0f, 946.3f, tokens);
+        REQUIRE(placed.count == 5);
+        CHECK(placed.box(0) == slot_box{10.0f, 150.0f});
+        CHECK(placed.box(1).start == doctest::Approx(170.0f));
+        CHECK(placed.box(2).start == doctest::Approx(350.0f));
+        CHECK(placed.box(2).extent == doctest::Approx(390.3f));
+        CHECK(placed.box(3).start == doctest::Approx(750.3f));
+        CHECK(placed.box(4).start == doctest::Approx(910.3f));
+        CHECK(placed.box(4).extent == doctest::Approx(26.0f));
+        CHECK(placed.overflow == 0.0f);
+
+        // A width the user dragged replaces a fixed column's track; never under TABLE_MIN_COLUMN, never a FILL's.
+        const std::array<f32, 5> widths = {200.0f, 4.0f, 500.0f, 0.0f, -3.0f};
+        const row_arrangement dragged = arrange_columns(fixture.columns, 0.0f, 946.3f, tokens, widths);
+        CHECK(dragged.box(0).extent == doctest::Approx(200.0f));
+        CHECK(dragged.box(1).extent == doctest::Approx(TABLE_MIN_COLUMN));
+        CHECK(dragged.box(2).extent == doctest::Approx(946.3f - 20.0f - 40.0f - 200.0f - 24.0f - 150.0f - 26.0f));
+        CHECK(dragged.box(3).extent == doctest::Approx(150.0f));
+        CHECK(dragged.box(4).extent == doctest::Approx(26.0f));
+
+        // At 150 %: every track and gap scaled.
+        const token_set larger = make_token_set(kit_test::builtin("Midnight"), 1.5f);
+        const row_arrangement scaled = arrange_columns(fixture.columns, 0.0f, 1419.0f, larger);
+        CHECK(scaled.box(0) == slot_box{15.0f, 225.0f});
+        CHECK(scaled.box(1).start == doctest::Approx(255.0f));
+        CHECK(scaled.box(4).extent == doctest::Approx(39.0f));
+
+        // No columns: nothing placed.
+        CHECK(arrange_columns({}, 0.0f, 500.0f, tokens).count == 0);
+    }
+
+    TEST_CASE("measure and arrange_empty_state - icon, line and action centred, one under the other") {
+        const fixed_text_metrics metrics;
+        const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
+        const empty_state_props props = {.icon = "entity.scene", .text = "No scene open", .action = "Open Scene"};
+        const math::vec2 size = measure(props, metrics, tokens);
+        const button_props action = {.label = "Open Scene", .height = control_height::SMALL};
+        const math::vec2 button = measure(action, metrics, tokens);
+        const math::vec2 text = metrics.measure(type_role::BODY, "No scene open");
+        CHECK(size.x == doctest::Approx(std::max(button.x, text.x)));
+        CHECK(size.y == doctest::Approx(24.0f + 8.0f + text.y + 8.0f + 24.0f));
+
+        const rect area = rect::at(math::vec2(0.0f, 0.0f), math::vec2(262.0f, 300.0f));
+        const empty_state_parts parts = arrange_empty_state(props, area, metrics, tokens);
+        CHECK(parts.icon.width() == 24.0f);
+        CHECK(parts.icon.centre().x == doctest::Approx(131.0f));
+        CHECK(parts.text.min.y == doctest::Approx(parts.icon.max.y + 8.0f));
+        CHECK(parts.text.centre().x == doctest::Approx(131.0f).epsilon(0.01));
+        CHECK(parts.action.min.y == doctest::Approx(parts.text.max.y + 8.0f));
+        CHECK(parts.action.height() == 24.0f);
+        CHECK(parts.icon.min.y == doctest::Approx(std::floor((300.0f - size.y) * 0.5f)));
+
+        // A line wider than its area wraps in it, its lines centred and the block centred with their height; parts it
+        // lacks are empty.
+        const empty_state_props line = {.text = "Pin a value, a component or an entity with the dots in the Inspector"};
+        const empty_state_parts narrow = arrange_empty_state(line, area, metrics, tokens);
+        CHECK(narrow.icon.empty());
+        CHECK(narrow.action.empty());
+        CHECK(narrow.text.width() <= 262.0f);
+        CHECK(narrow.text.height() > metrics.measure(type_role::BODY, line.text).y);
+        CHECK(narrow.text.centre().x == doctest::Approx(131.0f).epsilon(0.01));
+        CHECK(narrow.text.centre().y == doctest::Approx(150.0f).epsilon(0.01));
+        CHECK(measure(empty_state_props{}, metrics, tokens) == math::vec2(0.0f, 0.0f));
+    }
+
+    TEST_CASE("regression - phase4a panels-6 an empty state's line wraps in a narrow area, every word shown") {
+        const fixed_text_metrics metrics;
+        const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
+        // The Game view's hint (67 characters) in a 300 px panel: wider than the panel on one line.
+        const std::string_view hint = "No camera shows the game: give an enabled entity a camera component";
+        const f32 lineHeight = metrics.measure(type_role::BODY, std::string_view()).y;
+        const math::vec2 natural = metrics.measure(type_role::BODY, hint);
+        REQUIRE(natural.x > 300.0f);
+        const math::vec2 wrapped = empty_state_text_size(hint, 300.0f, metrics);
+        CHECK(wrapped.x <= 300.0f);
+        const f32 lines = wrapped.y / lineHeight;
+        CHECK(lines == doctest::Approx(std::ceil(natural.x / 300.0f)).epsilon(0.5));
+        CHECK(lines >= 2.0f);
+        // Wide enough, or no width to wrap at: one line at its natural size.
+        CHECK(empty_state_text_size(hint, natural.x + 1.0f, metrics) == natural);
+        CHECK(empty_state_text_size(hint, 0.0f, metrics) == natural);
+        CHECK(empty_state_text_size({}, 300.0f, metrics) == metrics.measure(type_role::BODY, std::string_view()));
+
+        // Drawn (with the bundled fonts, so its glyphs are drawn): the line whole in the record, its glyphs (muted)
+        // inside the area on more than one line.
+        kit_test::kit_test_frame frame;
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        CONJURE_REQUIRE_OK(frame.kit().type().try_rebuild(kit_test::builtin("Midnight"), 1.0f, folders));
+        const rect area = rect::at(math::vec2(20.0f, 20.0f), math::vec2(300.0f, 200.0f));
+        const std::function<void()> body = [&] {
+            (void) empty_state("hint", {.text = hint}, area);
+        };
+        frames(frame, body, 2);
+        const ImGuiWindow *window = frame.frame(body);
+        const record_item *item = frame.kit().record().find("hint");
+        REQUIRE(item != nullptr);
+        CHECK(frame.kit().record().text_of(*item) == hint);
+        const f32 drawnLine = frame.kit().metrics().measure(type_role::BODY, std::string_view()).y;
+        const empty_state_parts parts =
+          arrange_empty_state({.text = hint}, area, frame.kit().metrics(), frame.kit().tokens());
+        CHECK(parts.text.height() >= 2.0f * drawnLine);
+        CHECK(parts.text.min.x >= area.min.x);
+        CHECK(parts.text.max.x <= area.max.x);
+        const theme_colour muted = frame.kit().tokens().colour(colour_token::MUTED);
+        const rect drawn = kit_test::vertex_bounds(kit_test::window_draw_list(window), muted);
+        REQUIRE_FALSE(drawn.empty());
+        CHECK(drawn.min.x >= area.min.x);
+        CHECK(drawn.max.x <= area.max.x);
+        CHECK(drawn.height() > drawnLine);
+    }
+
+    /*=======================================================================*/
+    // Tree view
+
+    TEST_CASE("tree_view - draws only the rows it shows, 22 apart from its top, recorded as TREE_ROW items") {
+        kit_test::kit_test_frame frame;
+        tree_fixture tree;
+        tree.count = 1000;
+        const std::function<void()> body = [&] {
+            tree.draw();
+        };
+        frames(frame, body, 2);
+        // 600 px show 28 rows of 22 (the last cut).
+        CHECK(tree.drawn == 28);
+        const std::vector<record_item> rows = items_of(frame, widget_kind::TREE_ROW);
+        REQUIRE(rows.size() == 28);
+        CHECK(rows[0].bounds.min.y == 0.0f);
+        CHECK(rows[0].bounds.height() == 22.0f);
+        CHECK(rows[1].bounds.min.y == 22.0f);
+        CHECK(rows[27].bounds.min.y == 594.0f);
+        CHECK(frame.kit().record().key_of(rows[0]) == "row");
+        CHECK(frame.kit().record().text_of(rows[0]) == "Cell");
+        CHECK(frame.kit().record().text_of(rows[1]) == "Board");
+        // The view itself is a CONTAINER keyed as the view, over the window's whole content.
+        const record_item *view = frame.kit().record().find("tree");
+        REQUIRE(view != nullptr);
+        CHECK(view->kind == widget_kind::CONTAINER);
+        CHECK(view->bounds == rect::at(math::vec2(0.0f, 0.0f), math::vec2(800.0f, 600.0f)));
+        // The rows span the window's whole width, the scrollbar lying over them (3.16.12); the fill is 4 in from
+        // each side.
+        CHECK(rows[0].bounds.max.x == 800.0f);
+        // No rows: nothing is drawn, and the view still opens.
+        tree.count = 0;
+        frames(frame, body, 2);
+        CHECK(tree.drawn == 0);
+        CHECK(items_of(frame, widget_kind::TREE_ROW).empty());
+        CHECK(frame.kit().record().find("tree") != nullptr);
+    }
+
+    TEST_CASE("regression - phase3a a view's rows lie a row apart in a window with item spacing, its padding kept") {
+        // open_view pushed the padding and then the spacing, and popped the last push after BeginChild: the spacing
+        // went back to the parent's while the rows were submitted, and the padding of zero stayed pushed. In the
+        // kit's test window (spacing 0) nothing showed; in the Widget gallery, a window with ImGui's item spacing,
+        // every view's rows lay 4 px further apart than the clipper counts, and the last ones fell out of the view.
+        kit_test::kit_test_frame frame;
+        tree_fixture tree;
+        tree.rows = mockup_rows();
+        tree.props.size = math::vec2(262.0f, 22.0f * 9.0f);
+        list_fixture log;
+        log.props.look = list_look::LOG;
+        log.props.size = math::vec2(0.0f, 19.0f * 3.0f);
+        log.lines = {
+            log_line{"12:02:41.118", "engine", "startup", core::log_level::INFO},
+            log_line{"12:03:14.508", "audio", "clip not imported yet", core::log_level::WARN},
+            log_line{"12:03:15.000", "editor", "persist failed", core::log_level::ERR},
+        };
+        table_fixture table;
+        table.props.size = math::vec2(0.0f, 24.0f + 30.0f * 4.0f);
+        ImVec2 spacingInside(-1.0f, -1.0f);
+        ImVec2 paddingInside(-1.0f, -1.0f);
+        ImVec2 spacingAfter(-1.0f, -1.0f);
+        ImVec2 paddingAfter(-1.0f, -1.0f);
+        const std::function<void()> body = [&] {
+            // The stock style's spacing and padding, as a panel's window has them.
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 4.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 8.0f));
+            {
+                tree_view_props props = tree.props;
+                props.rows = tree.rows.size();
+                tree_view view("tree", props);
+                while (view.step()) {
+                    spacingInside = ImGui::GetStyle().ItemSpacing;
+                    paddingInside = ImGui::GetStyle().WindowPadding;
+                    for (usize index = view.first(); index < view.last(); ++index) {
+                        view.row(index, tree.rows[index]);
+                    }
+                }
+            }
+            log.draw();
+            table.draw();
+            spacingAfter = ImGui::GetStyle().ItemSpacing;
+            paddingAfter = ImGui::GetStyle().WindowPadding;
+            ImGui::PopStyleVar(2);
+        };
+        frames(frame, body, 2);
+        // Inside a view: no item spacing, and the window's padding as it was (a popup or tooltip a row opens takes it).
+        CHECK(spacingInside.x == 0.0f);
+        CHECK(spacingInside.y == 0.0f);
+        CHECK(paddingInside.x == 8.0f);
+        CHECK(paddingInside.y == 8.0f);
+        // Every row a row apart, and all of them shown: the nine tree rows, the three lines, the four table rows.
+        const auto apart = [&](widget_kind kind, f32 height, usize count) {
+            CAPTURE(to_string(kind));
+            const std::vector<record_item> rows = items_of(frame, kind);
+            REQUIRE(rows.size() == count);
+            for (usize index = 1; index < rows.size(); ++index) {
+                CAPTURE(index);
+                CHECK(rows[index].bounds.min.y - rows[index - 1].bounds.min.y == doctest::Approx(height));
+                CHECK(rows[index].has(item_state_flags::VISIBLE));
+            }
+        };
+        apart(widget_kind::TREE_ROW, 22.0f, 9);
+        apart(widget_kind::LOG_ROW, 19.0f, 3);
+        apart(widget_kind::TABLE_ROW, 30.0f, 4);
+        CHECK(frame.kit().record().text_of(items_of(frame, widget_kind::LOG_ROW).back()).find("ERROR") !=
+          std::string_view::npos);
+        // What follows the views has the window's spacing and padding again: each view gives back what it pushed.
+        CHECK(spacingAfter.x == 8.0f);
+        CHECK(spacingAfter.y == 4.0f);
+        CHECK(paddingAfter.x == 8.0f);
+        CHECK(paddingAfter.y == 8.0f);
+    }
+
+    TEST_CASE("tree_view - cost does not grow with the rows outside the view: 10k, 100k and 1M rows draw the same") {
+        // 3.16.10: the hierarchy's tree under 0.15 ms at any entity count. The view submits, records and paints the
+        // rows the window shows (and the keyboard's row), so a frame's work is the same at every count, at the top
+        // and at the bottom of the rows alike. Each count is drawn in a context of its own, from the same start.
+        struct sample {
+            usize drawn = 0;
+            usize recorded = 0;
+            usize vertices = 0;
+        };
+        std::vector<sample> tops = {};
+        std::vector<sample> bottoms = {};
+        for (const usize count : {static_cast<usize>(10000), static_cast<usize>(100000), static_cast<usize>(1000000)}) {
+            CAPTURE(count);
+            kit_test::kit_test_frame frame;
+            enable_keyboard();
+            tree_fixture tree;
+            tree.count = count;
+            const std::function<void()> body = [&] {
+                tree.draw();
+            };
+            const auto measure_frame = [&]() {
+                frames(frame, body);
+                sample taken = {};
+                taken.drawn = tree.drawn;
+                taken.recorded = frame.kit().record().items().size();
+                taken.vertices = static_cast<usize>(view_window(frame, "tree")->DrawList->VtxBuffer.Size);
+                return taken;
+            };
+            frames(frame, body, 3);
+            tops.push_back(measure_frame());
+            // The last row, through the keyboard's End: the row is revealed and drawn without walking the others.
+            click(frame, math::vec2(100.0f, 11.0f), body);
+            frames(frame, body, 2);
+            press(frame, ImGuiKey_End, body);
+            frame.set_mouse(math::vec2(900.0f, 700.0f), false);
+            frames(frame, body, 3);
+            CHECK(tree.cursor == count - 1);
+            bottoms.push_back(measure_frame());
+        }
+        for (usize index = 1; index < tops.size(); ++index) {
+            CAPTURE(index);
+            CHECK(tops[index].drawn == tops[0].drawn);
+            CHECK(tops[index].recorded == tops[0].recorded);
+            CHECK(tops[index].vertices == tops[0].vertices);
+            CHECK(bottoms[index].drawn == bottoms[0].drawn);
+            CHECK(bottoms[index].recorded == bottoms[0].recorded);
+            CHECK(bottoms[index].vertices == bottoms[0].vertices);
+        }
+        // The rows 600 px show, and at the bottom the empty area below the last row.
+        CHECK(tops[0].drawn == 28);
+        CHECK(bottoms[0].drawn <= 29);
+    }
+
+    TEST_CASE("tree_view - a selected row is accentSoft from x 4 with everything on it in accentText") {
+        kit_test::kit_test_frame frame;
+        load_fonts(frame);
+        tree_fixture tree;
+        tree.rows = mockup_rows();
+        tree.props.size = math::vec2(262.0f, 300.0f);
+        const std::function<void()> body = [&] {
+            tree.draw();
+        };
+        frames(frame, body, 2);
+        const record_item *selected = item_with(frame, widget_kind::TREE_ROW, "Cell (19)");
+        REQUIRE(selected != nullptr);
+        CHECK(selected->fill == colour_token::ACCENT_SOFT);
+        CHECK(selected->text == colour_token::ACCENT_TEXT);
+        CHECK(frame.kit().record().text_of(*selected) == "Cell (19) 2 pinned");
+        const ImDrawList &list = *view_window(frame, "tree")->DrawList;
+        const std::optional<rect> fill = bounds_in(list, colour_of(frame, colour_token::ACCENT_SOFT), selected->bounds);
+        REQUIRE(fill.has_value());
+        const rect expected{math::vec2(4.0f, selected->bounds.min.y), math::vec2(258.0f, selected->bounds.max.y)};
+        CHECK(kit_test::near(*fill, expected));
+        // Inside the selected row only its fill and accentText are drawn (the badge, the dot and the prefab icon's own
+        // accent take it), never the persist, play or accent colours they have on other rows.
+        const rect inside = selected->bounds;
+        CHECK(vertices_in(list, colour_of(frame, colour_token::ACCENT_TEXT), inside) > 0);
+        CHECK(vertices_in(list, colour_of(frame, colour_token::PERSIST), inside) == 0);
+        CHECK(vertices_in(list, colour_of(frame, colour_token::PLAY), inside) == 0);
+        CHECK(vertices_in(list, colour_of(frame, colour_token::ACCENT), inside) == 0);
+
+        // Other rows: clear at rest, the root in HEADING strong, a dimmed row dimmed, the badge persist, the dot play.
+        const record_item *root = item_with(frame, widget_kind::TREE_ROW, "grid_sweeper");
+        REQUIRE(root != nullptr);
+        CHECK(root->fill == colour_token::CLEAR);
+        CHECK(root->role == type_role::HEADING);
+        CHECK(root->text == colour_token::STRONG);
+        const record_item *dimmed = item_with(frame, widget_kind::TREE_ROW, "Disabled");
+        REQUIRE(dimmed != nullptr);
+        CHECK(dimmed->text == colour_token::DIMMED_TEXT);
+        const record_item *camera = item_with(frame, widget_kind::TREE_ROW, "Camera");
+        REQUIRE(camera != nullptr);
+        CHECK(frame.kit().record().text_of(*camera) == "Camera entity");
+        CHECK(vertices_in(list, colour_of(frame, colour_token::PERSIST), camera->bounds) > 0);
+        const record_item *state = item_with(frame, widget_kind::TREE_ROW, "GameState");
+        REQUIRE(state != nullptr);
+        CHECK(vertices_in(list, colour_of(frame, colour_token::PLAY), state->bounds) > 0);
+        const record_item *board = item_with(frame, widget_kind::TREE_ROW, "Board");
+        REQUIRE(board != nullptr);
+        CHECK(frame.kit().record().text_of(*board) == "Board 64");
+    }
+
+    TEST_CASE("tree_view - hovered and held rows take the ghost steps, a selected row the selected steps (S1)") {
+        kit_test::kit_test_frame frame;
+        tree_fixture tree;
+        tree.rows = mockup_rows();
+        tree.props.size = math::vec2(262.0f, 300.0f);
+        const std::function<void()> body = [&] {
+            tree.draw();
+        };
+        frames(frame, body, 2);
+        const math::vec2 camera = centre_of(frame, widget_kind::TREE_ROW, "Camera");
+        const math::vec2 selected = centre_of(frame, widget_kind::TREE_ROW, "Cell (19)");
+        const math::vec2 dimmed = centre_of(frame, widget_kind::TREE_ROW, "Disabled");
+
+        frame.set_mouse(camera, false);
+        frames(frame, body, 2);
+        CHECK(item_with(frame, widget_kind::TREE_ROW, "Camera")->fill == colour_token::GHOST_HOVERED);
+        frame.set_mouse(camera, true);
+        frames(frame, body);
+        CHECK(item_with(frame, widget_kind::TREE_ROW, "Camera")->fill == colour_token::GHOST_HELD);
+        frame.set_mouse(camera, false);
+        frames(frame, body);
+        wait(frame, body);
+
+        frame.set_mouse(selected, false);
+        frames(frame, body, 2);
+        CHECK(item_with(frame, widget_kind::TREE_ROW, "Cell (19)")->fill == colour_token::SELECTED_HOVERED);
+        frame.set_mouse(selected, true);
+        frames(frame, body);
+        CHECK(item_with(frame, widget_kind::TREE_ROW, "Cell (19)")->fill == colour_token::SELECTED_HELD);
+        CHECK(item_with(frame, widget_kind::TREE_ROW, "Cell (19)")->text == colour_token::ACCENT_TEXT);
+        frame.set_mouse(selected, false);
+        frames(frame, body);
+        wait(frame, body);
+
+        // A dimmed name is DIMMED_TEXT at rest and muted on the hovered fill, which the dimmed ink does not read on.
+        frame.set_mouse(dimmed, false);
+        frames(frame, body, 2);
+        CHECK(item_with(frame, widget_kind::TREE_ROW, "Disabled")->text == colour_token::MUTED);
+    }
+
+    TEST_CASE("tree_view - a click selects, with multiSelect Ctrl toggles, Shift asks for a range and both add one") {
+        kit_test::kit_test_frame frame;
+        tree_fixture tree;
+        tree.rows = mockup_rows();
+        const std::function<void()> body = [&] {
+            tree.draw();
+        };
+        frames(frame, body, 2);
+        const math::vec2 camera = centre_of(frame, widget_kind::TREE_ROW, "Camera");
+        const math::vec2 board = centre_of(frame, widget_kind::TREE_ROW, "Board");
+
+        // Single selection: every click replaces.
+        click_with(frame, camera, ImGuiMod_Ctrl, body);
+        wait(frame, body);
+        REQUIRE(tree.log.selects.size() == 1);
+        CHECK(tree.log.selects[0] == tree_select{1, select_mode::REPLACE});
+        CHECK(tree.cursor == 1);
+        tree.log.clear();
+
+        tree.props.multiSelect = true;
+        click(frame, camera, body);
+        wait(frame, body);
+        click_with(frame, board, ImGuiMod_Ctrl, body);
+        wait(frame, body);
+        click_with(frame, board, ImGuiMod_Shift, body);
+        wait(frame, body);
+        click_with(frame, camera, ImGuiMod_Ctrl | ImGuiMod_Shift, body);
+        wait(frame, body);
+        REQUIRE(tree.log.selects.size() == 4);
+        CHECK(tree.log.selects[0] == tree_select{1, select_mode::REPLACE});
+        CHECK(tree.log.selects[1] == tree_select{3, select_mode::TOGGLE});
+        CHECK(tree.log.selects[2] == tree_select{3, select_mode::RANGE});
+        CHECK(tree.log.selects[3] == tree_select{1, select_mode::RANGE_ADD});
+        CHECK(tree.log.toggles.empty());
+        CHECK(tree.log.activates.empty());
+    }
+
+    TEST_CASE("tree_view - a click on the chevron toggles the row and selects nothing, a double click activates") {
+        kit_test::kit_test_frame frame;
+        tree_fixture tree;
+        tree.rows = mockup_rows();
+        const std::function<void()> body = [&] {
+            tree.draw();
+        };
+        frames(frame, body, 2);
+        const record_item *board = item_with(frame, widget_kind::TREE_ROW, "Board");
+        REQUIRE(board != nullptr);
+        // Board is at depth 1: its chevron at 4 + 6 + 16 = 26 to 36.
+        const math::vec2 chevron(31.0f, board->bounds.centre().y);
+        click(frame, chevron, body);
+        wait(frame, body);
+        REQUIRE(tree.log.toggles.size() == 1);
+        CHECK(tree.log.toggles[0] == tree_toggle{3, false});
+        CHECK(tree.log.selects.empty());
+        // A collapsed row asks to expand.
+        tree.rows[3].expanded = false;
+        click(frame, chevron, body);
+        wait(frame, body);
+        REQUIRE(tree.log.toggles.size() == 2);
+        CHECK(tree.log.toggles[1] == tree_toggle{3, true});
+        // The chevron's space of a row without children is the row's: it selects.
+        const record_item *camera = item_with(frame, widget_kind::TREE_ROW, "Camera");
+        REQUIRE(camera != nullptr);
+        click(frame, math::vec2(31.0f, camera->bounds.centre().y), body);
+        wait(frame, body);
+        CHECK(tree.log.toggles.size() == 2);
+        REQUIRE(tree.log.selects.size() == 1);
+        CHECK(tree.log.selects[0].row == 1);
+
+        // A double click on the name activates the row (and selects it).
+        tree.log.clear();
+        const math::vec2 name = board->bounds.centre();
+        click(frame, name, body);
+        click(frame, name, body);
+        wait(frame, body);
+        REQUIRE(tree.log.activates.size() == 1);
+        CHECK(tree.log.activates[0] == 3);
+        CHECK(tree.log.toggles.empty());
+    }
+
+    TEST_CASE("tree_view - a click below the rows clears, the right button asks for its row's menu or the view's") {
+        kit_test::kit_test_frame frame;
+        tree_fixture tree;
+        tree.rows = mockup_rows();
+        const std::function<void()> body = [&] {
+            tree.draw();
+        };
+        frames(frame, body, 2);
+        click(frame, math::vec2(300.0f, 500.0f), body);
+        wait(frame, body);
+        REQUIRE(tree.log.selects.size() == 1);
+        CHECK(tree.log.selects[0].mode == select_mode::CLEAR);
+        CHECK(tree.log.selects[0].row == NO_VIEW_ROW);
+
+        right_click(frame, centre_of(frame, widget_kind::TREE_ROW, "GameState"), body);
+        right_click(frame, math::vec2(300.0f, 500.0f), body);
+        REQUIRE(tree.log.contexts.size() == 2);
+        CHECK(tree.log.contexts[0] == 2);
+        CHECK(tree.log.contexts[1] == NO_VIEW_ROW);
+        // A right button that went down elsewhere asks for nothing.
+        frame.set_mouse(math::vec2(300.0f, 500.0f), false);
+        frames(frame, body);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        frames(frame, body);
+        frame.set_mouse(centre_of(frame, widget_kind::TREE_ROW, "Camera"), false);
+        frames(frame, body);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        frames(frame, body);
+        CHECK(tree.log.contexts.size() == 2);
+    }
+
+    TEST_CASE("tree_view - keyboard: Up and Down select the next row, Home and End jump, Shift extends, a page") {
+        kit_test::kit_test_frame frame;
+        enable_keyboard();
+        tree_fixture tree;
+        tree.count = 500;
+        tree.props.multiSelect = true;
+        bool elsewhere = true;
+        const std::function<void()> body = [&] {
+            if (elsewhere) {
+                // The keyboard is another window's (none here): the view takes no key.
+                ImGui::SetWindowFocus(nullptr);
+            }
+            tree.draw();
+        };
+        frames(frame, body, 2);
+        press(frame, ImGuiKey_DownArrow, body);
+        press(frame, ImGuiKey_End, body);
+        CHECK(tree.log.selects.empty());
+        CHECK_FALSE(tree.keyboard);
+
+        elsewhere = false;
+        click(frame, math::vec2(100.0f, 2.0f * 22.0f + 11.0f), body);
+        frames(frame, body, 2);
+        CHECK(tree.keyboard);
+        CHECK(tree.cursor == 2);
+        tree.log.clear();
+        press(frame, ImGuiKey_DownArrow, body);
+        press(frame, ImGuiKey_DownArrow, body);
+        press(frame, ImGuiKey_UpArrow, body);
+        REQUIRE(tree.log.selects.size() == 3);
+        CHECK(tree.log.selects[0] == tree_select{3, select_mode::REPLACE});
+        CHECK(tree.log.selects[1] == tree_select{4, select_mode::REPLACE});
+        CHECK(tree.log.selects[2] == tree_select{3, select_mode::REPLACE});
+        CHECK(tree.cursor == 3);
+        // The keyboard's row has ImGui's focus and shows the focus ring.
+        frames(frame, body, 2);
+        const std::vector<record_item> rows = items_of(frame, widget_kind::TREE_ROW);
+        REQUIRE(rows.size() > 3);
+        CHECK(rows[3].has(item_state_flags::FOCUSED));
+        CHECK_FALSE(rows[2].has(item_state_flags::FOCUSED));
+
+        tree.log.clear();
+        press(frame, ImGuiKey_DownArrow, body, ImGuiMod_Shift);
+        press(frame, ImGuiKey_End, body);
+        press(frame, ImGuiKey_Home, body, ImGuiMod_Shift);
+        press(frame, ImGuiKey_PageDown, body);
+        REQUIRE(tree.log.selects.size() == 4);
+        CHECK(tree.log.selects[0] == tree_select{4, select_mode::RANGE});
+        CHECK(tree.log.selects[1] == tree_select{499, select_mode::REPLACE});
+        CHECK(tree.log.selects[2] == tree_select{0, select_mode::RANGE});
+        // A page is the rows the window shows less one: 600 / 22 = 27, so 26.
+        CHECK(tree.log.selects[3] == tree_select{26, select_mode::REPLACE});
+        // The row the keyboard went to is scrolled into view.
+        frames(frame, body, 2);
+        CHECK(item_with(frame, widget_kind::TREE_ROW, NAMES[26 % NAMES.size()]) != nullptr);
+        tree.log.clear();
+        press(frame, ImGuiKey_End, body);
+        frames(frame, body, 2);
+        const ImGuiWindow *window = view_window(frame, "tree");
+        CHECK(window->Scroll.y > 0.0f);
+        CHECK(window->Scroll.y == doctest::Approx(window->ScrollMax.y));
+        // Up from the first row stays on it; Down from the last stays on it.
+        press(frame, ImGuiKey_DownArrow, body);
+        CHECK(tree.cursor == 499);
+        press(frame, ImGuiKey_Home, body);
+        press(frame, ImGuiKey_UpArrow, body);
+        CHECK(tree.cursor == 0);
+    }
+
+    TEST_CASE("tree_view - keyboard: Left collapses then goes to the parent, Right expands then to the first child") {
+        kit_test::kit_test_frame frame;
+        enable_keyboard();
+        tree_fixture tree;
+        tree.rows = mockup_rows();
+        const std::function<void()> body = [&] {
+            tree.draw();
+        };
+        frames(frame, body, 2);
+        // On Cell (row 4, parent Board at 3): Left goes to the parent, which is expanded.
+        click(frame, centre_of(frame, widget_kind::TREE_ROW, "Cell"), body);
+        wait(frame, body);
+        tree.log.clear();
+        press(frame, ImGuiKey_LeftArrow, body);
+        REQUIRE(tree.log.selects.size() == 1);
+        CHECK(tree.log.selects[0] == tree_select{3, select_mode::REPLACE});
+        CHECK(tree.log.toggles.empty());
+        CHECK(tree.cursor == 3);
+        // On Board, expanded: Left collapses it.
+        press(frame, ImGuiKey_LeftArrow, body);
+        REQUIRE(tree.log.toggles.size() == 1);
+        CHECK(tree.log.toggles[0] == tree_toggle{3, false});
+        // Right on an expanded row goes to its first child; on a collapsed one it expands.
+        press(frame, ImGuiKey_RightArrow, body);
+        CHECK(tree.log.selects.back() == tree_select{4, select_mode::REPLACE});
+        tree.rows[3].expanded = false;
+        press(frame, ImGuiKey_UpArrow, body);
+        CHECK(tree.cursor == 3);
+        tree.log.clear();
+        press(frame, ImGuiKey_RightArrow, body);
+        REQUIRE(tree.log.toggles.size() == 1);
+        CHECK(tree.log.toggles[0] == tree_toggle{3, true});
+        CHECK(tree.log.selects.empty());
+        // Right on a row without children, Left on a top row without parent: nothing.
+        press(frame, ImGuiKey_Home, body);
+        tree.log.clear();
+        tree.rows[0].expanded = false;
+        tree.rows[0].hasChildren = false;
+        press(frame, ImGuiKey_RightArrow, body);
+        press(frame, ImGuiKey_LeftArrow, body);
+        CHECK(tree.log.toggles.empty());
+        CHECK(tree.log.selects.empty());
+        // Enter activates the keyboard's row.
+        press(frame, ImGuiKey_Enter, body);
+        REQUIRE(tree.log.activates.size() == 1);
+        CHECK(tree.log.activates[0] == 0);
+    }
+
+    TEST_CASE("tree_view - keyboard: no key moves above firstKeyRow, so a heading row takes the pointer alone") {
+        kit_test::kit_test_frame frame;
+        enable_keyboard();
+        tree_fixture tree;
+        tree.rows = mockup_rows();
+        tree.props.multiSelect = true;
+        tree.props.firstKeyRow = 1;
+        const std::function<void()> body = [&] {
+            tree.draw();
+        };
+        frames(frame, body, 2);
+        // From Camera, the first row under the heading: Up stays, Page Up stays, Home stays.
+        click(frame, centre_of(frame, widget_kind::TREE_ROW, "Camera"), body);
+        wait(frame, body);
+        tree.log.clear();
+        press(frame, ImGuiKey_UpArrow, body);
+        press(frame, ImGuiKey_PageUp, body);
+        press(frame, ImGuiKey_Home, body);
+        REQUIRE(tree.log.selects.size() == 3);
+        for (const tree_select &select : tree.log.selects) {
+            CHECK(select == tree_select{1, select_mode::REPLACE});
+        }
+        CHECK(tree.cursor == 1);
+        // From Cell (row 4): Home goes to Camera, Shift+Home asks for the range to it, Page Up stops at it.
+        click(frame, centre_of(frame, widget_kind::TREE_ROW, "Cell"), body);
+        wait(frame, body);
+        tree.log.clear();
+        press(frame, ImGuiKey_Home, body, ImGuiMod_Shift);
+        CHECK(tree.log.selects.back() == tree_select{1, select_mode::RANGE});
+        click(frame, centre_of(frame, widget_kind::TREE_ROW, "Cell"), body);
+        wait(frame, body);
+        press(frame, ImGuiKey_PageUp, body, ImGuiMod_Shift);
+        CHECK(tree.log.selects.back() == tree_select{1, select_mode::RANGE});
+        click(frame, centre_of(frame, widget_kind::TREE_ROW, "Cell"), body);
+        wait(frame, body);
+        press(frame, ImGuiKey_Home, body);
+        CHECK(tree.log.selects.back() == tree_select{1, select_mode::REPLACE});
+        // Left on Camera, whose parent is the heading: it stays, asking for nothing.
+        tree.log.clear();
+        press(frame, ImGuiKey_LeftArrow, body);
+        CHECK(tree.log.selects.empty());
+        CHECK(tree.log.toggles.empty());
+        CHECK(tree.cursor == 1);
+        // Left on Cell still goes to its parent Board, below firstKeyRow.
+        click(frame, centre_of(frame, widget_kind::TREE_ROW, "Cell"), body);
+        wait(frame, body);
+        tree.log.clear();
+        press(frame, ImGuiKey_LeftArrow, body);
+        REQUIRE(tree.log.selects.size() == 1);
+        CHECK(tree.log.selects[0] == tree_select{3, select_mode::REPLACE});
+        // The heading clicked: Down goes under it, Up stays on it; its chevron's keys still work.
+        click(frame, centre_of(frame, widget_kind::TREE_ROW, "grid_sweeper"), body);
+        wait(frame, body);
+        tree.log.clear();
+        press(frame, ImGuiKey_UpArrow, body);
+        CHECK(tree.cursor == 0);
+        press(frame, ImGuiKey_LeftArrow, body);
+        REQUIRE(tree.log.toggles.size() == 1);
+        CHECK(tree.log.toggles[0] == tree_toggle{0, false});
+        press(frame, ImGuiKey_DownArrow, body);
+        CHECK(tree.log.selects.back() == tree_select{1, select_mode::REPLACE});
+        // With no row at or below firstKeyRow (the heading collapsed), no key moves.
+        tree.rows.resize(1);
+        tree.rows[0].expanded = false;
+        click(frame, centre_of(frame, widget_kind::TREE_ROW, "grid_sweeper"), body);
+        wait(frame, body);
+        tree.log.clear();
+        for (const ImGuiKey key : {ImGuiKey_UpArrow, ImGuiKey_DownArrow, ImGuiKey_Home, ImGuiKey_End}) {
+            press(frame, key, body);
+        }
+        CHECK(tree.log.selects.empty());
+        press(frame, ImGuiKey_RightArrow, body);
+        REQUIRE(tree.log.toggles.size() == 1);
+        CHECK(tree.log.toggles[0] == tree_toggle{0, true});
+    }
+
+    TEST_CASE("tree_view - the keys it claims are its own: Enter activates the keyboard's row and never presses it") {
+        kit_test::kit_test_frame frame;
+        enable_keyboard();
+        tree_fixture tree;
+        tree.count = 40;
+        const std::function<void()> body = [&] {
+            tree.draw();
+        };
+        frames(frame, body, 2);
+        click(frame, math::vec2(100.0f, 11.0f), body);
+        frames(frame, body, 2);
+        press(frame, ImGuiKey_DownArrow, body);
+        frames(frame, body);
+        CHECK(tree.cursor == 1);
+        // ImGui's focus follows the keyboard's row, with its cursor showing.
+        const std::vector<record_item> rows = items_of(frame, widget_kind::TREE_ROW);
+        REQUIRE(rows.size() > 2);
+        CHECK(ImGui::GetCurrentContext()->NavId == rows[1].id);
+        CHECK(ImGui::GetCurrentContext()->NavCursorVisible);
+        // Enter is the view's: it activates the row, and ImGui's navigation does not also press it (a selection).
+        tree.log.clear();
+        press(frame, ImGuiKey_Enter, body);
+        REQUIRE(tree.log.activates.size() == 1);
+        CHECK(tree.log.activates[0] == 1);
+        CHECK(tree.log.selects.empty());
+        // Space stays ImGui's activation, which presses the focused row: it selects it.
+        press(frame, ImGuiKey_Space, body);
+        REQUIRE(tree.log.selects.size() == 1);
+        CHECK(tree.log.selects[0] == tree_select{1, select_mode::REPLACE});
+        CHECK(tree.log.toggles.empty());
+    }
+
+    TEST_CASE("tree_view - drag and drop: before, after, inside, before an expanded row's first child, at the end") {
+        kit_test::kit_test_frame frame;
+        tree_fixture tree;
+        tree.rows = mockup_rows();
+        tree.props.dragDrop = true;
+        tree.props.size = math::vec2(262.0f, 400.0f);
+        const std::function<void()> body = [&] {
+            tree.draw();
+        };
+        frames(frame, body, 2);
+        const auto row_of = [&](std::string_view name) {
+            const record_item *item = item_with(frame, widget_kind::TREE_ROW, name);
+            REQUIRE(item != nullptr);
+            return item->bounds;
+        };
+        // Drags 'source' to 'at' and lets go there; returns the bounds of the accent drawn in 'band' (the marker; the
+        // prefab and script icons carry accent too, away from the rows' edges) just before the release.
+        const auto drag = [&](std::string_view source, const math::vec2 &at, const rect &band) {
+            const math::vec2 from = row_of(source).centre();
+            frame.set_mouse(from, false);
+            frames(frame, body);
+            frame.set_mouse(from, true);
+            frames(frame, body);
+            frame.set_mouse(from + math::vec2(0.0f, 12.0f), true);
+            frames(frame, body);
+            CHECK(tree.dragSource.has_value() == tree.props.dragDrop);
+            frame.set_mouse(at, true);
+            frames(frame, body, 2);
+            const ImDrawList &list = *view_window(frame, "tree")->DrawList;
+            const std::optional<rect> marker = bounds_in(list, colour_of(frame, colour_token::ACCENT), band);
+            frame.set_mouse(at, false);
+            frames(frame, body);
+            wait(frame, body);
+            return marker;
+        };
+
+        const auto band_at = [](f32 y) {
+            return rect{math::vec2(0.0f, y - 1.5f), math::vec2(262.0f, y + 1.5f)};
+        };
+        const rect anywhere = rect::at(math::vec2(0.0f, 0.0f), math::vec2(262.0f, 400.0f));
+
+        // Onto the top quarter of GameState: before it, a 2 px line at its top from its indent.
+        const rect state = row_of("GameState");
+        std::optional<rect> marker = drag("Camera", math::vec2(150.0f, state.min.y + 2.0f), band_at(state.min.y));
+        REQUIRE(tree.log.drops.size() == 1);
+        CHECK(tree.log.drops[0] == tree_drop{1, 2, drop_place::BEFORE});
+        REQUIRE(marker.has_value());
+        CHECK(marker->min.x == doctest::Approx(4.0f + 6.0f + 16.0f).epsilon(0.05));
+        CHECK(marker->height() == doctest::Approx(2.0f).epsilon(0.5));
+        CHECK(std::abs(marker->centre().y - state.min.y) <= 1.0f);
+        // Its bottom quarter: after it.
+        tree.log.clear();
+        marker = drag("Camera", math::vec2(150.0f, state.max.y - 2.0f), band_at(state.max.y));
+        REQUIRE(tree.log.drops.size() == 1);
+        CHECK(tree.log.drops[0] == tree_drop{1, 2, drop_place::AFTER});
+        REQUIRE(marker.has_value());
+        CHECK(std::abs(marker->centre().y - state.max.y) <= 1.0f);
+        // Its middle: inside it, an accent outline around its fill.
+        tree.log.clear();
+        marker = drag("Camera", state.centre(), state);
+        REQUIRE(tree.log.drops.size() == 1);
+        CHECK(tree.log.drops[0] == tree_drop{1, 2, drop_place::INSIDE});
+        REQUIRE(marker.has_value());
+        CHECK(marker->height() >= state.height() - 1.0f);
+        // The bottom of the expanded Board: before its first child, a line at the child's depth.
+        tree.log.clear();
+        const rect board = row_of("Board");
+        marker = drag("Camera", math::vec2(150.0f, board.max.y - 2.0f), band_at(board.max.y));
+        REQUIRE(tree.log.drops.size() == 1);
+        CHECK(tree.log.drops[0] == tree_drop{1, 4, drop_place::BEFORE});
+        REQUIRE(marker.has_value());
+        CHECK(marker->min.x == doctest::Approx(4.0f + 6.0f + 32.0f).epsilon(0.05));
+        // Below the rows: the end.
+        tree.log.clear();
+        const f32 bottom = row_of("Disabled").max.y;
+        marker = drag("Camera", math::vec2(150.0f, 380.0f), band_at(bottom));
+        REQUIRE(tree.log.drops.size() == 1);
+        CHECK(tree.log.drops[0] == tree_drop{1, NO_VIEW_ROW, drop_place::END});
+        REQUIRE(marker.has_value());
+        CHECK(marker->min.x == doctest::Approx(4.0f + 6.0f).epsilon(0.1));
+        // Onto itself, or onto a row that refuses drops: nothing.
+        tree.log.clear();
+        const rect camera = row_of("Camera");
+        CHECK_FALSE(drag("Camera", math::vec2(150.0f, camera.min.y + 3.0f), band_at(camera.min.y)).has_value());
+        tree.rows[2].drops = tree_drop_flags::NONE;
+        (void) drag("Camera", state.centre(), anywhere);
+        CHECK(tree.log.drops.empty());
+        // A row that takes no children splits at its middle: before or after it.
+        tree.rows[2].drops = tree_drop_flags::BEFORE | tree_drop_flags::AFTER;
+        (void) drag("Camera", math::vec2(150.0f, state.centre().y + 2.0f), anywhere);
+        REQUIRE(tree.log.drops.size() == 1);
+        CHECK(tree.log.drops[0] == tree_drop{1, 2, drop_place::AFTER});
+        // Without dragDrop rows are never dragged.
+        tree.log.clear();
+        tree.props.dragDrop = false;
+        (void) drag("Camera", state.centre(), anywhere);
+        CHECK(tree.log.drops.empty());
+    }
+
+    TEST_CASE("tree_view - preview_drop shows a drop's marker without a drag, a drag shows its own instead") {
+        // The Widget gallery's drop line (3.16.11): the marker a drag would show, with nothing dragged or reported.
+        kit_test::kit_test_frame frame;
+        tree_fixture tree;
+        tree.rows = mockup_rows();
+        tree.props.dragDrop = true;
+        tree.props.size = math::vec2(262.0f, 400.0f);
+        usize previewRow = NO_VIEW_ROW;
+        drop_place previewPlace = drop_place::BEFORE;
+        const std::function<void()> body = [&] {
+            tree_view_props shown = tree.props;
+            shown.rows = tree.rows.size();
+            tree_view view("tree", shown);
+            view.preview_drop(previewRow, previewPlace);
+            while (view.step()) {
+                for (usize index = view.first(); index < view.last(); ++index) {
+                    view.row(index, tree.rows[index]);
+                }
+            }
+            tree.log.take(view.events());
+            tree.dragSource = view.drag_source();
+        };
+        const auto row_of = [&](std::string_view name) {
+            const record_item *item = item_with(frame, widget_kind::TREE_ROW, name);
+            REQUIRE(item != nullptr);
+            return item->bounds;
+        };
+        const auto band_at = [](f32 y) {
+            return rect{math::vec2(0.0f, y - 1.5f), math::vec2(262.0f, y + 1.5f)};
+        };
+        const auto marker_in = [&](const rect &band) {
+            const ImDrawList &list = *view_window(frame, "tree")->DrawList;
+            return bounds_in(list, colour_of(frame, colour_token::ACCENT), band);
+        };
+        // A preview asked for no row shows nothing.
+        frames(frame, body, 2);
+        const rect state = row_of("GameState");
+        const rect board = row_of("Board");
+        const rect last = row_of("Disabled");
+        CHECK_FALSE(marker_in(band_at(state.min.y)).has_value());
+
+        // Before GameState: the 2 px line at its top from its indent, as the drag test's.
+        previewRow = 2;
+        previewPlace = drop_place::BEFORE;
+        frames(frame, body);
+        std::optional<rect> marker = marker_in(band_at(state.min.y));
+        REQUIRE(marker.has_value());
+        CHECK(marker->min.x == doctest::Approx(4.0f + 6.0f + 16.0f).epsilon(0.05));
+        CHECK(marker->height() == doctest::Approx(2.0f).epsilon(0.5));
+        // After it: at its bottom.
+        previewPlace = drop_place::AFTER;
+        frames(frame, body);
+        marker = marker_in(band_at(state.max.y));
+        REQUIRE(marker.has_value());
+        CHECK(std::abs(marker->centre().y - state.max.y) <= 1.0f);
+        // Inside it: the outline around its fill.
+        previewPlace = drop_place::INSIDE;
+        frames(frame, body);
+        marker = marker_in(state);
+        REQUIRE(marker.has_value());
+        CHECK(marker->height() >= state.height() - 1.0f);
+        // After the expanded Board: before its first child, one depth further in.
+        previewRow = 3;
+        previewPlace = drop_place::AFTER;
+        frames(frame, body);
+        marker = marker_in(band_at(board.max.y));
+        REQUIRE(marker.has_value());
+        CHECK(marker->min.x == doctest::Approx(4.0f + 6.0f + 32.0f).epsilon(0.05));
+        // At the end: below the rows, from the top depth ('row' unused).
+        previewRow = NO_VIEW_ROW;
+        previewPlace = drop_place::END;
+        frames(frame, body);
+        marker = marker_in(band_at(last.max.y));
+        REQUIRE(marker.has_value());
+        CHECK(marker->min.x == doctest::Approx(4.0f + 6.0f).epsilon(0.1));
+        // A row past the end shows nothing; nothing was ever dragged, dropped or selected.
+        previewRow = 99;
+        previewPlace = drop_place::BEFORE;
+        frames(frame, body);
+        CHECK_FALSE(marker_in(rect::at(math::vec2(0.0f, 0.0f), math::vec2(262.0f, 400.0f))).has_value());
+        CHECK(tree.log.drops.empty());
+        CHECK(tree.log.selects.empty());
+        CHECK_FALSE(tree.dragSource.has_value());
+
+        // While a row is dragged, the drag's marker shows and the preview's does not.
+        previewRow = 2;
+        previewPlace = drop_place::BEFORE;
+        const math::vec2 from = row_of("Camera").centre();
+        frame.set_mouse(from, false);
+        frames(frame, body);
+        frame.set_mouse(from, true);
+        frames(frame, body);
+        frame.set_mouse(from + math::vec2(0.0f, 12.0f), true);
+        frames(frame, body);
+        REQUIRE(tree.dragSource.has_value());
+        frame.set_mouse(math::vec2(150.0f, board.max.y - 2.0f), true);
+        frames(frame, body, 2);
+        CHECK_FALSE(marker_in(band_at(state.min.y)).has_value());
+        CHECK(marker_in(band_at(board.max.y)).has_value());
+        frame.set_mouse(math::vec2(150.0f, board.max.y - 2.0f), false);
+        frames(frame, body);
+        REQUIRE(tree.log.drops.size() == 1);
+        CHECK(tree.log.drops[0] == tree_drop{1, 4, drop_place::BEFORE});
+
+        // After the first step() it asserts and is ignored.
+        conjure::testing::expect_assert asserts = {};
+        (void) frame.frame([&] {
+            tree_view view("late", {.rows = tree.rows.size(), .size = math::vec2(262.0f, 100.0f)});
+            while (view.step()) {
+                view.preview_drop(0, drop_place::BEFORE);
+                for (usize index = view.first(); index < view.last(); ++index) {
+                    view.row(index, tree.rows[index]);
+                }
+            }
+        });
+        CHECK(asserts.count() >= 1);
+    }
+
+    TEST_CASE("tree_view - rename: the field takes the keyboard over the name, Enter commits, Escape reverts") {
+        kit_test::kit_test_frame frame;
+        enable_keyboard();
+        tree_fixture tree;
+        tree.rows = mockup_rows();
+        const std::function<void()> body = [&] {
+            tree.draw();
+        };
+        frames(frame, body, 2);
+        tree.renameRow = 3;
+        tree.renameText = "Board";
+        tree.renameStart = true;
+        frames(frame, body);
+        CHECK(tree.log.rename.started);
+        const std::vector<record_item> fields = items_of(frame, widget_kind::TEXT_FIELD);
+        REQUIRE(fields.size() == 1);
+        CHECK(active_id() == fields[0].id);
+        const ImGuiInputTextState *state = ImGui::GetInputTextState(fields[0].id);
+        REQUIRE(state != nullptr);
+        CHECK(state->HasSelection());
+        // The field covers the row from GAP_ICON_TEXT after the type icon's column (never touching the icon, 3.16.12)
+        // to the fill's end.
+        const record_item *row = item_with(frame, widget_kind::TREE_ROW, "Board");
+        CHECK(row == nullptr);
+        CHECK(fields[0].bounds.min.x == doctest::Approx(4.0f + 6.0f + 16.0f + 10.0f + 6.0f + 14.0f + 4.0f));
+        CHECK(fields[0].bounds.height() == 22.0f);
+        // While it is open the view's keys are the field's.
+        CHECK_FALSE(tree.keyboard);
+        kit_test::type_text("Grid");
+        frames(frame, body);
+        press(frame, ImGuiKey_Enter, body);
+        CHECK(tree.log.rename.committed);
+        CHECK(tree.renameText == "Grid");
+        CHECK_FALSE(tree.renameRow.has_value());
+        CHECK(tree.log.selects.empty());
+        CHECK(tree.log.activates.empty());
+
+        // Escape reverts: the text stays as it was.
+        tree.log.clear();
+        frames(frame, body, 2);
+        tree.renameRow = 1;
+        tree.renameText = "Camera";
+        tree.renameStart = true;
+        frames(frame, body);
+        kit_test::type_text("Lens");
+        frames(frame, body);
+        press(frame, ImGuiKey_Escape, body);
+        CHECK(tree.log.rename.cancelled);
+        CHECK_FALSE(tree.log.rename.committed);
+        CHECK(tree.renameText == "Camera");
+
+        // A rename of a row that went away ends cancelled.
+        tree.log.clear();
+        tree.renameRow = 99;
+        tree.renameStart = true;
+        frames(frame, body);
+        CHECK(tree.log.rename.cancelled);
+        CHECK_FALSE(tree.renameRow.has_value());
+    }
+
+    TEST_CASE("tree_view - reveal scrolls a row far down into view and makes it the keyboard's row") {
+        kit_test::kit_test_frame frame;
+        tree_fixture tree;
+        tree.count = 5000;
+        const std::function<void()> body = [&] {
+            tree.draw();
+        };
+        frames(frame, body, 2);
+        tree.reveal = 4321;
+        frames(frame, body, 3);
+        CHECK(tree.cursor == 4321);
+        const ImGuiWindow *window = view_window(frame, "tree");
+        const f32 top = 4321.0f * 22.0f;
+        CHECK(window->Scroll.y <= top);
+        CHECK(window->Scroll.y + window->InnerRect.GetHeight() >= top + 22.0f);
+        // Centred: about half the window above it.
+        CHECK(std::abs((top - window->Scroll.y) - (window->InnerRect.GetHeight() - 22.0f) * 0.5f) <= 1.0f);
+        // A row already shown is not scrolled to.
+        const f32 scroll = window->Scroll.y;
+        tree.reveal = 4322;
+        frames(frame, body, 2);
+        CHECK(view_window(frame, "tree")->Scroll.y == scroll);
+        // Past the rows: nothing.
+        tree.reveal = 5000;
+        frames(frame, body, 2);
+        CHECK(tree.cursor == 4322);
+    }
+
+    TEST_CASE("tree_view - disabled: no hover and no press, its rows in DISABLED_TEXT, a selected row framed") {
+        kit_test::kit_test_frame frame;
+        tree_fixture tree;
+        tree.rows = mockup_rows();
+        tree.disabled = true;
+        tree.props.dragDrop = true;
+        const std::function<void()> body = [&] {
+            tree.draw();
+        };
+        frames(frame, body, 2);
+        const math::vec2 camera = centre_of(frame, widget_kind::TREE_ROW, "Camera");
+        frame.set_mouse(camera, false);
+        frames(frame, body, 2);
+        const record_item *row = item_with(frame, widget_kind::TREE_ROW, "Camera");
+        REQUIRE(row != nullptr);
+        CHECK(row->fill == colour_token::CLEAR);
+        CHECK(row->text == colour_token::DISABLED_TEXT);
+        CHECK(row->has(item_state_flags::DISABLED));
+        click(frame, camera, body);
+        wait(frame, body);
+        CHECK(tree.log.selects.empty());
+        const record_item *selected = item_with(frame, widget_kind::TREE_ROW, "Cell (19)");
+        REQUIRE(selected != nullptr);
+        CHECK(selected->fill == colour_token::CONTROL);
+        CHECK(selected->line == colour_token::DISABLED_LINE);
+        CHECK(selected->text == colour_token::DISABLED_TEXT);
+        const ImDrawList &list = *view_window(frame, "tree")->DrawList;
+        CHECK(vertices_in(list, colour_of(frame, colour_token::ACCENT_TEXT), selected->bounds) == 0);
+        CHECK(vertices_in(list, colour_of(frame, colour_token::PERSIST), selected->bounds) == 0);
+    }
+
+    TEST_CASE("tree_view - every row's id is unique in the view and stays the same from frame to frame") {
+        kit_test::kit_test_frame frame;
+        tree_fixture tree;
+        tree.rows = mockup_rows();
+        const std::function<void()> body = [&] {
+            tree.draw();
+        };
+        frames(frame, body, 2);
+        std::vector<u32> first = {};
+        std::set<u32> unique = {};
+        for (const record_item &item : items_of(frame, widget_kind::TREE_ROW)) {
+            CHECK(item.id != 0);
+            first.push_back(item.id);
+            unique.insert(item.id);
+        }
+        CHECK(unique.size() == first.size());
+        frames(frame, body);
+        std::vector<u32> second = {};
+        for (const record_item &item : items_of(frame, widget_kind::TREE_ROW)) {
+            second.push_back(item.id);
+        }
+        CHECK(first == second);
+    }
+
+    TEST_CASE("tree_view - steady frames allocate nothing, hovered, selected and scrolled, at 100k rows") {
+        kit_test::kit_test_frame frame;
+        enable_keyboard();
+        tree_fixture tree;
+        tree.count = 100000;
+        tree.props.multiSelect = true;
+        tree.props.dragDrop = true;
+        const std::function<void()> body = [&] {
+            tree.draw();
+        };
+        frames(frame, body, 2);
+        click(frame, math::vec2(100.0f, 33.0f), body);
+        press(frame, ImGuiKey_End, body);
+        frame.set_mouse(math::vec2(100.0f, 300.0f), false);
+        frames(frame, body, 4);
+        CONJURE_CHECK_NO_ALLOCATIONS((void) frame.frame(body));
+    }
+
+    /*=======================================================================*/
+    // List view
+
+    TEST_CASE("list_view - log lines: LOG at 19 px on the panel, the level coloured by tone, WARN in playText") {
+        kit_test::kit_test_frame frame;
+        list_fixture list;
+        list.props.look = list_look::LOG;
+        list.lines = {
+            log_line{"12:02:41.118", "engine", "startup scene 'grid_sweeper.scene.json'", core::log_level::INFO},
+            log_line{"12:03:14.508", "audio", "clip 'audio/flag.ogg' not imported yet", core::log_level::WARN},
+            log_line{"12:03:15.000", "editor", "persist failed", core::log_level::ERR},
+            log_line{"12:03:16.000", "jobs", "worker 3 idle", core::log_level::DEBUG},
+        };
+        list.props.size = math::vec2(653.0f, 200.0f);
+        const std::function<void()> body = [&] {
+            list.draw();
+        };
+        frames(frame, body, 2);
+        const std::vector<record_item> rows = items_of(frame, widget_kind::LOG_ROW);
+        REQUIRE(rows.size() == 4);
+        CHECK(rows[0].bounds.height() == 19.0f);
+        CHECK(rows[1].bounds.min.y == 19.0f);
+        CHECK(rows[0].role == type_role::LOG);
+        CHECK(rows[0].text == colour_token::BODY_TEXT);
+        CHECK(rows[1].text == colour_token::PLAY_TEXT);
+        CHECK(rows[2].text == colour_token::ERR);
+        CHECK(rows[3].text == colour_token::MUTED);
+        CHECK(frame.kit().record().text_of(rows[1]) ==
+          "12:03:14.508 WARN audio clip 'audio/flag.ogg' not imported yet");
+        CHECK_FALSE(rows[0].has(item_state_flags::INTERACTIVE));
+        // The lines lie on the panel (3.16.12, the owner's render): the view paints no fill under its window.
+        const record_item *view = frame.kit().record().find("log");
+        REQUIRE(view != nullptr);
+        CHECK(view->fill == colour_token::CLEAR);
+        const ImGuiWindow *kitWindow = ImGui::FindWindowByName("Kit");
+        REQUIRE(kitWindow != nullptr);
+        CHECK(vertices_in(*kitWindow->DrawList, colour_of(frame, colour_token::SUNKEN), view->bounds) == 0);
+        // Without the time column the lines start at the level.
+        list.props.showTime = false;
+        frames(frame, body);
+        CHECK(frame.kit().record().text_of(items_of(frame, widget_kind::LOG_ROW)[1]) ==
+          "WARN audio clip 'audio/flag.ogg' not imported yet");
+    }
+
+    TEST_CASE("list_view - a message cut by its column ends in an ellipsis and shows whole in a tooltip") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        list_fixture list;
+        list.props.look = list_look::LOG;
+        list.props.size = math::vec2(400.0f, 100.0f);
+        const std::string message = "client 'grid-sweeper-agent' sent play.persist GameState script.mines and more";
+        list.lines = {
+            log_line{"12:03:20.211", "ai", message, core::log_level::INFO},
+            log_line{"12:03:20.300", "ai", "short", core::log_level::INFO},
+        };
+        const std::function<void()> body = [&] {
+            list.draw();
+        };
+        frames(frame, body, 2);
+        const std::vector<record_item> rows = items_of(frame, widget_kind::LOG_ROW);
+        REQUIRE(rows.size() == 2);
+        // Resting on the cut line shows the message whole after ImGui's tooltip delay.
+        frame.set_mouse(rows[0].bounds.centre(), false);
+        frames(frame, body, 40);
+        bool shown = false;
+        for (const record_item &item : frame.kit().record().items()) {
+            if (item.kind == widget_kind::LABEL && frame.kit().record().text_of(item) == message) {
+                shown = true;
+            }
+        }
+        CHECK(shown);
+        // On a line that fits, none.
+        frame.set_mouse(rows[1].bounds.centre(), false);
+        frames(frame, body, 40);
+        usize labels = 0;
+        for (const record_item &item : frame.kit().record().items()) {
+            labels += item.kind == widget_kind::LABEL ? 1 : 0;
+        }
+        CHECK(labels == 0);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("list_view - follow keeps the view at its bottom as lines are added, until the user scrolls up") {
+        kit_test::kit_test_frame frame;
+        list_fixture list;
+        list.props.look = list_look::LOG;
+        list.props.follow = true;
+        list.props.size = math::vec2(400.0f, 190.0f);
+        list.lines.assign(40, log_line{"12:00:00.000", "game", "tick", core::log_level::INFO});
+        const std::function<void()> body = [&] {
+            list.draw();
+        };
+        frames(frame, body, 3);
+        const ImGuiWindow *window = view_window(frame, "log");
+        CHECK(window->ScrollMax.y > 0.0f);
+        CHECK(window->Scroll.y == doctest::Approx(window->ScrollMax.y));
+        // More lines: it follows.
+        list.lines.resize(60, log_line{"12:00:01.000", "game", "tock", core::log_level::INFO});
+        frames(frame, body, 3);
+        window = view_window(frame, "log");
+        CHECK(window->Scroll.y == doctest::Approx(60.0f * 19.0f - window->InnerRect.GetHeight()));
+        CHECK(list.atBottom);
+        // The user scrolls up: it stays where they put it as lines come in.
+        frame.set_mouse(math::vec2(200.0f, 100.0f), false);
+        frames(frame, body);
+        ImGui::GetIO().AddMouseWheelEvent(0.0f, 3.0f);
+        frames(frame, body, 2);
+        const f32 held = view_window(frame, "log")->Scroll.y;
+        CHECK(held < view_window(frame, "log")->ScrollMax.y);
+        CHECK_FALSE(list.atBottom);
+        list.lines.resize(80, log_line{"12:00:02.000", "game", "tick", core::log_level::INFO});
+        frames(frame, body, 3);
+        CHECK(view_window(frame, "log")->Scroll.y == doctest::Approx(held));
+        // Back at the bottom, it follows again.
+        ImGui::GetIO().AddMouseWheelEvent(0.0f, -100.0f);
+        frames(frame, body, 2);
+        list.lines.resize(90, log_line{"12:00:03.000", "game", "tock", core::log_level::INFO});
+        frames(frame, body, 3);
+        window = view_window(frame, "log");
+        CHECK(window->Scroll.y == doctest::Approx(window->ScrollMax.y));
+        // Without follow it stays put.
+        list.props.follow = false;
+        ImGui::GetIO().AddMouseWheelEvent(0.0f, 2.0f);
+        frames(frame, body, 2);
+        const f32 still = view_window(frame, "log")->Scroll.y;
+        list.lines.resize(100, log_line{"12:00:04.000", "game", "tick", core::log_level::INFO});
+        frames(frame, body, 3);
+        CHECK(view_window(frame, "log")->Scroll.y == doctest::Approx(still));
+    }
+
+    TEST_CASE("list_view - history entries press, the current one selected, an undone one dimmed and muted hovered") {
+        kit_test::kit_test_frame frame;
+        list_fixture list;
+        list.props.look = list_look::HISTORY;
+        list.props.size = math::vec2(300.0f, 200.0f);
+        list.entries = {
+            history_entry{.label = "Create Entity", .detail = "inspector"},
+            history_entry{.label = "Move Cell (19)", .detail = "gizmo drag", .current = true},
+            history_entry{.label = "Rename Board", .detail = "AI client", .undone = true},
+        };
+        const std::function<void()> body = [&] {
+            list.draw();
+        };
+        frames(frame, body, 2);
+        std::vector<record_item> rows = items_of(frame, widget_kind::HISTORY_ROW);
+        REQUIRE(rows.size() == 3);
+        CHECK(rows[0].bounds.height() == 22.0f);
+        CHECK(rows[0].fill == colour_token::CLEAR);
+        CHECK(rows[0].text == colour_token::BODY_TEXT);
+        CHECK(rows[1].fill == colour_token::ACCENT_SOFT);
+        CHECK(rows[1].text == colour_token::ACCENT_TEXT);
+        CHECK(rows[2].text == colour_token::DIMMED_TEXT);
+        CHECK(frame.kit().record().text_of(rows[1]) == "Move Cell (19) gizmo drag");
+        frame.set_mouse(rows[2].bounds.centre(), false);
+        frames(frame, body, 2);
+        rows = items_of(frame, widget_kind::HISTORY_ROW);
+        CHECK(rows[2].fill == colour_token::GHOST_HOVERED);
+        CHECK(rows[2].text == colour_token::MUTED);
+        click(frame, rows[2].bounds.centre(), body);
+        REQUIRE(list.pressed.has_value());
+        CHECK(*list.pressed == 2);
+        // Disabled (the stack frozen during play), nothing presses.
+        list.pressed.reset();
+        const std::function<void()> frozen = [&] {
+            const disabled_scope off(true);
+            list.draw();
+        };
+        wait(frame, frozen);
+        click(frame, rows[0].bounds.centre(), frozen);
+        CHECK_FALSE(list.pressed.has_value());
+        CHECK(items_of(frame, widget_kind::HISTORY_ROW)[0].text == colour_token::DISABLED_TEXT);
+    }
+
+    TEST_CASE("regression - phase5 images K an undone entry's detail dims with its label, never brighter than it") {
+        kit_test::kit_test_frame frame;
+        // The bundled fonts, so the texts' glyphs are drawn.
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        CONJURE_REQUIRE_OK(frame.kit().type().try_rebuild(kit_test::builtin("Midnight"), 1.0f, folders));
+        list_fixture list;
+        list.props.look = list_look::HISTORY;
+        list.props.size = math::vec2(300.0f, 200.0f);
+        list.entries = {
+            history_entry{.label = "Create Entity", .detail = "Editor", .current = true},
+            history_entry{.label = "Rename Board", .detail = "Agent 2", .undone = true},
+        };
+        const std::function<void()> body = [&] {
+            list.draw();
+        };
+        frames(frame, body, 2);
+        const std::vector<record_item> rows = items_of(frame, widget_kind::HISTORY_ROW);
+        REQUIRE(rows.size() == 2);
+        const ImDrawList &drawn = *view_window(frame, "history")->DrawList;
+        // The detail lies right-aligned in the row's right half: the applied entry's in muted (accentText on its
+        // selected fill), the undone one's in the label's DIMMED_TEXT, with no muted ink left there.
+        const auto right_half = [](const record_item &row) {
+            return rect{math::vec2(row.bounds.centre().x, row.bounds.min.y), row.bounds.max};
+        };
+        CHECK(bounds_in(drawn, colour_of(frame, colour_token::ACCENT_TEXT), right_half(rows[0])).has_value());
+        CHECK(bounds_in(drawn, colour_of(frame, colour_token::DIMMED_TEXT), right_half(rows[1])).has_value());
+        CHECK_FALSE(bounds_in(drawn, colour_of(frame, colour_token::MUTED), right_half(rows[1])).has_value());
+        // Under the pointer both take muted, as a dimmed label does on a stepped fill.
+        frame.set_mouse(rows[1].bounds.centre(), false);
+        frames(frame, body, 2);
+        CHECK(bounds_in(drawn, colour_of(frame, colour_token::MUTED), right_half(rows[1])).has_value());
+        CHECK_FALSE(bounds_in(drawn, colour_of(frame, colour_token::DIMMED_TEXT), right_half(rows[1])).has_value());
+    }
+
+    TEST_CASE("list_view - 100k lines submit only the shown ones, reveal scrolls, steady frames allocate nothing") {
+        kit_test::kit_test_frame frame;
+        list_fixture list;
+        list.props.look = list_look::LOG;
+        list.props.follow = true;
+        list.lines.assign(100000, log_line{"12:00:00.000", "game", "tick", core::log_level::INFO});
+        const std::function<void()> body = [&] {
+            list.draw();
+        };
+        frames(frame, body, 3);
+        // 600 px show 32 lines of 19 (the last cut); following, the last one shows.
+        CHECK(list.drawn <= 33);
+        CHECK(list.drawn >= 32);
+        CONJURE_CHECK_NO_ALLOCATIONS((void) frame.frame(body));
+        list.props.follow = false;
+        list.reveal = 500;
+        frames(frame, body, 3);
+        const ImGuiWindow *window = view_window(frame, "log");
+        CHECK(window->Scroll.y <= 500.0f * 19.0f);
+        CHECK(window->Scroll.y + window->InnerRect.GetHeight() >= 501.0f * 19.0f);
+    }
+
+    /*=======================================================================*/
+    // Table view
+
+    TEST_CASE("table_view - a 24 px header in CAPTION faint over 30 px rows with line rules, on the template") {
+        kit_test::kit_test_frame frame(TABLE_DISPLAY);
+        load_fonts(frame);
+        table_fixture table;
+        table.props.size = math::vec2(946.0f, 300.0f);
+        const std::function<void()> body = [&] {
+            table.draw();
+        };
+        frames(frame, body, 2);
+        const std::vector<record_item> headers = items_of(frame, widget_kind::TABLE_HEADER);
+        // Five cells and the grips of the two resizable fixed columns.
+        REQUIRE(headers.size() == 7);
+        CHECK(headers[0].bounds == rect{math::vec2(10.0f, 0.0f), math::vec2(160.0f, 23.0f)});
+        CHECK(headers[0].role == type_role::CAPTION);
+        CHECK(headers[0].text == colour_token::FAINT);
+        CHECK(frame.kit().record().text_of(headers[0]) == "Entity");
+        const std::vector<record_item> rows = items_of(frame, widget_kind::TABLE_ROW);
+        REQUIRE(rows.size() == 4);
+        CHECK(rows[0].bounds.min.y == 24.0f);
+        CHECK(rows[0].bounds.height() == 30.0f);
+        CHECK(rows[1].bounds.min.y == 54.0f);
+        CHECK(rows[0].line == colour_token::LINE);
+        CHECK(frame.kit().record().text_of(rows[0]) ==
+          "Cell (19) transform.position (-1.5, -0.5, 0)  ->  (-1.25, -0.5, 0) gizmo drag");
+        // The rules: under the header and at each row's foot.
+        const ImGuiWindow *kitWindow = ImGui::FindWindowByName("Kit");
+        REQUIRE(kitWindow != nullptr);
+        const rect underHeader = rect::at(math::vec2(0.0f, 20.0f), math::vec2(946.0f, 4.0f));
+        const theme_colour line = colour_of(frame, colour_token::LINE);
+        const std::optional<rect> rule = bounds_in(*kitWindow->DrawList, line, underHeader);
+        REQUIRE(rule.has_value());
+        CHECK(rule->min.y == 23.0f);
+        const ImDrawList &list = *view_window(frame, "pins")->DrawList;
+        const rect underRow = rect::at(math::vec2(0.0f, 50.0f), math::vec2(946.0f, 6.0f));
+        const std::optional<rect> rowRule = bounds_in(list, line, underRow);
+        REQUIRE(rowRule.has_value());
+        CHECK(rowRule->min.y == 53.0f);
+        // The edit column's runs: before faint, after persist.
+        CHECK(vertices_in(list, colour_of(frame, colour_token::PERSIST), rows[0].bounds) > 0);
+        CHECK(vertices_in(list, colour_of(frame, colour_token::FAINT), rows[0].bounds) > 0);
+    }
+
+    TEST_CASE("table_view - a click on a sortable header sorts ascending then descending, known from the next frame") {
+        kit_test::kit_test_frame frame(TABLE_DISPLAY);
+        table_fixture table;
+        table.props.size = math::vec2(946.0f, 300.0f);
+        table.props.sort = table_sort{1, sort_direction::DESCENDING};
+        const std::function<void()> body = [&] {
+            table.draw();
+        };
+        frames(frame, body, 2);
+        CHECK(table.sort == table_sort{1, sort_direction::DESCENDING});
+        CHECK_FALSE(table.sortChanged);
+        const std::vector<record_item> headers = items_of(frame, widget_kind::TABLE_HEADER);
+        REQUIRE(headers.size() == 7);
+        CHECK(headers[2].text == colour_token::MUTED);      // the sorted column's header reads stronger
+        CHECK(headers[0].text == colour_token::FAINT);
+        // The header takes the click as the frame ends: the table sorts by it from the next frame.
+        click(frame, headers[0].bounds.centre(), body);
+        CHECK(table.sort == table_sort{1, sort_direction::DESCENDING});
+        frames(frame, body);
+        CHECK(table.sort == table_sort{0, sort_direction::ASCENDING});
+        CHECK(table.sortChanged);
+        frames(frame, body);
+        CHECK_FALSE(table.sortChanged);
+        // Again on the same column: descending.
+        wait(frame, body);
+        click(frame, headers[0].bounds.centre(), body);
+        frames(frame, body);
+        CHECK(table.sort == table_sort{0, sort_direction::DESCENDING});
+        CHECK(table.sortChanged);
+        // A column that does not sort takes no click.
+        wait(frame, body);
+        const record_item *edit = item_with(frame, widget_kind::TABLE_HEADER, "Edit, before to now");
+        REQUIRE(edit != nullptr);
+        const record_item cell = *edit;
+        CHECK_FALSE(cell.has(item_state_flags::INTERACTIVE));
+        click(frame, cell.bounds.centre(), body);
+        frames(frame, body);
+        CHECK(table.sort == table_sort{0, sort_direction::DESCENDING});
+        CHECK_FALSE(table.sortChanged);
+    }
+
+    TEST_CASE("table_view - a drag of a resizable column's grip resizes it, a double click gives its track back") {
+        kit_test::kit_test_frame frame(TABLE_DISPLAY);
+        table_fixture table;
+        table.props.size = math::vec2(946.0f, 300.0f);
+        const std::function<void()> body = [&] {
+            table.draw();
+        };
+        frames(frame, body, 2);
+        const std::vector<record_item> grips = all_grips(frame);
+        REQUIRE(grips.size() == 2);
+        const record_item grip = grips[0];
+        CHECK(grip.bounds == rect{math::vec2(160.0f, 0.0f), math::vec2(170.0f, 24.0f)});
+        const math::vec2 from = grip.bounds.centre();
+        frame.set_mouse(from, false);
+        frames(frame, body, 2);
+        frame.set_mouse(from, true);
+        frames(frame, body);
+        frame.set_mouse(from + math::vec2(40.0f, 0.0f), true);
+        frames(frame, body, 2);
+        frame.set_mouse(from + math::vec2(40.0f, 0.0f), false);
+        frames(frame, body, 2);
+        std::vector<record_item> headers = items_of(frame, widget_kind::TABLE_HEADER);
+        CHECK(headers[0].bounds.width() == doctest::Approx(190.0f));
+        CHECK(items_of(frame, widget_kind::TABLE_ROW)[0].bounds.width() > 0.0f);
+        // Never narrower than TABLE_MIN_COLUMN.
+        wait(frame, body);
+        const math::vec2 moved = all_grips(frame)[0].bounds.centre();
+        frame.set_mouse(moved, false);
+        frames(frame, body, 2);
+        frame.set_mouse(moved, true);
+        frames(frame, body);
+        frame.set_mouse(moved - math::vec2(400.0f, 0.0f), true);
+        frames(frame, body, 2);
+        frame.set_mouse(moved - math::vec2(400.0f, 0.0f), false);
+        frames(frame, body, 2);
+        headers = items_of(frame, widget_kind::TABLE_HEADER);
+        CHECK(headers[0].bounds.width() == doctest::Approx(TABLE_MIN_COLUMN));
+        // A double click on the grip gives the column its track again.
+        wait(frame, body);
+        const math::vec2 back = all_grips(frame)[0].bounds.centre();
+        click(frame, back, body);
+        click(frame, back, body);
+        frames(frame, body, 2);
+        CHECK(items_of(frame, widget_kind::TABLE_HEADER)[0].bounds.width() == doctest::Approx(150.0f));
+    }
+
+    TEST_CASE("table_row - a selectable row presses, a widget in its cell takes its own click, the layout goes on") {
+        kit_test::kit_test_frame frame(TABLE_DISPLAY);
+        table_fixture table;
+        table.props.size = math::vec2(946.0f, 300.0f);
+        table.props.selectable = true;
+        table.selected = 1;
+        bool below = false;
+        const std::function<void()> body = [&] {
+            table.draw();
+            below = layout_cursor().y >= 300.0f;
+        };
+        frames(frame, body, 2);
+        CHECK(below);
+        std::vector<record_item> rows = items_of(frame, widget_kind::TABLE_ROW);
+        REQUIRE(rows.size() == 4);
+        CHECK(rows[1].fill == colour_token::ACCENT_SOFT);
+        CHECK(rows[1].text == colour_token::ACCENT_TEXT);
+        click(frame, rows[2].bounds.centre(), body);
+        wait(frame, body);
+        REQUIRE(table.pressed.has_value());
+        CHECK(*table.pressed == 2);
+        // The unpin button in the last cell: its own press, not the row's.
+        table.pressed.reset();
+        const std::vector<record_item> buttons = items_of(frame, widget_kind::ICON_BUTTON);
+        REQUIRE(buttons.size() == 4);
+        CHECK(buttons[3].bounds.min.x == doctest::Approx(910.0f));
+        click(frame, buttons[3].bounds.centre(), body);
+        wait(frame, body);
+        REQUIRE(table.unpinned.has_value());
+        CHECK(*table.unpinned == 3);
+        CHECK_FALSE(table.pressed.has_value());
+        // Each row stays 30 tall whatever its cells submitted.
+        rows = items_of(frame, widget_kind::TABLE_ROW);
+        CHECK(rows[3].bounds.min.y == 24.0f + 90.0f);
+        // Not selectable: rows take no hover and no press.
+        table.props.selectable = false;
+        frame.set_mouse(rows[0].bounds.centre(), false);
+        frames(frame, body, 2);
+        CHECK(items_of(frame, widget_kind::TABLE_ROW)[0].fill == colour_token::CLEAR);
+        click(frame, rows[0].bounds.centre(), body);
+        CHECK_FALSE(table.pressed.has_value());
+    }
+
+    TEST_CASE("table_row - a double click or Enter activates a selectable row, never one click, Space or a plain row") {
+        kit_test::kit_test_frame frame(TABLE_DISPLAY);
+        table_fixture table;
+        table.props.size = math::vec2(946.0f, 300.0f);
+        table.props.selectable = true;
+        const std::function<void()> body = [&] {
+            table.draw();
+        };
+        frames(frame, body, 2);
+        const std::vector<record_item> rows = items_of(frame, widget_kind::TABLE_ROW);
+        REQUIRE(rows.size() == 4);
+        // One click presses and selects, and activates nothing.
+        click(frame, rows[2].bounds.centre(), body);
+        CHECK(table.pressed == std::optional<usize>(2));
+        CHECK(table.activates.empty());
+        // A second click inside ImGui's double-click time activates the row under it, once.
+        click(frame, rows[2].bounds.centre(), body);
+        CHECK(table.activates == std::vector<usize>{2});
+        wait(frame, body);
+        table.activates.clear();
+        // Enter on the row a click gave the keyboard to (ImGui's cursor hidden, so ImGui activates nothing itself).
+        click(frame, rows[1].bounds.centre(), body);
+        wait(frame, body);
+        REQUIRE(table.activates.empty());
+        press(frame, ImGuiKey_Enter, body);
+        CHECK(table.activates == std::vector<usize>{1});
+        press(frame, ImGuiKey_KeypadEnter, body);
+        CHECK(table.activates == std::vector<usize>{1, 1});
+        // With ImGui's keyboard cursor showing: Down moves it to the next row, Enter activates that one through ImGui's
+        // own activation (which presses the row too), and Space presses without activating.
+        enable_keyboard();
+        table.activates.clear();
+        table.pressed.reset();
+        press(frame, ImGuiKey_DownArrow, body);
+        REQUIRE(ImGui::GetCurrentContext()->NavId == items_of(frame, widget_kind::TABLE_ROW)[2].id);
+        press(frame, ImGuiKey_Enter, body);
+        CHECK(table.activates == std::vector<usize>{2});
+        CHECK(table.pressed == std::optional<usize>(2));
+        table.pressed.reset();
+        press(frame, ImGuiKey_Space, body);
+        CHECK(table.pressed == std::optional<usize>(2));
+        CHECK(table.activates == std::vector<usize>{2});
+        ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
+        table.activates.clear();
+        // A disabled table activates nothing, by the pointer or by Enter.
+        table.disabled = true;
+        frames(frame, body, 2);
+        click(frame, rows[3].bounds.centre(), body);
+        click(frame, rows[3].bounds.centre(), body);
+        press(frame, ImGuiKey_Enter, body);
+        CHECK(table.activates.empty());
+        table.disabled = false;
+        wait(frame, body);
+        // Nor does a table whose rows are not selectable.
+        table.props.selectable = false;
+        frames(frame, body, 2);
+        click(frame, rows[0].bounds.centre(), body);
+        click(frame, rows[0].bounds.centre(), body);
+        press(frame, ImGuiKey_Enter, body);
+        CHECK(table.activates.empty());
+    }
+
+    TEST_CASE("table_row - a row with a payload drags out carrying it, at rest while carried, none without one") {
+        kit_test::kit_test_frame frame(TABLE_DISPLAY);
+        table_fixture table;
+        table.props.size = math::vec2(946.0f, 300.0f);
+        table.props.selectable = true;
+        table.props.dragSource = true;
+        table.payloads = true;
+        std::optional<std::string> carried = std::nullopt;
+        const std::function<void()> body = [&] {
+            table.draw();
+            const std::optional<std::string_view> payload = dragged_tile();
+            carried = payload.has_value() ? std::optional<std::string>(std::string(*payload)) : std::nullopt;
+        };
+        const auto label_shown = [&](std::string_view text) {
+            bool shown = false;
+            for (const record_item &item : frame.kit().record().items()) {
+                shown = shown || (item.kind == widget_kind::LABEL && frame.kit().record().text_of(item) == text);
+            }
+            return shown;
+        };
+        const auto drag = [&](const math::vec2 &from) {
+            frame.set_mouse(from, false);
+            frames(frame, body);
+            frame.set_mouse(from, true);
+            frames(frame, body);
+            frame.set_mouse(from + math::vec2(0.0f, 40.0f), true);
+            frames(frame, body, 2);
+        };
+        const auto let_go = [&](const math::vec2 &at) {
+            frame.set_mouse(at, false);
+            frames(frame, body, 3);
+            wait(frame, body);
+        };
+        frames(frame, body, 2);
+        const math::vec2 from = items_of(frame, widget_kind::TABLE_ROW)[1].bounds.centre();
+        drag(from);
+        REQUIRE(carried.has_value());
+        CHECK(*carried == "Board");
+        // The carried row is drawn at rest, never held: no dark band for the whole drag (nothing else is selected).
+        CHECK(items_of(frame, widget_kind::TABLE_ROW)[1].fill == colour_token::CLEAR);
+        // The kit's tooltip shows its label at the pointer; nothing activates.
+        CHECK(label_shown("assets://board"));
+        CHECK(table.activates.empty());
+        // Let go, ImGui ends the drag once its source stopped refreshing the payload.
+        let_go(from + math::vec2(0.0f, 40.0f));
+        CHECK_FALSE(carried.has_value());
+        // Without a label, the tooltip shows the payload itself.
+        table.labelled = false;
+        drag(from);
+        REQUIRE(carried.has_value());
+        CHECK(label_shown("Board"));
+        let_go(from + math::vec2(0.0f, 40.0f));
+        // A row without a payload, or a table without dragSource, starts no drag.
+        table.payloads = false;
+        drag(from);
+        CHECK_FALSE(carried.has_value());
+        let_go(from);
+        table.payloads = true;
+        table.props.dragSource = false;
+        drag(from);
+        CHECK_FALSE(carried.has_value());
+        let_go(from);
+    }
+
+    TEST_CASE("table_row - runs follow one another, the run reaching the cell's end is cut and the rest not drawn") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        std::string recorded = {};
+        const std::array<table_column, 1> columns = {table_column{.header = "Edit", .track = {slot_kind::FILL}}};
+        const std::array<text_run, 3> runs = {
+            text_run{"before", colour_token::FAINT},
+            text_run{" -> ", colour_token::BODY_TEXT},
+            text_run{"after value", colour_token::PERSIST},
+        };
+        f32 width = 300.0f;
+        const std::function<void()> body = [&] {
+            table_view table("runs", {.columns = columns, .rows = 1, .size = math::vec2(width, 100.0f)});
+            while (table.step()) {
+                for (usize index = table.first(); index < table.last(); ++index) {
+                    const table_row row(table, index);
+                    row.runs(0, runs, type_role::LOG);
+                    CHECK(row.cell(1).empty());
+                }
+            }
+        };
+        frames(frame, body, 2);
+        const std::vector<record_item> rows = items_of(frame, widget_kind::TABLE_ROW);
+        REQUIRE(rows.size() == 1);
+        CHECK(frame.kit().record().text_of(rows[0]) == "before  ->  after value");
+        // A cell that ends inside the first run: it is cut there, and the others are not drawn.
+        width = 10.0f + 20.0f + 10.0f;
+        frames(frame, body, 2);
+        CHECK(frame.kit().record().text_of(items_of(frame, widget_kind::TABLE_ROW)[0]) == "before");
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("table_view - 10k rows submit only the shown ones, and steady frames allocate nothing") {
+        kit_test::kit_test_frame frame;
+        table_fixture table;
+        table.synthetic = 10000;
+        const std::function<void()> body = [&] {
+            table.draw();
+        };
+        frames(frame, body, 3);
+        // 576 px of rows show 20 rows of 30 (the last cut).
+        CHECK(table.drawn == 20);
+        frame.set_mouse(math::vec2(400.0f, 100.0f), false);
+        frames(frame, body, 2);
+        CONJURE_CHECK_NO_ALLOCATIONS((void) frame.frame(body));
+    }
+
+    /*=======================================================================*/
+    // Empty state
+
+    TEST_CASE("empty_state - a centred icon, line and action, the action presses, recorded with its line") {
+        kit_test::kit_test_frame frame;
+        bool pressed = false;
+        empty_state_props props = {.icon = "entity.scene", .text = "No scene open", .action = "Open Scene"};
+        bool disabled = false;
+        const std::function<void()> body = [&] {
+            const disabled_scope off(disabled);
+            pressed = empty_state("empty", props, rect::at(math::vec2(0.0f, 0.0f), math::vec2(262.0f, 300.0f))) ||
+              pressed;
+        };
+        frames(frame, body, 2);
+        const record_item *state = frame.kit().record().find("empty");
+        REQUIRE(state != nullptr);
+        CHECK(state->kind == widget_kind::EMPTY_STATE);
+        CHECK(frame.kit().record().text_of(*state) == "No scene open");
+        CHECK(state->text == colour_token::MUTED);
+        const record_item *action = frame.kit().record().find("action");
+        REQUIRE(action != nullptr);
+        CHECK(action->kind == widget_kind::BUTTON);
+        CHECK(action->bounds.centre().x == doctest::Approx(131.0f).epsilon(0.01));
+        click(frame, action->bounds.centre(), body);
+        CHECK(pressed);
+        // Without an action, no button; disabled, the line in DISABLED_TEXT and no press.
+        pressed = false;
+        props.action = {};
+        frames(frame, body, 2);
+        CHECK(frame.kit().record().find("action") == nullptr);
+        props.action = "Open Scene";
+        disabled = true;
+        wait(frame, body);
+        click(frame, frame.kit().record().find("action")->bounds.centre(), body);
+        CHECK_FALSE(pressed);
+        CHECK(frame.kit().record().find("empty")->text == colour_token::DISABLED_TEXT);
+        // At the layout cursor without bounds: the space left in the window.
+        disabled = false;
+        const std::function<void()> fill = [&] {
+            (void) empty_state("rest", {.text = "Nothing pinned"});
+        };
+        frames(frame, fill, 2);
+        const record_item *rest = frame.kit().record().find("rest");
+        REQUIRE(rest != nullptr);
+        CHECK(rest->bounds == rect::at(math::vec2(0.0f, 0.0f), math::vec2(800.0f, 600.0f)));
+    }
+
+    /*=======================================================================*/
+    // Review fixes
+
+    TEST_CASE("regression - phase3a views-1 a keyed tree's drag, keyboard row and rename follow rows that shift") {
+        kit_test::kit_test_frame frame;
+        enable_keyboard();
+        tree_fixture tree;
+        tree.rows = mockup_rows();
+        for (usize index = 0; index < tree.rows.size(); ++index) {
+            tree.rows[index].key = 100 + index;
+        }
+        tree.props.keyed = true;
+        tree.props.dragDrop = true;
+        tree.props.size = math::vec2(262.0f, 400.0f);
+        const std::function<void()> body = [&] {
+            tree.draw();
+        };
+        // An entity created above every row between two frames (an AI client's edit, a spawn in play): each row
+        // below the root moves down one, and the parents with it.
+        const auto create_above = [&](u64 key) {
+            for (tree_row &row : tree.rows) {
+                if (row.parent != NO_VIEW_ROW && row.parent >= 1) {
+                    ++row.parent;
+                }
+            }
+            const tree_row created = {.name = "Light", .icon = "entity.group", .key = key, .parent = 0, .depth = 1};
+            tree.rows.insert(tree.rows.begin() + 1, created);
+        };
+        const auto index_of = [&](std::string_view name) {
+            for (usize index = 0; index < tree.rows.size(); ++index) {
+                if (tree.rows[index].name == name) {
+                    return index;
+                }
+            }
+            return NO_VIEW_ROW;
+        };
+        frames(frame, body, 2);
+
+        // The drag of Cell (19), row 6: rows shift under it, and it drops as the row it is now.
+        const math::vec2 from = centre_of(frame, widget_kind::TREE_ROW, "Cell (19)");
+        frame.set_mouse(from, false);
+        frames(frame, body);
+        frame.set_mouse(from, true);
+        frames(frame, body);
+        frame.set_mouse(from + math::vec2(0.0f, 12.0f), true);
+        frames(frame, body);
+        REQUIRE(tree.dragSource.has_value());
+        CHECK(*tree.dragSource == 6);
+        CHECK(tree.dragKey == std::optional<u64>(106));
+        create_above(900);
+        frames(frame, body);
+        REQUIRE(tree.dragSource.has_value());
+        CHECK(*tree.dragSource == 7);
+        CHECK(tree.dragKey == std::optional<u64>(106));
+        const record_item *state = item_with(frame, widget_kind::TREE_ROW, "GameState");
+        REQUIRE(state != nullptr);
+        const math::vec2 onto(150.0f, state->bounds.min.y + 2.0f);
+        frame.set_mouse(onto, true);
+        frames(frame, body, 2);
+        frame.set_mouse(onto, false);
+        frames(frame, body);
+        REQUIRE(tree.log.drops.size() == 1);
+        CHECK(tree.log.drops[0] == tree_drop{index_of("Cell (19)"), index_of("GameState"), drop_place::BEFORE});
+        CHECK(tree.log.drops[0] == tree_drop{7, 3, drop_place::BEFORE});
+        wait(frame, body);
+
+        // The keyboard's row: on Cell, then a row comes above it; Down goes to the row after Cell, Enter activates the
+        // row the keyboard is on wherever it is drawn now.
+        click(frame, centre_of(frame, widget_kind::TREE_ROW, "Cell"), body);
+        wait(frame, body);
+        CHECK(tree.cursor == index_of("Cell"));
+        create_above(901);
+        tree.log.clear();
+        press(frame, ImGuiKey_DownArrow, body);
+        REQUIRE_FALSE(tree.log.selects.empty());
+        CHECK(tree.log.selects.back() == tree_select{index_of("Cell (1)"), select_mode::REPLACE});
+        CHECK(tree.cursor == index_of("Cell (1)"));
+        create_above(902);
+        press(frame, ImGuiKey_Enter, body);
+        REQUIRE(tree.log.activates.size() == 1);
+        CHECK(tree.log.activates[0] == index_of("Cell (1)"));
+
+        // A rename keeps what was typed when its row moves down one: the caller names the row where it is now.
+        tree.log.clear();
+        tree.renameRow = index_of("Board");
+        tree.renameText = "Board";
+        tree.renameStart = true;
+        frames(frame, body);
+        CHECK(tree.log.rename.started);
+        kit_test::type_text("Grid");
+        frames(frame, body);
+        create_above(903);
+        tree.renameRow = index_of("Board");
+        frames(frame, body);
+        kit_test::type_text("s");
+        frames(frame, body);
+        press(frame, ImGuiKey_Enter, body);
+        CHECK(tree.log.rename.committed);
+        CHECK(tree.renameText == "Grids");
+
+        // A tree that is not keyed reports no drag key.
+        tree.props.keyed = false;
+        frames(frame, body);
+        CHECK_FALSE(tree.dragKey.has_value());
+    }
+
+    TEST_CASE("regression - phase3a views-2 after an expanded row whose children a filter hid, a drop stays after it") {
+        kit_test::kit_test_frame frame;
+        enable_keyboard();
+        tree_fixture tree;
+        // The hierarchy filtered by "Bo" (the hierarchy cache keeps every row with children expanded while filtering):
+        // the root, Camera and Board, whose 64 children all fail the filter.
+        tree.rows = {
+            tree_row{
+              .name = "grid_sweeper",
+              .icon = "entity.scene",
+              .hasChildren = true,
+              .expanded = true,
+              .heading = true,
+            },
+            tree_row{.name = "Camera", .icon = "entity.camera", .parent = 0, .depth = 1},
+            tree_row{
+              .name = "Board",
+              .icon = "entity.group",
+              .count = "64",
+              .parent = 0,
+              .depth = 1,
+              .hasChildren = true,
+              .expanded = true,
+            },
+        };
+        tree.props.dragDrop = true;
+        tree.props.size = math::vec2(262.0f, 400.0f);
+        const std::function<void()> body = [&] {
+            tree.draw();
+        };
+        frames(frame, body, 2);
+        const auto row_of = [&](std::string_view name) {
+            const record_item *item = item_with(frame, widget_kind::TREE_ROW, name);
+            REQUIRE(item != nullptr);
+            return item->bounds;
+        };
+        const auto drag = [&](std::string_view source, const math::vec2 &at, const rect &band) {
+            const math::vec2 start = row_of(source).centre();
+            frame.set_mouse(start, false);
+            frames(frame, body);
+            frame.set_mouse(start, true);
+            frames(frame, body);
+            frame.set_mouse(start + math::vec2(0.0f, 12.0f), true);
+            frames(frame, body);
+            frame.set_mouse(at, true);
+            frames(frame, body, 2);
+            const ImDrawList &list = *view_window(frame, "tree")->DrawList;
+            const std::optional<rect> marker = bounds_in(list, colour_of(frame, colour_token::ACCENT), band);
+            frame.set_mouse(at, false);
+            frames(frame, body);
+            wait(frame, body);
+            return marker;
+        };
+        const auto band_at = [](f32 y) {
+            return rect{math::vec2(0.0f, y - 1.5f), math::vec2(262.0f, y + 1.5f)};
+        };
+
+        // Board is the last row: its bottom quarter is after it, the line at its own depth, and the target a row.
+        const rect board = row_of("Board");
+        std::optional<rect> marker = drag("Camera", math::vec2(150.0f, board.max.y - 2.0f), band_at(board.max.y));
+        REQUIRE(tree.log.drops.size() == 1);
+        CHECK(tree.log.drops[0] == tree_drop{1, 2, drop_place::AFTER});
+        REQUIRE(marker.has_value());
+        CHECK(marker->min.x == doctest::Approx(4.0f + 6.0f + 16.0f).epsilon(0.05));
+
+        // A sibling after it: the drop is still after Board, where the line shows, not before the sibling.
+        tree.rows.push_back(tree_row{.name = "Disabled", .icon = "entity.group", .parent = 0, .depth = 1});
+        frames(frame, body, 2);
+        tree.log.clear();
+        marker = drag("Camera", math::vec2(150.0f, board.max.y - 2.0f), band_at(board.max.y));
+        REQUIRE(tree.log.drops.size() == 1);
+        CHECK(tree.log.drops[0] == tree_drop{1, 2, drop_place::AFTER});
+        REQUIRE(marker.has_value());
+        CHECK(marker->min.x == doctest::Approx(4.0f + 6.0f + 16.0f).epsilon(0.05));
+
+        // Right on Board, expanded with none of its children shown: the keyboard stays on it.
+        click(frame, row_of("Board").centre(), body);
+        wait(frame, body);
+        REQUIRE(tree.cursor == 2);
+        tree.log.clear();
+        press(frame, ImGuiKey_RightArrow, body);
+        CHECK(tree.log.selects.empty());
+        CHECK(tree.log.toggles.empty());
+        CHECK(tree.cursor == 2);
+        // With its first child shown, Right goes to it.
+        const tree_row child = {.name = "Cell", .icon = "entity.prefab", .parent = 2, .depth = 2};
+        tree.rows.insert(tree.rows.begin() + 3, child);
+        frames(frame, body, 2);
+        press(frame, ImGuiKey_RightArrow, body);
+        REQUIRE(tree.log.selects.size() == 1);
+        CHECK(tree.log.selects[0] == tree_select{3, select_mode::REPLACE});
+        CHECK(tree.cursor == 3);
+    }
+
+    TEST_CASE("regression - phase3a views-5 a row that takes no children never takes a drop as its first child") {
+        kit_test::kit_test_frame frame;
+        tree_fixture tree;
+        tree.rows = mockup_rows();
+        tree.props.dragDrop = true;
+        tree.props.size = math::vec2(262.0f, 400.0f);
+        const std::function<void()> body = [&] {
+            tree.draw();
+        };
+        frames(frame, body, 2);
+        const rect board = item_with(frame, widget_kind::TREE_ROW, "Board")->bounds;
+        const auto drag = [&](const math::vec2 &at) {
+            const math::vec2 start = centre_of(frame, widget_kind::TREE_ROW, "Camera");
+            frame.set_mouse(start, false);
+            frames(frame, body);
+            frame.set_mouse(start, true);
+            frames(frame, body);
+            frame.set_mouse(start + math::vec2(0.0f, 12.0f), true);
+            frames(frame, body);
+            frame.set_mouse(at, true);
+            frames(frame, body, 2);
+            const ImDrawList &list = *view_window(frame, "tree")->DrawList;
+            const rect band{math::vec2(0.0f, board.max.y - 1.5f), math::vec2(262.0f, board.max.y + 1.5f)};
+            const std::optional<rect> marker = bounds_in(list, colour_of(frame, colour_token::ACCENT), band);
+            frame.set_mouse(at, false);
+            frames(frame, body);
+            wait(frame, body);
+            return marker;
+        };
+        const math::vec2 lowerPart(150.0f, board.max.y - 2.0f);
+
+        // The expanded Board refuses children: its lower half is after it, at its depth, never before Cell.
+        tree.rows[3].drops = tree_drop_flags::BEFORE | tree_drop_flags::AFTER;
+        std::optional<rect> marker = drag(lowerPart);
+        REQUIRE(tree.log.drops.size() == 1);
+        CHECK(tree.log.drops[0] == tree_drop{1, 3, drop_place::AFTER});
+        REQUIRE(marker.has_value());
+        CHECK(marker->min.x == doctest::Approx(4.0f + 6.0f + 16.0f).epsilon(0.05));
+
+        // Board takes children but its first child refuses rows beside it: no drop there, and no line.
+        tree.log.clear();
+        tree.rows[3].drops = tree_drop_flags::ALL;
+        tree.rows[4].drops = tree_drop_flags::INSIDE | tree_drop_flags::AFTER;
+        marker = drag(lowerPart);
+        CHECK(tree.log.drops.empty());
+        CHECK_FALSE(marker.has_value());
+    }
+
+    TEST_CASE("regression - phase3a views-10 a row not draggable is never picked up, INSIDE alone takes every drop") {
+        kit_test::kit_test_frame frame;
+        tree_fixture tree;
+        tree.rows = mockup_rows();
+        // The scene's root: never dragged, and no row goes beside it.
+        tree.rows[0].draggable = false;
+        tree.rows[0].drops = tree_drop_flags::INSIDE;
+        tree.props.dragDrop = true;
+        tree.props.size = math::vec2(262.0f, 400.0f);
+        bool everDragged = false;
+        const std::function<void()> body = [&] {
+            tree.draw();
+            everDragged = everDragged || tree.dragSource.has_value();
+        };
+        frames(frame, body, 2);
+        const auto drag = [&](std::string_view source, const math::vec2 &at) {
+            const math::vec2 start = centre_of(frame, widget_kind::TREE_ROW, source);
+            frame.set_mouse(start, false);
+            frames(frame, body);
+            frame.set_mouse(start, true);
+            frames(frame, body);
+            frame.set_mouse(start + math::vec2(0.0f, 12.0f), true);
+            frames(frame, body);
+            frame.set_mouse(at, true);
+            frames(frame, body, 2);
+            frame.set_mouse(at, false);
+            frames(frame, body);
+            wait(frame, body);
+        };
+        const rect root = item_with(frame, widget_kind::TREE_ROW, "grid_sweeper")->bounds;
+        const rect state = item_with(frame, widget_kind::TREE_ROW, "GameState")->bounds;
+
+        // The root row is never picked up: no drag, no drop.
+        drag("grid_sweeper", state.centre());
+        CHECK_FALSE(everDragged);
+        CHECK(tree.log.drops.empty());
+
+        // A drop on its top quarter, or its bottom quarter, goes inside it.
+        drag("Camera", math::vec2(150.0f, root.min.y + 2.0f));
+        CHECK(everDragged);
+        REQUIRE(tree.log.drops.size() == 1);
+        CHECK(tree.log.drops[0] == tree_drop{1, 0, drop_place::INSIDE});
+        tree.log.clear();
+        drag("Camera", math::vec2(150.0f, root.max.y - 2.0f));
+        REQUIRE(tree.log.drops.size() == 1);
+        CHECK(tree.log.drops[0] == tree_drop{1, 0, drop_place::INSIDE});
+
+        // A row that takes only rows after it: a drop anywhere on it goes after it.
+        tree.log.clear();
+        tree.rows[2].drops = tree_drop_flags::AFTER;
+        drag("Camera", math::vec2(150.0f, state.min.y + 2.0f));
+        REQUIRE(tree.log.drops.size() == 1);
+        CHECK(tree.log.drops[0] == tree_drop{1, 2, drop_place::AFTER});
+    }
+
+    TEST_CASE("regression - phase3a views-7 a page in a view shorter than a row is one row, never a wrap") {
+        kit_test::kit_test_frame frame;
+        enable_keyboard();
+        tree_fixture tree;
+        tree.count = 40;
+        // Squeezed to 15 px, less than a row (22).
+        tree.props.size = math::vec2(262.0f, 15.0f);
+        const std::function<void()> body = [&] {
+            tree.draw();
+        };
+        frames(frame, body, 2);
+        click(frame, math::vec2(100.0f, 7.0f), body);
+        wait(frame, body);
+        REQUIRE(tree.keyboard);
+        press(frame, ImGuiKey_End, body);
+        CHECK(tree.cursor == 39);
+        tree.log.clear();
+        press(frame, ImGuiKey_PageUp, body);
+        press(frame, ImGuiKey_PageDown, body);
+        REQUIRE(tree.log.selects.size() == 2);
+        CHECK(tree.log.selects[0] == tree_select{38, select_mode::REPLACE});
+        CHECK(tree.log.selects[1] == tree_select{39, select_mode::REPLACE});
+        press(frame, ImGuiKey_Home, body);
+        press(frame, ImGuiKey_PageDown, body);
+        CHECK(tree.cursor == 1);
+    }
+
+    TEST_CASE("regression - phase3a views-8 a disabled tree has no keyboard and takes no key and no drop") {
+        kit_test::kit_test_frame frame;
+        enable_keyboard();
+        tree_fixture tree;
+        tree.rows = mockup_rows();
+        tree.props.dragDrop = true;
+        tree.props.size = math::vec2(262.0f, 400.0f);
+        const std::function<void()> body = [&] {
+            tree.draw();
+        };
+        frames(frame, body, 2);
+        click(frame, centre_of(frame, widget_kind::TREE_ROW, "Camera"), body);
+        wait(frame, body);
+        REQUIRE(tree.keyboard);
+        // Disabled while it has the keyboard: the panel's keys stop, and the view's keys do nothing.
+        tree.disabled = true;
+        frames(frame, body, 2);
+        CHECK_FALSE(tree.keyboard);
+        tree.log.clear();
+        press(frame, ImGuiKey_DownArrow, body);
+        press(frame, ImGuiKey_Enter, body);
+        CHECK(tree.log.selects.empty());
+        CHECK(tree.log.activates.empty());
+
+        // A drag begun before the tree was disabled drops nothing on it.
+        tree.disabled = false;
+        wait(frame, body);
+        const math::vec2 start = centre_of(frame, widget_kind::TREE_ROW, "Camera");
+        const math::vec2 onto = centre_of(frame, widget_kind::TREE_ROW, "GameState");
+        frame.set_mouse(start, false);
+        frames(frame, body);
+        frame.set_mouse(start, true);
+        frames(frame, body);
+        frame.set_mouse(start + math::vec2(0.0f, 12.0f), true);
+        frames(frame, body);
+        REQUIRE(tree.dragSource.has_value());
+        tree.disabled = true;
+        frame.set_mouse(onto, true);
+        frames(frame, body, 2);
+        CHECK_FALSE(tree.dragSource.has_value());
+        frame.set_mouse(onto, false);
+        frames(frame, body, 2);
+        CHECK(tree.log.drops.empty());
+    }
+
+    TEST_CASE("regression - phase3a views-4 a message of several lines draws one line in its row, whole in a tooltip") {
+        kit_test::kit_test_frame frame;
+        load_fonts(frame);
+        list_fixture list;
+        list.props.look = list_look::LOG;
+        list.props.size = math::vec2(500.0f, 100.0f);
+        const std::string message = "NullReferenceException\n  at Board.Reveal()\n  at GameState.Tick()";
+        list.lines = {
+            log_line{"12:03:20.211", "script", message, core::log_level::ERR},
+            log_line{"12:03:20.300", "script", "next", core::log_level::INFO},
+            log_line{"12:03:20.400", "script", "after", core::log_level::INFO},
+        };
+        const std::function<void()> body = [&] {
+            list.draw();
+        };
+        frames(frame, body, 2);
+        const std::vector<record_item> rows = items_of(frame, widget_kind::LOG_ROW);
+        REQUIRE(rows.size() == 3);
+        // Recorded whole.
+        const std::string_view recorded = frame.kit().record().text_of(rows[0]);
+        CHECK(recorded.ends_with(message));
+        // Every vertex in the error colour (the level's label and the message) lies inside the first row: one line.
+        const ImDrawList &drawn = *view_window(frame, "log")->DrawList;
+        const theme_colour error = colour_of(frame, colour_token::ERR);
+        const usize everywhere = vertices_in(drawn, error, rect::at(math::vec2(-1000.0f), math::vec2(4000.0f)));
+        const rect row{rows[0].bounds.min - math::vec2(0.0f, 0.5f), rows[0].bounds.max + math::vec2(0.0f, 0.5f)};
+        CHECK(everywhere > 0);
+        CHECK(vertices_in(drawn, error, row) == everywhere);
+        // Its first line ends in the ellipsis: the U+2026 glyph is drawn in the row.
+        const ImFontGlyph *ellipsis =
+          frame.kit().type().font(type_role::LOG)->FindGlyphNoFallback(static_cast<ImWchar>(0x2026));
+        REQUIRE(ellipsis != nullptr);
+        usize ellipses = 0;
+        for (const ImDrawVert &vertex : drawn.VtxBuffer) {
+            const bool inRow = vertex.pos.y >= row.min.y && vertex.pos.y <= row.max.y;
+            ellipses += inRow && vertex.uv.x == ellipsis->U0 && vertex.uv.y == ellipsis->V0 ? 1 : 0;
+        }
+        CHECK(ellipses == 1);
+        // Resting on it shows the message whole, though none of its lines is wider than the column.
+        frame.set_mouse(rows[0].bounds.centre(), false);
+        frames(frame, body, 40);
+        bool shown = false;
+        for (const record_item &item : frame.kit().record().items()) {
+            shown = shown || (item.kind == widget_kind::LABEL && frame.kit().record().text_of(item) == message);
+        }
+        CHECK(shown);
+        // A line of one line that fits shows none.
+        frame.set_mouse(items_of(frame, widget_kind::LOG_ROW)[1].bounds.centre(), false);
+        frames(frame, body, 40);
+        CHECK(items_of(frame, widget_kind::LABEL).empty());
+    }
+
+    TEST_CASE("list_view - a following list keeps following when the view gets shorter or taller") {
+        kit_test::kit_test_frame frame;
+        list_fixture list;
+        list.props.look = list_look::LOG;
+        list.props.follow = true;
+        list.props.size = math::vec2(400.0f, 190.0f);
+        list.lines.assign(40, log_line{"12:00:00.000", "game", "tick", core::log_level::INFO});
+        const std::function<void()> body = [&] {
+            list.draw();
+        };
+        frames(frame, body, 3);
+        REQUIRE(view_window(frame, "log")->Scroll.y == doctest::Approx(view_window(frame, "log")->ScrollMax.y));
+        // The bottom dock's splitter makes the view 100 px shorter: it stays at its bottom and follows new lines.
+        list.props.size = math::vec2(400.0f, 90.0f);
+        frames(frame, body, 3);
+        const ImGuiWindow *window = view_window(frame, "log");
+        CHECK(window->ScrollMax.y > 0.0f);
+        CHECK(window->Scroll.y == doctest::Approx(window->ScrollMax.y));
+        list.lines.resize(60, log_line{"12:00:01.000", "game", "tock", core::log_level::INFO});
+        frames(frame, body, 3);
+        window = view_window(frame, "log");
+        CHECK(window->Scroll.y == doctest::Approx(60.0f * 19.0f - window->InnerRect.GetHeight()));
+        // Taller again, then more lines: still at its bottom.
+        list.props.size = math::vec2(400.0f, 300.0f);
+        frames(frame, body, 3);
+        list.lines.resize(80, log_line{"12:00:02.000", "game", "tick", core::log_level::INFO});
+        frames(frame, body, 3);
+        window = view_window(frame, "log");
+        CHECK(window->Scroll.y == doctest::Approx(window->ScrollMax.y));
+        // Scrolled up by the user, then made shorter: it stays where the user put it.
+        frame.set_mouse(math::vec2(200.0f, 100.0f), false);
+        frames(frame, body);
+        ImGui::GetIO().AddMouseWheelEvent(0.0f, 3.0f);
+        frames(frame, body, 2);
+        const f32 held = view_window(frame, "log")->Scroll.y;
+        REQUIRE(held < view_window(frame, "log")->ScrollMax.y);
+        list.props.size = math::vec2(400.0f, 200.0f);
+        frames(frame, body, 2);
+        list.lines.resize(90, log_line{"12:00:03.000", "game", "tock", core::log_level::INFO});
+        frames(frame, body, 3);
+        CHECK(view_window(frame, "log")->Scroll.y == doctest::Approx(held));
+    }
+
+    TEST_CASE("regression - phase3a views-3 a double click on a grip gives the track back, the second press held") {
+        kit_test::kit_test_frame frame(TABLE_DISPLAY);
+        table_fixture table;
+        table.props.size = math::vec2(946.0f, 300.0f);
+        const std::function<void()> body = [&] {
+            table.draw();
+        };
+        frames(frame, body, 2);
+        // Narrowed to the least width first.
+        const math::vec2 from = all_grips(frame)[0].bounds.centre();
+        frame.set_mouse(from, false);
+        frames(frame, body, 2);
+        frame.set_mouse(from, true);
+        frames(frame, body);
+        frame.set_mouse(from - math::vec2(400.0f, 0.0f), true);
+        frames(frame, body, 2);
+        frame.set_mouse(from - math::vec2(400.0f, 0.0f), false);
+        frames(frame, body, 2);
+        REQUIRE(items_of(frame, widget_kind::TABLE_HEADER)[0].bounds.width() == doctest::Approx(TABLE_MIN_COLUMN));
+        wait(frame, body);
+
+        // A double click whose second press stays down for several frames, as a real press does (80 to 150 ms).
+        const math::vec2 back = all_grips(frame)[0].bounds.centre();
+        click(frame, back, body);
+        frame.set_mouse(back, true);
+        frames(frame, body, 6);
+        frame.set_mouse(back, false);
+        frames(frame, body, 2);
+        CHECK(items_of(frame, widget_kind::TABLE_HEADER)[0].bounds.width() == doctest::Approx(150.0f));
+
+        // A drag after it resizes from the track.
+        wait(frame, body);
+        const math::vec2 again = all_grips(frame)[0].bounds.centre();
+        frame.set_mouse(again, false);
+        frames(frame, body, 2);
+        frame.set_mouse(again, true);
+        frames(frame, body);
+        frame.set_mouse(again + math::vec2(40.0f, 0.0f), true);
+        frames(frame, body, 2);
+        frame.set_mouse(again + math::vec2(40.0f, 0.0f), false);
+        frames(frame, body, 2);
+        CHECK(items_of(frame, widget_kind::TABLE_HEADER)[0].bounds.width() == doctest::Approx(190.0f));
+    }
+
+    TEST_CASE("regression - phase3a views-9 two tables in one window give their headers distinct ids") {
+        kit_test::kit_test_frame frame(TABLE_DISPLAY);
+        table_fixture pins;
+        pins.props.size = math::vec2(946.0f, 150.0f);
+        table_fixture skipped;
+        skipped.key = "skipped";
+        skipped.props.size = math::vec2(946.0f, 150.0f);
+        const std::function<void()> body = [&] {
+            pins.draw();
+            skipped.draw();
+        };
+        frames(frame, body, 2);
+        std::set<u32> ids = {};
+        usize interactive = 0;
+        for (const record_item &item : items_of(frame, widget_kind::TABLE_HEADER)) {
+            if (item.id == 0) {
+                continue;
+            }
+            ids.insert(item.id);
+            ++interactive;
+        }
+        // Five header cells and two grips a table, each with an id.
+        CHECK(interactive == 14);
+        CHECK(ids.size() == interactive);
+        // Resting on the first table's Entity header: ImGui counts one item with that id, so it flags no conflict.
+        const std::vector<record_item> headers = items_of(frame, widget_kind::TABLE_HEADER);
+        frame.set_mouse(headers[0].bounds.centre(), false);
+        frames(frame, body, 3);
+        CHECK(ImGui::GetCurrentContext()->HoveredIdPreviousFrameItemCount == 1);
+    }
+
+    TEST_CASE("regression - phase3a views-15 a table whose rows are clipped away still draws its header's cells") {
+        kit_test::kit_test_frame frame(math::vec2(1000.0f, 300.0f));
+        table_fixture table;
+        table.props.size = math::vec2(946.0f, 200.0f);
+        const std::function<void()> body = [&] {
+            // The header straddles the window's bottom edge; the rows' window lies wholly below it.
+            ImGui::SetCursorScreenPos(ImVec2(0.0f, 290.0f));
+            table.draw();
+        };
+        frames(frame, body, 3);
+        CHECK(table.drawn == 0);
+        usize cells = 0;
+        for (const record_item &item : items_of(frame, widget_kind::TABLE_HEADER)) {
+            cells += frame.kit().record().key_of(item) == "header" ? 1u : 0u;
+        }
+        CHECK(cells == 5);
+        CHECK(all_grips(frame).size() == 2);
+        const record_item *entity = item_with(frame, widget_kind::TABLE_HEADER, "Entity");
+        REQUIRE(entity != nullptr);
+        CHECK(entity->bounds.min.x == doctest::Approx(10.0f));
+        CHECK(entity->bounds.width() == doctest::Approx(150.0f));
+    }
+
+    /*=======================================================================*/
+    // Enforcement
+
+    TEST_CASE("views - zero canary vertices and zero stock items in all six themes at 100 and 150 % "
+      "[kit_conformance]") {
+        kit_test::kit_test_frame frame;
+        frame.kit().set_canary_enabled(true);
+        enable_keyboard();
+        tree_fixture tree;
+        tree.rows = mockup_rows();
+        tree.props.size = math::vec2(0.0f, 180.0f);
+        tree.props.dragDrop = true;
+        tree.props.multiSelect = true;
+        list_fixture log;
+        log.props.look = list_look::LOG;
+        log.props.size = math::vec2(0.0f, 90.0f);
+        log.lines = {
+            log_line{"12:02:41.118", "engine", "startup", core::log_level::INFO},
+            log_line{"12:03:14.508", "audio", "clip not imported yet", core::log_level::WARN},
+            log_line{"12:03:15.000", "editor", "persist failed", core::log_level::ERR},
+        };
+        list_fixture history;
+        history.props.look = list_look::HISTORY;
+        history.props.size = math::vec2(0.0f, 80.0f);
+        history.entries = {
+            history_entry{.label = "Create Entity", .detail = "inspector"},
+            history_entry{.label = "Move Cell (19)", .detail = "gizmo drag", .current = true},
+            history_entry{.label = "Rename Board", .undone = true},
+        };
+        table_fixture table;
+        table.props.size = math::vec2(0.0f, 150.0f);
+        table.props.selectable = true;
+        table.props.sort = table_sort{0, sort_direction::ASCENDING};
+        table.selected = 0;
+        const std::function<void()> body = [&] {
+            const stock_canary_scope canary;
+            tree.draw();
+            log.draw();
+            history.draw();
+            table.draw();
+            (void) empty_state("empty", {.icon = "entity.scene", .text = "No scene open", .action = "Open Scene"});
+        };
+        kit_test::kit_probe_scope probe;
+        frames(frame, body, 2);
+        // A row under the pointer and the keyboard's row with its ring, and a rename open.
+        click(frame, centre_of(frame, widget_kind::TREE_ROW, "Camera"), body);
+        press(frame, ImGuiKey_DownArrow, body);
+        tree.renameRow = 7;
+        tree.renameText = "Cell (20)";
+        tree.renameStart = true;
+        frame.set_mouse(centre_of(frame, widget_kind::TREE_ROW, "Board"), false);
+        frames(frame, body, 2);
+        for (const std::string_view name : THEMES) {
+            for (const f32 scale : SCALES) {
+                CAPTURE(name);
+                CAPTURE(scale);
+                frame.kit().apply_theme(kit_test::builtin(name), scale);
+                frames(frame, body, 2);
+                probe.reset();
+                frames(frame, body);
+                CHECK(frame.last_canary().vertices == 0);
+                CHECK(kit_test::canary_vertices() == 0);
+                CHECK(probe.stock_items() == 0);
+                CHECK(probe.kit_items() > 0);
+                CHECK_FALSE(items_of(frame, widget_kind::TREE_ROW).empty());
+                CHECK_FALSE(items_of(frame, widget_kind::LOG_ROW).empty());
+                CHECK_FALSE(items_of(frame, widget_kind::HISTORY_ROW).empty());
+                CHECK_FALSE(items_of(frame, widget_kind::TABLE_ROW).empty());
+                CHECK(frame.kit().record().find("empty") != nullptr);
+            }
+        }
+        frame.kit().apply_theme(kit_test::builtin("Midnight"));
+    }
+
+    TEST_CASE("arrange_tree_row - iconSpace keeps an icon's column for a row without one, so names line up") {
+        const fixed_text_metrics metrics;
+        const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
+        const rect area = rect::at(math::vec2(0.0f, 0.0f), math::vec2(262.0f, 22.0f));
+        const tree_row typedRow = {.name = "Camera", .icon = "entity.camera"};
+        const tree_row_parts typed = arrange_tree_row(typedRow, area, metrics, tokens);
+        const tree_row_parts plain = arrange_tree_row({.name = "Plain", .iconSpace = true}, area, metrics, tokens);
+        const tree_row_parts loose = arrange_tree_row({.name = "Loose"}, area, metrics, tokens);
+        // The plain row's name starts where the typed row's does, and it draws no icon.
+        CHECK(plain.name.min.x == typed.name.min.x);
+        CHECK(plain.icon.empty());
+        // Without iconSpace the name moves into the icon's column.
+        CHECK(loose.name.min.x == typed.name.min.x - tokens.px(metric::ICON) - tokens.px(metric::GAP_ROW));
+        // An icon given wins: iconSpace changes nothing then.
+        const tree_row_parts both = arrange_tree_row(
+          {.name = "Camera", .icon = "entity.camera", .iconSpace = true},
+          area,
+          metrics,
+          tokens
+        );
+        CHECK(both == typed);
+    }
+
+    TEST_CASE("tree_view - a drop marker takes the ink of each row it lies over and shows there in every theme") {
+        kit_test::kit_test_frame frame;
+        std::vector<tree_row> rows = {
+            {.name = "Above", .icon = "entity.group", .parent = NO_VIEW_ROW},
+            {.name = "Picked", .icon = "entity.group", .parent = NO_VIEW_ROW, .selected = true},
+            {.name = "Below", .icon = "entity.group", .parent = NO_VIEW_ROW},
+            {.name = "Last", .icon = "entity.group", .parent = NO_VIEW_ROW, .selected = true},
+        };
+        usize previewRow = NO_VIEW_ROW;
+        drop_place previewPlace = drop_place::BEFORE;
+        bool previewing = false;
+        const std::function<void()> body = [&] {
+            tree_view view("tree", {.rows = rows.size(), .size = math::vec2(262.0f, 200.0f), .dragDrop = true});
+            if (previewing) {
+                view.preview_drop(previewRow, previewPlace);
+            }
+            while (view.step()) {
+                for (usize index = view.first(); index < view.last(); ++index) {
+                    view.row(index, rows[index]);
+                }
+            }
+        };
+        // The pixel the marker paints in the middle of the rows, one pixel row above or below a border.
+        const auto marker_at = [&](f32 border, bool above) {
+            const testing::soft_raster raster = kit_test::rasterise_last_frame(frame);
+            return pixel_of(raster, math::vec2(150.0f, above ? border - 1.0f : border));
+        };
+        for (const std::string_view name : THEMES) {
+            CAPTURE(name);
+            frame.kit().apply_theme(kit_test::builtin(name));
+            previewing = false;
+            frames(frame, body, 2);
+            const theme_colour line = colour_of(frame, colour_token::DROP_LINE);
+            const theme_colour ink = colour_of(frame, colour_token::ACCENT_TEXT);
+            // Each ink reads on the fill under it: the line on a clear row's panel, accentText on the selection.
+            CHECK(theme_contrast_ratio(line, colour_of(frame, colour_token::PANEL)) >= MIN_DROP_LINE_CONTRAST);
+            CHECK(theme_contrast_ratio(ink, colour_of(frame, colour_token::ACCENT_SOFT)) >= MIN_TEXT_CONTRAST);
+            const rect picked = item_with(frame, widget_kind::TREE_ROW, "Picked")->bounds;
+            const rect below = item_with(frame, widget_kind::TREE_ROW, "Below")->bounds;
+            const rect last = item_with(frame, widget_kind::TREE_ROW, "Last")->bounds;
+            previewing = true;
+
+            // Before Picked: its upper half over Above (clear) in the line, its lower half over Picked in accentText.
+            previewRow = 1;
+            previewPlace = drop_place::BEFORE;
+            frames(frame, body);
+            CHECK(same_colour(marker_at(picked.min.y, true), line));
+            CHECK(same_colour(marker_at(picked.min.y, false), ink));
+            // After Picked: the other way round, over Below.
+            previewPlace = drop_place::AFTER;
+            frames(frame, body);
+            CHECK(same_colour(marker_at(picked.max.y, true), ink));
+            CHECK(same_colour(marker_at(picked.max.y, false), line));
+            // Inside Picked: an outline in accentText its own width inside the selected fill, which shows on both its
+            // sides (3.16.12: at the fill's edge it only made the row look smaller on High contrast's yellow); inside
+            // Below, one in the line.
+            previewPlace = drop_place::INSIDE;
+            frames(frame, body);
+            CHECK(same_colour(marker_at(picked.min.y, false), colour_of(frame, colour_token::ACCENT_SOFT)));
+            CHECK(same_colour(marker_at(picked.min.y + 2.0f, false), ink));
+            previewRow = 2;
+            frames(frame, body);
+            CHECK(same_colour(marker_at(below.min.y, false), line));
+            // At the end, after the selected last row: accentText over it, the line below it over the panel.
+            previewRow = NO_VIEW_ROW;
+            previewPlace = drop_place::END;
+            frames(frame, body);
+            CHECK(same_colour(marker_at(last.max.y, true), ink));
+            CHECK(same_colour(marker_at(last.max.y, false), line));
+        }
+        frame.kit().apply_theme(kit_test::builtin("Midnight"));
+    }
+
+    TEST_CASE("regression - phase3b v8 High contrast's drop line shows on a selected row, whose fill is its accent") {
+        // High contrast's accent and accentSoft are one yellow: a marker drawn in accent vanished into a selected row.
+        kit_test::kit_test_frame frame;
+        frame.kit().apply_theme(kit_test::builtin("High contrast"));
+        std::vector<tree_row> rows = {
+            {.name = "Above", .parent = NO_VIEW_ROW},
+            {.name = "Picked", .parent = NO_VIEW_ROW, .selected = true},
+        };
+        const std::function<void()> body = [&] {
+            tree_view view("tree", {.rows = rows.size(), .size = math::vec2(262.0f, 100.0f), .dragDrop = true});
+            view.preview_drop(1, drop_place::BEFORE);
+            while (view.step()) {
+                for (usize index = view.first(); index < view.last(); ++index) {
+                    view.row(index, rows[index]);
+                }
+            }
+        };
+        frames(frame, body, 2);
+        const theme_colour fill = colour_of(frame, colour_token::ACCENT_SOFT);
+        CHECK(colour_of(frame, colour_token::ACCENT) == fill);
+        const record_item *picked = item_with(frame, widget_kind::TREE_ROW, "Picked");
+        REQUIRE(picked != nullptr);
+        // The marker's half over the selected row stands 3:1 or more from the row's fill all along it.
+        const testing::soft_raster raster = kit_test::rasterise_last_frame(frame);
+        for (f32 x = 20.0f; x < 250.0f; x += 10.0f) {
+            CAPTURE(x);
+            const theme_colour shown = pixel_of(raster, math::vec2(x, picked->bounds.min.y));
+            CHECK(theme_contrast_ratio(shown, fill) >= MIN_DROP_LINE_CONTRAST);
+        }
+    }
+
+    TEST_CASE("tree_view - a dimmed row's name and icon, every paint of the icon, take DIMMED_TEXT, muted hovered") {
+        kit_test::kit_test_frame frame;
+        std::vector<tree_row> rows = {
+            {.name = "Live prefab", .icon = "entity.prefab", .parent = NO_VIEW_ROW},
+            {.name = "Asleep prefab", .icon = "entity.prefab", .parent = NO_VIEW_ROW, .dimmed = true},
+            {.name = "Asleep group", .icon = "entity.group", .parent = NO_VIEW_ROW, .dimmed = true},
+        };
+        const std::function<void()> body = [&] {
+            tree_view view("tree", {.rows = rows.size(), .size = math::vec2(262.0f, 120.0f)});
+            while (view.step()) {
+                for (usize index = view.first(); index < view.last(); ++index) {
+                    view.row(index, rows[index]);
+                }
+            }
+        };
+        const token_set &tokens = frame.kit().tokens();
+        const auto icon_of = [&](std::string_view name) {
+            const record_item *item = item_with(frame, widget_kind::TREE_ROW, name);
+            REQUIRE(item != nullptr);
+            const tree_row_parts parts = arrange_tree_row(rows[0], item->bounds, frame.kit().metrics(), tokens);
+            return parts.icon;
+        };
+        // The opaque colours of the vertices inside an icon's square.
+        const auto icon_colours = [&](std::string_view name) {
+            const rect icon = icon_of(name);
+            std::set<ImU32> colours = {};
+            for (const ImDrawVert &vertex : view_window(frame, "tree")->DrawList->VtxBuffer) {
+                const bool inside = vertex.pos.x >= icon.min.x && vertex.pos.x <= icon.max.x &&
+                  vertex.pos.y >= icon.min.y && vertex.pos.y <= icon.max.y;
+                if (inside && ((vertex.col >> IM_COL32_A_SHIFT) & 0xFFu) == 0xFFu) {
+                    colours.insert(vertex.col);
+                }
+            }
+            return colours;
+        };
+        for (const std::string_view name : THEMES) {
+            CAPTURE(name);
+            frame.kit().apply_theme(kit_test::builtin(name));
+            frame.set_mouse(math::vec2(600.0f, 500.0f), false);
+            frames(frame, body, 2);
+            const ImU32 dimmed = packed(colour_of(frame, colour_token::DIMMED_TEXT));
+            // A live prefab's icon keeps its own paint; a dimmed one's every paint is the dimmed ink, as its name.
+            CHECK(icon_colours("Live prefab") == std::set<ImU32>{packed(colour_of(frame, colour_token::PREFAB))});
+            CHECK(icon_colours("Asleep prefab") == std::set<ImU32>{dimmed});
+            CHECK(icon_colours("Asleep group") == std::set<ImU32>{dimmed});
+            CHECK(item_with(frame, widget_kind::TREE_ROW, "Asleep prefab")->text == colour_token::DIMMED_TEXT);
+            // The dimmed ink reads as an icon on the panel the rows sit on.
+            const theme_colour panel = colour_of(frame, colour_token::PANEL);
+            CHECK(theme_contrast_ratio(colour_of(frame, colour_token::DIMMED_TEXT), panel) >= MIN_ICON_CONTRAST);
+            // Under the pointer both take muted, which reads on the hovered fill.
+            frame.set_mouse(item_with(frame, widget_kind::TREE_ROW, "Asleep group")->bounds.centre(), false);
+            frames(frame, body, 2);
+            CHECK(icon_colours("Asleep group") == std::set<ImU32>{packed(colour_of(frame, colour_token::MUTED))});
+            CHECK(item_with(frame, widget_kind::TREE_ROW, "Asleep group")->text == colour_token::MUTED);
+        }
+        frame.kit().apply_theme(kit_test::builtin("Midnight"));
+    }
+
+    TEST_CASE("regression - phase3b v8 the rename field leaves a gap after the type icon, its text a padding on") {
+        kit_test::kit_test_frame frame;
+        tree_fixture tree;
+        tree.rows = {
+            {.name = "Typed", .icon = "entity.camera"},
+            {.name = "Plain", .iconSpace = true},
+        };
+        tree.props.size = math::vec2(262.0f, 100.0f);
+        const std::function<void()> body = [&] {
+            tree.draw();
+        };
+        frames(frame, body, 2);
+        const token_set &tokens = frame.kit().tokens();
+        for (const usize row : {usize{0}, usize{1}}) {
+            CAPTURE(row);
+            const record_item *item = item_with(frame, widget_kind::TREE_ROW, tree.rows[row].name);
+            REQUIRE(item != nullptr);
+            const tree_row_parts parts = arrange_tree_row(tree.rows[row], item->bounds, frame.kit().metrics(), tokens);
+            tree.renameRow = row;
+            tree.renameText = std::string(tree.rows[row].name);
+            tree.renameStart = true;
+            frames(frame, body, 2);
+            const record_item *field = frame.kit().record().find("##rename");
+            REQUIRE(field != nullptr);
+            // The icon's column ends GAP_ROW before the name: the field starts GAP_ICON_TEXT after it, never on it.
+            const f32 column = parts.name.min.x - tokens.px(metric::GAP_ROW);
+            CHECK(field->bounds.min.x == column + tokens.px(metric::GAP_ICON_TEXT));
+            if (!parts.icon.empty()) {
+                CHECK(field->bounds.min.x - parts.icon.max.x >= tokens.px(metric::GAP_ICON_TEXT));
+            }
+            press(frame, ImGuiKey_Escape, body);
+            REQUIRE_FALSE(tree.renameRow.has_value());
+        }
+    }
+
+    TEST_CASE("tree_view - a row's hint shows over its trailing parts after ImGui's delay, never over its name") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        tree_fixture tree;
+        tree.rows = {
+            {.name = "Cell", .badge = "2 pinned", .hint = "Pinned: kept when play stops", .changed = true},
+            {.name = "Plain"},
+        };
+        tree.props.size = math::vec2(262.0f, 100.0f);
+        const std::function<void()> body = [&] {
+            tree.draw();
+        };
+        const auto shown = [&] {
+            for (const record_item &item : frame.kit().record().items()) {
+                if (item.kind == widget_kind::LABEL && frame.kit().record().text_of(item) == tree.rows[0].hint) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        frames(frame, body, 2);
+        const record_item *row = item_with(frame, widget_kind::TREE_ROW, "Cell");
+        REQUIRE(row != nullptr);
+        const tree_row_parts parts = arrange_tree_row(tree.rows[0], row->bounds, metrics, frame.kit().tokens());
+        frame.set_mouse(parts.dot.centre(), false);
+        frames(frame, body, 40);
+        CHECK(shown());
+        frame.set_mouse(parts.badge.centre(), false);
+        frames(frame, body, 40);
+        CHECK(shown());
+        frame.set_mouse(parts.name.centre(), false);
+        frames(frame, body, 40);
+        CHECK_FALSE(shown());
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("tree_view - a right click reports where it was released, for the caller's menu") {
+        kit_test::kit_test_frame frame;
+        tree_view_events events = {};
+        const std::function<void()> body = [&] {
+            tree_view view("tree", {.rows = 3, .size = math::vec2(262.0f, 200.0f)});
+            while (view.step()) {
+                for (usize index = view.first(); index < view.last(); ++index) {
+                    view.row(index, synthetic_row(index));
+                }
+            }
+            if (view.events().context.has_value()) {
+                events = view.events();
+            }
+        };
+        frames(frame, body, 2);
+        const math::vec2 onRow = centre_of(frame, widget_kind::TREE_ROW, "Board");
+        right_click(frame, onRow, body);
+        REQUIRE(events.context.has_value());
+        CHECK(*events.context == 1);
+        CHECK(events.contextAt == onRow);
+        const math::vec2 belowRows(100.0f, 150.0f);
+        events = {};
+        right_click(frame, belowRows, body);
+        REQUIRE(events.context.has_value());
+        CHECK(*events.context == NO_VIEW_ROW);
+        CHECK(events.contextAt == belowRows);
+    }
+
+    TEST_CASE("table_row - hint shows a cell's whole text in a tooltip while the pointer rests on that cell") {
+        kit_test::kit_test_frame frame(TABLE_DISPLAY);
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        constexpr std::array<table_column, 2> COLUMNS = {{
+            {.header = "Entity", .track = {slot_kind::FIXED, 150.0f}},
+            {.header = "Reason", .track = {slot_kind::FILL, 0.0f, 1.0f}},
+        }};
+        const std::string message = "the value could not be applied: the component was removed during play";
+        const std::function<void()> body = [&] {
+            table_view table("table", {.columns = COLUMNS, .rows = 1, .size = math::vec2(400.0f, 100.0f)});
+            while (table.step()) {
+                for (usize index = table.first(); index < table.last(); ++index) {
+                    const table_row row(table, index);
+                    row.text(0, "Cell");
+                    row.text(1, message);
+                    row.hint(1, message);
+                    row.hint(0, {});
+                }
+            }
+        };
+        const auto shown = [&] {
+            for (const record_item &item : frame.kit().record().items()) {
+                if (item.kind == widget_kind::LABEL && frame.kit().record().text_of(item) == message) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        frames(frame, body, 2);
+        const record_item *row = item_with(frame, widget_kind::TABLE_ROW, "Cell");
+        REQUIRE(row != nullptr);
+        // Over the reason's cell: the message whole, after the delay.
+        frame.set_mouse(math::vec2(300.0f, row->bounds.centre().y), false);
+        frames(frame, body, 40);
+        CHECK(shown());
+        // Over the entity's cell, which has no hint: none.
+        frame.set_mouse(math::vec2(60.0f, row->bounds.centre().y), false);
+        frames(frame, body, 40);
+        CHECK_FALSE(shown());
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("regression - phase3b a keyed tree's drag_key is known as the view opens, before any row is drawn") {
+        // The caller refuses the drop on the dragged row's descendants as it draws them (tree_row::drops NONE), so it
+        // reads drag_key() before the rows: read only at the first step(), it was nullopt there and every descendant
+        // took the drop, which entity.set_parent then refused with a WARN.
+        kit_test::kit_test_frame frame;
+        std::vector<tree_row> rows = mockup_rows();
+        for (usize index = 0; index < rows.size(); ++index) {
+            rows[index].key = 100 + index;
+        }
+        rows[0].draggable = false;
+        std::optional<u64> beforeRows = std::nullopt;
+        const std::function<void()> body = [&] {
+            tree_view view("tree", {.rows = rows.size(), .size = math::vec2(262.0f, 300.0f), .dragDrop = true,
+              .keyed = true});
+            beforeRows = view.drag_key();
+            while (view.step()) {
+                for (usize index = view.first(); index < view.last(); ++index) {
+                    view.row(index, rows[index]);
+                }
+            }
+        };
+        frames(frame, body, 2);
+        CHECK_FALSE(beforeRows.has_value());
+        const math::vec2 board = centre_of(frame, widget_kind::TREE_ROW, "Board");
+        frame.set_mouse(board, false);
+        frames(frame, body);
+        frame.set_mouse(board, true);
+        frames(frame, body);
+        frame.set_mouse(board + math::vec2(0.0f, 12.0f), true);
+        frames(frame, body, 2);
+        REQUIRE(beforeRows.has_value());
+        CHECK(*beforeRows == 103);
+        frame.set_mouse(board + math::vec2(0.0f, 12.0f), false);
+        frames(frame, body, 2);
+        CHECK_FALSE(beforeRows.has_value());
+    }
+}
+
+/*---------------------------------------------------------------------------*/
+// Phase 4: the grid view, the tree's overlay scrollbar and its carried row
+
+namespace {
+    /// <summary>
+    /// A grid over 'tiles' synthetic tiles (each named after NAMES, with an icon and a payload), its events of the last
+    /// frame summed, and the tiles it drew.
+    /// </summary>
+    struct grid_fixture {
+        grid_view_props props = {};
+        std::vector<tree_select> selects = {};
+        std::vector<usize> activates = {};
+        std::vector<usize> contexts = {};
+        std::vector<usize> dragStarts = {};
+        std::optional<usize> reveal = std::nullopt;
+        usize selected = NO_VIEW_ROW;
+        usize drawn = 0;
+        usize columns = 0;
+        usize cursor = NO_VIEW_ROW;
+        bool keyboard = false;
+        bool disabled = false;
+
+        void draw() {
+            const disabled_scope off(disabled);
+            grid_view grid("grid", props);
+            if (reveal.has_value()) {
+                grid.reveal(*reveal);
+                reveal.reset();
+            }
+            drawn = 0;
+            while (grid.step()) {
+                for (usize index = grid.first(); index < grid.last(); ++index) {
+                    grid.tile(index, {
+                      .caption = NAMES[index % NAMES.size()],
+                      .icon = index % 2 == 0 ? "entity.prefab" : "component.sprite",
+                      .hint = "assets://tiles",
+                      .payload = NAMES[index % NAMES.size()],
+                      .selected = index == selected,
+                      .dimmed = index == 3,
+                    });
+                    ++drawn;
+                }
+            }
+            const grid_view_events &events = grid.events();
+            if (events.select.has_value()) {
+                selects.push_back(*events.select);
+            }
+            if (events.activate.has_value()) {
+                activates.push_back(*events.activate);
+            }
+            if (events.context.has_value()) {
+                contexts.push_back(*events.context);
+            }
+            if (events.dragStarted.has_value()) {
+                dragStarts.push_back(*events.dragStarted);
+            }
+            columns = grid.columns();
+            cursor = grid.cursor();
+            keyboard = grid.has_keyboard();
+        }
+    };
+
+    /// <summary>
+    /// The recorded tile drawing 'index' (keyed "tile" under its index): the grid's tiles in the order drawn.
+    /// </summary>
+    [[nodiscard]] std::vector<record_item> tiles_of(kit_test::kit_test_frame &frame) {
+        return items_of(frame, widget_kind::GRID_TILE);
+    }
+}
+
+TEST_SUITE("editor/kit/views") {
+    TEST_CASE("grid layout - 84 x 100 tiles at 100 %, the thumbnail and caption in them, GAP_ROW apart, columns") {
+        const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
+        const fixed_text_metrics metrics;
+        // CAPTION's line is 16: 4 + 72 + 4 + 16 + 4.
+        CHECK(grid_tile_size(metrics, tokens) == math::vec2(84.0f, 100.0f));
+        const grid_tile_parts parts = arrange_grid_tile(rect::at(math::vec2(10.0f, 20.0f), math::vec2(84.0f, 100.0f)),
+          metrics, tokens);
+        CHECK(parts.fill == rect::at(math::vec2(10.0f, 20.0f), math::vec2(84.0f, 100.0f)));
+        CHECK(parts.thumbnail == rect::at(math::vec2(16.0f, 24.0f), math::vec2(72.0f, 72.0f)));
+        CHECK(parts.caption == rect::at(math::vec2(14.0f, 100.0f), math::vec2(76.0f, 16.0f)));
+        // n tiles take n x 84 + (n + 1) x 6: 6 fit 546, 5 below it; never fewer than one.
+        CHECK(grid_columns(546.0f, metrics, tokens) == 6);
+        CHECK(grid_columns(545.0f, metrics, tokens) == 5);
+        CHECK(grid_columns(10.0f, metrics, tokens) == 1);
+        CHECK(grid_columns(std::numeric_limits<f32>::quiet_NaN(), metrics, tokens) == 1);
+        // Tile 7 of 3 columns: row 2, column 1.
+        CHECK(grid_tile_rect(7, 3, math::vec2(0.0f), metrics, tokens) == rect::at(math::vec2(96.0f, 218.0f),
+          math::vec2(84.0f, 100.0f)));
+        CHECK(grid_tile_rect(7, 0, math::vec2(0.0f), metrics, tokens).min.y == 6.0f + 7.0f * 106.0f);
+        // At 150 % every size scales.
+        const token_set large = make_token_set(kit_test::builtin("Midnight"), 1.5f);
+        const fixed_text_metrics largeMetrics(0.6f, 1.5f);
+        CHECK(grid_tile_size(largeMetrics, large) == math::vec2(126.0f, 150.0f));
+    }
+
+    TEST_CASE("grid_view - only the rows the view shows are drawn, tiles in rows, the type icon without a thumbnail") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        grid_fixture grid;
+        grid.props.tiles = 10000;
+        grid.props.size = math::vec2(560.0f, 400.0f);
+        grid.selected = 1;
+        const std::function<void()> body = [&] {
+            grid.draw();
+        };
+        frames(frame, body, 2);
+        // 560 less the 6 px scrollbar's room holds 6 columns; 400 px show four rows of 106 (the last cut).
+        CHECK(grid.columns == 6);
+        CHECK(grid.drawn == 24);
+        const std::vector<record_item> tiles = tiles_of(frame);
+        REQUIRE(tiles.size() == 24);
+        CHECK(tiles[0].bounds == rect::at(math::vec2(6.0f, 6.0f), math::vec2(84.0f, 100.0f)));
+        CHECK(tiles[1].bounds == rect::at(math::vec2(96.0f, 6.0f), math::vec2(84.0f, 100.0f)));
+        CHECK(tiles[6].bounds.min.y == 112.0f);
+        CHECK(frame.kit().record().key_of(tiles[0]) == "tile");
+        CHECK(frame.kit().record().text_of(tiles[1]) == "Board");
+        // The selected tile: the selected family's fill, its caption in accentText.
+        CHECK(tiles[1].fill == colour_token::ACCENT_SOFT);
+        CHECK(tiles[1].text == colour_token::ACCENT_TEXT);
+        CHECK(tiles[0].fill == colour_token::CLEAR);
+        CHECK(tiles[3].text == colour_token::DIMMED_TEXT);
+        // The type icon in the thumbnail's well, muted (no thumbnail source): tile 5's sprite icon.
+        const ImDrawList &list = *view_window(frame, "grid")->DrawList;
+        const rect well = rect::at(math::vec2(6.0f + 5.0f * 90.0f + 6.0f, 6.0f + 4.0f), math::vec2(72.0f, 72.0f));
+        CHECK(vertices_in(list, colour_of(frame, colour_token::MUTED), well) > 0);
+        CHECK(vertices_in(list, colour_of(frame, colour_token::SUNKEN), well) > 0);
+        // Steady frames allocate nothing, at any count of tiles.
+        CONJURE_CHECK_NO_ALLOCATIONS((void) frame.frame(body));
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("grid_view - a click selects (Ctrl toggles, Shift a range), a double click activates, below clears") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        grid_fixture grid;
+        grid.props.tiles = 9;
+        grid.props.size = math::vec2(560.0f, 400.0f);
+        grid.props.multiSelect = true;
+        const std::function<void()> body = [&] {
+            grid.draw();
+        };
+        frames(frame, body, 2);
+        const auto centre_of_tile = [&](usize index) {
+            return tiles_of(frame)[index].bounds.centre();
+        };
+        click(frame, centre_of_tile(2), body);
+        REQUIRE(grid.selects.size() == 1);
+        CHECK(grid.selects[0] == tree_select{2, select_mode::REPLACE});
+        CHECK(grid.cursor == 2);
+        wait(frame, body);
+        click_with(frame, centre_of_tile(4), ImGuiMod_Ctrl, body);
+        CHECK(grid.selects.back() == tree_select{4, select_mode::TOGGLE});
+        wait(frame, body);
+        click_with(frame, centre_of_tile(7), ImGuiMod_Shift, body);
+        CHECK(grid.selects.back() == tree_select{7, select_mode::RANGE});
+        // A double click activates.
+        wait(frame, body);
+        click(frame, centre_of_tile(5), body);
+        click(frame, centre_of_tile(5), body);
+        CHECK(grid.activates == std::vector<usize>{5});
+        // The right button asks for the tile's menu; below the tiles, for the view's.
+        wait(frame, body);
+        right_click(frame, centre_of_tile(0), body);
+        right_click(frame, math::vec2(100.0f, 380.0f), body);
+        CHECK(grid.contexts == std::vector<usize>{0, NO_VIEW_ROW});
+        // A click below the tiles clears the selection.
+        wait(frame, body);
+        click(frame, math::vec2(100.0f, 380.0f), body);
+        CHECK(grid.selects.back() == tree_select{NO_VIEW_ROW, select_mode::CLEAR});
+        // Disabled: nothing.
+        grid.selects.clear();
+        grid.disabled = true;
+        wait(frame, body);
+        click(frame, centre_of_tile(1), body);
+        CHECK(grid.selects.empty());
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("grid_view - the arrows move by a tile and a row, Home and End, pages, Shift a range, Enter activates") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        enable_keyboard();
+        grid_fixture grid;
+        grid.props.tiles = 100;
+        grid.props.size = math::vec2(560.0f, 400.0f);
+        grid.props.multiSelect = true;
+        const std::function<void()> body = [&] {
+            grid.draw();
+        };
+        frames(frame, body, 2);
+        click(frame, tiles_of(frame)[8].bounds.centre(), body);
+        CHECK(grid.keyboard);
+        grid.selects.clear();
+        press(frame, ImGuiKey_RightArrow, body);
+        CHECK(grid.cursor == 9);
+        press(frame, ImGuiKey_LeftArrow, body);
+        press(frame, ImGuiKey_LeftArrow, body);
+        CHECK(grid.cursor == 7);
+        press(frame, ImGuiKey_DownArrow, body);
+        CHECK(grid.cursor == 13);
+        press(frame, ImGuiKey_UpArrow, body);
+        press(frame, ImGuiKey_UpArrow, body);
+        CHECK(grid.cursor == 1);
+        // From the first row Up stays.
+        press(frame, ImGuiKey_UpArrow, body);
+        CHECK(grid.cursor == 1);
+        press(frame, ImGuiKey_End, body);
+        CHECK(grid.cursor == 99);
+        // From the last row (a short one) Down stays; Home goes to the first.
+        press(frame, ImGuiKey_DownArrow, body);
+        CHECK(grid.cursor == 99);
+        press(frame, ImGuiKey_Home, body);
+        CHECK(grid.cursor == 0);
+        // A page: the rows the view shows less one (three of 106 in 400: two), times the columns.
+        press(frame, ImGuiKey_PageDown, body);
+        CHECK(grid.cursor == 12);
+        press(frame, ImGuiKey_PageUp, body);
+        CHECK(grid.cursor == 0);
+        // The moves select the tile, with Shift a range; the keyboard's tile shows.
+        CHECK(grid.selects.back() == tree_select{0, select_mode::REPLACE});
+        press(frame, ImGuiKey_RightArrow, body, ImGuiMod_Shift);
+        CHECK(grid.selects.back() == tree_select{1, select_mode::RANGE});
+        press(frame, ImGuiKey_End, body);
+        const ImGuiWindow *window = view_window(frame, "grid");
+        CHECK(window->Scroll.y > 0.0f);
+        press(frame, ImGuiKey_Enter, body);
+        CHECK(grid.activates == std::vector<usize>{99});
+        // A reveal scrolls to a tile and makes it the keyboard's.
+        grid.reveal = 3;
+        frames(frame, body, 2);
+        CHECK(grid.cursor == 3);
+        CHECK(window->Scroll.y == 0.0f);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("regression - phase4a widgets-11 keypad Enter the frame after Enter still activates the grid's tile") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        enable_keyboard();
+        grid_fixture grid;
+        grid.props.tiles = 20;
+        grid.props.size = math::vec2(560.0f, 400.0f);
+        const std::function<void()> body = [&] {
+            grid.draw();
+        };
+        frames(frame, body, 2);
+        click(frame, tiles_of(frame)[4].bounds.centre(), body);
+        REQUIRE(grid.keyboard);
+        grid.activates.clear();
+        // Enter, then keypad Enter in the very next frame: both are the grid's (each key claimed every frame).
+        kit_test::key(ImGuiKey_Enter, true);
+        frames(frame, body);
+        kit_test::key(ImGuiKey_Enter, false);
+        kit_test::key(ImGuiKey_KeypadEnter, true);
+        frames(frame, body);
+        kit_test::key(ImGuiKey_KeypadEnter, false);
+        frames(frame, body, 2);
+        CHECK(grid.activates == std::vector<usize>{4, 4});
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("grid_view - a tile with a payload drags out carrying it, at rest while carried, none without one") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        grid_fixture grid;
+        grid.props.tiles = 9;
+        grid.props.size = math::vec2(560.0f, 400.0f);
+        grid.props.dragSource = true;
+        std::optional<std::string> carried = std::nullopt;
+        const std::function<void()> body = [&] {
+            grid.draw();
+            const std::optional<std::string_view> payload = dragged_tile();
+            carried = payload.has_value() ? std::optional<std::string>(std::string(*payload)) : std::nullopt;
+        };
+        frames(frame, body, 2);
+        const math::vec2 from = tiles_of(frame)[1].bounds.centre();
+        frame.set_mouse(from, false);
+        frames(frame, body);
+        frame.set_mouse(from, true);
+        frames(frame, body);
+        CHECK_FALSE(carried.has_value());
+        frame.set_mouse(from + math::vec2(40.0f, 20.0f), true);
+        frames(frame, body);
+        CHECK(grid.dragStarts == std::vector<usize>{1});
+        frame.set_mouse(from + math::vec2(200.0f, 200.0f), true);
+        frames(frame, body, 2);
+        REQUIRE(carried.has_value());
+        CHECK(*carried == "Board");
+        CHECK(grid.dragStarts == std::vector<usize>{1});
+        // The carried tile is drawn at rest, never held: no dark band for the whole drag.
+        CHECK(tiles_of(frame)[1].fill == colour_token::CLEAR);
+        // The kit's tooltip names it at the pointer.
+        bool named = false;
+        for (const record_item &item : frame.kit().record().items()) {
+            named = named || (item.kind == widget_kind::LABEL && frame.kit().record().text_of(item) == "Board");
+        }
+        CHECK(named);
+        // Let go, ImGui ends the drag once its source stopped refreshing the payload (two frames on).
+        frame.set_mouse(from + math::vec2(200.0f, 200.0f), false);
+        frames(frame, body, 3);
+        CHECK_FALSE(carried.has_value());
+        // Without dragSource nothing drags.
+        grid.props.dragSource = false;
+        grid.dragStarts.clear();
+        frame.set_mouse(from, false);
+        frames(frame, body);
+        frame.set_mouse(from, true);
+        frames(frame, body);
+        frame.set_mouse(from + math::vec2(40.0f, 20.0f), true);
+        frames(frame, body, 2);
+        CHECK(grid.dragStarts.empty());
+        CHECK_FALSE(carried.has_value());
+        frame.set_mouse(from, false);
+        frames(frame, body);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("tree_view - its scrollbar lies over the rows: the grab painted over them, dragged it scrolls") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        tree_fixture tree;
+        tree.count = 200;
+        tree.props.size = math::vec2(262.0f, 220.0f);
+        const std::function<void()> body = [&] {
+            tree.draw();
+        };
+        frames(frame, body, 3);
+        const std::vector<record_item> rows = items_of(frame, widget_kind::TREE_ROW);
+        REQUIRE_FALSE(rows.empty());
+        // The rows keep the whole width (fills 4 to 258), no gutter.
+        CHECK(rows[0].bounds.max.x == 262.0f);
+        const ImGuiWindow *window = view_window(frame, "tree");
+        CHECK_FALSE(window->ScrollbarY);
+        // The grab, shown while the pointer is over the rows (hidden at rest, phase 5): the scrollbar grab's colour
+        // over the whole strip, 256 to 262 (its middle 2 px before), over the rows, the last vertices of the window's
+        // list.
+        frame.set_mouse(math::vec2(100.0f, 50.0f), false);
+        frames(frame, body, 2);
+        const ImDrawList &list = *window->DrawList;
+        const theme_colour grab = colour_of(frame, colour_token::CONTROL_LINE);
+        const std::optional<rect> painted = bounds_in(list, grab, rect{math::vec2(255.0f, 0.0f),
+          math::vec2(263.0f, 220.0f)});
+        REQUIRE(painted.has_value());
+        CHECK(painted->min.x >= 256.0f - 0.5f);
+        CHECK(painted->min.x <= 256.0f + 0.5f);
+        CHECK(painted->max.x <= 262.0f + 0.5f);
+        CHECK(painted->max.x >= 262.0f - 0.5f);
+        CHECK(painted->min.y >= 0.0f);
+        // Over the rows: its vertices come after every row's icon.
+        const ImU32 ink = packed(colour_of(frame, colour_token::BODY_TEXT));
+        int lastRow = -1;
+        int firstGrab = list.VtxBuffer.Size;
+        for (int index = 0; index < list.VtxBuffer.Size; ++index) {
+            const ImDrawVert &vertex = list.VtxBuffer[index];
+            if (vertex.col == ink) {
+                lastRow = index;
+            } else if (vertex.col == packed(grab) && vertex.pos.x >= 257.0f) {
+                firstGrab = std::min(firstGrab, index);
+            }
+        }
+        CHECK(lastRow >= 0);
+        CHECK(firstGrab > lastRow);
+        // Dragged down, it scrolls; the wheel scrolls too.
+        frame.set_mouse(math::vec2(259.0f, 10.0f), false);
+        frames(frame, body, 2);
+        frame.set_mouse(math::vec2(259.0f, 10.0f), true);
+        frames(frame, body);
+        frame.set_mouse(math::vec2(259.0f, 120.0f), true);
+        frames(frame, body, 2);
+        frame.set_mouse(math::vec2(259.0f, 120.0f), false);
+        frames(frame, body);
+        CHECK(window->Scroll.y > 0.0f);
+        // A row under the bar is not hovered there: the bar takes the pointer.
+        frame.set_mouse(math::vec2(259.0f, 50.0f), false);
+        frames(frame, body, 2);
+        CHECK(ImGui::GetCurrentContext()->HoveredId == ImGui::GetWindowScrollbarID(view_window(frame, "tree"),
+          ImGuiAxis_Y));
+        // Without enough rows to scroll there is no bar and no grab.
+        tree.count = 3;
+        frames(frame, body, 3);
+        CHECK_FALSE(bounds_in(*view_window(frame, "tree")->DrawList, grab, rect{math::vec2(255.0f, 0.0f),
+          math::vec2(263.0f, 220.0f)}).has_value());
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("regression - phase4a widgets-5 and 6 the overlay scrollbar moves the rows in its frame, the wheel too") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        tree_fixture tree;
+        tree.count = 200;
+        tree.props.size = math::vec2(262.0f, 220.0f);
+        const std::function<void()> body = [&] {
+            tree.draw();
+        };
+        frames(frame, body, 3);
+        // Every row lies a whole number of rows below where the window's scroll of this frame puts the first one.
+        const auto rows_follow_scroll = [&] {
+            const ImGuiWindow *window = view_window(frame, "tree");
+            const f32 top = window->Pos.y - window->Scroll.y;
+            bool aligned = true;
+            usize seen = 0;
+            for (const record_item &item : items_of(frame, widget_kind::TREE_ROW)) {
+                const f32 rows = (item.bounds.min.y - top) / 22.0f;
+                aligned = aligned && std::abs(rows - std::round(rows)) < 0.01f;
+                ++seen;
+            }
+            return aligned && seen > 0;
+        };
+        CHECK(rows_follow_scroll());
+        // The bar dragged down 7 px a frame: in each frame of the drag the rows lie at that frame's scroll.
+        frame.set_mouse(math::vec2(259.0f, 10.0f), false);
+        frames(frame, body, 2);
+        frame.set_mouse(math::vec2(259.0f, 10.0f), true);
+        frames(frame, body);
+        f32 scrolled = 0.0f;
+        usize moves = 0;
+        for (f32 y = 17.0f; y <= 80.0f; y += 7.0f) {
+            frame.set_mouse(math::vec2(259.0f, y), true);
+            frames(frame, body);
+            const f32 now = view_window(frame, "tree")->Scroll.y;
+            moves += now != scrolled ? 1 : 0;
+            scrolled = now;
+            CAPTURE(y);
+            CHECK(rows_follow_scroll());
+        }
+        CHECK(moves > 3);
+        frame.set_mouse(math::vec2(259.0f, 80.0f), false);
+        frames(frame, body, 2);
+        // The wheel over the rows (away from the bar) scrolls the tree, which draws ImGui no scrollbar.
+        const f32 before = view_window(frame, "tree")->Scroll.y;
+        REQUIRE(before > 0.0f);
+        frame.set_mouse(math::vec2(100.0f, 100.0f), false);
+        frames(frame, body, 2);
+        ImGui::GetIO().AddMouseWheelEvent(0.0f, 1.0f);
+        frames(frame, body, 2);
+        CHECK(view_window(frame, "tree")->Scroll.y < before);
+        ImGui::GetIO().AddMouseWheelEvent(0.0f, -2.0f);
+        frames(frame, body, 2);
+        CHECK(view_window(frame, "tree")->Scroll.y > before);
+        CHECK(rows_follow_scroll());
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("tree_view - the dragged row keeps its look at rest while carried, never the held fill") {
+        kit_test::kit_test_frame frame;
+        tree_fixture tree;
+        tree.rows = mockup_rows();
+        tree.props.dragDrop = true;
+        tree.props.size = math::vec2(262.0f, 400.0f);
+        const std::function<void()> body = [&] {
+            tree.draw();
+        };
+        frames(frame, body, 2);
+        const rect camera = item_with(frame, widget_kind::TREE_ROW, "Camera")->bounds;
+        frame.set_mouse(camera.centre(), false);
+        frames(frame, body);
+        frame.set_mouse(camera.centre(), true);
+        frames(frame, body);
+        // Pressed, before the drag starts: the held fill.
+        CHECK(item_with(frame, widget_kind::TREE_ROW, "Camera")->fill == colour_token::GHOST_HELD);
+        frame.set_mouse(camera.centre() + math::vec2(0.0f, 60.0f), true);
+        frames(frame, body, 2);
+        REQUIRE(tree.dragSource.has_value());
+        CHECK(item_with(frame, widget_kind::TREE_ROW, "Camera")->fill == colour_token::CLEAR);
+        frame.set_mouse(math::vec2(150.0f, 395.0f), false);
+        frames(frame, body);
+        wait(frame, body);
+    }
+}
+
+// Phase 4b: a grid whose tiles fill it, a drag's opaque chip
+
+TEST_SUITE("editor/kit/views") {
+    TEST_CASE("regression - phase4b images-6 a grid whose tiles fill its view does not scroll by a blank tile row") {
+        // The area below the rows was at least one row tall, a whole 106 px tile row: 9 tiles in 2 rows of a 212 px
+        // view scrolled by it into emptiness. Two rows and their three gaps (one above each, one below the last) take
+        // 218 px: in 218 nothing scrolls, in 212 the last gap's 6 px do, never a row.
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        grid_fixture grid;
+        grid.props.tiles = 9;
+        grid.props.size = math::vec2(560.0f, 218.0f);
+        const std::function<void()> body = [&] {
+            grid.draw();
+        };
+        frames(frame, body, 3);
+        REQUIRE(grid.columns == 6);
+        const ImGuiWindow *window = view_window(frame, "grid");
+        CHECK(window->ScrollMax.y == 0.0f);
+        CHECK_FALSE(window->ScrollbarY);
+        grid.props.size = math::vec2(560.0f, 212.0f);
+        frames(frame, body, 3);
+        CHECK(view_window(frame, "grid")->ScrollMax.y == 6.0f);
+        // Where the tiles leave room, a click below them still clears the selection.
+        grid.props.size = math::vec2(560.0f, 300.0f);
+        frames(frame, body, 2);
+        CHECK(view_window(frame, "grid")->ScrollMax.y == 0.0f);
+        click(frame, math::vec2(100.0f, 280.0f), body);
+        REQUIRE_FALSE(grid.selects.empty());
+        CHECK(grid.selects.back() == tree_select{NO_VIEW_ROW, select_mode::CLEAR});
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("regression - phase5 images M grid tile rows are spaced evenly, a gap above each and below the last") {
+        // The v11 images: the tile rows had 6 px above them and 0 below, the last row on the view's bottom edge.
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        grid_fixture grid;
+        grid.props.tiles = 9;
+        grid.props.size = math::vec2(560.0f, 160.0f);
+        const std::function<void()> body = [&] {
+            grid.draw();
+        };
+        frames(frame, body, 3);
+        REQUIRE(grid.columns == 6);
+        // Scrolled to the end, the last row lies a gap above the view's bottom, as the first lies a gap below its top.
+        ImGuiWindow *window = view_window(frame, "grid");
+        REQUIRE(window->ScrollMax.y > 0.0f);
+        ImGui::SetScrollY(window, window->ScrollMax.y);
+        frames(frame, body, 2);
+        f32 lowest = -1.0f;
+        for (const record_item &tile : items_of(frame, widget_kind::GRID_TILE)) {
+            lowest = std::max(lowest, tile.bounds.max.y);
+        }
+        const f32 bottom = view_window(frame, "grid")->InnerRect.Max.y;
+        CHECK(bottom - lowest == doctest::Approx(6.0f));
+        ImGui::SetScrollY(view_window(frame, "grid"), 0.0f);
+        frames(frame, body, 2);
+        f32 highest = 1.0e9f;
+        for (const record_item &tile : items_of(frame, widget_kind::GRID_TILE)) {
+            highest = std::min(highest, tile.bounds.min.y);
+        }
+        CHECK(highest - view_window(frame, "grid")->InnerRect.Min.y == doctest::Approx(6.0f));
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("regression - phase4b images-7 a drag's chip is opaque, so it reads over any row it is carried across") {
+        // ImGui draws a drag and drop tooltip at 60 % of its fill's opacity: the chip read two-toned over a selected
+        // row (Midnight's #28354e on it, #21242a off it).
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        grid_fixture grid;
+        grid.props.tiles = 9;
+        grid.props.size = math::vec2(560.0f, 400.0f);
+        grid.props.dragSource = true;
+        const std::function<void()> body = [&] {
+            grid.draw();
+        };
+        frames(frame, body, 2);
+        const math::vec2 from = tiles_of(frame)[1].bounds.centre();
+        frame.set_mouse(from, false);
+        frames(frame, body);
+        frame.set_mouse(from, true);
+        frames(frame, body);
+        frame.set_mouse(from + math::vec2(200.0f, 200.0f), true);
+        frames(frame, body, 3);
+        REQUIRE(dragged_tile().has_value());
+        const ImGuiWindow *chip = nullptr;
+        for (const ImGuiWindow *window : ImGui::GetCurrentContext()->Windows) {
+            const std::string_view name = window->Name;
+            if (name.starts_with("##Tooltip_DragDrop") && window->Active) {
+                chip = window;
+            }
+        }
+        REQUIRE(chip != nullptr);
+        // Its fill: the popup surface, opaque, across the whole chip.
+        const theme_colour popup = frame.kit().tokens().colour(colour_token::POPUP);
+        REQUIRE(popup.a == 255);
+        const rect fill = kit_test::vertex_bounds(*chip->DrawList, popup);
+        REQUIRE_FALSE(fill.empty());
+        const rect window = rect::at(math::vec2(chip->Pos.x, chip->Pos.y), math::vec2(chip->Size.x, chip->Size.y));
+        CHECK(kit_test::near(fill, window, 1.5f));
+        frame.set_mouse(from + math::vec2(200.0f, 200.0f), false);
+        frames(frame, body, 3);
+        frame.kit().set_metrics(nullptr);
+    }
+}
+
+// The final checkpoint (the v12 images, item 1): the list, table and grid views scroll under the overlay scrollbar
+
+namespace {
+    /// <summary>
+    /// How many vertices of a window's draw list lie strictly inside 'area' across (and within it down) in the colour
+    /// of a scrollbar grab, any of its three states at any opacity: the overlay scrollbar's grab.
+    /// </summary>
+    [[nodiscard]] usize grab_vertices_in(const ImGuiWindow &window, const rect &area) {
+        constexpr std::array<ImGuiCol, 3> GRAB_COLOURS = {
+            ImGuiCol_ScrollbarGrab, ImGuiCol_ScrollbarGrabHovered, ImGuiCol_ScrollbarGrabActive,
+        };
+        usize count = 0;
+        for (const ImGuiCol colour : GRAB_COLOURS) {
+            const ImU32 rgb = ImGui::GetColorU32(colour) & ~IM_COL32_A_MASK;
+            for (const ImDrawVert &vertex : window.DrawList->VtxBuffer) {
+                const bool inside = vertex.pos.x > area.min.x + 0.5f && vertex.pos.x < area.max.x - 0.5f &&
+                  vertex.pos.y >= area.min.y && vertex.pos.y <= area.max.y;
+                if ((vertex.col & ~IM_COL32_A_MASK) == rgb && (vertex.col & IM_COL32_A_MASK) != 0 && inside) {
+                    ++count;
+                }
+            }
+        }
+        return count;
+    }
+
+    /// <summary>
+    /// Holds a view's scrollbar to the tree's (3.16.12): ImGui draws none and reserves no gutter, so the view's rows
+    /// keep its whole width ('width', the view lying at x 0); the kit's strip is the style's scrollbar wide at the
+    /// view's right edge, hidden at rest, takes the pointer over every column of it (where ImGui's own took it only in
+    /// its middle 2 px) with the grab showing, and dragged down it scrolls the view.
+    /// </summary>
+    void check_overlay_scrollbar(
+      kit_test::kit_test_frame &frame,
+      const std::function<void()> &body,
+      std::string_view key,
+      f32 width
+    ) {
+        CAPTURE(key);
+        frames(frame, body, 3);
+        ImGuiWindow *window = view_window(frame, key);
+        REQUIRE(window->ScrollMax.y > 0.0f);
+        CHECK_FALSE(window->ScrollbarY);
+        CHECK(window->WorkRect.Max.x == doctest::Approx(width));
+        const rect bar = detail::overlay_scrollbar_frame(*window);
+        REQUIRE_FALSE(bar.empty());
+        CHECK(bar.width() == doctest::Approx(ImGui::GetStyle().ScrollbarSize));
+        CHECK(bar.max.x == doctest::Approx(width));
+        // At rest, the pointer elsewhere long enough for the bar to linger and fade: no grab.
+        frame.set_mouse(math::vec2(width + 100.0f, 10.0f), false);
+        const f64 rest = detail::OVERLAY_SCROLLBAR_LINGER + detail::OVERLAY_SCROLLBAR_FADE;
+        frames(frame, body, static_cast<i32>(std::ceil(rest * 60.0)) + 2);
+        CHECK(detail::overlay_scrollbar_opacity(*window) == 0.0f);
+        CHECK(grab_vertices_in(*window, bar) == 0);
+        // Every column of the strip takes the pointer, its edges included, and the grab shows under it.
+        const ImGuiID id = ImGui::GetWindowScrollbarID(window, ImGuiAxis_Y);
+        for (const f32 x : {bar.min.x + 0.5f, bar.centre().x, bar.max.x - 0.5f}) {
+            CAPTURE(x);
+            frame.set_mouse(math::vec2(x, bar.min.y + 4.0f), false);
+            frames(frame, body, 3);
+            CHECK(ImGui::GetCurrentContext()->HoveredId == id);
+            CHECK(grab_vertices_in(*window, bar) > 0);
+        }
+        // Pressed at its left column and dragged down, it scrolls the rows.
+        const math::vec2 at(bar.min.x + 0.5f, bar.min.y + 4.0f);
+        frame.set_mouse(at, true);
+        frames(frame, body, 2);
+        frame.set_mouse(at + math::vec2(0.0f, 60.0f), true);
+        frames(frame, body, 3);
+        frame.set_mouse(at + math::vec2(0.0f, 60.0f), false);
+        frames(frame, body, 2);
+        CHECK(view_window(frame, key)->Scroll.y > 0.0f);
+    }
+}
+
+TEST_SUITE("editor/kit/views") {
+    TEST_CASE("regression - phase5 images v12-1 list, table and grid views scroll under the grabbable overlay bar") {
+        // The v12 images: list_view, table_view and grid_view kept ImGui's own scrollbar, which takes the pointer only
+        // in the middle 2 px of its 6 px strip; at a panel's edge those lie inside a dock splitter's or a floating
+        // border's hover padding, so the History list, the Console log and the Persist table could not be grabbed
+        // there (0 of 6 columns scrolled), and their 2 px thumbs showed at rest. They take the tree's overlay
+        // scrollbar now.
+        kit_test::kit_test_frame frame(TABLE_DISPLAY);
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        constexpr f32 WIDTH = 262.0f;
+
+        // A log: its lines span the view.
+        list_fixture log;
+        log.props.look = list_look::LOG;
+        log.props.size = math::vec2(WIDTH, 200.0f);
+        log.lines.assign(200, log_line{"12:00:00.000", "game", "tick", core::log_level::INFO});
+        const std::function<void()> drawLog = [&] {
+            log.draw();
+        };
+        check_overlay_scrollbar(frame, drawLog, "log", WIDTH);
+        const std::vector<record_item> lines = items_of(frame, widget_kind::LOG_ROW);
+        REQUIRE_FALSE(lines.empty());
+        CHECK(lines.front().bounds.max.x == doctest::Approx(WIDTH));
+
+        // History entries: rows across the view, their fills 4 in from its sides.
+        list_fixture history;
+        history.props.look = list_look::HISTORY;
+        history.props.size = math::vec2(WIDTH, 200.0f);
+        history.entries.assign(200, history_entry{.label = "Set 1 value", .detail = "Editor"});
+        const std::function<void()> drawHistory = [&] {
+            history.draw();
+        };
+        check_overlay_scrollbar(frame, drawHistory, "history", WIDTH);
+        const std::vector<record_item> entries = items_of(frame, widget_kind::HISTORY_ROW);
+        REQUIRE_FALSE(entries.empty());
+        CHECK(entries.front().bounds.max.x == doctest::Approx(WIDTH));
+
+        // A table: its rows, and so its columns, keep the table's width whether the rows scroll or not.
+        table_fixture table;
+        table.synthetic = 200;
+        table.props.size = math::vec2(WIDTH, 224.0f);
+        const std::function<void()> drawTable = [&] {
+            table.draw();
+        };
+        check_overlay_scrollbar(frame, drawTable, "pins", WIDTH);
+        const std::vector<record_item> rows = items_of(frame, widget_kind::TABLE_ROW);
+        REQUIRE_FALSE(rows.empty());
+        CHECK(rows.front().bounds.max.x == doctest::Approx(WIDTH));
+
+        // A grid: its columns leave the bar's room, so no tile lies under the bar.
+        grid_fixture grid;
+        grid.props.tiles = 60;
+        grid.props.size = math::vec2(WIDTH, 200.0f);
+        const std::function<void()> drawGrid = [&] {
+            grid.draw();
+        };
+        check_overlay_scrollbar(frame, drawGrid, "grid", WIDTH);
+        const rect gridBar = detail::overlay_scrollbar_frame(*view_window(frame, "grid"));
+        const std::vector<record_item> tiles = items_of(frame, widget_kind::GRID_TILE);
+        REQUIRE_FALSE(tiles.empty());
+        for (const record_item &tile : tiles) {
+            CHECK(tile.bounds.max.x <= gridBar.min.x);
+        }
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("regression - prelanding kit-1 a following log that keeps growing keeps its overlay bar hidden at rest") {
+        // The review: list_view's follow scrolled the view to each new line, and the overlay scrollbar counted that
+        // scroll as use, so the Console with Auto-scroll on showed its thumb for as long as lines kept coming. The
+        // scroll a view makes to follow its rows is its own; one made anywhere else (a reveal, the user's) still shows
+        // the bar.
+        kit_test::kit_test_frame frame;
+        list_fixture log;
+        log.props.look = list_look::LOG;
+        log.props.follow = true;
+        log.props.size = math::vec2(400.0f, 190.0f);
+        log.lines.assign(40, log_line{"12:00:00.000", "game", "tick", core::log_level::INFO});
+        const std::function<void()> body = [&] {
+            log.draw();
+        };
+        frame.set_mouse(math::vec2(600.0f, 500.0f), false);
+        frames(frame, body, 3);
+        // A line every frame for longer than the bar lingers and fades, the pointer away.
+        const f64 rest = detail::OVERLAY_SCROLLBAR_LINGER + detail::OVERLAY_SCROLLBAR_FADE;
+        for (i32 index = 0; index < static_cast<i32>(std::ceil(rest * 60.0)) + 30; ++index) {
+            log.lines.push_back(log_line{"12:00:01.000", "game", "tock", core::log_level::INFO});
+            frames(frame, body);
+        }
+        ImGuiWindow *window = view_window(frame, "log");
+        // It followed every line, and its bar rests.
+        CHECK(window->Scroll.y == doctest::Approx(window->ScrollMax.y));
+        CHECK(window->Scroll.y > 0.0f);
+        CHECK(detail::overlay_scrollbar_opacity(*window) == 0.0f);
+        CHECK(grab_vertices_in(*window, detail::overlay_scrollbar_frame(*window)) == 0);
+        // A scroll the view did not make to follow its rows (to its top, as a reveal does) shows the bar.
+        ImGui::SetScrollY(window, 0.0f);
+        frames(frame, body, 2);
+        window = view_window(frame, "log");
+        CHECK(window->Scroll.y == 0.0f);
+        CHECK(detail::overlay_scrollbar_opacity(*window) == 1.0f);
+        CHECK(grab_vertices_in(*window, detail::overlay_scrollbar_frame(*window)) > 0);
+    }
+}

@@ -1,33 +1,94 @@
 #include "conjure/editor/ui/panels/hierarchy_panel.h"
 
-#include "editor/ui/ui_support.h"
+#include "editor/core/commands/command_support.h"
+#include "editor/ui/display_text.h"
+#include "editor/ui/ui_common.h"
 
 #include "conjure/editor/entity_ref.h"
+#include "conjure/editor/kit/kit.h"
+#include "conjure/editor/play_controller.h"
 #include "conjure/editor/selection_set.h"
 
+#include "conjure/core/json/document.h"
+#include "conjure/core/string_id.h"
+#include "conjure/ecs/component_registry.h"
+#include "conjure/platform/key.h"
 #include "conjure/scene/hierarchy.h"
-
-#include <imgui.h>
-#include <misc/cpp/imgui_stdlib.h>
 
 #include <algorithm>
 #include <array>
-#include <format>
+#include <charconv>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace conjure::editor::ui {
 
     namespace {
-        constexpr const char *ENTITY_PAYLOAD = "CONJURE_ENTITY";
-        constexpr f32 INDENT_PER_LEVEL = 14.0f;
+        // The registered names of the components whose entities get a type icon of their own. Constant-evaluated, so
+        // they are hashed and never interned (no allocation); finding their ids takes the registry's lock, so a frame
+        // finds them once for all its rows (icon_components_of).
+        constexpr core::string_id CAMERA_COMPONENT("conjure.renderer.camera");
+        constexpr core::string_id SCRIPT_COMPONENT("conjure.scripting.script_component");
 
-        [[nodiscard]] std::string guid_text(scene::scene &scene, ecs::entity entity) {
-            const core::result<core::uuid> guid = entity_ref::guid_of(scene, entity);
-            return guid.has_value() ? guid.value().to_string() : std::string("");
+        constexpr std::string_view STRIP_KEY = "filter_strip";
+        constexpr std::string_view UNTITLED = "Untitled";
+        constexpr std::string_view UNNAMED = "Entity";
+
+        // The context menu's items, keyed for tests and automation.
+        constexpr std::string_view CREATE_CHILD_ITEM = "create_child";
+        constexpr std::string_view DUPLICATE_ITEM = "duplicate";
+        constexpr std::string_view RENAME_ITEM = "rename";
+        constexpr std::string_view ENABLED_ITEM = "enabled";
+        constexpr std::string_view FOCUS_ITEM = "focus";
+        constexpr std::string_view MOVE_TO_ROOT_ITEM = "move_to_root";
+        constexpr std::string_view DELETE_ITEM = "delete";
+
+        // What the play-mode markers mean, shown while the pointer rests on them: what a pin keeps when play stops,
+        // whole or in part, and what Stop does to an edit no pin keeps.
+        constexpr std::string_view TOUCHED_PREFIX = "Changed by an edit during play. ";
+        constexpr std::string_view WHOLE_HINT = "Pinned whole: the entity is kept as it is when play stops.";
+        constexpr std::string_view WHOLE_WITH_CHILDREN_HINT =
+          "Pinned whole with its children: the entity and its children are kept as they are when play stops.";
+        constexpr std::string_view PINS_HINT_SUFFIX =
+          " pinned: the values and components those pins name are kept when play stops; the rest of the entity goes "
+          "back as it was.";
+        constexpr std::string_view ONE_PIN_HINT_SUFFIX =
+          " pinned: the value or component that pin names is kept when play stops; the rest of the entity goes back "
+          "as it was.";
+        constexpr std::string_view TOUCHED_HINT =
+          "Changed by an edit during play and not pinned: Stop puts it back as it was.";
+
+        /// <summary>
+        /// The buffers one row's texts are written into, so drawing a row allocates nothing: the short guid of an
+        /// unnamed entity, its child count and its pin count ("12 pinned").
+        /// </summary>
+        struct row_texts {
+            std::array<char, display::SHORT_GUID_TEXT> name = {};
+            std::array<char, 16> count = {};
+            std::array<char, 32> pins = {};
+            std::array<char, 192> hint = {};
+        };
+
+        [[nodiscard]] std::string_view write_number(std::span<char> out, u64 value, std::string_view suffix) noexcept {
+            const std::to_chars_result written = std::to_chars(out.data(), out.data() + out.size(), value);
+            if (written.ec != std::errc()) {
+                return {};
+            }
+            usize length = static_cast<usize>(written.ptr - out.data());
+            const usize room = out.size() - length;
+            const usize copied = std::min(room, suffix.size());
+            std::copy_n(suffix.data(), copied, out.data() + length);
+            length += copied;
+            return std::string_view(out.data(), length);
+        }
+
+        [[nodiscard]] std::string guid_text(const scene::scene &scene, ecs::entity entity) {
+            const std::optional<core::uuid> guid = scene.guid_of(entity);
+            return guid.has_value() ? guid->to_string() : std::string("");
         }
 
         void destroy_selection(editor_context &context) {
@@ -37,6 +98,61 @@ namespace conjure::editor::ui {
             }
             support::fire_command(context, "entity.destroy_many", core::json::object({{"entities", guids}}));
         }
+
+        [[nodiscard]] bool has_component(const scene::scene &scene, ecs::entity entity, ecs::component_id id) {
+            return id.is_valid() && scene.world().has_raw(entity, id);
+        }
+
+        /// <summary>
+        /// Appends 'text' to the 'length' bytes written into 'out' so far, as far as it fits; the new length.
+        /// </summary>
+        [[nodiscard]] usize append_text(std::span<char> out, usize length, std::string_view text) noexcept {
+            const usize copied = std::min(out.size() - std::min(length, out.size()), text.size());
+            std::copy_n(text.data(), copied, out.data() + length);
+            return length + copied;
+        }
+
+        /// <summary>
+        /// What the row's play-mode markers mean, written into 'out': what its pins keep when play stops (the whole
+        /// entity, with its children or not, or the values and components "N pinned" counts), after a note that an edit
+        /// changed it during play when one did; or, for an entity changed and not pinned, that Stop puts it back. Empty
+        /// for a row without markers.
+        /// </summary>
+        [[nodiscard]] std::string_view hint_of(const hierarchy_row &row, std::span<char> out) noexcept {
+            const bool touched = has_flag(row.flags, hierarchy_row_flags::TOUCHED);
+            const bool whole = has_flag(row.flags, hierarchy_row_flags::PINNED_WHOLE);
+            const bool pinned = whole || row.pins > 0;
+            if (!pinned) {
+                return touched ? TOUCHED_HINT : std::string_view();
+            }
+            usize length = touched ? append_text(out, 0, TOUCHED_PREFIX) : 0;
+            if (whole) {
+                const bool children = has_flag(row.flags, hierarchy_row_flags::PINNED_WITH_CHILDREN);
+                length = append_text(out, length, children ? WHOLE_WITH_CHILDREN_HINT : WHOLE_HINT);
+                return std::string_view(out.data(), length);
+            }
+            const std::to_chars_result written = std::to_chars(out.data() + length, out.data() + out.size(), row.pins);
+            if (written.ec == std::errc()) {
+                length = static_cast<usize>(written.ptr - out.data());
+            }
+            length = append_text(out, length, row.pins == 1 ? ONE_PIN_HINT_SUFFIX : PINS_HINT_SUFFIX);
+            return std::string_view(out.data(), length);
+        }
+
+        /// <summary>
+        /// True when the row's entity lies under 'ancestor', by the rows' parent chain: every ancestor of a shown row
+        /// is shown above it (the rows are pre-order), so the chain is the entity's ancestry. O(depth).
+        /// </summary>
+        [[nodiscard]] bool lies_under(std::span<const hierarchy_row> rows, usize index, ecs::entity ancestor) noexcept {
+            u32 parent = rows[index].parent;
+            while (parent != NO_HIERARCHY_PARENT && parent < rows.size()) {
+                if (rows[parent].entity == ancestor) {
+                    return true;
+                }
+                parent = rows[parent].parent;
+            }
+            return false;
+        }
     }
 
     hierarchy_panel::hierarchy_panel() :
@@ -44,25 +160,17 @@ namespace conjure::editor::ui {
 
     hierarchy_panel::~hierarchy_panel() = default;
 
+    void hierarchy_panel::decorate(editor_context &context, kit::panel_shell &shell) {
+        (void) context;
+        shell.set_flush(true);
+    }
+
     void hierarchy_panel::update(editor_context &context) {
         if (!context.has_scene()) {
             return;
         }
-        // Selection changes do not bump the structure version: refresh the SELECTED flags each frame cheaply by
-        // marking the cache dirty when the selection differs from what the rows carry.
-        bool selectionDiffers = false;
-        for (const hierarchy_row &row : mCache.rows()) {
-            const bool selected = has_flag(row.flags, hierarchy_row_flags::SELECTED);
-            if (selected != context.selection().contains(row.entity)) {
-                selectionDiffers = true;
-                break;
-            }
-        }
-        if (selectionDiffers) {
-            mCache.invalidate();
-        }
-
-        // Names are refreshed per visible row while drawing, but a rename can change which rows match the filter.
+        // Names are refreshed per visible row while drawing, but a rename can change which rows match the filter. The
+        // selection needs nothing here: each drawn row reads it (refresh_labels), so no frame walks every row.
         if (context.revision() != mSeenRevision) {
             mSeenRevision = context.revision();
             if (!mCache.filter().empty()) {
@@ -77,92 +185,94 @@ namespace conjure::editor::ui {
             const ecs::entity entity = primary.is_null() ? ecs::entity{} : context.scene().find_guid(primary);
             if (!mSelectedHere && !entity.is_null()) {
                 mCache.reveal(context.scene(), entity);
+                mSceneExpanded = true;
                 mScrollTarget = primary;
+                mRevealFrames = REVEAL_FRAMES;
             }
         }
         // Always cleared: a tree click that left the primary unchanged must not suppress the next outside reveal.
         mSelectedHere = false;
-        (void) mCache.refresh_if_dirty(context.scene(), context.selection());
+        (void) mCache.refresh_if_dirty(context.scene(), context.selection(), &context.play());
     }
 
-    void hierarchy_panel::draw_contents(editor_context &context) {
+    void hierarchy_panel::draw_contents(editor_context &context, kit::panel_shell &shell) {
         mRowsDrawn = 0;
+        {
+            // The header's action (docs/design/04b_editor_widget_kit.md 3.16.3, the mockup's Hierarchy header): a new
+            // entity under the primary selection, or at the root. Disabled while there is no scene to add to.
+            const kit::disabled_scope noScene(!context.has_scene());
+            if (shell.header_action(ADD_KEY, "action.add", "Add an entity") && context.has_scene()) {
+                core::json::document args = core::json::object({{"name", "Entity"}});
+                const core::uuid primary = context.selection().primary();
+                if (!primary.is_null()) {
+                    args.set("parent", primary.to_string());
+                }
+                support::fire_command(context, "entity.create", std::move(args));
+            }
+        }
         if (!context.has_scene()) {
-            support::hint_text("No scene open.");
+            (void) kit::empty_state(NO_SCENE_KEY, {.icon = "entity.scene", .text = "No scene open"});
             return;
         }
-        std::string filter = mCache.filter();
-        ImGui::SetNextItemWidth(-60.0f);
-        if (ImGui::InputTextWithHint("##filter", "filter by name", &filter)) {
-            mCache.set_filter(filter);
+        draw_filter();
+        (void) mCache.refresh_if_dirty(context.scene(), context.selection(), &context.play());
+        update_footer(context);
+        shell.footer(mFooterStart, mFooterEnd);
+        if (!shell.begin_content()) {
+            return;
         }
-        ImGui::SameLine();
-        if (ImGui::Button("Add")) {
-            core::json::document args = core::json::object({{"name", "Entity"}});
-            const core::uuid primary = context.selection().primary();
-            if (!primary.is_null()) {
-                args.set("parent", primary.to_string());
+        if (!mCache.filter().empty() && mCache.rows().empty()) {
+            // The filter hides every entity: one action brings them back.
+            const kit::empty_state_props props = {
+              .icon = "search",
+              .text = "No entities match the filter",
+              .action = "Clear filter",
+            };
+            if (kit::empty_state(NO_MATCH_KEY, props)) {
+                mCache.set_filter({});
             }
-            support::fire_command(context, "entity.create", std::move(args));
+            return;
         }
-        (void) mCache.refresh_if_dirty(context.scene(), context.selection());
+        draw_tree(context);
+        draw_menu(context);
+    }
 
-        if (!ImGui::BeginChild("rows", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None, ImGuiWindowFlags_None)) {
-            ImGui::EndChild();
-            return;
+    std::string_view hierarchy_panel::type_icon(const editor_context &context, const hierarchy_row &row) {
+        return type_icon(context, row, icon_components_of(context));
+    }
+
+    std::string_view hierarchy_panel::type_icon(
+      const editor_context &context,
+      const hierarchy_row &row,
+      const icon_components &ids
+    ) {
+        if (has_flag(row.flags, hierarchy_row_flags::PREFAB_INSTANCE)) {
+            return "entity.prefab";
         }
-        // Every row is one frame tall: the expand arrow, its placeholder or the rename field.
-        const f32 rowHeight = ImGui::GetFrameHeightWithSpacing();
-        if (!mScrollTarget.is_null()) {
-            scroll_to_target(context, rowHeight);
+        if (!context.has_scene()) {
+            return {};
         }
-        const std::span<const hierarchy_row> rows = mCache.rows();
-        ImGuiListClipper clipper = {};
-        clipper.Begin(static_cast<int>(rows.size()), rowHeight);
-        while (clipper.Step()) {
-            // Refreshed in place: 'rows' stays valid and sees the new names.
-            mCache.refresh_labels(
-              context.scene(),
-              static_cast<usize>(clipper.DisplayStart),
-              static_cast<usize>(clipper.DisplayEnd)
-            );
-            for (int index = clipper.DisplayStart; index < clipper.DisplayEnd; ++index) {
-                draw_row(context, rows[static_cast<usize>(index)], static_cast<usize>(index));
-                ++mRowsDrawn;
-            }
+        const scene::scene &scene = context.scene();
+        if (has_component(scene, row.entity, ids.camera)) {
+            return "entity.camera";
         }
-        // Dropping on the empty area below the rows reparents to the root.
-        const ImVec2 available = ImGui::GetContentRegionAvail();
-        ImGui::Dummy(ImVec2(std::max(available.x, 1.0f), std::max(available.y, ImGui::GetTextLineHeight())));
-        if (ImGui::BeginDragDropTarget()) {
-            if (const ImGuiPayload *payload = ImGui::AcceptDragDropPayload(ENTITY_PAYLOAD); payload != nullptr) {
-                const std::string dragged(
-                  static_cast<const char *>(payload->Data),
-                  static_cast<usize>(payload->DataSize)
-                );
-                support::fire_command(
-                  context,
-                  "entity.set_parent",
-                  core::json::object({{"entity", dragged}, {"parent", nullptr}})
-                );
-            }
-            ImGui::EndDragDropTarget();
+        if (has_component(scene, row.entity, ids.script)) {
+            return "entity.script";
         }
-        if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered()) {
-            context.selection().clear();
+        if (has_flag(row.flags, hierarchy_row_flags::HAS_CHILDREN)) {
+            return "entity.group";
         }
-        // Keys of the tree, not of a text field: a Delete or F2 typed into the rename field edits the name.
-        const bool treeHasKeys = mRenaming.is_null() && !ImGui::GetIO().WantTextInput && ImGui::IsWindowFocused();
-        if (treeHasKeys && ImGui::IsKeyPressed(ImGuiKey_Delete, false) && !context.selection().empty()) {
-            destroy_selection(context);
+        return {};
+    }
+
+    hierarchy_panel::icon_components hierarchy_panel::icon_components_of(const editor_context &context) {
+        icon_components ids = {};
+        if (!context.has_scene()) {
+            return ids;
         }
-        if (treeHasKeys && ImGui::IsKeyPressed(ImGuiKey_F2, false)) {
-            const core::uuid primary = context.selection().primary();
-            if (!primary.is_null()) {
-                begin_rename(context, context.scene().find_guid(primary));
-            }
-        }
-        ImGui::EndChild();
+        ids.camera = context.components().find(CAMERA_COMPONENT);
+        ids.script = context.components().find(SCRIPT_COMPONENT);
+        return ids;
     }
 
     void hierarchy_panel::begin_rename(editor_context &context, ecs::entity entity) {
@@ -171,160 +281,275 @@ namespace conjure::editor::ui {
         }
         scene::scene &scene = context.scene();
         mRenaming = entity;
-        mRenameBuffer = std::string(scene.name_of(entity).view());
-        mRenameFocusPending = true;
+        mRenameBuffer.assign(scene.name_of(entity).view());
+        mRenameStart = true;
+        mRenameRowKnown = false;
         mCache.reveal(scene, entity);
-        const std::optional<core::uuid> guid = scene.guid_of(entity);
-        if (guid.has_value()) {
-            mScrollTarget = *guid;
-        }
+        mSceneExpanded = true;
     }
 
-    void hierarchy_panel::draw_row(editor_context &context, const hierarchy_row &row, usize index) {
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Drawing
+
+    void hierarchy_panel::draw_filter() {
+        // The field shows the cache's filter, whoever set it (Clear filter, an agent through the cache), and copies
+        // it only when it differs: a steady frame compares and allocates nothing.
+        if (mFilterText != mCache.filter()) {
+            mFilterText.assign(mCache.filter());
+        }
+        // The filter takes the whole row (3.16.12, the Hierarchy's Add) and narrows the rows as it is typed (a live
+        // field); the cache ignores a text that trims to the filter it has. Its band is the mockup's (3.16.3): the
+        // field PAD_SEARCH below the header's line, PAD_CONTROL in from the sides, CONTROL_HEIGHT plus its border
+        // above and below tall (the mockup's 26 px box of content-box sizing, 28 in all), and GAP_ROW under it before
+        // the tree, with no rule: the mockup draws none inside the panel.
+        const kit::token_set &tokens = kit::require_kit().tokens();
+        const f32 line = tokens.px(kit::metric::LINE_WIDTH);
+        const f32 side = tokens.px(kit::metric::PAD_CONTROL);
+        const f32 above = tokens.px(kit::metric::PAD_SEARCH);
+        const f32 height = tokens.px(kit::metric::CONTROL_HEIGHT) + line * 2.0f;
+        const f32 below = tokens.px(kit::metric::GAP_ROW);
+        const math::vec2 origin = kit::layout_cursor();
+        const f32 width = std::max(0.0f, kit::available_width());
+        const kit::rect band = kit::rect::at(origin, math::vec2(width, above + height + below));
+        {
+            // The band's own record, as a tool strip records itself; passive, so the field takes the pointer.
+            kit::widget_options frame = {};
+            frame.kind = kit::widget_kind::CONTAINER;
+            frame.interactive = false;
+            frame.hoverable = false;
+            frame.focusable = false;
+            kit::widget_scope scope(STRIP_KEY, band, frame);
+            scope.describe(
+              kit::colour_token::CLEAR,
+              kit::colour_token::CLEAR,
+              kit::colour_token::CLEAR,
+              kit::type_role::BODY
+            );
+        }
+        const kit::rect field = kit::rect::at(
+          math::vec2(origin.x + side, origin.y + above),
+          math::vec2(std::max(0.0f, width - side * 2.0f), height)
+        );
+        const kit::search_field_props props = {.placeholder = "Search entities", .live = true};
+        const kit::edit_result edit = kit::search_field(FILTER_KEY, mFilterText, props, field);
+        if (edit.changed || edit.committed) {
+            mCache.set_filter(mFilterText);
+        }
+        // The tree starts right under the band, without the item spacing ImGui would add after the field.
+        kit::layout_state after = kit::save_layout_state();
+        after.cursor = math::vec2(origin.x, band.max.y);
+        kit::restore_layout_state(after);
+    }
+
+    void hierarchy_panel::draw_tree(editor_context &context) {
         scene::scene &scene = context.scene();
-        ImGui::PushID(static_cast<int>(index));
-        ImGui::Indent(INDENT_PER_LEVEL * static_cast<f32>(row.depth) + 1.0f);
-        const bool hasChildren = has_flag(row.flags, hierarchy_row_flags::HAS_CHILDREN);
-        const bool expanded = has_flag(row.flags, hierarchy_row_flags::EXPANDED);
-        if (hasChildren) {
-            if (ImGui::ArrowButton("##expand", expanded ? ImGuiDir_Down : ImGuiDir_Right)) {
-                mCache.set_expanded(scene, row.entity, !expanded);
-            }
-        } else {
-            ImGui::Dummy(ImVec2(ImGui::GetFrameHeight(), ImGui::GetFrameHeight()));
-        }
-        ImGui::SameLine();
+        const std::span<const hierarchy_row> rows = mCache.rows();
+        kit::tree_view_events events = {};
+        bool keys = false;
+        draw_rows(context, events, keys);
+        // The panel's own keys, claimed every frame (a route is honoured from the frame after it is claimed) and acted
+        // on while the tree has the keyboard: never while a rename's field takes them.
+        const bool renamePressed = kit::shortcut(platform::key::F2);
+        const bool deletePressed = kit::shortcut(platform::key::DEL);
 
-        const bool selected = has_flag(row.flags, hierarchy_row_flags::SELECTED);
-        const bool disabled = has_flag(row.flags, hierarchy_row_flags::DISABLED);
-        const bool prefab = has_flag(row.flags, hierarchy_row_flags::PREFAB_INSTANCE);
-        if (mRenaming == row.entity) {
-            draw_rename_field(context, row);
-        } else {
-            std::string label = std::string(row.nameId.view());
-            if (label.empty()) {
-                label = std::format("Entity {}", row.entity.index);
-            }
-            if (prefab) {
-                label += "  [prefab]";
-            }
-            if (disabled) {
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.55f, 0.55f, 1.0f));
-            } else if (prefab) {
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.6f, 0.8f, 1.0f, 1.0f));
-            }
-            if (ImGui::Selectable(label.c_str(), selected, ImGuiSelectableFlags_AllowDoubleClick)) {
-                const ImGuiIO &io = ImGui::GetIO();
-                if (io.KeyShift && !mAnchor.is_null()) {
-                    select_range(context, row.entity, io.KeyCtrl);
-                } else {
-                    select_row(context, row.entity, io.KeyCtrl);
-                }
-                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                    support::fire_command(
-                      context,
-                      "view.focus",
-                      core::json::object({{"entity", guid_text(scene, row.entity)}})
-                    );
-                }
-            }
-            if (disabled || prefab) {
-                ImGui::PopStyleColor();
-            }
-            if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_None)) {
-                const std::string guid = guid_text(scene, row.entity);
-                ImGui::SetDragDropPayload(ENTITY_PAYLOAD, guid.data(), guid.size());
-                ImGui::TextUnformatted(label.c_str());
-                ImGui::EndDragDropSource();
-            }
-            if (ImGui::BeginDragDropTarget()) {
-                if (const ImGuiPayload *payload = ImGui::AcceptDragDropPayload(ENTITY_PAYLOAD); payload != nullptr) {
-                    const std::string dragged(
-                      static_cast<const char *>(payload->Data),
-                      static_cast<usize>(payload->DataSize)
-                    );
-                    const std::string target = guid_text(scene, row.entity);
-                    if (dragged != target) {
-                        support::fire_command(
-                          context,
-                          "entity.set_parent",
-                          core::json::object({{"entity", dragged}, {"parent", target}})
-                        );
-                        mCache.set_expanded(scene, row.entity, true);
-                    }
-                }
-                ImGui::EndDragDropTarget();
-            }
-            draw_context_menu(context, row.entity);
+        // What the tree asked for, applied once its window has closed: the context menu opens where draw_menu draws
+        // it, in the panel's window and id scope.
+        if (keys && renamePressed && !context.selection().primary().is_null()) {
+            begin_rename(context, scene.find_guid(context.selection().primary()));
         }
-        ImGui::Unindent(INDENT_PER_LEVEL * static_cast<f32>(row.depth) + 1.0f);
-        ImGui::PopID();
+        if (keys && deletePressed && !context.selection().empty()) {
+            destroy_selection(context);
+        }
+        if (events.select.has_value()) {
+            apply_select(context, events.select->row, events.select->mode);
+        }
+        if (events.toggle.has_value()) {
+            apply_toggle(context, events.toggle->row, events.toggle->expand);
+        }
+        if (events.activate.has_value() && *events.activate > 0 && *events.activate - 1 < rows.size()) {
+            const std::string guid = guid_text(scene, rows[*events.activate - 1].entity);
+            support::fire_command(context, "view.focus", core::json::object({{"entity", guid}}));
+        }
+        if (events.drop.has_value()) {
+            apply_drop(context, *events.drop);
+        }
+        if (events.context.has_value()) {
+            open_menu(context, *events.context, events.contextAt);
+        }
+        apply_rename(context, events.rename);
     }
 
-    void hierarchy_panel::draw_rename_field(editor_context &context, const hierarchy_row &row) {
+    void hierarchy_panel::draw_rows(editor_context &context, kit::tree_view_events &events, bool &keys) {
         scene::scene &scene = context.scene();
-        ImGui::SetNextItemWidth(-1.0f);
-        // Focused once: a click elsewhere must be able to take the focus away (and so end the rename).
-        if (mRenameFocusPending) {
-            ImGui::SetKeyboardFocusHere();
-            mRenameFocusPending = false;
-        }
-        // Read before the field, which reverts its text on Escape and reports the deactivation as an edit.
-        const bool escaped = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
-        ImGui::InputText("##rename", &mRenameBuffer, ImGuiInputTextFlags_AutoSelectAll);
-        if (ImGui::IsItemDeactivatedAfterEdit() && !escaped) {
-            if (mRenameBuffer != std::string(scene.name_of(row.entity).view())) {
-                support::fire_command(
-                  context,
-                  "entity.rename",
-                  core::json::object({{"entity", guid_text(scene, row.entity)}, {"name", mRenameBuffer}})
-                );
+        const std::span<const hierarchy_row> rows = mCache.rows();
+        // The scene's own heading row first, then the cache's rows one deeper while the scene row is expanded.
+        const usize count = mSceneExpanded ? rows.size() + 1 : 1;
+        // The keyboard never lands on the scene's row, which is no entity: Up from the first root, Home and Page Up
+        // stop at the first root, so a Shift range reaches it and a plain move never empties the selection.
+        const kit::tree_view_props props = {
+          .rows = count,
+          .multiSelect = true,
+          .dragDrop = true,
+          .keyed = true,
+          .firstKeyRow = 1,
+        };
+        kit::tree_view tree(TREE_KEY, props);
+        // A selection made elsewhere is revealed every frame until the tree has drawn its row in REVEAL_FRAMES frames:
+        // a tree that does not show yet (the panel's first frames, while the dock layout settles) has nowhere to
+        // scroll, and one that has just appeared does not know its height yet.
+        usize revealRow = kit::NO_VIEW_ROW;
+        if (!mScrollTarget.is_null()) {
+            const ecs::entity target = scene.find_guid(mScrollTarget);
+            const std::optional<usize> row = target.is_null() ? std::nullopt : mCache.find_row(target);
+            if (row.has_value() && mSceneExpanded) {
+                revealRow = *row + 1;
+                tree.reveal(revealRow);
+            } else {
+                // Gone, filtered out or collapsed away under the scene's row: nothing to scroll to.
+                mScrollTarget = {};
             }
-            mRenaming = {};
-        } else if (escaped || ImGui::IsItemDeactivated()) {
-            mRenaming = {};
         }
+        if (!mRenaming.is_null()) {
+            const usize row = renamed_row();
+            if (row < rows.size() && mSceneExpanded) {
+                tree.rename(row + 1, mRenameBuffer, mRenameStart);
+            } else {
+                // Its row went (destroyed, collapsed away, filtered out): the rename ends without a change.
+                mRenaming = {};
+            }
+            mRenameStart = false;
+        }
+
+        // While a row is dragged, its own descendants take no drop: entity.set_parent refuses a cycle.
+        const std::optional<u64> dragKey = tree.drag_key();
+        const ecs::entity dragged = dragKey.has_value() && *dragKey != SCENE_ROW_KEY ?
+          ecs::entity::from_u64(*dragKey) :
+          ecs::entity{};
+        const std::string_view sceneName = scene.name().empty() ? UNTITLED : scene.name();
+        const icon_components iconIds = icon_components_of(context);
+
+        while (tree.step()) {
+            const usize first = tree.first();
+            const usize last = tree.last();
+            if (last > 1) {
+                // Refreshed in place for the rows this run shows: 'rows' stays valid and sees the new names.
+                mCache.refresh_labels(scene, context.selection(), first == 0 ? 0 : first - 1, last - 1);
+            }
+            for (usize index = first; index < last; ++index) {
+                ++mRowsDrawn;
+                if (index == revealRow && mRevealFrames > 0) {
+                    --mRevealFrames;
+                }
+                if (index == 0) {
+                    kit::tree_row row = {};
+                    row.name = sceneName;
+                    row.icon = "entity.scene";
+                    row.key = SCENE_ROW_KEY;
+                    row.drops = kit::tree_drop_flags::INSIDE;
+                    row.hasChildren = !scene.roots().empty();
+                    row.expanded = mSceneExpanded;
+                    row.heading = true;
+                    row.draggable = false;
+                    tree.row(index, row);
+                    continue;
+                }
+                const usize cacheIndex = index - 1;
+                const hierarchy_row &entry = rows[cacheIndex];
+                row_texts texts = {};
+                kit::tree_row row = {};
+                row.name = entry.nameId.view();
+                if (row.name.empty()) {
+                    const std::optional<core::uuid> guid = scene.guid_of(entry.entity);
+                    row.name = guid.has_value() ? display::short_guid(texts.name, *guid) : UNNAMED;
+                }
+                row.icon = type_icon(context, entry, iconIds);
+                row.iconSpace = true;
+                row.key = entry.entity.to_u64();
+                row.parent = entry.parent == NO_HIERARCHY_PARENT ? 0 : static_cast<usize>(entry.parent) + 1;
+                row.depth = static_cast<u16>(std::min<u32>(entry.depth + 1u, 0xFFFFu));
+                row.hasChildren = has_flag(entry.flags, hierarchy_row_flags::HAS_CHILDREN);
+                row.expanded = has_flag(entry.flags, hierarchy_row_flags::EXPANDED);
+                row.selected = has_flag(entry.flags, hierarchy_row_flags::SELECTED);
+                row.dimmed = has_flag(entry.flags, hierarchy_row_flags::DISABLED);
+                row.changed = has_flag(entry.flags, hierarchy_row_flags::TOUCHED);
+                if (has_flag(entry.flags, hierarchy_row_flags::PINNED_WHOLE)) {
+                    row.badgeIcon = "persist.pin";
+                    row.badge = has_flag(entry.flags, hierarchy_row_flags::PINNED_WITH_CHILDREN) ?
+                      std::string_view("entity + children") :
+                      std::string_view("entity");
+                } else if (entry.pins > 0) {
+                    row.badge = write_number(texts.pins, entry.pins, " pinned");
+                }
+                if (row.hasChildren) {
+                    row.count = write_number(texts.count, entry.children, {});
+                }
+                row.hint = hint_of(entry, texts.hint);
+                if (!dragged.is_null() && lies_under(rows, cacheIndex, dragged)) {
+                    row.drops = kit::tree_drop_flags::NONE;
+                }
+                tree.row(index, row);
+            }
+        }
+
+        if (revealRow != kit::NO_VIEW_ROW && mRevealFrames == 0) {
+            mScrollTarget = {};
+        }
+        events = tree.events();
+        keys = tree.has_keyboard();
     }
 
-    void hierarchy_panel::draw_context_menu(editor_context &context, ecs::entity entity) {
-        if (!ImGui::BeginPopupContextItem("entity_menu")) {
+    void hierarchy_panel::draw_menu(editor_context &context) {
+        const kit::popup_menu menu(MENU_KEY, {.anchor = mMenuAnchor});
+        if (!menu.open()) {
             return;
         }
         scene::scene &scene = context.scene();
-        const std::string guid = guid_text(scene, entity);
-        if (!context.selection().contains(entity)) {
-            select_row(context, entity, false);
+        if (mMenuOnScene) {
+            // The scene's row: a new root, its last.
+            if (kit::menu_item(CREATE_CHILD_ITEM, {.label = "Create child"})) {
+                support::fire_command(context, "entity.create", core::json::object({{"name", "Entity"}}));
+                mSceneExpanded = true;
+            }
+            return;
         }
-        if (ImGui::MenuItem("Create Child")) {
+        const ecs::entity entity = scene.find_guid(mMenuGuid);
+        if (entity.is_null()) {
+            // Its entity went while the menu was up (an agent's edit): the menu goes with it.
+            kit::close_current_popup();
+            return;
+        }
+        const std::string guid = mMenuGuid.to_string();
+        if (kit::menu_item(CREATE_CHILD_ITEM, {.label = "Create child"})) {
             support::fire_command(context, "entity.create", core::json::object({{"name", "Entity"}, {"parent", guid}}));
             mCache.set_expanded(scene, entity, true);
         }
-        if (ImGui::MenuItem("Duplicate")) {
+        if (kit::menu_item(DUPLICATE_ITEM, {.label = "Duplicate"})) {
             support::fire_command(context, "entity.duplicate", core::json::object({{"entity", guid}}));
         }
-        if (ImGui::MenuItem("Rename", "F2")) {
+        if (kit::menu_item(RENAME_ITEM, {.label = "Rename", .shortcut = "F2"})) {
             begin_rename(context, entity);
         }
         const bool enabled = scene.is_enabled(entity);
-        if (ImGui::MenuItem(enabled ? "Disable" : "Enable")) {
+        if (kit::menu_item(ENABLED_ITEM, {.label = enabled ? "Disable" : "Enable"})) {
             support::fire_command(
               context,
               "entity.set_enabled",
               core::json::object({{"entity", guid}, {"enabled", !enabled}})
             );
         }
-        if (ImGui::MenuItem("Focus")) {
+        if (kit::menu_item(FOCUS_ITEM, {.label = "Focus"})) {
             support::fire_command(context, "view.focus", core::json::object({{"entity", guid}}));
         }
-        if (!scene.tree().parent_of(entity).is_null() && ImGui::MenuItem("Move to Root")) {
+        if (!scene.tree().parent_of(entity).is_null() && kit::menu_item(MOVE_TO_ROOT_ITEM, {.label = "Move to root"})) {
             support::fire_command(
               context,
               "entity.set_parent",
               core::json::object({{"entity", guid}, {"parent", nullptr}})
             );
         }
-        ImGui::Separator();
-        if (ImGui::MenuItem("Delete", "Del")) {
+        kit::menu_separator();
+        if (kit::menu_item(DELETE_ITEM, {.label = "Delete", .shortcut = "Del"})) {
             core::json::document guids = core::json::document::array();
             for (const core::uuid &selected : context.selection().guids()) {
                 guids.push_back(selected.to_string());
@@ -334,29 +559,173 @@ namespace conjure::editor::ui {
             }
             support::fire_command(context, "entity.destroy_many", core::json::object({{"entities", guids}}));
         }
-        ImGui::EndPopup();
     }
 
-    void hierarchy_panel::scroll_to_target(editor_context &context, f32 rowHeight) {
-        const ecs::entity target = context.scene().find_guid(mScrollTarget);
-        mScrollTarget = {};
-        if (target.is_null()) {
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // What the tree asked for
+
+    void hierarchy_panel::apply_select(editor_context &context, usize row, kit::select_mode mode) {
+        if (mode == kit::select_mode::CLEAR || row == 0) {
+            // Below the rows, or the scene's own row, which is no entity: nothing is selected. A toggle or a range
+            // that names the scene's row changes nothing.
+            if (mode == kit::select_mode::CLEAR || mode == kit::select_mode::REPLACE) {
+                context.selection().clear();
+                mSelectedHere = true;
+            }
             return;
         }
         const std::span<const hierarchy_row> rows = mCache.rows();
-        for (usize index = 0; index < rows.size(); ++index) {
-            if (rows[index].entity != target) {
-                continue;
-            }
-            // The clipper lays rows out from the top of the child at a uniform height.
-            const f32 top = static_cast<f32>(index) * rowHeight;
-            const f32 scrollY = ImGui::GetScrollY();
-            const f32 visibleHeight = ImGui::GetWindowHeight();
-            if (top < scrollY || top + rowHeight > scrollY + visibleHeight) {
-                ImGui::SetScrollY(std::max(0.0f, top - visibleHeight * 0.5f));
-            }
+        if (row - 1 >= rows.size()) {
             return;
         }
+        const ecs::entity entity = rows[row - 1].entity;
+        switch (mode) {
+            case kit::select_mode::TOGGLE:
+                select_row(context, entity, true);
+                break;
+            case kit::select_mode::RANGE:
+            case kit::select_mode::RANGE_ADD:
+                if (mAnchor.is_null()) {
+                    select_row(context, entity, mode == kit::select_mode::RANGE_ADD);
+                } else {
+                    select_range(context, entity, mode == kit::select_mode::RANGE_ADD);
+                }
+                break;
+            case kit::select_mode::REPLACE:
+            default:
+                select_row(context, entity, false);
+                break;
+        }
+    }
+
+    void hierarchy_panel::apply_toggle(editor_context &context, usize row, bool expand) {
+        if (row == 0) {
+            mSceneExpanded = expand;
+            return;
+        }
+        const std::span<const hierarchy_row> rows = mCache.rows();
+        if (row - 1 < rows.size()) {
+            mCache.set_expanded(context.scene(), rows[row - 1].entity, expand);
+        }
+    }
+
+    void hierarchy_panel::apply_drop(editor_context &context, const kit::tree_drop &drop) {
+        const std::span<const hierarchy_row> rows = mCache.rows();
+        if (drop.source == 0 || drop.source - 1 >= rows.size()) {
+            return;
+        }
+        scene::scene &scene = context.scene();
+        const ecs::entity entity = rows[drop.source - 1].entity;
+        const scene::hierarchy &tree = scene.tree();
+        const ecs::entity oldParent = tree.parent_of(entity);
+        // Where the entity goes: a parent (null for a root) and a sibling index among its children (or the roots)
+        // before the entity leaves its place; the default is the end.
+        ecs::entity parent = {};
+        std::optional<u32> index = std::nullopt;
+        if (drop.place == kit::drop_place::INSIDE && drop.target != 0 && drop.target - 1 < rows.size()) {
+            parent = rows[drop.target - 1].entity;
+        } else if ((drop.place == kit::drop_place::BEFORE || drop.place == kit::drop_place::AFTER) &&
+          drop.target != 0 && drop.target - 1 < rows.size()) {
+            const ecs::entity sibling = rows[drop.target - 1].entity;
+            parent = tree.parent_of(sibling);
+            const u32 at = editor::support::tree_position(scene, sibling);
+            index = drop.place == kit::drop_place::AFTER ? at + 1 : at;
+        }
+        if (parent == oldParent) {
+            // The entity leaves its place before it is inserted: a later place among the same siblings moves up by one.
+            // Without an index it goes last (on the scene's row, below the rows, inside its own parent).
+            const u32 current = editor::support::tree_position(scene, entity);
+            const usize siblings = parent.is_null() ? scene.roots().size() : tree.children_of(parent).size();
+            const u32 last = siblings > 0 ? static_cast<u32>(siblings - 1) : 0;
+            u32 wanted = index.value_or(last);
+            if (index.has_value() && current < wanted) {
+                --wanted;
+                index = wanted;
+            }
+            if (current == wanted) {
+                // Dropped where it already is: no edit, no undo step (3.16.12).
+                return;
+            }
+        }
+        core::json::document args = core::json::object({{"entity", guid_text(scene, entity)}});
+        if (parent.is_null()) {
+            args.set_null("parent");
+        } else {
+            args.set("parent", guid_text(scene, parent));
+            mCache.set_expanded(scene, parent, true);
+        }
+        if (index.has_value()) {
+            args.set("index", *index);
+        }
+        support::fire_command(context, "entity.set_parent", std::move(args));
+    }
+
+    void hierarchy_panel::apply_rename(editor_context &context, const kit::edit_result &result) {
+        if (mRenaming.is_null() || !(result.committed || result.cancelled)) {
+            return;
+        }
+        const ecs::entity entity = mRenaming;
+        mRenaming = {};
+        if (!result.committed || !context.scene().contains(entity)) {
+            return;
+        }
+        if (mRenameBuffer != context.scene().name_of(entity).view()) {
+            support::fire_command(
+              context,
+              "entity.rename",
+              core::json::object({{"entity", guid_text(context.scene(), entity)}, {"name", mRenameBuffer}})
+            );
+        }
+    }
+
+    void hierarchy_panel::open_menu(editor_context &context, usize row, const math::vec2 &at) {
+        const std::span<const hierarchy_row> rows = mCache.rows();
+        if (row == kit::NO_VIEW_ROW || (row > 0 && row - 1 >= rows.size())) {
+            return;
+        }
+        mMenuOnScene = row == 0;
+        mMenuAnchor = kit::rect{at, at};
+        if (!mMenuOnScene) {
+            const ecs::entity entity = rows[row - 1].entity;
+            const std::optional<core::uuid> guid = context.scene().guid_of(entity);
+            if (!guid.has_value()) {
+                return;
+            }
+            mMenuGuid = *guid;
+            // The menu acts on the selection (Delete): the row it opened on joins it when it was not in it.
+            if (!context.selection().contains(entity)) {
+                select_row(context, entity, false);
+            }
+        }
+        kit::open_popup(MENU_KEY);
+    }
+
+    void hierarchy_panel::update_footer(editor_context &context) {
+        // Reused strings: a frame that writes the same texts allocates nothing.
+        std::array<char, 24> digits = {};
+        const usize entities = context.scene().guids().size();
+        mFooterStart.assign(write_number(digits, entities, {}));
+        mFooterStart.append(entities == 1 ? " entity" : " entities");
+        const usize selected = context.selection().size();
+        mFooterEnd.clear();
+        if (selected > 0) {
+            mFooterEnd.assign(write_number(digits, selected, " selected"));
+        }
+    }
+
+    usize hierarchy_panel::renamed_row() {
+        // Found again only when the rows were rebuilt: a frame of a rename walks no rows.
+        const std::span<const hierarchy_row> rows = mCache.rows();
+        const bool current = mRenameRowKnown && mRenameRebuild == mCache.rebuild_count() &&
+          mRenameRow < rows.size() && rows[mRenameRow].entity == mRenaming;
+        if (!current) {
+            const std::optional<usize> found = mCache.find_row(mRenaming);
+            mRenameRowKnown = found.has_value();
+            mRenameRow = found.value_or(rows.size());
+            mRenameRebuild = mCache.rebuild_count();
+        }
+        return mRenameRow;
     }
 
     void hierarchy_panel::select_row(editor_context &context, ecs::entity entity, bool additive) {

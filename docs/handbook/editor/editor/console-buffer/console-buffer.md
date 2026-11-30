@@ -61,6 +61,7 @@ class CONJURE_API console_buffer
 <tr><td>private</td><td><code class="signature">mSink</code></td><td><code class="signature">std::shared_ptr&lt;<a href="../console-buffer.html">sink</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mText</code></td><td><code class="signature">std::vector&lt;<span class="k">char</span>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTextHead</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mWarnings</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -72,11 +73,17 @@ class CONJURE_API console_buffer
 
 <div class="function-declaration" id="function-clear-1"><pre><code><span class="k">void</span> clear();</code></pre></div>
 
-<p>Forgets every entry; sequence numbers keep counting.</p>
+<p>Forgets every entry and the warning count; sequence numbers keep counting.</p>
 
 #### `entry_capacity` {#function-entry-capacity}
 
 <div class="function-declaration" id="function-entry-capacity-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-usize">usize</a> entry_capacity() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `first_seq` {#function-first-seq}
+
+<div class="function-declaration" id="function-first-seq-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u64">u64</a> first_seq() <span class="k">const</span>;</code></pre></div>
+
+<p>The sequence number of the oldest entry the ring holds; <code><a href="#function-last-seq-1">last_seq</a>()</code> + 1 while it holds none.</p>
 
 #### `install_sink` {#function-install-sink}
 
@@ -90,6 +97,14 @@ class CONJURE_API console_buffer
 
 <p>The most recent sequence number handed out (0 before the first push).</p>
 
+#### `match` {#function-match}
+
+<div class="function-declaration" id="function-match-1"><pre><code><a href="../../../engine/core/types.html#symbol-u64">u64</a> match(
+    <span class="k">const</span> <a href="console-query.html">console_query</a> &amp;query,
+    std::vector&lt;<a href="../../../engine/core/types.html#symbol-u64">u64</a>&gt; &amp;out) <span class="k">const</span>;</code></pre></div>
+
+<p>Appends to <code>out</code> the sequence numbers of the entries matching <code>query</code> (its <code>sinceSeq</code>, <code>minLevel</code> and category; limit and newest are not read), oldest first, walking only the entries after <code>sinceSeq</code>, and returns the newest sequence number it looked at (<code>sinceSeq</code> when the ring holds nothing newer). <code>A</code> view that keeps the matches of its filter adds those of the entries pushed since it last looked, then reads the lines it shows by number (<code>read_one</code>), so a frame&#x27;s work follows the new entries and the visible lines, never the ring. Copies no text; allocates only as <code>out</code> grows.</p>
+
 #### `push` {#function-push}
 
 <div class="function-declaration" id="function-push-1"><pre><code><span class="k">void</span> push(
@@ -97,7 +112,15 @@ class CONJURE_API console_buffer
     std::string_view category,
     std::string_view text);</code></pre></div>
 
-<p>Appends one line. Thread-safe. Text longer than the text ring is truncated.</p>
+<p>Appends one line stamped with the current wall-clock time. Thread-safe. Text longer than the text ring is truncated.</p>
+
+<div class="function-declaration" id="function-push-2"><pre><code><span class="k">void</span> push(
+    <a href="../../../engine/core/log.html#symbol-log-level">core::log_level</a> level,
+    std::string_view category,
+    std::string_view text,
+    std::chrono::system_clock::time_point time);</code></pre></div>
+
+<p>Appends one line stamped with <code>time</code>, when it was logged: the log sink passes the message&#x27;s own timestamp, so a line keeps the time it was logged at, not the time the ring took it. Thread-safe.</p>
 
 #### `read` {#function-read}
 
@@ -105,6 +128,14 @@ class CONJURE_API console_buffer
     <span class="k">const</span> <a href="console-query.html">console_query</a> &amp;query) <span class="k">const</span>;</code></pre></div>
 
 <p>Entries matching the query, oldest first, at most <code>query.limit</code>: the oldest matches by default (a reader paging forwards with <code>sinceSeq</code>), the newest ones with <code>query.newest</code> (a view of the tail).</p>
+
+#### `read_one` {#function-read-one}
+
+<div class="function-declaration" id="function-read-one-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> read_one(
+    <a href="../../../engine/core/types.html#symbol-u64">u64</a> seq,
+    <a href="console-record.html">console_record</a> &amp;out) <span class="k">const</span>;</code></pre></div>
+
+<p>Copies the entry numbered <code>seq</code> into <code>out</code>, assigning its strings, so a reader that reuses one record for the lines it shows allocates nothing once the record holds its longest line; <code>false</code>, with <code>out</code> left as it is, when the ring no longer holds that entry (overwritten, cleared, or not pushed yet).</p>
 
 #### `remove_sink` {#function-remove-sink}
 
@@ -129,6 +160,12 @@ class CONJURE_API console_buffer
 
 <div class="function-declaration" id="function-text-capacity-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-usize">usize</a> text_capacity() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+#### `warning_count` {#function-warning-count}
+
+<div class="function-declaration" id="function-warning-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u64">u64</a> warning_count() <span class="k">const</span>;</code></pre></div>
+
+<p>The warnings, errors and fatal errors pushed since the last <code><a href="#function-clear-1">clear</a>()</code>, also those the ring has overwritten since: what the Console&#x27;s tab badge counts. Thread-safe; reading it costs one lock, never a walk of the ring.</p>
+
 ### Private
 
 #### `push_locked` {#function-push-locked}
@@ -136,7 +173,8 @@ class CONJURE_API console_buffer
 <div class="function-declaration" id="function-push-locked-1"><pre><code><span class="k">void</span> push_locked(
     <a href="../../../engine/core/log.html#symbol-log-level">core::log_level</a> level,
     std::string_view category,
-    std::string_view text);</code></pre></div>
+    std::string_view text,
+    std::chrono::system_clock::time_point time);</code></pre></div>
 
 #### `text_at` {#function-text-at}
 

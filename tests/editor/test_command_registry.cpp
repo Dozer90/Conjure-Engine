@@ -248,7 +248,7 @@ TEST_SUITE("editor/command_registry") {
 
     TEST_CASE("protocol_event_names - lists every event once") {
         const std::span<const std::string_view> names = protocol_event_names();
-        CHECK(names.size() == 15);
+        CHECK(names.size() == 18);
         bool sawLog = false;
         for (const std::string_view name : names) {
             sawLog = sawLog || name == "log";

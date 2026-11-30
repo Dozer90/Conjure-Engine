@@ -65,10 +65,9 @@ class CONJURE_API panel_registry
 #### `add_module_panel` {#function-add-module-panel}
 
 <div class="function-declaration" id="function-add-module-panel-1"><pre><code><span class="k">void</span> add_module_panel(
-    std::string_view owner,
-    <span class="k">const</span> <a href="../../panel-desc/panel-desc.html">panel_desc</a> &amp;desc);</code></pre></div>
+    <span class="k">const</span> <a href="../../editor-module-consumer/module-panel-entry.html">module_panel_entry</a> &amp;entry);</code></pre></div>
 
-<p>Wraps a module panel record into a descriptor named &quot;&lt;owner&gt;/&lt;title&gt;&quot;.</p>
+<p>Wraps a module consumer&#x27;s panel entry into a descriptor under the entry&#x27;s registry name (&quot;&lt;module&gt;.&lt;name&gt;&quot; for a kit panel, &quot;&lt;module&gt;.&lt;title&gt;&quot; for a legacy one), owned by the module, its panel drawing through the entry&#x27;s callback (a copy: the module&#x27;s callbacks stay valid until it detaches, which removes the entry and, through the workspace&#x27;s sync, this descriptor). An entry without a draw function or a title is left out.</p>
 
 #### `descriptors` {#function-descriptors}
 
@@ -78,6 +77,13 @@ class CONJURE_API panel_registry
 
 <div class="function-declaration" id="function-find-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="ui-panel-descriptor.html">panel_descriptor</a> *find(
     std::string_view name) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `remove` {#function-remove}
+
+<div class="function-declaration" id="function-remove-1"><pre><code><span class="k">bool</span> remove(
+    std::string_view name);</code></pre></div>
+
+<p>Removes the descriptor with this name. False when there is none.</p>
 
 #### `remove_owned_by` {#function-remove-owned-by}
 

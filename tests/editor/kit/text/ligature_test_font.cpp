@@ -1,0 +1,783 @@
+#include "conjure/testing/doctest.h"
+
+#include "kit/text/ligature_test_font.h"
+
+#include <algorithm>
+#include <array>
+#include <string>
+
+using namespace conjure;
+
+namespace {
+
+    /// <summary>
+    /// Big-endian bytes with offsets patched after the fact.
+    /// </summary>
+    class byte_writer {
+        private:
+            std::vector<std::byte> mBytes = {};
+
+        public:
+            [[nodiscard]] usize size() const noexcept {
+                return mBytes.size();
+            }
+
+            [[nodiscard]] std::vector<std::byte> take() {
+                return std::move(mBytes);
+            }
+
+            usize u16(u32 value) {
+                const usize position = mBytes.size();
+                mBytes.push_back(static_cast<std::byte>((value >> 8) & 0xFFu));
+                mBytes.push_back(static_cast<std::byte>(value & 0xFFu));
+                return position;
+            }
+
+            usize i16(i32 value) {
+                return u16(static_cast<u32>(value) & 0xFFFFu);
+            }
+
+            usize u32v(u32 value) {
+                const usize position = u16(value >> 16);
+                (void) u16(value & 0xFFFFu);
+                return position;
+            }
+
+            void tag(std::string_view text) {
+                for (const char character : text) {
+                    mBytes.push_back(static_cast<std::byte>(character));
+                }
+            }
+
+            void bytes(const std::vector<std::byte> &data) {
+                mBytes.insert(mBytes.end(), data.begin(), data.end());
+            }
+
+            void patch16(usize position, usize value) {
+                mBytes[position] = static_cast<std::byte>((value >> 8) & 0xFFu);
+                mBytes[position + 1] = static_cast<std::byte>(value & 0xFFu);
+            }
+
+            void patch32(usize position, usize value) {
+                patch16(position, (value >> 16) & 0xFFFFu);
+                patch16(position + 2, value & 0xFFFFu);
+            }
+
+            void align4() {
+                while (mBytes.size() % 4 != 0) {
+                    mBytes.push_back(std::byte{0});
+                }
+            }
+    };
+
+    void write_rule(byte_writer &out, const editor_test::test_chain_rule &rule) {
+        (void) out.u16(static_cast<u32>(rule.backtrack.size()));
+        for (const u16 value : rule.backtrack) {
+            (void) out.u16(value);
+        }
+        (void) out.u16(static_cast<u32>(rule.input.size() + 1));
+        for (const u16 value : rule.input) {
+            (void) out.u16(value);
+        }
+        (void) out.u16(static_cast<u32>(rule.lookahead.size()));
+        for (const u16 value : rule.lookahead) {
+            (void) out.u16(value);
+        }
+        (void) out.u16(static_cast<u32>(rule.records.size()));
+        for (const editor_test::test_record &record : rule.records) {
+            (void) out.u16(record.sequence);
+            (void) out.u16(record.lookup);
+        }
+    }
+
+    /// <summary>
+    /// Writes rule sets after a subtable's fixed part and patches their offsets (an empty set stays a null offset).
+    /// </summary>
+    void write_rule_sets(
+      byte_writer &out,
+      const std::vector<usize> &setPatches,
+      const std::vector<std::vector<editor_test::test_chain_rule>> &sets
+    ) {
+        for (usize set = 0; set < sets.size(); ++set) {
+            if (sets[set].empty()) {
+                continue;
+            }
+            const usize setStart = out.size();
+            out.patch16(setPatches[set], setStart);
+            (void) out.u16(static_cast<u32>(sets[set].size()));
+            std::vector<usize> rulePatches = {};
+            for (usize rule = 0; rule < sets[set].size(); ++rule) {
+                rulePatches.push_back(out.u16(0));
+            }
+            for (usize rule = 0; rule < sets[set].size(); ++rule) {
+                out.patch16(rulePatches[rule], out.size() - setStart);
+                write_rule(out, sets[set][rule]);
+            }
+        }
+    }
+
+    [[nodiscard]] std::vector<std::byte> class_definition(const editor_test::test_class_definition &definition) {
+        byte_writer out = {};
+        (void) out.u16(definition.format);
+        if (definition.format == 1) {
+            (void) out.u16(definition.first);
+            (void) out.u16(static_cast<u32>(definition.classes.size()));
+            for (const u16 value : definition.classes) {
+                (void) out.u16(value);
+            }
+            return out.take();
+        }
+        (void) out.u16(static_cast<u32>(definition.ranges.size()));
+        for (const editor_test::test_class_range &range : definition.ranges) {
+            (void) out.u16(range.first);
+            (void) out.u16(range.last);
+            (void) out.u16(range.value);
+        }
+        return out.take();
+    }
+
+    /// <summary>
+    /// A glyph outline: one box contour of four on-curve points, coordinates as 16-bit deltas.
+    /// </summary>
+    void put_box(byte_writer &glyf, i32 left, i32 bottom, i32 right, i32 top) {
+        (void) glyf.i16(1);         // numberOfContours
+        (void) glyf.i16(left);      // xMin
+        (void) glyf.i16(bottom);    // yMin
+        (void) glyf.i16(right);     // xMax
+        (void) glyf.i16(top);       // yMax
+        (void) glyf.u16(3);         // endPtsOfContours[0]
+        (void) glyf.u16(0);         // instructionLength
+        for (int point = 0; point < 4; ++point) {
+            glyf.bytes({std::byte{0x01}});  // on curve; x and y are signed 16-bit deltas
+        }
+        for (const i32 delta : {left, right - left, 0, left - right}) {
+            (void) glyf.i16(delta);
+        }
+        for (const i32 delta : {bottom, 0, top - bottom, 0}) {
+            (void) glyf.i16(delta);
+        }
+    }
+
+    struct character_glyph {
+        u16 character = 0;
+        u16 glyph = 0;
+    };
+
+    struct glyph_shape {
+        i32 left = 0;
+        i32 bottom = 0;
+        i32 right = 0;
+        i32 top = 0;
+        u16 advance = editor_test::LIGATURE_FONT_CELL;
+        bool empty = false;
+    };
+
+    [[nodiscard]] glyph_shape shape_of(u16 glyph, bool extraInked) {
+        using editor_test::ligature_glyph;
+        const ligature_glyph named = glyph < editor_test::glyph_id(ligature_glyph::COUNT)
+          ? static_cast<ligature_glyph>(glyph)
+          : ligature_glyph::COUNT;
+        switch (named) {
+            case ligature_glyph::COUNT:
+                if (extraInked) {
+                    break;
+                }
+                return glyph_shape{0, 0, 0, 0, editor_test::LIGATURE_FONT_CELL, true};
+            case ligature_glyph::SPACE:
+            case ligature_glyph::LIG:
+                return glyph_shape{0, 0, 0, 0, editor_test::LIGATURE_FONT_CELL, true};
+            case ligature_glyph::HYPHEN_GREATER_LIGA:
+            case ligature_glyph::EQUAL_EQUAL_LIGA:
+            case ligature_glyph::EXCLAM_EQUAL_LIGA:
+                // Ink across the previous cell: a negative bearing, as Fira Code's ligature glyphs have.
+                return glyph_shape{-500, 100, 500, 500, editor_test::LIGATURE_FONT_CELL, false};
+            case ligature_glyph::BAD_WIDE:
+                return glyph_shape{100, 0, 1100, 600, static_cast<u16>(editor_test::LIGATURE_FONT_CELL * 2), false};
+            case ligature_glyph::MARK:
+                return glyph_shape{200, 650, 400, 750, editor_test::LIGATURE_FONT_CELL, false};
+            default:
+                break;
+        }
+        return glyph_shape{100, 0, 500, 600, editor_test::LIGATURE_FONT_CELL, false};
+    }
+
+    [[nodiscard]] u32 checksum(const std::vector<std::byte> &data) {
+        u32 sum = 0;
+        for (usize offset = 0; offset < data.size(); offset += 4) {
+            u32 word = 0;
+            for (usize index = 0; index < 4; ++index) {
+                const usize at = offset + index;
+                word = (word << 8) | (at < data.size() ? static_cast<u32>(data[at]) : 0u);
+            }
+            sum += word;
+        }
+        return sum;
+    }
+
+    using editor_test::glyph_id;
+    using editor_test::ligature_glyph;
+
+    constexpr u16 NOTDEF = glyph_id(ligature_glyph::NOTDEF);
+    constexpr u16 SPACE = glyph_id(ligature_glyph::SPACE);
+    constexpr u16 EXCLAM = glyph_id(ligature_glyph::EXCLAM);
+    constexpr u16 HYPHEN = glyph_id(ligature_glyph::HYPHEN);
+    constexpr u16 EQUAL = glyph_id(ligature_glyph::EQUAL);
+    constexpr u16 GREATER = glyph_id(ligature_glyph::GREATER);
+    constexpr u16 LESS = glyph_id(ligature_glyph::LESS);
+    constexpr u16 LETTER_A = glyph_id(ligature_glyph::LETTER_A);
+    constexpr u16 DIGIT_ZERO = glyph_id(ligature_glyph::DIGIT_ZERO);
+    constexpr u16 LETTER_X = glyph_id(ligature_glyph::LETTER_X);
+    constexpr u16 PERIOD = glyph_id(ligature_glyph::PERIOD);
+    constexpr u16 LIG = glyph_id(ligature_glyph::LIG);
+    constexpr u16 HYPHEN_GREATER_LIGA = glyph_id(ligature_glyph::HYPHEN_GREATER_LIGA);
+    constexpr u16 EQUAL_EQUAL_LIGA = glyph_id(ligature_glyph::EQUAL_EQUAL_LIGA);
+    constexpr u16 EXCLAM_EQUAL_LIGA = glyph_id(ligature_glyph::EXCLAM_EQUAL_LIGA);
+    constexpr u16 BAD_WIDE = glyph_id(ligature_glyph::BAD_WIDE);
+    constexpr u16 MARK = glyph_id(ligature_glyph::MARK);
+    constexpr u16 NAMED_GLYPHS = glyph_id(ligature_glyph::COUNT);
+}
+
+namespace editor_test {
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Subtables
+
+    std::vector<std::byte> coverage_format1(const std::vector<u16> &glyphs) {
+        byte_writer out = {};
+        (void) out.u16(1);
+        (void) out.u16(static_cast<u32>(glyphs.size()));
+        for (const u16 glyph : glyphs) {
+            (void) out.u16(glyph);
+        }
+        return out.take();
+    }
+
+    std::vector<std::byte> coverage_format2(const std::vector<std::pair<u16, u16>> &ranges) {
+        byte_writer out = {};
+        (void) out.u16(2);
+        (void) out.u16(static_cast<u32>(ranges.size()));
+        u32 index = 0;
+        for (const auto &[first, last] : ranges) {
+            (void) out.u16(first);
+            (void) out.u16(last);
+            (void) out.u16(index);
+            index += static_cast<u32>(last - first) + 1;
+        }
+        return out.take();
+    }
+
+    std::vector<std::byte> single_format1(const std::vector<u16> &coverage, u16 delta) {
+        byte_writer out = {};
+        (void) out.u16(1);
+        const usize coveragePatch = out.u16(0);
+        (void) out.u16(delta);
+        out.patch16(coveragePatch, out.size());
+        out.bytes(coverage_format1(coverage));
+        return out.take();
+    }
+
+    std::vector<std::byte> single_format2(
+      const std::vector<u16> &coverage,
+      const std::vector<u16> &substitutes,
+      bool rangeCoverage
+    ) {
+        byte_writer out = {};
+        (void) out.u16(2);
+        const usize coveragePatch = out.u16(0);
+        (void) out.u16(static_cast<u32>(substitutes.size()));
+        for (const u16 glyph : substitutes) {
+            (void) out.u16(glyph);
+        }
+        out.patch16(coveragePatch, out.size());
+        if (rangeCoverage) {
+            out.bytes(coverage_format2({{coverage.front(), coverage.back()}}));
+        } else {
+            out.bytes(coverage_format1(coverage));
+        }
+        return out.take();
+    }
+
+    std::vector<std::byte> single_format1_range(u16 first, u16 last, u16 delta) {
+        byte_writer out = {};
+        (void) out.u16(1);
+        const usize coveragePatch = out.u16(0);
+        (void) out.u16(delta);
+        out.patch16(coveragePatch, out.size());
+        out.bytes(coverage_format2({{first, last}}));
+        return out.take();
+    }
+
+    std::vector<std::byte> chain_format1(
+      const std::vector<u16> &coverage,
+      const std::vector<std::vector<test_chain_rule>> &sets
+    ) {
+        byte_writer out = {};
+        (void) out.u16(1);
+        const usize coveragePatch = out.u16(0);
+        (void) out.u16(static_cast<u32>(sets.size()));
+        std::vector<usize> setPatches = {};
+        for (usize set = 0; set < sets.size(); ++set) {
+            setPatches.push_back(out.u16(0));
+        }
+        write_rule_sets(out, setPatches, sets);
+        out.patch16(coveragePatch, out.size());
+        out.bytes(coverage_format1(coverage));
+        return out.take();
+    }
+
+    std::vector<std::byte> chain_format2(
+      const std::vector<u16> &coverage,
+      const test_class_definition &backtrackClasses,
+      const test_class_definition &inputClasses,
+      const test_class_definition &lookaheadClasses,
+      const std::vector<std::vector<test_chain_rule>> &sets
+    ) {
+        byte_writer out = {};
+        (void) out.u16(2);
+        const usize coveragePatch = out.u16(0);
+        const usize backtrackPatch = out.u16(0);
+        const usize inputPatch = out.u16(0);
+        const usize lookaheadPatch = out.u16(0);
+        (void) out.u16(static_cast<u32>(sets.size()));
+        std::vector<usize> setPatches = {};
+        for (usize set = 0; set < sets.size(); ++set) {
+            setPatches.push_back(out.u16(0));
+        }
+        write_rule_sets(out, setPatches, sets);
+        out.patch16(coveragePatch, out.size());
+        out.bytes(coverage_format1(coverage));
+        out.patch16(backtrackPatch, out.size());
+        out.bytes(class_definition(backtrackClasses));
+        out.patch16(inputPatch, out.size());
+        out.bytes(class_definition(inputClasses));
+        out.patch16(lookaheadPatch, out.size());
+        out.bytes(class_definition(lookaheadClasses));
+        return out.take();
+    }
+
+    std::vector<std::byte> chain_format3(
+      const std::vector<std::vector<u16>> &backtrack,
+      const std::vector<std::vector<u16>> &input,
+      const std::vector<std::vector<u16>> &lookahead,
+      const std::vector<test_record> &records
+    ) {
+        byte_writer out = {};
+        std::vector<std::pair<usize, const std::vector<u16> *>> patches = {};
+        (void) out.u16(3);
+        for (const std::vector<std::vector<u16>> *sequence : {&backtrack, &input, &lookahead}) {
+            (void) out.u16(static_cast<u32>(sequence->size()));
+            for (const std::vector<u16> &coverage : *sequence) {
+                patches.emplace_back(out.u16(0), &coverage);
+            }
+        }
+        (void) out.u16(static_cast<u32>(records.size()));
+        for (const test_record &record : records) {
+            (void) out.u16(record.sequence);
+            (void) out.u16(record.lookup);
+        }
+        for (const auto &[patch, coverage] : patches) {
+            out.patch16(patch, out.size());
+            out.bytes(coverage_format1(*coverage));
+        }
+        return out.take();
+    }
+
+    std::vector<std::byte> ligature_subtable() {
+        byte_writer out = {};
+        (void) out.u16(1);                      // format
+        const usize coveragePatch = out.u16(0);
+        (void) out.u16(1);                      // ligatureSetCount
+        const usize setPatch = out.u16(0);
+        out.patch16(setPatch, out.size());
+        (void) out.u16(1);                      // ligatureCount
+        (void) out.u16(4);                      // the ligature, from the set
+        (void) out.u16(HYPHEN_GREATER_LIGA);    // ligatureGlyph
+        (void) out.u16(2);                      // componentCount
+        (void) out.u16(GREATER);
+        out.patch16(coveragePatch, out.size());
+        out.bytes(coverage_format1({HYPHEN}));
+        return out.take();
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Tables
+
+    std::vector<std::byte> build_gsub(const test_gsub &table) {
+        byte_writer out = {};
+        (void) out.u16(table.majorVersion);
+        (void) out.u16(0);
+        const usize scriptListPatch = out.u16(0);
+        const usize featureListPatch = out.u16(0);
+        const usize lookupListPatch = out.u16(0);
+
+        // The script list: one script whose default language system enables feature 0.
+        const usize scriptList = out.size();
+        out.patch16(scriptListPatch, scriptList);
+        (void) out.u16(1);
+        out.tag(table.script);
+        const usize scriptPatch = out.u16(0);
+        const usize script = out.size();
+        out.patch16(scriptPatch, script - scriptList);
+        const usize languagePatch = out.u16(0);
+        (void) out.u16(0);                      // langSysCount
+        out.patch16(languagePatch, out.size() - script);
+        (void) out.u16(0);                      // lookupOrderOffset
+        (void) out.u16(0xFFFF);                 // requiredFeatureIndex
+        (void) out.u16(1);                      // featureIndexCount
+        (void) out.u16(0);
+
+        // The feature list: the one feature.
+        const usize featureList = out.size();
+        out.patch16(featureListPatch, featureList);
+        (void) out.u16(1);
+        out.tag(table.feature);
+        const usize featurePatch = out.u16(0);
+        out.patch16(featurePatch, out.size() - featureList);
+        (void) out.u16(0);                      // featureParamsOffset
+        (void) out.u16(static_cast<u32>(table.featureLookups.size()));
+        for (const u16 lookup : table.featureLookups) {
+            (void) out.u16(lookup);
+        }
+
+        // The lookup list.
+        const usize lookupList = out.size();
+        out.patch16(lookupListPatch, lookupList);
+        (void) out.u16(static_cast<u32>(table.lookups.size()));
+        std::vector<usize> lookupPatches = {};
+        for (usize lookup = 0; lookup < table.lookups.size(); ++lookup) {
+            lookupPatches.push_back(out.u16(0));
+        }
+        for (usize index = 0; index < table.lookups.size(); ++index) {
+            const test_lookup &lookup = table.lookups[index];
+            const usize start = out.size();
+            out.patch16(lookupPatches[index], start - lookupList);
+            (void) out.u16(lookup.viaExtension ? 7u : lookup.type);
+            (void) out.u16(lookup.flag);
+            (void) out.u16(static_cast<u32>(lookup.subtables.size()));
+            std::vector<usize> subtablePatches = {};
+            for (usize subtable = 0; subtable < lookup.subtables.size(); ++subtable) {
+                subtablePatches.push_back(out.u16(0));
+            }
+            if ((lookup.flag & 0x0010) != 0) {
+                (void) out.u16(lookup.markFilteringSet);
+            }
+            for (usize subtable = 0; subtable < lookup.subtables.size(); ++subtable) {
+                out.patch16(subtablePatches[subtable], out.size() - start);
+                if (lookup.viaExtension) {
+                    const usize extension = out.size();
+                    (void) out.u16(1);
+                    (void) out.u16(lookup.type);
+                    const usize offsetPatch = out.u32v(0);
+                    out.patch32(offsetPatch, out.size() - extension);
+                }
+                out.bytes(lookup.subtables[subtable]);
+            }
+        }
+        return out.take();
+    }
+
+    std::vector<std::byte> build_gdef() {
+        byte_writer out = {};
+        (void) out.u16(1);                      // majorVersion
+        (void) out.u16(0);                      // minorVersion
+        (void) out.u16(12);                     // glyphClassDefOffset
+        (void) out.u16(0);                      // attachListOffset
+        (void) out.u16(0);                      // ligCaretListOffset
+        (void) out.u16(0);                      // markAttachClassDefOffset
+        test_class_definition classes = {};
+        classes.format = 2;
+        classes.ranges = {{NOTDEF, static_cast<u16>(MARK - 1), 1}, {MARK, MARK, 3}};
+        out.bytes(class_definition(classes));
+        return out.take();
+    }
+
+    test_gsub make_standard_calt(const standard_calt_options &options) {
+        test_gsub table = {};
+        table.lookups.resize(10);
+
+        // L0 "->": an ignore rule (format 1), then '-' before '>' becomes the spacer and '>' after it the ligature.
+        table.lookups[0].type = 6;
+        table.lookups[0].subtables = {
+            chain_format1({HYPHEN}, {{test_chain_rule{{HYPHEN}, {}, {GREATER}, {}}}}),
+            chain_format3({}, {{HYPHEN}}, {{GREATER}}, {{0, 3}}),
+            chain_format3({{LIG}}, {{GREATER}}, {}, {{0, 5}}),
+        };
+
+        // L1 "!=": class-based (format 2). Input classes '!' 1 and '=' 2; backtrack: the spacer is 1; look-ahead:
+        // '=' is 1.
+        test_class_definition backtrack = {};
+        backtrack.first = LIG;
+        backtrack.classes = {1};
+        test_class_definition input = {};
+        input.format = 2;
+        input.ranges = {{EXCLAM, EXCLAM, 1}, {EQUAL, EQUAL, 2}};
+        test_class_definition lookahead = {};
+        lookahead.first = EQUAL;
+        lookahead.classes = {1};
+        table.lookups[1].type = 6;
+        table.lookups[1].subtables = {
+            chain_format2(
+              {EXCLAM, EQUAL},
+              backtrack,
+              input,
+              lookahead,
+              {{}, {test_chain_rule{{}, {}, {1}, {{0, 3}}}}, {test_chain_rule{{1}, {}, {}, {{0, 4}}}}}
+            ),
+        };
+
+        // L2 "==" ignoring marks: '=' before '=' becomes the spacer, '=' after it the ligature.
+        table.lookups[2].type = 6;
+        table.lookups[2].flag = 0x0008;
+        table.lookups[2].subtables = {
+            chain_format3({}, {{EQUAL}}, {{EQUAL}}, {{0, 3}}),
+            chain_format3({{LIG}}, {{EQUAL}}, {}, {{0, 6}}),
+        };
+
+        // L3: '!', '-' and '=' become the spacer (format 2). L4: '=' becomes "!=" (format 1 delta). L5: an extension
+        // wrapping '>' into "->". L6: '=' becomes "==" (format 2, range coverage).
+        table.lookups[3].subtables = {single_format2({EXCLAM, HYPHEN, EQUAL}, {LIG, LIG, LIG}, false)};
+        table.lookups[4].subtables = {single_format1({EQUAL}, static_cast<u16>(EXCLAM_EQUAL_LIGA - EQUAL))};
+        table.lookups[5].viaExtension = true;
+        table.lookups[5].subtables = {single_format1({GREATER}, static_cast<u16>(HYPHEN_GREATER_LIGA - GREATER))};
+        table.lookups[6].subtables = {single_format2({EQUAL}, {EQUAL_EQUAL_LIGA}, true)};
+
+        // L7 and L8: 'a' before '!' becomes the two-cell glyph. L9: a ligature lookup the kit skips.
+        table.lookups[7].type = 6;
+        table.lookups[7].subtables = {chain_format1({LETTER_A}, {{test_chain_rule{{}, {}, {EXCLAM}, {{0, 8}}}}})};
+        table.lookups[8].subtables = {single_format1({LETTER_A}, static_cast<u16>(BAD_WIDE - LETTER_A))};
+        table.lookups[9].type = 4;
+        table.lookups[9].subtables = {ligature_subtable()};
+
+        table.featureLookups = {0, 1, 2};
+        if (options.wideAlternate) {
+            table.featureLookups.push_back(7);
+        }
+        if (options.unsupportedLookup) {
+            table.featureLookups.push_back(9);
+        }
+        return table;
+    }
+
+    std::vector<std::byte> build_chained_generations_gsub(u16 generations) {
+        test_gsub table = {};
+        constexpr u16 WIDTH = 8;
+        for (u16 generation = 0; generation < generations; ++generation) {
+            const u16 first = generation == 0 ? EXCLAM : static_cast<u16>(NAMED_GLYPHS + (generation - 1) * WIDTH);
+            const u16 output = static_cast<u16>(NAMED_GLYPHS + generation * WIDTH);
+            std::vector<u16> coverage = {};
+            for (u16 offset = 0; offset < WIDTH; ++offset) {
+                coverage.push_back(static_cast<u16>(first + offset));
+            }
+            test_lookup lookup = {};
+            lookup.subtables = {single_format1(coverage, static_cast<u16>(output - first))};
+            table.lookups.push_back(std::move(lookup));
+            table.featureLookups.push_back(generation);
+        }
+        return build_gsub(table);
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // The font
+
+    std::vector<std::byte> make_ligature_font(const ligature_font_options &options) {
+        const u32 glyphCount = static_cast<u32>(NAMED_GLYPHS) + options.extraGlyphs;
+
+        // Long glyph locations, so every glyph may be any number of bytes.
+        byte_writer glyf = {};
+        byte_writer loca = {};
+        for (u32 glyph = 0; glyph < glyphCount; ++glyph) {
+            (void) loca.u32v(static_cast<u32>(glyf.size()));
+            const glyph_shape shape = shape_of(static_cast<u16>(glyph), options.extraGlyphsInked);
+            if (!shape.empty) {
+                put_box(glyf, shape.left, shape.bottom, shape.right, shape.top);
+            }
+        }
+        (void) loca.u32v(static_cast<u32>(glyf.size()));
+
+        byte_writer head = {};
+        (void) head.u32v(0x00010000u);  // version
+        (void) head.u32v(0x00010000u);  // fontRevision
+        (void) head.u32v(0);            // checksumAdjustment
+        (void) head.u32v(0x5F0F3CF5u);  // magicNumber
+        (void) head.u16(0x000B);        // flags
+        (void) head.u16(LIGATURE_FONT_UNITS_PER_EM);
+        for (int field = 0; field < 4; ++field) {
+            (void) head.u32v(0);        // created, modified
+        }
+        (void) head.i16(-500);          // xMin
+        (void) head.i16(0);             // yMin
+        (void) head.i16(1100);          // xMax
+        (void) head.i16(800);           // yMax
+        (void) head.u16(0);             // macStyle
+        (void) head.u16(8);             // lowestRecPPEM
+        (void) head.i16(2);             // fontDirectionHint
+        (void) head.i16(1);             // indexToLocFormat: long
+        (void) head.i16(0);             // glyphDataFormat
+
+        byte_writer hhea = {};
+        (void) hhea.u32v(0x00010000u);
+        (void) hhea.i16(800);           // ascender
+        (void) hhea.i16(-200);          // descender
+        (void) hhea.i16(0);             // lineGap
+        (void) hhea.u16(LIGATURE_FONT_CELL * 2);    // advanceWidthMax
+        (void) hhea.i16(-500);          // minLeftSideBearing
+        (void) hhea.i16(0);             // minRightSideBearing
+        (void) hhea.i16(1100);          // xMaxExtent
+        (void) hhea.i16(1);             // caretSlopeRise
+        (void) hhea.i16(0);             // caretSlopeRun
+        (void) hhea.i16(0);             // caretOffset
+        for (int reserved = 0; reserved < 4; ++reserved) {
+            (void) hhea.i16(0);
+        }
+        (void) hhea.i16(0);             // metricDataFormat
+        (void) hhea.u16(glyphCount);    // numberOfHMetrics
+
+        byte_writer hmtx = {};
+        for (u32 glyph = 0; glyph < glyphCount; ++glyph) {
+            const glyph_shape shape = shape_of(static_cast<u16>(glyph), options.extraGlyphsInked);
+            (void) hmtx.u16(shape.advance);
+            (void) hmtx.i16(shape.left);
+        }
+
+        byte_writer maxp = {};
+        (void) maxp.u32v(0x00005000u);  // version 0.5: the glyph count only
+        (void) maxp.u16(glyphCount);
+
+        // A Windows Unicode BMP subtable of format 4, one segment per character, then the closing one.
+        std::vector<character_glyph> mapping = {
+            {0x20, SPACE},
+            {0x21, EXCLAM},
+            {0x2D, HYPHEN},
+            {0x2E, PERIOD},
+            {0x30, DIGIT_ZERO},
+            {0x3C, LESS},
+            {0x3D, EQUAL},
+            {0x3E, GREATER},
+            {0x61, LETTER_A},
+            {0x78, LETTER_X},
+        };
+        if (options.tildeGlyph != 0) {
+            mapping.push_back(character_glyph{0x7E, options.tildeGlyph});
+        }
+        mapping.push_back(character_glyph{0x301, MARK});
+        const u32 segments = static_cast<u32>(mapping.size()) + 1;
+        u32 searchPower = 1;
+        u32 entrySelector = 0;
+        while (searchPower * 2 <= segments) {
+            searchPower *= 2;
+            ++entrySelector;
+        }
+        const bool equalThroughArray = options.equalGlyphArrayDelta != 0;
+        byte_writer cmap = {};
+        (void) cmap.u16(0);             // version
+        (void) cmap.u16(1);             // numTables
+        (void) cmap.u16(3);             // platform: Windows
+        (void) cmap.u16(1);             // encoding: Unicode BMP
+        (void) cmap.u32v(12);
+        (void) cmap.u16(4);             // format
+        (void) cmap.u16(16 + 8 * segments + (equalThroughArray ? 2 : 0));
+        (void) cmap.u16(0);             // language
+        (void) cmap.u16(segments * 2);
+        (void) cmap.u16(options.zeroSearchFields ? 0 : searchPower * 2);
+        (void) cmap.u16(options.zeroSearchFields ? 0 : entrySelector);
+        (void) cmap.u16(options.zeroSearchFields ? 0 : segments * 2 - searchPower * 2);
+        for (const character_glyph &entry : mapping) {
+            (void) cmap.u16(entry.character);  // endCode
+        }
+        (void) cmap.u16(0xFFFF);
+        (void) cmap.u16(0);             // reservedPad
+        for (const character_glyph &entry : mapping) {
+            (void) cmap.u16(entry.character);  // startCode
+        }
+        (void) cmap.u16(0xFFFF);
+        for (const character_glyph &entry : mapping) {
+            if (equalThroughArray && entry.character == 0x3D) {
+                (void) cmap.u16(options.equalGlyphArrayDelta);
+                continue;
+            }
+            (void) cmap.u16((static_cast<u32>(entry.glyph) - entry.character) & 0xFFFFu);   // idDelta
+        }
+        (void) cmap.u16(1);
+        for (u32 segment = 0; segment < segments; ++segment) {
+            // idRangeOffset: for '=' only, from the field itself to the glyphIdArray after the last one.
+            const bool viaArray = equalThroughArray && segment < mapping.size() && mapping[segment].character == 0x3D;
+            (void) cmap.u16(viaArray ? (segments - segment) * 2 : 0);
+        }
+        if (equalThroughArray) {
+            (void) cmap.u16(EQUAL);     // glyphIdArray[0]
+        }
+
+        // The tables in tag order (upper case sorts first), each at a four-byte boundary after the directory.
+        std::vector<std::pair<std::string_view, std::vector<std::byte>>> tables = {};
+        if (options.withGdef) {
+            tables.emplace_back("GDEF", build_gdef());
+        }
+        if (options.withGsub) {
+            std::vector<std::byte> gsub = options.gsub;
+            if (gsub.empty()) {
+                gsub = build_gsub(make_standard_calt(options.calt));
+            }
+            tables.emplace_back("GSUB", std::move(gsub));
+        }
+        tables.emplace_back("cmap", cmap.take());
+        tables.emplace_back("glyf", glyf.take());
+        tables.emplace_back("head", head.take());
+        tables.emplace_back("hhea", hhea.take());
+        tables.emplace_back("hmtx", hmtx.take());
+        tables.emplace_back("loca", loca.take());
+        tables.emplace_back("maxp", maxp.take());
+
+        byte_writer font = {};
+        (void) font.u32v(0x00010000u);  // sfnt version: TrueType outlines
+        (void) font.u16(static_cast<u32>(tables.size()));
+        (void) font.u16(0);             // searchRange, entrySelector, rangeShift: unused by the readers
+        (void) font.u16(0);
+        (void) font.u16(0);
+        std::vector<usize> offsetPatches = {};
+        for (const auto &[tag, data] : tables) {
+            font.tag(tag);
+            (void) font.u32v(checksum(data));
+            offsetPatches.push_back(font.u32v(0));
+            (void) font.u32v(static_cast<u32>(data.size()));
+        }
+        for (usize index = 0; index < tables.size(); ++index) {
+            font.align4();
+            font.patch32(offsetPatches[index], font.size());
+            font.bytes(tables[index].second);
+        }
+        font.align4();
+        return font.take();
+    }
+
+    void set_glyph_box(std::vector<std::byte> &font, u16 glyph, i32 left, i32 bottom, i32 right, i32 top) {
+        const auto read32 = [&font](usize offset) {
+            u32 value = 0;
+            for (usize index = 0; index < 4; ++index) {
+                value = (value << 8) | static_cast<u32>(font[offset + index]);
+            }
+            return value;
+        };
+        const auto table_offset = [&font, &read32](std::string_view tag) {
+            const usize count = (static_cast<usize>(font[4]) << 8) | static_cast<usize>(font[5]);
+            for (usize index = 0; index < count; ++index) {
+                const usize record = 12 + index * 16;
+                if (std::string_view(reinterpret_cast<const char *>(font.data() + record), 4) == tag) {
+                    return static_cast<usize>(read32(record + 8));
+                }
+            }
+            FAIL("the ligature test font has no table ", tag);
+            return usize{0};
+        };
+        // make_ligature_font writes long glyph locations.
+        const usize header = table_offset("glyf") + read32(table_offset("loca") + static_cast<usize>(glyph) * 4);
+        const std::array<i32, 4> box = {left, bottom, right, top};
+        for (usize field = 0; field < box.size(); ++field) {
+            const u32 value = static_cast<u32>(box[field]) & 0xFFFFu;
+            font[header + 2 + field * 2] = static_cast<std::byte>(value >> 8);
+            font[header + 3 + field * 2] = static_cast<std::byte>(value & 0xFFu);
+        }
+    }
+}

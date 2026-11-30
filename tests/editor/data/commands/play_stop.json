@@ -43,7 +43,10 @@
     "ok": true,
     "result": {
       "state": "editing",
-      "fileChanges": 0
+      "fileChanges": 0,
+      "applied": 0,
+      "skipped": [],
+      "undoLabel": ""
     }
   }
 }

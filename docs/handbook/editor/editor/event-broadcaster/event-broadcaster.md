@@ -129,7 +129,7 @@ class CONJURE_API event_broadcaster
     <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId,
     <a href="../event-broadcaster.html#symbol-event-sink">event_sink</a> sink);</code></pre></div>
 
-<p>Registers a client under a chosen id (0 is the local UI); an existing client keeps its subscriptions and gets the new sink.</p>
+<p>Registers a client under a chosen id (0 is the local <code>UI</code>); an existing client keeps its subscriptions and gets the new sink.</p>
 
 #### `set_frame` {#function-set-frame}
 

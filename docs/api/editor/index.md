@@ -52,6 +52,10 @@ Native types live in `namespace conjure::editor` (the UI in `conjure::editor::ui
 | `conjure/editor/command_desc.h`, `conjure/editor/panel_desc.h`, `conjure/editor/editor_module_consumer.h` | what a module adds to the editor |
 | `conjure/editor/protocol/protocol_message.h`, `protocol_server.h`, `protocol_transport.h`, `loopback_transport.h`, `line_splitter.h`, `access_token.h`, `audit_log.h` | the wire, its two tokens and the audit log |
 | `conjure/editor/ui/editor_layer.h`, `editor_workspace.h`, `editor_panel.h`, `property_drawer.h`, `gizmo_controller.h`, `hierarchy_cache.h`, `imgui_frame_scope.h`, `ui/panels/*.h` | the workspace |
+| `conjure/editor/user_settings.h`, `conjure/editor/theme.h`, `conjure/editor/theme_library.h`, `conjure/editor/editor_ui_host.h` | per-user preferences, themes, and what the windowed UI does for core commands |
+| `conjure/editor/persist_list.h`, `conjure/editor/play_edit_log.h` | values kept from play (Persist) and who changed what during play |
+| `conjure/editor/kit/kit.h`, `conjure/editor/kit/catalogue.h`, `conjure/editor/kit/colour_picker.h`, `conjure/editor/kit/containers.h`, `conjure/editor/kit/controls.h`, `conjure/editor/kit/fields.h`, `conjure/editor/kit/icons.h`, `conjure/editor/kit/input.h`, `conjure/editor/kit/kit_context.h`, `conjure/editor/kit/layout.h`, `conjure/editor/kit/paint.h`, `conjure/editor/kit/popups.h`, `conjure/editor/kit/record.h`, `conjure/editor/kit/tokens.h`, `conjure/editor/kit/views.h`, `conjure/editor/kit/widget.h`, `conjure/editor/kit_panel_desc.h` | the widget kit and the kit records a module adds |
+| `conjure/editor/ui/start_screen.h`, `conjure/editor/ui/status_bar.h`, `conjure/editor/ui/theme_applier.h`, `conjure/editor/ui/panels/game_panel.h`, `conjure/editor/ui/panels/persist_panel.h`, `conjure/editor/ui/panels/project_settings_panel.h`, `conjure/editor/ui/panels/theme_editor_panel.h`, `conjure/editor/ui/panels/widget_gallery_panel.h` | the start screen, the status bar, theming and the kit panels |
 | `conjure/editor/log_category.h` | `LOG_EDITOR` |
 
 ## Quick tour

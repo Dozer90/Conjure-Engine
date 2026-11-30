@@ -1,5 +1,7 @@
 #include "conjure/editor/play_controller.h"
 
+#include "editor/core/component_access.h"
+
 #include "conjure/editor/command_registry.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
@@ -11,6 +13,7 @@
     #include "conjure/scripting/script_runtime.h"
 #endif
 
+#include <algorithm>
 #include <format>
 #include <string>
 #include <utility>
@@ -78,11 +81,22 @@ namespace conjure::editor {
         mWarnedUnrecordedEdit = false;
         mWarnedFileEdit = false;
         mFileEdits = {};
+        // The list is cleared after every stop already; clearing it here as well means a session that ended without
+        // one (a crash, a test that stops the controller by hand) cannot hand stale pins to this one (D16).
+        const bool hadPins = mPersist.clear();
+        mLastPersist = {};
+        mTouched.clear();
+        mEdits.clear();
+        mSnapshotJson.clear();
+        ++mMarkerVersion;
+        if (hadPins) {
+            emit_persist_changed();
+        }
         emit_state();
         return core::result<void>::success();
     }
 
-    core::result<void> play_controller::stop() {
+    core::result<void> play_controller::stop(play_stop_mode mode) {
         if (mState == play_state::EDITING) {
             return core::make_error(protocol_error_code::WRONG_PLAY_STATE, "play.stop: the editor is not playing");
         }
@@ -97,22 +111,33 @@ namespace conjure::editor {
         // them while editing.
         mEndedFixedSteps = simulation_fixed_steps();
         mEndedSimulationTime = simulation_time();
+        // The pins are read now, while the scripts still run in play mode: leaving it runs OnDestroy, which may change
+        // the scene, and the restore below replaces it (3.7, 3.13).
+        const bool hadPins = !mPersist.empty();
+        const bool applyPins = mode == play_stop_mode::APPLY_PINS && hadPins && mSnapshot.has_value();
+        persist_capture captured = {};
+        if (applyPins) {
+            captured = mPersist.capture(*mContext, *mSnapshot);
+        }
         set_script_mode(false);
+        std::string restoreFailure = "";
         if (mSnapshot.has_value()) {
             const core::result<void> restored = scene::restore(mContext->scene(), *mSnapshot);
             if (!restored.has_value()) {
+                restoreFailure = restored.get_error().to_string();
                 CONJURE_LOG_ERROR(
                   LOG_EDITOR,
                   "play.stop: restoring the scene snapshot failed ({}); the scene is now empty",
-                  restored.get_error().to_string()
+                  restoreFailure
                 );
                 mContext->scene().clear();
             }
             mSnapshot.reset();
         }
-        mContext->selection().set(mSelectionBackup);
+        mSnapshotJson.clear();
+        const std::vector<core::uuid> selectionBackup = std::exchange(mSelectionBackup, {});
+        mContext->selection().set(selectionBackup);
         mContext->selection().rebuild(mContext->scene());
-        mSelectionBackup.clear();
         mContext->undo().set_frozen(false);
         if (!mFileEdits.undo.empty()) {
             // The restore above took back the scene, not the files: what the session wrote to disk becomes one
@@ -122,6 +147,38 @@ namespace conjure::editor {
         }
         mState = play_state::EDITING;
         ++mStateChanges;
+        mLastPersist = {};
+        if (applyPins) {
+            if (restoreFailure.empty()) {
+                mLastPersist = persist_list::apply(*mContext, captured);
+            } else {
+                // Values read from a scene that is gone have nothing to land on (3.7).
+                mLastPersist = persist_list::drop(
+                  captured,
+                  std::format("the scene snapshot could not be restored ({})", restoreFailure)
+                );
+            }
+            // entity.destroy inside the apply takes guids out of the selection; the selection of before play wins
+            // again, less what the apply removed for good.
+            std::vector<core::uuid> kept = {};
+            for (const core::uuid &guid : selectionBackup) {
+                if (!mContext->scene().find_guid(guid).is_null()) {
+                    kept.push_back(guid);
+                }
+            }
+            mContext->selection().set(kept);
+            mContext->selection().rebuild(mContext->scene());
+        }
+        mPersist.clear();
+        mTouched.clear();
+        mEdits.clear();
+        ++mMarkerVersion;
+        if (applyPins) {
+            mContext->events().emit(editor_event::PERSIST_APPLIED, mLastPersist.to_json());
+        }
+        if (hadPins) {
+            emit_persist_changed();
+        }
         emit_state();
         mContext->emit_selection_changed();
         return core::result<void>::success();
@@ -211,8 +268,37 @@ namespace conjure::editor {
         }
     }
 
-    void play_controller::note_unrecorded_edit() {
-        if (mWarnedUnrecordedEdit || mState == play_state::EDITING) {
+    void play_controller::note_play_edit(
+      const command_inverse &inverse,
+      const core::json::value &result,
+      u32 clientId
+    ) {
+        if (mState == play_state::EDITING) {
+            return;
+        }
+        mEdits.note(*mContext, inverse, result, clientId == 0 ? mUiOrigin : edit_origin::CLIENT);
+    }
+
+    edit_origin play_controller::changed_by(const persist_entry &entry) {
+        return mEdits.changed_by(*mContext, entry);
+    }
+
+    void play_controller::note_unrecorded_edit(std::span<const core::uuid> touched) {
+        if (mState == play_state::EDITING) {
+            return;
+        }
+        bool marked = false;
+        for (const core::uuid &guid : touched) {
+            const auto position = std::lower_bound(mTouched.begin(), mTouched.end(), guid);
+            if (position == mTouched.end() || *position != guid) {
+                mTouched.insert(position, guid);
+                marked = true;
+            }
+        }
+        if (marked) {
+            ++mMarkerVersion;
+        }
+        if (mWarnedUnrecordedEdit) {
             return;
         }
         mWarnedUnrecordedEdit = true;
@@ -297,8 +383,82 @@ namespace conjure::editor {
         return document;
     }
 
+    core::result<persist_pin_result> play_controller::pin(const persist_request &request) {
+        CONJURE_TRY_ASSIGN(persist_pin_result result, mPersist.pin(*mContext, snapshot(), request));
+        if (result.added) {
+            emit_persist_changed();
+        }
+        return result;
+    }
+
+    core::result<usize> play_controller::unpin(const persist_unpin_request &request) {
+        if (mState == play_state::EDITING) {
+            return core::make_error(
+              protocol_error_code::WRONG_PLAY_STATE,
+              "play.unpersist: pins exist only while playing or paused"
+            );
+        }
+        CONJURE_TRY_ASSIGN(const usize removed, mPersist.unpin(*mContext, request));
+        if (removed > 0) {
+            emit_persist_changed();
+        }
+        return removed;
+    }
+
+    core::result<core::json::document> play_controller::snapshot_component_json(
+      const core::uuid &guid,
+      std::string_view component
+    ) {
+        if (!mSnapshot.has_value()) {
+            return core::make_error(protocol_error_code::WRONG_PLAY_STATE, "there is no play session");
+        }
+        CONJURE_TRY_ASSIGN(
+          const ecs::component_id id,
+          access::resolve_component_type(mContext->components(), component)
+        );
+        const std::pair<core::uuid, u16> key(guid, id.value);
+        const auto cached = mSnapshotJson.find(key);
+        if (cached != mSnapshotJson.end()) {
+            return cached->second;
+        }
+        if (!mSnapshot->contains(guid)) {
+            return core::make_error(
+              protocol_error_code::ENTITY_NOT_FOUND,
+              std::format("entity {} did not exist when play started", guid)
+            );
+        }
+        if (!mSnapshot->has_component(guid, id)) {
+            return core::make_error(
+              protocol_error_code::COMPONENT_NOT_FOUND,
+              std::format(
+                "entity {} had no '{}' component when play started",
+                guid,
+                access::component_name(mContext->components(), id)
+              )
+            );
+        }
+        core::result<core::json::document> decoded = mSnapshot->component_json(guid, id, mContext->scene());
+        if (!decoded.has_value()) {
+            return core::make_error(classify_error(decoded.get_error()), decoded.get_error().message());
+        }
+        mSnapshotJson.emplace(key, decoded.value());
+        return decoded;
+    }
+
+    bool play_controller::touched_in_play(const core::uuid &guid) const noexcept {
+        return std::binary_search(mTouched.begin(), mTouched.end(), guid);
+    }
+
     void play_controller::emit_state() {
         mContext->events().emit(editor_event::PLAY_STATE, describe());
+    }
+
+    void play_controller::emit_persist_changed() {
+        core::json::document entries = core::json::document::array();
+        for (const persist_entry &entry : mPersist.entries()) {
+            entries.push_back(to_json(entry));
+        }
+        mContext->events().emit(editor_event::PERSIST_CHANGED, core::json::object({{"entries", entries}}));
     }
 
     void play_controller::set_script_mode(bool playing) {
@@ -310,5 +470,15 @@ namespace conjure::editor {
 #else
         (void) playing;
 #endif
+    }
+
+    edit_origin_scope::edit_origin_scope(play_controller &play, edit_origin origin) noexcept :
+        mPlay(&play),
+        mPrevious(play.ui_origin()) {
+        play.set_ui_origin(origin);
+    }
+
+    edit_origin_scope::~edit_origin_scope() {
+        mPlay->set_ui_origin(mPrevious);
     }
 }

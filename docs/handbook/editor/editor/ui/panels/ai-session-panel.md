@@ -11,9 +11,13 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/panels/ai_session_panel.h` |
 | API ↗ | [The workspace UI](../../../../../api/editor/workspace-ui.md) |
 
-<p>The AI session panel: the server&#x27;s port and clients, a request line sent through an in-process loopback client, and the transcript of responses and events that came back.</p>
+<p>The AI session panel, drawn with the widget kit alone: an in-process agent session through the protocol server&#x27;s loopback transport, for trying the protocol from inside the editor.</p>
 
+## Structs
 
+| File | Description |
+|---|---|
+| [`ui::transcript_line`](ai-session-panel/ui-transcript-line.md) | One line of the AI session&#x27;s transcript: the line itself, what it is (&quot;sent&quot;, &quot;response&quot;, &quot;event&quot;, &quot;panel&quot;: the panel&#x27;s own notes) and how serious it is (<code><a href="../../../../engine/core/log.html#symbol-log-level">log_level</a></code>: <code>ERR</code> for a failed response, <code>WARN</code> for a warning event or a note of a failure, a log event&#x27;s own level, <code>INFO</code> otherwise). |
 
 ## Classes
 
@@ -63,7 +67,6 @@ kind: header
 <a id="extension-points"></a>
 <a id="functions"></a>
 <a id="internals-and-algorithms"></a>
-<a id="structs"></a>
 <a id="structs-and-types"></a>
 <a id="tests"></a>
 <a id="threading-model"></a>

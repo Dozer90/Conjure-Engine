@@ -41,6 +41,7 @@ namespace conjure::editor {
         std::filesystem::path exportDirectory = {};         // --export <dir>
         std::filesystem::path exportDistribution = {};      // --distribution <dir>, with --export
         std::filesystem::path trustStoreFile = {};          // --trust-store <file>; empty = nothing is remembered
+        std::filesystem::path userConfigDirectory = {};     // --user-config <dir>; empty = the platform's folder
         std::string aiToken = {};                           // --ai-token <t>; empty = generated for TCP
         std::string aiInspectToken = {};                    // --ai-inspect-token <t>; empty = generated likewise
         std::vector<std::string> engineArguments = {};      // everything else, for the engine's parser
@@ -54,6 +55,16 @@ namespace conjure::editor {
         bool dotnetHost = false;                            // --dotnet: headless keeps the real .NET script host
         bool trustProject = false;                          // --trust-project: trust --project for this run
         bool showHelp = false;                              // --help
+
+        // Not a flag: when set, it decides whether the session records the projects it opens in the user's recent
+        // list, in place of the rule of editor_application::records_recent_projects (an embedder's choice, or a
+        // test that checks the recording without a window).
+        std::optional<bool> recordRecentProjects = std::nullopt;
+
+        // Not a flag: when set, it decides whether a --project that cannot be opened leaves the session on the start
+        // screen instead of failing the start, in place of the rule of editor_application::falls_back_to_start_screen
+        // (an embedder's choice, or a test that boots the start screen without a window).
+        std::optional<bool> fallBackToStartScreen = std::nullopt;
 
         /// <summary>
         /// True when a TCP server should start: explicit non-zero --ai-port, or no --ai-port in a
@@ -84,13 +95,14 @@ namespace conjure::editor {
     };
 
     /// <summary>
-    /// Parses argv[1..]. INVALID_ARGS for a flag without its value, a value that does not parse (port above
-    /// 65535, a timeout that is not a positive finite number, an empty --ai-token, --ai-inspect-token or
-    /// --trust-store), --ai-token and --ai-inspect-token naming the same token, --exec together with --ai-stdio,
-    /// --out without --exec, --offscreen without --headless, --export or --trust-project without --project, or
-    /// --distribution without --export.
-    /// Every other token is kept in engineArguments for the engine's parser, and
-    /// editor_application::make_engine_desc refuses what that parser does not know either.
+    /// Parses argv[1..] (the --user-config folder is read as UTF-8, whatever the narrow code page: the user
+    /// configuration folder often holds the user's name). INVALID_ARGS for a flag without its value, a value that
+    /// does not parse (port above 65535, a timeout that is not a positive finite number, an empty --ai-token,
+    /// --ai-inspect-token, --trust-store or --user-config), --ai-token and --ai-inspect-token naming the same
+    /// token, --exec together with --ai-stdio, --out without --exec, --offscreen without --headless, --export or
+    /// --trust-project without --project, or --distribution without --export. Every other token is kept in
+    /// engineArguments for the engine's parser, and editor_application::make_engine_desc refuses what that parser
+    /// does not know either.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<editor_options> parse_editor_options(std::span<const std::string_view> args);
 

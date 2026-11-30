@@ -20,7 +20,8 @@
 // profiler.* (docs/design/04_editor.md 4.4, 7): the engine's frame_stats ring averaged over the last n frames,
 // the per-system timings of the scheduler's last run (systems), the per-phase breakdown of the latest sample
 // (phases) and the renderer's counters when a renderer exists. gpuMs sums the renderer's per-pass GPU timings and
-// is null without a device that reports them.
+// is null without a device that measures them (render_stats::gpuTimed: the null device's timer queries read 0) and
+// for a frame with a pass that went untimed (render_stats::passTimingsWhole).
 
 namespace conjure::editor::support {
 
@@ -102,7 +103,8 @@ namespace conjure::editor::support {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
             if (context.renderer() != nullptr) {
                 const renderer::render_stats &render = context.renderer()->stats();
-                if (!render.passTimings.empty()) {
+                // Only a whole frame's timings: a sum missing an untimed pass would read as a short frame.
+                if (render.gpuTimed && render.passTimingsWhole && !render.passTimings.empty()) {
                     f64 gpuMilliseconds = 0.0;
                     for (const renderer::pass_timing &timing : render.passTimings) {
                         gpuMilliseconds += static_cast<f64>(timing.gpuMilliseconds);

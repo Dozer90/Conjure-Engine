@@ -24,16 +24,19 @@
 #include <format>
 #include <fstream>
 #include <memory>
+#include <optional>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
 // protocol_server.h: client bookkeeping over transports, the token handshake and the two levels of access, the
-// first-line rule, request caps, event delivery, the backlog policy and what reaches the audit log. The loopback
-// transport stands in for TCP where the transport does not matter; the token, session-file and port cases use a
-// real socket.
+// first-line rule, request caps, event delivery, the backlog policy, what reaches the audit log and the agent count.
+// The loopback transport stands in for TCP where the transport does not matter; the token, session-file, port and
+// agent cases use a real socket.
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -212,6 +215,70 @@ namespace {
             return requests;
         }
     };
+
+    /// <summary>
+    /// Polls the server until the predicate holds (the sockets are non-blocking on both ends, so a connect, a line or
+    /// a close reaches it after a few polls), keeping every request it parsed; false when the predicate never held.
+    /// </summary>
+    template <typename PredicateType>
+    [[nodiscard]] bool poll_until(
+      protocol_server &server,
+      std::vector<protocol_request> &outRequests,
+      PredicateType &&predicate
+    ) {
+        for (u32 attempt = 0; attempt < 20000; ++attempt) {
+            server.poll(outRequests);
+            if (predicate()) {
+                return true;
+            }
+            std::this_thread::yield();
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Polls until the server counts 'agents' agents.
+    /// </summary>
+    [[nodiscard]] bool poll_until_agents(protocol_server &server, usize agents) {
+        std::vector<protocol_request> requests = {};
+        return poll_until(server, requests, [&server, agents]() {
+            return server.agent_count() == agents;
+        });
+    }
+
+    /// <summary>
+    /// A TCP connection to the server's port that has said nothing yet, as a separate process opens it.
+    /// </summary>
+    [[nodiscard]] net::socket_handle connect_socket(u16 port) {
+        core::result<net::socket_handle> client = net::connect_loopback(port);
+        REQUIRE_MESSAGE(client.has_value(), testing::describe_error(client));
+        return std::move(client).value();
+    }
+
+    void send_text(const net::socket_handle &socket, std::string_view text) {
+        usize sent = 0;
+        const std::span<const std::byte> bytes(reinterpret_cast<const std::byte *>(text.data()), text.size());
+        REQUIRE(net::send(socket, bytes, sent) == net::io_status::OK);
+        REQUIRE(sent == text.size());
+    }
+
+    /// <summary>
+    /// The session.hello line that presents 'token'.
+    /// </summary>
+    [[nodiscard]] std::string hello_line(std::string_view token) {
+        return std::format(R"({{"id":1,"cmd":"session.hello","args":{{"token":"{}"}}}})", token) + "\n";
+    }
+
+    /// <summary>
+    /// An agent connected over TCP to the server's port, as a separate process would be, that opened its session
+    /// with the server's full-control token: a TCP client is an agent only from its valid session.hello.
+    /// </summary>
+    [[nodiscard]] net::socket_handle connect_agent(const protocol_server &server) {
+        REQUIRE_FALSE(server.token().empty());
+        net::socket_handle socket = connect_socket(server.bound_port());
+        send_text(socket, hello_line(server.token()));
+        return socket;
+    }
 }
 
 TEST_SUITE("editor/protocol/protocol_server") {
@@ -1469,5 +1536,270 @@ TEST_SUITE("editor/protocol/protocol_server") {
             CHECK_FALSE(fixture.server.audit().is_open());
             CHECK(editor_test::read_json_lines(log).size() == 3);
         }
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // The agent count (the status bar's "Connected" and "AI port 47820, 1 client")
+
+    TEST_CASE("protocol_server - agent_count counts TCP agents as they connect and disconnect") {
+        CONJURE_TEST_REQUIRE(testing::precondition::LOOPBACK_TCP);
+        testing::log_capture logs = {};
+        CONJURE_REQUIRE_OK(net::initialise());
+        {
+            event_broadcaster events = {};
+            protocol_server server(events);
+            CONJURE_REQUIRE_OK(server.add_transport(std::make_unique<tcp_transport>(u16{0}, u16{0})));
+            const u16 port = server.bound_port();
+            REQUIRE(port != 0);
+            CHECK(server.agent_count() == 0);
+            std::optional<net::socket_handle> first = connect_agent(server);
+            REQUIRE(poll_until_agents(server, 1));
+            CHECK(server.client_count() == 1);
+            std::optional<net::socket_handle> second = connect_agent(server);
+            std::optional<net::socket_handle> third = connect_agent(server);
+            REQUIRE(poll_until_agents(server, 3));
+            // Every agent is a TCP client of its own.
+            std::vector<u32> closed = {};
+            server.take_closed(closed);
+            CHECK(closed.empty());
+            // They leave in any order, each one counted out as its close arrives.
+            second.reset();
+            REQUIRE(poll_until_agents(server, 2));
+            first.reset();
+            REQUIRE(poll_until_agents(server, 1));
+            server.take_closed(closed);
+            CHECK(closed.size() == 2);
+            // The last one is still there however often the server polls.
+            for (u32 poll = 0; poll < 50; ++poll) {
+                std::vector<protocol_request> requests = {};
+                server.poll(requests);
+            }
+            CHECK(server.agent_count() == 1);
+            third.reset();
+            REQUIRE(poll_until_agents(server, 0));
+            CHECK(server.client_count() == 0);
+            // Stopping the server ends every connection: it counts none.
+            std::optional<net::socket_handle> late = connect_agent(server);
+            REQUIRE(poll_until_agents(server, 1));
+            server.stop();
+            CHECK(server.agent_count() == 0);
+            late.reset();
+        }
+        net::shutdown_sockets();
+    }
+
+    TEST_CASE("protocol_server - agent_count never counts a TCP agent refused beyond MAX_CLIENTS") {
+        CONJURE_TEST_REQUIRE(testing::precondition::LOOPBACK_TCP);
+        testing::log_capture logs = {};
+        CONJURE_REQUIRE_OK(net::initialise());
+        {
+            event_broadcaster events = {};
+            protocol_server server(events);
+            CONJURE_REQUIRE_OK(server.add_transport(std::make_unique<tcp_transport>(u16{0}, u16{0})));
+            std::vector<net::socket_handle> agents = {};
+            for (usize index = 0; index < tcp_transport::MAX_CLIENTS; ++index) {
+                agents.push_back(connect_agent(server));
+            }
+            REQUIRE(poll_until_agents(server, tcp_transport::MAX_CLIENTS));
+            // One more: answered BUSY and closed by the transport, never accepted as a client.
+            net::socket_handle refused = connect_socket(server.bound_port());
+            std::vector<protocol_request> requests = {};
+            REQUIRE(poll_until(server, requests, [&logs]() {
+                return logs.contains(core::log_level::WARN, "refusing a client");
+            }));
+            CHECK(server.agent_count() == tcp_transport::MAX_CLIENTS);
+            CHECK(server.client_count() == tcp_transport::MAX_CLIENTS);
+            refused.close();
+            agents.clear();
+            REQUIRE(poll_until_agents(server, 0));
+            server.stop();
+        }
+        net::shutdown_sockets();
+    }
+
+    TEST_CASE("protocol_server - a dropped TCP connection leaves the agent count") {
+        // An agent that dies halfway through a request, with a reply it never read: a crashed or killed process.
+        CONJURE_TEST_REQUIRE(testing::precondition::LOOPBACK_TCP);
+        testing::log_capture logs = {};
+        CONJURE_REQUIRE_OK(net::initialise());
+        {
+            event_broadcaster events = {};
+            protocol_server server(events);
+            CONJURE_REQUIRE_OK(server.add_transport(std::make_unique<tcp_transport>(u16{0}, u16{0})));
+            std::optional<net::socket_handle> agent = connect_agent(server);
+            net::socket_handle other = connect_agent(server);
+            // Both session.hello requests are taken by the polls that make both clients agents.
+            REQUIRE(poll_until_agents(server, 2));
+            send_text(*agent, "{\"id\":1,\"cmd\":\"editor.state\"}\n");
+            std::vector<protocol_request> requests = {};
+            REQUIRE(poll_until(server, requests, [&requests]() {
+                return !requests.empty();
+            }));
+            REQUIRE(requests.size() == 1);
+            const u32 dropped = requests[0].clientId;
+            protocol_response reply = make_ok_response(requests[0].id.root(), core::json::object({{"ok", 1}}));
+            reply.clientId = dropped;
+            server.send(reply);
+            server.flush();
+            send_text(*agent, "{\"id\":2,\"cmd\":");
+            agent.reset();
+            REQUIRE(poll_until_agents(server, 1));
+            // The half line was never a request, and the dispatcher hears of the close.
+            requests.clear();
+            server.poll(requests);
+            CHECK(requests.empty());
+            std::vector<u32> closed = {};
+            server.take_closed(closed);
+            CHECK(std::find(closed.begin(), closed.end(), dropped) != closed.end());
+            CHECK(server.client(dropped) == nullptr);
+            server.stop();
+            other.close();
+        }
+        net::shutdown_sockets();
+    }
+
+    TEST_CASE("protocol_server - agent_count counts the stdio agent from its first poll until its input ends") {
+        event_broadcaster events = {};
+        protocol_server server(events);
+        std::istringstream input(R"({"id":1,"cmd":"editor.state"})" "\n");
+        std::ostringstream output = {};
+        CONJURE_REQUIRE_OK(server.add_transport(std::make_unique<stdio_transport>(input, output, false)));
+        // Started, the stdio client is accepted at the first poll.
+        CHECK(server.agent_count() == 0);
+        std::vector<protocol_request> requests = {};
+        server.poll(requests);
+        CHECK(requests.size() == 1);
+        CHECK(server.agent_count() == 1);
+        // The end of input closes it one poll later (after the last line's reply could still go out).
+        server.poll(requests);
+        CHECK(server.agent_count() == 0);
+        CHECK(server.client_count() == 0);
+        CHECK(server.stdio_closed());
+    }
+
+    TEST_CASE("protocol_server - agent_count leaves out the in-process loopback clients") {
+        server_fixture fixture = {};
+        loopback_client test = fixture.connect();
+        loopback_client panel = fixture.server.local_loopback().connect();
+        (void) fixture.poll();
+        CHECK(fixture.server.client_count() == 2);
+        CHECK(fixture.server.agent_count() == 0);
+        // With a stdio agent beside them, only that one counts.
+        std::istringstream input = {};
+        std::ostringstream output = {};
+        CONJURE_REQUIRE_OK(fixture.server.add_transport(std::make_unique<stdio_transport>(input, output, false)));
+        (void) fixture.poll();
+        CHECK(fixture.server.client_count() == 3);
+        CHECK(fixture.server.agent_count() == 1);
+        test.disconnect();
+        panel.disconnect();
+    }
+
+    TEST_CASE("protocol_server - a TCP client is an agent only from its valid session.hello") {
+        // A connection that never says hello (a port scanner, a health probe, a stuck client) can issue no command,
+        // and nothing times it out: it must not turn the status bar to "Connected". A TCP client always presents a
+        // token (D23, F740), the explicit one here.
+        CONJURE_TEST_REQUIRE(testing::precondition::LOOPBACK_TCP);
+        testing::log_capture logs = {};
+        CONJURE_REQUIRE_OK(net::initialise());
+        {
+            event_broadcaster events = {};
+            protocol_server server(events);
+            CONJURE_REQUIRE_OK(server.set_token("secret"));
+            CONJURE_REQUIRE_OK(server.add_transport(std::make_unique<tcp_transport>(u16{0}, u16{0})));
+            net::socket_handle silent = connect_socket(server.bound_port());
+            std::vector<protocol_request> requests = {};
+            REQUIRE(poll_until(server, requests, [&server]() {
+                return server.client_count() == 1;
+            }));
+            for (u32 poll = 0; poll < 50; ++poll) {
+                server.poll(requests);
+            }
+            CHECK(requests.empty());
+            CHECK(server.client_count() == 1);
+            CHECK(server.agent_count() == 0);
+
+            // Its session.hello with the token makes it an agent, from the poll that accepts it.
+            send_text(silent, hello_line("secret"));
+            REQUIRE(poll_until(server, requests, [&requests]() {
+                return !requests.empty();
+            }));
+            REQUIRE(requests.size() == 1);
+            CHECK(requests[0].command == "session.hello");
+            CHECK(server.agent_count() == 1);
+            silent.close();
+            REQUIRE(poll_until_agents(server, 0));
+            server.stop();
+        }
+        net::shutdown_sockets();
+    }
+
+    TEST_CASE("protocol_server - with a token the stdio agent counts from its session.hello") {
+        event_broadcaster events = {};
+        protocol_server server(events);
+        CONJURE_REQUIRE_OK(server.set_token("secret"));
+        std::istringstream input(R"({"id":1,"cmd":"session.hello","args":{"token":"secret"}})" "\n");
+        std::ostringstream output = {};
+        CONJURE_REQUIRE_OK(server.add_transport(std::make_unique<stdio_transport>(input, output, false)));
+        std::vector<protocol_request> requests = {};
+        server.poll(requests);
+        REQUIRE(requests.size() == 1);
+        CHECK(requests[0].command == "session.hello");
+        CHECK(server.agent_count() == 1);
+        server.poll(requests);
+        CHECK(server.agent_count() == 0);
+        CHECK(server.stdio_closed());
+    }
+
+    TEST_CASE("protocol_server - an agent the server disconnects stops counting at once") {
+        // The server drops an agent itself after a line past the limit (or a backlog past DISCONNECT_BACKLOG_BYTES):
+        // it is on its way out from that poll on, though the transport reports it closed only at the next one, and
+        // the status bar must not show it as connected in between. Without a token the agent is one from the start.
+        constexpr usize LINE_LIMIT = 64;
+        event_broadcaster events = {};
+        protocol_server server(events);
+        const std::string oversized(LINE_LIMIT * 2, 'x');
+        std::istringstream input(std::string(R"({"id":1,"cmd":"editor.state"})") + "\n" + oversized + "\n");
+        std::ostringstream output = {};
+        std::unique_ptr<stdio_transport> stdio = std::make_unique<stdio_transport>(input, output, false, LINE_LIMIT);
+        const stdio_transport *transport = stdio.get();
+        CONJURE_REQUIRE_OK(server.add_transport(std::move(stdio)));
+        std::vector<protocol_request> requests = {};
+        server.poll(requests);
+        // Its first line was taken, its second answered MESSAGE_TOO_LARGE and the agent disconnected.
+        REQUIRE(requests.size() == 1);
+        CHECK(requests[0].command == "editor.state");
+        CHECK(output.str().find("MESSAGE_TOO_LARGE") != std::string::npos);
+        const client_state *agent = server.client(transport->client_id());
+        REQUIRE(agent != nullptr);
+        CHECK(agent->authenticated());
+        CHECK(agent->connected);
+        CHECK(agent->closing);
+        CHECK(server.client_count() == 1);
+        CHECK(server.agent_count() == 0);
+        server.poll(requests);
+        CHECK(server.client_count() == 0);
+        CHECK(server.agent_count() == 0);
+    }
+
+    TEST_CASE("protocol_server - with a token a client refused at the handshake never counts") {
+        // With --ai-token a first request other than session.hello is refused and the client disconnected; it never
+        // said hello, so it was never an agent, before or after the transport reports it closed.
+        event_broadcaster events = {};
+        protocol_server server(events);
+        CONJURE_REQUIRE_OK(server.set_token("secret"));
+        std::istringstream input(R"({"id":1,"cmd":"editor.state"})" "\n");
+        std::ostringstream output = {};
+        CONJURE_REQUIRE_OK(server.add_transport(std::make_unique<stdio_transport>(input, output, false)));
+        std::vector<protocol_request> requests = {};
+        server.poll(requests);
+        CHECK(requests.empty());
+        CHECK(output.str().find("UNAUTHORISED") != std::string::npos);
+        CHECK(server.client_count() == 1);
+        CHECK(server.agent_count() == 0);
+        server.poll(requests);
+        CHECK(server.client_count() == 0);
+        CHECK(server.agent_count() == 0);
     }
 }

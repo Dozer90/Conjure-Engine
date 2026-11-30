@@ -12,6 +12,17 @@ namespace conjure::editor {
         constexpr f32 MAX_PITCH = 1.5533f;      // 89 degrees
         constexpr f32 MAX_FOV_DEGREES = 180.0f;
 
+        /// <summary>
+        /// An orthographic height held to the camera's range (a finite zoom at either end).
+        /// </summary>
+        [[nodiscard]] f32 held_height(f32 height) noexcept {
+            return std::clamp(
+              height,
+              editor_camera::MIN_ORTHOGRAPHIC_HEIGHT,
+              editor_camera::MAX_ORTHOGRAPHIC_HEIGHT
+            );
+        }
+
         [[nodiscard]] core::result<math::vec3> read_vec3(const core::json::value &value, std::string_view name) {
             if (!value.is_array() || value.size() != 3) {
                 return core::make_error(protocol_error_code::INVALID_ARGS, std::string(name) + ": expected [x, y, z]");
@@ -75,7 +86,7 @@ namespace conjure::editor {
         const f32 radius = std::max(glm::length(bounds.extents()), MIN_DISTANCE);
         const math::vec3 direction = forward();
         if (mOrthographic) {
-            mOrthographicHeight = std::max(radius * 2.2f, MIN_DISTANCE);
+            mOrthographicHeight = held_height(radius * 2.2f);
             mTarget = center;
             mPosition = center - direction * std::max(radius * 4.0f, 1.0f);
             return;
@@ -113,7 +124,7 @@ namespace conjure::editor {
             return;
         }
         if (mOrthographic) {
-            mOrthographicHeight = std::max(mOrthographicHeight * factor, MIN_DISTANCE);
+            mOrthographicHeight = held_height(mOrthographicHeight * factor);
             return;
         }
         const math::vec3 offset = mPosition - mTarget;
@@ -133,7 +144,7 @@ namespace conjure::editor {
 
     void editor_camera::set_orthographic_height(f32 height) noexcept {
         if (std::isfinite(height) && height > 0.0f) {
-            mOrthographicHeight = height;
+            mOrthographicHeight = held_height(height);
         }
     }
 
@@ -262,7 +273,8 @@ namespace conjure::editor {
                   "orthographicHeight: expected a positive number"
                 );
             }
-            orthographicHeight = height.as_f32();
+            // Held to the camera's range, as a zoom is: the view is never zoomed in or out without end.
+            orthographicHeight = held_height(height.as_f32());
         }
         if (value.contains("near") || value.contains("far")) {
             nearPlane = value.contains("near") ? value["near"].as_f32(mNearPlane) : mNearPlane;

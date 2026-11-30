@@ -31,6 +31,8 @@ set(CONJURE_EDITOR_TEST_SOURCES
     test_commands_project_trust.cpp
     test_commands_scene_project.cpp
     test_commands_script.cpp
+    test_commands_theme.cpp
+    test_commands_view.cpp
     test_console_buffer.cpp
     test_editor_application.cpp
     test_editor_camera.cpp
@@ -40,13 +42,18 @@ set(CONJURE_EDITOR_TEST_SOURCES
     test_editor_module_consumer.cpp
     test_editor_options.cpp
     test_editor_process.cpp
+    test_editor_ui_host.cpp
     test_entity_ref.cpp
     test_event_broadcaster.cpp
     test_headless_runner.cpp
+    test_kit_panel_desc.cpp
     test_log_category.cpp
+    test_overlay_shapes.cpp
     test_panel_desc.cpp
+    test_persist_list.cpp
     test_picker.cpp
     test_play_controller.cpp
+    test_play_edit_log.cpp
     test_project_trust.cpp
     test_protocol_robustness.cpp
     test_reflection_commands.cpp
@@ -55,7 +62,11 @@ set(CONJURE_EDITOR_TEST_SOURCES
     test_schema_validator.cpp
     test_screenshot_service.cpp
     test_selection_set.cpp
+    test_theme.cpp
+    test_theme_colour_math.cpp
+    test_theme_library.cpp
     test_undo_stack.cpp
+    test_user_settings.cpp
     protocol/test_access_token.cpp
     protocol/test_audit_log.cpp
     protocol/test_line_splitter.cpp
@@ -90,26 +101,102 @@ if(TARGET conjure::bindings)
 endif()
 if(TARGET conjure::editor_ui)
     list(APPEND CONJURE_EDITOR_TEST_SOURCES
+        ui/test_default_layout.cpp
+        ui/test_display_text.cpp
         ui/test_editor_icon.cpp
         ui/test_editor_layer.cpp
         ui/test_editor_panel.cpp
         ui/test_editor_workspace.cpp
+        ui/draw_test_support.cpp
+        ui/draw_test_support.h
+        ui/font_test_support.cpp
+        ui/font_test_support.h
         ui/test_gizmo_controller.cpp
         ui/test_hierarchy_cache.cpp
         ui/test_imgui_frame_scope.cpp
+        ui/module_test_support.cpp
+        ui/module_test_support.h
+        ui/panel_test_support.cpp
+        ui/panel_test_support.h
+        ui/picture_test_support.cpp
+        ui/picture_test_support.h
         ui/test_property_drawer.cpp
+        ui/test_scene_overlays.cpp
+        ui/test_scene_picture.cpp
+        ui/test_start_screen.cpp
+        ui/test_status_bar.cpp
+        ui/test_theme_applier.cpp
         ui/panels/test_ai_session_panel.cpp
         ui/panels/test_asset_browser_panel.cpp
         ui/panels/test_console_panel.cpp
         ui/panels/test_export_dialog.cpp
+        ui/panels/test_game_panel.cpp
         ui/panels/test_hierarchy_panel.cpp
         ui/panels/test_history_panel.cpp
         ui/panels/test_inspector_panel.cpp
+        ui/panels/test_persist_panel.cpp
         ui/panels/test_profiler_panel.cpp
+        ui/panels/test_project_settings_panel.cpp
+        ui/panels/test_theme_editor_panel.cpp
         ui/panels/test_toolbar_panel.cpp
         ui/panels/test_viewport_panel.cpp
+        ui/panels/test_widget_gallery_panel.cpp
     )
     list(APPEND CONJURE_EDITOR_TEST_DEPS conjure::editor_ui)
+endif()
+# The widget kit (docs/design/04b_editor_widget_kit.md 3.16.10): one test file per public header of conjure/editor/kit
+# plus the kit's test support (a headless kit frame, the stock-item counter's probe, draw probes), and the typography
+# with its text/ folder (private headers: the font loader, the GSUB reader, the code ligatures over a hand-built font
+# and the bundled Fira Code).
+if(TARGET conjure::editor_kit)
+    list(APPEND CONJURE_EDITOR_TEST_SOURCES
+        kit/support/kit_test_support.cpp
+        kit/support/kit_test_support.h
+        kit/test_catalogue.cpp
+        kit/test_colour_picker.cpp
+        kit/test_containers.cpp
+        kit/test_controls.cpp
+        kit/test_fields.cpp
+        kit/test_icons.cpp
+        kit/test_input.cpp
+        kit/test_kit.cpp
+        kit/test_kit_context.cpp
+        kit/test_layout.cpp
+        kit/test_paint.cpp
+        kit/test_popups.cpp
+        kit/test_record.cpp
+        kit/test_shaded_line.cpp
+        kit/test_tokens.cpp
+        kit/test_typography.cpp
+        kit/test_views.cpp
+        kit/test_widget.cpp
+        kit/text/bundled_font_support.cpp
+        kit/text/bundled_font_support.h
+        kit/text/ligature_test_font.cpp
+        kit/text/ligature_test_font.h
+        kit/text/test_code_ligatures.cpp
+        kit/text/test_font_loader.cpp
+        kit/text/test_glyph_substitution.cpp
+        kit/text/test_ligature_atlas.cpp
+        kit/text/test_opentype_font.cpp
+        kit/text/test_shaped_run_cache.cpp
+    )
+    # The painter's coverage cases rasterise its draw lists with soft_raster (conjure::test_support_engine).
+    list(APPEND CONJURE_EDITOR_TEST_DEPS conjure::editor_kit conjure::test_support_engine)
+endif()
+# The kit's goldens (04b 3.16.10 item 5): the Widget gallery's sections and the default layout on the Grid Sweeper
+# fixture, rasterised by soft_raster and compared with the references in data/kit_golden (kit/golden/kit_golden.h),
+# lossless JPEG XL that the renderer's codec reads and writes. Only the cases that read or write references need the
+# renderer, and they compile with it alone; the harness and the Grid Sweeper fixture, which ui/test_default_layout.cpp
+# shares, build without it.
+if(TARGET conjure::editor_kit AND TARGET conjure::editor_ui)
+    list(APPEND CONJURE_EDITOR_TEST_SOURCES
+        kit/golden/grid_sweeper_layout.cpp
+        kit/golden/grid_sweeper_layout.h
+        kit/golden/kit_golden.cpp
+        kit/golden/kit_golden.h
+        kit/golden/test_kit_golden.cpp
+    )
 endif()
 
 conjure_add_test_module(editor
@@ -133,19 +220,24 @@ if(TARGET conjure::renderer)
     target_include_directories(conjure_editor_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/renderer")
 endif()
 if(TARGET conjure::editor_ui)
-    # The UI cases drive ImGui directly (frames, windows, IO) around the panels.
+    # The UI and kit cases drive ImGui directly (frames, windows, IO) around the panels and widgets.
     target_link_libraries(conjure_editor_tests PRIVATE conjure::thirdparty::imgui)
 endif()
 
 # Fixtures, the generated protocol document and the real executable for the process test. The C# 14 probe of the
 # test scripts is also compiled into a project script.create made, against the language version its Game.csproj pins.
 set(editorDataDirectory "${CMAKE_CURRENT_SOURCE_DIR}/data")
+set(editorMockupDirectory "${PROJECT_SOURCE_DIR}/docs/assets/editor_mockup")
 set(editorProtocolDocument "${PROJECT_SOURCE_DIR}/docs/generated/editor_protocol.json")
 set(editorLanguageProbe "${PROJECT_SOURCE_DIR}/managed/Conjure.TestScripts/LanguageVersionProbe.cs")
 target_compile_definitions(conjure_editor_tests PRIVATE
     CONJURE_EDITOR_TEST_DATA_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${editorDataDirectory}>"
+    # The owner's renders of the editor mockup, which the kit goldens decode for tools/kit_triptych.py.
+    CONJURE_EDITOR_MOCKUP_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${editorMockupDirectory}>"
     CONJURE_EDITOR_PROTOCOL_DOCUMENT="$<PATH:CMAKE_PATH,NORMALIZE,${editorProtocolDocument}>"
     CONJURE_EDITOR_TEST_LANGUAGE_PROBE="$<PATH:CMAKE_PATH,NORMALIZE,${editorLanguageProbe}>"
+    # The public headers, which the widget catalogue's test reads to hold the catalogue to the widgets' declarations.
+    CONJURE_EDITOR_TEST_INCLUDE_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}/engine/include>"
 )
 if(TARGET conjure_editor)
     target_compile_definitions(conjure_editor_tests PRIVATE
@@ -207,6 +299,15 @@ endif()
 # file adds the label to the cases whose name carries the [process] or [slow] tag. A [dotnet][slow] case runs a real
 # dotnet publish, minutes on a cold machine: it gets 1860 s instead of the module's 300, a minute more than its doctest
 # timeout, so that a hung command fails the case naming it before CTest kills the process.
+#
+# The widget kit's conformance suite (04b 3.16.10) carries the label kit_conformance, so a run can select it (ctest -L
+# kit_conformance): the cases whose name carries the [kit_conformance] tag (the enforcement sweeps and their mechanism,
+# the reverse pass, the structural mockup comparison and the stock colour table), the [kit_visual] cases (the goldens,
+# also labelled kit_visual, with 600 s, the golden timeout of 08_testing.md 8.3) and the style checker's entries
+# (tests/CMakeLists.txt), which hold the editor's sources to the kit-only include rule. The goldens' label holds no
+# "golden": the nightly GPU golden jobs select -L golden, a regular expression, and must not find them. The test
+# presets leave kit_visual out by name (CMakePresets.json) and CI runs it on its Windows legs. editor.kit_labels holds
+# the labels to the tags in the build tree.
 set(tagLabelsFile "${CMAKE_CURRENT_BINARY_DIR}/conjure_editor_tests_tag_labels.cmake")
 file(WRITE "${tagLabelsFile}"
     "if(DEFINED conjure_editor_tests_TESTS)\n"
@@ -217,14 +318,38 @@ file(WRITE "${tagLabelsFile}"
     "            set_tests_properties(\"\${entry}\" PROPERTIES LABELS \"unit;editor;process\")\n"
     "        elseif(entry MATCHES \"\\\\[slow\\\\]\")\n"
     "            set_tests_properties(\"\${entry}\" PROPERTIES LABELS \"unit;editor;slow\")\n"
+    "        elseif(entry MATCHES \"\\\\[kit_visual\\\\]\")\n"
+    "            set_tests_properties(\"\${entry}\" PROPERTIES\n"
+    "                LABELS \"unit;editor;kit_conformance;kit_visual\" TIMEOUT 600)\n"
+    "        elseif(entry MATCHES \"\\\\[kit_conformance\\\\]\")\n"
+    "            set_tests_properties(\"\${entry}\" PROPERTIES LABELS \"unit;editor;kit_conformance\")\n"
     "        endif()\n"
     "    endforeach()\n"
     "endif()\n"
 )
 set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${tagLabelsFile}")
 
+# The labels above, checked in the build tree by listing what each selection finds (check_kit_labels.cmake): -L golden
+# finds no case of the editor, -L kit_visual exactly the [kit_visual] cases, -L kit_conformance exactly the tagged
+# cases and the style entries, and the test presets' filters leave every [kit_visual] case out. The [kit_visual] cases
+# compile with the renderer only (the goldens' references are JPEG XL), so the check is registered with it.
+if(TARGET conjure::editor_kit AND TARGET conjure::editor_ui AND TARGET conjure::renderer)
+    add_test(NAME editor.kit_labels
+        COMMAND "${CMAKE_COMMAND}"
+            "-DCONJURE_CTEST=${CMAKE_CTEST_COMMAND}"
+            "-DCONJURE_BUILD_DIR=${CMAKE_BINARY_DIR}"
+            "-DCONJURE_CONFIG=$<CONFIG>"
+            "-DCONJURE_PRESETS=${PROJECT_SOURCE_DIR}/CMakePresets.json"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/check_kit_labels.cmake"
+    )
+    set_tests_properties(editor.kit_labels PROPERTIES LABELS "build" TIMEOUT 120)
+endif()
+
 # Every public header of both libraries must compile on its own (build-only check, part of ALL).
 conjure_header_check(conjure_editor_core)
+if(TARGET conjure::editor_kit)
+    conjure_header_check(conjure_editor_kit)
+endif()
 if(TARGET conjure::editor_ui)
     conjure_header_check(conjure_editor_ui)
 endif()

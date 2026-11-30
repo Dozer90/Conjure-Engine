@@ -194,7 +194,7 @@ TEST_SUITE("editor/reflection_commands") {
             CHECK_MESSAGE(!command["summary"].as_string().empty(), command["name"].as_string());
             CHECK(command["flags"].is_array());
         }
-        CHECK(schema.root()["events"].size() == 15);
+        CHECK(schema.root()["events"].size() == 18);
         CHECK(schema.root()["errorCodes"].size() == all_error_codes().size());
         const core::json::document one = editor.ok("editor.schema", core::json::object({{"command", "entity.create"}}));
         CHECK(one.root()["name"].as_string() == "entity.create");

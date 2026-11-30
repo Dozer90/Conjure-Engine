@@ -17,6 +17,19 @@ namespace conjure::editor {
         constexpr usize MAX_ECHOED_NAME_BYTES = 128;
 
         /// <summary>
+        /// Appends the guid a value names when it is a guid string.
+        /// </summary>
+        void append_guid(const core::json::value &value, std::vector<core::uuid> &out) {
+            if (!value.is_string()) {
+                return;
+            }
+            const std::optional<core::uuid> guid = core::uuid::parse(value.as_string());
+            if (guid.has_value() && !guid->is_null()) {
+                out.push_back(*guid);
+            }
+        }
+
+        /// <summary>
         /// The name as an error message quotes it: whole when short, otherwise its first MAX_ECHOED_NAME_BYTES
         /// bytes cut back to a code point boundary (a split character would make the response invalid UTF-8,
         /// which the JSON writer refuses) followed by "...".
@@ -339,6 +352,62 @@ namespace conjure::editor {
             }
         }
         return responses;
+    }
+
+    core::result<core::json::document> command_dispatcher::run_step(const command_request &request, undo_entry &entry) {
+        if (mBatch != nullptr) {
+            return core::make_error(protocol_error_code::INVALID_ARGS, "run_step cannot run inside a batch");
+        }
+        const command_descriptor *descriptor = mRegistry->find(request.name);
+        if (descriptor != nullptr && has_flag(descriptor->flags, command_flags::NOT_IN_BATCH)) {
+            return core::make_error(
+              protocol_error_code::INVALID_ARGS,
+              std::format("'{}' cannot run as a step of an undo entry", request.name)
+            );
+        }
+        protocol_request wrapped = {};
+        wrapped.id = null_id();
+        wrapped.command = request.name;
+        wrapped.args = request.args;
+        wrapped.clientId = request.clientId;
+        batch_state step = {};
+        mBatch = &step;
+        std::optional<protocol_response> response = dispatch_internal(wrapped);
+        mBatch = nullptr;
+        if (!response.has_value()) {
+            // Cannot happen: NOT_IN_BATCH covers ASYNC.
+            return core::make_error(protocol_error_code::INTERNAL, "an asynchronous command ran as a step");
+        }
+        if (!response->ok) {
+            return core::make_error(response->errorCode, response->errorMessage);
+        }
+        for (usize index = 0; index < step.entry.undo.size(); ++index) {
+            entry.undo.push_back(std::move(step.entry.undo[index]));
+            entry.redo.push_back(std::move(step.entry.redo[index]));
+        }
+        return std::move(response->result);
+    }
+
+    void command_dispatcher::rollback_steps(undo_entry &entry, usize first) {
+        if (first >= entry.undo.size()) {
+            return;
+        }
+        ++mSuppressRecording;
+        for (usize index = entry.undo.size(); index > first; --index) {
+            const command_inverse &inverse = entry.undo[index - 1];
+            protocol_request request = {};
+            request.id = null_id();
+            request.command = inverse.name;
+            request.args = inverse.args;
+            request.clientId = entry.clientId;
+            const std::optional<protocol_response> rolledBack = dispatch_internal(request);
+            if (rolledBack.has_value() && !rolledBack->ok) {
+                CONJURE_LOG_ERROR(LOG_EDITOR, "step rollback: '{}' failed: {}", inverse.name, rolledBack->errorMessage);
+            }
+        }
+        --mSuppressRecording;
+        entry.undo.erase(entry.undo.begin() + static_cast<isize>(first), entry.undo.end());
+        entry.redo.erase(entry.redo.begin() + static_cast<isize>(std::min(first, entry.redo.size())), entry.redo.end());
     }
 
     core::result<void> command_dispatcher::dispatch_inverses(std::span<const command_inverse> inverses, u32 clientId) {
@@ -664,6 +733,9 @@ namespace conjure::editor {
         // runs as an undo or redo step: its atomic rollback needs them. run_batch decides afterwards whether the
         // collected entry reaches the stack.
         if (mBatch != nullptr) {
+            if (!onDisk && mUndo->frozen()) {
+                note_touched(outcome, mBatch->touched);
+            }
             mBatch->entry.undo.push_back(std::move(*outcome.inverse));
             mBatch->entry.redo.push_back(std::move(replay));
             mBatch->fileCommands.push_back(onDisk ? request.command : std::string());
@@ -682,7 +754,11 @@ namespace conjure::editor {
                 mContext->play().keep_file_edit(request.command, std::move(replay), std::move(*outcome.inverse));
                 return;
             }
-            mContext->play().note_unrecorded_edit();
+            std::vector<core::uuid> touched = {};
+            note_touched(outcome, touched);
+            mContext->play().note_unrecorded_edit(touched);
+            // Who made the edit, for the Persist panel's "Changed by" (play_edit_log.h).
+            mContext->play().note_play_edit(*outcome.inverse, outcome.result.root(), request.clientId);
             return;
         }
         mUndo->record(
@@ -722,10 +798,13 @@ namespace conjure::editor {
 
     void command_dispatcher::keep_play_edits(batch_state &batch) {
         bool sceneEdit = false;
+        const core::json::document noResult = core::json::document::object();
         for (usize index = 0; index < batch.entry.undo.size(); ++index) {
             const std::string &fileCommand = batch.fileCommands[index];
             if (fileCommand.empty()) {
                 sceneEdit = true;
+                // A batch's scene edits are logged once it succeeded: a rolled-back one changed nothing.
+                mContext->play().note_play_edit(batch.entry.undo[index], noResult.root(), batch.entry.clientId);
                 continue;
             }
             mContext->play().keep_file_edit(
@@ -735,7 +814,25 @@ namespace conjure::editor {
             );
         }
         if (sceneEdit) {
-            mContext->play().note_unrecorded_edit();
+            mContext->play().note_unrecorded_edit(batch.touched);
+        }
+    }
+
+    void command_dispatcher::note_touched(const command_outcome &outcome, std::vector<core::uuid> &outTouched) const {
+        // Commands name the entity they changed in their result (guid, guids) and their inverse (entity, entities);
+        // a destroyed entity needs no marker, the hierarchy no longer shows it.
+        const core::json::value result = outcome.result.root();
+        append_guid(result["guid"], outTouched);
+        for (const core::json::value guid : result["guids"]) {
+            append_guid(guid, outTouched);
+        }
+        if (!outcome.inverse.has_value()) {
+            return;
+        }
+        const core::json::value args = outcome.inverse->args.root();
+        append_guid(args["entity"], outTouched);
+        for (const core::json::value guid : args["entities"]) {
+            append_guid(guid, outTouched);
         }
     }
 

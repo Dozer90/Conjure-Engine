@@ -1,0 +1,174 @@
+#include "editor/ui/project_flow.h"
+
+#include "editor/ui/ui_common.h"
+
+#include "conjure/editor/editor_error.h"
+#include "conjure/editor/project_trust.h"
+
+#include "conjure/core/error.h"
+#include "conjure/core/string_utils.h"
+#include "conjure/core/vfs/path_utils.h"
+#include "conjure/engine/project.h"
+
+#include <format>
+#include <optional>
+#include <string>
+#include <system_error>
+
+namespace conjure::editor::ui::project_flow {
+
+    namespace {
+        /// <summary>
+        /// True while the window asks about the project in 'folder' (the same project_trust::project_key).
+        /// </summary>
+        [[nodiscard]] bool trust_prompt_names(const editor_context &context, const std::filesystem::path &folder) {
+            const std::optional<std::filesystem::path> &asked = context.trust_prompt();
+            if (!asked.has_value()) {
+                return false;
+            }
+            const core::result<std::string> askedKey = project_trust::project_key(*asked);
+            const core::result<std::string> folderKey = project_trust::project_key(folder);
+            return askedKey.has_value() && folderKey.has_value() && askedKey.value() == folderKey.value();
+        }
+    }
+
+    core::result<std::filesystem::path> resolve_project_folder(std::string_view text) {
+        const std::string_view trimmed = support::trim_path_text(text);
+        if (trimmed.empty()) {
+            return core::make_error(
+              core::error_code::INVALID_ARGUMENT,
+              "Enter the folder of a project: the one that holds its project.json."
+            );
+        }
+        std::filesystem::path folder = support::path_from_utf8(trimmed).lexically_normal();
+        if (!folder.is_absolute()) {
+            return core::make_error(
+              core::error_code::INVALID_ARGUMENT,
+              "Enter the full path of the project's folder, starting from the drive or the root folder."
+            );
+        }
+        std::error_code ignored = {};
+        const std::filesystem::path projectFile = std::filesystem::path(engine::PROJECT_FILE_NAME);
+        if (folder.filename() == projectFile && std::filesystem::is_regular_file(folder, ignored)) {
+            folder = folder.parent_path();
+        }
+        // A trailing separator leaves an empty file name behind; the project's own root never has one.
+        if (folder.has_relative_path() && folder.filename().empty()) {
+            folder = folder.parent_path();
+        }
+        const std::string shown = support::utf8_from_path(folder);
+        if (!std::filesystem::exists(folder, ignored)) {
+            return core::make_error(core::error_code::NOT_FOUND, "'{}' does not exist.", shown);
+        }
+        if (!std::filesystem::is_directory(folder, ignored)) {
+            return core::make_error(
+              core::error_code::INVALID_ARGUMENT,
+              "'{}' is a file. Enter the folder that holds the project's project.json.",
+              shown
+            );
+        }
+        if (!std::filesystem::is_regular_file(folder / projectFile, ignored)) {
+            return core::make_error(
+              core::error_code::NOT_FOUND,
+              "'{}' is not a Conjure project: it holds no project.json. Pick the project's own folder, or make a new "
+              "project.",
+              shown
+            );
+        }
+        return folder;
+    }
+
+    core::result<std::filesystem::path> resolve_new_project(std::string_view parentFolder, std::string_view name) {
+        const std::string_view projectName = core::str::trim(name);
+        if (projectName.empty()) {
+            return core::make_error(core::error_code::INVALID_ARGUMENT, "Enter a name for the project.");
+        }
+        if (!core::vfs::path_utils::is_portable_name(projectName)) {
+            return core::make_error(
+              core::error_code::INVALID_ARGUMENT,
+              "'{}' cannot be a folder name. Leave out / \\ : * ? \" < > | and control characters, do not end it with "
+              "a dot or a space, and avoid device names such as CON or NUL.",
+              projectName
+            );
+        }
+        const std::string_view trimmedParent = support::trim_path_text(parentFolder);
+        if (trimmedParent.empty()) {
+            return core::make_error(core::error_code::INVALID_ARGUMENT, "Enter the folder to create the project in.");
+        }
+        const std::filesystem::path parent = support::path_from_utf8(trimmedParent).lexically_normal();
+        if (!parent.is_absolute()) {
+            return core::make_error(
+              core::error_code::INVALID_ARGUMENT,
+              "Enter the full path of the folder to create the project in, starting from the drive or the root folder."
+            );
+        }
+        std::error_code ignored = {};
+        const std::string shownParent = support::utf8_from_path(parent);
+        if (!std::filesystem::exists(parent, ignored)) {
+            return core::make_error(core::error_code::NOT_FOUND, "The folder '{}' does not exist.", shownParent);
+        }
+        if (!std::filesystem::is_directory(parent, ignored)) {
+            return core::make_error(core::error_code::INVALID_ARGUMENT, "'{}' is a file, not a folder.", shownParent);
+        }
+        const std::filesystem::path folder = parent / support::path_from_utf8(projectName);
+        const std::string shown = support::utf8_from_path(folder);
+        if (!std::filesystem::exists(folder, ignored)) {
+            return folder;
+        }
+        if (std::filesystem::is_regular_file(folder / std::filesystem::path(engine::PROJECT_FILE_NAME), ignored)) {
+            return core::make_error(
+              core::error_code::ALREADY_EXISTS,
+              "'{}' already holds a project. Open it instead, or choose another name.",
+              shown
+            );
+        }
+        if (!std::filesystem::is_directory(folder, ignored)) {
+            return core::make_error(
+              core::error_code::ALREADY_EXISTS,
+              "A file called '{}' is in the way. Choose another name.",
+              shown
+            );
+        }
+        if (!std::filesystem::is_empty(folder, ignored)) {
+            return core::make_error(
+              core::error_code::ALREADY_EXISTS,
+              "'{}' already exists and is not empty. Choose another name.",
+              shown
+            );
+        }
+        return folder;
+    }
+
+    core::result<void> open_project(editor_context &context, const std::filesystem::path &folder) {
+        const core::result<core::json::document> opened = support::run_command(
+          context,
+          "project.open",
+          core::json::object({{"path", support::utf8_from_path(folder)}})
+        );
+        if (opened.has_value()) {
+            return core::result<void>::success();
+        }
+        // A project nobody answered for (D27) while the window asks about it: the question is what the user acts on,
+        // and Trust and open completes the open, so the refusal is no failure to report beside it.
+        if (opened.get_error().is(protocol_error_code::PROJECT_NOT_TRUSTED) && trust_prompt_names(context, folder)) {
+            return core::result<void>::success();
+        }
+        return opened.get_error();
+    }
+
+    core::result<void> create_project(
+      editor_context &context,
+      const std::filesystem::path &folder,
+      std::string_view name
+    ) {
+        const core::result<core::json::document> created = support::run_command(
+          context,
+          "project.create",
+          core::json::object({{"path", support::utf8_from_path(folder)}, {"name", core::str::trim(name)}})
+        );
+        if (!created.has_value()) {
+            return created.get_error();
+        }
+        return open_project(context, folder);
+    }
+}

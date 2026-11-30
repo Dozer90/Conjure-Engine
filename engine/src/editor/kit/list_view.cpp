@@ -1,0 +1,258 @@
+#include "conjure/editor/kit/views.h"
+
+#include "editor/kit/view_frame.h"
+#include "editor/kit/widget_look.h"
+
+#include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/popups.h"
+
+#include "conjure/core/assert.h"
+
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <algorithm>
+#include <array>
+#include <cstring>
+
+// The list view (views.h, docs/design/04b_editor_widget_kit.md 3.16.5): the console's log lines and the history's
+// entries.
+
+namespace conjure::editor::kit {
+
+    namespace {
+        constexpr std::string_view ROW_KEY = "row";
+
+        // A text is cut when it is wider than its column by more than this (painter::text_in's own tolerance).
+        constexpr f32 CUT_TOLERANCE = 1.0f / 16.0f;
+
+        // The ellipsis a message of several lines ends its first line with (U+2026, baked for every role).
+        constexpr std::string_view ELLIPSIS_TEXT = "\xE2\x80\xA6";
+
+        // The most bytes of a message's first line drawn before that ellipsis: more than any column shows, so a longer
+        // first line is cut by its column before the bytes run out.
+        constexpr usize FIRST_LINE_BYTES = 512;
+
+        /// <summary>
+        /// The longest start of 'text' of at most 'length' bytes that ends on a character boundary.
+        /// </summary>
+        [[nodiscard]] usize character_start(std::string_view text, usize length) noexcept {
+            usize end = std::min(length, text.size());
+            while (end > 0 && end < text.size() && (static_cast<u8>(text[end]) & 0xC0u) == 0x80u) {
+                --end;
+            }
+            return end;
+        }
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Constructors and destructors
+
+    list_view::list_view(std::string_view key, const list_view_props &props) :
+        mProps(props) {
+        CONJURE_ASSERT(!key.empty(), "a list_view needs a key");
+        mFrame = detail::acquire_view_frame();
+        if (mFrame == nullptr) {
+            return;
+        }
+        const token_set &tokens = require_kit().tokens();
+        const bool log = props.look == list_look::LOG;
+        // Both looks show the panel behind their rows: a log too, as the owner's render of the console does (3.16.12).
+        // The rows run the view's whole width under an overlay scrollbar, as the tree's: ImGui's own one took the
+        // pointer only in its middle 2 px, inside a dock splitter's or floating border's hover padding at a panel's
+        // edge, and showed its thumb at rest (the v12 images).
+        const f32 rowHeight = tokens.px(log ? metric::LOG_ROW : metric::ROW);
+        if (!detail::open_view(*mFrame, key, props.size, colour_token::CLEAR, rowHeight, props.rows)) {
+            return;
+        }
+        // Whether the view sat at its bottom as the frame began: the user's scroll this frame is already applied, so a
+        // wheel turned upwards leaves it, and a view that stays there follows the rows added below.
+        const ImGuiWindow &window = *mFrame->window;
+        mAtBottom = window.ScrollMax.y <= 0.0f || window.Scroll.y >= window.ScrollMax.y - 1.0f;
+    }
+
+    list_view::~list_view() {
+        if (mFrame == nullptr) {
+            return;
+        }
+        finish();
+        detail::close_view(*mFrame);
+        detail::release_view_frame(mFrame);
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Public methods
+
+    void list_view::reveal(usize row) {
+        CONJURE_ASSERT(!mStepped, "list_view::reveal comes before the first step()");
+        if (mFrame == nullptr || mStepped || row >= mProps.rows) {
+            return;
+        }
+        detail::include_row(*mFrame, row);
+        detail::scroll_to_row(*mFrame, row);
+    }
+
+    bool list_view::step() {
+        if (mFrame == nullptr || mFinished) {
+            return false;
+        }
+        if (!mStepped) {
+            mStepped = true;
+            if (mFrame->visible && mProps.look == list_look::LOG) {
+                // Every line has the same columns: arranged once a frame, moved down to each line.
+                const kit_context &kit = *mFrame->kit;
+                mColumns = arrange_log_line(detail::next_row(*mFrame), mProps.showTime, kit.metrics(), kit.tokens());
+            }
+        }
+        if (detail::step_rows(*mFrame)) {
+            return true;
+        }
+        finish();
+        return false;
+    }
+
+    usize list_view::first() const noexcept {
+        return mFrame != nullptr ? detail::run_first(*mFrame) : 0;
+    }
+
+    usize list_view::last() const noexcept {
+        return mFrame != nullptr ? detail::run_last(*mFrame) : 0;
+    }
+
+    void list_view::line(usize index, const log_line &line) {
+        CONJURE_ASSERT(mProps.look == list_look::LOG, "list_view::line draws the lines of a LOG list");
+        CONJURE_ASSERT(mFrame == nullptr || mFrame->clipping, "list_view::line draws the rows of a step()");
+        if (mFrame == nullptr || !mFrame->clipping || mProps.look != list_look::LOG || index >= mProps.rows) {
+            return;
+        }
+        kit_context &kit = *mFrame->kit;
+        const rect bounds = detail::next_row(*mFrame);
+        const id_scope scope(static_cast<u64>(index));
+        widget_options options = {};
+        options.kind = widget_kind::LOG_ROW;
+        options.interactive = false;
+        options.focusable = false;
+        widget_scope item(ROW_KEY, bounds, options);
+
+        const log_level_colours colours = colours_of(line.level);
+        const bool disabled = item.disabled();
+        const auto ink = [disabled](colour_token colour) {
+            return disabled ? colour_token::DISABLED_TEXT : colour;
+        };
+        item.describe(colour_token::CLEAR, colour_token::CLEAR, ink(colours.message), type_role::LOG);
+        if (!item.visible()) {
+            return;
+        }
+        // The columns of the frame's first line, moved down to this one.
+        const f32 offset = bounds.min.y - mColumns.level.min.y;
+        const auto moved = [offset](const rect &column) {
+            return rect{column.min + math::vec2(0.0f, offset), column.max + math::vec2(0.0f, offset)};
+        };
+        const painter paint = item.paint();
+        if (mProps.showTime) {
+            paint.text_in(type_role::LOG, moved(mColumns.time), ink(colour_token::FAINT), line.time);
+        }
+        paint.text_in(type_role::LOG, moved(mColumns.level), ink(colours.level), core::to_string(line.level));
+        paint.text_in(type_role::LOG, moved(mColumns.category), ink(colour_token::MUTED), line.category);
+        const rect message = moved(mColumns.message);
+        // A log line is one line (the clipper's rows are even): a message of several shows its first, ending in an
+        // ellipsis, drawn without recording it, so the record and the tooltip keep the message whole.
+        const usize lineBreak = line.message.find_first_of("\r\n");
+        const bool several = lineBreak != std::string_view::npos;
+        std::array<char, FIRST_LINE_BYTES + ELLIPSIS_TEXT.size()> firstLine = {};
+        std::string_view shown = line.message;
+        if (several) {
+            const usize length = character_start(line.message, std::min(lineBreak, FIRST_LINE_BYTES));
+            std::memcpy(firstLine.data(), line.message.data(), length);
+            std::memcpy(firstLine.data() + length, ELLIPSIS_TEXT.data(), ELLIPSIS_TEXT.size());
+            shown = std::string_view(firstLine.data(), length + ELLIPSIS_TEXT.size());
+        }
+        if (paint.draw_list() != nullptr) {
+            painter(*paint.draw_list(), kit).text_in(type_role::LOG, message, ink(colours.message), shown);
+        }
+        kit.record().append_text(item.record_index(), line.message);
+        // A message cut by its column, or of several lines, shows whole while the pointer rests on its line (measured
+        // only then).
+        if (item.hovered() && !line.message.empty() &&
+            (several || kit.metrics().measure(type_role::LOG, line.message).x > message.width() + CUT_TOLERANCE)) {
+            (void) tooltip(line.message);
+        }
+    }
+
+    bool list_view::entry(usize index, const history_entry &entry) {
+        CONJURE_ASSERT(mProps.look == list_look::HISTORY, "list_view::entry draws the entries of a HISTORY list");
+        CONJURE_ASSERT(mFrame == nullptr || mFrame->clipping, "list_view::entry draws the rows of a step()");
+        if (mFrame == nullptr || !mFrame->clipping || mProps.look != list_look::HISTORY || index >= mProps.rows) {
+            return false;
+        }
+        const kit_context &kit = *mFrame->kit;
+        const token_set &tokens = kit.tokens();
+        const rect bounds = detail::next_row(*mFrame);
+        const id_scope scope(static_cast<u64>(index));
+        widget_options options = {};
+        options.kind = widget_kind::HISTORY_ROW;
+        widget_scope item(ROW_KEY, bounds, options);
+
+        const detail::row_look look = detail::look_of_row(entry.current, item.look(), item.disabled());
+        const colour_token label = look.ink(entry.undone ? colour_token::DIMMED_TEXT : colour_token::BODY_TEXT);
+        item.describe(look.fill, look.line, label, type_role::BODY);
+        if (item.visible()) {
+            const painter paint = item.paint();
+            const rect fill = detail::fill_of_row(bounds, tokens);
+            const f32 radius = tokens.px(metric::RADIUS_FIELD);
+            paint.fill(fill, look.fill, radius);
+            if (look.line != colour_token::CLEAR) {
+                paint.stroke(fill, look.line, radius);
+            }
+            // The label from the tree's indent, the detail right-aligned before the padding (at most half the row),
+            // a gap between them.
+            const f32 start = fill.min.x + tokens.px(metric::TREE_INDENT_BASE);
+            const f32 end = std::max(start, fill.max.x - view_px(VIEW_ROW_PADDING, tokens));
+            rect detailArea = {};
+            f32 labelEnd = end;
+            if (!entry.detail.empty()) {
+                const f32 natural = kit.metrics().measure(type_role::BODY, entry.detail).x;
+                const f32 width = std::min(natural, (end - start) * 0.5f);
+                detailArea = rect{math::vec2(end - width, bounds.min.y), math::vec2(end, bounds.max.y)};
+                labelEnd = std::max(start, detailArea.min.x - tokens.px(metric::GAP_ROW));
+            }
+            const rect text{math::vec2(start, bounds.min.y), math::vec2(labelEnd, bounds.max.y)};
+            paint.text_in(type_role::BODY, text, label, entry.label);
+            if (!entry.detail.empty()) {
+                // An undone entry's detail dims with its label (the one dim rule): muted beside a dimmed label read
+                // brighter than the label it explains (the v11 images, 6.05 to 6.86:1 against 3.42 to 3.94:1).
+                const colour_token detailInk = look.ink(entry.undone ? colour_token::DIMMED_TEXT : colour_token::MUTED);
+                paint.text_in(type_role::BODY, detailArea, detailInk, entry.detail, text_align::RIGHT);
+            }
+            detail::focus_ring(paint, item.look(), fill, radius);
+        }
+        return item.pressed();
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Private methods
+
+    void list_view::finish() {
+        if (mFinished) {
+            return;
+        }
+        mFinished = true;
+        if (mFrame == nullptr || !mFrame->visible) {
+            return;
+        }
+        if (mFrame->clipping) {
+            mFrame->clipper.End();
+            mFrame->clipping = false;
+        }
+        // The layout cursor is below the last row: a following view that was at its bottom goes to the new one. ImGui
+        // applies the scroll asked for here at the window's next Begin, from its height then, so a view made shorter
+        // or taller meanwhile stays at its bottom too. That scroll is the view's own, no use of its overlay bar.
+        if (mProps.follow && mAtBottom) {
+            ImGui::SetScrollHereY(1.0f);
+            detail::note_follow_scroll(*mFrame->window);
+        }
+    }
+}

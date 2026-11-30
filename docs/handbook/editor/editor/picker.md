@@ -18,6 +18,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`pick_candidate`](picker/pick-candidate.md) |  |
+| [`pick_components`](picker/pick-components.md) | The components that make an entity pickable (a mesh renderer, a sprite, a camera, a light), by id in a scene&#x27;s registry; an invalid id for one whose module is not loaded. |
 | [`pick_context`](picker/pick-context.md) | What the narrow phase needs: the scene (components and transforms) and, for mode <code>PHYSICS</code>, the physics world. Jobs parallelise the broad phase above 4096 candidates when given. |
 | [`pick_result`](picker/pick-result.md) |  |
 
@@ -74,6 +75,28 @@ class physics_world;
     <span class="k">const</span> <a href="picker/pick-context.html">pick_context</a> &amp;context = {});</code></pre></div>
 
 <p>Picks among the candidates (see the header comment). With mode <code>PHYSICS</code> the candidates are ignored and <code>context.physics</code> is queried (a miss when it is <code>null</code>).</p>
+
+#### `pick_bounds` {#function-pick-bounds}
+
+<div class="function-declaration" id="function-pick-bounds-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::optional&lt;<a href="../../engine/core/math/aabb/aabb.html">math::aabb</a>&gt; pick_bounds(
+    <span class="k">const</span> scene::scene &amp;scene,
+    <a href="../../engine/ecs/entity/entity.html">ecs::entity</a> entity);</code></pre></div>
+
+<p>One entity&#x27;s part of <code>gather_pick_candidates</code>: the world bounds a click picks it by (its candidate&#x27;s <code>worldBounds</code>), without walking the scene; nullopt for an entity the gather skips (inactive, without a world transform, or with nothing drawn or framed). The Scene view outlines its selection with these.</p>
+
+<div class="function-declaration" id="function-pick-bounds-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::optional&lt;<a href="../../engine/core/math/aabb/aabb.html">math::aabb</a>&gt; pick_bounds(
+    <span class="k">const</span> scene::scene &amp;scene,
+    <span class="k">const</span> <a href="picker/pick-components.html">pick_components</a> &amp;components,
+    <a href="../../engine/ecs/entity/entity.html">ecs::entity</a> entity);</code></pre></div>
+
+<p><code>pick_bounds</code> with the components already looked up (<code>pick_component_ids</code> of the same scene): what a caller that asks for many entities in one frame uses (the Scene view&#x27;s selection outline).</p>
+
+#### `pick_component_ids` {#function-pick-component-ids}
+
+<div class="function-declaration" id="function-pick-component-ids-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="picker/pick-components.html">pick_components</a> pick_component_ids(
+    <span class="k">const</span> scene::scene &amp;scene);</code></pre></div>
+
+<p>The scene&#x27;s <code><a href="picker/pick-components.html">pick_components</a></code>, looked up in its registry (one lookup each, each under the registry&#x27;s lock): looked up once for many <code>pick_bounds</code> calls.</p>
 
 #### `to_string` {#function-to-string}
 

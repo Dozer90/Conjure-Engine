@@ -8,6 +8,7 @@
 #include "conjure/ecs/entity.h"
 #include "conjure/scene/scene.h"
 
+#include <atomic>
 #include <span>
 #include <vector>
 
@@ -23,6 +24,7 @@ namespace conjure::editor {
             core::uuid mPrimary = core::uuid::null();       // the guid named last by set() / add()
             core::bit_vector mByEntity = {};
             core::event<> mOnChanged = {};
+            mutable std::atomic<u64> mLookups = 0;          // contains() calls, for the per-frame budget tests
 
         public:
             selection_set();
@@ -63,12 +65,23 @@ namespace conjure::editor {
             /// </summary>
             void rebuild(const scene::scene &target);
 
+            /// <summary>
+            /// True when the guid is selected. O(log n).
+            /// </summary>
             [[nodiscard]] bool contains(const core::uuid &guid) const noexcept;
 
             /// <summary>
             /// True when the entity's index is marked by the last rebuild().
             /// </summary>
             [[nodiscard]] bool contains(ecs::entity entity) const noexcept;
+
+            /// <summary>
+            /// How many times contains() has answered, either form, since the set was made: what the budget tests of
+            /// the panels that ask it per row check (04b 3.16.10: a frame's count must not grow with the entities).
+            /// </summary>
+            [[nodiscard]] u64 lookups() const noexcept {
+                return mLookups.load(std::memory_order_relaxed);
+            }
 
             [[nodiscard]] std::span<const core::uuid> guids() const noexcept {
                 return mGuids;

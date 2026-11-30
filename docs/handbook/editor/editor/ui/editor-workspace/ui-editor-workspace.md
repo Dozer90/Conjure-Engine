@@ -47,18 +47,49 @@ class CONJURE_API editor_workspace
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>private</td><td><code class="signature">m<wbr>Default<wbr>Layout<wbr>Pending</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Default<wbr>Layouts<wbr>Built</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Default<wbr>Tabs<wbr>Frames</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mDialog</code></td><td><code class="signature"><a href="../editor-workspace.html#symbol-ui-editor-workspace-dialog-kind">dialog_kind</a></code></td><td><code class="signature">dialog_<wbr>kind::<wbr>NONE</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mDialogField</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Dialog<wbr>Open<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Dialog<wbr>Problem</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Dialog<wbr>Second<wbr>Field</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mDockChrome</code></td><td><code class="signature"><a href="../../kit/containers/kit-dock-chrome.html">kit::dock_chrome</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDrawers</code></td><td><code class="signature"><a href="../property-drawer/ui-property-drawer-registry.html">property_drawer_registry</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Drawn<wbr>Chromes</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><span class="k">const</span> <a href="../../kit/containers/kit-panel-chrome.html">kit::<wbr>panel_<wbr>chrome</a> *&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFramesDrawn</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mInstances</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="ui-editor-workspace-panel-instance.html">panel_<wbr>instance</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mLayoutFile</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mLayoutFile</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Layout<wbr>Loaded</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Layout<wbr>Reset<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Layout<wbr>Save<wbr>Failed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mMessage</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Module<wbr>Consumer</code></td><td><code class="signature"><span class="k">const</span> <a href="../../editor-module-consumer/editor-module-consumer.html">editor_<wbr>module_<wbr>consumer</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Module<wbr>Panels<wbr>Changed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Module<wbr>Panels<wbr>Subscription</code></td><td><code class="signature"><a href="../../../../engine/core/event/event-subscription.html">core::event_subscription</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPanels</code></td><td><code class="signature"><a href="../editor-panel/ui-panel-registry.html">panel_registry</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Panels<wbr>To<wbr>Hide</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mPanelToShow</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mPending</code></td><td><code class="signature"><a href="ui-editor-workspace-pending-action.html">pending_action</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSaveAsError</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Save<wbr>As<wbr>Open<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSaveAsPath</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Save<wbr>As<wbr>Pending</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mShowDemo</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSavedLayout</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Saved<wbr>Open<wbr>States</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>pair&lt;<wbr>std::<wbr>string,<wbr> <span class="k">bool</span>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSceneChoice</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSceneList</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Settings<wbr>Context</code></td><td><code class="signature"><span class="k">void</span> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Settings<wbr>Hook</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mShownDialog</code></td><td><code class="signature"><a href="../editor-workspace.html#symbol-ui-editor-workspace-dialog-kind">dialog_kind</a></code></td><td><code class="signature">dialog_<wbr>kind::<wbr>NONE</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mStartScreen</code></td><td><code class="signature"><a href="../start-screen/ui-start-screen.html">start_screen</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mStatusBar</code></td><td><code class="signature"><a href="../status-bar/ui-status-bar.html">status_bar</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Tab<wbr>Menu<wbr>Anchor</code></td><td><code class="signature"><a href="../../kit/layout/kit-rect.html">kit::rect</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Tab<wbr>Menu<wbr>Panel</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mToolbar</code></td><td><code class="signature"><a href="../panels/toolbar-panel/ui-toolbar-panel.html">toolbar_panel</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Trust<wbr>Prompt<wbr>Error</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">SAVE_AS_HINT</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"A path under assets://,<wbr> saved as a .scene.json file."</span></code></td><td>The hint over the Save scene as dialog&#x27;s path field: <code>true</code> whether the path typed or pre-filled ends in .<code>scene.json</code> or not (the suffix is added where it is missing, <code>editor_context::normalise_scene_path</code>), and for a path with or without its assets:// scheme.</td></tr>
 </tbody>
 </table>
 
@@ -72,14 +103,14 @@ class CONJURE_API editor_workspace
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">bool</span> trust);</code></pre></div>
 
-<p>Answers the question the context&#x27;s <code>trust_prompt()</code> asks; <code>false</code>, and nothing happens, when it asks none. With <code>trust</code> (the &quot;Trust and Open&quot; button) the project is trusted through <code>project.trust</code> and then opened through <code>project.open</code>, the same two requests a protocol client sends: <code>true</code> when both were accepted. <code>A</code> <code>project.trust</code> that fails leaves the question open and its error in <code><a href="#function-trust-prompt-error-1">trust_prompt_error</a>()</code>; a <code>project.open</code> that fails afterwards (playing, say) is logged like any menu command, and the project stays trusted. Without <code>trust</code> (&quot;Don&#x27;t Open&quot;) the question is closed, nothing is recorded and the editor stays as it is: <code>true</code>.</p>
+<p>Answers the question the context&#x27;s <code>trust_prompt()</code> asks; <code>false</code>, and nothing happens, when it asks none. With <code>trust</code> (the &quot;Trust and open&quot; button) the project is trusted through <code>project.trust</code> and then opened through <code>project.open</code>, the same two requests a protocol client sends: <code>true</code> when both were accepted. <code>A</code> <code>project.trust</code> that fails leaves the question open and its error in <code><a href="#function-trust-prompt-error-1">trust_prompt_error</a>()</code>; a <code>project.open</code> that fails afterwards (playing, say) is logged like any menu command, and the project stays trusted. Without <code>trust</code> (&quot;Don&#x27;t open&quot;) the question is closed, nothing is recorded and the editor stays as it is: <code>true</code>.</p>
 
 #### `close_panel` {#function-close-panel}
 
 <div class="function-declaration" id="function-close-panel-1"><pre><code><span class="k">bool</span> close_panel(
     std::string_view name);</code></pre></div>
 
-<p>Destroys a panel instance. False when not open.</p>
+<p>Destroys a panel instance (the Window menu and the tab&#x27;s context menu only hide one). False when there is none.</p>
 
 #### `create_default_panels` {#function-create-default-panels}
 
@@ -88,12 +119,36 @@ class CONJURE_API editor_workspace
 
 <p>Registers the built-in panels and instantiates the ones open by default.</p>
 
+#### `default_layout_pending` {#function-default-layout-pending}
+
+<div class="function-declaration" id="function-default-layout-pending-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> default_layout_pending() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True while the default layout is due but not built yet (no layout, or the display was degenerate).</p>
+
+#### `default_layouts_built` {#function-default-layouts-built}
+
+<div class="function-declaration" id="function-default-layouts-built-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-u32">u32</a> default_layouts_built() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>How many times this workspace built the default layout.</p>
+
+#### `dialog_problem` {#function-dialog-problem}
+
+<div class="function-declaration" id="function-dialog-problem-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::string &amp;dialog_problem() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The sentence a dialog shows under its fields after a failure (&quot;&quot; when none).</p>
+
+#### `dockspace_id` {#function-dockspace-id}
+
+<div class="function-declaration" id="function-dockspace-id-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../../../engine/core/types.html#symbol-u32">u32</a> dockspace_id() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The ImGui id (ImGuiID) of the workspace&#x27;s dockspace node.</p>
+
 #### `draw` {#function-draw}
 
 <div class="function-declaration" id="function-draw-1"><pre><code><span class="k">void</span> draw(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>Draws the dockspace, the menu bar and every open panel. Call inside an ImGui frame.</p>
+<p>Draws the workspace: with a project the dockspace, the menu bar, the toolbar, the status bar, every open panel, the tab&#x27;s context menu and the dialogs; without one the menu bar, the status bar, the start screen and the Themes panel when it is open, with its tab&#x27;s context menu. Either way the project trust question while the context&#x27;s <code>trust_prompt()</code> asks it. <code>A</code> module that came, went or was reloaded since <code><a href="#function-update-1">update</a>()</code> has its panels made again before any panel draws. Call inside an ImGui frame (nothing happens outside one).</p>
 
 #### `drawers` {#function-drawers}
 
@@ -108,44 +163,129 @@ class CONJURE_API editor_workspace
 
 <div class="function-declaration" id="function-frames-drawn-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-u32">u32</a> frames_drawn() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+#### `instance_count` {#function-instance-count}
+
+<div class="function-declaration" id="function-instance-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-usize">usize</a> instance_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The panels instantiated so far, open or hidden.</p>
+
 #### `layout_file` {#function-layout-file}
 
-<div class="function-declaration" id="function-layout-file-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::filesystem::path &amp;layout_file() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+<div class="function-declaration" id="function-layout-file-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::string &amp;layout_file() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `layout_reset_pending` {#function-layout-reset-pending}
+
+<div class="function-declaration" id="function-layout-reset-pending-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> layout_reset_pending() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `load_layout` {#function-load-layout}
+
+<div class="function-declaration" id="function-load-layout-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; load_layout(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>Loads the layout file into the current ImGui context (ImGui&#x27;s ini text plus the open panels) and decides whether the default layout is due: when there is no file, or it holds no dock state for the dockspace. <code>A</code> file that cannot be read is one <code>WARN</code> and the default layout. Without a project or a layout file only that decision is taken. <code>INVALID_STATE</code> without an ImGui context.</p>
 
 #### `menu_requests` {#function-menu-requests}
 
 <div class="function-declaration" id="function-menu-requests-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> std::vector&lt;<a href="ui-menu-request.html">menu_request</a>&gt; menu_requests();</code></pre></div>
 
-<p>Every request the File, Edit and Play menus fire with fixed arguments, as the menu sends them (Delete Selection builds its entity list at click time and Save Scene As takes the path typed in its dialog, so neither is listed). Tests validate them against the command registry&#x27;s schemas.</p>
+<p>Every request the menus fire with fixed arguments, as the menus send them (the items that build their arguments at click time, such as Delete or Open scene, are not listed). Tests validate them against the command registry&#x27;s schemas.</p>
 
 #### `open_panel` {#function-open-panel}
 
 <div class="function-declaration" id="function-open-panel-1"><pre><code><span class="k">bool</span> open_panel(
     std::string_view name);</code></pre></div>
 
-<p>Instantiates a registered panel (no-op when already open). False when unknown.</p>
+<p>Shows a registered panel, instantiating it the first time (its window&#x27;s identity is &quot;###&lt;name&gt;&quot;). False when unknown. Safe while the panels are being drawn: the new panel draws in the same frame.</p>
 
 #### `open_panel_count` {#function-open-panel-count}
 
 <div class="function-declaration" id="function-open-panel-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-usize">usize</a> open_panel_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+<p>The panels that are instantiated and open (hidden instances are not counted).</p>
+
+#### `panel_to_show` {#function-panel-to-show}
+
+<div class="function-declaration" id="function-panel-to-show-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string_view panel_to_show() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The panel <code><a href="#function-show-panel-1">show_panel</a>()</code> will bring to the front at its next draw; &quot;&quot; when none.</p>
+
 #### `panels` {#function-panels}
 
 <div class="function-declaration" id="function-panels-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../editor-panel/ui-panel-registry.html">panel_registry</a> &amp;panels() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `request_close` {#function-request-close}
+
+<div class="function-declaration" id="function-request-close-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> request_close(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>The window was asked to close (its close button, Alt+<code>F4</code>; the <code>UI</code> layer&#x27;s <code>layer::on_close_request</code>). True when the window stays open: the scene has unsaved changes, so the unsaved-changes prompt now holds a quit, or that prompt or Save scene as is up already and the user answers it first. False when nothing needs asking (no scene, or no unsaved changes): nothing is done and the caller quits as it would.</p>
+
+#### `request_create_project` {#function-request-create-project}
+
+<div class="function-declaration" id="function-request-create-project-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; request_create_project(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    std::string_view parentFolder,
+    std::string_view name);</code></pre></div>
+
+<p>File &gt; New project: checks the name and the folder to create the project in, then sends <code>project.create</code> for &lt;<code>parentFolder</code>&gt;/&lt;name&gt; and <code>project.open</code>, or first asks while the scene has unsaved changes. Fails like <code>request_open_project</code> (<code>ALREADY_EXISTS</code> for a folder in the way).</p>
+
+#### `request_layout_reset` {#function-request-layout-reset}
+
+<div class="function-declaration" id="function-request-layout-reset-1"><pre><code><span class="k">void</span> request_layout_reset() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Asks for the default layout: at the start of the next draw, before the dockspace is submitted, the dock state is rebuilt as 3.14 draws it, the default panels are opened and the others hidden, and the result is saved. What Window &gt; Reset layout and <code>editor.layout.reset</code> do.</p>
+
+#### `request_new_scene` {#function-request-new-scene}
+
+<div class="function-declaration" id="function-request-new-scene-1"><pre><code><span class="k">void</span> request_new_scene(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>File &gt; New scene: <code>scene.new</code>, or first the unsaved-changes prompt. Nothing while playing or paused.</p>
+
+#### `request_open_project` {#function-request-open-project}
+
+<div class="function-declaration" id="function-request-open-project-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; request_open_project(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    std::string_view folder);</code></pre></div>
+
+<p>File &gt; Open project and Recent projects: checks the folder (<code>project_flow</code>: a project&#x27;s folder or its <code>project.json</code>), then sends <code>project.open</code>, or first asks while the scene has unsaved changes. The check&#x27;s error (<code>INVALID_ARGUMENT</code>, <code>NOT_FOUND</code>, with a sentence for the user), <code>INVALID_STATE</code> while playing or paused, or the command&#x27;s error.</p>
+
+#### `request_open_scene` {#function-request-open-scene}
+
+<div class="function-declaration" id="function-request-open-scene-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; request_open_scene(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    std::string_view path);</code></pre></div>
+
+<p>File &gt; Open scene: sends <code>scene.open</code>, or first asks while the scene has unsaved changes. <code>INVALID_ARGUMENT</code> for an empty path, <code>INVALID_STATE</code> while playing or paused, or the command&#x27;s error.</p>
+
+#### `request_quit` {#function-request-quit}
+
+<div class="function-declaration" id="function-request-quit-1"><pre><code><span class="k">void</span> request_quit(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>File &gt; Quit: <code>editor.quit</code>, or first the unsaved-changes prompt (also while playing or paused).</p>
 
 #### `request_save_scene` {#function-request-save-scene}
 
 <div class="function-declaration" id="function-request-save-scene-1"><pre><code><span class="k">void</span> request_save_scene(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>What File &gt; Save Scene and Ctrl+<code>S</code> do: <code>scene.save</code> when the scene has a path, otherwise the Save Scene As dialog (a scene made with New Scene has no path yet). No-op without a scene and while playing or paused: saving is an editing-state command, the playing scene is not the one to keep.</p>
+<p>What File &gt; Save scene and Ctrl+<code>S</code> do: <code>scene.save</code> when the scene has a path, otherwise the Save scene as dialog (a scene made with New scene has no path yet). No-op without a scene and while playing or paused: saving is an editing-state command, the playing scene is not the one to keep.</p>
 
 #### `request_save_scene_as` {#function-request-save-scene-as}
 
 <div class="function-declaration" id="function-request-save-scene-as-1"><pre><code><span class="k">void</span> request_save_scene_as(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>Opens the Save Scene As dialog on the next draw, its path field set to the scene&#x27;s path, or to &quot;scenes/&lt;scene name&gt;&quot; (&quot;scenes/untitled&quot; for an unnamed scene) when it has none. No-op without a scene, while playing or paused, or while the dialog is already pending.</p>
+<p>Opens the Save scene as dialog on the next draw, its path field set to the scene&#x27;s path, or to &quot;scenes/&lt;scene name&gt;&quot; (&quot;scenes/untitled&quot; for an unnamed scene) when it has none. No-op without a scene, while playing or paused, or while the dialog is already pending.</p>
+
+#### `resolve_unsaved_prompt` {#function-resolve-unsaved-prompt}
+
+<div class="function-declaration" id="function-resolve-unsaved-prompt-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; resolve_unsaved_prompt(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../editor-workspace.html#symbol-ui-unsaved-choice">unsaved_choice</a> choice);</code></pre></div>
+
+<p>Answers the unsaved-changes prompt. <code>SAVE</code> saves the scene and carries out the held action; while playing or paused it first stops play through <code>play.stop</code>, which keeps the values pinned during play. <code>A</code> scene without a file goes through Save scene as first, and the action follows that save (it is dropped when the dialog is cancelled or loses its scene); a failed stop or save keeps the prompt up with the error in <code><a href="#function-dialog-problem-1">dialog_problem</a>()</code>. <code>DISCARD</code> carries the action out at once; <code>CANCEL</code> drops it. <code>INVALID_STATE</code> without a prompt; otherwise the stop&#x27;s, the save&#x27;s or the action&#x27;s error.</p>
 
 #### `save_as_error` {#function-save-as-error}
 
@@ -157,7 +297,7 @@ class CONJURE_API editor_workspace
 
 <div class="function-declaration" id="function-save-as-path-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::string &amp;save_as_path() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The path in the Save Scene As dialog&#x27;s field.</p>
+<p>The path in the Save scene as dialog&#x27;s field.</p>
 
 #### `save_as_pending` {#function-save-as-pending}
 
@@ -167,9 +307,10 @@ class CONJURE_API editor_workspace
 
 #### `save_layout` {#function-save-layout}
 
-<div class="function-declaration" id="function-save-layout-1"><pre><code><span class="k">void</span> save_layout();</code></pre></div>
+<div class="function-declaration" id="function-save-layout-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; save_layout(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>Writes the ImGui ini settings to the layout file (IO failures are logged).</p>
+<p>Writes the current layout to the layout file atomically through the context&#x27;s file system, unless the file already holds exactly that text. Nothing is written while the default layout is due and not built yet (<code><a href="#function-default-layout-pending-1">default_layout_pending</a>()</code>, a degenerate display): that file would hold the dockspace without the default&#x27;s regions, and the next session would not build them. Success without a project or a layout file and while the default is due; <code>INVALID_STATE</code> without an ImGui context; the file system&#x27;s error when the file cannot be written.</p>
 
 #### `save_scene_as` {#function-save-scene-as}
 
@@ -177,40 +318,132 @@ class CONJURE_API editor_workspace
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
     std::string_view path);</code></pre></div>
 
-<p>Saves the scene through <code>scene.save_as</code> (the path is relative to assets:// unless it names a scheme; .<code>scene.json</code> is added). True on success, which also closes the dialog; on failure the error text is kept for the dialog (<code><a href="#function-save-as-error-1">save_as_error</a>()</code>) and <code>false</code> is returned.</p>
+<p>Saves the scene through <code>scene.save_as</code> (the path is relative to assets:// unless it names a scheme; .<code>scene.json</code> is added). True on success, which also closes the dialog and carries out an action the unsaved-changes prompt held for this save; on failure the error text is kept for the dialog (<code><a href="#function-save-as-error-1">save_as_error</a>()</code>) and <code>false</code> is returned.</p>
 
 #### `set_layout_file` {#function-set-layout-file}
 
 <div class="function-declaration" id="function-set-layout-file-1"><pre><code><span class="k">void</span> set_layout_file(
-    std::filesystem::path path);</code></pre></div>
+    std::string path);</code></pre></div>
 
-<p>The layout file; loaded on the first draw when it exists, saved by <code><a href="#function-save-layout-1">save_layout</a>()</code>.</p>
+<p>The layout file as a virtual path (<code>LAYOUT_FILE</code> for a project); &quot;&quot; keeps the layout in memory only. Setting it makes the next draw load it again.</p>
+
+#### `show_panel` {#function-show-panel}
+
+<div class="function-declaration" id="function-show-panel-1"><pre><code><span class="k">bool</span> show_panel(
+    std::string_view name);</code></pre></div>
+
+<p>Brings a registered panel to the front: opens it as <code><a href="#function-open-panel-1">open_panel</a>()</code> does and, when it next draws, gives its window the focus, which shows its tab in its dock node (from the frame after). What the Persist pill&#x27;s pinned list does with the Inspector. False when unknown. <code>A</code> later request replaces one not carried out yet.</p>
+
+#### `start` {#function-start}
+
+<div class="function-declaration" id="function-start-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../start-screen/ui-start-screen.html">start_screen</a> &amp;start() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `status` {#function-status}
+
+<div class="function-declaration" id="function-status-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../status-bar/ui-status-bar.html">status_bar</a> &amp;status() <span class="k">noexcept</span>;</code></pre></div>
 
 #### `sync_module_panels` {#function-sync-module-panels}
 
 <div class="function-declaration" id="function-sync-module-panels-1"><pre><code><span class="k">void</span> sync_module_panels(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>Adds the panels of loaded modules to the registry (and removes those of unloaded ones).</p>
+<p>Makes the module panels of the registry those of the loaded modules. On the first call, and after the context&#x27;s module consumer reported a module that came, went or was reloaded (<code>on_records_changed</code>), every module panel&#x27;s descriptor and instance is removed and made again from the consumer&#x27;s entries, so no panel keeps the draw function of an unloaded binary (a <code>FULL</code> reload detaches and attaches again in one call); otherwise it does nothing. <code>A</code> module panel&#x27;s open state comes from the layout file when it names the panel, otherwise from its openByDefault; a panel whose module leaves or reloads keeps the state it had, for the module&#x27;s next load and for the layout file. Every call also points the property drawers (<code><a href="#function-drawers-1">drawers</a>()</code>) at the consumer, whose modules&#x27; drawers draw their types&#x27; values.</p>
+
+#### `take_asset_scene_request` {#function-take-asset-scene-request}
+
+<div class="function-declaration" id="function-take-asset-scene-request-1"><pre><code><span class="k">void</span> take_asset_scene_request(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+<p>Opens the scene the Assets panel asked for (<code>asset_browser_panel::take_open_scene_request</code>) as File &gt; Open scene does, through <code>request_open_scene</code>: at once while the scene has no unsaved changes, else after the unsaved-changes prompt; a refusal (playing) is shown as a message. The workspace calls it after its panels draw; nothing when no request waits or the panel is not there.</p>
+
+#### `toolbar` {#function-toolbar}
+
+<div class="function-declaration" id="function-toolbar-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../panels/toolbar-panel/ui-toolbar-panel.html">toolbar_panel</a> &amp;toolbar() <span class="k">noexcept</span>;</code></pre></div>
 
 #### `trust_prompt_error` {#function-trust-prompt-error}
 
 <div class="function-declaration" id="function-trust-prompt-error-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::string &amp;trust_prompt_error() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The error of the last &quot;Trust and Open&quot; whose <code>project.trust</code> failed (&quot;&quot; otherwise).</p>
+<p>The error of the last &quot;Trust and open&quot; whose <code>project.trust</code> failed (&quot;&quot; otherwise).</p>
+
+#### `unsaved_prompt_pending` {#function-unsaved-prompt-pending}
+
+<div class="function-declaration" id="function-unsaved-prompt-pending-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> unsaved_prompt_pending() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True while the unsaved-changes prompt holds an action.</p>
 
 #### `update` {#function-update}
 
 <div class="function-declaration" id="function-update-1"><pre><code><span class="k">void</span> update(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>Per-frame updates of every panel instance (open or closed).</p>
+<p><code>sync_module_panels</code>, then the per-frame updates of every panel instance (open or closed).</p>
 
 ### Private
+
+#### `apply_saved_open_states` {#function-apply-saved-open-states}
+
+<div class="function-declaration" id="function-apply-saved-open-states-1"><pre><code><span class="k">void</span> apply_saved_open_states();</code></pre></div>
+
+#### `build_default_layout` {#function-build-default-layout}
+
+<div class="function-declaration" id="function-build-default-layout-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> build_default_layout();</code></pre></div>
+
+#### `close_others` {#function-close-others}
+
+<div class="function-declaration" id="function-close-others-1"><pre><code><span class="k">void</span> close_others(
+    <span class="k">const</span> <a href="../editor-panel/ui-editor-panel.html">editor_panel</a> &amp;panel);</code></pre></div>
+
+#### `draw_assets_menu` {#function-draw-assets-menu}
+
+<div class="function-declaration" id="function-draw-assets-menu-1"><pre><code><span class="k">void</span> draw_assets_menu(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `draw_dialog_body` {#function-draw-dialog-body}
+
+<div class="function-declaration" id="function-draw-dialog-body-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> draw_dialog_body(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../editor-workspace.html#symbol-ui-editor-workspace-dialog-kind">dialog_kind</a> kind);</code></pre></div>
+
+#### `draw_dialogs` {#function-draw-dialogs}
+
+<div class="function-declaration" id="function-draw-dialogs-1"><pre><code><span class="k">void</span> draw_dialogs(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `draw_edit_menu` {#function-draw-edit-menu}
+
+<div class="function-declaration" id="function-draw-edit-menu-1"><pre><code><span class="k">void</span> draw_edit_menu(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `draw_entity_menu` {#function-draw-entity-menu}
+
+<div class="function-declaration" id="function-draw-entity-menu-1"><pre><code><span class="k">void</span> draw_entity_menu(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `draw_file_menu` {#function-draw-file-menu}
+
+<div class="function-declaration" id="function-draw-file-menu-1"><pre><code><span class="k">void</span> draw_file_menu(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `draw_help_menu` {#function-draw-help-menu}
+
+<div class="function-declaration" id="function-draw-help-menu-1"><pre><code><span class="k">void</span> draw_help_menu(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
 #### `draw_menu_bar` {#function-draw-menu-bar}
 
 <div class="function-declaration" id="function-draw-menu-bar-1"><pre><code><span class="k">void</span> draw_menu_bar(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `draw_panel` {#function-draw-panel}
+
+<div class="function-declaration" id="function-draw-panel-1"><pre><code><span class="k">void</span> draw_panel(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="ui-editor-workspace-panel-instance.html">panel_instance</a> &amp;entry);</code></pre></div>
+
+#### `draw_play_menu` {#function-draw-play-menu}
+
+<div class="function-declaration" id="function-draw-play-menu-1"><pre><code><span class="k">void</span> draw_play_menu(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
 #### `draw_save_as_modal` {#function-draw-save-as-modal}
@@ -218,20 +451,136 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-draw-save-as-modal-1"><pre><code><span class="k">void</span> draw_save_as_modal(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
+#### `draw_tab_menu` {#function-draw-tab-menu}
+
+<div class="function-declaration" id="function-draw-tab-menu-1"><pre><code><span class="k">void</span> draw_tab_menu(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
 #### `draw_trust_prompt` {#function-draw-trust-prompt}
 
 <div class="function-declaration" id="function-draw-trust-prompt-1"><pre><code><span class="k">void</span> draw_trust_prompt(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `draw_window_menu` {#function-draw-window-menu}
+
+<div class="function-declaration" id="function-draw-window-menu-1"><pre><code><span class="k">void</span> draw_window_menu(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `ensure_settings_handler` {#function-ensure-settings-handler}
+
+<div class="function-declaration" id="function-ensure-settings-handler-1"><pre><code><span class="k">void</span> ensure_settings_handler();</code></pre></div>
+
+#### `focus_next_window` {#function-focus-next-window}
+
+<div class="function-declaration" id="function-focus-next-window-1"><pre><code><span class="k">static</span> <span class="k">void</span> focus_next_window() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `guard_scene` {#function-guard-scene}
+
+<div class="function-declaration" id="function-guard-scene-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; guard_scene(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="ui-editor-workspace-pending-action.html">pending_action</a> action);</code></pre></div>
 
 #### `handle_global_shortcuts` {#function-handle-global-shortcuts}
 
 <div class="function-declaration" id="function-handle-global-shortcuts-1"><pre><code><span class="k">void</span> handle_global_shortcuts(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-#### `load_layout_once` {#function-load-layout-once}
+#### `hide_requested_panels` {#function-hide-requested-panels}
 
-<div class="function-declaration" id="function-load-layout-once-1"><pre><code><span class="k">void</span> load_layout_once();</code></pre></div>
+<div class="function-declaration" id="function-hide-requested-panels-1"><pre><code><span class="k">void</span> hide_requested_panels();</code></pre></div>
+
+#### `imgui_frame` {#function-imgui-frame}
+
+<div class="function-declaration" id="function-imgui-frame-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../../../engine/core/types.html#symbol-u64">u64</a> imgui_frame() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `layout_save_due` {#function-layout-save-due}
+
+<div class="function-declaration" id="function-layout-save-due-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <span class="k">bool</span> layout_save_due() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `mark_layout_changed` {#function-mark-layout-changed}
+
+<div class="function-declaration" id="function-mark-layout-changed-1"><pre><code><span class="k">static</span> <span class="k">void</span> mark_layout_changed() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `open_dialog` {#function-open-dialog}
+
+<div class="function-declaration" id="function-open-dialog-1"><pre><code><span class="k">void</span> open_dialog(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../editor-workspace.html#symbol-ui-editor-workspace-dialog-kind">dialog_kind</a> kind);</code></pre></div>
+
+#### `others_in_node` {#function-others-in-node}
+
+<div class="function-declaration" id="function-others-in-node-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-usize">usize</a> others_in_node(
+    <span class="k">const</span> <a href="../editor-panel/ui-editor-panel.html">editor_panel</a> &amp;panel) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `paint_dock_chrome` {#function-paint-dock-chrome}
+
+<div class="function-declaration" id="function-paint-dock-chrome-1"><pre><code><span class="k">void</span> paint_dock_chrome();</code></pre></div>
+
+#### `perform` {#function-perform}
+
+<div class="function-declaration" id="function-perform-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; perform(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="ui-editor-workspace-pending-action.html">pending_action</a> &amp;action);</code></pre></div>
+
+#### `release_settings_handler` {#function-release-settings-handler}
+
+<div class="function-declaration" id="function-release-settings-handler-1"><pre><code><span class="k">void</span> release_settings_handler() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `remember_open_state` {#function-remember-open-state}
+
+<div class="function-declaration" id="function-remember-open-state-1"><pre><code><span class="k">void</span> remember_open_state(
+    std::string_view name,
+    <span class="k">bool</span> open);</code></pre></div>
+
+#### `remove_module_panels` {#function-remove-module-panels}
+
+<div class="function-declaration" id="function-remove-module-panels-1"><pre><code><span class="k">void</span> remove_module_panels();</code></pre></div>
+
+#### `reset_open_states` {#function-reset-open-states}
+
+<div class="function-declaration" id="function-reset-open-states-1"><pre><code><span class="k">void</span> reset_open_states();</code></pre></div>
+
+#### `retire_closed_tabs` {#function-retire-closed-tabs}
+
+<div class="function-declaration" id="function-retire-closed-tabs-1"><pre><code><span class="k">void</span> retire_closed_tabs();</code></pre></div>
+
+#### `save_layout_now` {#function-save-layout-now}
+
+<div class="function-declaration" id="function-save-layout-now-1"><pre><code><span class="k">void</span> save_layout_now(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `saved_open_state` {#function-saved-open-state}
+
+<div class="function-declaration" id="function-saved-open-state-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> saved_open_state(
+    std::string_view name,
+    <span class="k">bool</span> &amp;outOpen) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `scene_gizmo` {#function-scene-gizmo}
+
+<div class="function-declaration" id="function-scene-gizmo-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../gizmo-controller/ui-gizmo-controller.html">gizmo_controller</a> *scene_gizmo() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `settle_default_tabs` {#function-settle-default-tabs}
+
+<div class="function-declaration" id="function-settle-default-tabs-1"><pre><code><span class="k">void</span> settle_default_tabs();</code></pre></div>
+
+#### `show_message` {#function-show-message}
+
+<div class="function-declaration" id="function-show-message-1"><pre><code><span class="k">void</span> show_message(
+    std::string message);</code></pre></div>
+
+#### `submit_dockspace` {#function-submit-dockspace}
+
+<div class="function-declaration" id="function-submit-dockspace-1"><pre><code><span class="k">void</span> submit_dockspace() <span class="k">const</span>;</code></pre></div>
+
+#### `track_open_states` {#function-track-open-states}
+
+<div class="function-declaration" id="function-track-open-states-1"><pre><code><span class="k">void</span> track_open_states();</code></pre></div>
 
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
+
+<!-- doc-legacy-anchors:start -->
+<a id="function-load-layout-once"></a>
+<a id="function-load-layout-once-1"></a>
+<!-- doc-legacy-anchors:end -->

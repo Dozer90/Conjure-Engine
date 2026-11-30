@@ -1,0 +1,46 @@
+{
+  "setup": [],
+  "request": {
+    "cmd": "editor.theme.list",
+    "args": {}
+  },
+  "expect": {
+    "ok": true,
+    "result": {
+      "active": "Midnight",
+      "requested": "Midnight",
+      "themes": [
+        {
+          "name": "Midnight",
+          "builtIn": true,
+          "valid": true
+        },
+        {
+          "name": "Autumn",
+          "builtIn": true,
+          "valid": true
+        },
+        {
+          "name": "Deep Ocean",
+          "builtIn": true,
+          "valid": true
+        },
+        {
+          "name": "Aurora",
+          "builtIn": true,
+          "valid": true
+        },
+        {
+          "name": "Synthwave",
+          "builtIn": true,
+          "valid": true
+        },
+        {
+          "name": "High contrast",
+          "builtIn": true,
+          "valid": true
+        }
+      ]
+    }
+  }
+}

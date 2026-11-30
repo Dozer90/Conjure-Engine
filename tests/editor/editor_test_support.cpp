@@ -169,18 +169,40 @@ namespace editor_test {
 
     /*===========================================================================*/
     /*===========================================================================*/
+    // scratch_editor_options
+
+    editor::editor_options scratch_editor_options(const std::filesystem::path &userConfigDirectory) {
+        editor::editor_options options = {};
+        options.headless = true;
+        options.aiPort = u16{0};
+        options.engineArguments = {"--log-level", "warn"};
+        // Never the real user configuration folder: the editor reads its settings from there and records the
+        // projects it opens in it.
+        options.userConfigDirectory = userConfigDirectory;
+        return options;
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
     // headless_editor
 
     headless_editor::headless_editor(const headless_editor_options &options) {
-        editor::editor_options editorOptions = {};
-        editorOptions.headless = true;
-        editorOptions.aiPort = u16{0};
+        editor::editor_options editorOptions = scratch_editor_options(mUserConfig.path());
         editorOptions.noScripting = !options.scripting;
         editorOptions.dotnetHost = options.dotnetHost;
         editorOptions.timeoutSeconds = 30.0;
-        editorOptions.engineArguments = options.engineArguments;
-        editorOptions.engineArguments.emplace_back("--log-level");
-        editorOptions.engineArguments.emplace_back("warn");
+        // The test's own engine arguments first: the log level after them still applies.
+        editorOptions.engineArguments.insert(
+          editorOptions.engineArguments.begin(),
+          options.engineArguments.begin(),
+          options.engineArguments.end()
+        );
+        if (options.recordRecentProjects) {
+            editorOptions.recordRecentProjects = true;
+        }
+        if (!options.userSettingsJson.empty()) {
+            CONJURE_REQUIRE_OK(mUserConfig.write_text("editor_settings.json", options.userSettingsJson));
+        }
         if (options.withProject) {
             write_project_file(mDirectory.path(), options);
             editorOptions.projectPath = mDirectory.path();

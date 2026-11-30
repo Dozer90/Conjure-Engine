@@ -11,13 +11,19 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/property_drawer.h` |
 | API ↗ | [The workspace UI](../../../../api/editor/workspace-ui.md) |
 
-<p>Property drawers: one ImGui widget per reflection field kind. The inspector reads a component as JSON, hands each field&#x27;s value to the drawer for its kind and, when the widget reports a change, writes the new value back through <code>component.set</code>. Modules may replace the drawer of a kind for their own tooling.</p>
+<p>Property drawers (drawn with the widget kit: 04b_editor_widget_kit.md 3.16.3, 3.16.5): one kit field per reflection field kind. The inspector reads a component as JSON, hands each field&#x27;s value to the drawer for its kind inside the property row the registry opens for it (<code><a href="../kit/containers/kit-property-row.html">kit::property_row</a></code>: the change dot, the label, the values, the pin) and, when the value changed, writes it back through <code>component.set</code>. Modules may replace the drawer of a kind for their own tooling; a drawer draws the value&#x27;s fields with the kit alone, in the row&#x27;s values slot (the kit&#x27;s layout host while the row lives) or on the row&#x27;s value lines (<code>property_row::line</code>).</p>
 
 ## Structs
 
 | File | Description |
 |---|---|
-| [`ui::property_draw_context`](property-drawer/ui-property-draw-context.md) | What a drawer receives: the field description (attributes drive ranges, units and tooltips) and the value. |
+| [`ui::property_draw_context`](property-drawer/ui-property-draw-context.md) | What a drawer receives: the field description (attributes drive limits, steps, units and tooltips), how the row reads, the marks its fields take and where it draws. |
+| [`ui::property_drawer_registry::field_walk`](property-drawer/ui-property-drawer-registry-field-walk.md) | Where a path-aware draw is: the path and the pointer of the value being drawn, extended and cut back as the walk goes down and up, and what the caller gave it. |
+| [`ui::property_field`](property-drawer/ui-property-field.md) | <code>A</code> field a path-aware <code>draw_object</code> or <code>draw_json</code> draws, as its caller&#x27;s marks see it. The views are valid during the call only. |
+| [`ui::property_field_marks`](property-drawer/ui-property-field-marks.md) | What a field&#x27;s row shows during play: its marks (the change dot, the persisted mark of its values, its pin) and the pin&#x27;s and the dot&#x27;s tooltips. The texts must outlive the draw. |
+| [`ui::property_marks`](property-drawer/ui-property-marks.md) | What a path-aware draw asks its caller about each field and tells it: the <code><a href="../kit/containers/kit-row-marks.html">row_marks</a></code> of the field&#x27;s row (the inspector&#x27;s pins and change dots during play, 3.13; they replace the stock drawers&#x27; field hooks) and the press of its pin. Either may be empty: no marks, no pin. |
+| [`ui::property_row_reply`](property-drawer/ui-property-row-reply.md) | What one property row reported: its value changed, its pin was pressed. |
+| [`ui::property_walk`](property-drawer/ui-property-walk.md) | Where a path-aware draw starts and what it shows around the fields. |
 
 ## Classes
 
@@ -33,7 +39,55 @@ kind: header
 using draw_fn = std::function<bool(const property_draw_context &context, core::json::document &value)>;
 ```
 
-Draws one value. Returns <code>true</code> when the user changed it; <code>value</code> then holds the new JSON.
+Draws one value with the kit. Returns <code>true</code> when the value changed (a commit, or each frame of a drag); <code>value</code> then holds the new JSON.
+
+### `ui::entity_name_fn` {#symbol-ui-entity-name-fn}
+
+```cpp
+using entity_name_fn = std::function<std::optional<std::string>(std::string_view guid)>;
+```
+
+Names the entity a reference value points at: its name for a guid that names an entity of the scene, nullopt for one that names none (the reference field then shows its <code>INVALID</code> mark).
+
+### `ui::field_marks_fn` {#symbol-ui-field-marks-fn}
+
+```cpp
+using field_marks_fn = std::function<property_field_marks(const property_field &field)>;
+```
+
+The marks of the row a path-aware draw opens for a field.
+
+### `ui::field_pin_fn` {#symbol-ui-field-pin-fn}
+
+```cpp
+using field_pin_fn = std::function<void(const property_field &field)>;
+```
+
+Called in the frame a field&#x27;s pin (on its row or its group) is pressed.
+
+## Forward Declarations
+
+### `editor_module_consumer` {#symbol-editor-module-consumer}
+
+```cpp
+class editor_module_consumer;
+```
+
+### `module_drawer_entry` {#symbol-module-drawer-entry}
+
+```cpp
+struct module_drawer_entry;
+```
+
+## Functions
+
+### Public
+
+#### `ui::value_lines` {#function-ui-value-lines}
+
+<div class="function-declaration" id="function-ui-value-lines-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/types.html#symbol-u32">u32</a> value_lines( <a href="../../../engine/core/reflect/field-info.html#symbol-reflect-field-kind">core::reflect::field_kind</a> kind, <span class="k">const</span> <a href="../../../engine/core/reflect/field-info/reflect-field-info.html">core::reflect::field_info</a> *field ) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>How many value lines the property row of a kind holds (<code>kit::property_row_props::lines</code>): four for a <code>MAT4</code> (a line per row of the matrix), three for a <code>TRANSFORM</code> (position, rotation, scale), one per flag (a non-zero enumerator) of a flags enumeration, one otherwise.</p>
 
 <!-- doc-content:notes:start -->
 
@@ -59,7 +113,6 @@ Draws one value. Returns <code>true</code> when the user changed it; <code>value
 <a id="direct-header-dependencies"></a>
 <a id="draw_fn"></a>
 <a id="extension-points"></a>
-<a id="functions"></a>
 <a id="internals-and-algorithms"></a>
 <a id="other-declarations"></a>
 <a id="property_draw_context"></a>

@@ -35,6 +35,9 @@ namespace conjure::editor {
         CLIENT_DISCONNECTED,
         EVENTS_DROPPED,
         WARNING,
+        PERSIST_CHANGED,            // the play-mode persist list changed (04_editor.md 3.13)
+        PERSIST_APPLIED,            // play.stop applied the pinned values
+        THEME_CHANGED,              // the active theme or its values changed (04_editor.md 3.15)
         COUNT
     };
 

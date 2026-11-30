@@ -4,21 +4,32 @@
 
 #include "editor_test_support.h"
 
+#include "ui/draw_test_support.h"
+
 #include "conjure/core/json/document.h"
 #include "conjure/core/math.h"
 #include "conjure/core/uuid.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/editor_command.h"
+#include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/tokens.h"
+#include "conjure/editor/theme.h"
+#include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/gizmo_controller.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/undo_stack.h"
 
+#include <ImGuizmo.h>
 #include <imgui.h>
 
 #include <array>
+#include <cmath>
+#include <optional>
 #include <string>
 
-// gizmo_controller.h (docs/design/04_editor.md 3.9): ImGuizmo over the selection, edits through component.set_many.
+// gizmo_controller.h (docs/design/04_editor.md 3.9): ImGuizmo over the selection, edits through component.set_many;
+// its axes in the kit's axis tokens and, in an edit, a hovered or dragged axis handle in that axis's own hover colour
+// (04b 3.16.2, 3.16.12).
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -38,6 +49,8 @@ TEST_SUITE("editor/ui/gizmo_controller") {
         gizmo.set_space(gizmo_space::LOCAL);
         gizmo.set_snap(true, 0.5f, 15.0f, 0.1f);
         CHECK(gizmo.operation() == gizmo_operation::SCALE);
+        // Without a drag the gizmo works with the tool chosen.
+        CHECK(gizmo.active_operation() == gizmo_operation::SCALE);
         CHECK(gizmo.space() == gizmo_space::LOCAL);
         CHECK_FALSE(gizmo.is_dragging());
         CHECK(gizmo.manipulation_count() == 0);
@@ -190,5 +203,409 @@ TEST_SUITE("editor/ui/gizmo_controller") {
         ImGui::End();
         scope.end_frame();
         CHECK_FALSE(gizmo.is_over());
+    }
+
+    TEST_CASE("regression - a gizmo drag cut short with the button down does not restart until it is released") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Centre");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        gizmo_controller gizmo = {};
+        imgui_frame_scope scope(math::vec2(640.0f, 480.0f));
+        const math::vec2 centre = math::vec2(320.0f, 240.0f);
+        const auto frame = [&](const math::vec2 &mouse, bool down) {
+            scope.set_mouse(mouse, down);
+            scope.begin_frame();
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 480.0f), ImGuiCond_Always);
+            ImGui::Begin("viewport");
+            (void) gizmo.draw(editor.context(), math::vec2(0.0f), math::vec2(640.0f, 480.0f));
+            ImGui::End();
+            scope.end_frame();
+        };
+        for (int index = 0; index < 3; ++index) {
+            frame(centre, false);
+        }
+        REQUIRE(gizmo.is_over());
+        frame(centre, true);
+        frame(centre + math::vec2(30.0f, 0.0f), true);
+        REQUIRE(gizmo.is_dragging());
+        REQUIRE(editor.context().undo().has_transaction(0));
+        const usize undoBefore = editor.context().undo().size();
+
+        // Cut short (the viewport was hidden) while the button is still down.
+        gizmo.end_drag(editor.context());
+        CHECK_FALSE(gizmo.is_dragging());
+        CHECK_FALSE(editor.context().undo().has_transaction(0));
+        CHECK(editor.context().undo().size() == undoBefore + 1);
+        // Still held: no gizmo, no second drag from the same press.
+        frame(centre + math::vec2(60.0f, 0.0f), true);
+        frame(centre + math::vec2(90.0f, 0.0f), true);
+        CHECK_FALSE(gizmo.is_dragging());
+        CHECK_FALSE(gizmo.is_over());
+        CHECK_FALSE(editor.context().undo().has_transaction(0));
+        CHECK(gizmo.manipulation_count() == 1);
+        // Released: the gizmo is back, and a new press drags again (the entity back at the centre first: the cut
+        // drag moved it, in one undo entry).
+        frame(centre + math::vec2(90.0f, 0.0f), false);
+        CHECK_FALSE(gizmo.is_dragging());
+        CHECK(editor.context().undo().size() == undoBefore + 1);
+        (void) editor.ok("history.undo");
+        for (int index = 0; index < 3; ++index) {
+            frame(centre, false);
+        }
+        CHECK(gizmo.is_over());
+        frame(centre, true);
+        frame(centre + math::vec2(30.0f, 0.0f), true);
+        CHECK(gizmo.is_dragging());
+        frame(centre + math::vec2(30.0f, 0.0f), false);
+        CHECK_FALSE(gizmo.is_dragging());
+        CHECK_FALSE(editor.context().undo().has_transaction(0));
+    }
+
+    TEST_CASE("regression - a tool chosen during a gizmo drag applies once the drag is released") {
+        // ImGuizmo ends a drag only in the handler of the drag's operation: a switch mid-drag left the drag, and its
+        // undo transaction, open after the release.
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Centre");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        gizmo_controller gizmo = {};
+        imgui_frame_scope scope(math::vec2(640.0f, 480.0f));
+        const math::vec2 centre = math::vec2(320.0f, 240.0f);
+        const auto frame = [&](const math::vec2 &mouse, bool down) {
+            scope.set_mouse(mouse, down);
+            scope.begin_frame();
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 480.0f), ImGuiCond_Always);
+            ImGui::Begin("viewport");
+            (void) gizmo.draw(editor.context(), math::vec2(0.0f), math::vec2(640.0f, 480.0f));
+            ImGui::End();
+            scope.end_frame();
+        };
+        for (int index = 0; index < 3; ++index) {
+            frame(centre, false);
+        }
+        REQUIRE(gizmo.is_over());
+        const usize undoBefore = editor.context().undo().size();
+        frame(centre, true);
+        frame(centre + math::vec2(30.0f, 0.0f), true);
+        REQUIRE(gizmo.is_dragging());
+
+        gizmo.set_operation(gizmo_operation::ROTATE);
+        CHECK(gizmo.operation() == gizmo_operation::ROTATE);
+        CHECK(gizmo.active_operation() == gizmo_operation::TRANSLATE);
+        frame(centre + math::vec2(60.0f, 0.0f), true);
+        CHECK(gizmo.is_dragging());
+        frame(centre + math::vec2(60.0f, 0.0f), false);
+        CHECK_FALSE(gizmo.is_dragging());
+        CHECK_FALSE(editor.context().undo().has_transaction(0));
+        CHECK(editor.context().undo().size() == undoBefore + 1);
+        CHECK(gizmo.active_operation() == gizmo_operation::ROTATE);
+        // The drag translated: no rotation was written.
+        const ecs::entity entity = editor.scene().find_guid(*core::uuid::parse(guid));
+        const std::optional<math::transform> local = editor.scene().local_transform_of(entity);
+        REQUIRE(local.has_value());
+        CHECK(local->position.x > 0.1f);
+        CONJURE_CHECK_APPROX(local->rotation, math::quat(1.0f, 0.0f, 0.0f, 0.0f));
+    }
+
+    TEST_CASE("gizmo_controller - end_drag with the button up leaves the gizmo usable at once") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Centre");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        gizmo_controller gizmo = {};
+        imgui_frame_scope scope(math::vec2(640.0f, 480.0f));
+        // No drag open: nothing to end, no transaction.
+        gizmo.end_drag(editor.context());
+        CHECK_FALSE(editor.context().undo().has_transaction(0));
+        for (int index = 0; index < 3; ++index) {
+            scope.set_mouse(math::vec2(320.0f, 240.0f), false);
+            scope.begin_frame();
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 480.0f), ImGuiCond_Always);
+            ImGui::Begin("viewport");
+            (void) gizmo.draw(editor.context(), math::vec2(0.0f), math::vec2(640.0f, 480.0f));
+            ImGui::End();
+            scope.end_frame();
+        }
+        CHECK(gizmo.is_over());
+    }
+    TEST_CASE("regression - a drag ImGuizmo began in one ImGui context does not carry over into the next one") {
+        // ImGuizmo keeps one state per process: a drag still held when a context went away (a project.open restart,
+        // a test's frame scope) made the first Manipulate of the next context report a manipulation, which failed
+        // this suite when every editor/ui case ran in one process.
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Centre");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        const math::vec2 centre = math::vec2(320.0f, 240.0f);
+        const auto frame = [&](gizmo_controller &gizmo, imgui_frame_scope &scope, const math::vec2 &mouse, bool down) {
+            scope.set_mouse(mouse, down);
+            scope.begin_frame();
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 480.0f), ImGuiCond_Always);
+            ImGui::Begin("viewport");
+            const bool manipulated = gizmo.draw(editor.context(), math::vec2(0.0f), math::vec2(640.0f, 480.0f));
+            ImGui::End();
+            scope.end_frame();
+            return manipulated;
+        };
+        {
+            gizmo_controller first = {};
+            imgui_frame_scope scope(math::vec2(640.0f, 480.0f));
+            for (int index = 0; index < 3; ++index) {
+                (void) frame(first, scope, centre, false);
+            }
+            REQUIRE(first.is_over());
+            (void) frame(first, scope, centre, true);
+            (void) frame(first, scope, centre + math::vec2(30.0f, 0.0f), true);
+            REQUIRE(first.is_dragging());
+            REQUIRE(ImGuizmo::IsUsingAny());
+            first.end_drag(editor.context());
+        }
+        // The first context is gone with the button still down in it; the next one starts clean.
+        gizmo_controller second = {};
+        imgui_frame_scope scope(math::vec2(640.0f, 480.0f));
+        CHECK_FALSE(frame(second, scope, math::vec2(10.0f, 10.0f), false));
+        CHECK_FALSE(second.is_dragging());
+        CHECK_FALSE(ImGuizmo::IsUsingAny());
+        CHECK_FALSE(editor.context().undo().has_transaction(0));
+    }
+
+    TEST_CASE("gizmo_controller - highlights in accent while editing, play while playing, persist when pinned whole") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Centre");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        gizmo_controller gizmo = {};
+        imgui_frame_scope scope(math::vec2(640.0f, 480.0f));
+        const theme_colours &roles = editor.context().themes().active().colours;
+        const auto draw = [&]() {
+            scope.begin_frame();
+            ImGui::Begin("viewport");
+            (void) gizmo.draw(editor.context(), math::vec2(0.0f), math::vec2(640.0f, 480.0f));
+            ImGui::End();
+            scope.end_frame();
+        };
+        const auto selection_colour = []() {
+            return ImGuizmo::GetStyle().Colors[ImGuizmo::SELECTION];
+        };
+        const auto same = [](const ImVec4 &left, const ImVec4 &right) {
+            return left.x == right.x && left.y == right.y && left.z == right.z && left.w == right.w;
+        };
+        CHECK(gizmo.highlight(editor.context()) == gizmo_highlight::ACCENT);
+        draw();
+        CHECK(same(selection_colour(), editor_test::style_colour_of(roles.accent)));
+        (void) editor.ok("play.start");
+        draw();
+        CHECK(gizmo.highlight(editor.context()) == gizmo_highlight::PLAY);
+        CHECK(same(selection_colour(), editor_test::style_colour_of(roles.play)));
+        (void) editor.ok("play.persist", core::json::object({{"entity", guid}}));
+        draw();
+        CHECK(gizmo.highlight(editor.context()) == gizmo_highlight::PERSIST);
+        CHECK(same(selection_colour(), editor_test::style_colour_of(roles.persist)));
+        // Only an entity pin of its own turns the gizmo persist: with a field pin (which keeps the position at Stop)
+        // it is play again.
+        (void) editor.ok("play.unpersist", core::json::object({{"entity", guid}}));
+        (void) editor.ok("play.persist", core::json::object({{"entity", guid}, {"path", "transform.position"}}));
+        draw();
+        CHECK(gizmo.highlight(editor.context()) == gizmo_highlight::PLAY);
+        (void) editor.ok("play.stop");
+        draw();
+        CHECK(gizmo.highlight(editor.context()) == gizmo_highlight::ACCENT);
+    }
+    TEST_CASE("gizmo_axis - names, the kit's axis tokens and a hover colour of each axis's own") {
+        CHECK(to_string(gizmo_axis::X) == "x");
+        CHECK(to_string(gizmo_axis::Y) == "y");
+        CHECK(to_string(gizmo_axis::Z) == "z");
+        CHECK(to_string(static_cast<gizmo_axis>(9)).empty());
+        // Without a kit context the kit's fixed constants, with one its tokens: the same in every theme.
+        REQUIRE(kit::current() == nullptr);
+        CHECK(gizmo_axis_colour(gizmo_axis::X) == kit::AXIS_X_COLOUR);
+        CHECK(gizmo_axis_colour(gizmo_axis::Y) == kit::AXIS_Y_COLOUR);
+        CHECK(gizmo_axis_colour(gizmo_axis::Z) == kit::AXIS_Z_COLOUR);
+        imgui_frame_scope scope(math::vec2(640.0f, 480.0f));
+        editor_test::ui_kit uiKit;
+        const kit::token_set &tokens = uiKit.kit().tokens();
+        CHECK(gizmo_axis_colour(gizmo_axis::X) == tokens.colour(kit::colour_token::AXIS_X));
+        CHECK(gizmo_axis_colour(gizmo_axis::Y) == tokens.colour(kit::colour_token::AXIS_Y));
+        CHECK(gizmo_axis_colour(gizmo_axis::Z) == tokens.colour(kit::colour_token::AXIS_Z));
+        // Why each axis has a hover of its own: Midnight's accent, the one hover colour before, is Z's blue.
+        REQUIRE(find_builtin_theme("Midnight") != nullptr);
+        CHECK(find_builtin_theme("Midnight")->colours.accent == kit::AXIS_Z_COLOUR);
+        constexpr theme_colour WHITE = {255, 255, 255, 255};
+        const std::array<gizmo_axis, 3> axes = {gizmo_axis::X, gizmo_axis::Y, gizmo_axis::Z};
+        for (const gizmo_axis axis : axes) {
+            CAPTURE(to_string(axis));
+            const theme_colour hover = gizmo_hover_colour(axis);
+            CHECK(hover == mix_theme_colours(gizmo_axis_colour(axis), WHITE, GIZMO_HOVER_MIX));
+            CHECK(hover.a == 255);
+            // A visible step from the axis at rest, and from white, the colour of the centre handle at rest.
+            CHECK(theme_colour_difference(hover, gizmo_axis_colour(axis)) >= 2.0 * kit::MIN_STATE_STEP);
+            CHECK(theme_colour_difference(hover, WHITE) >= 2.0 * kit::MIN_STATE_STEP);
+            // Never another axis's colour, at rest or hovered: a hovered X never reads as Z.
+            for (const gizmo_axis other : axes) {
+                if (other == axis) {
+                    continue;
+                }
+                CHECK(theme_colour_difference(hover, gizmo_axis_colour(other)) >= 4.0 * kit::MIN_STATE_STEP);
+                CHECK(theme_colour_difference(hover, gizmo_hover_colour(other)) >= 4.0 * kit::MIN_STATE_STEP);
+            }
+        }
+    }
+
+    TEST_CASE("gizmo_controller - a hovered or dragged axis handle lights in its own colour in an edit, not in play") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Centre");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        (void) editor.ok(
+          "view.set_camera",
+          core::json::object({
+            {"position", core::json::array({0.0f, 0.0f, 10.0f})},
+            {"target", core::json::array({0.0f, 0.0f, 0.0f})},
+          })
+        );
+        gizmo_controller gizmo = {};
+        imgui_frame_scope scope(math::vec2(640.0f, 480.0f));
+        const theme_colours &roles = editor.context().themes().active().colours;
+        const auto draw = [&]() {
+            scope.begin_frame();
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 480.0f), ImGuiCond_Always);
+            ImGui::Begin("viewport");
+            (void) gizmo.draw(editor.context(), math::vec2(0.0f), math::vec2(640.0f, 480.0f));
+            ImGui::End();
+            scope.end_frame();
+        };
+        const auto selection_colour = []() {
+            const ImVec4 &colour = ImGuizmo::GetStyle().Colors[ImGuizmo::SELECTION];
+            return theme_colour{
+              static_cast<u8>(std::lround(colour.x * 255.0f)),
+              static_cast<u8>(std::lround(colour.y * 255.0f)),
+              static_cast<u8>(std::lround(colour.z * 255.0f)),
+              static_cast<u8>(std::lround(colour.w * 255.0f)),
+            };
+        };
+        // The axes in the kit's colours.
+        draw();
+        const ImVec4 &x = ImGuizmo::GetStyle().Colors[ImGuizmo::DIRECTION_X];
+        CHECK(std::lround(x.x * 255.0f) == kit::AXIS_X_COLOUR.r);
+        CHECK(std::lround(x.y * 255.0f) == kit::AXIS_X_COLOUR.g);
+        CHECK(std::lround(x.z * 255.0f) == kit::AXIS_X_COLOUR.b);
+        CHECK_FALSE(gizmo.lit_axis().has_value());
+        CHECK(selection_colour() == roles.accent);
+
+        // Along +x from the centre the pointer meets the X arrow: two frames there (ImGuizmo reports the handle under
+        // the pointer in the frame after) light it in X's hover colour.
+        const math::vec2 centre(320.0f, 240.0f);
+        std::optional<math::vec2> onArrow = std::nullopt;
+        for (f32 offset = 20.0f; offset <= 160.0f && !onArrow.has_value(); offset += 4.0f) {
+            scope.set_mouse(centre + math::vec2(offset, 0.0f), false);
+            draw();
+            draw();
+            if (gizmo.lit_axis() == std::optional<gizmo_axis>(gizmo_axis::X)) {
+                onArrow = centre + math::vec2(offset, 0.0f);
+            }
+        }
+        REQUIRE(onArrow.has_value());
+        CHECK(selection_colour() == gizmo_hover_colour(gizmo_axis::X));
+        // The centre handle belongs to no axis: the highlight's role.
+        scope.set_mouse(centre, false);
+        draw();
+        draw();
+        CHECK(gizmo.is_over());
+        CHECK_FALSE(gizmo.lit_axis().has_value());
+        CHECK(selection_colour() == roles.accent);
+        // Dragged, the arrow keeps X's hover colour for the whole drag.
+        scope.set_mouse(*onArrow, false);
+        draw();
+        draw();
+        scope.set_mouse(*onArrow, true);
+        draw();
+        scope.set_mouse(*onArrow + math::vec2(30.0f, 0.0f), true);
+        draw();
+        REQUIRE(gizmo.is_dragging());
+        draw();
+        CHECK(gizmo.lit_axis() == std::optional<gizmo_axis>(gizmo_axis::X));
+        CHECK(selection_colour() == gizmo_hover_colour(gizmo_axis::X));
+        scope.set_mouse(*onArrow + math::vec2(30.0f, 0.0f), false);
+        draw();
+        CHECK_FALSE(gizmo.is_dragging());
+        (void) editor.ok("history.undo");
+
+        // During play the hovered handle keeps the highlight's role, which says whether Stop keeps the drag.
+        (void) editor.ok("play.start");
+        scope.set_mouse(*onArrow, false);
+        draw();
+        draw();
+        CHECK(gizmo.is_over());
+        CHECK_FALSE(gizmo.lit_axis().has_value());
+        CHECK(selection_colour() == roles.play);
+        (void) editor.ok("play.stop");
+        // A frame without the gizmo forgets the handle: nothing is lit then.
+        (void) editor.ok("selection.clear");
+        draw();
+        CHECK_FALSE(gizmo.lit_axis().has_value());
+    }
+    TEST_CASE("regression - phase3b a drag that moves as a drag cut short in another context moved still moves") {
+        // ImGuizmo reports a change against the last delta of any drag, never reset between drags or contexts: a
+        // drag cut short (the panel hidden, the button still down) left its delta, and the first drag of the next
+        // ImGui context that moved by just as much in its first frame moved nothing.
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Centre");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        (void) editor.ok(
+          "view.set_camera",
+          core::json::object({
+            {"position", core::json::array({0.0f, 0.0f, 10.0f})},
+            {"target", core::json::array({0.0f, 0.0f, 0.0f})},
+          })
+        );
+        const std::optional<core::uuid> parsed = core::uuid::parse(guid);
+        REQUIRE(parsed.has_value());
+        const auto position_x = [&]() {
+            const std::optional<math::transform> local =
+              editor.scene().local_transform_of(editor.scene().find_guid(*parsed));
+            REQUIRE(local.has_value());
+            return local->position.x;
+        };
+        const math::vec2 centre(320.0f, 240.0f);
+        // Presses the screen-move handle at the centre and moves 40 px right in one frame.
+        const auto press_and_move = [&](gizmo_controller &gizmo, imgui_frame_scope &scope) {
+            const auto draw = [&]() {
+                scope.begin_frame();
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(640.0f, 480.0f), ImGuiCond_Always);
+                ImGui::Begin("viewport");
+                (void) gizmo.draw(editor.context(), math::vec2(0.0f), math::vec2(640.0f, 480.0f));
+                ImGui::End();
+                scope.end_frame();
+            };
+            for (int frame = 0; frame < 3; ++frame) {
+                scope.set_mouse(centre, false);
+                draw();
+            }
+            REQUIRE(gizmo.is_over());
+            scope.set_mouse(centre, true);
+            draw();
+            scope.set_mouse(centre + math::vec2(40.0f, 0.0f), true);
+            draw();
+            REQUIRE(gizmo.is_dragging());
+        };
+        f32 moved = 0.0f;
+        {
+            imgui_frame_scope scope(math::vec2(640.0f, 480.0f));
+            gizmo_controller gizmo = {};
+            press_and_move(gizmo, scope);
+            moved = position_x();
+            REQUIRE(moved > 0.1f);
+            // Cut short with the button down, as a hidden panel ends it; then the context goes.
+            gizmo.end_drag(editor.context());
+        }
+        (void) editor.ok("history.undo");
+        REQUIRE(position_x() == doctest::Approx(0.0f));
+        imgui_frame_scope scope(math::vec2(640.0f, 480.0f));
+        gizmo_controller gizmo = {};
+        press_and_move(gizmo, scope);
+        CHECK(position_x() == doctest::Approx(moved));
+        CHECK(gizmo.manipulation_count() == 1);
+        gizmo.end_drag(editor.context());
     }
 }

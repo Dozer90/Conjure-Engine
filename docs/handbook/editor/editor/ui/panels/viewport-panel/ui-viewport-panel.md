@@ -48,15 +48,47 @@ class CONJURE_API viewport_panel final : public editor_panel
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">BOUNDS_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"bounds"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">CAMERA_<wbr>FRAME_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"camera_frame"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">CAMERA_<wbr>LABEL_<wbr>CAPACITY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">64</span></code></td><td>The longest camera frame label kept between the frame&#x27;s drawing and its placement among the overlays, in bytes (the overlays&#x27; text capacity: <code>format_camera_label</code> cuts a longer name with an ellipsis).</td></tr>
+<tr><td>public</td><td><code class="signature">CPU_FRAMES</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">30</span></code></td><td>How many frames the stats chip&#x27;s CPU time averages over (half a second at 60 Hz), so it reads steadily.</td></tr>
+<tr><td>public</td><td><code class="signature">CURSOR_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"cursor"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">FOCUS_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"focus"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">GIZMOS_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"gizmos"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">GRID_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"grid"</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mBoundsDrawn</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Bounds<wbr>Partial</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mCameraDrag</code></td><td><code class="signature"><a href="../viewport-panel.html#symbol-ui-viewport-panel-camera-drag">camera_drag</a></code></td><td><code class="signature">camera_<wbr>drag::<wbr>NONE</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mCameraFrame</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Camera<wbr>Frame<wbr>Area</code></td><td><code class="signature"><a href="../../../kit/layout/kit-rect.html">kit::rect</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mCameraLabel</code></td><td><code class="signature">std::<wbr>array&lt;<wbr><span class="k">char</span>,<wbr> CAMERA_<wbr>LABEL_<wbr>CAPACITY&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Camera<wbr>Label<wbr>Length</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Colliders<wbr>Drawn</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Colliders<wbr>Partial</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mCursorPoint</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../../../../../engine/core/math/glm-types.html#symbol-vec3">math::<wbr>vec3</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Drawn<wbr>Since<wbr>Update</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mGizmo</code></td><td><code class="signature"><a href="../../gizmo-controller/ui-gizmo-controller.html">gizmo_controller</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mGridLines</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mHulls</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../viewport-panel.html">convex_<wbr>hull_<wbr>cache</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mOutlines</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Outline<wbr>Visits</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPicks</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mPicture</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../viewport-panel.html">scene_<wbr>picture</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pictures<wbr>Drawn</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRectMin</code></td><td><code class="signature"><a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a></code></td><td><code class="signature"><a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a>(<span class="mi">0.0</span>f)</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRectSize</code></td><td><code class="signature"><a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a></code></td><td><code class="signature"><a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a>(<span class="mi">1.0</span>f)</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">m<wbr>Scene<wbr>Texture</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mSceneView</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../viewport-panel.html">scene_<wbr>view</a>&gt;</code></td><td>—</td><td></td></tr>
-<tr><td>private</td><td><code class="signature">m<wbr>Target<wbr>Failure<wbr>Logged</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">m<wbr>Texture<wbr>Owner</code></td><td><code class="signature"><span class="k">const</span> <span class="k">void</span> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mShown</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Surface<wbr>Active</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">NO_SCENE_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"no_scene"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">ORTHOGRAPHIC_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"orthographic"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">PHYSICS_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"physics"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">PICTURE_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"picture"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">PLAY_<wbr>BANNER_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"play"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">STATS_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"stats"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">STRIP_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"options"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">SURFACE_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"surface"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">TWO_D_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"2d"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">VIEW_<wbr>AXES_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"view_axes"</span></code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -64,14 +96,79 @@ class CONJURE_API viewport_panel final : public editor_panel
 
 ### Public
 
+#### `bounds_drawn` {#function-bounds-drawn}
+
+<div class="function-declaration" id="function-bounds-drawn-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-u32">u32</a> bounds_drawn() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The entities whose bounds the last frame drew whole (Bounds): 0 with the flag off.</p>
+
+#### `camera_frame_drawn` {#function-camera-frame-drawn}
+
+<div class="function-declaration" id="function-camera-frame-drawn-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> camera_frame_drawn() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when the last frame drew the game camera&#x27;s frame (an orthographic camera whose view lies in front of the editor camera).</p>
+
+#### `colliders_drawn` {#function-colliders-drawn}
+
+<div class="function-declaration" id="function-colliders-drawn-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-u32">u32</a> colliders_drawn() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The bodies and characters whose collision shapes the last frame drew whole (Physics): 0 with the flag off.</p>
+
+#### `cursor_point` {#function-cursor-point}
+
+<div class="function-declaration" id="function-cursor-point-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::optional&lt;<a href="../../../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a>&gt; &amp;cursor_point() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The world point the cursor chip showed in the last frame: where the pointer&#x27;s ray met the 2D view&#x27;s plane or the 3D view&#x27;s ground; nullopt while the pointer was off the picture or met neither.</p>
+
+#### `decorate` {#function-decorate}
+
+<div class="function-declaration" id="function-decorate-1"><pre><code><span class="k">void</span> decorate(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../kit/containers/kit-panel-shell.html">kit::panel_shell</a> &amp;shell) <span class="k">override</span>;</code></pre></div>
+
+<p>Begins the window flush and fixed (<code>panel_shell::set_flush</code>, <code>set_scrollable(false)</code>): the options strip and the picture fill the panel to its edges (3.16.3), and the wheel is the camera&#x27;s, never a scroll.</p>
+
 #### `draw_contents` {#function-draw-contents}
 
 <div class="function-declaration" id="function-draw-contents-1"><pre><code><span class="k">void</span> draw_contents(
-    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context) <span class="k">override</span>;</code></pre></div>
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../kit/containers/kit-panel-shell.html">kit::panel_shell</a> &amp;shell) <span class="k">override</span>;</code></pre></div>
 
 #### `gizmo` {#function-gizmo}
 
 <div class="function-declaration" id="function-gizmo-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../gizmo-controller/ui-gizmo-controller.html">gizmo_controller</a> &amp;gizmo() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The gizmo of this panel: the workspace&#x27;s toolbar sets its operation, space and snapping.</p>
+
+#### `grid_lines_drawn` {#function-grid-lines-drawn}
+
+<div class="function-declaration" id="function-grid-lines-drawn-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-u32">u32</a> grid_lines_drawn() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The grid lines the last frame drew (Grid, with a scene): 0 with the flag off.</p>
+
+#### `icon` {#function-icon}
+
+<div class="function-declaration" id="function-icon-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string_view icon() <span class="k">const</span> <span class="k">noexcept</span> <span class="k">override</span>;</code></pre></div>
+
+<p>The Scene tab&#x27;s icon, &quot;<code>tab.scene</code>&quot;.</p>
+
+#### `is_shown` {#function-is-shown}
+
+<div class="function-declaration" id="function-is-shown-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_shown() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when the window was visible in the frame before the last <code><a href="#function-update-1">update</a>()</code> (an open panel whose tab is behind another one is not).</p>
+
+#### `outline_count` {#function-outline-count}
+
+<div class="function-declaration" id="function-outline-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-u32">u32</a> outline_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The selection outlines the last frame drew (selected entities with bounds in front of the camera).</p>
+
+#### `outline_visits` {#function-outline-visits}
+
+<div class="function-declaration" id="function-outline-visits-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-u32">u32</a> outline_visits() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The selected entities the last frame&#x27;s outline looked at, with bounds or without: at most <code>MAX_SELECTION_VISITS</code> (<code>scene_overlays.h</code>), so a selection of thousands of groups or empties costs a bounded frame too.</p>
 
 #### `pick_at` {#function-pick-at}
 
@@ -96,37 +193,107 @@ class CONJURE_API viewport_panel final : public editor_panel
 
 <div class="function-declaration" id="function-rect-min-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;rect_min() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The viewport rectangle of the last frame (screen pixels).</p>
+<p>The picture&#x27;s rectangle of the last frame (screen pixels): below the options strip, to the window&#x27;s bottom.</p>
 
 #### `rect_size` {#function-rect-size}
 
 <div class="function-declaration" id="function-rect-size-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;rect_size() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+#### `shown_texture` {#function-shown-texture}
+
+<div class="function-declaration" id="function-shown-texture-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-u64">u64</a> shown_texture() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The ImGui texture id the picture is shown with this frame (<code>scene_picture::shown_texture</code>): what <code>kit::picture</code> draws; 0 while there is none to draw (no ImGui renderer, no target yet).</p>
+
+#### `update` {#function-update}
+
+<div class="function-declaration" id="function-update-1"><pre><code><span class="k">void</span> update(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context) <span class="k">override</span>;</code></pre></div>
+
+<p>Runs every frame, open or not, before the panels draw. Ends a gizmo drag (and its undo transaction) when the window was not visible in the last frame: a docked tab switched away or a closed panel cannot finish the drag itself. Queues the editor camera&#x27;s picture for this frame while the panel is open and has been laid out once.</p>
+
+#### `views_submitted` {#function-views-submitted}
+
+<div class="function-declaration" id="function-views-submitted-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-u64">u64</a> views_submitted() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Frames for which the editor camera&#x27;s view was queued with the renderer; 0 without a renderer.</p>
+
 ### Private
 
-#### `draw_scene_picture` {#function-draw-scene-picture}
+#### `draw_camera_frame` {#function-draw-camera-frame}
 
-<div class="function-declaration" id="function-draw-scene-picture-1"><pre><code><span class="k">bool</span> draw_scene_picture(
+<div class="function-declaration" id="function-draw-camera-frame-1"><pre><code><span class="k">void</span> draw_camera_frame(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
-    <span class="k">const</span> <a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;origin,
-    <span class="k">const</span> <a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;size);</code></pre></div>
+    <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;picture);</code></pre></div>
 
-<p>Keeps the off-screen target at the rectangle&#x27;s size in framebuffer pixels, submits the editor camera&#x27;s view for this frame and draws the picture at the rectangle. False when nothing was drawn (no ImGui renderer, or the target could not be made).</p>
+#### `draw_camera_label` {#function-draw-camera-label}
 
-#### `draw_snap_controls` {#function-draw-snap-controls}
+<div class="function-declaration" id="function-draw-camera-label-1"><pre><code><span class="k">void</span> draw_camera_label(
+    <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;picture,
+    std::span&lt;<span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a>&gt; taken);</code></pre></div>
 
-<div class="function-declaration" id="function-draw-snap-controls-1"><pre><code><span class="k">void</span> draw_snap_controls();</code></pre></div>
+#### `draw_editor_overlays` {#function-draw-editor-overlays}
 
-#### `draw_toolbar` {#function-draw-toolbar}
+<div class="function-declaration" id="function-draw-editor-overlays-1"><pre><code><span class="k">void</span> draw_editor_overlays(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;picture);</code></pre></div>
 
-<div class="function-declaration" id="function-draw-toolbar-1"><pre><code><span class="k">void</span> draw_toolbar(
+#### `draw_gizmo` {#function-draw-gizmo}
+
+<div class="function-declaration" id="function-draw-gizmo-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> draw_gizmo(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `draw_grid` {#function-draw-grid}
+
+<div class="function-declaration" id="function-draw-grid-1"><pre><code><span class="k">void</span> draw_grid(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;picture);</code></pre></div>
+
+#### `draw_options_strip` {#function-draw-options-strip}
+
+<div class="function-declaration" id="function-draw-options-strip-1"><pre><code><span class="k">void</span> draw_options_strip(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;strip);</code></pre></div>
+
+#### `draw_overlays` {#function-draw-overlays}
+
+<div class="function-declaration" id="function-draw-overlays-1"><pre><code><span class="k">void</span> draw_overlays(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;picture,
+    <span class="k">bool</span> hovered);</code></pre></div>
+
+#### `draw_scene_marks` {#function-draw-scene-marks}
+
+<div class="function-declaration" id="function-draw-scene-marks-1"><pre><code><span class="k">void</span> draw_scene_marks(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;picture);</code></pre></div>
+
+#### `draw_view_axes` {#function-draw-view-axes}
+
+<div class="function-declaration" id="function-draw-view-axes-1"><pre><code><span class="k">void</span> draw_view_axes(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;picture);</code></pre></div>
 
 #### `handle_camera_input` {#function-handle-camera-input}
 
 <div class="function-declaration" id="function-handle-camera-input-1"><pre><code><span class="k">void</span> handle_camera_input(
-    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">bool</span> hovered,
+    <span class="k">bool</span> surfaceActive);</code></pre></div>
+
+#### `handle_tool_shortcuts` {#function-handle-tool-shortcuts}
+
+<div class="function-declaration" id="function-handle-tool-shortcuts-1"><pre><code><span class="k">void</span> handle_tool_shortcuts();</code></pre></div>
 
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
+
+<!-- doc-legacy-anchors:start -->
+<a id="function-draw-scene-picture"></a>
+<a id="function-draw-scene-picture-1"></a>
+<a id="function-draw-snap-controls"></a>
+<a id="function-draw-snap-controls-1"></a>
+<a id="function-draw-toolbar"></a>
+<a id="function-draw-toolbar-1"></a>
+<!-- doc-legacy-anchors:end -->

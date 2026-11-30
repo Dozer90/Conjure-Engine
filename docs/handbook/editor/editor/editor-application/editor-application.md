@@ -57,6 +57,7 @@ class CONJURE_API editor_application final : public editor_host
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Project</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr>std::<wbr>filesystem::<wbr>path&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Quit<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mServer</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../protocol/protocol-server/protocol-server.html">protocol_<wbr>server</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Startup<wbr>Problem</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTicks</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTrust</code></td><td><code class="signature"><a href="../project-trust/project-trust.html">project_trust</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mUiFactory</code></td><td><code class="signature"><a href="../editor-application.html#symbol-editor-application-layer-factory">layer_factory</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -92,6 +93,13 @@ class CONJURE_API editor_application final : public editor_host
 
 <div class="function-declaration" id="function-exit-code-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">int</span> exit_code() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+#### `falls_back_to_start_screen` {#function-falls-back-to-start-screen}
+
+<div class="function-declaration" id="function-falls-back-to-start-screen-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <span class="k">bool</span> falls_back_to_start_screen(
+    <span class="k">const</span> <a href="../editor-options/editor-options.html">editor_options</a> &amp;options) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when a --project that cannot be opened leaves a session with these options on the start screen instead of failing <code><a href="#function-initialise-1">initialise</a>()</code>: <code>options.fallBackToStartScreen</code> when it is set, otherwise a windowed editor run by a person, not --headless, --exec or --export (their callers need exit code 2). Exposed for tests.</p>
+
 #### `has_pending_project_open` {#function-has-pending-project-open}
 
 <div class="function-declaration" id="function-has-pending-project-open-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> has_pending_project_open() <span class="k">const</span> <span class="k">noexcept</span> <span class="k">override</span>;</code></pre></div>
@@ -108,7 +116,7 @@ class CONJURE_API editor_application final : public editor_host
     <span class="k">const</span> <a href="../editor-options/editor-options.html">editor_options</a> &amp;options,
     <a href="../editor-application.html#symbol-editor-application-layer-factory">layer_factory</a> uiFactory);</code></pre></div>
 
-<p>Builds the engine over the options (headless: <code>null</code> platform, rhi and audio; the scripting runtime on the <code>null</code> host so script.* commands work without .NET), initialises it, creates the context, pushes the frame layer (and the UI layer from the factory when not headless) and starts the protocol server. Fails with the engine&#x27;s error or, headless, <code>IO_ERROR</code> when an explicit port is busy (a windowed editor logs that and runs without the server). Nothing heavy starts before the cheap checks are through, in this order: the arguments, <code>project.json</code> and the merged configuration (<code>make_engine_desc</code>), then the command file of --exec when <code><a href="#function-run-1">run</a>()</code> will execute it (<code>headless_runner::load_command_file</code>; a missing or malformed file is the engine&#x27;s <code>BAD_ARGUMENTS</code> with the runner&#x27;s message), then whether the project may be opened, and only then the engine. <code>conjure_editor</code>&#x27;s main exits 3 for <code>BAD_ARGUMENTS</code> or an <code>INVALID_CONFIG</code> that a flag caused, otherwise 2. Project trust (decision). <code>options.trustStoreFile</code> names the store of remembered answers (empty: nothing is remembered) and <code>options.trustProject</code> answers for <code>options.projectPath</code> for this session. <code>A</code> project nobody answered for is not opened. Where nobody can be asked (headless, --exec, --export) initialise fails with <code>PROJECT_NOT_TRUSTED</code> and no engine starts. <code>A</code> windowed session that runs neither --exec nor --export starts without the project instead (<code><a href="#function-options-1">options</a>()</code> then names none) and asks: the context&#x27;s <code>trust_prompt()</code> names the project, a <code>WARN</code> says so, and <code>project.trust</code> followed by <code>project.open</code> opens it. <code>resolve_startup_project</code> is that decision, and the engine is started from the description <code>plan_startup</code> makes from its answer alone.</p>
+<p>Builds the engine over the options (headless: <code>null</code> platform, rhi and audio; the scripting runtime on the <code>null</code> host so script.* commands work without .NET), initialises it, creates the context, pushes the frame layer (and the <code>UI</code> layer from the factory when not headless) and starts the protocol server. Fails with the engine&#x27;s error or, headless, <code>IO_ERROR</code> when an explicit port is busy (a windowed editor logs that and runs without the server). Nothing heavy starts before the cheap checks are through, in this order: the arguments, <code>project.json</code> and the merged configuration (<code>make_engine_desc</code>), then the command file of --exec when <code><a href="#function-run-1">run</a>()</code> will execute it (<code>headless_runner::load_command_file</code>; a missing or malformed file is the engine&#x27;s <code>BAD_ARGUMENTS</code> with the runner&#x27;s message), then whether the project may be opened, and only then the engine. <code>conjure_editor</code>&#x27;s main exits 3 for <code>BAD_ARGUMENTS</code> or an <code>INVALID_CONFIG</code> that a flag caused, otherwise 2. <code>A</code> --project that cannot be opened (<code>project.json</code> missing or invalid, or settings that do not validate even without an engine flag) fails the start only when <code><a href="#function-falls-back-to-start-screen-1">falls_back_to_start_screen</a>()</code> is <code>false</code>: otherwise it is one ERROR, the engine starts without a project (the workspace shows the start screen), <code><a href="#function-options-1">options</a>()</code>.<code>projectPath</code> is empty, <code><a href="#function-startup-problem-1">startup_problem</a>()</code> says why and nobody is asked to trust the project. When the context is created the user configuration folder is resolved (<code>user_config_directory_for</code>) and its <code>editor_settings.json</code> loaded into the context, before the <code>UI</code> layer exists; a windowed editor that started over a project records it as the most recent one (<code>records_recent_projects</code>), as it does after every successful <code>project.open</code> restart. Neither step can fail the start. Project trust (decision). <code>options.trustStoreFile</code> names the store of remembered answers (empty: nothing is remembered) and <code>options.trustProject</code> answers for <code>options.projectPath</code> for this session. <code>A</code> project nobody answered for is not opened. Where nobody can be asked (headless, --exec, --export) initialise fails with <code>PROJECT_NOT_TRUSTED</code> and no engine starts. <code>A</code> windowed session that runs neither --exec nor --export starts without the project instead (<code><a href="#function-options-1">options</a>()</code> then names none) and asks: the context&#x27;s <code>trust_prompt()</code> names the project, a <code>WARN</code> says so, and <code>project.trust</code> followed by <code>project.open</code> opens it. <code>resolve_startup_project</code> is that decision, and the engine is started from the description <code>plan_startup</code> makes from its answer alone.</p>
 
 #### `is_initialised` {#function-is-initialised}
 
@@ -152,6 +160,13 @@ class CONJURE_API editor_application final : public editor_host
 
 <p>The former name of <code><a href="#function-is-quit-requested-1">is_quit_requested</a>()</code>, kept for one wave; returns <code><a href="#function-is-quit-requested-1">is_quit_requested</a>()</code>.</p>
 
+#### `records_recent_projects` {#function-records-recent-projects}
+
+<div class="function-declaration" id="function-records-recent-projects-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <span class="k">bool</span> records_recent_projects(
+    <span class="k">const</span> <a href="../editor-options/editor-options.html">editor_options</a> &amp;options) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when a session with these options records the projects it opens in the user&#x27;s recent list: <code>options.recordRecentProjects</code> when it is set, otherwise a windowed editor run by a person, not --headless, --exec or --export (scripted and CI runs leave the list alone). Exposed for tests.</p>
+
 #### `request_open_project` {#function-request-open-project}
 
 <div class="function-declaration" id="function-request-open-project-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; request_open_project(
@@ -188,6 +203,12 @@ class CONJURE_API editor_application final : public editor_host
 
 <p>Stops the server and shuts the engine down (idempotent).</p>
 
+#### `startup_problem` {#function-startup-problem}
+
+<div class="function-declaration" id="function-startup-problem-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::string &amp;startup_problem() <span class="k">const</span> <span class="k">noexcept</span> <span class="k">override</span>;</code></pre></div>
+
+<p>The sentence that says why --project could not be opened when the editor started on the start screen instead (<code>falls_back_to_start_screen</code>): &quot;The project &#x27;&lt;folder&gt;&#x27; could not be opened: &lt;reason&gt;&quot;. Empty otherwise, and again once a <code>project.open</code> restarted the engine.</p>
+
 #### `startup_scene_warning` {#function-startup-scene-warning}
 
 <div class="function-declaration" id="function-startup-scene-warning-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../../../engine/core/json/document/json-document.html">core::json::document</a>&gt; startup_scene_warning() <span class="k">const</span>;</code></pre></div>
@@ -206,6 +227,13 @@ class CONJURE_API editor_application final : public editor_host
 
 <p>The answers about which projects this application opens (decision). Valid before <code><a href="#function-initialise-1">initialise</a>()</code> and across engine restarts; the context&#x27;s <code><a href="#function-trust-1">trust</a>()</code> points at it.</p>
 
+#### `user_config_directory_for` {#function-user-config-directory-for}
+
+<div class="function-declaration" id="function-user-config-directory-for-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> std::filesystem::path user_config_directory_for(
+    <span class="k">const</span> <a href="../editor-options/editor-options.html">editor_options</a> &amp;options);</code></pre></div>
+
+<p>The user configuration folder the options select: --user-config made absolute against the working folder and lexically normal when given, otherwise <code>platform::user_config_directory()</code>. Empty, after one <code>WARN</code>, when none can be resolved: the editor then keeps its user settings and its recent projects in memory only. Never fails. Exposed for tests.</p>
+
 ### Private
 
 #### `apply_pending_project_open` {#function-apply-pending-project-open}
@@ -216,6 +244,25 @@ class CONJURE_API editor_application final : public editor_host
 
 <div class="function-declaration" id="function-boot-engine-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; boot_engine(
     <a href="../../../engine/engine/application-desc/application-desc.html">engine::application_desc</a> desc);</code></pre></div>
+
+#### `load_user_configuration` {#function-load-user-configuration}
+
+<div class="function-declaration" id="function-load-user-configuration-1"><pre><code><span class="k">void</span> load_user_configuration();</code></pre></div>
+
+<p>Resolves the user configuration folder and hands it and the settings it holds to the new context.</p>
+
+#### `make_startup_desc` {#function-make-startup-desc}
+
+<div class="function-declaration" id="function-make-startup-desc-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<a href="../../../engine/engine/application-desc/application-desc.html">engine::application_desc</a>&gt; make_startup_desc(
+    <span class="k">const</span> <a href="../editor-options/editor-options.html">editor_options</a> &amp;options);</code></pre></div>
+
+<p><code>make_engine_desc</code> over <code>options.projectPath</code>, or, when that fails because of the project alone and <code><a href="#function-falls-back-to-start-screen-1">falls_back_to_start_screen</a>()</code> says so, the configuration without a project, with <code>mStartupProblem</code> set and <code>mOptions.projectPath</code> cleared for the start screen; <code><a href="#function-initialise-1">initialise</a>()</code> logs the one ERROR once the run&#x27;s log file is held.</p>
+
+#### `remember_open_project` {#function-remember-open-project}
+
+<div class="function-declaration" id="function-remember-open-project-1"><pre><code><span class="k">void</span> remember_open_project();</code></pre></div>
+
+<p>Records the context&#x27;s open project as the most recent one when <code><a href="#function-records-recent-projects-1">records_recent_projects</a>()</code> says so: in the file of the user configuration folder, whose recent list the context then adopts (keeping its own theme), or, without a folder or when the file cannot be written (one <code>WARN</code>), in the context&#x27;s list alone.</p>
 
 #### `require_trusted` {#function-require-trusted}
 

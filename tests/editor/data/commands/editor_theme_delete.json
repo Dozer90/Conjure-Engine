@@ -1,0 +1,26 @@
+{
+  "setup": [
+    {
+      "cmd": "editor.theme.save",
+      "args": {
+        "theme": {
+          "name": "Doomed"
+        }
+      }
+    }
+  ],
+  "request": {
+    "cmd": "editor.theme.delete",
+    "args": {
+      "name": "doomed"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "result": {
+      "name": "Doomed",
+      "file": "doomed.conjure-theme.json",
+      "active": "Midnight"
+    }
+  }
+}

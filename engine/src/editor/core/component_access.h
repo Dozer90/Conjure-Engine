@@ -113,6 +113,12 @@ namespace conjure::editor::access {
     );
 
     /// <summary>
+    /// The JSON pointers of every entity value a reflected component holds (nested structs and fixed arrays
+    /// included), the places externalise_entity_refs rewrites. Empty for nullptr (an unreflected component).
+    /// </summary>
+    [[nodiscard]] std::vector<std::string> entity_field_pointers(const core::reflect::type_info *type);
+
+    /// <summary>
     /// The aliases the resolver accepts, for editor.schema and the SKILL file: {alias, registeredName}.
     /// </summary>
     [[nodiscard]] core::json::document alias_table();

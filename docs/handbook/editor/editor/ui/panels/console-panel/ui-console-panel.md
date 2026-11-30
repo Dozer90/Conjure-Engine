@@ -48,11 +48,25 @@ class CONJURE_API console_panel final : public editor_panel
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">CATEGORY_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"category"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">CLEAR_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"clear"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">FOLLOW_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"follow"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">LEVEL_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"level"</span></code></td><td>The keys of the panel&#x27;s kit widgets (tests and automation find them in the frame record): the level dropdown and its list, the category field (its edit&#x27;s id is <code>kit::field_id(CATEGORY_KEY)</code>), the Auto-scroll checkbox, the Clear button and the lines.</td></tr>
+<tr><td>public</td><td><code class="signature">LEVEL_<wbr>LIST_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"level_list"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">LINES_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"lines"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mAutoScroll</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Category<wbr>Filter</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mCountText</code></td><td><code class="signature">std::array&lt;<span class="k">char</span>, <span class="mi">32</span>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mLine</code></td><td><code class="signature"><a href="../../../console-buffer/console-record.html">console_record</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLinesDrawn</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mMatched</code></td><td><code class="signature"><a href="../../../console-buffer/console-query.html">console_query</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Matched<wbr>Through</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mMatches</code></td><td><code class="signature">std::vector&lt;<a href="../../../../../engine/core/types.html#symbol-u64">u64</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Matches<wbr>Known</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mMatchStart</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMinLevel</code></td><td><code class="signature"><a href="../../../../../engine/core/log.html#symbol-log-level">core::log_level</a></code></td><td><code class="signature">core::<wbr>log_<wbr>level::<wbr>INFO</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Newest<wbr>Seq<wbr>Shown</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mTimeText</code></td><td><code class="signature">std::<wbr>array&lt;<wbr><span class="k">char</span>,<wbr> core::<wbr>LOG_<wbr>TIME_<wbr>LENGTH&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -60,14 +74,43 @@ class CONJURE_API console_panel final : public editor_panel
 
 ### Public
 
+#### `auto_scroll` {#function-auto-scroll}
+
+<div class="function-declaration" id="function-auto-scroll-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> auto_scroll() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True while the list keeps to its newest line (Auto-scroll).</p>
+
+#### `category_filter` {#function-category-filter}
+
+<div class="function-declaration" id="function-category-filter-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::string &amp;category_filter() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The category the lines are filtered by (&quot;&quot; for every category): a line is listed when its category is exactly this.</p>
+
+#### `decorate` {#function-decorate}
+
+<div class="function-declaration" id="function-decorate-1"><pre><code><span class="k">void</span> decorate(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../kit/containers/kit-panel-shell.html">kit::panel_shell</a> &amp;shell) <span class="k">override</span>;</code></pre></div>
+
+<p>The tab&#x27;s badge: the console&#x27;s warnings and errors since the last clear (<code>console_buffer::warning_count</code>), in the play tone; none while there are none. The body begins at the window&#x27;s edges (<code>kit::panel_shell::set_flush</code>): the filter strip and the lines run across the panel.</p>
+
 #### `draw_contents` {#function-draw-contents}
 
 <div class="function-declaration" id="function-draw-contents-1"><pre><code><span class="k">void</span> draw_contents(
-    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context) <span class="k">override</span>;</code></pre></div>
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../kit/containers/kit-panel-shell.html">kit::panel_shell</a> &amp;shell) <span class="k">override</span>;</code></pre></div>
 
 #### `lines_drawn` {#function-lines-drawn}
 
 <div class="function-declaration" id="function-lines-drawn-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-u32">u32</a> lines_drawn() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The lines the last draw drew (the list&#x27;s visible rows).</p>
+
+#### `lines_listed` {#function-lines-listed}
+
+<div class="function-declaration" id="function-lines-listed-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-usize">usize</a> lines_listed() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The lines the last draw listed: every line the ring holds that the filter matches.</p>
 
 #### `min_level` {#function-min-level}
 
@@ -77,12 +120,31 @@ class CONJURE_API console_panel final : public editor_panel
 
 <div class="function-declaration" id="function-newest-seq-shown-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-u64">u64</a> newest_seq_shown() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The sequence number of the newest record the last draw listed (0 when it listed none). The panel lists the newest matching records, so this follows <code>console_buffer::last_seq()</code> for unfiltered logs.</p>
+<p>The sequence number of the newest record the last draw listed (0 when it listed none). The panel lists every matching record the ring holds, so this follows <code>console_buffer::last_seq()</code> for unfiltered logs.</p>
+
+#### `set_category_filter` {#function-set-category-filter}
+
+<div class="function-declaration" id="function-set-category-filter-1"><pre><code><span class="k">void</span> set_category_filter(
+    std::string_view category);</code></pre></div>
+
+<p>Sets the exact category the lines are filtered by; &quot;&quot; lists every category.</p>
 
 #### `set_min_level` {#function-set-min-level}
 
 <div class="function-declaration" id="function-set-min-level-1"><pre><code><span class="k">void</span> set_min_level(
     <a href="../../../../../engine/core/log.html#symbol-log-level">core::log_level</a> level) <span class="k">noexcept</span>;</code></pre></div>
+
+### Private
+
+#### `draw_strip` {#function-draw-strip}
+
+<div class="function-declaration" id="function-draw-strip-1"><pre><code><span class="k">void</span> draw_strip(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `refresh_matches` {#function-refresh-matches}
+
+<div class="function-declaration" id="function-refresh-matches-1"><pre><code><span class="k">void</span> refresh_matches(
+    <span class="k">const</span> <a href="../../../console-buffer/console-buffer.html">console_buffer</a> &amp;console);</code></pre></div>
 
 <!-- doc-content:notes:start -->
 

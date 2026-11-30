@@ -45,6 +45,18 @@ namespace conjure::editor::ui {
             /// </summary>
             void set_mouse(const math::vec2 &position, bool leftDown);
 
+            /// <summary>
+            /// The display size of the frames that begin from now on (a window being resized). Only a scope that owns
+            /// its context sets the display size; one over an existing context leaves it to that context's owner.
+            /// </summary>
+            void set_display_size(const math::vec2 &displaySize) noexcept {
+                mDisplaySize = displaySize;
+            }
+
+            [[nodiscard]] const math::vec2 &display_size() const noexcept {
+                return mDisplaySize;
+            }
+
             [[nodiscard]] bool is_frame_open() const noexcept {
                 return mFrameOpen;
             }

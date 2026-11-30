@@ -1,0 +1,190 @@
+#include "conjure/editor/kit/input.h"
+
+#include "conjure/engine/imgui_layer.h"
+
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <cmath>
+
+// The pointer and the keyboard of the current ImGui frame (docs/design/04b_editor_widget_kit.md 3.16.4): ImGui's io and
+// its window queries, read without exposing ImGui to the panels that use them.
+
+namespace conjure::editor::kit {
+
+    namespace {
+        [[nodiscard]] ImGuiMouseButton imgui_button_of(mouse_button button) noexcept {
+            switch (button) {
+                case mouse_button::LEFT:
+                    return ImGuiMouseButton_Left;
+                case mouse_button::RIGHT:
+                    return ImGuiMouseButton_Right;
+                case mouse_button::MIDDLE:
+                    return ImGuiMouseButton_Middle;
+            }
+            return ImGuiMouseButton_Left;
+        }
+
+        /// <summary>
+        /// The ImGui key the engine's ImGui layer forwards the key as (kit::shortcut's mapping); ImGuiKey_None for a
+        /// key ImGui has none for.
+        /// </summary>
+        [[nodiscard]] ImGuiKey imgui_key(platform::key key) noexcept {
+            return static_cast<ImGuiKey>(engine::imgui_key_of(key));
+        }
+
+        [[nodiscard]] f32 positive_scale(f32 value) noexcept {
+            return std::isfinite(value) && value > 0.0f ? value : 1.0f;
+        }
+    }
+
+    std::string_view to_string(mouse_button button) noexcept {
+        switch (button) {
+            case mouse_button::LEFT:
+                return "left";
+            case mouse_button::RIGHT:
+                return "right";
+            case mouse_button::MIDDLE:
+                return "middle";
+            default:
+                return {};
+        }
+    }
+
+    bool frame_is_open() noexcept {
+        const ImGuiContext *current = ImGui::GetCurrentContext();
+        if (current == nullptr) {
+            return false;
+        }
+        const ImFontAtlas *atlas = current->IO.Fonts;
+        return current->WithinFrameScope && atlas != nullptr && atlas->IsBuilt();
+    }
+
+    std::optional<math::vec2> mouse_position() noexcept {
+        if (ImGui::GetCurrentContext() == nullptr || !ImGui::IsMousePosValid()) {
+            return std::nullopt;
+        }
+        const ImVec2 position = ImGui::GetIO().MousePos;
+        return math::vec2(position.x, position.y);
+    }
+
+    math::vec2 mouse_delta() noexcept {
+        if (ImGui::GetCurrentContext() == nullptr) {
+            return math::vec2(0.0f, 0.0f);
+        }
+        // ImGui keeps the delta at zero while the pointer is nowhere and in the frame it comes back.
+        const ImVec2 delta = ImGui::GetIO().MouseDelta;
+        return math::vec2(delta.x, delta.y);
+    }
+
+    f32 mouse_wheel() noexcept {
+        if (ImGui::GetCurrentContext() == nullptr) {
+            return 0.0f;
+        }
+        return ImGui::GetIO().MouseWheel;
+    }
+
+    bool mouse_down(mouse_button button) noexcept {
+        return ImGui::GetCurrentContext() != nullptr && ImGui::IsMouseDown(imgui_button_of(button));
+    }
+
+    bool mouse_clicked(mouse_button button) noexcept {
+        return ImGui::GetCurrentContext() != nullptr && ImGui::IsMouseClicked(imgui_button_of(button));
+    }
+
+    bool mouse_dragging(mouse_button button) noexcept {
+        return ImGui::GetCurrentContext() != nullptr && ImGui::IsMouseDragging(imgui_button_of(button));
+    }
+
+    platform::key_modifier_flags modifiers_held() noexcept {
+        using platform::key_modifier_flags;
+        if (ImGui::GetCurrentContext() == nullptr) {
+            return key_modifier_flags::NONE;
+        }
+        const ImGuiIO &io = ImGui::GetIO();
+        key_modifier_flags held = key_modifier_flags::NONE;
+        if (io.KeyCtrl) {
+            held |= key_modifier_flags::CONTROL;
+        }
+        if (io.KeyShift) {
+            held |= key_modifier_flags::SHIFT;
+        }
+        if (io.KeyAlt) {
+            held |= key_modifier_flags::ALT;
+        }
+        if (io.KeySuper) {
+            held |= key_modifier_flags::SUPER;
+        }
+        return held;
+    }
+
+    bool key_pressed(platform::key key, bool repeat) noexcept {
+        const ImGuiKey imguiKey = imgui_key(key);
+        if (ImGui::GetCurrentContext() == nullptr || imguiKey == ImGuiKey_None) {
+            return false;
+        }
+        return ImGui::IsKeyPressed(imguiKey, repeat);
+    }
+
+    bool key_chord_pressed(platform::key key, platform::key_modifier_flags modifiers) noexcept {
+        using platform::key_modifier_flags;
+        const ImGuiKey imguiKey = imgui_key(key);
+        if (ImGui::GetCurrentContext() == nullptr || imguiKey == ImGuiKey_None) {
+            return false;
+        }
+        ImGuiKeyChord chord = imguiKey;
+        if (has_flag(modifiers, key_modifier_flags::CONTROL)) {
+            chord |= ImGuiMod_Ctrl;
+        }
+        if (has_flag(modifiers, key_modifier_flags::SHIFT)) {
+            chord |= ImGuiMod_Shift;
+        }
+        if (has_flag(modifiers, key_modifier_flags::ALT)) {
+            chord |= ImGuiMod_Alt;
+        }
+        if (has_flag(modifiers, key_modifier_flags::SUPER)) {
+            chord |= ImGuiMod_Super;
+        }
+        // The public overload takes no route and no repeat: exactly the chord, in the frame its key went down.
+        return ImGui::IsKeyChordPressed(chord);
+    }
+
+    bool text_input_active() noexcept {
+        return ImGui::GetCurrentContext() != nullptr && ImGui::GetIO().WantTextInput;
+    }
+
+    bool window_focused() noexcept {
+        // ImGui asserts on a window query outside Begin and End.
+        if (ImGui::GetCurrentContext() == nullptr || ImGui::GetCurrentWindowRead() == nullptr) {
+            return false;
+        }
+        return ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
+    }
+
+    bool window_hovered() noexcept {
+        if (ImGui::GetCurrentContext() == nullptr || ImGui::GetCurrentWindowRead() == nullptr) {
+            return false;
+        }
+        return ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
+    }
+
+    math::vec2 framebuffer_scale() noexcept {
+        if (ImGui::GetCurrentContext() == nullptr) {
+            return math::vec2(1.0f, 1.0f);
+        }
+        const ImVec2 scale = ImGui::GetIO().DisplayFramebufferScale;
+        return math::vec2(positive_scale(scale.x), positive_scale(scale.y));
+    }
+
+    void leave_input_to_engine(bool mouse, bool keyboard) noexcept {
+        if (ImGui::GetCurrentContext() == nullptr) {
+            return;
+        }
+        if (mouse) {
+            ImGui::SetNextFrameWantCaptureMouse(false);
+        }
+        if (keyboard) {
+            ImGui::SetNextFrameWantCaptureKeyboard(false);
+        }
+    }
+}

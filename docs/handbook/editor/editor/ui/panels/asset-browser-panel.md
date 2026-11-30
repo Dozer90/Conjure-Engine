@@ -11,9 +11,14 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/panels/asset_browser_panel.h` |
 | API ↗ | [The workspace UI](../../../../../api/editor/workspace-ui.md) |
 
-<p>The asset browser: the database&#x27;s records as a filterable table (path, type, status), import by path, reimport, delete, open scenes and instantiate prefabs; all through asset.*, <code>scene.open</code> and <code>prefab.instantiate</code>. Deleting the file behind the open scene asks first: a confirmation dialog closes the scene and deletes its file; every other asset is deleted at once and comes back with undo.</p>
+<p>The asset browser (a table now, tiles once a thumbnail source exists), drawn with the widget kit: the database&#x27;s primary assets in a <code><a href="../../kit/views/kit-table-view.html">kit::table_view</a></code> sorted by path (Path in the code font, Type, Status; Type and Status resizable by the grips after them, a double click on one giving it its width back), under a tool strip with the filter, the file to import and Import; all through asset.* and <code>prefab.instantiate</code>, and scenes opened through the workspace (<code>scene.open</code> behind its unsaved-changes question).</p>
 
+## Structs
 
+| File | Description |
+|---|---|
+| [`ui::asset_browser_panel::asset_row`](asset-browser-panel/ui-asset-browser-panel-asset-row.md) | One row of the table: a primary asset of the database. |
+| [`ui::asset_browser_panel::worded_title`](asset-browser-panel/ui-asset-browser-panel-worded-title.md) | <code>A</code> type&#x27;s registered name or a status&#x27;s name and its title as the Type or Status column shows it (<code>display::asset_type_title</code>, <code>display::asset_status_title</code>). |
 
 ## Classes
 
@@ -66,7 +71,6 @@ kind: header
 <a id="extension-points"></a>
 <a id="functions"></a>
 <a id="internals-and-algorithms"></a>
-<a id="structs"></a>
 <a id="structs-and-types"></a>
 <a id="tests"></a>
 <a id="threading-model"></a>

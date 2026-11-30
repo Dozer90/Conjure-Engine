@@ -1,0 +1,16 @@
+{
+  "_comment": "A headless editor has no UI to show a theme in: NOT_AVAILABLE, as editor.layout.reset.",
+  "setup": [],
+  "request": {
+    "cmd": "editor.theme.set",
+    "args": {
+      "name": "Autumn"
+    }
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "NOT_AVAILABLE"
+    }
+  }
+}

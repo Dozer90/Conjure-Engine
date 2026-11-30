@@ -1,20 +1,149 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/allocation_scope.h"
+#include "conjure/testing/temp_directory.h"
+
 #include "editor_test_support.h"
+
+#include "kit/support/kit_test_support.h"
+#include "ui/draw_test_support.h"
 
 #include "conjure/core/log.h"
 #include "conjure/editor/console_buffer.h"
+#include "conjure/editor/kit/containers.h"
+#include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/record.h"
+#include "conjure/editor/kit/widget.h"
 #include "conjure/editor/log_category.h"
+#include "conjure/editor/theme.h"
+#include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/console_panel.h"
 
-#include <string>
+#include <imgui.h>
+#include <imgui_internal.h>
 
-// console_panel.h: the console ring with a level filter.
+#include <array>
+#include <chrono>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// console_panel.h: the console ring drawn with the widget kit (04b 3.16.3, 3.16.11 phase 3): the tool strip (the least
+// level, the category filter, Auto-scroll, Clear, the entry count), the lines in the LOG look read by number, the tab's
+// badge, steady frames without an allocation and the enforcement sweep.
 
 using namespace conjure;
 using namespace conjure::editor;
 using namespace conjure::editor::ui;
+
+namespace {
+    constexpr std::array<std::string_view, 6> THEMES = {
+        "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
+    };
+
+    /// <summary>
+    /// One kit frame of the panel in a window pinned at the origin, 900 x 400.
+    /// </summary>
+    void draw(editor_test::headless_editor &editor, console_panel &panel, imgui_frame_scope &scope) {
+        panel.update(editor.context());
+        scope.begin_frame();
+        {
+            const editor_test::kit_frame kitFrame(editor.context());
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(900.0f, 400.0f), ImGuiCond_Always);
+            panel.draw(editor.context());
+        }
+        scope.end_frame();
+    }
+
+    void frames(editor_test::headless_editor &editor, console_panel &panel, imgui_frame_scope &scope, int count) {
+        for (int frame = 0; frame < count; ++frame) {
+            draw(editor, panel, scope);
+        }
+    }
+
+    [[nodiscard]] const kit::frame_record &record() {
+        REQUIRE(kit::current() != nullptr);
+        return kit::current()->record();
+    }
+
+    /// <summary>
+    /// Presses a recorded control by id (keyboard navigation's way): activated now, pressed in the next frame.
+    /// </summary>
+    void choose(editor_test::headless_editor &editor, console_panel &panel, imgui_frame_scope &scope, u32 id) {
+        ImGui::ActivateItemByID(id);
+        frames(editor, panel, scope, 2);
+    }
+
+    [[nodiscard]] u32 id_of(std::string_view key) {
+        const kit::record_item *item = record().find(key);
+        REQUIRE_MESSAGE(item != nullptr, key);
+        return item->id;
+    }
+
+    /// <summary>
+    /// How far the Console panel's body begins from its window's inner edge: 0 without window padding
+    /// (kit::panel_shell::set_flush).
+    /// </summary>
+    [[nodiscard]] f32 body_inset() {
+        const ImGuiWindow *content = editor_test::find_window_containing("Console/##panel_content");
+        REQUIRE(content != nullptr);
+        REQUIRE(content->ParentWindow != nullptr);
+        return content->Pos.x - content->ParentWindow->InnerRect.Min.x;
+    }
+
+    /// <summary>
+    /// The lines' child window, found by the list's record item.
+    /// </summary>
+    [[nodiscard]] ImGuiWindow *lines_window() {
+        const u32 id = id_of(console_panel::LINES_KEY);
+        for (ImGuiWindow *window : ImGui::GetCurrentContext()->Windows) {
+            if (window->ChildId == id && (window->Flags & ImGuiWindowFlags_ChildWindow) != 0) {
+                return window;
+            }
+        }
+        FAIL("the lines' window is missing");
+        return nullptr;
+    }
+
+    [[nodiscard]] std::vector<kit::record_item> items_of(kit::widget_kind kind) {
+        std::vector<kit::record_item> found = {};
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kind) {
+                found.push_back(item);
+            }
+        }
+        return found;
+    }
+
+    [[nodiscard]] bool label_shown(std::string_view text) {
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kit::widget_kind::LABEL && record().text_of(item) == text) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Types a text into a kit field and leaves its edit open (a live field has taken it already).
+    /// </summary>
+    void type_into(
+      editor_test::headless_editor &editor,
+      console_panel &panel,
+      imgui_frame_scope &scope,
+      std::string_view key,
+      std::string_view text
+    ) {
+        const kit::record_item *field = record().find("##" + std::string(key));
+        REQUIRE_MESSAGE(field != nullptr, key);
+        ImGui::ActivateItemByID(field->id);
+        frames(editor, panel, scope, 2);
+        ImGui::GetIO().AddInputCharactersUTF8(std::string(text).c_str());
+        frames(editor, panel, scope, 2);
+    }
+}
 
 TEST_SUITE("editor/ui/panels/console_panel") {
 
@@ -23,8 +152,13 @@ TEST_SUITE("editor/ui/panels/console_panel") {
         CHECK(panel.title() == "Console");
         CHECK(panel.min_level() == core::log_level::INFO);
         CHECK(panel.lines_drawn() == 0);
+        CHECK(panel.lines_listed() == 0);
+        CHECK(panel.category_filter().empty());
+        CHECK(panel.auto_scroll());
         panel.set_min_level(core::log_level::ERR);
         CHECK(panel.min_level() == core::log_level::ERR);
+        panel.set_category_filter("scene");
+        CHECK(panel.category_filter() == "scene");
     }
 
     TEST_CASE("console_panel - draws the records above the minimum level") {
@@ -34,16 +168,17 @@ TEST_SUITE("editor/ui/panels/console_panel") {
         CONJURE_LOG_WARN(LOG_EDITOR, "console panel first warn line");
         CONJURE_LOG_WARN(LOG_EDITOR, "console panel second warn line");
         console_panel panel = {};
-        imgui_frame_scope scope{};
-        scope.begin_frame();
-        panel.draw(editor.context());
-        scope.end_frame();
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
         CHECK(panel.lines_drawn() >= 2);
+        const std::vector<kit::record_item> lines = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE(lines.size() >= 2);
+        CHECK(record().text_of(lines[0]).find("console panel first warn line") != std::string_view::npos);
         panel.set_min_level(core::log_level::ERR);
-        scope.begin_frame();
-        panel.draw(editor.context());
-        scope.end_frame();
+        draw(editor, panel, scope);
         CHECK(panel.lines_drawn() == 0);
+        CHECK(panel.lines_listed() == 0);
     }
 
     TEST_CASE("regression - F110 the console keeps showing new lines past 5,000 records") {
@@ -54,15 +189,427 @@ TEST_SUITE("editor/ui/panels/console_panel") {
             console.push(core::log_level::WARN, "test", std::to_string(index));
         }
         console_panel panel = {};
-        imgui_frame_scope scope{};
-        scope.begin_frame();
-        panel.draw(editor.context());
-        scope.end_frame();
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
         CHECK(panel.newest_seq_shown() == console.last_seq());
+        // Every line the ring holds is listed, past the old 5,000.
+        CHECK(panel.lines_listed() == 5100);
         console.push(core::log_level::WARN, "test", "one more");
-        scope.begin_frame();
-        panel.draw(editor.context());
-        scope.end_frame();
+        draw(editor, panel, scope);
         CHECK(panel.newest_seq_shown() == console.last_seq());
+        CHECK(panel.lines_listed() == 5101);
+        // Following the newest line, the list shows it.
+        frames(editor, panel, scope, 2);
+        const std::vector<kit::record_item> lines = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE_FALSE(lines.empty());
+        CHECK(record().text_of(lines.back()).find("one more") != std::string_view::npos);
+    }
+
+    TEST_CASE("console_panel - lines take the log look's level colours on the panel, in the code font") {
+        editor_test::headless_editor editor = {};
+        testing::temp_directory directory = {};
+        console_buffer &console = editor.context().console();
+        console.clear();
+        console.push(core::log_level::DEBUG, "test", "a debug line");
+        console.push(core::log_level::INFO, "test", "an info line");
+        console.push(core::log_level::WARN, "test", "a warning line");
+        console.push(core::log_level::ERR, "test", "an error line");
+        console_panel panel = {};
+        panel.set_min_level(core::log_level::TRACE);
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        uiKit.load_fonts(directory.path() / "fonts");
+        frames(editor, panel, scope, 2);
+        CHECK(panel.lines_drawn() == 4);
+        const ImGuiWindow *lines = lines_window();
+        REQUIRE(lines != nullptr);
+        const kit::token_set &tokens = uiKit.kit().tokens();
+        const auto drawn = [&](kit::colour_token token) {
+            return editor_test::count_text_vertices(lines, tokens.colour(token));
+        };
+        // 3.16.3: DEBUG muted; INFO's level in accent and its message in text; WARN's in play and playText; ERROR's
+        // all in error.
+        CHECK(drawn(kit::colour_token::MUTED) > 0);
+        CHECK(drawn(kit::colour_token::ACCENT) > 0);
+        CHECK(drawn(kit::colour_token::BODY_TEXT) > 0);
+        CHECK(drawn(kit::colour_token::PLAY) > 0);
+        CHECK(drawn(kit::colour_token::PLAY_TEXT) > 0);
+        CHECK(drawn(kit::colour_token::ERR) > 0);
+        // The time column: each line's time in faint.
+        CHECK(drawn(kit::colour_token::FAINT) > 0);
+        // The lines lie on the panel (3.16.12, the owner's render): no sunken fill under the list in its parent's draw
+        // list, whose only sunken paint is the tool row's category field above the lines.
+        const ImDrawList &parent = *lines->ParentWindow->DrawList;
+        usize sunkenUnder = 0;
+        const theme_colour sunkenColour = tokens.colour(kit::colour_token::SUNKEN);
+        const ImU32 sunken = IM_COL32(sunkenColour.r, sunkenColour.g, sunkenColour.b, sunkenColour.a);
+        for (const ImDrawVert &vertex : parent.VtxBuffer) {
+            const bool under = vertex.pos.y >= lines->Pos.y && vertex.pos.y <= lines->Pos.y + lines->Size.y &&
+              vertex.pos.x >= lines->Pos.x && vertex.pos.x <= lines->Pos.x + lines->Size.x;
+            if (under && vertex.col == sunken) {
+                ++sunkenUnder;
+            }
+        }
+        CHECK(sunkenUnder == 0);
+        // Every glyph of a line is one of the wide code font's.
+        const std::vector<f32> widths = editor_test::glyph_widths(lines, tokens.colour(kit::colour_token::ERR));
+        REQUIRE_FALSE(widths.empty());
+        for (const f32 width : widths) {
+            CHECK(width > 8.0f);
+        }
+    }
+
+    TEST_CASE("console_panel - each line shows the local time it was logged at, in the time column before its level") {
+        editor_test::headless_editor editor = {};
+        testing::temp_directory directory = {};
+        console_buffer &console = editor.context().console();
+        console.clear();
+        const std::chrono::system_clock::time_point first(std::chrono::milliseconds(1'700'000'000'118));
+        const std::chrono::system_clock::time_point second(std::chrono::milliseconds(1'700'000'007'402));
+        console.push(core::log_level::INFO, "engine", "startup scene loaded", first);
+        console.push(core::log_level::WARN, "audio", "clip not imported yet", second);
+        console_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        // The typography hands every text it draws to ImGui's log.
+        uiKit.load_fonts(directory.path() / "fonts");
+        frames(editor, panel, scope, 2);
+        REQUIRE(panel.lines_drawn() == 2);
+
+        // What the frame draws, as ImGui's log receives every text the kit draws.
+        panel.update(editor.context());
+        scope.begin_frame();
+        std::string logged = {};
+        {
+            const editor_test::kit_frame kitFrame(editor.context());
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(900.0f, 400.0f), ImGuiCond_Always);
+            ImGui::LogToBuffer();
+            panel.draw(editor.context());
+            logged = ImGui::GetCurrentContext()->LogBuffer.c_str();
+            ImGui::LogFinish();
+        }
+        scope.end_frame();
+        const auto time_text = [](std::chrono::system_clock::time_point time) {
+            std::array<char, core::LOG_TIME_LENGTH> text = {};
+            const usize written = core::format_log_time(time, text);
+            return std::string(text.data(), written);
+        };
+        const std::string firstTime = time_text(first);
+        const std::string secondTime = time_text(second);
+        REQUIRE(firstTime.size() == core::LOG_TIME_LENGTH);
+        const usize firstAt = logged.find(firstTime);
+        const usize secondAt = logged.find(secondTime);
+        REQUIRE(firstAt != std::string::npos);
+        REQUIRE(secondAt != std::string::npos);
+        // Each time leads its own line: before its level, its category and its message, and after the line above.
+        CHECK(firstAt < logged.find("startup scene loaded"));
+        CHECK(firstAt < logged.find("INFO"));
+        CHECK(secondAt > logged.find("startup scene loaded"));
+        CHECK(secondAt < logged.find("clip not imported yet"));
+    }
+
+    TEST_CASE("console_panel - its tab's badge counts the warnings and errors since the last clear, in the play tone") {
+        editor_test::headless_editor editor = {};
+        editor.context().console().clear();
+        console_panel panel = {};
+        const auto badge = [&]() {
+            kit::panel_chrome chrome("Console", "console");
+            kit::panel_shell shell(chrome);
+            panel.decorate(editor.context(), shell);
+            return chrome.decoration();
+        };
+        // Nothing to report: no badge.
+        editor.context().console().push(core::log_level::INFO, "test", "a line");
+        CHECK(badge().badge.empty());
+        editor.context().console().push(core::log_level::WARN, "test", "a warning");
+        CHECK(badge().badge == "1");
+        CHECK(badge().badgeTone == kit::tone::PLAY);
+        editor.context().console().push(core::log_level::ERR, "test", "an error");
+        CHECK(badge().badge == "2");
+        // console.clear (the panel's Clear) starts the count again.
+        (void) editor.ok("console.clear");
+        CHECK(badge().badge.empty());
+        // A count of many digits fits.
+        for (int index = 0; index < 1234; ++index) {
+            editor.context().console().push(core::log_level::WARN, "test", "w");
+        }
+        CHECK(badge().badge == "1234");
+    }
+
+    TEST_CASE("console_panel - the level dropdown lists the levels, opens on the current one and sets the least") {
+        editor_test::headless_editor editor = {};
+        console_buffer &console = editor.context().console();
+        console.clear();
+        console.push(core::log_level::INFO, "test", "info");
+        console.push(core::log_level::ERR, "test", "error");
+        console_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const kit::record_item *level = record().find(console_panel::LEVEL_KEY);
+        REQUIRE(level != nullptr);
+        CHECK(record().text_of(*level).starts_with("Info"));
+        choose(editor, panel, scope, level->id);
+        const std::vector<kit::record_item> rows = items_of(kit::widget_kind::LIST_ROW);
+        REQUIRE(rows.size() == 6);
+        const std::array<std::string_view, 6> names = {"All levels", "Debug", "Info", "Warning", "Error", "Fatal"};
+        for (usize index = 0; index < names.size(); ++index) {
+            CAPTURE(index);
+            CHECK(record().text_of(rows[index]) == names[index]);
+        }
+        // The list opens on Info, drawn selected.
+        CHECK(rows[2].text == kit::colour_token::ACCENT_TEXT);
+        CHECK(rows[1].text != kit::colour_token::ACCENT_TEXT);
+        choose(editor, panel, scope, rows[4].id);
+        CHECK(panel.min_level() == core::log_level::ERR);
+        CHECK(panel.lines_listed() == 1);
+        CHECK(record().text_of(*record().find(console_panel::LEVEL_KEY)).starts_with("Error"));
+        // All levels lists every line.
+        choose(editor, panel, scope, id_of(console_panel::LEVEL_KEY));
+        choose(editor, panel, scope, items_of(kit::widget_kind::LIST_ROW)[0].id);
+        CHECK(panel.min_level() == core::log_level::TRACE);
+        CHECK(panel.lines_listed() == 2);
+    }
+
+    TEST_CASE("console_panel - the category filter lists one category's lines, applied as it is typed") {
+        editor_test::headless_editor editor = {};
+        console_buffer &console = editor.context().console();
+        console.clear();
+        console.push(core::log_level::INFO, "scene", "a scene line");
+        console.push(core::log_level::INFO, "editor", "an editor line");
+        console.push(core::log_level::INFO, "scene", "another scene line");
+        console_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        CHECK(panel.lines_listed() == 3);
+        // Typed, before the edit ends: the list narrows already; Enter keeps it.
+        type_into(editor, panel, scope, console_panel::CATEGORY_KEY, "scene");
+        CHECK(panel.category_filter() == "scene");
+        CHECK(panel.lines_listed() == 2);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true);
+        draw(editor, panel, scope);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
+        frames(editor, panel, scope, 2);
+        CHECK(panel.category_filter() == "scene");
+        CHECK(panel.lines_listed() == 2);
+        // New lines of the category join the list; others do not.
+        console.push(core::log_level::INFO, "scene", "a third");
+        console.push(core::log_level::INFO, "editor", "not listed");
+        draw(editor, panel, scope);
+        CHECK(panel.lines_listed() == 3);
+        // A category is matched exactly, as console.read matches it.
+        panel.set_category_filter("scen");
+        draw(editor, panel, scope);
+        CHECK(panel.lines_listed() == 0);
+        panel.set_category_filter("");
+        draw(editor, panel, scope);
+        CHECK(panel.lines_listed() == 5);
+    }
+
+    TEST_CASE("console_panel - Escape in the category filter puts back the filter from before the edit") {
+        editor_test::headless_editor editor = {};
+        console_buffer &console = editor.context().console();
+        console.clear();
+        console.push(core::log_level::INFO, "scene", "a scene line");
+        console.push(core::log_level::INFO, "editor", "an editor line");
+        console_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        // Typed, the list narrows; Escape takes the typing back, as the stock field did.
+        type_into(editor, panel, scope, console_panel::CATEGORY_KEY, "scene");
+        REQUIRE(panel.category_filter() == "scene");
+        REQUIRE(panel.lines_listed() == 1);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+        draw(editor, panel, scope);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+        frames(editor, panel, scope, 2);
+        CHECK(panel.category_filter().empty());
+        CHECK(panel.lines_listed() == 2);
+        // From a filter that was set, Escape goes back to it.
+        panel.set_category_filter("editor");
+        frames(editor, panel, scope, 2);
+        const kit::record_item *field = record().find("##" + std::string(console_panel::CATEGORY_KEY));
+        REQUIRE(field != nullptr);
+        ImGui::ActivateItemByID(field->id);
+        ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+        frames(editor, panel, scope, 2);
+        ImGui::GetIO().AddInputCharactersUTF8("scene");
+        frames(editor, panel, scope, 2);
+        REQUIRE(panel.category_filter() == "scene");
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+        draw(editor, panel, scope);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+        frames(editor, panel, scope, 2);
+        CHECK(panel.category_filter() == "editor");
+        CHECK(panel.lines_listed() == 1);
+    }
+
+    TEST_CASE("console_panel - Auto-scroll keeps the list at its newest line, and off the list stays where it is") {
+        editor_test::headless_editor editor = {};
+        console_buffer &console = editor.context().console();
+        console.clear();
+        for (int index = 0; index < 200; ++index) {
+            console.push(core::log_level::INFO, "test", std::to_string(index));
+        }
+        console_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 3);
+        const ImGuiWindow *lines = lines_window();
+        CHECK(lines->Scroll.y == doctest::Approx(lines->ScrollMax.y));
+        // Off: new lines arrive below and the list stays.
+        choose(editor, panel, scope, id_of(console_panel::FOLLOW_KEY));
+        CHECK_FALSE(panel.auto_scroll());
+        const kit::record_item *follow = record().find(console_panel::FOLLOW_KEY);
+        REQUIRE(follow != nullptr);
+        CHECK(follow->kind == kit::widget_kind::CHECKBOX);
+        const f32 kept = lines_window()->Scroll.y;
+        for (int index = 0; index < 50; ++index) {
+            console.push(core::log_level::INFO, "test", "later");
+        }
+        frames(editor, panel, scope, 3);
+        CHECK(lines_window()->Scroll.y == doctest::Approx(kept));
+        CHECK(lines_window()->Scroll.y < lines_window()->ScrollMax.y);
+        // On again, the list goes to its newest line as soon as it is at the bottom, and stays there.
+        choose(editor, panel, scope, id_of(console_panel::FOLLOW_KEY));
+        CHECK(panel.auto_scroll());
+        ImGui::SetScrollY(lines_window(), lines_window()->ScrollMax.y);
+        frames(editor, panel, scope, 2);
+        console.push(core::log_level::INFO, "test", "newest");
+        frames(editor, panel, scope, 3);
+        CHECK(lines_window()->Scroll.y == doctest::Approx(lines_window()->ScrollMax.y));
+    }
+
+    TEST_CASE("console_panel - Clear empties the ring through console.clear, and the strip counts its entries") {
+        editor_test::headless_editor editor = {};
+        console_buffer &console = editor.context().console();
+        console.clear();
+        console.push(core::log_level::WARN, "test", "one");
+        console.push(core::log_level::WARN, "test", "two");
+        console_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        CHECK(label_shown(std::to_string(console.size()) + " entries"));
+        CHECK(panel.lines_listed() == 2);
+        choose(editor, panel, scope, id_of(console_panel::CLEAR_KEY));
+        draw(editor, panel, scope);
+        CHECK(console.size() == 0);
+        CHECK(console.warning_count() == 0);
+        CHECK(panel.lines_listed() == 0);
+        CHECK(label_shown("0 entries"));
+    }
+
+    TEST_CASE("regression - phase4b follow-6 the strip counts one entry as people read it") {
+        // A fixed " entries" followed every count: after Clear, the first line logged read "1 entries".
+        editor_test::headless_editor editor = {};
+        console_buffer &console = editor.context().console();
+        console.clear();
+        console.push(core::log_level::WARN, "test", "one");
+        REQUIRE(console.size() == 1);
+        console_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        CHECK(label_shown("1 entry"));
+        CHECK_FALSE(label_shown("1 entries"));
+        console.push(core::log_level::WARN, "test", "two");
+        frames(editor, panel, scope, 2);
+        CHECK(label_shown("2 entries"));
+    }
+
+    TEST_CASE("console_panel - lines the ring lets go leave the list, the newest stay listed") {
+        editor_test::headless_editor editor = {};
+        console_buffer &console = editor.context().console();
+        console.clear();
+        console_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        // More lines than the ring holds, over several frames: the oldest go, the panel follows.
+        const usize capacity = console.entry_capacity();
+        for (usize index = 0; index < capacity + 100; ++index) {
+            console.push(core::log_level::WARN, "test", "x");
+            if (index % 20000 == 0) {
+                draw(editor, panel, scope);
+            }
+        }
+        draw(editor, panel, scope);
+        CHECK(panel.lines_listed() == console.size());
+        CHECK(panel.newest_seq_shown() == console.last_seq());
+    }
+
+    TEST_CASE("console_panel - the filter strip and the lines run across the panel from edge to edge") {
+        editor_test::headless_editor editor = {};
+        console_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        CHECK(body_inset() == doctest::Approx(0.0f));
+    }
+
+    TEST_CASE("console_panel - a steady frame allocates nothing and draws as many lines at any ring size") {
+        // 04b 3.16.10: the console's steady frames allocate nothing; the lines are read by number, so the frame's
+        // work follows the lines shown, not the ring.
+        std::array<u32, 2> drawn = {};
+        const std::array<int, 2> counts = {100, 20000};
+        for (usize run = 0; run < counts.size(); ++run) {
+            CAPTURE(counts[run]);
+            editor_test::headless_editor editor = {};
+            console_buffer &console = editor.context().console();
+            console.clear();
+            for (int index = 0; index < counts[run]; ++index) {
+                console.push(core::log_level::WARN, "test", "a steady line of the console");
+            }
+            console_panel panel = {};
+            imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+            editor_test::ui_kit uiKit;
+            frames(editor, panel, scope, 4);
+            CONJURE_CHECK_NO_ALLOCATIONS(draw(editor, panel, scope));
+            drawn[run] = panel.lines_drawn();
+        }
+        CHECK(drawn[0] == drawn[1]);
+    }
+
+    TEST_CASE("console_panel - zero canary vertices and zero stock items in all six themes at 100 and 150 % "
+      "[kit_conformance]") {
+        editor_test::headless_editor editor = {};
+        console_buffer &console = editor.context().console();
+        console.clear();
+        console.push(core::log_level::DEBUG, "test", "debug");
+        console.push(core::log_level::INFO, "test", "info");
+        console.push(core::log_level::WARN, "test", "warn");
+        console.push(core::log_level::ERR, "test", "error");
+        console_panel panel = {};
+        panel.set_min_level(core::log_level::TRACE);
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        // The level list open over the strip.
+        choose(editor, panel, scope, id_of(console_panel::LEVEL_KEY));
+        REQUIRE(items_of(kit::widget_kind::LIST_ROW).size() == 6);
+        kit_test::kit_probe_scope probe;
+        for (const std::string_view name : THEMES) {
+            editor.context().user_settings().activeTheme = std::string(name);
+            editor.context().sync_themes();
+            REQUIRE(editor.context().themes().active().name == name);
+            for (const f32 scale : {1.0f, 1.5f}) {
+                CAPTURE(name);
+                CAPTURE(scale);
+                uiKit.kit().apply_theme(editor.context().themes().active(), scale);
+                draw(editor, panel, scope);
+                probe.reset();
+                draw(editor, panel, scope);
+                CHECK(kit_test::canary_vertices() == 0);
+                CHECK(probe.stock_items() == 0);
+                CHECK(probe.stock_labels().empty());
+                CHECK(probe.kit_items() > 0);
+                CHECK(uiKit.kit().canary_warnings() == 0);
+            }
+        }
     }
 }

@@ -60,6 +60,20 @@ TEST_SUITE("editor/ui/imgui_frame_scope") {
         CHECK(outer.frame_count() == 1);
     }
 
+    TEST_CASE("imgui_frame_scope - set_display_size resizes the frames that follow") {
+        imgui_frame_scope scope(math::vec2(1.0f, 1.0f));
+        CHECK(scope.display_size().x == doctest::Approx(1.0f));
+        scope.begin_frame();
+        CHECK(ImGui::GetIO().DisplaySize.x == doctest::Approx(1.0f));
+        scope.end_frame();
+        scope.set_display_size(math::vec2(800.0f, 600.0f));
+        CHECK(scope.display_size().y == doctest::Approx(600.0f));
+        scope.begin_frame();
+        CHECK(ImGui::GetIO().DisplaySize.x == doctest::Approx(800.0f));
+        CHECK(ImGui::GetMainViewport()->Size.y == doctest::Approx(600.0f));
+        scope.end_frame();
+    }
+
     TEST_CASE("imgui_frame_scope - set_mouse feeds the IO queue") {
         imgui_frame_scope scope{};
         scope.set_mouse(math::vec2(12.0f, 34.0f), true);

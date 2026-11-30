@@ -1,0 +1,24 @@
+{
+  "setup": [],
+  "request": {
+    "cmd": "editor.theme.save",
+    "args": {
+      "theme": {
+        "schema_version": 1,
+        "name": "Ocean Copy",
+        "base": "Deep Ocean",
+        "colours": {
+          "prefab": "#5cc8fe"
+        }
+      }
+    }
+  },
+  "expect": {
+    "ok": true,
+    "result": {
+      "name": "Ocean Copy",
+      "file": "ocean-copy.conjure-theme.json",
+      "active": "Midnight"
+    }
+  }
+}

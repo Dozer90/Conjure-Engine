@@ -1,0 +1,17 @@
+{
+  "_comment": "Saved in the editor's scratch user configuration folder; headless too, unlike editor.theme.set.",
+  "setup": [],
+  "request": {
+    "cmd": "editor.preferences.set",
+    "args": {
+      "codeLigatures": false
+    }
+  },
+  "expect": {
+    "ok": true,
+    "result": {
+      "codeLigatures": false,
+      "persisted": true
+    }
+  }
+}

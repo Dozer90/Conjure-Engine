@@ -80,6 +80,7 @@ namespace conjure::editor {
                 top.redo.front() = std::move(replay);
                 top.byteSize = measure(top);
                 mBytes += top.byteSize;
+                ++mRevision;
                 return;
             }
         }
@@ -146,6 +147,7 @@ namespace conjure::editor {
             return std::nullopt;
         }
         --mCursor;
+        ++mRevision;
         return mEntries[mCursor];
     }
 
@@ -155,6 +157,7 @@ namespace conjure::editor {
         }
         const undo_entry entry = mEntries[mCursor];
         ++mCursor;
+        ++mRevision;
         return entry;
     }
 
@@ -174,6 +177,7 @@ namespace conjure::editor {
         }
         mBytes -= mEntries[index].byteSize;
         mEntries.erase(mEntries.begin() + static_cast<isize>(index));
+        ++mRevision;
         return true;
     }
 
@@ -201,6 +205,11 @@ namespace conjure::editor {
         mTransactions.clear();
         mCursor = 0;
         mBytes = 0;
+        ++mRevision;
+    }
+
+    void undo_stack::set_source_resolver(std::function<undo_source(u32)> resolver) {
+        mSourceOf = std::move(resolver);
     }
 
     void undo_stack::push_entry(undo_entry entry) {
@@ -209,10 +218,17 @@ namespace conjure::editor {
             mBytes -= mEntries.back().byteSize;
             mEntries.pop_back();
         }
+        // Who made it, told now: the client may be gone by the time the entry is shown.
+        if (mSourceOf) {
+            entry.source = mSourceOf(entry.clientId);
+        } else {
+            entry.source = entry.clientId == 0 ? undo_source::EDITOR : undo_source::CLIENT;
+        }
         entry.byteSize = measure(entry);
         mBytes += entry.byteSize;
         mEntries.push_back(std::move(entry));
         mCursor = mEntries.size();
+        ++mRevision;
         evict();
     }
 
@@ -223,6 +239,7 @@ namespace conjure::editor {
             if (mCursor > 0) {
                 --mCursor;
             }
+            ++mRevision;
         }
         if (!mEntries.empty() && mBytes > mByteBudget) {
             // A single entry above the budget stays: evicting it would lose the only undo step.

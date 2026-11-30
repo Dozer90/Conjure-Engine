@@ -33,14 +33,16 @@ EDITOR_COMPONENTS = (
 BY_SLUG = {item.slug: item for item in EDITOR_COMPONENTS}
 APPLICATION_HEADERS = {
     "editor_application.h", "editor_context.h", "editor_error.h", "editor_module_consumer.h",
-    "editor_options.h", "headless_runner.h", "log_category.h", "play_controller.h", "project_trust.h",
+    "editor_options.h", "headless_runner.h", "log_category.h", "persist_list.h", "play_controller.h",
+    "play_edit_log.h", "project_trust.h", "user_settings.h",
 }
 COMMAND_HEADERS = {
     "builtin_commands.h", "command_desc.h", "command_dispatcher.h", "command_registry.h", "editor_command.h",
     "entity_ref.h", "reflection_path.h", "schema_validator.h", "undo_stack.h",
 }
 UI_HEADERS = {
-    "console_buffer.h", "editor_camera.h", "panel_desc.h", "picker.h", "screenshot_service.h", "selection_set.h",
+    "console_buffer.h", "editor_camera.h", "editor_ui_host.h", "kit_panel_desc.h", "panel_desc.h", "picker.h",
+    "screenshot_service.h", "selection_set.h", "theme.h", "theme_library.h",
 }
 
 
@@ -49,7 +51,7 @@ def editor_component(relative):
     path = Path(relative)
     if path.parts[0] == "protocol" or path.as_posix() == "event_broadcaster.h":
         return BY_SLUG["protocol"]
-    if path.parts[0] == "ui" or path.as_posix() in UI_HEADERS:
+    if path.parts[0] in ("ui", "kit") or path.as_posix() in UI_HEADERS:
         return BY_SLUG["user-interface"]
     if path.as_posix() in COMMAND_HEADERS:
         return BY_SLUG["commands-and-undo"]

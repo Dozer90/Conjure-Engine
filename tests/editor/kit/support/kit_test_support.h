@@ -1,0 +1,210 @@
+#pragma once
+
+#include "conjure/testing/soft_raster.h"
+
+#include "conjure/core/math.h"
+#include "conjure/core/types.h"
+#include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/layout.h"
+#include "conjure/editor/theme.h"
+#include "conjure/editor/ui/imgui_frame_scope.h"
+
+#include "editor/kit/item_probe.h"
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+// Support for the widget kit's tests (docs/design/04b_editor_widget_kit.md 3.16.10): a headless kit frame, the probe
+// of the stock-item counter and draw probes that look at what a frame painted.
+
+struct ImDrawList;
+struct ImGuiWindow;
+enum ImGuiKey : int;
+
+namespace kit_test {
+
+    /// <summary>
+    /// A built-in theme by name; fails the case when there is none.
+    /// </summary>
+    [[nodiscard]] const conjure::editor::theme &builtin(std::string_view name);
+
+    /// <summary>
+    /// A headless kit frame: an ImGui context (imgui_frame_scope) at a display size, a current kit context with a
+    /// theme applied (Midnight by default), and frame() that runs a body inside one window covering the display.
+    /// </summary>
+    class kit_test_frame {
+        private:
+            conjure::editor::ui::imgui_frame_scope mScope;
+            conjure::editor::kit::kit_context mKit;
+            conjure::editor::kit::current_kit_scope mCurrent;
+            conjure::editor::kit::canary_report mCanary = {};
+
+        public:
+            explicit kit_test_frame(conjure::math::vec2 displaySize = conjure::math::vec2(800.0f, 600.0f));
+            ~kit_test_frame();
+
+            kit_test_frame(const kit_test_frame &) = delete;
+            kit_test_frame &operator=(const kit_test_frame &) = delete;
+            kit_test_frame(kit_test_frame &&) = delete;
+            kit_test_frame &operator=(kit_test_frame &&) = delete;
+
+        public:
+            /// <summary>
+            /// One frame: NewFrame, kit begin_frame, a borderless window "Kit" at the origin covering the display with
+            /// no padding, the body, kit end_frame and Render. Returns the window. The body is called in place, never
+            /// wrapped, so frame() adds no allocation of its own and a case may check that a steady frame allocates
+            /// nothing: a std::function allocates on libstdc++ and libc++ for a lambda with more than 16 bytes of
+            /// captures or any capture that is not trivially copyable, where MSVC's holds 48 bytes inline.
+            /// </summary>
+            template <typename BodyType>
+            ImGuiWindow *frame(BodyType &&body) {
+                ImGuiWindow *window = open_frame();
+                body();
+                close_frame();
+                return window;
+            }
+
+            /// <summary>
+            /// The mouse position and left button for the next frame.
+            /// </summary>
+            void set_mouse(const conjure::math::vec2 &position, bool leftDown);
+
+            /// <summary>
+            /// What the last frame's kit end_frame() counted (zero while the canary is off).
+            /// </summary>
+            [[nodiscard]] const conjure::editor::kit::canary_report &last_canary() const noexcept {
+                return mCanary;
+            }
+
+            [[nodiscard]] conjure::editor::kit::kit_context &kit() noexcept {
+                return mKit;
+            }
+
+            [[nodiscard]] conjure::editor::ui::imgui_frame_scope &scope() noexcept {
+                return mScope;
+            }
+
+        private:
+            /// <summary>
+            /// frame() up to its body: NewFrame, kit begin_frame and the window "Kit" begun. Returns the window.
+            /// </summary>
+            [[nodiscard]] ImGuiWindow *open_frame();
+
+            /// <summary>
+            /// frame() after its body: the window ended, kit end_frame (its canary report kept) and Render.
+            /// </summary>
+            void close_frame();
+    };
+
+    /// <summary>
+    /// Installs the stock-item counter's probe for its lifetime and turns on ImGui's item hooks in the current context.
+    /// A stock item is a labelled item ImGui reported through ItemInfo outside a kit widget, window registrations
+    /// excluded; kit items are those registered inside a kit widget.
+    /// </summary>
+    class kit_probe_scope final : public conjure::editor::kit::detail::item_probe {
+        private:
+            conjure::editor::kit::detail::item_probe *mPrevious = nullptr;
+            std::vector<std::string> mStockLabels = {};
+            conjure::u32 mStockItems = 0;
+            conjure::u32 mKitItems = 0;
+            conjure::u32 mItemAdds = 0;
+            conjure::u32 mWindowEvents = 0;
+            bool mHooksBefore = false;
+
+        public:
+            kit_probe_scope();
+            ~kit_probe_scope() override;
+
+            kit_probe_scope(const kit_probe_scope &) = delete;
+            kit_probe_scope &operator=(const kit_probe_scope &) = delete;
+            kit_probe_scope(kit_probe_scope &&) = delete;
+            kit_probe_scope &operator=(kit_probe_scope &&) = delete;
+
+        public:
+            void on_item(const conjure::editor::kit::detail::item_event &event) override;
+
+            /// <summary>
+            /// Forgets the counts so far (a new frame).
+            /// </summary>
+            void reset() noexcept;
+
+            [[nodiscard]] conjure::u32 stock_items() const noexcept {
+                return mStockItems;
+            }
+
+            [[nodiscard]] const std::vector<std::string> &stock_labels() const noexcept {
+                return mStockLabels;
+            }
+
+            [[nodiscard]] conjure::u32 kit_items() const noexcept {
+                return mKitItems;
+            }
+
+            [[nodiscard]] conjure::u32 item_adds() const noexcept {
+                return mItemAdds;
+            }
+
+            [[nodiscard]] conjure::u32 window_events() const noexcept {
+                return mWindowEvents;
+            }
+    };
+
+    /// <summary>
+    /// The vertices of a draw list in exactly this colour.
+    /// </summary>
+    [[nodiscard]] conjure::usize count_vertices(
+      const ImDrawList &drawList,
+      const conjure::editor::theme_colour &colour
+    );
+
+    /// <summary>
+    /// The bounding rectangle of the vertices of a draw list in exactly this colour (empty when there are none).
+    /// </summary>
+    [[nodiscard]] conjure::editor::kit::rect vertex_bounds(
+      const ImDrawList &drawList,
+      const conjure::editor::theme_colour &colour
+    );
+
+    /// <summary>
+    /// The bounding rectangle of the vertices from index 'first' to the end of a draw list (empty when there are none).
+    /// </summary>
+    [[nodiscard]] conjure::editor::kit::rect vertex_bounds_from(const ImDrawList &drawList, conjure::usize first);
+
+    /// <summary>
+    /// True when every edge of 'actual' lies within 'tolerance' of the same edge of 'expected': a rounded fill's
+    /// opaque vertices sit half a pixel inside its rectangle, anti-aliasing's fringe (transparent) outside it.
+    /// </summary>
+    [[nodiscard]] bool near(
+      const conjure::editor::kit::rect &actual,
+      const conjure::editor::kit::rect &expected,
+      conjure::f32 tolerance = 1.0f
+    ) noexcept;
+
+    /// <summary>
+    /// The last frame's draw data rasterised over opaque black (soft_raster, clip rectangles included) at the frame's
+    /// display size, with ImGui's font atlas registered for its glyphs and anti-aliased lines.
+    /// </summary>
+    [[nodiscard]] conjure::testing::soft_raster rasterise_last_frame(kit_test_frame &frame);
+
+    /// <summary>
+    /// The draw list of the kit test window of the last frame.
+    /// </summary>
+    [[nodiscard]] const ImDrawList &window_draw_list(const ImGuiWindow *window);
+
+    /// <summary>
+    /// Types UTF-8 text into the current ImGui context's input queue for the next frame.
+    /// </summary>
+    void type_text(const char *text);
+
+    /// <summary>
+    /// A key event for the next frame (down or up).
+    /// </summary>
+    void key(ImGuiKey which, bool down);
+
+    /// <summary>
+    /// The vertices of every window's draw list in the canary colour (magenta with an alpha other than 0 and 255),
+    /// the foreground and background lists included.
+    /// </summary>
+    [[nodiscard]] conjure::usize canary_vertices();
+}

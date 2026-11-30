@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "name": "Autumn",
+  "base": "dark",
+  "colours": {
+    "panel": "#211814", "head": "#2d1f18", "sunken": "#170f0c", "tabbar": "#1c130f", "menu": "#1f1410",
+    "line": "#3a2a22", "line2": "#120c09", "control": "#2e211a", "controlLine": "#4a372b",
+    "text": "#e3d3c6", "strong": "#f6ebe1", "muted": "#b29a88", "faint": "#85705f",
+    "accent": "#ef8a3a", "accentSoft": "#6a3416", "accentText": "#ffe3cc",
+    "play": "#fdcb57", "playSoft": "#4f3a10", "playText": "#ffe08a",
+    "persist": "#95c961", "persistSoft": "#2a3a17",
+    "prefab": "#e9a15a", "prefabSoft": "#3a2416", "prefabLine": "#6a3e20",
+    "script": "#d98ab6", "warning": "#ffb347", "error": "#ff6b6b",
+    "overlay": "#1c120dd9", "statusDim": "#ffd9b5", "frame": "#c9a48a"
+  },
+  "chrome": {
+    "title": {"linear": {"angle": 90, "stops": [["#2a130c", 0], ["#4a1f10", 0.45], ["#3a2410", 1]]}},
+    "toolbar": {"linear": {"angle": 180, "stops": [["#2c1d16", 0], ["#251812", 1]]}},
+    "status": {"linear": {"angle": 90, "stops": [["#7a2e10", 0], ["#b3531b", 0.4], ["#a65c09", 0.7], ["#8a4a14", 1]]},
+               "text": "#fff3e6"},
+    "viewportBackdrop": {"radial": {"centre": [0.5, 0.4], "stops": [["#3a2a20", 0], ["#231813", 0.7]]}},
+    "grid": "#ffbe8c0f", "gridMajor": "#ffbe8c1f"
+  },
+  "fonts": {"ui": "Inter", "mono": "Fira Code", "size": 13},
+  "metrics": {"rounding": 5, "density": "comfortable"}
+}

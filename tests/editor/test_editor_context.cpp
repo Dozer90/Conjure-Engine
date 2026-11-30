@@ -1,6 +1,7 @@
 #include "conjure/testing/doctest.h"
 
 #include "conjure/testing/log_capture.h"
+#include "conjure/testing/temp_directory.h"
 
 #include "editor_test_support.h"
 
@@ -16,18 +17,24 @@
 #include "conjure/editor/event_broadcaster.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/play_controller.h"
+#include "conjure/editor/protocol/loopback_transport.h"
 #include "conjure/editor/protocol/protocol_message.h"
+#include "conjure/editor/protocol/protocol_server.h"
+#include "conjure/editor/user_settings.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/project.h"
 #include "conjure/scene/scene_manager.h"
+#include "editor/core/protocol/stdio_transport.h"
 
+#include <chrono>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -522,6 +529,8 @@ TEST_SUITE("editor/editor_context") {
         CHECK(state.root().contains("port"));
         CHECK(state.root().contains("frame"));
         CHECK(state.root()["revision"].as_u64() == editor.context().revision());
+        CHECK(state.root().contains("clients"));
+        CHECK(state.root().contains("agents"));
         // No project is being asked about.
         REQUIRE(state.root().contains("trustPrompt"));
         CHECK(state.root()["trustPrompt"].is_null());
@@ -618,6 +627,38 @@ TEST_SUITE("editor/editor_context") {
         CHECK(std::string(shown.begin(), shown.end()) == key);
         CHECK(context.trust_prompt()->is_absolute());
         CHECK(context.describe_state().root()["trustPrompt"].as_string() == context.trust_prompt()->generic_string());
+    }
+
+    TEST_CASE("editor_context - describe_state counts every connection as clients and the agents among them") {
+        // The status bar counts agents; the AI session panel's in-process loopback client is a connection, not one.
+        editor_test::headless_editor editor = {};
+        protocol_server *original = editor.context().server();
+        event_broadcaster events = {};
+        protocol_server server(events);
+        editor.context().set_server(&server);
+        loopback_client panel = server.local_loopback().connect();
+        std::istringstream input = {};
+        std::ostringstream output = {};
+        CONJURE_REQUIRE_OK(server.add_transport(std::make_unique<stdio_transport>(input, output, false)));
+        std::vector<protocol_request> requests = {};
+        server.poll(requests);
+        REQUIRE(server.client_count() == 2);
+        REQUIRE(server.agent_count() == 1);
+        const core::json::document state = editor.context().describe_state();
+        CHECK(state.root()["clients"].as_u64() == 2);
+        CHECK(state.root()["agents"].as_u64() == 1);
+        // The stdio agent's input ended: only the panel's connection is left, and no agent.
+        server.poll(requests);
+        const core::json::document after = editor.context().describe_state();
+        CHECK(after.root()["clients"].as_u64() == 1);
+        CHECK(after.root()["agents"].as_u64() == 0);
+        // Without a server both are 0.
+        editor.context().set_server(nullptr);
+        const core::json::document none = editor.context().describe_state();
+        CHECK(none.root()["clients"].as_u64() == 0);
+        CHECK(none.root()["agents"].as_u64() == 0);
+        panel.disconnect();
+        editor.context().set_server(original);
     }
 
     TEST_CASE("editor_context - frame tasks tick until they finish") {
@@ -739,6 +780,20 @@ TEST_SUITE("editor/editor_context") {
             }
         }
         CHECK(found);
+
+        // A line carries the moment it was logged, as console.read's entries do.
+        editor.clear_events();
+        const std::chrono::system_clock::time_point logged(std::chrono::milliseconds(1'700'000'003'207));
+        context.console().push(core::log_level::ERR, "timed", "a timed line", logged);
+        editor.pump(1);
+        bool timed = false;
+        for (const protocol_event &event : editor.events()) {
+            if (event.name == "log" && event.data.root()["message"].as_string() == "a timed line") {
+                timed = true;
+                CHECK(event.data.root()["timeMs"].as_i64() == 1'700'000'003'207);
+            }
+        }
+        CHECK(timed);
     }
 
     TEST_CASE("editor_context - the selection emits selection.changed") {
@@ -966,5 +1021,61 @@ TEST_SUITE("editor/editor_context") {
             // rebind() destroyed the tasks of the old engine.
             CHECK(context.frame_task_count() == 0);
         }
+    }
+
+    TEST_CASE("editor_context - holds the user configuration folder and the settings loaded from it") {
+        const testing::temp_directory games = {};
+        editor_user_settings stored = {};
+        stored.activeTheme = "Autumn";
+        CONJURE_REQUIRE_OK(add_recent_project(stored, games.path() / "Grid Sweeper", "Grid Sweeper"));
+        editor_test::headless_editor_options options = {};
+        options.userSettingsJson = serialise_user_settings(stored);
+        editor_test::headless_editor editor(options);
+        CHECK(editor.context().user_config_directory() == editor.user_config_directory().lexically_normal());
+        CHECK(editor.context().user_settings() == stored);
+    }
+
+    TEST_CASE("editor_context - without a settings file the user settings are the defaults") {
+        editor_test::headless_editor editor = {};
+        CHECK(editor.context().user_config_directory() == editor.user_config_directory().lexically_normal());
+        CHECK(editor.context().user_settings() == editor_user_settings{});
+    }
+
+    TEST_CASE("editor_context - set_user_config_directory and set_user_settings replace what the context holds") {
+        editor_test::headless_editor editor = {};
+        const testing::temp_directory other = {};
+        editor_user_settings settings = {};
+        settings.activeTheme = "Synthwave";
+        CONJURE_REQUIRE_OK(add_recent_project(settings, other.path() / "game", "Game"));
+        editor.context().set_user_config_directory(other.path());
+        editor.context().set_user_settings(settings);
+        CHECK(editor.context().user_config_directory() == other.path());
+        CHECK(editor.context().user_settings() == settings);
+        // The mutable accessor changes the context's copy; nothing is written.
+        editor.context().user_settings().activeTheme = "Aurora";
+        CHECK(editor.context().user_settings().activeTheme == "Aurora");
+        editor.context().set_user_config_directory({});
+        CHECK(editor.context().user_config_directory().empty());
+        CHECK_FALSE(std::filesystem::exists(other.file("editor_settings.json")));
+    }
+
+    TEST_CASE("editor_context - the user configuration survives the rebind of a project.open restart") {
+        editor_test::headless_editor editor = {};
+        editor.context().user_settings().activeTheme = "High contrast";
+        const std::filesystem::path folder = editor.context().user_config_directory();
+        const std::filesystem::path other = editor.project_directory() / "other_project";
+        std::error_code ignored = {};
+        std::filesystem::create_directories(other / "assets", ignored);
+        CONJURE_REQUIRE_OK(
+          core::json::object({{"schema_version", 1}, {"name", "other"}, {"assets_root", "assets"}})
+            .write_file(other / "project.json", true)
+        );
+        editor.trust_project(other);
+        CONJURE_REQUIRE_OK(editor.application().request_open_project(other));
+        editor.pump(1);
+        REQUIRE(editor.context().project() != nullptr);
+        CHECK(editor.context().project()->description().name == "other");
+        CHECK(editor.context().user_config_directory() == folder);
+        CHECK(editor.context().user_settings().activeTheme == "High contrast");
     }
 }

@@ -6,6 +6,7 @@
 #include "editor_test_support.h"
 
 #include "conjure/core/json/document.h"
+#include "conjure/core/log.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/editor_application.h"
 #include "conjure/editor/editor_error.h"
@@ -14,12 +15,14 @@
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/project_trust.h"
 #include "conjure/editor/protocol/protocol_message.h"
+#include "conjure/editor/user_settings.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/application_desc.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/exit_code.h"
 #include "conjure/engine/project.h"
+#include "conjure/platform/user_directories.h"
 
 #if defined(CONJURE_EDITOR_TEST_HAS_BINDINGS) && CONJURE_EDITOR_TEST_HAS_BINDINGS
     #include "conjure/testing/test_environment.h"
@@ -36,7 +39,9 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <initializer_list>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <span>
@@ -57,33 +62,34 @@ using editor_test::write_project;
 namespace {
 
     /// <summary>
+    /// The user configuration folder of a case: inside its scratch folder, never the user's own.
+    /// </summary>
+    [[nodiscard]] std::filesystem::path user_config_in(const testing::temp_directory &scratch) {
+        return scratch.path() / "user_config";
+    }
+
+    /// <summary>
     /// The options of a headless `--project <project> --trust-project --exec <commands>` run without a protocol
-    /// server.
+    /// server, whose user configuration folder lies in 'scratch'.
     /// </summary>
     [[nodiscard]] editor_options exec_options(
+      const testing::temp_directory &scratch,
       const std::filesystem::path &project,
       const std::filesystem::path &commands
     ) {
-        editor_options options = {};
-        options.headless = true;
-        options.aiPort = u16{0};
+        editor_options options = editor_test::scratch_editor_options(user_config_in(scratch));
         options.projectPath = project;
         options.trustProject = true;
         options.execFile = commands;
-        options.engineArguments = {"--log-level", "warn"};
         return options;
     }
 
     /// <summary>
-    /// The options of a headless editor without a protocol server and without a project: the cases about project
-    /// trust add what they are about.
+    /// The options of a headless editor without a protocol server and without a project, whose user configuration
+    /// folder lies in 'scratch': the cases about project trust add what they are about.
     /// </summary>
-    [[nodiscard]] editor_options bare_options() {
-        editor_options options = {};
-        options.headless = true;
-        options.aiPort = u16{0};
-        options.engineArguments = {"--log-level", "warn"};
-        return options;
+    [[nodiscard]] editor_options bare_options(const testing::temp_directory &scratch) {
+        return editor_test::scratch_editor_options(user_config_in(scratch));
     }
 
     /// <summary>
@@ -128,6 +134,17 @@ namespace {
         request.name = std::string(command);
         request.args = std::move(args);
         return application.context().dispatcher().execute(request);
+    }
+
+    /// <summary>
+    /// The WARN messages a capture holds that are about the recent-projects list.
+    /// </summary>
+    [[nodiscard]] usize recent_project_warnings(testing::log_capture &logs) {
+        usize count = 0;
+        for (const std::string &message : logs.messages(core::log_level::WARN)) {
+            count += message.find("recent projects") != std::string::npos ? 1u : 0u;
+        }
+        return count;
     }
 
 #if defined(CONJURE_EDITOR_TEST_HAS_BINDINGS) && CONJURE_EDITOR_TEST_HAS_BINDINGS
@@ -258,17 +275,16 @@ TEST_SUITE("editor/editor_application") {
         testing::log_capture logs = {};
         testing::temp_directory directory = {};
         write_project(directory.path(), "app_test");
-        editor_options options = {};
-        options.headless = true;
-        options.aiPort = u16{0};
+        editor_options options = editor_test::scratch_editor_options(user_config_in(directory));
         options.projectPath = directory.path();
         options.trustProject = true;
-        options.engineArguments = {"--log-level", "warn"};
         editor_application application = {};
         CHECK_FALSE(application.is_initialised());
         CONJURE_REQUIRE_OK(application.initialise(options, {}));
         CHECK(application.is_initialised());
         CHECK(application.options().headless);
+        // The scratch folder of the case, never the user's own.
+        CHECK(application.context().user_config_directory() == user_config_in(directory));
         CHECK(application.context().has_project());
         CHECK(application.server().is_running());
         CHECK(application.server().bound_port() == 0);
@@ -300,21 +316,16 @@ TEST_SUITE("editor/editor_application") {
         testing::log_capture logs = {};
         logs.allow_errors();
         testing::temp_directory directory = {};
-        editor_options missing = {};
-        missing.headless = true;
-        missing.aiPort = u16{0};
+        editor_options missing = editor_test::scratch_editor_options(user_config_in(directory));
         missing.projectPath = directory.path() / "nowhere";
         editor_application failed = {};
         CHECK_FALSE(failed.initialise(missing, {}).has_value());
         CHECK_FALSE(failed.is_initialised());
 
         write_project(directory.path(), "twice");
-        editor_options options = {};
-        options.headless = true;
-        options.aiPort = u16{0};
+        editor_options options = editor_test::scratch_editor_options(user_config_in(directory));
         options.projectPath = directory.path();
         options.trustProject = true;
-        options.engineArguments = {"--log-level", "warn"};
         editor_application application = {};
         CONJURE_REQUIRE_OK(application.initialise(options, {}));
         CONJURE_CHECK_ERROR(application.initialise(options, {}), protocol_error_code::INVALID_REQUEST);
@@ -424,14 +435,8 @@ TEST_SUITE("editor/editor_application") {
             stream << R"([{"id":1,"cmd":"scene.new","args":{"name":"s"}},{"id":2,"cmd":"entity.create",)"
             R"("args":{"name":"a"}}])";
         }
-        editor_options options = {};
-        options.headless = true;
-        options.aiPort = u16{0};
-        options.projectPath = directory.path();
-        options.trustProject = true;
-        options.execFile = commands;
+        editor_options options = exec_options(directory, directory.path(), commands);
         options.outputFile = directory.file("out.ndjson");
-        options.engineArguments = {"--log-level", "warn"};
         editor_application application = {};
         CONJURE_REQUIRE_OK(application.initialise(options, {}));
         CHECK(application.run() == 0);
@@ -450,7 +455,7 @@ TEST_SUITE("editor/editor_application") {
           "commands.json",
           R"([{"cmd":"scene.new","args":{"name":"s","path":"scenes/never"}},{"cmd":"scene.save"}])"
         );
-        editor_options options = exec_options(directory.path(), commands);
+        editor_options options = exec_options(directory, directory.path(), commands);
         // A directory where the output file should be.
         options.outputFile = directory.path() / "assets";
         editor_application application = {};
@@ -473,7 +478,10 @@ TEST_SUITE("editor/editor_application") {
         SUBCASE("a file that does not exist") {
             const std::filesystem::path missing = directory.file("missing.json");
             editor_application application = {};
-            const core::result<void> initialised = application.initialise(exec_options(directory.path(), missing), {});
+            const core::result<void> initialised = application.initialise(
+              exec_options(directory, directory.path(), missing),
+              {}
+            );
             // BAD_ARGUMENTS is what conjure_editor's main turns into exit code 3.
             CONJURE_CHECK_ERROR(initialised, engine::engine_error::BAD_ARGUMENTS);
             REQUIRE_FALSE(initialised.has_value());
@@ -490,7 +498,7 @@ TEST_SUITE("editor/editor_application") {
             );
             editor_application application = {};
             const core::result<void> initialised = application.initialise(
-              exec_options(directory.path(), malformed),
+              exec_options(directory, directory.path(), malformed),
               {}
             );
             CONJURE_CHECK_ERROR(initialised, engine::engine_error::BAD_ARGUMENTS);
@@ -503,7 +511,7 @@ TEST_SUITE("editor/editor_application") {
         SUBCASE("a directory") {
             editor_application application = {};
             const core::result<void> initialised = application.initialise(
-              exec_options(directory.path(), directory.path() / "assets"),
+              exec_options(directory, directory.path(), directory.path() / "assets"),
               {}
             );
             CONJURE_CHECK_ERROR(initialised, engine::engine_error::BAD_ARGUMENTS);
@@ -514,7 +522,7 @@ TEST_SUITE("editor/editor_application") {
               "commands.json",
               R"([{"cmd":"editor.state"}])"
             );
-            editor_options options = exec_options(directory.path(), commands);
+            editor_options options = exec_options(directory, directory.path(), commands);
             options.outputFile = directory.file("out.ndjson");
             editor_application application = {};
             CONJURE_REQUIRE_OK(application.initialise(options, {}));
@@ -536,7 +544,7 @@ TEST_SUITE("editor/editor_application") {
 
         // An unknown option and an unusable command file: the option is what is reported.
         write_project(directory.path() / "good", "good");
-        editor_options badFlag = exec_options(directory.path() / "good", missing);
+        editor_options badFlag = exec_options(directory, directory.path() / "good", missing);
         badFlag.engineArguments.emplace_back("--bogus-flag");
         editor_application first = {};
         const core::result<void> flagged = first.initialise(badFlag, {});
@@ -547,7 +555,10 @@ TEST_SUITE("editor/editor_application") {
 
         // A missing project and an unusable command file: a project failure (exit 2), not a bad argument.
         editor_application second = {};
-        const core::result<void> noProject = second.initialise(exec_options(directory.path() / "nowhere", missing), {});
+        const core::result<void> noProject = second.initialise(
+          exec_options(directory, directory.path() / "nowhere", missing),
+          {}
+        );
         CONJURE_CHECK_ERROR(noProject, engine::engine_error::PROJECT_NOT_FOUND);
     }
 
@@ -555,7 +566,7 @@ TEST_SUITE("editor/editor_application") {
         testing::log_capture logs = {};
         testing::temp_directory directory = {};
         write_project(directory.path() / "project", "export_wins");
-        editor_options options = exec_options(directory.path() / "project", directory.file("missing.json"));
+        editor_options options = exec_options(directory, directory.path() / "project", directory.file("missing.json"));
         options.exportDirectory = directory.path() / "exported";
         editor_application application = {};
         // run() would export and never look at the command file, so the missing file is not an error here.
@@ -580,7 +591,7 @@ TEST_SUITE("editor/editor_application") {
             refused = false;
         }
         write_project(directory.path() / "project", "no_scripting_export", extraMembers);
-        editor_options options = bare_options();
+        editor_options options = bare_options(directory);
         options.projectPath = directory.path() / "project";
         options.trustProject = true;
         options.exportDirectory = exported;
@@ -623,7 +634,7 @@ TEST_SUITE("editor/editor_application") {
           R"([{"id":"new","cmd":"scene.new","args":{"name":"main","path":"scenes/main"}},)"
           R"({"id":"entity","cmd":"entity.create","args":{"name":"Repaired"}},{"id":"save","cmd":"scene.save"}])"
         );
-        editor_options options = exec_options(directory.path(), repair);
+        editor_options options = exec_options(directory, directory.path(), repair);
         options.outputFile = directory.file("repair.ndjson");
         {
             editor_application application = {};
@@ -658,7 +669,7 @@ TEST_SUITE("editor/editor_application") {
           "check.json",
           R"([{"id":"find","cmd":"entity.find","args":{"name":"Repaired"}}])"
         );
-        editor_options again = exec_options(directory.path(), check);
+        editor_options again = exec_options(directory, directory.path(), check);
         again.outputFile = directory.file("check.ndjson");
         editor_application application = {};
         CONJURE_REQUIRE_OK(application.initialise(again, {}));
@@ -683,7 +694,7 @@ TEST_SUITE("editor/editor_application") {
           R"([{"cmd":"editor.state"},{"cmd":"scene.new","args":{"name":"fresh"}},)"
           R"({"cmd":"entity.create","args":{"name":"a"}}])"
         );
-        editor_options options = exec_options(directory.path(), commands);
+        editor_options options = exec_options(directory, directory.path(), commands);
         options.outputFile = directory.file("out.ndjson");
         editor_application application = {};
         CONJURE_REQUIRE_OK(application.initialise(options, {}));
@@ -785,7 +796,7 @@ TEST_SUITE("editor/editor_application") {
         testing::temp_directory directory = {};
         const std::filesystem::path project = directory.path() / "downloaded";
         write_project(project, "downloaded");
-        editor_options options = bare_options();
+        editor_options options = bare_options(directory);
         options.headless = false;
         options.projectPath = project;
         project_trust trust = {};
@@ -852,7 +863,7 @@ TEST_SUITE("editor/editor_application") {
         write_project(project, "downloaded");
         // The asset cache under .conjure/ is the trace an engine start leaves in a project.
         const std::filesystem::path engineTrace = project / ".conjure";
-        editor_options options = bare_options();
+        editor_options options = bare_options(directory);
         options.projectPath = project;
         SUBCASE("a headless server") {
         }
@@ -894,7 +905,7 @@ TEST_SUITE("editor/editor_application") {
         const std::filesystem::path project = directory.path() / "project";
         write_project(project, "trusted_once");
         const std::filesystem::path store = directory.file("state/trusted_projects.json");
-        editor_options options = bare_options();
+        editor_options options = bare_options(directory);
         options.projectPath = project;
         options.trustStoreFile = store;
         options.trustProject = true;
@@ -932,7 +943,7 @@ TEST_SUITE("editor/editor_application") {
         const core::json::document path = core::json::object({{"path", project.generic_string()}});
         {
             // No project at the start: project.trust is the explicit answer, project.open follows it.
-            editor_options options = bare_options();
+            editor_options options = bare_options(directory);
             options.trustStoreFile = store;
             editor_application application = {};
             CONJURE_REQUIRE_OK(application.initialise(options, {}));
@@ -947,7 +958,7 @@ TEST_SUITE("editor/editor_application") {
             CHECK(application.context().project()->description().name == "remembered");
             application.shutdown();
         }
-        editor_options options = bare_options();
+        editor_options options = bare_options(directory);
         options.projectPath = project;
         options.trustStoreFile = store;
         {
@@ -1129,7 +1140,7 @@ TEST_SUITE("editor/editor_application") {
         testing::temp_directory directory("editor_log_file_refused");
         const std::filesystem::path logFile = directory.path() / "editor.log";
         write_project(directory.path() / "project", "refused");
-        editor_options options = bare_options();
+        editor_options options = bare_options(directory);
         options.engineArguments.emplace_back("--log-file");
         options.engineArguments.push_back(logFile.generic_string());
 
@@ -1160,6 +1171,428 @@ TEST_SUITE("editor/editor_application") {
     TEST_CASE("editor_application - run without initialise reports INIT_FAILURE") {
         editor_application application = {};
         CHECK(application.run() == static_cast<int>(engine::exit_code::INIT_FAILURE));
+    }
+
+    TEST_CASE("editor_application::records_recent_projects - only a windowed editor run by a person records") {
+        editor_options options = {};
+        CHECK(editor_application::records_recent_projects(options));
+        options.projectPath = "game";
+        options.userConfigDirectory = "config";
+        CHECK(editor_application::records_recent_projects(options));
+
+        editor_options headless = {};
+        headless.headless = true;
+        CHECK_FALSE(editor_application::records_recent_projects(headless));
+        editor_options exec = {};
+        exec.execFile = "commands.json";
+        CHECK_FALSE(editor_application::records_recent_projects(exec));
+        editor_options exported = {};
+        exported.projectPath = "game";
+        exported.exportDirectory = "out";
+        CHECK_FALSE(editor_application::records_recent_projects(exported));
+
+        // recordRecentProjects, when set, decides either way.
+        headless.recordRecentProjects = true;
+        CHECK(editor_application::records_recent_projects(headless));
+        options.recordRecentProjects = false;
+        CHECK_FALSE(editor_application::records_recent_projects(options));
+    }
+
+    TEST_CASE("editor_application::falls_back_to_start_screen - only a windowed editor run by a person falls back") {
+        editor_options windowed = {};
+        windowed.projectPath = "game";
+        windowed.aiStdio = true;
+        CHECK(editor_application::falls_back_to_start_screen(windowed));
+
+        editor_options headless = {};
+        headless.headless = true;
+        CHECK_FALSE(editor_application::falls_back_to_start_screen(headless));
+        editor_options exec = {};
+        exec.execFile = "commands.json";
+        CHECK_FALSE(editor_application::falls_back_to_start_screen(exec));
+        editor_options exported = {};
+        exported.exportDirectory = "out";
+        CHECK_FALSE(editor_application::falls_back_to_start_screen(exported));
+
+        // fallBackToStartScreen, when set, decides either way.
+        headless.fallBackToStartScreen = true;
+        CHECK(editor_application::falls_back_to_start_screen(headless));
+        windowed.fallBackToStartScreen = false;
+        CHECK_FALSE(editor_application::falls_back_to_start_screen(windowed));
+    }
+
+    TEST_CASE("editor_application - a session that falls back starts without a project when --project cannot be "
+      "opened, and says why") {
+        testing::log_capture logs = {};
+        testing::temp_directory directory = {};
+        editor_options options = editor_test::scratch_editor_options(user_config_in(directory));
+        options.fallBackToStartScreen = true;
+        std::string reason = "";
+        SUBCASE("a folder without project.json") {
+            options.projectPath = directory.path() / "nowhere";
+            reason = "no project.json in";
+        }
+        SUBCASE("a project.json that does not parse") {
+            options.projectPath = directory.path() / "broken";
+            CONJURE_REQUIRE_OK(directory.write_text("broken/project.json", "{ \"schema_version\": 1, "));
+            reason = "could not be opened: ";
+        }
+        SUBCASE("project settings that do not validate even without an engine flag") {
+            // A frame delta cap below the fixed step, as the F079 process case writes it.
+            options.projectPath = directory.path() / "invalid";
+            write_project(
+              options.projectPath,
+              "invalid",
+              R"("time": { "fixed_hz": 60, "max_frame_delta_seconds": 0.001 })"
+            );
+            reason = "maxFrameDeltaSeconds";
+        }
+        CAPTURE(reason);
+        const std::string folder = options.projectPath.generic_string();
+        editor_application application = {};
+        CONJURE_REQUIRE_OK(application.initialise(options, {}));
+        logs.allow_errors();
+        CHECK(application.is_initialised());
+        CHECK(application.context().project() == nullptr);
+        CHECK(application.options().projectPath.empty());
+        CHECK(application.startup_problem().starts_with(std::format("The project '{}' could not be opened: ", folder)));
+        CHECK(application.startup_problem().find(reason) != std::string::npos);
+        REQUIRE(application.context().host() == &application);
+        CHECK(application.context().host()->startup_problem() == application.startup_problem());
+        // One ERROR, also naming the folder; the session itself runs.
+        CHECK(logs.count(core::log_level::ERR) == 1);
+        CHECK(logs.contains(core::log_level::ERR, folder));
+        CONJURE_REQUIRE_OK(application.pump_frame());
+
+        // Opening a project from the start screen moves on: the problem is not repeated.
+        const std::filesystem::path good = directory.path() / "good";
+        write_project(good, "good");
+        CONJURE_REQUIRE_OK(application.trust().trust(good, false, "test"));
+        CONJURE_REQUIRE_OK(application.request_open_project(good));
+        CONJURE_REQUIRE_OK(application.pump_frame());
+        REQUIRE(application.context().project() != nullptr);
+        CHECK(application.context().project()->description().name == "good");
+        CHECK(application.startup_problem().empty());
+        application.shutdown();
+    }
+
+    TEST_CASE("editor_application - --headless, --exec and --export still fail the start when --project cannot be "
+      "opened") {
+        testing::log_capture logs = {};
+        testing::temp_directory directory = {};
+        editor_options headless = editor_test::scratch_editor_options(user_config_in(directory));
+        headless.projectPath = directory.path() / "nowhere";
+        editor_options exec = headless;
+        exec.execFile = directory.path() / "commands.json";
+        editor_options exported = headless;
+        exported.exportDirectory = directory.path() / "out";
+        for (const editor_options &options : {headless, exec, exported}) {
+            editor_application application = {};
+            CONJURE_CHECK_ERROR(application.initialise(options, {}), engine::engine_error::PROJECT_NOT_FOUND);
+            CHECK_FALSE(application.is_initialised());
+            CHECK(application.startup_problem().empty());
+        }
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("editor_application - a session that falls back still fails the start for the fault of a flag") {
+        testing::log_capture logs = {};
+        testing::temp_directory directory = {};
+        editor_options options = editor_test::scratch_editor_options(user_config_in(directory));
+        options.fallBackToStartScreen = true;
+        SUBCASE("an unknown option, with a project that cannot be opened") {
+            options.projectPath = directory.path() / "nowhere";
+            options.engineArguments.emplace_back("--bogus-flag");
+            editor_application application = {};
+            CONJURE_CHECK_ERROR(application.initialise(options, {}), engine::engine_error::BAD_ARGUMENTS);
+            CHECK(application.startup_problem().empty());
+        }
+        SUBCASE("a flag that makes the configuration invalid, with a project that opens") {
+            // Above core::jobs::MAX_WORKER_COUNT; the project alone validates.
+            options.projectPath = directory.path() / "game";
+            write_project(options.projectPath, "game");
+            options.engineArguments.emplace_back("--jobs");
+            options.engineArguments.emplace_back("100000");
+            editor_application application = {};
+            CONJURE_CHECK_ERROR(application.initialise(options, {}), engine::engine_error::INVALID_CONFIG);
+            CHECK(application.startup_problem().empty());
+        }
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("editor_application - a session that falls back still refuses a project nobody answered for where "
+      "nobody can be asked") {
+        // The start screen takes a project that cannot be opened, not one that may not be (decision D27): a
+        // headless session that falls back refuses an untrusted project that opens, and asks about none.
+        testing::log_capture logs = {};
+        testing::temp_directory directory = {};
+        editor_options options = editor_test::scratch_editor_options(user_config_in(directory));
+        options.fallBackToStartScreen = true;
+        options.projectPath = directory.path() / "game";
+        write_project(options.projectPath, "game");
+        editor_application application = {};
+        CONJURE_CHECK_ERROR(application.initialise(options, {}), protocol_error_code::PROJECT_NOT_TRUSTED);
+        CHECK_FALSE(application.is_initialised());
+        CHECK(application.startup_problem().empty());
+        CHECK(application.trust().state_of(options.projectPath) == trust_state::UNTRUSTED);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("editor_application::user_config_directory_for - --user-config wins, absolute and lexically normal") {
+        testing::log_capture logs = {};
+        testing::temp_directory directory = {};
+        editor_options options = {};
+        options.userConfigDirectory = directory.path() / "portable" / "." / "config" / "";
+        CHECK(editor_application::user_config_directory_for(options) == (directory.path() / "portable" / "config"));
+
+        std::error_code error = {};
+        const std::filesystem::path working = std::filesystem::current_path(error);
+        REQUIRE_FALSE(error);
+        options.userConfigDirectory = std::filesystem::path("portable") / "config";
+        const std::filesystem::path relative = editor_application::user_config_directory_for(options);
+        CHECK(relative.is_absolute());
+        CHECK(relative == (working / "portable" / "config").lexically_normal());
+        CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("editor_application::user_config_directory_for - without --user-config the platform's folder") {
+        testing::log_capture logs = {};
+        const editor_options options = {};
+        const std::filesystem::path chosen = editor_application::user_config_directory_for(options);
+        const core::result<std::filesystem::path> platformFolder = platform::user_config_directory();
+        if (platformFolder.has_value()) {
+            CHECK(chosen == platformFolder.value());
+            CHECK(logs.count(core::log_level::WARN) == 0);
+        } else {
+            // No home on this machine: the editor keeps its settings in memory and says so once.
+            CHECK(chosen.empty());
+            CHECK(logs.count(core::log_level::WARN) == 1);
+        }
+    }
+
+    TEST_CASE("editor_application - a headless session loads the user settings and never records a project") {
+        const testing::temp_directory games = {};
+        editor_user_settings stored = {};
+        stored.activeTheme = "Deep Ocean";
+        CONJURE_REQUIRE_OK(add_recent_project(stored, games.path() / "older", "Older"));
+        const std::string text = serialise_user_settings(stored);
+        editor_test::headless_editor_options options = {};
+        options.userSettingsJson = text;
+        editor_test::headless_editor editor(options);
+        CHECK(editor.context().user_settings() == stored);
+
+        // The start over a project and a project.open restart both leave the list and the file alone headless.
+        const std::filesystem::path other = editor.project_directory() / "other";
+        write_project(other, "other");
+        editor.trust_project(other);
+        CONJURE_REQUIRE_OK(editor.application().request_open_project(other));
+        editor.pump(1);
+        REQUIRE(editor.context().project() != nullptr);
+        CHECK(editor.context().project()->description().name == "other");
+        CHECK(editor.context().user_settings() == stored);
+        std::ifstream stream(editor.user_config_directory() / USER_SETTINGS_FILE_NAME, std::ios::binary);
+        const std::string after((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+        CHECK(after == text);
+    }
+
+    TEST_CASE("editor_application - a headless session without a settings file writes none") {
+        editor_test::headless_editor editor = {};
+        CHECK(editor.context().user_settings() == editor_user_settings{});
+        editor.pump(2);
+        std::error_code error = {};
+        CHECK(std::filesystem::is_empty(editor.user_config_directory(), error));
+    }
+
+    TEST_CASE("editor_application - a malformed user settings file is one WARN and the defaults, never a failure") {
+        editor_test::headless_editor_options options = {};
+        options.userSettingsJson = R"({"activeTheme": 42})";
+        editor_test::headless_editor editor(options);
+        CHECK(editor.context().user_settings() == editor_user_settings{});
+        usize settingsWarnings = 0;
+        for (const std::string &message : editor.log().messages(core::log_level::WARN)) {
+            settingsWarnings += message.find("editor_settings.json") != std::string::npos ? 1u : 0u;
+        }
+        CHECK(settingsWarnings == 1);
+        // Loading leaves the file as it is: only a save copies it aside.
+        std::error_code error = {};
+        CHECK_FALSE(std::filesystem::exists(editor.user_config_directory() / USER_SETTINGS_BACKUP_FILE_NAME, error));
+    }
+
+    TEST_CASE("editor_application - a --user-config that is a file starts with the default settings") {
+        testing::log_capture logs = {};
+        testing::temp_directory directory = {};
+        write_project(directory.path(), "config_is_a_file");
+        CONJURE_REQUIRE_OK(directory.write_text("not_a_folder", "plain text"));
+        editor_options options = editor_test::scratch_editor_options(directory.file("not_a_folder"));
+        options.projectPath = directory.path();
+        options.trustProject = true;
+        editor_application application = {};
+        CONJURE_REQUIRE_OK(application.initialise(options, {}));
+        CHECK(application.context().user_config_directory() == directory.file("not_a_folder"));
+        CHECK(application.context().user_settings() == editor_user_settings{});
+        application.shutdown();
+    }
+
+    TEST_CASE("editor_application - a session that records lists the project it starts on first, in the file and in "
+      "memory") {
+        const testing::temp_directory games = {};
+        editor_user_settings stored = {};
+        stored.activeTheme = "Deep Ocean";
+        CONJURE_REQUIRE_OK(add_recent_project(stored, games.path() / "older", "Older"));
+        editor_test::headless_editor_options options = {};
+        options.recordRecentProjects = true;
+        options.projectName = "started";
+        options.userSettingsJson = serialise_user_settings(stored);
+        editor_test::headless_editor editor(options);
+        REQUIRE(editor.context().project() != nullptr);
+
+        // The project's own root, absolute and lexically normal, in front of the entry the file held.
+        const std::filesystem::path root = editor.context().project()->root_directory();
+        CHECK(root.is_absolute());
+        const std::vector<recent_project> expected = {
+          {root, "started"},
+          {(games.path() / "older").lexically_normal(), "Older"},
+        };
+        CHECK(editor.context().user_settings().recentProjects == expected);
+        CHECK(editor.context().user_settings().activeTheme == "Deep Ocean");
+        const user_settings_load file = load_user_settings(editor.user_config_directory());
+        CHECK(file.state == user_settings_state::LOADED);
+        CHECK(file.settings.recentProjects == expected);
+        CHECK(file.settings.activeTheme == "Deep Ocean");
+        CHECK(recent_project_warnings(editor.log()) == 0);
+    }
+
+    TEST_CASE("editor_application - a session that records puts each project a project.open switches to first and "
+      "keeps its own theme") {
+        editor_test::headless_editor_options options = {};
+        options.recordRecentProjects = true;
+        options.projectName = "started";
+        editor_test::headless_editor editor(options);
+        REQUIRE(editor.context().project() != nullptr);
+        const std::filesystem::path started = editor.context().project()->root_directory();
+
+        // Meanwhile this editor's theme changes in memory only, and another editor saves another theme and records
+        // a project of its own.
+        editor.context().user_settings().activeTheme = "Synthwave";
+        const testing::temp_directory games = {};
+        const std::filesystem::path elsewhere = (games.path() / "elsewhere").lexically_normal();
+        const core::result<editor_user_settings> otherEditor = update_user_settings(
+          editor.user_config_directory(),
+          [&elsewhere](editor_user_settings &file) {
+              file.activeTheme = "Autumn";
+              CHECK(add_recent_project(file, elsewhere, "Elsewhere").has_value());
+          }
+        );
+        CONJURE_REQUIRE_OK(otherEditor);
+
+        const std::filesystem::path other = editor.project_directory() / "other";
+        write_project(other, "other");
+        editor.trust_project(other);
+        CONJURE_REQUIRE_OK(editor.application().request_open_project(other));
+        editor.pump(1);
+        REQUIRE(editor.context().project() != nullptr);
+        REQUIRE(editor.context().project()->description().name == "other");
+
+        // The list is the file's, with the new project in front; the theme stays this editor's own.
+        const std::vector<recent_project> expected = {
+          {editor.context().project()->root_directory(), "other"},
+          {elsewhere, "Elsewhere"},
+          {started, "started"},
+        };
+        CHECK(editor.context().user_settings().recentProjects == expected);
+        CHECK(editor.context().user_settings().activeTheme == "Synthwave");
+        const user_settings_load file = load_user_settings(editor.user_config_directory());
+        CHECK(file.settings.recentProjects == expected);
+        CHECK(file.settings.activeTheme == "Autumn");
+    }
+
+    TEST_CASE("editor_application - a project.open that fails and falls back to the previous project records "
+      "nothing") {
+        editor_test::headless_editor_options options = {};
+        options.recordRecentProjects = true;
+        options.projectName = "started";
+        editor_test::headless_editor editor(options);
+        REQUIRE(editor.context().project() != nullptr);
+        const std::filesystem::path started = editor.context().project()->root_directory();
+        // Another editor records a project after this one started, so the start project is no longer first in the
+        // file: recording it again would show.
+        const testing::temp_directory games = {};
+        const std::filesystem::path elsewhere = (games.path() / "elsewhere").lexically_normal();
+        CONJURE_REQUIRE_OK(record_recent_project(editor.user_config_directory(), elsewhere, "Elsewhere"));
+
+        // project.json is valid when project.open checks it and broken when the restart reads it.
+        const std::filesystem::path broken = editor.project_directory() / "broken";
+        write_project(broken, "broken");
+        editor.trust_project(broken);
+        CONJURE_REQUIRE_OK(editor.application().request_open_project(broken));
+        {
+            std::ofstream stream(broken / "project.json", std::ios::binary | std::ios::trunc);
+            REQUIRE(stream.is_open());
+            stream << "{ not json";
+        }
+        editor.log().allow_errors();
+        editor.pump(1);
+        REQUIRE(editor.context().project() != nullptr);
+        CHECK(editor.context().project()->description().name == "started");
+
+        const std::vector<recent_project> inMemory = {{started, "started"}};
+        CHECK(editor.context().user_settings().recentProjects == inMemory);
+        const std::vector<recent_project> inFile = {{elsewhere, "Elsewhere"}, {started, "started"}};
+        CHECK(load_user_settings(editor.user_config_directory()).settings.recentProjects == inFile);
+    }
+
+    TEST_CASE("editor_application - a recording session whose settings file cannot be written warns once and lists "
+      "the project in memory") {
+        testing::log_capture logs = {};
+        testing::temp_directory directory = {};
+        write_project(directory.path(), "unwritable");
+        // A file where the folder belongs: nothing can be saved under it.
+        CONJURE_REQUIRE_OK(directory.write_text("not_a_folder", "plain text"));
+        editor_options options = editor_test::scratch_editor_options(directory.file("not_a_folder"));
+        options.projectPath = directory.path();
+        options.trustProject = true;
+        options.recordRecentProjects = true;
+        editor_application application = {};
+        CONJURE_REQUIRE_OK(application.initialise(options, {}));
+        CHECK(recent_project_warnings(logs) == 1);
+        REQUIRE(application.context().project() != nullptr);
+        const std::vector<recent_project> expected = {
+          {application.context().project()->root_directory(), "unwritable"},
+        };
+        CHECK(application.context().user_settings().recentProjects == expected);
+        CHECK(application.context().user_settings().activeTheme == DEFAULT_THEME_NAME);
+        CHECK(editor_test::read_text_file(directory.file("not_a_folder")) == "plain text");
+        application.shutdown();
+    }
+
+    TEST_CASE("editor_application - a recording session without a user configuration folder lists projects in memory "
+      "only") {
+        editor_test::headless_editor_options options = {};
+        options.recordRecentProjects = true;
+        options.projectName = "started";
+        editor_test::headless_editor editor(options);
+        REQUIRE(editor.context().project() != nullptr);
+        const std::filesystem::path started = editor.context().project()->root_directory();
+        const std::string fileBefore = editor_test::read_text_file(
+          editor.user_config_directory() / USER_SETTINGS_FILE_NAME
+        );
+
+        // As when no folder could be resolved (user_config_directory_for warned): a project.open is listed all the
+        // same, by this session alone, without a further WARN.
+        editor.context().set_user_config_directory({});
+        const std::filesystem::path other = editor.project_directory() / "other";
+        write_project(other, "other");
+        editor.trust_project(other);
+        CONJURE_REQUIRE_OK(editor.application().request_open_project(other));
+        editor.pump(1);
+        REQUIRE(editor.context().project() != nullptr);
+        const std::vector<recent_project> expected = {
+          {editor.context().project()->root_directory(), "other"},
+          {started, "started"},
+        };
+        CHECK(editor.context().user_settings().recentProjects == expected);
+        CHECK(editor_test::read_text_file(editor.user_config_directory() / USER_SETTINGS_FILE_NAME) == fileBefore);
+        CHECK(recent_project_warnings(editor.log()) == 0);
     }
 
 #if defined(CONJURE_EDITOR_TEST_HAS_BINDINGS) && CONJURE_EDITOR_TEST_HAS_BINDINGS
@@ -1248,12 +1681,9 @@ TEST_SUITE("editor/editor_application") {
               "before its asset manager goes") {
         testing::temp_directory directory = {};
         write_project(directory.path(), "releasing");
-        editor_options options = {};
-        options.headless = true;
-        options.aiPort = u16{0};
+        editor_options options = editor_test::scratch_editor_options(user_config_in(directory));
         options.projectPath = directory.path();
         options.trustProject = true;
-        options.engineArguments = {"--log-level", "warn"};
         int releases = 0;
         bool assetsAlive = false;
         editor_application application = {};

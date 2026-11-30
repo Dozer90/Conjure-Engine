@@ -36,6 +36,31 @@ namespace {
 
 TEST_SUITE("editor/ai_builds_grid_sweeper") {
 
+    TEST_CASE("regression - prelanding the command file frames the board in the 2D view at 100 %, as the mockup does") {
+        // The file framed the board (view.focus) after switching to 2D, which left the view at the zoom that fits the
+        // board, 80 %, where the owner's mockup reads 100 %. It frames the board first now, and view.set_mode 2d then
+        // looks down z at the board's centre at 100 %.
+        editor_test::headless_editor editor = {};
+        const std::vector<protocol_request> requests = load_requests();
+        std::ostringstream out = {};
+        headless_runner runner = {};
+        REQUIRE_MESSAGE(runner.run_requests(editor.application(), requests, out, false).failed == 0, out.str());
+        const core::json::document camera = editor.ok("view.get_camera");
+        CHECK(camera.root()["mode"].as_string() == "2d");
+        CHECK(camera.root()["zoom"].as_f64() == doctest::Approx(100.0));
+        CHECK(camera.root()["orthographicHeight"].as_f64() == doctest::Approx(10.0));
+        // The board's 8 x 8 cells lie about the origin (-3.5 to 3.5): the view looks at their centre, from 10 above.
+        const core::json::value target = camera.root()["target"];
+        const core::json::value position = camera.root()["position"];
+        for (usize axis = 0; axis < 3; ++axis) {
+            CAPTURE(axis);
+            CHECK(target[axis].as_f64() == doctest::Approx(0.0).epsilon(1.0e-3));
+        }
+        CHECK(position[0].as_f64() == doctest::Approx(0.0).epsilon(1.0e-3));
+        CHECK(position[1].as_f64() == doctest::Approx(0.0).epsilon(1.0e-3));
+        CHECK(position[2].as_f64() == doctest::Approx(10.0));
+    }
+
     TEST_CASE("ai_builds_grid_sweeper - the command file runs to the end with exit code 0") {
         editor_test::headless_editor editor = {};
         const std::vector<protocol_request> requests = load_requests();

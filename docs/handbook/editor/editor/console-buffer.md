@@ -35,6 +35,17 @@ kind: header
 class sink;
 ```
 
+## Functions
+
+### Public
+
+#### `console_time_ms` {#function-console-time-ms}
+
+<div class="function-declaration" id="function-console-time-ms-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">inline</span> <a href="../../engine/core/types.html#symbol-i64">i64</a> console_time_ms(
+    <span class="k">const</span> <a href="console-buffer/console-record.html">console_record</a> &amp;record) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>When a line was logged, in whole milliseconds since the Unix epoch (UTC), floored: the timeMs of the <code>console.read</code> entries and of the log event.</p>
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
@@ -106,7 +117,6 @@ class sink;
 <a id="dependencies"></a>
 <a id="direct-header-dependencies"></a>
 <a id="extension-points"></a>
-<a id="functions"></a>
 <a id="internals-and-algorithms"></a>
 <a id="structs-and-types"></a>
 <a id="tests"></a>

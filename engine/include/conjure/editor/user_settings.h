@@ -1,0 +1,191 @@
+#pragma once
+
+#include "conjure/core/api.h"
+#include "conjure/core/result.h"
+#include "conjure/core/types.h"
+
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// Per-user editor preferences (docs/design/04_editor.md D12, 3.14, 3.15, 04b_editor_widget_kit.md 3.16.2): the active
+// theme, the recent projects, the UI scale and the code ligatures switch, kept in <user config>/editor_settings.json,
+// never in a project. The file is UTF-8 JSON:
+//
+//   {"schema_version": 1, "activeTheme": "Midnight", "uiScale": 100, "codeLigatures": true,
+//    "recentProjects": [{"root": "C:/Users/Jo/Games/Grid Sweeper", "name": "Grid Sweeper"}]}
+//
+// Several editors may run at once and share the file, so every change is a read-modify-write of the file at the
+// moment it is made (update_user_settings), never a write-back of what one editor loaded at startup. Writes are
+// atomic (the file holds the old or the new contents, never a torn mix); two editors writing in the same instant can
+// still lose one change, the last writer winning. A file the editor cannot use is never overwritten silently: the
+// next save first copies the bytes it read to editor_settings.json.bak (replacing an older backup). Members this
+// version does not know are kept when the file is saved. Main thread only.
+
+namespace conjure::editor {
+
+    /// <summary>
+    /// The settings file inside the user configuration folder.
+    /// </summary>
+    inline constexpr std::string_view USER_SETTINGS_FILE_NAME = "editor_settings.json";
+
+    /// <summary>
+    /// Where the next save keeps a copy of a settings file the editor could not use.
+    /// </summary>
+    inline constexpr std::string_view USER_SETTINGS_BACKUP_FILE_NAME = "editor_settings.json.bak";
+
+    /// <summary>
+    /// The schema_version this editor writes and reads; a file naming another version is not used.
+    /// </summary>
+    inline constexpr u32 USER_SETTINGS_SCHEMA_VERSION = 1;
+
+    /// <summary>
+    /// The theme of a user who never chose one (the first of the built-in themes, 3.15).
+    /// </summary>
+    inline constexpr std::string_view DEFAULT_THEME_NAME = "Midnight";
+
+    /// <summary>
+    /// How many recent projects are remembered; the oldest falls off the end.
+    /// </summary>
+    inline constexpr usize MAX_RECENT_PROJECTS = 10;
+
+    /// <summary>
+    /// The UI scale in percent (04b 3.16.2: the kit's sizes and text scale by fonts.size / 13 times
+    /// ui::editor_ui_scale, which is uiScale times the OS UI scale of the window's monitor over its framebuffer scale,
+    /// clamped to kit::MIN_KIT_SCALE to kit::MAX_KIT_SCALE; the panels the kit has not taken over yet ignore it): the
+    /// default and the range a file may hold.
+    /// </summary>
+    inline constexpr u32 DEFAULT_UI_SCALE = 100;
+    inline constexpr u32 MIN_UI_SCALE = 50;
+    inline constexpr u32 MAX_UI_SCALE = 300;
+
+    /// <summary>
+    /// A project the editor opened.
+    /// </summary>
+    struct recent_project {
+        std::filesystem::path root = {};    // absolute and lexically normal, no trailing separator
+        std::string name = {};              // display name (project.json "name"), UTF-8
+
+        [[nodiscard]] bool operator==(const recent_project &) const = default;
+    };
+
+    /// <summary>
+    /// The per-user preferences of the editor.
+    /// </summary>
+    struct editor_user_settings {
+        std::string activeTheme = std::string(DEFAULT_THEME_NAME);  // never empty
+        std::vector<recent_project> recentProjects = {};            // most recent first, at most MAX_RECENT_PROJECTS
+        u32 uiScale = DEFAULT_UI_SCALE;                             // percent, MIN_UI_SCALE to MAX_UI_SCALE
+        bool codeLigatures = true;                                  // the code font's ligatures (04b 3.16.2)
+
+        [[nodiscard]] bool operator==(const editor_user_settings &) const = default;
+    };
+
+    /// <summary>
+    /// What load_user_settings found.
+    /// </summary>
+    enum class user_settings_state : u8 {
+        MISSING = 0,    // no file (or no user configuration folder): the defaults
+        LOADED,         // the file's settings
+        INVALID,        // not JSON, or a member of the wrong type or value: the defaults; the next save copies it aside
+        UNREADABLE      // the file exists but could not be read: the defaults; saving fails until it can be read
+    };
+
+    /// <summary>
+    /// The result of load_user_settings: the settings to use and where they came from.
+    /// </summary>
+    struct user_settings_load {
+        editor_user_settings settings = {};
+        user_settings_state state = user_settings_state::MISSING;
+        std::string problem = {};   // why the file was not used (INVALID, UNREADABLE), "" otherwise
+    };
+
+    /// <summary>
+    /// Changes the settings in place (update_user_settings hands them to it).
+    /// </summary>
+    using user_settings_change = std::function<void(editor_user_settings &settings)>;
+
+    /// <summary>
+    /// The canonical form of a project root in the list: lexically normal, without a trailing separator.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::filesystem::path normalise_recent_root(const std::filesystem::path &root);
+
+    /// <summary>
+    /// True when the two roots name one project: their canonical forms are equal, or they differ in ASCII letter case
+    /// alone and both folders exist and are the same folder on disk (a volume that ignores case). Only that second
+    /// case touches the disk, so a root on a drive or share that is offline costs nothing; a link to a folder and
+    /// the folder are two projects.
+    /// </summary>
+    [[nodiscard]] CONJURE_API bool same_recent_root(
+      const std::filesystem::path &first,
+      const std::filesystem::path &second
+    );
+
+    /// <summary>
+    /// Puts a project at the front of the recent list: an entry naming the same project (same_recent_root) is removed
+    /// first and the list is cut to MAX_RECENT_PROJECTS. An empty 'name' is replaced by the root's folder name.
+    /// INVALID_ARGUMENT, and the list unchanged, when 'root' is empty or not absolute.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<void> add_recent_project(
+      editor_user_settings &settings,
+      const std::filesystem::path &root,
+      std::string_view name
+    );
+
+    /// <summary>
+    /// Reads settings from the text of a settings file. Members may be missing (their defaults apply) and unknown
+    /// members are ignored; the recent list is put in canonical form (normalised roots, entries spelled like a more
+    /// recent one dropped, cut to MAX_RECENT_PROJECTS) without touching the disk. PARSE_FAILURE when the text is not
+    /// JSON; INVALID_ARGUMENT naming the member when the root is not an object, schema_version is not
+    /// USER_SETTINGS_SCHEMA_VERSION, activeTheme is not a non-empty string, uiScale is not an integer from
+    /// MIN_UI_SCALE to MAX_UI_SCALE, codeLigatures is not a boolean, recentProjects is not an array, or an entry is not
+    /// an object with a string root naming an absolute folder and a string name.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<editor_user_settings> parse_user_settings(std::string_view text);
+
+    /// <summary>
+    /// The text of a settings file holding exactly these settings (pretty JSON, UTF-8, forward slashes in roots).
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string serialise_user_settings(const editor_user_settings &settings);
+
+    /// <summary>
+    /// Reads <configDirectory>/editor_settings.json. Never fails: a missing folder or file gives the defaults
+    /// (MISSING); a file that is not usable gives the defaults and one WARN (INVALID, UNREADABLE). An empty
+    /// configDirectory (none could be resolved) is MISSING without a message.
+    /// </summary>
+    [[nodiscard]] CONJURE_API user_settings_load load_user_settings(const std::filesystem::path &configDirectory);
+
+    /// <summary>
+    /// Writes the settings to <configDirectory>/editor_settings.json atomically, creating the folder, and keeps the
+    /// members of the existing file this version does not know. An existing file that is not usable (INVALID) is
+    /// first copied, byte for byte as it was read, to editor_settings.json.bak with a WARN. INVALID_ARGUMENT for an
+    /// empty configDirectory; the file system's error when the existing file cannot be read or the copy cannot be
+    /// written (nothing is saved then), or the new file cannot be written.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<void> save_user_settings(
+      const std::filesystem::path &configDirectory,
+      const editor_user_settings &settings
+    );
+
+    /// <summary>
+    /// Read-modify-write of the file, for editors that share it: reads the settings the file holds now (the defaults
+    /// when it is missing or not usable), applies 'change' and saves the result as save_user_settings does. Returns
+    /// the settings written. Fails like save_user_settings; nothing is written then.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<editor_user_settings> update_user_settings(
+      const std::filesystem::path &configDirectory,
+      const user_settings_change &change
+    );
+
+    /// <summary>
+    /// Records a project as the most recent one: update_user_settings with add_recent_project. INVALID_ARGUMENT,
+    /// nothing written, when 'root' is empty or not absolute.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<editor_user_settings> record_recent_project(
+      const std::filesystem::path &configDirectory,
+      const std::filesystem::path &root,
+      std::string_view name
+    );
+}

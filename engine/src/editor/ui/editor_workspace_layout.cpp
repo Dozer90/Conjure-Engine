@@ -1,0 +1,514 @@
+#include "conjure/editor/ui/editor_workspace.h"
+
+#include "conjure/editor/kit/containers.h"
+#include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/popups.h"
+#include "conjure/editor/kit/tokens.h"
+#include "conjure/editor/log_category.h"
+
+#include "conjure/core/error.h"
+#include "conjure/core/vfs/file_system.h"
+
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <span>
+#include <string>
+#include <utility>
+
+// The layout half of editor_workspace (docs/design/04_editor.md 3.14, D17): the layout file, the default layout and
+// the open-panel section of the ini.
+
+namespace conjure::editor::ui {
+
+    namespace {
+        constexpr const char *DOCKSPACE_NAME = "conjure_editor_dockspace";
+        constexpr const char *SETTINGS_TYPE = "ConjurePanels";
+        constexpr const char *SETTINGS_ENTRY = "Open";
+        constexpr f32 MIN_WORK_EXTENT = 32.0f;      // a display smaller than this is degenerate (the 1x1 of no window)
+        constexpr f32 MIN_REGION_SHARE = 0.05f;
+        constexpr f32 MAX_SIDE_SHARE = 0.4f;        // a small window keeps a centre: no column takes more than this
+        constexpr f32 MAX_BOTTOM_SHARE = 0.6f;
+        constexpr f32 BASE_FONT_SIZE = 13.0f;       // the font size the default layout's pixel sizes are written for
+
+        /// <summary>
+        /// The current font size over BASE_FONT_SIZE: the default layout's scale without a kit context. 1 outside a
+        /// frame and without an ImGui context.
+        /// </summary>
+        [[nodiscard]] f32 font_scale() noexcept {
+            const ImGuiContext *current = ImGui::GetCurrentContext();
+            if (current == nullptr || !(current->FontSize > 0.0f)) {
+                return 1.0f;
+            }
+            return current->FontSize / BASE_FONT_SIZE;
+        }
+
+        /// <summary>
+        /// A region's size in whole pixels: 'size' (at 100 %) times the kit's scale, rounded as the kit rounds its
+        /// metrics, held to 'least' to 'most' of the 'available' pixels of the node it splits.
+        /// </summary>
+        [[nodiscard]] f32 region_pixels(f32 size, f32 scale, f32 available, f32 least, f32 most) noexcept {
+            const f32 lowest = std::ceil(available * least);
+            const f32 highest = std::max(lowest, std::floor(available * most));
+            return std::clamp(std::round(size * scale), lowest, highest);
+        }
+
+        /// <summary>
+        /// The ratio DockBuilderSplitNode takes to give a node exactly 'pixels' of the 'available' pixels a split
+        /// shares (the node's extent less the splitter between its halves): ImGui truncates the share it computes for
+        /// the node on the left or top and gives the other what is left, so a leading node (Left, Up) asks for half a
+        /// pixel more and a trailing one (Right, Down) half a pixel less, which keeps a float's rounding off the cut.
+        /// </summary>
+        [[nodiscard]] f32 split_ratio(f32 pixels, f32 available, bool leading) noexcept {
+            const f32 share = leading ? (pixels + 0.5f) / available : (pixels - 0.5f) / available;
+            return std::clamp(share, 0.0f, 1.0f);
+        }
+
+        // The regions of the default layout and the panels in each, in tab order; the first is the tab shown (3.14).
+        // Panels that do not exist yet, or are closed, are docked by name: they appear there when opened.
+        constexpr std::array<const char *, 2> CENTRE_PANELS = {"viewport", "game"};
+        constexpr std::array<const char *, 1> LEFT_PANELS = {"hierarchy"};
+        constexpr std::array<const char *, 2> RIGHT_PANELS = {"inspector", "project_settings"};
+        constexpr std::array<const char *, 4> BOTTOM_LEFT_PANELS = {"assets", "persist", "profiler", "history"};
+        constexpr std::array<const char *, 2> BOTTOM_RIGHT_PANELS = {"console", "ai_session"};
+
+        // Each region's first panel: the tab the default layout shows in front.
+        constexpr std::array<const char *, 5> FRONT_PANELS = {
+            CENTRE_PANELS.front(), LEFT_PANELS.front(), RIGHT_PANELS.front(), BOTTOM_LEFT_PANELS.front(),
+            BOTTOM_RIGHT_PANELS.front(),
+        };
+
+        // How many frames after a build the front tabs are brought forward at most: the windows dock into their
+        // nodes as they next begin, and a node lays its new tabs out (selecting the last one added, or the focused
+        // window's) in the frame after; a few frames settle it.
+        constexpr u32 DEFAULT_TABS_FRAMES = 8;
+
+        /// <summary>
+        /// The ImGui id of the window of the panel registered as 'name' ("<title>###<name>" hashes as "###<name>").
+        /// </summary>
+        [[nodiscard]] ImGuiID panel_window_id(std::string_view name) {
+            const std::string label = editor_panel::window_name_for("", name);
+            return ImHashStr(label.c_str());
+        }
+
+        /// <summary>
+        /// Docks the named panels into a node in this tab order and makes the first one the node's visible tab.
+        /// </summary>
+        void dock_panels(std::span<const char *const> names, ImGuiID node) {
+            for (usize order = 0; order < names.size(); ++order) {
+                const std::string label = editor_panel::window_name_for("", names[order]);
+                ImGui::DockBuilderDockWindow(label.c_str(), node);
+                // DockBuilderDockWindow forgets the relative order; the tab order is given back explicitly.
+                const ImGuiID windowId = ImHashStr(label.c_str());
+                if (ImGuiWindow *window = ImGui::FindWindowByID(windowId); window != nullptr) {
+                    window->DockOrder = static_cast<short>(order);
+                } else if (ImGuiWindowSettings *settings = ImGui::FindWindowSettingsByID(windowId)) {
+                    settings->DockOrder = static_cast<short>(order);
+                }
+            }
+            ImGuiDockNode *dockNode = ImGui::DockBuilderGetNode(node);
+            if (dockNode != nullptr && !names.empty()) {
+                // A window's tab id is "#TAB" in the window's own id stack (ImGuiWindow's constructor).
+                dockNode->SelectedTabId = ImHashStr("#TAB", 0, panel_window_id(names.front()));
+            }
+        }
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // The open-panel settings handler
+
+    /// <summary>
+    /// The ImGuiSettingsHandler of the workspace's own ini section, "[ConjurePanels][Open]" with one "<name>=0|1" line
+    /// per panel: ImGui's ini keeps where a window is, not whether it is open. UserData is the workspace.
+    /// </summary>
+    struct workspace_settings_bridge {
+        static void clear(ImGuiContext *context, ImGuiSettingsHandler *handler) {
+            (void) context;
+            static_cast<editor_workspace *>(handler->UserData)->mSavedOpenStates.clear();
+        }
+
+        static void *read_open(ImGuiContext *context, ImGuiSettingsHandler *handler, const char *name) {
+            (void) context;
+            if (std::strcmp(name, SETTINGS_ENTRY) != 0) {
+                return nullptr;
+            }
+            return handler->UserData;
+        }
+
+        static void read_line(ImGuiContext *context, ImGuiSettingsHandler *handler, void *entry, const char *line) {
+            (void) context;
+            (void) handler;
+            editor_workspace *workspace = static_cast<editor_workspace *>(entry);
+            const std::string_view text = line;
+            // The last '=': a module panel's title may hold one.
+            const usize equals = text.rfind('=');
+            if (equals == std::string_view::npos || equals == 0) {
+                return;
+            }
+            const std::string_view name = text.substr(0, equals);
+            const bool open = text.substr(equals + 1) == "1";
+            for (std::pair<std::string, bool> &saved : workspace->mSavedOpenStates) {
+                if (saved.first == name) {
+                    saved.second = open;
+                    return;
+                }
+            }
+            workspace->mSavedOpenStates.emplace_back(std::string(name), open);
+        }
+
+        static void apply_all(ImGuiContext *context, ImGuiSettingsHandler *handler) {
+            (void) context;
+            static_cast<editor_workspace *>(handler->UserData)->apply_saved_open_states();
+        }
+
+        static void write_all(ImGuiContext *context, ImGuiSettingsHandler *handler, ImGuiTextBuffer *buffer) {
+            (void) context;
+            editor_workspace *workspace = static_cast<editor_workspace *>(handler->UserData);
+            buffer->appendf("[%s][%s]\n", SETTINGS_TYPE, SETTINGS_ENTRY);
+            for (const panel_descriptor &descriptor : workspace->mPanels.descriptors()) {
+                const editor_panel *panel = workspace->find_panel(descriptor.name);
+                const bool open = panel != nullptr && panel->is_open();
+                buffer->appendf("%s=%d\n", descriptor.name.c_str(), open ? 1 : 0);
+            }
+            // The panels of modules that are not loaded now keep their state: the one they had when their module left,
+            // or what the file said about them.
+            for (const std::pair<std::string, bool> &saved : workspace->mSavedOpenStates) {
+                if (workspace->mPanels.find(saved.first) == nullptr) {
+                    buffer->appendf("%s=%d\n", saved.first.c_str(), saved.second ? 1 : 0);
+                }
+            }
+            buffer->append("\n");
+        }
+
+        static void context_shutdown(ImGuiContext *context, ImGuiContextHook *hook) {
+            (void) context;
+            // The context dies with its handlers and hooks: nothing is left to unregister.
+            editor_workspace *workspace = static_cast<editor_workspace *>(hook->UserData);
+            workspace->mSettingsContext = nullptr;
+            workspace->mSettingsHook = 0;
+        }
+    };
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Public methods
+
+    u32 editor_workspace::dockspace_id() noexcept {
+        // A fixed hash, not ImGui::GetID(): the id must be the same inside and outside a window's id stack, at load
+        // time, at build time and when the dockspace is submitted.
+        return static_cast<u32>(ImHashStr(DOCKSPACE_NAME));
+    }
+
+    void editor_workspace::set_layout_file(std::string path) {
+        mLayoutFile = std::move(path);
+        mSavedLayout.clear();
+        mLayoutLoaded = false;
+    }
+
+    core::result<void> editor_workspace::load_layout(editor_context &context) {
+        if (ImGui::GetCurrentContext() == nullptr) {
+            return core::make_error(core::error_code::INVALID_STATE, "the layout needs an ImGui context");
+        }
+        ensure_settings_handler();
+        mLayoutLoaded = true;
+        mSavedLayout.clear();
+        if (!mLayoutFile.empty() && context.has_project()) {
+            core::result<std::string> text = context.filesystem().read_text_file(mLayoutFile);
+            if (text.has_value()) {
+                ImGui::LoadIniSettingsFromMemory(text.value().data(), text.value().size());
+                mSavedLayout = std::move(text).value();
+            } else if (text.get_error().generic_code() != core::error_code::NOT_FOUND) {
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR,
+                  "the layout file {} could not be read ({}); the default layout is used",
+                  mLayoutFile,
+                  text.get_error().to_string()
+                );
+            }
+        }
+        // No file, or a file without the dockspace's node (another editor's, an older one): the default layout.
+        mDefaultLayoutPending = ImGui::DockBuilderGetNode(static_cast<ImGuiID>(dockspace_id())) == nullptr;
+        return core::result<void>::success();
+    }
+
+    core::result<void> editor_workspace::save_layout(editor_context &context) {
+        if (mLayoutFile.empty() || !context.has_project()) {
+            // Nowhere to keep it: the request ImGui made is answered all the same, or it would stand every frame.
+            if (ImGui::GetCurrentContext() != nullptr) {
+                ImGui::GetIO().WantSaveIniSettings = false;
+            }
+            return core::result<void>::success();
+        }
+        if (ImGui::GetCurrentContext() == nullptr) {
+            return core::make_error(core::error_code::INVALID_STATE, "the layout needs an ImGui context");
+        }
+        if (mDefaultLayoutPending) {
+            // The default waits for a display (3.14). The dockspace node exists already, empty, with the panels
+            // floating beside it: a file holding that would make every later session skip the default.
+            ImGui::GetIO().WantSaveIniSettings = false;
+            return core::result<void>::success();
+        }
+        ensure_settings_handler();
+        usize size = 0;
+        const char *text = ImGui::SaveIniSettingsToMemory(&size);
+        ImGui::GetIO().WantSaveIniSettings = false;
+        const std::string_view layout(text, size);
+        if (layout == mSavedLayout) {
+            return core::result<void>::success();
+        }
+        const std::span<const std::byte> bytes(reinterpret_cast<const std::byte *>(layout.data()), layout.size());
+        const core::result<void> written = context.filesystem().write_file_atomic(mLayoutFile, bytes);
+        if (!written.has_value()) {
+            return written;
+        }
+        mSavedLayout.assign(layout);
+        return core::result<void>::success();
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Private methods
+
+    void editor_workspace::save_layout_now(editor_context &context) {
+        const core::result<void> saved = save_layout(context);
+        if (saved.has_value()) {
+            mLayoutSaveFailed = false;
+            return;
+        }
+        // ImGui asks again after the next change: one warning until a save works again, not one per change.
+        if (!mLayoutSaveFailed) {
+            CONJURE_LOG_WARN(
+              LOG_EDITOR,
+              "the layout could not be saved to {}: {}",
+              mLayoutFile,
+              saved.get_error().to_string()
+            );
+        }
+        mLayoutSaveFailed = true;
+    }
+
+    bool editor_workspace::build_default_layout() {
+        // The work area the dockspace gets once the bars are in place: the menu bar and the toolbar above it, the
+        // status bar below. The bars of this frame are not submitted yet, so it is computed, not read. The bars are
+        // the kit's, as tall as its tokens make them (none without a kit context).
+        const ImGuiViewport *viewport = ImGui::GetMainViewport();
+        const kit::kit_context *kit = kit::current();
+        const f32 menuBar = kit != nullptr ? kit::menu_bar_height(kit->tokens()) : 0.0f;
+        const f32 above = menuBar + toolbar_panel::height();
+        const f32 below = status_bar::height();
+        const ImVec2 workPos(viewport->Pos.x, viewport->Pos.y + above);
+        const ImVec2 workSize(viewport->Size.x, viewport->Size.y - above - below);
+        if (workSize.x < MIN_WORK_EXTENT || workSize.y < MIN_WORK_EXTENT) {
+            // No window yet (the engine's 1x1 display): built once the display has a size.
+            return false;
+        }
+
+        // The pixel sizes of 3.14 (3.16.3's regions: 262, 340 and 236 px, the bottom row split as the mockup's
+        // grid) in whole pixels, as the ratios DockBuilderSplitNode takes: each against the space left in the node it
+        // splits, less the splitter ImGui keeps between the two halves (the style's DockingSeparatorSize, the kit's
+        // 1 px line). They grow with the kit's scale (the font size over 13 px times the UI scale), as the tabs,
+        // headers and bars the kit draws in them do; without a kit context, with the font size alone. So at 1600 x
+        // 867 the Hierarchy is 262 wide with its splitter at x 262, the Inspector 340 from x 1260, the bottom row 236
+        // tall from y 607 and its left node 946 wide.
+        const f32 scale = kit != nullptr ? kit->tokens().scale : font_scale();
+        const f32 splitter = ImGui::GetStyle().DockingSeparatorSize;
+        const f32 tall = workSize.y - splitter;
+        const f32 bottom = region_pixels(DEFAULT_BOTTOM_HEIGHT, scale, tall, MIN_REGION_SHARE, MAX_BOTTOM_SHARE);
+        const f32 bottomShare = split_ratio(bottom, tall, false);
+        const f32 wide = workSize.x - splitter;
+        const f32 left = region_pixels(DEFAULT_LEFT_WIDTH, scale, wide, MIN_REGION_SHARE, MAX_SIDE_SHARE);
+        const f32 leftShare = split_ratio(left, wide, true);
+        const f32 restWide = std::max(wide - left - splitter, 1.0f);
+        const f32 right = region_pixels(DEFAULT_RIGHT_WIDTH, scale, restWide, MIN_REGION_SHARE, MAX_SIDE_SHARE);
+        const f32 rightShare = split_ratio(right, restWide, false);
+        const f32 bottomLeftWide = std::round(wide * DEFAULT_BOTTOM_LEFT_SHARE);
+        const f32 bottomLeft = std::clamp(bottomLeftWide, 1.0f, std::max(1.0f, wide - 1.0f));
+        const f32 bottomLeftShare = split_ratio(bottomLeft, wide, true);
+
+        const ImGuiID dockspace = static_cast<ImGuiID>(dockspace_id());
+        ImGui::DockBuilderRemoveNode(dockspace);
+        ImGui::DockBuilderAddNode(dockspace, ImGuiDockNodeFlags_DockSpace);
+        ImGui::DockBuilderSetNodePos(dockspace, workPos);
+        ImGui::DockBuilderSetNodeSize(dockspace, workSize);
+
+        // The bottom row first, so it spans the whole width; the columns split what is above it. Each split leaves
+        // the central node (the Scene's) in the part away from the edge.
+        ImGuiID topNode = 0;
+        ImGuiID bottomNode = 0;
+        ImGui::DockBuilderSplitNode(dockspace, ImGuiDir_Down, bottomShare, &bottomNode, &topNode);
+        ImGuiID leftNode = 0;
+        ImGuiID restNode = 0;
+        ImGui::DockBuilderSplitNode(topNode, ImGuiDir_Left, leftShare, &leftNode, &restNode);
+        ImGuiID rightNode = 0;
+        ImGuiID centreNode = 0;
+        ImGui::DockBuilderSplitNode(restNode, ImGuiDir_Right, rightShare, &rightNode, &centreNode);
+        ImGuiID bottomLeftNode = 0;
+        ImGuiID bottomRightNode = 0;
+        ImGui::DockBuilderSplitNode(bottomNode, ImGuiDir_Left, bottomLeftShare, &bottomLeftNode, &bottomRightNode);
+
+        dock_panels(CENTRE_PANELS, centreNode);
+        dock_panels(LEFT_PANELS, leftNode);
+        dock_panels(RIGHT_PANELS, rightNode);
+        dock_panels(BOTTOM_LEFT_PANELS, bottomLeftNode);
+        dock_panels(BOTTOM_RIGHT_PANELS, bottomRightNode);
+        ImGui::DockBuilderFinish(dockspace);
+        // The nodes name their front tabs (dock_panels), which a node takes only when its tab bar is made with its
+        // windows in it: windows that were docked before (Reset layout) join tab bars that select the last tab added,
+        // or the focused window's. Brought forward over the next frames, so a reset shows what the first opening does.
+        mDefaultTabsFrames = DEFAULT_TABS_FRAMES;
+        return true;
+    }
+
+    void editor_workspace::settle_default_tabs() {
+        if (mDefaultTabsFrames == 0) {
+            return;
+        }
+        --mDefaultTabsFrames;
+        const ImGuiContext &context = *ImGui::GetCurrentContext();
+        bool settled = true;
+        for (const char *name : FRONT_PANELS) {
+            const editor_panel *panel = find_panel(name);
+            if (panel == nullptr || !panel->is_open()) {
+                // Closed (or not made): its region shows whatever is open there.
+                continue;
+            }
+            ImGuiWindow *window = ImGui::FindWindowByID(panel_window_id(name));
+            ImGuiTabBar *bar = window != nullptr && window->DockNode != nullptr ? window->DockNode->TabBar : nullptr;
+            if (bar == nullptr || ImGui::TabBarFindTabByID(bar, window->TabId) == nullptr) {
+                // Not docked in its node's bar yet: it joins as it next begins.
+                settled = false;
+                continue;
+            }
+            // A node selects the focused window's tab every frame: where the focus is on another window of this node,
+            // it moves to the front tab's window (as a click on the tab moves it), so the reset shows what it asks for;
+            // elsewhere the tab is selected and the focus stays where it is.
+            const ImGuiWindow *focused = context.NavWindow != nullptr ? context.NavWindow->RootWindow : nullptr;
+            const bool focusedHere = focused != nullptr && focused->DockNode == window->DockNode;
+            const bool shown = bar->SelectedTabId == window->TabId && bar->VisibleTabId == window->TabId;
+            if (shown && (!focusedHere || focused == window)) {
+                continue;
+            }
+            settled = false;
+            bar->SelectedTabId = window->TabId;
+            if (focusedHere && focused != window) {
+                ImGui::FocusWindow(window);
+            }
+        }
+        if (settled) {
+            mDefaultTabsFrames = 0;
+        }
+    }
+
+    void editor_workspace::reset_open_states() {
+        mSavedOpenStates.clear();
+        for (const panel_descriptor &descriptor : mPanels.descriptors()) {
+            if (descriptor.openByDefault) {
+                (void) open_panel(descriptor.name);
+            } else if (editor_panel *panel = find_panel(descriptor.name); panel != nullptr) {
+                panel->set_open(false);
+            }
+        }
+    }
+
+    void editor_workspace::apply_saved_open_states() {
+        for (const std::pair<std::string, bool> &saved : mSavedOpenStates) {
+            if (mPanels.find(saved.first) == nullptr) {
+                // A module panel whose module is not loaded (yet): sync_module_panels reads it when the module loads.
+                continue;
+            }
+            if (saved.second) {
+                (void) open_panel(saved.first);
+            } else if (editor_panel *panel = find_panel(saved.first); panel != nullptr) {
+                panel->set_open(false);
+            }
+        }
+        // What the file says is the state on disk: no save is due for it.
+        for (panel_instance &entry : mInstances) {
+            entry.lastOpen = entry.panel->is_open();
+        }
+    }
+
+    void editor_workspace::submit_dockspace() const {
+        // The dockspace lays out and submits the docked nodes' tab bars: in the dock chrome's font and metrics.
+        const kit::dockspace_scope chrome{};
+        ImGui::DockSpaceOverViewport(
+          static_cast<ImGuiID>(dockspace_id()),
+          ImGui::GetMainViewport(),
+          ImGuiDockNodeFlags_PassthruCentralNode
+        );
+    }
+
+    bool editor_workspace::layout_save_due() noexcept {
+        // After io.IniSavingRate seconds of a changed layout, so a dragged splitter is written once, not every frame.
+        return ImGui::GetIO().WantSaveIniSettings;
+    }
+
+    void editor_workspace::focus_next_window() noexcept {
+        ImGui::SetNextWindowFocus();
+    }
+
+    u64 editor_workspace::imgui_frame() noexcept {
+        return static_cast<u64>(ImGui::GetFrameCount());
+    }
+
+    void editor_workspace::mark_layout_changed() noexcept {
+        ImGui::MarkIniSettingsDirty();
+    }
+
+    void editor_workspace::ensure_settings_handler() {
+        ImGuiContext *current = ImGui::GetCurrentContext();
+        if (current == nullptr) {
+            return;
+        }
+        const ImGuiSettingsHandler *existing = ImGui::FindSettingsHandler(SETTINGS_TYPE);
+        if (current == mSettingsContext && existing != nullptr && existing->UserData == this) {
+            return;
+        }
+        // A context of an earlier attach (a test that reuses the workspace) lets go of it first.
+        release_settings_handler();
+        if (existing != nullptr) {
+            // Another workspace on the same context (tests draw two in one): the last one to load or save owns it.
+            ImGui::RemoveSettingsHandler(SETTINGS_TYPE);
+        }
+        ImGuiSettingsHandler handler = {};
+        handler.TypeName = SETTINGS_TYPE;
+        handler.TypeHash = ImHashStr(SETTINGS_TYPE);
+        handler.ClearAllFn = &workspace_settings_bridge::clear;
+        handler.ReadInitFn = &workspace_settings_bridge::clear;
+        handler.ReadOpenFn = &workspace_settings_bridge::read_open;
+        handler.ReadLineFn = &workspace_settings_bridge::read_line;
+        handler.ApplyAllFn = &workspace_settings_bridge::apply_all;
+        handler.WriteAllFn = &workspace_settings_bridge::write_all;
+        handler.UserData = this;
+        ImGui::AddSettingsHandler(&handler);
+        // The workspace may outlive the context (a test's frame scope ends first): the hook says when it is gone.
+        ImGuiContextHook hook = {};
+        hook.Type = ImGuiContextHookType_Shutdown;
+        hook.Callback = &workspace_settings_bridge::context_shutdown;
+        hook.UserData = this;
+        mSettingsHook = ImGui::AddContextHook(current, &hook);
+        mSettingsContext = current;
+    }
+
+    void editor_workspace::release_settings_handler() noexcept {
+        if (mSettingsContext == nullptr) {
+            return;
+        }
+        ImGuiContext *previous = ImGui::GetCurrentContext();
+        ImGuiContext *settings = static_cast<ImGuiContext *>(mSettingsContext);
+        ImGui::SetCurrentContext(settings);
+        const ImGuiSettingsHandler *handler = ImGui::FindSettingsHandler(SETTINGS_TYPE);
+        if (handler != nullptr && handler->UserData == this) {
+            ImGui::RemoveSettingsHandler(SETTINGS_TYPE);
+        }
+        ImGui::RemoveContextHook(settings, mSettingsHook);
+        ImGui::SetCurrentContext(previous);
+        mSettingsContext = nullptr;
+        mSettingsHook = 0;
+    }
+}

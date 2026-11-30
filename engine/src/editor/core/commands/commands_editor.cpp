@@ -277,20 +277,37 @@ namespace conjure::editor::support {
             }
             CONJURE_TRY_ASSIGN(const u32 exitCode, u32_or(invocation.args, "exitCode", 0));
             const bool save = bool_or(invocation.args, "saveChanges", false);
-            if (save && context.has_scene() && context.scene_dirty() && !context.scene_path().empty()) {
+            if (save && context.has_scene() && !context.scene_path().empty()) {
                 if (!context.play().is_editing()) {
                     // scene.save is an editing-state command (D21): the scene to keep is the edited one, which
-                    // the stop restores. Quitting ends the play session anyway.
-                    CONJURE_TRY(context.play().stop());
+                    // the stop restores, with the values pinned during play applied to it (D16). Quitting ends the
+                    // play session anyway.
+                    CONJURE_TRY(context.play().stop(play_stop_mode::APPLY_PINS));
                 }
-                command_request request = {};
-                request.name = "scene.save";
-                request.clientId = invocation.clientId;
-                CONJURE_TRY(context.dispatcher().execute(request));
+                if (context.scene_dirty()) {
+                    command_request request = {};
+                    request.name = "scene.save";
+                    request.clientId = invocation.clientId;
+                    CONJURE_TRY(context.dispatcher().execute(request));
+                }
             }
             context.host()->request_quit(static_cast<int>(exitCode));
             command_outcome outcome = {};
             outcome.result = core::json::object({{"exitCode", exitCode}});
+            return outcome;
+        }
+
+        core::result<command_outcome> editor_layout_reset(command_invocation &invocation) {
+            // UI state, like the selection (D12): nothing in the scene or the project changes, so nothing is
+            // recorded for undo and the revision stays. REQUIRES_PROJECT: the start screen has no layout, and the
+            // workspace that would take the request is replaced when a project opens.
+            editor_ui_host *ui = invocation.context.ui_host();
+            if (ui == nullptr) {
+                return not_available("editor.layout.reset: no workspace is attached (headless, or no UI layer)");
+            }
+            ui->request_layout_reset();
+            command_outcome outcome = {};
+            outcome.result = core::json::document::object();
             return outcome;
         }
     }
@@ -390,6 +407,18 @@ namespace conjure::editor::support {
             R"({"type":"object","properties":{"exitCode":{"type":"integer"}}})",
             command_flags::NOT_IN_BATCH,
             &editor_quit
+          )
+        );
+        add_command(
+          registry,
+          make_command(
+            "editor.layout.reset",
+            "Rebuilds the default docked workspace layout, replacing the project's saved one (PROJECT_NOT_OPEN on the "
+            "start screen, NOT_AVAILABLE without a workspace UI, e.g. headless).",
+            R"({"type":"object"})",
+            R"({"type":"object"})",
+            command_flags::REQUIRES_PROJECT,
+            &editor_layout_reset
           )
         );
     }

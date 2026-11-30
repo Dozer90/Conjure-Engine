@@ -37,6 +37,7 @@ struct entry
 <tr><td>public</td><td><code class="signature">seq</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">textLength</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">textOffset</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">time</code></td><td><code class="signature">std::<wbr>chrono::<wbr>system_<wbr>clock::<wbr>time_<wbr>point</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
 

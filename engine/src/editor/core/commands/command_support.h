@@ -4,6 +4,7 @@
 #include "conjure/editor/editor_command.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
+#include "conjure/editor/reflection_path.h"
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_types.h"
@@ -13,6 +14,8 @@
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 #include "conjure/core/uuid.h"
+#include "conjure/ecs/component.h"
+#include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/entity.h"
 #include "conjure/scene/scene.h"
 
@@ -163,6 +166,12 @@ namespace conjure::editor::support {
     [[nodiscard]] core::result<core::json::document> capture_subtree(const scene::scene &scene, ecs::entity root);
 
     /// <summary>
+    /// The entity alone, without its children, in the prefab file format (guid kept): the entity.restore payload of
+    /// a play-created entity that play-mode persist keeps (04_editor.md 3.13).
+    /// </summary>
+    [[nodiscard]] core::result<core::json::document> capture_entity(const scene::scene &scene, ecs::entity entity);
+
+    /// <summary>
     /// Instantiates a capture_subtree() payload with its guids under 'parent' at 'index'.
     /// </summary>
     [[nodiscard]] core::result<ecs::entity> restore_subtree(
@@ -220,6 +229,70 @@ namespace conjure::editor::support {
     /// response leaves).
     /// </summary>
     [[nodiscard]] core::result<ecs::entity> apply_restore_inverse(scene::scene &scene, const command_inverse &inverse);
+
+    /// <summary>
+    /// How many overrides a prefab instance holds: what prefab.revert would put back from its asset
+    /// (scene::prefab::diff), one for each entity added to or removed from the instance and one for each component
+    /// that differs on an entity, the instance root's name, local transform and parent link left out (revert keeps
+    /// them: they say where the instance is, not how it differs). The diff's errors (NOT_A_PREFAB_INSTANCE,
+    /// PREFAB_NOT_LOADED) otherwise.
+    /// </summary>
+    [[nodiscard]] core::result<u32> prefab_override_count(const scene::scene &scene, ecs::entity root);
+
+    /*-----------------------------------------------------------------------*/
+    // Component paths
+
+    /// <summary>
+    /// A property path resolved the way component.set resolves it: the parsed path (its first segment folded into
+    /// the type name when that was written in full), the component it names, the reference inside the component
+    /// and the component's registered name.
+    /// </summary>
+    struct resolved_path {
+        reflection_path path = {};
+        ecs::component_id component = {};
+        field_ref reference = {};
+        std::string typeName = "";
+    };
+
+    /// <summary>
+    /// A type name written in full is several path segments: the longest leading run that names a registered
+    /// component wins ("conjure.renderer.sprite.size"), and the path's first segments are folded into it. An
+    /// invalid id, and no change, when none does.
+    /// </summary>
+    [[nodiscard]] ecs::component_id qualified_component(const ecs::component_registry &registry, reflection_path &path);
+
+    /// <summary>
+    /// The path rules of component.set, shared by every command that names a property (component.*, play.persist):
+    /// INVALID_ARGS for a malformed path, the component resolved from its full registered name first, then an alias,
+    /// a short name or a unique suffix (TYPE_NOT_FOUND, or INVALID_ARGS with outDetails.candidates when ambiguous),
+    /// then PATH_NOT_FOUND naming the first field segment the component's reflection does not have. An unreflected
+    /// component (the script component) accepts any field segments: only its JSON can prove they exist.
+    /// </summary>
+    [[nodiscard]] core::result<resolved_path> resolve_path(
+      editor_context &context,
+      std::string_view pathText,
+      core::json::document *outDetails = nullptr
+    );
+
+    /// <summary>
+    /// resolve_path() for a command: the candidates of an ambiguous type name go to the invocation's errorDetails.
+    /// </summary>
+    [[nodiscard]] core::result<resolved_path> resolve_path(command_invocation &invocation, std::string_view pathText);
+
+    /// <summary>
+    /// True for a member of a script entry that is the state of a running script, not a value: the script runtime's
+    /// "started" (OnStart was attempted) and "created" (OnCreate returned this session) flags.
+    /// </summary>
+    [[nodiscard]] bool is_script_runtime_state(std::string_view key) noexcept;
+
+    /// <summary>
+    /// Removes the script runtime's state (is_script_runtime_state) from every script of a script component's JSON;
+    /// the JSON of any other component ('component' is the registered name) is left as it is. The flags are the state
+    /// of a running script, absent from a play snapshot's form, and written back while editing they would make the
+    /// next play session skip the script's OnStart and run OnReload in place of OnCreate (play-mode persist,
+    /// 04_editor.md 3.13).
+    /// </summary>
+    void strip_script_runtime_state(std::string_view component, core::json::document &value);
 
     /*-----------------------------------------------------------------------*/
     // Assets
@@ -327,6 +400,8 @@ namespace conjure::editor::support {
     void register_reflection_commands(command_registry &registry);
     void register_module_commands(command_registry &registry);
     void register_profiler_commands(command_registry &registry);
+    void register_theme_commands(command_registry &registry);
+    void register_preference_commands(command_registry &registry);
 
     /*-----------------------------------------------------------------------*/
     // Schema fragments shared by several commands

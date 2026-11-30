@@ -1,0 +1,45 @@
+---
+kind: struct
+---
+
+[Editor](../../../../editor.md) → [User Interface](../../../user-interface.md) → [containers.h](../containers.md)
+
+# kit::status_segment
+<!-- doc-template:type -->
+
+|---|---|
+| Type | Struct |
+| Namespace | `conjure::editor::kit` |
+| Include File Path | `engine/include/conjure/editor/kit/containers.h` |
+| Source File Path | `engine/src/editor/kit/containers.cpp` |
+| API ↗ | [The editor](../../../../../api/editor/index.md) |
+
+## Syntax
+
+```cpp
+struct status_segment
+```
+
+
+
+
+
+
+
+## Variables
+
+<table class="variable-table">
+<thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td>public</td><td><code class="signature">colour</code></td><td><code class="signature"><a href="../tokens.html#symbol-kit-colour-token">colour_token</a></code></td><td><code class="signature">colour_<wbr>token::<wbr>STATUS_<wbr>TEXT</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">dot</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">icon</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">role</code></td><td><code class="signature"><a href="../tokens.html#symbol-kit-type-role">type_role</a></code></td><td><code class="signature">type_<wbr>role::<wbr>CAPTION</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">text</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">trailing</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+</tbody>
+</table>
+
+<!-- doc-content:notes:start -->
+
+<!-- doc-content:notes:end -->

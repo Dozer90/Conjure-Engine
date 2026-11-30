@@ -12,6 +12,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
+#include "conjure/core/uuid.h"
 
 #include <optional>
 #include <span>
@@ -43,11 +44,13 @@ namespace conjure::editor {
             /// <summary>
             /// What a running editor.batch collects instead of the undo stack. fileCommands runs parallel to
             /// entry.undo: the name of the ON_DISK child that recorded the pair, "" for a scene edit, so a batch
-            /// that ran while playing can hand its file edits to the play controller (D21).
+            /// that ran while playing can hand its file edits to the play controller (D21). touched holds the guids
+            /// of the entities its scene edits named, for the play controller's markers (04_editor.md 3.13).
             /// </summary>
             struct batch_state {
                 undo_entry entry = {};
                 std::vector<std::string> fileCommands = {};
+                std::vector<core::uuid> touched = {};
                 u32 depth = 0;
             };
 
@@ -163,6 +166,24 @@ namespace conjure::editor {
             );
 
             /// <summary>
+            /// Runs one request as a step of an undo entry the caller assembles (play-mode persist at play.stop,
+            /// 04_editor.md 3.13): it runs like an editor.batch child (validation, preconditions, revision and
+            /// scene.changed), and its undo pair is appended to 'entry' instead of reaching the undo stack or a
+            /// transaction. Returns the result, or the request's error with nothing appended. INVALID_ARGS inside a
+            /// running batch and for a command that may not run inside one (NOT_IN_BATCH, ASYNC).
+            /// </summary>
+            [[nodiscard]] core::result<core::json::document> run_step(
+              const command_request &request,
+              undo_entry &entry
+            );
+
+            /// <summary>
+            /// Takes back the steps of 'entry' from index 'first' on, newest first: their inverses run without being
+            /// recorded (a failure is logged), and the pairs leave the entry. The rollback of a run_step() sequence.
+            /// </summary>
+            void rollback_steps(undo_entry &entry, usize first);
+
+            /// <summary>
             /// Dispatches recorded inverses or replays with undo recording suppressed (history.undo/redo). The
             /// commands neither bump the revision nor emit scene.changed: the history command does both once per
             /// step.
@@ -255,6 +276,7 @@ namespace conjure::editor {
               command_outcome &outcome
             );
             void keep_play_edits(batch_state &batch);
+            void note_touched(const command_outcome &outcome, std::vector<core::uuid> &outTouched) const;
             [[nodiscard]] access_level access_of_client(u32 clientId) const noexcept;
             void audit(
               const protocol_request &request,

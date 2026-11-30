@@ -1393,6 +1393,8 @@ nav:
               - "editor_module_consumer.h":
                   - handbook/editor/editor/editor-module-consumer.md
                   - "editor_module_consumer": handbook/editor/editor/editor-module-consumer/editor-module-consumer.md
+                  - "module_drawer_entry": handbook/editor/editor/editor-module-consumer/module-drawer-entry.md
+                  - "module_icon_entry": handbook/editor/editor/editor-module-consumer/module-icon-entry.md
                   - "module_panel_entry": handbook/editor/editor/editor-module-consumer/module-panel-entry.md
               - "editor_options.h":
                   - handbook/editor/editor/editor-options.md
@@ -1402,14 +1404,38 @@ nav:
                   - "exec_summary": handbook/editor/editor/headless-runner/exec-summary.md
                   - "headless_runner": handbook/editor/editor/headless-runner/headless-runner.md
               - "log_category.h": handbook/editor/editor/log-category.md
+              - "persist_list.h":
+                  - handbook/editor/editor/persist-list.md
+                  - "persist_capture": handbook/editor/editor/persist-list/persist-capture.md
+                  - "persist_captured_entry": handbook/editor/editor/persist-list/persist-captured-entry.md
+                  - "persist_entry": handbook/editor/editor/persist-list/persist-entry.md
+                  - "persist_list": handbook/editor/editor/persist-list/persist-list.md
+                  - "persist_member": handbook/editor/editor/persist-list/persist-member.md
+                  - "persist_pin_result": handbook/editor/editor/persist-list/persist-pin-result.md
+                  - "persist_reference": handbook/editor/editor/persist-list/persist-reference.md
+                  - "persist_report": handbook/editor/editor/persist-list/persist-report.md
+                  - "persist_request": handbook/editor/editor/persist-list/persist-request.md
+                  - "persist_skip": handbook/editor/editor/persist-list/persist-skip.md
+                  - "persist_unpin_request": handbook/editor/editor/persist-list/persist-unpin-request.md
+                  - "persist_value": handbook/editor/editor/persist-list/persist-value.md
               - "play_controller.h":
                   - handbook/editor/editor/play-controller.md
+                  - "edit_origin_scope": handbook/editor/editor/play-controller/edit-origin-scope.md
                   - "play_controller": handbook/editor/editor/play-controller/play-controller.md
                   - "play_controller::pending_step": handbook/editor/editor/play-controller/play-controller-pending-step.md
+              - "play_edit_log.h":
+                  - handbook/editor/editor/play-edit-log.md
+                  - "play_edit": handbook/editor/editor/play-edit-log/play-edit.md
+                  - "play_edit_log": handbook/editor/editor/play-edit-log/play-edit-log.md
               - "project_trust.h":
                   - handbook/editor/editor/project-trust.md
                   - "project_trust": handbook/editor/editor/project-trust/project-trust.md
                   - "trusted_project": handbook/editor/editor/project-trust/trusted-project.md
+              - "user_settings.h":
+                  - handbook/editor/editor/user-settings.md
+                  - "editor_user_settings": handbook/editor/editor/user-settings/editor-user-settings.md
+                  - "recent_project": handbook/editor/editor/user-settings/recent-project.md
+                  - "user_settings_load": handbook/editor/editor/user-settings/user-settings-load.md
           - Architecture: handbook/editor/editor.md
           - Commands and Undo:
               - handbook/editor/commands-and-undo.md
@@ -1487,9 +1513,25 @@ nav:
               - "ai_session_panel.h":
                   - handbook/editor/editor/ui/panels/ai-session-panel.md
                   - "ui::ai_session_panel": handbook/editor/editor/ui/panels/ai-session-panel/ui-ai-session-panel.md
+                  - "ui::transcript_line": handbook/editor/editor/ui/panels/ai-session-panel/ui-transcript-line.md
               - "asset_browser_panel.h":
                   - handbook/editor/editor/ui/panels/asset-browser-panel.md
                   - "ui::asset_browser_panel": handbook/editor/editor/ui/panels/asset-browser-panel/ui-asset-browser-panel.md
+                  - "ui::asset_browser_panel::asset_row": handbook/editor/editor/ui/panels/asset-browser-panel/ui-asset-browser-panel-asset-row.md
+                  - "ui::asset_browser_panel::worded_title": handbook/editor/editor/ui/panels/asset-browser-panel/ui-asset-browser-panel-worded-title.md
+              - "catalogue.h":
+                  - handbook/editor/editor/kit/catalogue.md
+                  - "kit::event_desc": handbook/editor/editor/kit/catalogue/kit-event-desc.md
+                  - "kit::item_desc": handbook/editor/editor/kit/catalogue/kit-item-desc.md
+                  - "kit::prop_desc": handbook/editor/editor/kit/catalogue/kit-prop-desc.md
+                  - "kit::widget_desc": handbook/editor/editor/kit/catalogue/kit-widget-desc.md
+              - "colour_picker.h":
+                  - handbook/editor/editor/kit/colour-picker.md
+                  - "kit::colour_picker_parts": handbook/editor/editor/kit/colour-picker/kit-colour-picker-parts.md
+                  - "kit::colour_picker_props": handbook/editor/editor/kit/colour-picker/kit-colour-picker-props.md
+                  - "kit::gradient_stops_parts": handbook/editor/editor/kit/colour-picker/kit-gradient-stops-parts.md
+                  - "kit::gradient_stops_props": handbook/editor/editor/kit/colour-picker/kit-gradient-stops-props.md
+                  - "kit::hsv_colour": handbook/editor/editor/kit/colour-picker/kit-hsv-colour.md
               - "console_buffer.h":
                   - handbook/editor/editor/console-buffer.md
                   - "console_buffer": handbook/editor/editor/console-buffer/console-buffer.md
@@ -1499,6 +1541,60 @@ nav:
               - "console_panel.h":
                   - handbook/editor/editor/ui/panels/console-panel.md
                   - "ui::console_panel": handbook/editor/editor/ui/panels/console-panel/ui-console-panel.md
+              - "containers.h":
+                  - handbook/editor/editor/kit/containers.md
+                  - "kit::banner": handbook/editor/editor/kit/containers/kit-banner.md
+                  - "kit::banner_props": handbook/editor/editor/kit/containers/kit-banner-props.md
+                  - "kit::dock_chrome": handbook/editor/editor/kit/containers/kit-dock-chrome.md
+                  - "kit::dock_chrome::pending_undock": handbook/editor/editor/kit/containers/kit-dock-chrome-pending-undock.md
+                  - "kit::dockspace_scope": handbook/editor/editor/kit/containers/kit-dockspace-scope.md
+                  - "kit::header_action_state": handbook/editor/editor/kit/containers/kit-header-action-state.md
+                  - "kit::overlay_anchor": handbook/editor/editor/kit/containers/kit-overlay-anchor.md
+                  - "kit::overlay_arrangement": handbook/editor/editor/kit/containers/kit-overlay-arrangement.md
+                  - "kit::overlay_card": handbook/editor/editor/kit/containers/kit-overlay-card.md
+                  - "kit::overlay_card_props": handbook/editor/editor/kit/containers/kit-overlay-card-props.md
+                  - "kit::overlay_span": handbook/editor/editor/kit/containers/kit-overlay-span.md
+                  - "kit::panel_chrome": handbook/editor/editor/kit/containers/kit-panel-chrome.md
+                  - "kit::panel_shell": handbook/editor/editor/kit/containers/kit-panel-shell.md
+                  - "kit::picture_props": handbook/editor/editor/kit/containers/kit-picture-props.md
+                  - "kit::picture_reply": handbook/editor/editor/kit/containers/kit-picture-reply.md
+                  - "kit::property_grid": handbook/editor/editor/kit/containers/kit-property-grid.md
+                  - "kit::property_grid_props": handbook/editor/editor/kit/containers/kit-property-grid-props.md
+                  - "kit::property_group": handbook/editor/editor/kit/containers/kit-property-group.md
+                  - "kit::property_group_props": handbook/editor/editor/kit/containers/kit-property-group-props.md
+                  - "kit::property_reveal": handbook/editor/editor/kit/containers/kit-property-reveal.md
+                  - "kit::property_row": handbook/editor/editor/kit/containers/kit-property-row.md
+                  - "kit::property_row_props": handbook/editor/editor/kit/containers/kit-property-row-props.md
+                  - "kit::property_row_slots": handbook/editor/editor/kit/containers/kit-property-row-slots.md
+                  - "kit::property_section": handbook/editor/editor/kit/containers/kit-property-section.md
+                  - "kit::property_section_props": handbook/editor/editor/kit/containers/kit-property-section-props.md
+                  - "kit::row_marks": handbook/editor/editor/kit/containers/kit-row-marks.md
+                  - "kit::screen": handbook/editor/editor/kit/containers/kit-screen.md
+                  - "kit::screen_props": handbook/editor/editor/kit/containers/kit-screen-props.md
+                  - "kit::status_arrangement": handbook/editor/editor/kit/containers/kit-status-arrangement.md
+                  - "kit::status_segment": handbook/editor/editor/kit/containers/kit-status-segment.md
+                  - "kit::status_strip": handbook/editor/editor/kit/containers/kit-status-strip.md
+                  - "kit::tab_decoration": handbook/editor/editor/kit/containers/kit-tab-decoration.md
+                  - "kit::toolbar_group": handbook/editor/editor/kit/containers/kit-toolbar-group.md
+                  - "kit::toolbar_strip": handbook/editor/editor/kit/containers/kit-toolbar-strip.md
+                  - "kit::viewport_bar": handbook/editor/editor/kit/containers/kit-viewport-bar.md
+              - "controls.h":
+                  - handbook/editor/editor/kit/controls.md
+                  - "kit::badge_props": handbook/editor/editor/kit/controls/kit-badge-props.md
+                  - "kit::button_props": handbook/editor/editor/kit/controls/kit-button-props.md
+                  - "kit::checkbox_props": handbook/editor/editor/kit/controls/kit-checkbox-props.md
+                  - "kit::dot_props": handbook/editor/editor/kit/controls/kit-dot-props.md
+                  - "kit::dropdown_props": handbook/editor/editor/kit/controls/kit-dropdown-props.md
+                  - "kit::icon_button_props": handbook/editor/editor/kit/controls/kit-icon-button-props.md
+                  - "kit::label_props": handbook/editor/editor/kit/controls/kit-label-props.md
+                  - "kit::pin_toggle_props": handbook/editor/editor/kit/controls/kit-pin-toggle-props.md
+                  - "kit::progress_parts": handbook/editor/editor/kit/controls/kit-progress-parts.md
+                  - "kit::progress_props": handbook/editor/editor/kit/controls/kit-progress-props.md
+                  - "kit::segment_item": handbook/editor/editor/kit/controls/kit-segment-item.md
+                  - "kit::segmented_props": handbook/editor/editor/kit/controls/kit-segmented-props.md
+                  - "kit::separator_props": handbook/editor/editor/kit/controls/kit-separator-props.md
+                  - "kit::sparkline_props": handbook/editor/editor/kit/controls/kit-sparkline-props.md
+                  - "kit::toggle_props": handbook/editor/editor/kit/controls/kit-toggle-props.md
               - "editor_camera.h":
                   - handbook/editor/editor/editor-camera.md
                   - "editor_camera": handbook/editor/editor/editor-camera/editor-camera.md
@@ -1511,14 +1607,32 @@ nav:
                   - "ui::editor_panel": handbook/editor/editor/ui/editor-panel/ui-editor-panel.md
                   - "ui::panel_descriptor": handbook/editor/editor/ui/editor-panel/ui-panel-descriptor.md
                   - "ui::panel_registry": handbook/editor/editor/ui/editor-panel/ui-panel-registry.md
+              - "editor_ui_host.h":
+                  - handbook/editor/editor/editor-ui-host.md
+                  - "editor_ui_host": handbook/editor/editor/editor-ui-host/editor-ui-host.md
               - "editor_workspace.h":
                   - handbook/editor/editor/ui/editor-workspace.md
                   - "ui::editor_workspace": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace.md
                   - "ui::editor_workspace::panel_instance": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace-panel-instance.md
+                  - "ui::editor_workspace::pending_action": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace-pending-action.md
                   - "ui::menu_request": handbook/editor/editor/ui/editor-workspace/ui-menu-request.md
               - "export_dialog.h":
                   - handbook/editor/editor/ui/panels/export-dialog.md
                   - "ui::export_dialog": handbook/editor/editor/ui/panels/export-dialog/ui-export-dialog.md
+              - "fields.h":
+                  - handbook/editor/editor/kit/fields.md
+                  - "kit::angle_field_props": handbook/editor/editor/kit/fields/kit-angle-field-props.md
+                  - "kit::asset_slot_props": handbook/editor/editor/kit/fields/kit-asset-slot-props.md
+                  - "kit::colour_swatch_props": handbook/editor/editor/kit/fields/kit-colour-swatch-props.md
+                  - "kit::enum_field_props": handbook/editor/editor/kit/fields/kit-enum-field-props.md
+                  - "kit::number_field_props": handbook/editor/editor/kit/fields/kit-number-field-props.md
+                  - "kit::reference_field_props": handbook/editor/editor/kit/fields/kit-reference-field-props.md
+                  - "kit::search_field_props": handbook/editor/editor/kit/fields/kit-search-field-props.md
+                  - "kit::text_field_props": handbook/editor/editor/kit/fields/kit-text-field-props.md
+                  - "kit::vector_field_props": handbook/editor/editor/kit/fields/kit-vector-field-props.md
+              - "game_panel.h":
+                  - handbook/editor/editor/ui/panels/game-panel.md
+                  - "ui::game_panel": handbook/editor/editor/ui/panels/game-panel/ui-game-panel.md
               - "gizmo_controller.h":
                   - handbook/editor/editor/ui/gizmo-controller.md
                   - "ui::gizmo_controller": handbook/editor/editor/ui/gizmo-controller/ui-gizmo-controller.md
@@ -1530,30 +1644,104 @@ nav:
               - "hierarchy_panel.h":
                   - handbook/editor/editor/ui/panels/hierarchy-panel.md
                   - "ui::hierarchy_panel": handbook/editor/editor/ui/panels/hierarchy-panel/ui-hierarchy-panel.md
+                  - "ui::hierarchy_panel::icon_components": handbook/editor/editor/ui/panels/hierarchy-panel/ui-hierarchy-panel-icon-components.md
               - "history_panel.h":
                   - handbook/editor/editor/ui/panels/history-panel.md
                   - "ui::history_panel": handbook/editor/editor/ui/panels/history-panel/ui-history-panel.md
+              - "icons.h":
+                  - handbook/editor/editor/kit/icons.md
+                  - "kit::icon_command": handbook/editor/editor/kit/icons/kit-icon-command.md
+                  - "kit::icon_definition": handbook/editor/editor/kit/icons/kit-icon-definition.md
+                  - "kit::icon_element": handbook/editor/editor/kit/icons/kit-icon-element.md
+                  - "kit::icon_paint": handbook/editor/editor/kit/icons/kit-icon-paint.md
+                  - "kit::icon_parse_result": handbook/editor/editor/kit/icons/kit-icon-parse-result.md
+                  - "kit::icon_problem": handbook/editor/editor/kit/icons/kit-icon-problem.md
+                  - "kit::icon_registry": handbook/editor/editor/kit/icons/kit-icon-registry.md
+                  - "kit::icon_registry::entry": handbook/editor/editor/kit/icons/kit-icon-registry-entry.md
               - "imgui_frame_scope.h":
                   - handbook/editor/editor/ui/imgui-frame-scope.md
                   - "ui::imgui_frame_scope": handbook/editor/editor/ui/imgui-frame-scope/ui-imgui-frame-scope.md
+              - "input.h": handbook/editor/editor/kit/input.md
               - "inspector_panel.h":
                   - handbook/editor/editor/ui/panels/inspector-panel.md
                   - "ui::inspector_panel": handbook/editor/editor/ui/panels/inspector-panel/ui-inspector-panel.md
+                  - "ui::inspector_panel::component_marker": handbook/editor/editor/ui/panels/inspector-panel/ui-inspector-panel-component-marker.md
+              - "kit.h": handbook/editor/editor/kit/kit.md
+              - "kit_context.h":
+                  - handbook/editor/editor/kit/kit-context.md
+                  - "kit::canary_report": handbook/editor/editor/kit/kit-context/kit-canary-report.md
+                  - "kit::current_kit_scope": handbook/editor/editor/kit/kit-context/kit-current-kit-scope.md
+                  - "kit::kit_context": handbook/editor/editor/kit/kit-context/kit-kit-context.md
+                  - "kit::stock_canary_scope": handbook/editor/editor/kit/kit-context/kit-stock-canary-scope.md
+                  - "kit::stock_colour": handbook/editor/editor/kit/kit-context/kit-stock-colour.md
+              - "kit_panel_desc.h":
+                  - handbook/editor/editor/kit-panel-desc.md
+                  - "kit_drawer_desc": handbook/editor/editor/kit-panel-desc/kit-drawer-desc.md
+                  - "kit_icon_desc": handbook/editor/editor/kit-panel-desc/kit-icon-desc.md
+                  - "kit_panel_desc": handbook/editor/editor/kit-panel-desc/kit-panel-desc.md
+              - "layout.h":
+                  - handbook/editor/editor/kit/layout.md
+                  - "kit::rect": handbook/editor/editor/kit/layout/kit-rect.md
+                  - "kit::row_arrangement": handbook/editor/editor/kit/layout/kit-row-arrangement.md
+                  - "kit::row_layout": handbook/editor/editor/kit/layout/kit-row-layout.md
+                  - "kit::slot": handbook/editor/editor/kit/layout/kit-slot.md
+                  - "kit::slot_box": handbook/editor/editor/kit/layout/kit-slot-box.md
+              - "paint.h":
+                  - handbook/editor/editor/kit/paint.md
+                  - "kit::clip_scope": handbook/editor/editor/kit/paint/kit-clip-scope.md
+                  - "kit::fixed_text_metrics": handbook/editor/editor/kit/paint/kit-fixed-text-metrics.md
+                  - "kit::painter": handbook/editor/editor/kit/paint/kit-painter.md
+                  - "kit::text_metrics": handbook/editor/editor/kit/paint/kit-text-metrics.md
               - "panel_desc.h":
                   - handbook/editor/editor/panel-desc.md
                   - "panel_desc": handbook/editor/editor/panel-desc/panel-desc.md
+              - "persist_panel.h":
+                  - handbook/editor/editor/ui/panels/persist-panel.md
+                  - "ui::persist_panel": handbook/editor/editor/ui/panels/persist-panel/ui-persist-panel.md
               - "picker.h":
                   - handbook/editor/editor/picker.md
                   - "pick_candidate": handbook/editor/editor/picker/pick-candidate.md
+                  - "pick_components": handbook/editor/editor/picker/pick-components.md
                   - "pick_context": handbook/editor/editor/picker/pick-context.md
                   - "pick_result": handbook/editor/editor/picker/pick-result.md
+              - "popups.h":
+                  - handbook/editor/editor/kit/popups.md
+                  - "kit::context_menu": handbook/editor/editor/kit/popups/kit-context-menu.md
+                  - "kit::context_menu_props": handbook/editor/editor/kit/popups/kit-context-menu-props.md
+                  - "kit::dialog_buttons": handbook/editor/editor/kit/popups/kit-dialog-buttons.md
+                  - "kit::dialog_props": handbook/editor/editor/kit/popups/kit-dialog-props.md
+                  - "kit::list_row": handbook/editor/editor/kit/popups/kit-list-row.md
+                  - "kit::list_row_parts": handbook/editor/editor/kit/popups/kit-list-row-parts.md
+                  - "kit::menu": handbook/editor/editor/kit/popups/kit-menu.md
+                  - "kit::menu_bar": handbook/editor/editor/kit/popups/kit-menu-bar.md
+                  - "kit::menu_columns": handbook/editor/editor/kit/popups/kit-menu-columns.md
+                  - "kit::menu_item_props": handbook/editor/editor/kit/popups/kit-menu-item-props.md
+                  - "kit::menu_props": handbook/editor/editor/kit/popups/kit-menu-props.md
+                  - "kit::menu_row_parts": handbook/editor/editor/kit/popups/kit-menu-row-parts.md
+                  - "kit::modal_dialog": handbook/editor/editor/kit/popups/kit-modal-dialog.md
+                  - "kit::popup_list_props": handbook/editor/editor/kit/popups/kit-popup-list-props.md
+                  - "kit::popup_menu": handbook/editor/editor/kit/popups/kit-popup-menu.md
+                  - "kit::popup_menu_props": handbook/editor/editor/kit/popups/kit-popup-menu-props.md
               - "profiler_panel.h":
                   - handbook/editor/editor/ui/panels/profiler-panel.md
                   - "ui::profiler_panel": handbook/editor/editor/ui/panels/profiler-panel/ui-profiler-panel.md
+              - "project_settings_panel.h":
+                  - handbook/editor/editor/ui/panels/project-settings-panel.md
+                  - "ui::project_settings_panel": handbook/editor/editor/ui/panels/project-settings-panel/ui-project-settings-panel.md
               - "property_drawer.h":
                   - handbook/editor/editor/ui/property-drawer.md
                   - "ui::property_draw_context": handbook/editor/editor/ui/property-drawer/ui-property-draw-context.md
                   - "ui::property_drawer_registry": handbook/editor/editor/ui/property-drawer/ui-property-drawer-registry.md
+                  - "ui::property_drawer_registry::field_walk": handbook/editor/editor/ui/property-drawer/ui-property-drawer-registry-field-walk.md
+                  - "ui::property_field": handbook/editor/editor/ui/property-drawer/ui-property-field.md
+                  - "ui::property_field_marks": handbook/editor/editor/ui/property-drawer/ui-property-field-marks.md
+                  - "ui::property_marks": handbook/editor/editor/ui/property-drawer/ui-property-marks.md
+                  - "ui::property_row_reply": handbook/editor/editor/ui/property-drawer/ui-property-row-reply.md
+                  - "ui::property_walk": handbook/editor/editor/ui/property-drawer/ui-property-walk.md
+              - "record.h":
+                  - handbook/editor/editor/kit/record.md
+                  - "kit::frame_record": handbook/editor/editor/kit/record/kit-frame-record.md
+                  - "kit::record_item": handbook/editor/editor/kit/record/kit-record-item.md
               - "screenshot_service.h":
                   - handbook/editor/editor/screenshot-service.md
                   - "memory_screenshot_backend": handbook/editor/editor/screenshot-service/memory-screenshot-backend.md
@@ -1564,9 +1752,96 @@ nav:
               - "selection_set.h":
                   - handbook/editor/editor/selection-set.md
                   - "selection_set": handbook/editor/editor/selection-set/selection-set.md
+              - "start_screen.h":
+                  - handbook/editor/editor/ui/start-screen.md
+                  - "ui::start_screen": handbook/editor/editor/ui/start-screen/ui-start-screen.md
+                  - "ui::start_screen_entry": handbook/editor/editor/ui/start-screen/ui-start-screen-entry.md
+              - "status_bar.h":
+                  - handbook/editor/editor/ui/status-bar.md
+                  - "ui::status_bar": handbook/editor/editor/ui/status-bar/ui-status-bar.md
+              - "theme.h":
+                  - handbook/editor/editor/theme.md
+                  - "builtin_theme_file": handbook/editor/editor/theme/builtin-theme-file.md
+                  - "theme": handbook/editor/editor/theme/theme.md
+                  - "theme_chrome": handbook/editor/editor/theme/theme-chrome.md
+                  - "theme_colour": handbook/editor/editor/theme/theme-colour.md
+                  - "theme_colour_role": handbook/editor/editor/theme/theme-colour-role.md
+                  - "theme_colours": handbook/editor/editor/theme/theme-colours.md
+                  - "theme_derived_roles": handbook/editor/editor/theme/theme-derived-roles.md
+                  - "theme_fill": handbook/editor/editor/theme/theme-fill.md
+                  - "theme_fonts": handbook/editor/editor/theme/theme-fonts.md
+                  - "theme_gradient_stop": handbook/editor/editor/theme/theme-gradient-stop.md
+                  - "theme_metrics": handbook/editor/editor/theme/theme-metrics.md
+                  - "theme_parse_result": handbook/editor/editor/theme/theme-parse-result.md
+                  - "theme_problem": handbook/editor/editor/theme/theme-problem.md
+              - "theme_applier.h":
+                  - handbook/editor/editor/ui/theme-applier.md
+                  - "ui::theme_applier": handbook/editor/editor/ui/theme-applier/ui-theme-applier.md
+              - "theme_editor_panel.h":
+                  - handbook/editor/editor/ui/panels/theme-editor-panel.md
+                  - "ui::theme_editor_panel": handbook/editor/editor/ui/panels/theme-editor-panel/ui-theme-editor-panel.md
+              - "theme_library.h":
+                  - handbook/editor/editor/theme-library.md
+                  - "theme_entry": handbook/editor/editor/theme-library/theme-entry.md
+                  - "theme_library": handbook/editor/editor/theme-library/theme-library.md
+                  - "theme_library::file_stamp": handbook/editor/editor/theme-library/theme-library-file-stamp.md
+              - "tokens.h":
+                  - handbook/editor/editor/kit/tokens.md
+                  - "kit::accent_fill_colours": handbook/editor/editor/kit/tokens/kit-accent-fill-colours.md
+                  - "kit::content_contrast": handbook/editor/editor/kit/tokens/kit-content-contrast.md
+                  - "kit::state_steps": handbook/editor/editor/kit/tokens/kit-state-steps.md
+                  - "kit::token_set": handbook/editor/editor/kit/tokens/kit-token-set.md
+                  - "kit::tone_colours": handbook/editor/editor/kit/tokens/kit-tone-colours.md
+                  - "kit::type_spec": handbook/editor/editor/kit/tokens/kit-type-spec.md
               - "toolbar_panel.h":
                   - handbook/editor/editor/ui/panels/toolbar-panel.md
                   - "ui::toolbar_panel": handbook/editor/editor/ui/panels/toolbar-panel/ui-toolbar-panel.md
+                  - "ui::toolbar_panel::pinned_pin": handbook/editor/editor/ui/panels/toolbar-panel/ui-toolbar-panel-pinned-pin.md
               - "viewport_panel.h":
                   - handbook/editor/editor/ui/panels/viewport-panel.md
                   - "ui::viewport_panel": handbook/editor/editor/ui/panels/viewport-panel/ui-viewport-panel.md
+              - "views.h":
+                  - handbook/editor/editor/kit/views.md
+                  - "kit::empty_state_parts": handbook/editor/editor/kit/views/kit-empty-state-parts.md
+                  - "kit::empty_state_props": handbook/editor/editor/kit/views/kit-empty-state-props.md
+                  - "kit::grid_tile": handbook/editor/editor/kit/views/kit-grid-tile.md
+                  - "kit::grid_tile_parts": handbook/editor/editor/kit/views/kit-grid-tile-parts.md
+                  - "kit::grid_view": handbook/editor/editor/kit/views/kit-grid-view.md
+                  - "kit::grid_view_events": handbook/editor/editor/kit/views/kit-grid-view-events.md
+                  - "kit::grid_view_props": handbook/editor/editor/kit/views/kit-grid-view-props.md
+                  - "kit::history_entry": handbook/editor/editor/kit/views/kit-history-entry.md
+                  - "kit::list_view": handbook/editor/editor/kit/views/kit-list-view.md
+                  - "kit::list_view_props": handbook/editor/editor/kit/views/kit-list-view-props.md
+                  - "kit::log_level_colours": handbook/editor/editor/kit/views/kit-log-level-colours.md
+                  - "kit::log_line": handbook/editor/editor/kit/views/kit-log-line.md
+                  - "kit::log_line_columns": handbook/editor/editor/kit/views/kit-log-line-columns.md
+                  - "kit::table_column": handbook/editor/editor/kit/views/kit-table-column.md
+                  - "kit::table_row": handbook/editor/editor/kit/views/kit-table-row.md
+                  - "kit::table_row_props": handbook/editor/editor/kit/views/kit-table-row-props.md
+                  - "kit::table_sort": handbook/editor/editor/kit/views/kit-table-sort.md
+                  - "kit::table_view": handbook/editor/editor/kit/views/kit-table-view.md
+                  - "kit::table_view_props": handbook/editor/editor/kit/views/kit-table-view-props.md
+                  - "kit::text_run": handbook/editor/editor/kit/views/kit-text-run.md
+                  - "kit::tree_drop": handbook/editor/editor/kit/views/kit-tree-drop.md
+                  - "kit::tree_row": handbook/editor/editor/kit/views/kit-tree-row.md
+                  - "kit::tree_row_parts": handbook/editor/editor/kit/views/kit-tree-row-parts.md
+                  - "kit::tree_select": handbook/editor/editor/kit/views/kit-tree-select.md
+                  - "kit::tree_toggle": handbook/editor/editor/kit/views/kit-tree-toggle.md
+                  - "kit::tree_view": handbook/editor/editor/kit/views/kit-tree-view.md
+                  - "kit::tree_view_events": handbook/editor/editor/kit/views/kit-tree-view-events.md
+                  - "kit::tree_view_props": handbook/editor/editor/kit/views/kit-tree-view-props.md
+              - "widget.h":
+                  - handbook/editor/editor/kit/widget.md
+                  - "kit::disabled_scope": handbook/editor/editor/kit/widget/kit-disabled-scope.md
+                  - "kit::edit_result": handbook/editor/editor/kit/widget/kit-edit-result.md
+                  - "kit::id_scope": handbook/editor/editor/kit/widget/kit-id-scope.md
+                  - "kit::layout_guard": handbook/editor/editor/kit/widget/kit-layout-guard.md
+                  - "kit::layout_host": handbook/editor/editor/kit/widget/kit-layout-host.md
+                  - "kit::layout_state": handbook/editor/editor/kit/widget/kit-layout-state.md
+                  - "kit::state_preview_scope": handbook/editor/editor/kit/widget/kit-state-preview-scope.md
+                  - "kit::widget_options": handbook/editor/editor/kit/widget/kit-widget-options.md
+                  - "kit::widget_scope": handbook/editor/editor/kit/widget/kit-widget-scope.md
+              - "widget_gallery_panel.h":
+                  - handbook/editor/editor/ui/panels/widget-gallery-panel.md
+                  - "ui::widget_gallery_panel": handbook/editor/editor/ui/panels/widget-gallery-panel/ui-widget-gallery-panel.md
+                  - "ui::widget_gallery_panel::section_desc": handbook/editor/editor/ui/panels/widget-gallery-panel/ui-widget-gallery-panel-section-desc.md

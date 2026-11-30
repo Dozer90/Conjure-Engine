@@ -55,6 +55,7 @@ class CONJURE_API undo_stack
 <tr><td>private</td><td><code class="signature">mEntries</code></td><td><code class="signature">std::deque&lt;<a href="undo-entry.html">undo_entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrozen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMaxDepth</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature">DEFAULT_<wbr>MAX_<wbr>DEPTH</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mRevision</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Transactions</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>pair&lt;<wbr>u32,<wbr> <a href="undo-entry.html">undo_<wbr>entry</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
@@ -177,6 +178,12 @@ class CONJURE_API undo_stack
 
 <p>Records one mutating command: appended to the client&#x27;s open transaction when there is one (coalesced with the transaction&#x27;s last record when the key and command match), coalesced into the top entry when the keys match (same non-zero key, same single command name: the new replay replaces the old, the first inverse is kept), otherwise pushed as a new entry after discarding the redo tail. Nothing is recorded while frozen.</p>
 
+#### `revision` {#function-revision}
+
+<div class="function-declaration" id="function-revision-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u64">u64</a> revision() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Counts every change of the entries or the cursor: a push, a record coalesced into the top entry, an undo, a redo, a discard, an eviction and <code><a href="#function-clear-1">clear</a>()</code>. <code>A</code> view that follows the stack compares it, as the cursor and the size alone stay the same when an edit at the depth cap evicts the oldest entry.</p>
+
 #### `set_byte_budget` {#function-set-byte-budget}
 
 <div class="function-declaration" id="function-set-byte-budget-1"><pre><code><span class="k">void</span> set_byte_budget(
@@ -195,6 +202,13 @@ class CONJURE_API undo_stack
     <a href="../../../engine/core/types.html#symbol-usize">usize</a> depth) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Changes the depth cap and evicts the oldest entries until it holds (at least 1).</p>
+
+#### `set_source_resolver` {#function-set-source-resolver}
+
+<div class="function-declaration" id="function-set-source-resolver-1"><pre><code><span class="k">void</span> set_source_resolver(
+    std::function&lt;<a href="../undo-stack.html#symbol-undo-source">undo_source</a>(u32)&gt; resolver);</code></pre></div>
+
+<p>How the stack tells who made an entry from its client id as the entry is pushed (<code>undo_entry::source</code>): the editor context asks its protocol server. Without one, client 0 is <code>EDITOR</code> and any other <code>CLIENT</code>.</p>
 
 #### `size` {#function-size}
 
@@ -215,6 +229,11 @@ class CONJURE_API undo_stack
 
 <div class="function-declaration" id="function-push-entry-1"><pre><code><span class="k">void</span> push_entry(
     <a href="undo-entry.html">undo_entry</a> entry);</code></pre></div>
+
+#### `undo_source` {#function-undo-source}
+
+<div class="function-declaration" id="function-undo-source-1"><pre><code>std::function&lt;undo_source(
+    u32)&gt; mSourceOf =;</code></pre></div>
 
 <!-- doc-content:notes:start -->
 

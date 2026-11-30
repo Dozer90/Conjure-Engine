@@ -1,11 +1,19 @@
 #include "editor/core/commands/command_support.h"
+#include "editor/core/component_access.h"
 
+#include "conjure/editor/entity_ref.h"
+#include "conjure/editor/persist_list.h"
 #include "conjure/editor/play_controller.h"
+#include "conjure/editor/reflection_path.h"
 
 #include <format>
+#include <optional>
+#include <string>
+#include <utility>
 
 // play.* (docs/design/04_editor.md 3.7, D9): the play controller does the work; the commands only map
-// arguments and answer with describe().
+// arguments and answer with describe(). play.persist / play.unpersist / play.persisted manage the pins of
+// play-mode persist (D16, 3.13); play.stop applies them and answers what it applied.
 
 namespace conjure::editor::support {
 
@@ -21,10 +29,14 @@ namespace conjure::editor::support {
             play_controller &play = invocation.context.play();
             // Read before the stop: it moves the kept file edits into the undo stack.
             const usize fileChanges = play.kept_file_edits();
-            CONJURE_TRY(play.stop());
+            CONJURE_TRY(play.stop(play_stop_mode::APPLY_PINS));
             command_outcome outcome = {};
             outcome.result = play.describe();
             outcome.result.set("fileChanges", fileChanges);
+            const core::json::document persisted = play.last_persist_report().to_json();
+            for (const core::json::member member : persisted.root().members()) {
+                outcome.result.set(member.key, member.item);
+            }
             return outcome;
         }
 
@@ -56,6 +68,127 @@ namespace conjure::editor::support {
             outcome.result = invocation.context.play().describe();
             return outcome;
         }
+
+        /// <summary>
+        /// The pins as a JSON array (the persist.changed event carries the same).
+        /// </summary>
+        [[nodiscard]] core::json::document pin_list(const play_controller &play) {
+            core::json::document entries = core::json::document::array();
+            for (const persist_entry &entry : play.persisted().entries()) {
+                entries.push_back(to_json(entry));
+            }
+            return entries;
+        }
+
+        core::result<command_outcome> play_persist(command_invocation &invocation) {
+            persist_request request = {};
+            CONJURE_TRY_ASSIGN(request.entity, resolve_entity(invocation, invocation.args["entity"]));
+            request.component = std::string(string_or(invocation.args, "component", ""));
+            request.path = std::string(string_or(invocation.args, "path", ""));
+            request.children = bool_or(invocation.args, "children", false);
+            request.clientId = invocation.clientId;
+            play_controller &play = invocation.context.play();
+            CONJURE_TRY_ASSIGN(const persist_pin_result pinned, play.pin(request));
+            command_outcome outcome = {};
+            outcome.result = core::json::object({
+              {"entries", pin_list(play)},
+              {"entry", to_json(pinned.entry)},
+              {"added", pinned.added},
+              {"promoted", pinned.promoted},
+              {"subsumed", pinned.subsumed},
+            });
+            return outcome;
+        }
+
+        core::result<command_outcome> play_unpersist(command_invocation &invocation) {
+            persist_unpin_request request = {};
+            const core::json::value entity = invocation.args["entity"];
+            if (entity.is_string()) {
+                // A guid names a pin even when its entity was destroyed during play; a path needs a live entity.
+                request.entity = core::uuid::parse(entity.as_string());
+                if (!request.entity.has_value()) {
+                    CONJURE_TRY_ASSIGN(const ecs::entity resolved, resolve_entity(invocation, entity));
+                    CONJURE_TRY_ASSIGN(request.entity, entity_ref::guid_of(invocation.context.scene(), resolved));
+                }
+            }
+            request.component = std::string(string_or(invocation.args, "component", ""));
+            request.path = std::string(string_or(invocation.args, "path", ""));
+            request.all = bool_or(invocation.args, "all", false);
+            play_controller &play = invocation.context.play();
+            CONJURE_TRY_ASSIGN(const usize removed, play.unpin(request));
+            command_outcome outcome = {};
+            outcome.result = core::json::object({{"entries", pin_list(play)}, {"removed", removed}});
+            return outcome;
+        }
+
+        /// <summary>
+        /// The pinned value of a FIELD or COMPONENT pin inside a component's JSON; null when there is none.
+        /// </summary>
+        [[nodiscard]] core::json::document pinned_part(
+          const core::result<core::json::document> &component,
+          const persist_entry &entry
+        ) {
+            if (!component.has_value()) {
+                return core::json::document::from_value(core::json::value());
+            }
+            if (entry.scope == persist_scope::COMPONENT) {
+                return component.value();
+            }
+            field_ref reference = {};
+            reference.pointer = entry.pointer;
+            reference.path = entry.path;
+            core::result<core::json::document> field = read_at(component.value().root(), reference);
+            if (!field.has_value()) {
+                return core::json::document::from_value(core::json::value());
+            }
+            return std::move(field).value();
+        }
+
+        core::result<command_outcome> play_persisted(command_invocation &invocation) {
+            editor_context &context = invocation.context;
+            scene::scene &scene = context.scene();
+            play_controller &play = context.play();
+            const scene::scene_snapshot *snapshot = play.snapshot();
+            core::json::document entries = core::json::document::array();
+            for (const persist_entry &entry : play.persisted().entries()) {
+                core::json::document item = to_json(entry);
+                const ecs::entity entity = scene.find_guid(entry.entity);
+                item.set("name", entity.is_null() ? std::string() : scene.name_of(entity).to_string());
+                item.set("alive", !entity.is_null());
+                item.set("inSnapshot", snapshot != nullptr && snapshot->contains(entry.entity));
+                // Who changed what it keeps last in play: a command's origin, the game, or none (play_edit_log.h).
+                item.set("changedBy", to_string(play.changed_by(entry)));
+                if (entry.scope == persist_scope::ENTITY) {
+                    item.set_null("current");
+                    item.set_null("before");
+                    entries.push_back(item);
+                    continue;
+                }
+                const ecs::component_id id = context.components().find(core::string_id(entry.component));
+                core::result<core::json::document> live = core::make_error(
+                  protocol_error_code::ENTITY_NOT_FOUND,
+                  "the entity is gone"
+                );
+                if (!entity.is_null() && id.is_valid()) {
+                    live = access::read_component(scene, entity, id);
+                }
+                core::result<core::json::document> before = play.snapshot_component_json(entry.entity, entry.component);
+                // A running script's "started" and "created" flags are runtime state, not values play changed: the
+                // snapshot's form never carries them, and the value play.stop keeps drops them too.
+                if (live.has_value()) {
+                    strip_script_runtime_state(entry.component, live.value());
+                }
+                if (before.has_value()) {
+                    strip_script_runtime_state(entry.component, before.value());
+                }
+                item.set("current", pinned_part(live, entry));
+                item.set("before", pinned_part(before, entry));
+                entries.push_back(item);
+            }
+            command_outcome outcome = {};
+            outcome.result = core::json::object({{"entries", entries}});
+            return outcome;
+        }
     }
 
     void register_play_commands(command_registry &registry) {
@@ -76,14 +209,32 @@ namespace conjure::editor::support {
           stateProperties,
           stateDescription
         );
-        // play.stop adds the file changes of the session it ended (D21).
+        const std::string skippedSchema =
+          R"({"type":"array","description":"pins whose value was not applied","items":{"type":"object",)"
+          R"("properties":{"entity":{"type":"string"},"component":{"type":"string"},"path":{"type":"string"},)"
+          R"("reason":{"type":"string","description":"ENTITY_DESTROYED, COMPONENT_REMOVED, PATH_NOT_FOUND, )"
+          R"(REFERENCE_NOT_PERSISTED, RESTORE_FAILED or the error code of the command that failed"},)"
+          R"("message":{"type":"string"}}}})";
+        // play.stop adds the file changes of the session it ended (D21) and what it did with the pins (D16).
         const std::string stopSchema = std::format(
           R"({{"type":"object","properties":{{{},"fileChanges":{{"type":"integer","description":"on_disk )"
-          R"(commands that ran in the ended play session; when not 0 they are now the undo entry '{}'"}}}},{}}})",
+          R"(commands that ran in the ended play session; when not 0 they are now the undo entry '{}'"}},)"
+          R"("applied":{{"type":"integer","description":"pins whose value play.stop applied"}},)"
+          R"("skipped":{},"undoLabel":{{"type":"string","description":"the undo entry of the applied pins, )"
+          R"('Persist from play (N)'; empty when nothing changed"}}}},{}}})",
           stateProperties,
           play_controller::FILE_EDITS_LABEL,
+          skippedSchema,
           stateDescription
         );
+        const std::string entrySchema =
+          R"({"type":"object","properties":{"entity":{"type":"string"},)"
+          R"("scope":{"type":"string","enum":["field","component","entity"]},)"
+          R"("component":{"type":"string","description":"registered name; empty for an entity pin"},)"
+          R"("path":{"type":"string","description":"field pins: the path, the registered name first"},)"
+          R"("children":{"type":"boolean"},"clientId":{"type":"integer","description":"who pinned it, 0 = the UI"},)"
+          R"("pinnedAtFrame":{"type":"integer"}}})";
+        const std::string listSchema = std::format(R"({{"type":"array","items":{}}})", entrySchema);
         add_command(
           registry,
           make_command(
@@ -103,7 +254,9 @@ namespace conjure::editor::support {
             "play.stop",
             "Stops the simulation and restores the scene snapshot taken by play.start (guids preserved), which "
             "discards the scene edits made while playing. The file changes made while playing (on_disk commands) "
-            "stay on disk and become one undo entry, 'File changes during play'; fileChanges counts them.",
+            "stay on disk and become one undo entry, 'File changes during play'; fileChanges counts them. The values "
+            "pinned with play.persist are read before the restore and applied after it as one more undo entry, "
+            "undoLabel; applied counts them and skipped says why the others were not.",
             std::string(EMPTY_SCHEMA),
             stopSchema,
             command_flags::REQUIRES_SCENE | command_flags::PLAYING_ONLY | command_flags::NOT_IN_BATCH,
@@ -153,6 +306,81 @@ namespace conjure::editor::support {
             stateSchema,
             command_flags::READ_ONLY,
             &play_state
+          )
+        );
+        add_command(
+          registry,
+          make_command(
+            "play.persist",
+            "Pins a value so play.stop keeps it (PLAYING or PAUSED): no component and no path pins the entity "
+            "(children: its subtree too), a component pins it whole, a path pins one field. The value is read at "
+            "play.stop, not now. A pin on an entity created during play is promoted to the entity, one inside a "
+            "component added during play to the component (promoted); a pin a wider one covers changes nothing "
+            "(added false). Pins are not undoable and end with the play session.",
+            std::format(
+              R"({{"type":"object","properties":{{"entity":{},)"
+              R"("component":{{"type":"string","description":"a component type name: pins the whole component"}},)"
+              R"("path":{{"type":"string","description":"a property path as component.set takes it: pins one )"
+              R"(field"}},"children":{{"type":"boolean","description":"entity pins only: the subtree as well"}}}},)"
+              R"("required":["entity"]}})",
+              ENTITY_REF_SCHEMA
+            ),
+            std::format(
+              R"({{"type":"object","properties":{{"entries":{},"entry":{},)"
+              R"("added":{{"type":"boolean"}},"promoted":{{"type":"boolean"}},)"
+              R"("subsumed":{{"type":"integer","description":"narrower pins the new one replaced"}}}}}})",
+              listSchema,
+              entrySchema
+            ),
+            command_flags::REQUIRES_SCENE | command_flags::PLAYING_ONLY,
+            &play_persist
+          )
+        );
+        add_command(
+          registry,
+          make_command(
+            "play.unpersist",
+            "Removes pins (PLAYING or PAUSED): the entity's entity pin, its pin of a component or of a path, every "
+            "pin of the entity with all, or every pin with all alone. Narrower pins a removed one replaced do not "
+            "come back.",
+            std::format(
+              R"({{"type":"object","properties":{{"entity":{},"component":{{"type":"string"}},)"
+              R"("path":{{"type":"string"}},"all":{{"type":"boolean"}}}}}})",
+              ENTITY_REF_SCHEMA
+            ),
+            std::format(
+              R"({{"type":"object","properties":{{"entries":{},"removed":{{"type":"integer"}}}}}})",
+              listSchema
+            ),
+            command_flags::REQUIRES_SCENE | command_flags::PLAYING_ONLY,
+            &play_unpersist
+          )
+        );
+        add_command(
+          registry,
+          make_command(
+            "play.persisted",
+            "The pins of the play session (PLAYING or PAUSED) with the entity's name, whether it is alive and existed "
+            "before play, who changed what it keeps last in play (changedBy), and for field and component pins the "
+            "value now (current) and when play started (before).",
+            std::string(EMPTY_SCHEMA),
+            std::format(
+              R"({{"type":"object","properties":{{"entries":{{"type":"array","items":{{"type":"object",)"
+              R"("properties":{{"entity":{{"type":"string"}},"name":{{"type":"string"}},)"
+              R"("scope":{{"type":"string","enum":["field","component","entity"]}},"component":{{"type":"string"}},)"
+              R"("path":{{"type":"string"}},"children":{{"type":"boolean"}},"clientId":{{"type":"integer"}},)"
+              R"("pinnedAtFrame":{{"type":"integer"}},"alive":{{"type":"boolean"}},)"
+              R"("inSnapshot":{{"type":"boolean","description":"false: created during play"}},)"
+              R"("changedBy":{{"type":"string","enum":["none","editor","inspector","gizmo","client","game"],)"
+              R"("description":"who changed what the pin keeps last in play: the origin of the latest command (the )"
+              R"(editor's UI, its Inspector or a gizmo drag, a protocol client) while the value still holds what it )"
+              R"(left, else the running game; none while nothing changed it"}},)"
+              R"("current":{{"description":"the pinned value now; null for entity pins"}},)"
+              R"("before":{{"description":"the pinned value when play started; null for entity pins and )"
+              R"(entities created during play"}}}}}}}}}}}})"
+            ),
+            command_flags::REQUIRES_SCENE | command_flags::PLAYING_ONLY,
+            &play_persisted
           )
         );
     }

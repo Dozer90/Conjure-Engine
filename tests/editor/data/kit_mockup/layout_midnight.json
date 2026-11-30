@@ -1,0 +1,1224 @@
+{
+  "version": 1,
+  "theme": "Midnight",
+  "display": [
+    1600,
+    867
+  ],
+  "scale": 1.0,
+  "tolerance": 1,
+  "source": "written by hand from docs/design/04b_editor_widget_kit.md 3.16.3 (the mockup's geometry at 1:1, less the 33 px caption); where the build departs on purpose, the entry follows the 3.16.12 ruling and its note says so. Rectangles are the frame record's, in px of the 1600 x 867 client area; a missing edge or size is not compared (text-sized widths, places 3.16.3 does not fix). Colours are token names, fonts type roles; text is not compared.",
+  "fixture": "Grid Sweeper (tests/editor/data/commands/build_grid_sweeper.json): Cell (19) selected, play paused, four pins; the mockup's tabs open (History, Profiler and AI session), Persist and Console in front",
+  "items": [
+    {
+      "name": "Menu bar",
+      "select": {
+        "kind": "container",
+        "key": "menu_bar"
+      },
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "w": 1600,
+        "h": 27
+      },
+      "tokens": {
+        "fill": "menu",
+        "line": "line2"
+      },
+      "note": "26 plus its 1 px line2 below"
+    },
+    {
+      "name": "Toolbar",
+      "select": {
+        "kind": "container",
+        "key": "toolbar"
+      },
+      "rect": {
+        "x": 0,
+        "y": 27,
+        "w": 1600,
+        "h": 41
+      },
+      "tokens": {
+        "line": "line2"
+      },
+      "note": "40 plus its 1 px line2 below; its fill is the chrome.toolbar gradient, no colour token"
+    },
+    {
+      "name": "Status bar",
+      "select": {
+        "kind": "container",
+        "key": "status"
+      },
+      "rect": {
+        "x": 0,
+        "y": 843,
+        "w": 1600,
+        "h": 24
+      },
+      "tokens": {
+        "text": "statusText",
+        "role": "caption"
+      },
+      "note": "its fill is the chrome.status gradient, no colour token"
+    },
+    {
+      "name": "Toolbar: Move",
+      "select": {
+        "kind": "toggle",
+        "key": "tool.move"
+      },
+      "rect": {
+        "x": 12,
+        "y": 34,
+        "w": 28,
+        "h": 26
+      },
+      "tokens": {
+        "fill": "accentSoft",
+        "text": "accentText",
+        "role": "control"
+      },
+      "note": "the tools group's first button: the mockup's Select and Rect have no tool behind them (3.16.12)"
+    },
+    {
+      "name": "Toolbar: Rotate",
+      "select": {
+        "kind": "toggle",
+        "key": "tool.rotate"
+      },
+      "rect": {
+        "x": 42,
+        "y": 34,
+        "w": 28,
+        "h": 26
+      },
+      "tokens": {
+        "fill": "clear"
+      }
+    },
+    {
+      "name": "Toolbar: Scale",
+      "select": {
+        "kind": "toggle",
+        "key": "tool.scale"
+      },
+      "rect": {
+        "x": 72,
+        "y": 34,
+        "w": 28,
+        "h": 26
+      },
+      "tokens": {
+        "fill": "clear"
+      }
+    },
+    {
+      "name": "Toolbar: Pivot",
+      "select": {
+        "kind": "button",
+        "key": "pivot"
+      },
+      "rect": {
+        "y": 34,
+        "h": 26
+      },
+      "tokens": {
+        "fill": "control",
+        "line": "controlLine",
+        "text": "text",
+        "role": "control"
+      }
+    },
+    {
+      "name": "Toolbar: Play",
+      "select": {
+        "kind": "icon_button",
+        "key": "play.play"
+      },
+      "rect": {
+        "y": 34,
+        "w": 34,
+        "h": 26
+      },
+      "tokens": {
+        "text": "play"
+      },
+      "note": "Play resumes a paused game: live in the play colour (3.16.12)"
+    },
+    {
+      "name": "Toolbar: Pause, on while paused",
+      "select": {
+        "kind": "toggle",
+        "key": "play.pause"
+      },
+      "rect": {
+        "y": 34,
+        "w": 34,
+        "h": 26
+      },
+      "tokens": {
+        "fill": "playSoft",
+        "text": "playText"
+      }
+    },
+    {
+      "name": "Toolbar: Step",
+      "select": {
+        "kind": "icon_button",
+        "key": "play.step"
+      },
+      "rect": {
+        "y": 34,
+        "w": 34,
+        "h": 26
+      }
+    },
+    {
+      "name": "Toolbar: Stop",
+      "select": {
+        "kind": "icon_button",
+        "key": "play.stop"
+      },
+      "rect": {
+        "y": 34,
+        "w": 34,
+        "h": 26
+      }
+    },
+    {
+      "name": "Toolbar: the Persist pill",
+      "select": {
+        "kind": "button",
+        "key": "persist"
+      },
+      "rect": {
+        "y": 34,
+        "h": 26
+      },
+      "tokens": {
+        "fill": "persistSoft",
+        "line": "persist",
+        "text": "persist"
+      },
+      "note": "the mockup's state text, Undo, Redo and separator are left out (3.16.12)"
+    },
+    {
+      "name": "Toolbar: Layout",
+      "select": {
+        "kind": "dropdown",
+        "key": "layout"
+      },
+      "rect": {
+        "right": 1590,
+        "y": 34,
+        "h": 26
+      },
+      "tokens": {
+        "fill": "control",
+        "line": "controlLine"
+      }
+    },
+    {
+      "name": "Centre: the Scene tab, in front",
+      "select": {
+        "kind": "container",
+        "key": "viewport"
+      },
+      "rect": {
+        "x": 263,
+        "y": 68,
+        "h": 28
+      },
+      "tokens": {
+        "fill": "panel",
+        "text": "strong",
+        "role": "body"
+      }
+    },
+    {
+      "name": "Centre: the Game tab",
+      "select": {
+        "kind": "container",
+        "key": "game"
+      },
+      "rect": {
+        "y": 68,
+        "h": 28
+      },
+      "tokens": {
+        "fill": "tabbar",
+        "text": "muted"
+      }
+    },
+    {
+      "name": "Hierarchy: header",
+      "select": {
+        "kind": "container",
+        "key": "hierarchy"
+      },
+      "rect": {
+        "x": 0,
+        "y": 68,
+        "w": 262,
+        "h": 28
+      },
+      "tokens": {
+        "fill": "head",
+        "text": "strong",
+        "role": "heading"
+      },
+      "note": "a single-panel node keeps its bar, painted head"
+    },
+    {
+      "name": "Hierarchy: Add",
+      "select": {
+        "kind": "icon_button",
+        "key": "add"
+      },
+      "rect": {
+        "x": 230,
+        "y": 71,
+        "w": 22,
+        "h": 22
+      },
+      "note": "the header's 22 px action, 10 in from its end (3.16.12: the Hierarchy's Add)"
+    },
+    {
+      "name": "Inspector: its tab, in front",
+      "select": {
+        "kind": "container",
+        "key": "inspector"
+      },
+      "rect": {
+        "x": 1260,
+        "y": 68,
+        "h": 28
+      },
+      "tokens": {
+        "fill": "panel",
+        "text": "strong"
+      }
+    },
+    {
+      "name": "Inspector: the Project settings tab",
+      "select": {
+        "kind": "container",
+        "key": "project_settings"
+      },
+      "rect": {
+        "y": 68,
+        "h": 28
+      },
+      "tokens": {
+        "fill": "tabbar",
+        "text": "muted"
+      }
+    },
+    {
+      "name": "Bottom left: the Assets tab",
+      "select": {
+        "kind": "container",
+        "key": "assets"
+      },
+      "rect": {
+        "x": 0,
+        "y": 607,
+        "h": 28
+      },
+      "tokens": {
+        "fill": "tabbar",
+        "text": "muted"
+      }
+    },
+    {
+      "name": "Bottom left: the Persist tab, in front",
+      "select": {
+        "kind": "container",
+        "key": "persist"
+      },
+      "rect": {
+        "y": 607,
+        "h": 28
+      },
+      "tokens": {
+        "fill": "panel",
+        "text": "strong"
+      }
+    },
+    {
+      "name": "Bottom left: the Profiler tab",
+      "select": {
+        "kind": "container",
+        "key": "profiler"
+      },
+      "rect": {
+        "y": 607,
+        "h": 28
+      },
+      "tokens": {
+        "fill": "tabbar"
+      }
+    },
+    {
+      "name": "Bottom left: the History tab",
+      "select": {
+        "kind": "container",
+        "key": "history"
+      },
+      "rect": {
+        "y": 607,
+        "h": 28
+      },
+      "tokens": {
+        "fill": "tabbar"
+      }
+    },
+    {
+      "name": "Bottom right: the Console tab, in front",
+      "select": {
+        "kind": "container",
+        "key": "console"
+      },
+      "rect": {
+        "x": 947,
+        "y": 607,
+        "h": 28
+      },
+      "tokens": {
+        "fill": "panel",
+        "text": "strong"
+      },
+      "note": "the bottom row splits 1.45fr 1fr in whole pixels (3.16.12), so the right node starts at 947"
+    },
+    {
+      "name": "Bottom right: the AI session tab",
+      "select": {
+        "kind": "container",
+        "key": "ai_session"
+      },
+      "rect": {
+        "y": 607,
+        "h": 28
+      },
+      "tokens": {
+        "fill": "tabbar"
+      }
+    },
+    {
+      "name": "Scene: the view-options strip",
+      "select": {
+        "kind": "container",
+        "key": "options"
+      },
+      "rect": {
+        "x": 263,
+        "y": 97,
+        "w": 996,
+        "h": 33
+      },
+      "tokens": {
+        "line": "line2"
+      },
+      "note": "32 plus its 1 px line2, under the tab strip's line"
+    },
+    {
+      "name": "Scene: 2D, on",
+      "select": {
+        "kind": "button",
+        "key": "2d"
+      },
+      "rect": {
+        "x": 271,
+        "y": 101,
+        "h": 24
+      },
+      "tokens": {
+        "fill": "accentSoft",
+        "line": "accent",
+        "text": "accentText",
+        "role": "control"
+      },
+      "note": "a small value button in the accent tone while on, as Snap (3.16.12)"
+    },
+    {
+      "name": "Scene: Orthographic, disabled in 2D",
+      "select": {
+        "kind": "button",
+        "key": "orthographic"
+      },
+      "rect": {
+        "y": 101,
+        "h": 24
+      },
+      "tokens": {
+        "fill": "control",
+        "line": "disabledLine",
+        "text": "disabledText"
+      },
+      "note": "2D is always orthographic (3.16.12); the mockup's Shaded menu is left out"
+    },
+    {
+      "name": "Scene: Grid, ticked",
+      "select": {
+        "kind": "checkbox",
+        "key": "grid"
+      },
+      "rect": {
+        "h": 22
+      },
+      "tokens": {
+        "fill": "accentFill",
+        "role": "body"
+      }
+    },
+    {
+      "name": "Scene: Gizmos, ticked",
+      "select": {
+        "kind": "checkbox",
+        "key": "gizmos"
+      },
+      "rect": {
+        "h": 22
+      },
+      "tokens": {
+        "fill": "accentFill",
+        "role": "body"
+      },
+      "note": "the mockup's fourth flag, after Physics (3.16.12, phase 4b)"
+    },
+    {
+      "name": "Scene: Focus",
+      "select": {
+        "kind": "button",
+        "key": "focus"
+      },
+      "rect": {
+        "right": 1251,
+        "y": 101,
+        "h": 24
+      },
+      "tokens": {
+        "fill": "control",
+        "line": "controlLine"
+      }
+    },
+    {
+      "name": "Scene: the picture",
+      "select": {
+        "kind": "picture",
+        "key": "picture"
+      },
+      "rect": {
+        "x": 263,
+        "y": 130,
+        "w": 996,
+        "h": 476
+      },
+      "tokens": {
+        "line": "play"
+      },
+      "note": "the play border, 2 px of play inside, while paused"
+    },
+    {
+      "name": "Scene: the stats chip",
+      "select": {
+        "kind": "overlay",
+        "key": "stats"
+      },
+      "rect": {
+        "x": 275,
+        "y": 142
+      },
+      "tokens": {
+        "fill": "overlay",
+        "line": "line",
+        "role": "mono_small"
+      },
+      "note": "GPU milliseconds and draw calls are data gaps; a 1 px line edge keeps it apart from an empty picture (3.16.12)"
+    },
+    {
+      "name": "Scene: the view-axes disc",
+      "select": {
+        "kind": "overlay",
+        "key": "view_axes"
+      },
+      "rect": {
+        "x": 1183,
+        "y": 142,
+        "w": 64,
+        "h": 64
+      },
+      "tokens": {
+        "fill": "overlay",
+        "line": "line"
+      }
+    },
+    {
+      "name": "Scene: the play banner",
+      "select": {
+        "kind": "overlay",
+        "key": "play"
+      },
+      "rect": {
+        "right": 1247,
+        "bottom": 596,
+        "h": 24
+      },
+      "tokens": {
+        "fill": "playSoft",
+        "text": "playText"
+      }
+    },
+    {
+      "name": "Hierarchy: the search field",
+      "select": {
+        "kind": "search_field",
+        "key": "##filter"
+      },
+      "rect": {
+        "x": 10,
+        "y": 105,
+        "w": 242,
+        "h": 28
+      },
+      "tokens": {
+        "fill": "sunken",
+        "line": "controlLine",
+        "role": "body"
+      },
+      "note": "the mockup's 26 px box and its border (content-box sizing), 8 below the header's line, 10 in from the sides"
+    },
+    {
+      "name": "Hierarchy: the tree",
+      "select": {
+        "kind": "container",
+        "key": "entities"
+      },
+      "rect": {
+        "x": 0,
+        "y": 139
+      },
+      "note": "6 below the search field, with no rule under the filter's band (the phase 3 checkpoint)"
+    },
+    {
+      "name": "Hierarchy: the scene's row",
+      "select": {
+        "kind": "tree_row",
+        "key": "row",
+        "nth": 0
+      },
+      "rect": {
+        "x": 0,
+        "w": 262,
+        "h": 22
+      },
+      "tokens": {
+        "text": "strong",
+        "role": "heading"
+      },
+      "note": "the tree's root row (3.16.12: the scene heads the tree); the row spans the tree, x 0 to 262, under its overlay scrollbar (3.16.12)"
+    },
+    {
+      "name": "Hierarchy: an entity's row",
+      "select": {
+        "kind": "tree_row",
+        "key": "row",
+        "nth": 2
+      },
+      "rect": {
+        "x": 0,
+        "w": 262,
+        "h": 22
+      },
+      "tokens": {
+        "text": "text",
+        "role": "body"
+      },
+      "note": "the row spans the tree, x 0 to 262, under its overlay scrollbar (3.16.12)"
+    },
+    {
+      "name": "Hierarchy: the selected row, Cell (19)",
+      "select": {
+        "kind": "tree_row",
+        "key": "row",
+        "fill": "accentSoft"
+      },
+      "rect": {
+        "x": 0,
+        "w": 262,
+        "h": 22
+      },
+      "tokens": {
+        "fill": "accentSoft",
+        "text": "accentText"
+      },
+      "note": "the row spans the tree, x 0 to 262, under its overlay scrollbar, and its fill is drawn 4 px in from each side, x 4 to 258 as 3.16.3 has it (3.16.12)"
+    },
+    {
+      "name": "Hierarchy: a disabled entity's row, dimmed",
+      "select": {
+        "kind": "tree_row",
+        "key": "row",
+        "text": "dimmedText"
+      },
+      "rect": {
+        "w": 262,
+        "h": 22
+      },
+      "tokens": {
+        "role": "body"
+      },
+      "note": "one dim rule: DIMMED_TEXT (3.16.12); the row spans the tree, x 0 to 262, under its overlay scrollbar (3.16.12)"
+    },
+    {
+      "name": "Hierarchy: the footer",
+      "select": {
+        "kind": "container",
+        "key": "panel_footer"
+      },
+      "rect": {
+        "x": 0,
+        "y": 581,
+        "w": 262,
+        "h": 25
+      },
+      "tokens": {
+        "line": "line2",
+        "text": "faint",
+        "role": "caption"
+      },
+      "note": "24 plus its 1 px line2 above"
+    },
+    {
+      "name": "Inspector: entity block",
+      "select": {
+        "kind": "container",
+        "key": "#entity"
+      },
+      "rect": {
+        "x": 1260,
+        "y": 97,
+        "w": 340,
+        "h": 136
+      },
+      "note": "padding 10 10 8, rows 26, 22 (the guid's line with the Layer slot), 28 (the prefab banner) and 24 apart by 6; the column's whole 340 under its overlay scrollbar (3.16.12: a flush panel's body scrolls under it)"
+    },
+    {
+      "name": "Inspector: the enabled checkbox",
+      "select": {
+        "kind": "checkbox",
+        "key": "enabled"
+      },
+      "rect": {
+        "x": 1270,
+        "y": 113,
+        "w": 14,
+        "h": 14
+      },
+      "tokens": {
+        "fill": "accentFill"
+      }
+    },
+    {
+      "name": "Inspector: the name field",
+      "select": {
+        "kind": "text_field",
+        "key": "##name"
+      },
+      "rect": {
+        "x": 1290,
+        "y": 107,
+        "h": 26
+      },
+      "tokens": {
+        "fill": "sunken",
+        "line": "controlLine",
+        "text": "strong",
+        "role": "title"
+      }
+    },
+    {
+      "name": "Inspector: the Entity pin",
+      "select": {
+        "kind": "button",
+        "key": "entity_pin"
+      },
+      "rect": {
+        "right": 1590,
+        "y": 107,
+        "h": 26
+      },
+      "tokens": {
+        "fill": "control",
+        "line": "controlLine",
+        "role": "control"
+      }
+    },
+    {
+      "name": "Inspector: the guid line",
+      "select": {
+        "kind": "label",
+        "key": "",
+        "within": "Inspector: entity block",
+        "nth": 0
+      },
+      "rect": {
+        "x": 1270,
+        "y": 142,
+        "h": 16
+      },
+      "tokens": {
+        "text": "muted",
+        "role": "mono_small"
+      },
+      "note": "centred in the 22 px line the Layer slot sets; its width is the text's (3.16.12)"
+    },
+    {
+      "name": "Inspector: the Layer slot",
+      "select": {
+        "kind": "button",
+        "key": "layer"
+      },
+      "rect": {
+        "right": 1590,
+        "y": 139,
+        "h": 22
+      },
+      "note": "a compact ghost dropdown of the layers at the guid line's end (3.16.12)"
+    },
+    {
+      "name": "Inspector: the prefab banner",
+      "select": {
+        "kind": "overlay",
+        "key": "prefab"
+      },
+      "rect": {
+        "x": 1270,
+        "y": 167,
+        "w": 320,
+        "h": 28
+      },
+      "tokens": {
+        "fill": "prefabSoft",
+        "line": "prefabLine"
+      },
+      "note": "28 tall (3.16.3); the override count shows, muted at its end, while there are overrides"
+    },
+    {
+      "name": "Inspector: Revert",
+      "select": {
+        "kind": "button",
+        "key": "prefab_revert"
+      },
+      "rect": {
+        "x": 1270,
+        "y": 201,
+        "w": 157,
+        "h": 24
+      },
+      "note": "disabled while the instance holds no override"
+    },
+    {
+      "name": "Inspector: Apply",
+      "select": {
+        "kind": "button",
+        "key": "prefab_apply"
+      },
+      "rect": {
+        "x": 1433,
+        "y": 201,
+        "w": 157,
+        "h": 24
+      },
+      "tokens": {
+        "fill": "control",
+        "line": "controlLine"
+      },
+      "note": "Revert and Apply share the row; Open is left out: no prefab edit mode (3.16.12)"
+    },
+    {
+      "name": "Inspector: the Transform section",
+      "select": {
+        "kind": "section",
+        "key": "conjure.scene.local_transform"
+      },
+      "rect": {
+        "x": 1260,
+        "y": 234,
+        "w": 340,
+        "h": 28
+      },
+      "tokens": {
+        "fill": "head",
+        "text": "strong",
+        "role": "heading"
+      },
+      "note": "the components the entity was given come first, its own ones after them (3.16.12)"
+    },
+    {
+      "name": "Inspector: Position",
+      "select": {
+        "kind": "property_row",
+        "key": "/position"
+      },
+      "rect": {
+        "x": 1270,
+        "y": 270,
+        "w": 320,
+        "h": 22
+      },
+      "tokens": {
+        "text": "muted",
+        "role": "body"
+      },
+      "note": "body padding 8 10 10, rows 22 with 5 between"
+    },
+    {
+      "name": "Inspector: Rotation",
+      "select": {
+        "kind": "property_row",
+        "key": "/rotation"
+      },
+      "rect": {
+        "x": 1270,
+        "y": 297,
+        "w": 320,
+        "h": 22
+      }
+    },
+    {
+      "name": "Inspector: Scale",
+      "select": {
+        "kind": "property_row",
+        "key": "/scale"
+      },
+      "rect": {
+        "x": 1270,
+        "y": 324,
+        "w": 320,
+        "h": 22
+      }
+    },
+    {
+      "name": "Inspector: the Sprite section",
+      "select": {
+        "kind": "section",
+        "key": "conjure.renderer.sprite"
+      },
+      "rect": {
+        "x": 1260,
+        "y": 357,
+        "w": 340,
+        "h": 28
+      },
+      "tokens": {
+        "fill": "head",
+        "text": "strong",
+        "role": "heading"
+      }
+    },
+    {
+      "name": "Inspector: the script's section",
+      "select": {
+        "kind": "section",
+        "key": "conjure.scripting.script_component[0]"
+      },
+      "rect": {
+        "x": 1260,
+        "w": 340,
+        "h": 28
+      },
+      "tokens": {
+        "fill": "head",
+        "role": "heading"
+      },
+      "note": "a script entry is a section of its own (3.16.12); the sprite has more fields than the mockup shows"
+    },
+    {
+      "name": "Persist: the tool row",
+      "select": {
+        "kind": "container",
+        "key": "tools",
+        "inside": [
+          0,
+          607,
+          946,
+          236
+        ]
+      },
+      "rect": {
+        "x": 0,
+        "y": 636,
+        "w": 946,
+        "h": 31
+      },
+      "tokens": {
+        "line": "line2"
+      },
+      "note": "30 plus its 1 px line2"
+    },
+    {
+      "name": "Persist: Unpin all",
+      "select": {
+        "kind": "button",
+        "key": "unpin_all"
+      },
+      "rect": {
+        "right": 936
+      },
+      "tokens": {
+        "fill": "control",
+        "line": "controlLine"
+      },
+      "note": "kept over the mockup's Clear all (3.16.12)"
+    },
+    {
+      "name": "Persist: the Entity column",
+      "select": {
+        "kind": "table_header",
+        "key": "header",
+        "nth": 0,
+        "inside": [
+          0,
+          607,
+          946,
+          236
+        ]
+      },
+      "rect": {
+        "x": 10,
+        "w": 150
+      },
+      "tokens": {
+        "text": "faint",
+        "role": "caption"
+      }
+    },
+    {
+      "name": "Persist: the Value column",
+      "select": {
+        "kind": "table_header",
+        "key": "header",
+        "nth": 1,
+        "inside": [
+          0,
+          607,
+          946,
+          236
+        ]
+      },
+      "rect": {
+        "x": 170,
+        "w": 170
+      }
+    },
+    {
+      "name": "Persist: the edit column",
+      "select": {
+        "kind": "table_header",
+        "key": "header",
+        "nth": 2,
+        "inside": [
+          0,
+          607,
+          946,
+          236
+        ]
+      },
+      "rect": {
+        "x": 350
+      },
+      "note": "the mockup's 'Edit, before to now': before, an arrow, now (3.16.12)"
+    },
+    {
+      "name": "Persist: the Changed by column",
+      "select": {
+        "kind": "table_header",
+        "key": "header",
+        "nth": 3,
+        "inside": [
+          0,
+          607,
+          946,
+          236
+        ]
+      },
+      "rect": {
+        "x": 750,
+        "w": 150
+      }
+    },
+    {
+      "name": "Persist: the unpin column",
+      "select": {
+        "kind": "table_header",
+        "key": "header",
+        "nth": 4,
+        "inside": [
+          0,
+          607,
+          946,
+          236
+        ]
+      },
+      "rect": {
+        "x": 910,
+        "w": 26
+      }
+    },
+    {
+      "name": "Persist: a pin's row",
+      "select": {
+        "kind": "table_row",
+        "key": "row",
+        "nth": 0,
+        "inside": [
+          0,
+          607,
+          946,
+          236
+        ]
+      },
+      "rect": {
+        "x": 0,
+        "w": 946,
+        "h": 30
+      },
+      "tokens": {
+        "line": "line"
+      }
+    },
+    {
+      "name": "Persist: a row's unpin",
+      "select": {
+        "kind": "pin_toggle",
+        "key": "unpin",
+        "nth": 0
+      },
+      "rect": {
+        "w": 20,
+        "h": 20
+      },
+      "tokens": {
+        "fill": "persistSoft",
+        "text": "persist"
+      },
+      "note": "the persist pin toggle with action.remove (3.16.12)"
+    },
+    {
+      "name": "Console: the tool row",
+      "select": {
+        "kind": "container",
+        "key": "tools",
+        "inside": [
+          947,
+          607,
+          653,
+          236
+        ]
+      },
+      "rect": {
+        "x": 947,
+        "y": 636,
+        "w": 653,
+        "h": 31
+      },
+      "tokens": {
+        "line": "line2"
+      }
+    },
+    {
+      "name": "Console: the level dropdown",
+      "select": {
+        "kind": "dropdown",
+        "key": "level"
+      },
+      "rect": {
+        "x": 957,
+        "h": 22
+      },
+      "tokens": {
+        "fill": "control",
+        "line": "controlLine"
+      }
+    },
+    {
+      "name": "Console: the category filter",
+      "select": {
+        "kind": "text_field",
+        "key": "##category"
+      },
+      "rect": {
+        "h": 22
+      },
+      "tokens": {
+        "fill": "sunken",
+        "line": "controlLine"
+      },
+      "note": "the console filter is 22 tall, without an icon"
+    },
+    {
+      "name": "Console: Auto-scroll",
+      "select": {
+        "kind": "checkbox",
+        "key": "follow"
+      },
+      "tokens": {
+        "fill": "accentFill"
+      }
+    },
+    {
+      "name": "Console: Clear",
+      "select": {
+        "kind": "button",
+        "key": "clear"
+      },
+      "rect": {
+        "h": 22
+      },
+      "tokens": {
+        "fill": "control"
+      }
+    },
+    {
+      "name": "Console: the lines",
+      "select": {
+        "kind": "container",
+        "key": "lines"
+      },
+      "rect": {
+        "x": 947,
+        "w": 653
+      },
+      "tokens": {
+        "fill": "clear"
+      },
+      "note": "the lines lie on the panel, as the owner's render shows, not 3.16.3's sunken (3.16.12)"
+    },
+    {
+      "name": "Console: a line",
+      "select": {
+        "kind": "log_row",
+        "key": "row",
+        "nth": 0,
+        "inside": [
+          947,
+          607,
+          653,
+          236
+        ]
+      },
+      "rect": {
+        "x": 947,
+        "w": 653,
+        "h": 19
+      },
+      "tokens": {
+        "role": "log"
+      },
+      "note": "its time first, 12 cells of the code font (3.16.12)"
+    }
+  ]
+}

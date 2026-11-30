@@ -79,6 +79,12 @@ class CONJURE_API editor_host
 
 <p>Asks the process to stop after the current frame with an exit code.</p>
 
+#### `startup_problem` {#function-startup-problem}
+
+<div class="function-declaration" id="function-startup-problem-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> <span class="k">const</span> std::string &amp;startup_problem() <span class="k">const</span> <span class="k">noexcept</span> = <span class="mi">0</span>;</code></pre></div>
+
+<p>Why the project the editor was started with could not be opened, when the editor started without one instead (the start screen shows it); empty otherwise.</p>
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->

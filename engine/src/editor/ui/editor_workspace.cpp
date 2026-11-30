@@ -1,98 +1,111 @@
 #include "conjure/editor/ui/editor_workspace.h"
 
-#include "editor/ui/ui_support.h"
+#include "editor/ui/ui_common.h"
+#include "editor/ui/ui_forms.h"
 
 #include "conjure/editor/editor_module_consumer.h"
+#include "conjure/editor/kit/controls.h"
+#include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/popups.h"
+#include "conjure/editor/kit/tokens.h"
 #include "conjure/editor/log_category.h"
-#include "conjure/editor/play_controller.h"
+#include "conjure/editor/project_trust.h"
 #include "conjure/editor/ui/panels/ai_session_panel.h"
 #include "conjure/editor/ui/panels/asset_browser_panel.h"
 #include "conjure/editor/ui/panels/console_panel.h"
 #include "conjure/editor/ui/panels/export_dialog.h"
+#include "conjure/editor/ui/panels/game_panel.h"
 #include "conjure/editor/ui/panels/hierarchy_panel.h"
 #include "conjure/editor/ui/panels/history_panel.h"
 #include "conjure/editor/ui/panels/inspector_panel.h"
+#include "conjure/editor/ui/panels/persist_panel.h"
 #include "conjure/editor/ui/panels/profiler_panel.h"
-#include "conjure/editor/ui/panels/toolbar_panel.h"
+#include "conjure/editor/ui/panels/project_settings_panel.h"
+#include "conjure/editor/ui/panels/theme_editor_panel.h"
 #include "conjure/editor/ui/panels/viewport_panel.h"
-#include "conjure/editor/undo_stack.h"
-
-#include <imgui.h>
-#include <misc/cpp/imgui_stdlib.h>
+#include "conjure/editor/ui/panels/widget_gallery_panel.h"
 
 #include <algorithm>
-#include <array>
-#include <format>
-#include <system_error>
+#include <optional>
+#include <string>
+#include <type_traits>
 #include <utility>
 
 namespace conjure::editor::ui {
 
     namespace {
-        constexpr const char *DOCKSPACE_ID = "conjure_editor_dockspace";
-        constexpr const char *SAVE_AS_POPUP = "Save Scene As";
-        constexpr const char *TRUST_POPUP = "Trust This Project?";
-        // The width the trust question wraps its text at, in font sizes: a path and three sentences stay readable.
-        constexpr f32 TRUST_POPUP_WRAP_EMS = 34.0f;
+        using builtin_factory = std::unique_ptr<editor_panel> (*)(const property_drawer_registry &drawers);
 
         struct builtin_panel {
             const char *name = "";
             const char *title = "";
             bool openByDefault = true;
+            builtin_factory create = nullptr;
         };
 
-        constexpr std::array<builtin_panel, 10> BUILTIN_PANELS = {
-            builtin_panel{"toolbar", "Toolbar", true},
-            builtin_panel{"viewport", "Viewport", true},
-            builtin_panel{"hierarchy", "Hierarchy", true},
-            builtin_panel{"inspector", "Inspector", true},
-            builtin_panel{"assets", "Assets", true},
-            builtin_panel{"console", "Console", true},
-            builtin_panel{"history", "History", false},
-            builtin_panel{"profiler", "Profiler", false},
-            builtin_panel{"ai_session", "AI Session", false},
-            builtin_panel{"export", "Export", false},
+        template <typename PanelType>
+        [[nodiscard]] std::unique_ptr<editor_panel> make_panel(const property_drawer_registry &drawers) {
+            if constexpr (std::is_constructible_v<PanelType, const property_drawer_registry &>) {
+                return std::make_unique<PanelType>(drawers);
+            } else {
+                (void) drawers;
+                return std::make_unique<PanelType>();
+            }
+        }
+
+        // The built-in panels in the order of the Window menu (docs/design/04_editor.md 3.14). The name is the
+        // registry name and the layout key: every panel window is "<title>###<name>", so a saved layout survives a
+        // title change. One entry per panel, each with its own factory.
+        constexpr builtin_panel BUILTIN_PANELS[] = {
+            {"viewport", "Scene", true, &make_panel<viewport_panel>},
+            {"game", "Game", true, &make_panel<game_panel>},
+            {"hierarchy", "Hierarchy", true, &make_panel<hierarchy_panel>},
+            {"inspector", "Inspector", true, &make_panel<inspector_panel>},
+            {"project_settings", "Project settings", true, &make_panel<project_settings_panel>},
+            {asset_browser_panel::REGISTRY_NAME, "Assets", true, &make_panel<asset_browser_panel>},
+            {"persist", "Persist", true, &make_panel<persist_panel>},
+            {"console", "Console", true, &make_panel<console_panel>},
+            {"history", "History", false, &make_panel<history_panel>},
+            {"profiler", "Profiler", false, &make_panel<profiler_panel>},
+            {"ai_session", "AI session", false, &make_panel<ai_session_panel>},
+            {"export", "Export", false, &make_panel<export_dialog>},
+            {theme_editor_panel::REGISTRY_NAME, "Themes", false, &make_panel<theme_editor_panel>},
+            {widget_gallery_panel::REGISTRY_NAME, "Widget gallery", false, &make_panel<widget_gallery_panel>},
         };
+
+        // The owner of the built-in panels; every other owner is a module's (editor_module_consumer refuses a module of
+        // this name).
+        constexpr std::string_view BUILTIN_OWNER = "editor";
+
+        // The tab's context menu (docs/design/04b_editor_widget_kit.md 3.16.8): its popup, opened at the workspace's
+        // own id stack level, and its items' keys.
+        constexpr std::string_view TAB_MENU_KEY = "panel_tab_menu";
+        constexpr std::string_view CLOSE_ITEM = "close";
+        constexpr std::string_view CLOSE_OTHERS_ITEM = "close_others";
+        constexpr std::string_view UNDOCK_ITEM = "undock";
+        constexpr std::string_view RESET_LAYOUT_ITEM = "reset_layout";
+
+        // The project trust question (D27): its dialog's popup key, opened at the workspace's own id stack level, and
+        // its title.
+        constexpr std::string_view TRUST_DIALOG_KEY = "trust_project";
+        constexpr std::string_view TRUST_DIALOG_TITLE = "Trust this project?";
 
         /// <summary>
-        /// The fixed-argument menu items: one table so draw_menu_bar and menu_requests() cannot disagree.
+        /// The least width of the trust question at 100 % UI scale (34 font sizes of 13 px): its sentences wrap at it
+        /// and stay readable. The project's path is never cut: a longer one widens the dialog.
         /// </summary>
-        struct menu_item {
-            const char *command = "";
-            const char *argsJson = "{}";
-        };
-
-        constexpr menu_item NEW_SCENE_ITEM = {"scene.new", R"({"name":"Untitled"})"};
-        constexpr menu_item SAVE_SCENE_ITEM = {"scene.save", "{}"};
-        constexpr menu_item SAVE_PROJECT_ITEM = {"project.save", "{}"};
-        constexpr menu_item QUIT_ITEM = {"editor.quit", "{}"};
-        constexpr menu_item UNDO_ITEM = {"history.undo", "{}"};
-        constexpr menu_item REDO_ITEM = {"history.redo", "{}"};
-        constexpr menu_item CREATE_ENTITY_ITEM = {"entity.create", R"({"name":"Entity"})"};
-        constexpr menu_item PLAY_ITEM = {"play.start", "{}"};
-        constexpr menu_item PAUSE_ITEM = {"play.pause", "{}"};
-        constexpr menu_item RESUME_ITEM = {"play.resume", "{}"};
-        constexpr menu_item STOP_ITEM = {"play.stop", "{}"};
-
-        constexpr std::array<menu_item, 11> MENU_ITEMS = {
-            NEW_SCENE_ITEM, SAVE_SCENE_ITEM, SAVE_PROJECT_ITEM, QUIT_ITEM, UNDO_ITEM, REDO_ITEM, CREATE_ENTITY_ITEM,
-            PLAY_ITEM, PAUSE_ITEM, RESUME_ITEM, STOP_ITEM,
-        };
-
-        [[nodiscard]] core::json::document menu_args(const menu_item &item) {
-            core::result<core::json::document> parsed = core::json::document::parse(item.argsJson);
-            // The table holds literals; a typo there is a programmer error caught by the menu test.
-            return parsed.has_value() ? std::move(parsed).value() : core::json::document::object();
-        }
-
-        void fire_menu_item(editor_context &context, const menu_item &item) {
-            support::fire_command(context, item.command, menu_args(item));
-        }
+        constexpr f32 TRUST_DIALOG_WIDTH = 442.0f;
     }
 
     editor_workspace::editor_workspace() = default;
 
-    editor_workspace::~editor_workspace() = default;
+    editor_workspace::~editor_workspace() {
+        release_settings_handler();
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Panels
 
     void editor_workspace::create_default_panels(editor_context &context) {
         (void) context;
@@ -101,38 +114,11 @@ namespace conjure::editor::ui {
             panel_descriptor descriptor = {};
             descriptor.name = builtin.name;
             descriptor.title = builtin.title;
-            descriptor.owner = "editor";
+            descriptor.owner = std::string(BUILTIN_OWNER);
             descriptor.openByDefault = builtin.openByDefault;
-            const std::string name = builtin.name;
-            descriptor.create = [name, drawers]() -> std::unique_ptr<editor_panel> {
-                if (name == "toolbar") {
-                    return std::make_unique<toolbar_panel>();
-                }
-                if (name == "viewport") {
-                    return std::make_unique<viewport_panel>();
-                }
-                if (name == "hierarchy") {
-                    return std::make_unique<hierarchy_panel>();
-                }
-                if (name == "inspector") {
-                    return std::make_unique<inspector_panel>(*drawers);
-                }
-                if (name == "assets") {
-                    return std::make_unique<asset_browser_panel>();
-                }
-                if (name == "console") {
-                    return std::make_unique<console_panel>();
-                }
-                if (name == "history") {
-                    return std::make_unique<history_panel>();
-                }
-                if (name == "profiler") {
-                    return std::make_unique<profiler_panel>();
-                }
-                if (name == "ai_session") {
-                    return std::make_unique<ai_session_panel>();
-                }
-                return std::make_unique<export_dialog>();
+            const builtin_factory create = builtin.create;
+            descriptor.create = [create, drawers]() -> std::unique_ptr<editor_panel> {
+                return create(*drawers);
             };
             mPanels.add(std::move(descriptor));
         }
@@ -158,8 +144,19 @@ namespace conjure::editor::ui {
         if (instance.panel == nullptr) {
             return false;
         }
+        instance.panel->set_registry_name(name);
         instance.panel->set_open(true);
+        instance.lastOpen = true;
+        // draw() walks the instances by index, so appending here while a panel draws is safe.
         mInstances.push_back(std::move(instance));
+        return true;
+    }
+
+    bool editor_workspace::show_panel(std::string_view name) {
+        if (!open_panel(name)) {
+            return false;
+        }
+        mPanelToShow.assign(name);
         return true;
     }
 
@@ -181,32 +178,37 @@ namespace conjure::editor::ui {
     }
 
     void editor_workspace::sync_module_panels(editor_context &context) {
-        // Drop the descriptors (and instances) of panels whose module left, add the newcomers.
-        std::vector<std::string> wanted = {};
-        for (const module_panel_entry &entry : context.module_consumer().panels()) {
-            const std::string name = entry.owner + "." + entry.title;
-            wanted.push_back(name);
-            if (mPanels.find(name) == nullptr) {
-                mPanels.add_module_panel(entry.owner, entry.desc);
-                if (entry.desc.openByDefault) {
-                    (void) open_panel(name);
-                }
-            }
+        editor_module_consumer &consumer = context.module_consumer();
+        // The inspector's drawers look the modules' drawers up as they draw (kit_drawer_desc, 04b 3.16.9).
+        mDrawers.set_module_drawers(&consumer);
+        if (&consumer != mModuleConsumer || !mModulePanelsSubscription.is_active()) {
+            // The first sync, or another consumer (one that died, a context of another engine): listen to this one
+            // and take its panels as new.
+            mModuleConsumer = &consumer;
+            mModulePanelsSubscription = consumer.on_records_changed().subscribe([this]() {
+                mModulePanelsChanged = true;
+            });
+            mModulePanelsChanged = true;
         }
-        std::vector<std::string> stale = {};
-        for (const panel_descriptor &descriptor : mPanels.descriptors()) {
-            if (descriptor.owner == "editor") {
+        // A frame in which no module came or went does nothing (code sweep F530).
+        if (!mModulePanelsChanged) {
+            return;
+        }
+        mModulePanelsChanged = false;
+        // Every module panel is made again, not only those of the module that changed: a FULL reload detaches and
+        // attaches the module in one call, so an entry with the same registry name may hold the draw function and
+        // user data of a new binary while the old descriptor and instance still point into the unloaded one (code
+        // sweep F116). The window keeps its "<title>###<name>" identity, and with it its place in the layout.
+        remove_module_panels();
+        for (const module_panel_entry &entry : consumer.panels()) {
+            mPanels.add_module_panel(entry);
+            if (mPanels.find(entry.name) == nullptr) {
                 continue;
             }
-            if (std::find(wanted.begin(), wanted.end(), descriptor.name) == wanted.end()) {
-                stale.push_back(descriptor.name);
-            }
-        }
-        for (const std::string &name : stale) {
-            (void) close_panel(name);
-            const panel_descriptor *descriptor = mPanels.find(name);
-            if (descriptor != nullptr) {
-                (void) mPanels.remove_owned_by(descriptor->owner);
+            bool open = entry.open_by_default();
+            (void) saved_open_state(entry.name, open);
+            if (open) {
+                (void) open_panel(entry.name);
             }
         }
     }
@@ -222,259 +224,112 @@ namespace conjure::editor::ui {
         if (!support::frame_is_open()) {
             return;
         }
-        load_layout_once();
-        const ImGuiViewport *viewport = ImGui::GetMainViewport();
-        ImGui::DockSpaceOverViewport(ImGui::GetID(DOCKSPACE_ID), viewport, ImGuiDockNodeFlags_PassthruCentralNode);
-        draw_menu_bar(context);
-        handle_global_shortcuts(context);
-        for (panel_instance &entry : mInstances) {
-            entry.panel->draw(context);
+        // The dock chrome on this frame's context: the floating nodes of the next NewFrame take its font and metrics.
+        mDockChrome.begin_frame();
+        // A panel hidden since the last frame ended (an agent, a module) leaves its node before the dockspace lays
+        // the node's bar out.
+        retire_closed_tabs();
+        if (mModulePanelsChanged) {
+            // A module came, went or was reloaded after update(): before the Window menu or a panel can reach a
+            // module panel, it is made again from the binary loaded now.
+            sync_module_panels(context);
         }
+        if (!context.has_project()) {
+            // The start screen replaces the dockspace and the panels until a project is open (3.14, F105).
+            draw_menu_bar(context);
+            mStatusBar.draw(context);
+            mStartScreen.draw(context);
+            // Themes are per-user, not per-project: Edit > Preferences > Themes works on the start screen too.
+            for (usize index = 0; index < mInstances.size(); ++index) {
+                if (mInstances[index].name == theme_editor_panel::REGISTRY_NAME) {
+                    draw_panel(context, mInstances[index]);
+                }
+            }
+            hide_requested_panels();
+            // Its tab's context menu is how the Themes panel closes here: the Window menu needs a project.
+            draw_tab_menu(context);
+            draw_dialogs(context);
+            // A project that nobody answered for is asked about over the start screen: the editor starts without it.
+            draw_trust_prompt(context);
+            paint_dock_chrome();
+            retire_closed_tabs();
+            ++mFramesDrawn;
+            return;
+        }
+        if (!mLayoutLoaded) {
+            // The UI layer loads the layout when it attaches; a workspace drawn without one loads it here, before
+            // anything is docked this frame.
+            (void) load_layout(context);
+        }
+        if (mLayoutResetRequested) {
+            mLayoutResetRequested = false;
+            reset_open_states();
+            mDefaultLayoutPending = true;
+        }
+        bool built = false;
+        if (mDefaultLayoutPending && build_default_layout()) {
+            mDefaultLayoutPending = false;
+            ++mDefaultLayoutsBuilt;
+            built = true;
+        }
+        submit_dockspace();
+        // The bars after the dockspace: each side bar reserves its strip of the work area from the next frame on.
+        draw_menu_bar(context);
+        mToolbar.draw(context, scene_gizmo());
+        // Right after the toolbar and before the panels: a pinned list row that selected its entity brings the
+        // Inspector forward, which takes the focus as it begins this frame, and sends it to the pin, which it scrolls
+        // to and lights as it draws (04b 3.16.11).
+        if (const std::string_view panel = mToolbar.take_panel_request(); !panel.empty()) {
+            (void) show_panel(panel);
+        }
+        if (const std::optional<persist_entry> pin = mToolbar.take_reveal_request(); pin.has_value()) {
+            editor_panel *found = find_panel(toolbar_panel::INSPECTOR_PANEL);
+            if (inspector_panel *inspector = dynamic_cast<inspector_panel *>(found); inspector != nullptr) {
+                inspector->reveal_pin(*pin);
+            }
+        }
+        mStatusBar.draw(context);
+        handle_global_shortcuts(context);
+        // By index, never by iterator: a panel may open another one while it draws (open_panel appends).
+        for (usize index = 0; index < mInstances.size(); ++index) {
+            draw_panel(context, mInstances[index]);
+        }
+        // A scene the Assets panel opened goes through the unsaved-changes question, as File > Open scene does.
+        take_asset_scene_request(context);
+        // The Window menu's hides once the panels drew: a panel hidden before its window began would leave ImGui a
+        // tab in its node's bar this frame with nothing to decorate it (a blank tab over an empty node).
+        hide_requested_panels();
+        // After a build of the default layout, its front tabs once the panels' windows have docked (the nodes lay
+        // their bars out from this in the next frame).
+        settle_default_tabs();
+        // After the panels: their begins saw this frame's right click, and the menu acts on what they drew.
+        draw_tab_menu(context);
+        track_open_states();
         draw_save_as_modal(context);
+        draw_dialogs(context);
         draw_trust_prompt(context);
-        if (mShowDemo) {
-            ImGui::ShowDemoWindow(&mShowDemo);
+        // Last, over everything ImGui drew in the tab bars this frame (3.16.8).
+        paint_dock_chrome();
+        // Then, with this frame decorated, the tabs of the panels hidden in it leave their bars, so the next frame
+        // lays the bars out without them.
+        retire_closed_tabs();
+        // A rebuilt default is written at once; anything else when ImGui says the layout changed (after
+        // io.IniSavingRate seconds, so a dragged splitter is written once, not every frame).
+        if (built || layout_save_due()) {
+            save_layout_now(context);
         }
         ++mFramesDrawn;
     }
 
-    void editor_workspace::set_layout_file(std::filesystem::path path) {
-        mLayoutFile = std::move(path);
-        mLayoutLoaded = false;
+    usize editor_workspace::open_panel_count() const noexcept {
+        return static_cast<usize>(std::count_if(mInstances.begin(), mInstances.end(), [](const panel_instance &entry) {
+            return entry.panel->is_open();
+        }));
     }
 
-    void editor_workspace::save_layout() {
-        if (mLayoutFile.empty() || ImGui::GetCurrentContext() == nullptr) {
-            return;
-        }
-        std::error_code ignored = {};
-        std::filesystem::create_directories(mLayoutFile.parent_path(), ignored);
-        const std::string path = mLayoutFile.generic_string();
-        ImGui::SaveIniSettingsToDisk(path.c_str());
-    }
-
-    void editor_workspace::draw_menu_bar(editor_context &context) {
-        if (!ImGui::BeginMainMenuBar()) {
-            return;
-        }
-        if (ImGui::BeginMenu("File")) {
-            const bool hasProject = context.has_project();
-            const bool editing = context.play().is_editing();
-            // scene.new, scene.save and scene.save_as are editing-state commands: while playing the scene holds
-            // the play session's state.
-            const bool canSaveScene = context.has_scene() && editing;
-            if (ImGui::MenuItem("New Scene", nullptr, false, hasProject && editing)) {
-                fire_menu_item(context, NEW_SCENE_ITEM);
-            }
-            if (ImGui::MenuItem("Save Scene", "Ctrl+S", false, canSaveScene)) {
-                request_save_scene(context);
-            }
-            if (ImGui::MenuItem("Save Scene As...", nullptr, false, canSaveScene)) {
-                request_save_scene_as(context);
-            }
-            if (ImGui::MenuItem("Save Project", nullptr, false, hasProject)) {
-                fire_menu_item(context, SAVE_PROJECT_ITEM);
-            }
-            ImGui::Separator();
-            if (ImGui::MenuItem("Export...", nullptr, false, hasProject)) {
-                (void) open_panel("export");
-            }
-            ImGui::Separator();
-            if (ImGui::MenuItem("Quit")) {
-                fire_menu_item(context, QUIT_ITEM);
-            }
-            ImGui::EndMenu();
-        }
-        if (ImGui::BeginMenu("Edit")) {
-            if (ImGui::MenuItem("Undo", "Ctrl+Z", false, context.undo().can_undo() && !context.undo().frozen())) {
-                fire_menu_item(context, UNDO_ITEM);
-            }
-            if (ImGui::MenuItem("Redo", "Ctrl+Y", false, context.undo().can_redo() && !context.undo().frozen())) {
-                fire_menu_item(context, REDO_ITEM);
-            }
-            ImGui::Separator();
-            if (ImGui::MenuItem("Create Entity", nullptr, false, context.has_scene())) {
-                fire_menu_item(context, CREATE_ENTITY_ITEM);
-            }
-            if (ImGui::MenuItem(
-              "Delete Selection",
-              "Del",
-              false,
-              context.has_scene() && !context.selection().empty()
-            )) {
-                core::json::document guids = core::json::document::array();
-                for (const core::uuid &guid : context.selection().guids()) {
-                    guids.push_back(guid.to_string());
-                }
-                support::fire_command(context, "entity.destroy_many", core::json::object({{"entities", guids}}));
-            }
-            ImGui::EndMenu();
-        }
-        if (ImGui::BeginMenu("View")) {
-            for (const panel_descriptor &descriptor : mPanels.descriptors()) {
-                editor_panel *instance = find_panel(descriptor.name);
-                bool open = instance != nullptr && instance->is_open();
-                if (ImGui::MenuItem(descriptor.title.c_str(), nullptr, &open)) {
-                    if (open) {
-                        (void) open_panel(descriptor.name);
-                    } else if (instance != nullptr) {
-                        instance->set_open(false);
-                    }
-                }
-            }
-            ImGui::Separator();
-            ImGui::MenuItem("ImGui Demo", nullptr, &mShowDemo);
-            ImGui::EndMenu();
-        }
-        if (ImGui::BeginMenu("Play")) {
-            const play_state state = context.play().state();
-            if (ImGui::MenuItem("Play", "F5", false, state == play_state::EDITING && context.has_scene())) {
-                fire_menu_item(context, PLAY_ITEM);
-            }
-            if (ImGui::MenuItem("Pause", nullptr, false, state == play_state::PLAYING)) {
-                fire_menu_item(context, PAUSE_ITEM);
-            }
-            if (ImGui::MenuItem("Resume", nullptr, false, state == play_state::PAUSED)) {
-                fire_menu_item(context, RESUME_ITEM);
-            }
-            if (ImGui::MenuItem("Stop", "Shift+F5", false, state != play_state::EDITING)) {
-                fire_menu_item(context, STOP_ITEM);
-            }
-            ImGui::EndMenu();
-        }
-        ImGui::EndMainMenuBar();
-    }
-
-    std::vector<menu_request> editor_workspace::menu_requests() {
-        std::vector<menu_request> requests = {};
-        requests.reserve(MENU_ITEMS.size());
-        for (const menu_item &item : MENU_ITEMS) {
-            menu_request request = {};
-            request.command = item.command;
-            request.args = menu_args(item);
-            requests.push_back(std::move(request));
-        }
-        return requests;
-    }
-
-    void editor_workspace::request_save_scene(editor_context &context) {
-        if (!context.has_scene() || !context.play().is_editing()) {
-            return;
-        }
-        if (context.scene_path().empty()) {
-            request_save_scene_as(context);
-            return;
-        }
-        fire_menu_item(context, SAVE_SCENE_ITEM);
-    }
-
-    void editor_workspace::request_save_scene_as(editor_context &context) {
-        // A second request while the dialog is up (Ctrl+S in the dialog) must not reset what the user typed.
-        if (!context.has_scene() || !context.play().is_editing() || mSaveAsPending) {
-            return;
-        }
-        const std::string_view name = context.scene().name();
-        if (!context.scene_path().empty()) {
-            mSaveAsPath = context.scene_path();
-        } else if (name.empty()) {
-            mSaveAsPath = "scenes/untitled";
-        } else {
-            mSaveAsPath = std::format("scenes/{}", name);
-        }
-        mSaveAsError.clear();
-        mSaveAsPending = true;
-        mSaveAsOpenRequested = true;
-    }
-
-    bool editor_workspace::save_scene_as(editor_context &context, std::string_view path) {
-        const core::result<core::json::document> saved = support::run_command(
-          context,
-          "scene.save_as",
-          core::json::object({{"path", path}})
-        );
-        if (!saved.has_value()) {
-            mSaveAsError = support::error_text(saved.get_error());
-            return false;
-        }
-        mSaveAsError.clear();
-        mSaveAsPending = false;
-        mSaveAsOpenRequested = false;
-        return true;
-    }
-
-    void editor_workspace::handle_global_shortcuts(editor_context &context) {
-        const play_state state = context.play().state();
-        const bool hasScene = context.has_scene();
-        const bool undoFrozen = context.undo().frozen();
-        // Every shortcut is submitted each frame, pressed or not: ImGui honours a route the frame after it is claimed.
-        const bool undoPressed = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, ImGuiInputFlags_RouteGlobal);
-        const bool redoPressed = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, ImGuiInputFlags_RouteGlobal);
-        const bool savePressed = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal);
-        const bool playPressed = ImGui::Shortcut(ImGuiKey_F5, ImGuiInputFlags_RouteGlobal);
-        const bool stopPressed = ImGui::Shortcut(ImGuiMod_Shift | ImGuiKey_F5, ImGuiInputFlags_RouteGlobal);
-        if (undoPressed && context.undo().can_undo() && !undoFrozen) {
-            fire_menu_item(context, UNDO_ITEM);
-        }
-        if (redoPressed && context.undo().can_redo() && !undoFrozen) {
-            fire_menu_item(context, REDO_ITEM);
-        }
-        if (savePressed && hasScene) {
-            request_save_scene(context);
-        }
-        if (playPressed && hasScene && state == play_state::EDITING) {
-            fire_menu_item(context, PLAY_ITEM);
-        }
-        if (stopPressed && state != play_state::EDITING) {
-            fire_menu_item(context, STOP_ITEM);
-        }
-    }
-
-    void editor_workspace::draw_save_as_modal(editor_context &context) {
-        // The menu item that asks for the dialog runs inside the File menu's popup, so the modal opens here, at the
-        // workspace's own ID stack level, on the next draw.
-        if (mSaveAsOpenRequested) {
-            ImGui::OpenPopup(SAVE_AS_POPUP);
-            mSaveAsOpenRequested = false;
-        }
-        if (!ImGui::BeginPopupModal(SAVE_AS_POPUP, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-            if (!ImGui::IsPopupOpen(SAVE_AS_POPUP)) {
-                mSaveAsPending = false;
-            }
-            return;
-        }
-        // Saved through save_scene_as() from elsewhere, or the scene went away while the dialog was up.
-        if (!mSaveAsPending || !context.has_scene()) {
-            mSaveAsPending = false;
-            ImGui::CloseCurrentPopup();
-            ImGui::EndPopup();
-            return;
-        }
-        support::hint_text("Relative to assets://; .scene.json is added.");
-        if (ImGui::IsWindowAppearing()) {
-            ImGui::SetKeyboardFocusHere();
-        }
-        ImGui::SetNextItemWidth(360.0f);
-        const bool entered = ImGui::InputText(
-          "Path",
-          &mSaveAsPath,
-          ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll
-        );
-        const bool clicked = ImGui::Button("Save");
-        if ((entered || clicked) && save_scene_as(context, mSaveAsPath)) {
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-            mSaveAsPending = false;
-            ImGui::CloseCurrentPopup();
-        }
-        if (!mSaveAsError.empty()) {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.4f, 0.4f, 1.0f));
-            ImGui::TextWrapped("%s", mSaveAsError.c_str());
-            ImGui::PopStyleColor();
-        }
-        ImGui::EndPopup();
-    }
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Project trust (D27)
 
     bool editor_workspace::answer_trust_prompt(editor_context &context, bool trust) {
         if (!context.trust_prompt().has_value()) {
@@ -485,7 +340,7 @@ namespace conjure::editor::ui {
             mTrustPromptError.clear();
             return true;
         }
-        const std::string path = context.trust_prompt()->generic_string();
+        const std::string path = support::utf8_from_path(*context.trust_prompt());
         const core::result<core::json::document> trusted = support::run_command(
           context,
           "project.trust",
@@ -501,70 +356,239 @@ namespace conjure::editor::ui {
         return support::run_command(context, "project.open", core::json::object({{"path", path}})).has_value();
     }
 
-    void editor_workspace::draw_trust_prompt(editor_context &context) {
-        const bool asked = context.trust_prompt().has_value();
-        if (asked && !ImGui::IsPopupOpen(TRUST_POPUP)) {
-            ImGui::OpenPopup(TRUST_POPUP);
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Private methods
+
+    void editor_workspace::draw_panel(editor_context &context, panel_instance &entry) {
+        // The window show_panel() asked for takes the focus as it begins, which selects its tab in its node; a hidden
+        // panel begins no window, so the request waits for one that does.
+        if (!mPanelToShow.empty() && entry.name == mPanelToShow && entry.panel->is_open()) {
+            focus_next_window();
+            mPanelToShow.clear();
         }
-        if (!ImGui::BeginPopupModal(TRUST_POPUP, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        entry.panel->draw(context);
+    }
+
+    void editor_workspace::paint_dock_chrome() {
+        // Every panel's chrome, closed ones too: the chrome paints those begun this frame, a panel the tab's context
+        // menu closed after its window began among them (its tab leaves the bar once this frame is painted,
+        // retire_closed_tabs). The list keeps its memory.
+        mDrawnChromes.clear();
+        for (const panel_instance &entry : mInstances) {
+            mDrawnChromes.push_back(&entry.panel->chrome());
+        }
+        mDockChrome.paint(mDrawnChromes);
+    }
+
+    void editor_workspace::draw_tab_menu(editor_context &context) {
+        if (kit::current() == nullptr) {
+            // The menu is the kit's: a workspace drawn without a kit context (a test's) has none.
+            return;
+        }
+        // A stock ImGui widget in the menu would show the canary (3.16.7): it is drawn with the kit alone.
+        const kit::stock_canary_scope canary;
+        // A right click on a tab, a header or a loose panel's title bar this frame opens that panel's menu at the
+        // pointer; a begin of an earlier frame says nothing about this one.
+        const u64 frame = imgui_frame();
+        for (const panel_instance &entry : mInstances) {
+            const kit::panel_chrome &chrome = entry.panel->chrome();
+            if (!entry.panel->is_open() || chrome.frame() != frame || !chrome.tab_menu_requested()) {
+                continue;
+            }
+            mTabMenuPanel = entry.name;
+            mTabMenuAnchor = kit::rect{chrome.tab_menu_at(), chrome.tab_menu_at()};
+            kit::open_popup(TAB_MENU_KEY);
+        }
+
+        const kit::popup_menu menu(TAB_MENU_KEY, {.anchor = mTabMenuAnchor});
+        if (!menu.open()) {
+            return;
+        }
+        editor_panel *panel = find_panel(mTabMenuPanel);
+        if (panel == nullptr || !panel->is_open()) {
+            // Its panel went meanwhile (the Window menu hid it, its module left): the menu goes with it.
+            kit::close_current_popup();
+            return;
+        }
+        const kit::panel_chrome &chrome = panel->chrome();
+        if (kit::menu_item(CLOSE_ITEM, {.label = "Close"})) {
+            panel->set_open(false);
+        }
+        if (kit::menu_item(CLOSE_OTHERS_ITEM, {.label = "Close others", .enabled = others_in_node(*panel) > 0})) {
+            close_others(*panel);
+        }
+        if (kit::menu_item(UNDOCK_ITEM, {.label = "Undock", .enabled = chrome.can_undock()})) {
+            (void) mDockChrome.undock(chrome);
+        }
+        kit::menu_separator();
+        // Without a project there is no layout to reset (the start screen's Themes panel).
+        if (kit::menu_item(RESET_LAYOUT_ITEM, {.label = "Reset layout", .enabled = context.has_project()})) {
+            request_layout_reset();
+        }
+    }
+
+    void editor_workspace::draw_trust_prompt(editor_context &context) {
+        // A stock ImGui widget in the dialog would show the canary (3.16.7): it is drawn with the kit alone.
+        const kit::stock_canary_scope canary;
+        const bool asked = context.trust_prompt().has_value();
+        // Opened at the workspace's own id stack level, the question goes over a dialog that is up (ImGui closes that
+        // one): it is answered first.
+        if (asked && !kit::is_popup_open(TRUST_DIALOG_KEY)) {
+            kit::open_popup(TRUST_DIALOG_KEY);
+        }
+        if (!kit::is_popup_open(TRUST_DIALOG_KEY)) {
+            return;
+        }
+        kit::modal_dialog dialog(TRUST_DIALOG_KEY, {.title = TRUST_DIALOG_TITLE, .minWidth = TRUST_DIALOG_WIDTH});
+        if (!dialog.open()) {
             return;
         }
         if (!asked) {
             // Answered from elsewhere: a protocol client sent project.trust, or the project was opened.
-            ImGui::CloseCurrentPopup();
-            ImGui::EndPopup();
+            dialog.close();
             return;
         }
-        const std::string path = context.trust_prompt()->generic_string();
+        const std::string path = support::utf8_from_path(*context.trust_prompt());
         const project_trust *trust = context.trust();
         const bool remembered = trust != nullptr && !trust->store_file().empty();
-        ImGui::PushTextWrapPos(ImGui::GetFontSize() * TRUST_POPUP_WRAP_EMS);
-        ImGui::TextUnformatted("Do you trust the authors of this project?");
-        ImGui::Spacing();
-        ImGui::TextWrapped("%s", path.c_str());
-        ImGui::Spacing();
-        ImGui::TextWrapped(
-          "Opening a project runs code from its folder with your rights on this computer: its C# scripts, its "
-          "native modules and the build files of both. Trust it only when you know where it came from."
+        support::paragraph(
+          "Do you trust the authors of this project?",
+          kit::type_role::BODY,
+          kit::colour_token::STRONG
         );
-        support::hint_text(
-          remembered
-            ? "The answer is remembered for this folder, for you, on this computer."
-            : "No trust store is in use: the answer holds until the editor exits."
+        // The folder an answer records, whole: a label is as wide as its text, so a long path widens the dialog
+        // rather than end in an ellipsis.
+        kit::label({.text = path, .role = kit::type_role::MONO, .colour = kit::colour_token::BODY_TEXT});
+        support::paragraph(
+          "Opening a project runs code from its folder with your rights on this computer: its C# scripts, its native "
+          "modules and the build files of both. Trust it only when you know where it came from.",
+          kit::type_role::BODY,
+          kit::colour_token::BODY_TEXT
         );
-        ImGui::PopTextWrapPos();
-        ImGui::Spacing();
-        if (ImGui::Button("Trust and Open")) {
-            (void) answer_trust_prompt(context, true);
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Don't Open") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-            (void) answer_trust_prompt(context, false);
-        }
-        if (!mTrustPromptError.empty()) {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.4f, 0.4f, 1.0f));
-            ImGui::TextWrapped("%s", mTrustPromptError.c_str());
-            ImGui::PopStyleColor();
+        const std::string_view kept = remembered ?
+          std::string_view("The answer is remembered for this folder, for you, on this computer.") :
+          std::string_view("No trust store is in use: the answer holds until the editor exits.");
+        support::hint_line(kept);
+        support::problem_line(mTrustPromptError);
+        // Only a press of the button trusts, never Enter (the row's destructive default): the answer lets the
+        // project's code run. Escape, as Don't open, records nothing.
+        const kit::dialog_buttons row = {.confirm = "Trust and open", .cancel = "Don't open", .destructive = true};
+        switch (dialog.buttons(row)) {
+            case kit::dialog_choice::CONFIRM:
+                (void) answer_trust_prompt(context, true);
+                break;
+            case kit::dialog_choice::CANCEL:
+                (void) answer_trust_prompt(context, false);
+                break;
+            case kit::dialog_choice::ALTERNATIVE:
+            case kit::dialog_choice::NONE:
+                break;
         }
         if (!context.trust_prompt().has_value()) {
-            ImGui::CloseCurrentPopup();
+            dialog.close();
         }
-        ImGui::EndPopup();
     }
 
-    void editor_workspace::load_layout_once() {
-        if (mLayoutLoaded) {
+    void editor_workspace::hide_requested_panels() {
+        for (const std::string &name : mPanelsToHide) {
+            if (editor_panel *panel = find_panel(name); panel != nullptr) {
+                panel->set_open(false);
+            }
+        }
+        mPanelsToHide.clear();
+    }
+
+    void editor_workspace::retire_closed_tabs() {
+        // Each hidden panel's tab leaves its node's bar (dock_chrome::close); one already out of its node is left as
+        // it is.
+        for (const panel_instance &entry : mInstances) {
+            if (!entry.panel->is_open()) {
+                (void) mDockChrome.close(entry.panel->chrome());
+            }
+        }
+    }
+
+    void editor_workspace::close_others(const editor_panel &panel) {
+        const u32 node = panel.chrome().dock_node();
+        const u64 frame = panel.chrome().frame();
+        if (node == 0) {
             return;
         }
-        mLayoutLoaded = true;
-        if (mLayoutFile.empty()) {
-            return;
+        for (panel_instance &entry : mInstances) {
+            const kit::panel_chrome &chrome = entry.panel->chrome();
+            if (entry.panel.get() != &panel && chrome.frame() == frame && chrome.dock_node() == node) {
+                entry.panel->set_open(false);
+            }
         }
-        std::error_code ignored = {};
-        if (!std::filesystem::is_regular_file(mLayoutFile, ignored)) {
-            return;
+    }
+
+    usize editor_workspace::others_in_node(const editor_panel &panel) const noexcept {
+        // The open panels begun in the same frame in the same node: a closed panel's chrome keeps the node it had.
+        const u32 node = panel.chrome().dock_node();
+        const u64 frame = panel.chrome().frame();
+        if (node == 0) {
+            return 0;
         }
-        const std::string path = mLayoutFile.generic_string();
-        ImGui::LoadIniSettingsFromDisk(path.c_str());
+        usize others = 0;
+        for (const panel_instance &entry : mInstances) {
+            const kit::panel_chrome &chrome = entry.panel->chrome();
+            const bool shares = chrome.frame() == frame && chrome.dock_node() == node;
+            others += entry.panel.get() != &panel && entry.panel->is_open() && shares ? 1u : 0u;
+        }
+        return others;
+    }
+
+    void editor_workspace::track_open_states() {
+        // ImGui's own settings do not know whether a window is open; the workspace's section of the layout file does,
+        // so a panel shown or hidden (the Window menu, the tab's context menu) marks the layout for saving.
+        for (panel_instance &entry : mInstances) {
+            const bool open = entry.panel->is_open();
+            if (open != entry.lastOpen) {
+                entry.lastOpen = open;
+                mark_layout_changed();
+            }
+        }
+    }
+
+    void editor_workspace::remove_module_panels() {
+        for (usize index = mPanels.size(); index > 0; --index) {
+            const panel_descriptor &descriptor = mPanels.descriptors()[index - 1];
+            if (descriptor.owner == BUILTIN_OWNER) {
+                continue;
+            }
+            const std::string name = descriptor.name;
+            // Kept for the module's next load and for the layout file, which writes the panels of modules that are
+            // not loaded from here.
+            const editor_panel *panel = find_panel(name);
+            remember_open_state(name, panel != nullptr && panel->is_open());
+            (void) close_panel(name);
+            (void) mPanels.remove(name);
+        }
+    }
+
+    void editor_workspace::remember_open_state(std::string_view name, bool open) {
+        for (std::pair<std::string, bool> &entry : mSavedOpenStates) {
+            if (entry.first == name) {
+                entry.second = open;
+                return;
+            }
+        }
+        mSavedOpenStates.emplace_back(std::string(name), open);
+    }
+
+    gizmo_controller *editor_workspace::scene_gizmo() noexcept {
+        viewport_panel *scene = dynamic_cast<viewport_panel *>(find_panel("viewport"));
+        return scene != nullptr ? &scene->gizmo() : nullptr;
+    }
+
+    bool editor_workspace::saved_open_state(std::string_view name, bool &outOpen) const noexcept {
+        for (const std::pair<std::string, bool> &entry : mSavedOpenStates) {
+            if (entry.first == name) {
+                outOpen = entry.second;
+                return true;
+            }
+        }
+        return false;
     }
 }

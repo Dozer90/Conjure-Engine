@@ -11,9 +11,13 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/panels/hierarchy_panel.h` |
 | API ↗ | [The workspace UI](../../../../../api/editor/workspace-ui.md) |
 
-<p>The scene tree: flat rows from <code><a href="../hierarchy-cache/ui-hierarchy-cache.html">hierarchy_cache</a></code> drawn with a list clipper, click, ctrl-click (toggle) and shift-click (range from the last clicked row) selection, drag and drop reparenting (<code>entity.set_parent</code>, dropping below the rows moves to the root), a context menu for create, duplicate, rename, enable and destroy, inline rename (<code>F2</code> or the menu; Enter or clicking away commits, Escape cancels) and a name filter. <code>A</code> selection made elsewhere (a viewport pick) expands its ancestors and scrolls its row into view.</p>
+<p>The scene tree, drawn with the widget kit alone: the header&#x27;s Add action (an entity under the primary selection, or a root; disabled without a scene), a filter field in a band of its own as the mockup draws it (28 px tall, 8 below the header and 6 above the tree, no rule under it), a keyed <code><a href="../../kit/views/kit-tree-view.html">kit::tree_view</a></code> of <code><a href="../hierarchy-cache/ui-hierarchy-cache.html">hierarchy_cache</a></code>&#x27;s rows under the scene&#x27;s own heading row, and a footer counting the scene&#x27;s entities and the selection.</p>
 
+## Structs
 
+| File | Description |
+|---|---|
+| [`ui::hierarchy_panel::icon_components`](hierarchy-panel/ui-hierarchy-panel-icon-components.md) | The components whose entities get a type icon of their own (<code>type_icon</code>), looked up once per draw: each lookup takes the registry&#x27;s lock, so the rows share one. |
 
 ## Classes
 
@@ -71,7 +75,6 @@ kind: header
 <a id="hierarchy_panelselect_row"></a>
 <a id="hierarchy_panelupdate"></a>
 <a id="internals-and-algorithms"></a>
-<a id="structs"></a>
 <a id="structs-and-types"></a>
 <a id="tests"></a>
 <a id="threading-model"></a>

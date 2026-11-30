@@ -1,0 +1,1125 @@
+#include "conjure/editor/ui/editor_workspace.h"
+
+#include "editor/ui/display_text.h"
+#include "editor/ui/project_flow.h"
+#include "editor/ui/ui_common.h"
+#include "editor/ui/ui_forms.h"
+
+#include "conjure/editor/kit/kit.h"
+#include "conjure/editor/play_controller.h"
+#include "conjure/editor/protocol/protocol_server.h"
+#include "conjure/editor/selection_set.h"
+#include "conjure/editor/ui/panels/asset_browser_panel.h"
+#include "conjure/editor/ui/panels/theme_editor_panel.h"
+#include "conjure/editor/undo_stack.h"
+#include "conjure/editor/user_settings.h"
+
+#include "conjure/core/error.h"
+#include "conjure/core/platform_detect.h"
+#include "conjure/core/string_utils.h"
+#include "conjure/engine/engine_version.h"
+
+#include <algorithm>
+#include <array>
+#include <format>
+#include <initializer_list>
+#include <optional>
+#include <utility>
+#include <vector>
+
+// The menus and dialogs of editor_workspace (docs/design/04_editor.md 3.14, code sweep F105): the main menu bar, the
+// global shortcuts, Save scene as, the unsaved-changes prompt and the dialogs the menus open. Every action is a
+// command sent from the UI client; the dialogs check what was typed first, so a typo gets a sentence, not an error.
+//
+// The menu bar, its menus and the dialogs are the widget kit's (docs/design/04b_editor_widget_kit.md 3.16.5, 3.16.11):
+// kit::menu_bar, kit::menu, kit::menu_item and kit::modal_dialog draw them, so ImGui draws nothing of its own here. A
+// menu's or an item's key is its label, so ids are the ones ImGui's BeginMenu and MenuItem gave the same labels
+// (automation and tests activate them by id); a kit item that is disabled never presses, not even by id. Labels and
+// titles are in sentence case ("Save scene as...", "Unsaved changes"), and a menu whose items are all disabled shows
+// its title disabled (3.16.12). The global shortcuts are kit::shortcut's, on ImGui's global route. The file includes
+// no ImGui (the kit-only rule, 3.16.7).
+
+namespace conjure::editor::ui {
+
+    namespace {
+        constexpr std::string_view ASSETS_SCHEME = "assets://";
+
+        /// <summary>
+        /// The least width of the workspace's dialogs at 100 % UI scale: their fields fill it.
+        /// </summary>
+        constexpr f32 DIALOG_WIDTH = 420.0f;
+
+        // The kit keys of the dialogs' fields and of Open scene's list; a field's ImGui id is kit::field_id(key).
+        constexpr std::string_view PATH_FIELD = "path";
+        constexpr std::string_view FOLDER_FIELD = "folder";
+        constexpr std::string_view NAME_FIELD = "name";
+        constexpr std::string_view FILE_FIELD = "file";
+        constexpr std::string_view INTO_FIELD = "into";
+        constexpr std::string_view SCENE_KEY = "scene";
+        constexpr std::string_view SCENE_LIST_KEY = "scenes";
+
+        /// <summary>
+        /// A dialog's popup key, hashed in the workspace's id stack as an ImGui label is, and its title.
+        /// </summary>
+        struct dialog_text {
+            std::string_view key = {};
+            std::string_view title = {};
+        };
+
+        constexpr dialog_text SAVE_AS_DIALOG = {"save_scene_as", "Save scene as"};
+
+        // By dialog_kind: NONE, OPEN_PROJECT, NEW_PROJECT, OPEN_SCENE, IMPORT_ASSET, CREATE_FOLDER, CREATE_MATERIAL,
+        // UNSAVED_CHANGES, ABOUT, MESSAGE (draw_dialogs asserts the count).
+        constexpr std::array<dialog_text, 10> DIALOGS = {{
+            {"", ""},
+            {"open_project", "Open project"},
+            {"new_project", "New project"},
+            {"open_scene", "Open scene"},
+            {"import_asset", "Import asset"},
+            {"new_folder", "New folder"},
+            {"new_material", "New material"},
+            {"unsaved_changes", "Unsaved changes"},
+            {"about", "About Conjure"},
+            {"message", "Conjure"},
+        }};
+
+        /// <summary>
+        /// The fixed-argument menu items: one table so the menus, the shortcuts and menu_requests() cannot disagree.
+        /// </summary>
+        struct menu_command {
+            const char *command = "";
+            const char *argsJson = "{}";
+        };
+
+        constexpr menu_command NEW_SCENE_ITEM = {"scene.new", R"({"name":"Untitled"})"};
+        constexpr menu_command SAVE_SCENE_ITEM = {"scene.save", "{}"};
+        constexpr menu_command SAVE_PROJECT_ITEM = {"project.save", "{}"};
+        constexpr menu_command LIST_SCENES_ITEM = {"project.list_scenes", "{}"};
+        constexpr menu_command QUIT_ITEM = {"editor.quit", "{}"};
+        constexpr menu_command UNDO_ITEM = {"history.undo", "{}"};
+        constexpr menu_command REDO_ITEM = {"history.redo", "{}"};
+        constexpr menu_command CREATE_ENTITY_ITEM = {"entity.create", R"({"name":"Entity"})"};
+        constexpr menu_command FOCUS_ITEM = {"view.focus", "{}"};
+        constexpr menu_command PLAY_ITEM = {"play.start", "{}"};
+        constexpr menu_command PAUSE_ITEM = {"play.pause", "{}"};
+        constexpr menu_command RESUME_ITEM = {"play.resume", "{}"};
+        constexpr menu_command STEP_ITEM = {"play.step", "{}"};        // one fixed update, as the toolbar's Step
+        constexpr menu_command STOP_ITEM = {"play.stop", "{}"};
+
+        constexpr std::array<menu_command, 14> MENU_ITEMS = {
+            NEW_SCENE_ITEM, SAVE_SCENE_ITEM, SAVE_PROJECT_ITEM, LIST_SCENES_ITEM, QUIT_ITEM, UNDO_ITEM, REDO_ITEM,
+            CREATE_ENTITY_ITEM, FOCUS_ITEM, PLAY_ITEM, PAUSE_ITEM, RESUME_ITEM, STEP_ITEM, STOP_ITEM,
+        };
+
+        /// <summary>
+        /// What Play does in a play state, one rule for F5, the Play menu's Play and the toolbar's Play button (04b
+        /// 3.16.12): it starts the scene while editing and resumes a paused game. nullptr while playing, and while
+        /// editing without a scene.
+        /// </summary>
+        [[nodiscard]] const menu_command *play_action(play_state state, bool hasScene) noexcept {
+            if (state == play_state::PAUSED) {
+                return &RESUME_ITEM;
+            }
+            if (state == play_state::EDITING && hasScene) {
+                return &PLAY_ITEM;
+            }
+            return nullptr;
+        }
+
+        [[nodiscard]] core::json::document menu_args(const menu_command &item) {
+            core::result<core::json::document> parsed = core::json::document::parse(item.argsJson);
+            // The table holds literals; a typo there is a programmer error caught by the menu test.
+            return parsed.has_value() ? std::move(parsed).value() : core::json::document::object();
+        }
+
+        void fire_menu_item(editor_context &context, const menu_command &item) {
+            support::fire_command(context, item.command, menu_args(item));
+        }
+
+        [[nodiscard]] core::result<void> run_menu_item(editor_context &context, const menu_command &item) {
+            const core::result<core::json::document> ran = support::run_command(context, item.command, menu_args(item));
+            if (!ran.has_value()) {
+                return ran.get_error();
+            }
+            return core::result<void>::success();
+        }
+
+        [[nodiscard]] core::result<void> run_args(
+          editor_context &context,
+          std::string_view name,
+          core::json::document args
+        ) {
+            const core::result<core::json::document> ran = support::run_command(context, name, std::move(args));
+            if (!ran.has_value()) {
+                return ran.get_error();
+            }
+            return core::result<void>::success();
+        }
+
+        /// <summary>
+        /// True when 'outcome' succeeded; otherwise its sentence becomes the dialog's problem and false is returned,
+        /// so the dialog stays up with the reason.
+        /// </summary>
+        [[nodiscard]] bool succeeded(const core::result<void> &outcome, std::string &problem) {
+            if (outcome.has_value()) {
+                return true;
+            }
+            problem = outcome.get_error().message();
+            return false;
+        }
+
+        [[nodiscard]] std::string_view without_assets_scheme(std::string_view path) noexcept {
+            if (core::str::starts_with(path, ASSETS_SCHEME)) {
+                path.remove_prefix(ASSETS_SCHEME.size());
+            }
+            return path;
+        }
+
+        /// <summary>
+        /// The primary selection as a guid string, "" when nothing is selected.
+        /// </summary>
+        [[nodiscard]] std::string primary_guid(editor_context &context) {
+            if (context.selection().empty()) {
+                return {};
+            }
+            return context.selection().primary().to_string();
+        }
+
+        /// <summary>
+        /// Destroys every selected entity in one undoable step (entity.destroy_many from the UI client).
+        /// </summary>
+        void destroy_selection(editor_context &context) {
+            core::json::document guids = core::json::document::array();
+            for (const core::uuid &guid : context.selection().guids()) {
+                guids.push_back(guid.to_string());
+            }
+            support::fire_command(context, "entity.destroy_many", core::json::object({{"entities", guids}}));
+        }
+
+        [[nodiscard]] bool project_switch_busy(editor_context &context) {
+            return context.host() != nullptr && context.host()->has_pending_project_open();
+        }
+
+        [[nodiscard]] u16 protocol_port(editor_context &context) {
+            const protocol_server *server = context.server();
+            return server != nullptr ? server->bound_port() : u16{0};
+        }
+
+        /// <summary>
+        /// True when any of a menu's items is enabled: a menu shows its title disabled when every item in it is, so
+        /// a title never opens onto disabled rows alone (3.16.12; the Play menu on the start screen).
+        /// </summary>
+        [[nodiscard]] bool any_enabled(std::initializer_list<bool> items) noexcept {
+            return std::any_of(items.begin(), items.end(), [](bool enabled) {
+                return enabled;
+            });
+        }
+
+        /// <summary>
+        /// A recent project's row of File > Recent projects: its name, and its folder as the row's detail (muted, in
+        /// the shortcut column: never a faint hint, since it tells two projects apart) shown so its end stays
+        /// (display::elide_path). The two share what the menu's greatest width (kit::MENU_MAX_WIDTH) leaves inside
+        /// its padding, the row's and the shortcut's gap; the folder keeps at least half of it, so the menu never
+        /// grows past that width for a long path (the name gives way first, in an ellipsis). True in the frame it is
+        /// pressed.
+        /// </summary>
+        [[nodiscard]] bool recent_project_item(std::string_view name, std::string_view folder) {
+            const kit::kit_context &kit = kit::require_kit();
+            const kit::token_set &tokens = kit.tokens();
+            const kit::text_metrics &metrics = kit.metrics();
+            const f32 shared = kit::popup_px(kit::MENU_MAX_WIDTH, tokens) -
+              kit::popup_px(kit::POPUP_PADDING, tokens) * 2.0f - tokens.px(kit::metric::PAD_CONTROL) * 2.0f -
+              kit::popup_px(kit::MENU_SHORTCUT_GAP, tokens);
+            const f32 nameWidth = metrics.measure(kit::type_role::CONTROL, name).x;
+            const f32 room = std::max(shared - nameWidth, shared * 0.5f);
+            const std::string shown = display::elide_path(folder, room, kit::type_role::CONTROL, metrics);
+            return kit::menu_item("project", {.label = name, .detail = shown});
+        }
+
+        /// <summary>
+        /// A menu item keyed by its label (the id ImGui's MenuItem gives the label), with a shortcut hint and the
+        /// state that enables it. True in the frame it is pressed; never while disabled.
+        /// </summary>
+        [[nodiscard]] bool item(std::string_view label, std::string_view shortcut = {}, bool enabled = true) {
+            return kit::menu_item(label, {.label = label, .shortcut = shortcut, .enabled = enabled});
+        }
+
+        /// <summary>
+        /// A path field of a dialog: a labelled field in MONO across the dialog. 'takeFocus' starts its edit (the
+        /// dialog's first field, as the dialog appears).
+        /// </summary>
+        void path_field(
+          std::string_view key,
+          std::string_view label,
+          std::string &value,
+          std::string_view hint,
+          bool takeFocus = false
+        ) {
+            (void) support::labelled_field(key, label, value, hint, kit::type_role::MONO, takeFocus);
+        }
+
+        /// <summary>
+        /// The props of a workspace dialog: its title, and at least DIALOG_WIDTH wide.
+        /// </summary>
+        [[nodiscard]] kit::dialog_props dialog_props_of(const dialog_text &text) noexcept {
+            return kit::dialog_props{.title = text.title, .minWidth = DIALOG_WIDTH};
+        }
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Menu requests, saving
+
+    std::vector<menu_request> editor_workspace::menu_requests() {
+        std::vector<menu_request> requests = {};
+        requests.reserve(MENU_ITEMS.size());
+        for (const menu_command &item : MENU_ITEMS) {
+            menu_request request = {};
+            request.command = item.command;
+            request.args = menu_args(item);
+            requests.push_back(std::move(request));
+        }
+        return requests;
+    }
+
+    void editor_workspace::request_save_scene(editor_context &context) {
+        if (!context.has_scene() || !context.play().is_editing()) {
+            return;
+        }
+        if (context.scene_path().empty()) {
+            request_save_scene_as(context);
+            return;
+        }
+        fire_menu_item(context, SAVE_SCENE_ITEM);
+    }
+
+    void editor_workspace::request_save_scene_as(editor_context &context) {
+        // A second request while the dialog is up (Ctrl+S in the dialog) must not reset what the user typed.
+        if (!context.has_scene() || !context.play().is_editing() || mSaveAsPending) {
+            return;
+        }
+        const std::string_view name = context.scene().name();
+        if (!context.scene_path().empty()) {
+            mSaveAsPath = context.scene_path();
+        } else if (name.empty()) {
+            mSaveAsPath = "scenes/untitled";
+        } else {
+            mSaveAsPath = std::format("scenes/{}", name);
+        }
+        mSaveAsError.clear();
+        mSaveAsPending = true;
+        mSaveAsOpenRequested = true;
+    }
+
+    bool editor_workspace::save_scene_as(editor_context &context, std::string_view path) {
+        const core::result<core::json::document> saved = support::run_command(
+          context,
+          "scene.save_as",
+          core::json::object({{"path", path}})
+        );
+        if (!saved.has_value()) {
+            mSaveAsError = support::error_text(saved.get_error());
+            return false;
+        }
+        mSaveAsError.clear();
+        mSaveAsPending = false;
+        mSaveAsOpenRequested = false;
+        // The unsaved-changes prompt sent the user here first: what it held follows the save.
+        if (mPending.kind != pending_kind::NONE) {
+            const pending_action action = std::exchange(mPending, pending_action{});
+            const core::result<void> done = perform(context, action);
+            if (!done.has_value()) {
+                show_message(done.get_error().message());
+            }
+        }
+        return true;
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Switching projects and scenes
+
+    core::result<void> editor_workspace::request_open_project(editor_context &context, std::string_view folder) {
+        core::result<std::filesystem::path> resolved = project_flow::resolve_project_folder(folder);
+        if (!resolved.has_value()) {
+            return resolved.get_error();
+        }
+        if (!context.play().is_editing()) {
+            return core::make_error(core::error_code::INVALID_STATE, "Stop playing before you open another project.");
+        }
+        pending_action action = {};
+        action.kind = pending_kind::OPEN_PROJECT;
+        action.path = support::utf8_from_path(resolved.value());
+        return guard_scene(context, std::move(action));
+    }
+
+    core::result<void> editor_workspace::request_create_project(
+      editor_context &context,
+      std::string_view parentFolder,
+      std::string_view name
+    ) {
+        core::result<std::filesystem::path> resolved = project_flow::resolve_new_project(parentFolder, name);
+        if (!resolved.has_value()) {
+            return resolved.get_error();
+        }
+        if (!context.play().is_editing()) {
+            return core::make_error(core::error_code::INVALID_STATE, "Stop playing before you make another project.");
+        }
+        pending_action action = {};
+        action.kind = pending_kind::CREATE_PROJECT;
+        action.path = support::utf8_from_path(resolved.value());
+        action.name = std::string(core::str::trim(name));
+        return guard_scene(context, std::move(action));
+    }
+
+    core::result<void> editor_workspace::request_open_scene(editor_context &context, std::string_view path) {
+        const std::string_view trimmed = core::str::trim(path);
+        if (trimmed.empty()) {
+            return core::make_error(core::error_code::INVALID_ARGUMENT, "Choose a scene to open.");
+        }
+        if (!context.play().is_editing()) {
+            return core::make_error(core::error_code::INVALID_STATE, "Stop playing before you open another scene.");
+        }
+        pending_action action = {};
+        action.kind = pending_kind::OPEN_SCENE;
+        action.path = std::string(trimmed);
+        return guard_scene(context, std::move(action));
+    }
+
+    void editor_workspace::take_asset_scene_request(editor_context &context) {
+        editor_panel *found = find_panel(asset_browser_panel::REGISTRY_NAME);
+        asset_browser_panel *assets = dynamic_cast<asset_browser_panel *>(found);
+        if (assets == nullptr) {
+            return;
+        }
+        const std::optional<std::string> scene = assets->take_open_scene_request();
+        if (!scene.has_value()) {
+            return;
+        }
+        const core::result<void> opened = request_open_scene(context, *scene);
+        if (!opened.has_value()) {
+            show_message(opened.get_error().message());
+        }
+    }
+
+    void editor_workspace::request_new_scene(editor_context &context) {
+        if (!context.has_project() || !context.play().is_editing()) {
+            return;
+        }
+        pending_action action = {};
+        action.kind = pending_kind::NEW_SCENE;
+        const core::result<void> done = guard_scene(context, std::move(action));
+        if (!done.has_value()) {
+            show_message(done.get_error().message());
+        }
+    }
+
+    void editor_workspace::request_quit(editor_context &context) {
+        pending_action action = {};
+        action.kind = pending_kind::QUIT;
+        const core::result<void> done = guard_scene(context, std::move(action));
+        if (!done.has_value()) {
+            show_message(done.get_error().message());
+        }
+    }
+
+    bool editor_workspace::request_close(editor_context &context) {
+        if (mPending.kind != pending_kind::NONE || mSaveAsPending) {
+            // A question is up already: the user answers it first.
+            return true;
+        }
+        if (!context.has_scene() || !context.scene_dirty()) {
+            return false;
+        }
+        request_quit(context);
+        return true;
+    }
+
+    core::result<void> editor_workspace::resolve_unsaved_prompt(editor_context &context, unsaved_choice choice) {
+        if (mPending.kind == pending_kind::NONE) {
+            return core::make_error(core::error_code::INVALID_STATE, "no unsaved-changes prompt is waiting");
+        }
+        if (choice == unsaved_choice::CANCEL) {
+            mPending = {};
+            if (mDialog == dialog_kind::UNSAVED_CHANGES) {
+                mDialog = dialog_kind::NONE;
+            }
+            return core::result<void>::success();
+        }
+        const bool needsSave = choice == unsaved_choice::SAVE && context.has_scene() && context.scene_dirty();
+        if (needsSave && !context.play().is_editing()) {
+            // Saving is an editing-state command (D21): the scene to keep is the edited one, which play.stop
+            // restores with the values pinned during play applied to it (D16), as editor.quit {saveChanges} does.
+            const core::result<void> stopped = run_menu_item(context, STOP_ITEM);
+            if (!stopped.has_value()) {
+                mDialogProblem = stopped.get_error().message();
+                return stopped;
+            }
+        }
+        if (needsSave && context.scene_path().empty()) {
+            // A scene without a file is saved through Save scene as; save_scene_as() carries out the action after it.
+            request_save_scene_as(context);
+            if (!mSaveAsPending) {
+                // No dialog will carry the action: the prompt stays up rather than hold it with nothing to answer.
+                mDialogProblem = "The Save scene as dialog cannot open now. Choose Discard or Cancel.";
+                return core::make_error(core::error_code::INVALID_STATE, "{}", mDialogProblem);
+            }
+            if (mDialog == dialog_kind::UNSAVED_CHANGES) {
+                mDialog = dialog_kind::NONE;
+            }
+            return core::result<void>::success();
+        }
+        if (needsSave) {
+            const core::result<void> saved = run_menu_item(context, SAVE_SCENE_ITEM);
+            if (!saved.has_value()) {
+                // The prompt stays up with the reason: nothing was lost and nothing was switched.
+                mDialogProblem = saved.get_error().message();
+                return saved;
+            }
+        }
+        const pending_action action = std::exchange(mPending, pending_action{});
+        if (mDialog == dialog_kind::UNSAVED_CHANGES) {
+            mDialog = dialog_kind::NONE;
+        }
+        const core::result<void> done = perform(context, action);
+        if (!done.has_value()) {
+            show_message(done.get_error().message());
+        }
+        return done;
+    }
+
+    core::result<void> editor_workspace::guard_scene(editor_context &context, pending_action action) {
+        if (context.has_scene() && context.scene_dirty()) {
+            mPending = std::move(action);
+            open_dialog(context, dialog_kind::UNSAVED_CHANGES);
+            return core::result<void>::success();
+        }
+        return perform(context, action);
+    }
+
+    core::result<void> editor_workspace::perform(editor_context &context, const pending_action &action) {
+        switch (action.kind) {
+            case pending_kind::OPEN_PROJECT:
+                return project_flow::open_project(context, support::path_from_utf8(action.path));
+            case pending_kind::CREATE_PROJECT:
+                return project_flow::create_project(context, support::path_from_utf8(action.path), action.name);
+            case pending_kind::OPEN_SCENE:
+                return run_args(context, "scene.open", core::json::object({{"path", action.path}}));
+            case pending_kind::NEW_SCENE:
+                return run_menu_item(context, NEW_SCENE_ITEM);
+            case pending_kind::QUIT:
+                return run_menu_item(context, QUIT_ITEM);
+            case pending_kind::NONE:
+                break;
+        }
+        return core::result<void>::success();
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Shortcuts and Save scene as
+
+    void editor_workspace::handle_global_shortcuts(editor_context &context) {
+        const play_state state = context.play().state();
+        const bool hasScene = context.has_scene();
+        const bool undoFrozen = context.undo().frozen();
+        // Every shortcut is submitted each frame, pressed or not: ImGui honours a route the frame after it is claimed.
+        using platform::key;
+        using platform::key_modifier_flags;
+        constexpr kit::shortcut_route GLOBAL = kit::shortcut_route::GLOBAL;
+        const bool undoPressed = kit::shortcut(key::Z, key_modifier_flags::CONTROL, GLOBAL);
+        const bool redoPressed = kit::shortcut(key::Y, key_modifier_flags::CONTROL, GLOBAL);
+        const bool savePressed = kit::shortcut(key::S, key_modifier_flags::CONTROL, GLOBAL);
+        const bool playPressed = kit::shortcut(key::F5, key_modifier_flags::NONE, GLOBAL);
+        const bool stopPressed = kit::shortcut(key::F5, key_modifier_flags::SHIFT, GLOBAL);
+        // A modal popup does not block global routes, so the shortcuts wait while one of the workspace's dialogs is
+        // up, the trust question (D27) included: nothing changes the scene, saves it or starts play behind a question
+        // the user has not answered.
+        if (mDialog != dialog_kind::NONE || mSaveAsPending || context.trust_prompt().has_value()) {
+            return;
+        }
+        if (undoPressed && context.undo().can_undo() && !undoFrozen) {
+            fire_menu_item(context, UNDO_ITEM);
+        }
+        if (redoPressed && context.undo().can_redo() && !undoFrozen) {
+            fire_menu_item(context, REDO_ITEM);
+        }
+        if (savePressed && hasScene) {
+            request_save_scene(context);
+        }
+        const menu_command *play = play_action(state, hasScene);
+        if (playPressed && play != nullptr) {
+            fire_menu_item(context, *play);
+        }
+        if (stopPressed && state != play_state::EDITING) {
+            fire_menu_item(context, STOP_ITEM);
+        }
+    }
+
+    void editor_workspace::draw_save_as_modal(editor_context &context) {
+        // A stock ImGui widget in the dialog would show the canary (3.16.7): it is drawn with the kit alone.
+        const kit::stock_canary_scope canary;
+        // The menu item that asks for the dialog runs inside the File menu's popup, so the modal opens here, at the
+        // workspace's own id stack level, on the next draw.
+        if (mSaveAsOpenRequested) {
+            kit::open_popup(SAVE_AS_DIALOG.key);
+            mSaveAsOpenRequested = false;
+        }
+        if (!kit::is_popup_open(SAVE_AS_DIALOG.key)) {
+            // Closed by ImGui itself: an action the unsaved-changes prompt held for this save goes with it.
+            if (mSaveAsPending) {
+                mPending = {};
+            }
+            mSaveAsPending = false;
+            return;
+        }
+        kit::modal_dialog dialog(SAVE_AS_DIALOG.key, dialog_props_of(SAVE_AS_DIALOG));
+        if (!dialog.open()) {
+            return;
+        }
+        // Saved through save_scene_as() from elsewhere, or the scene went away while the dialog was up: then an action
+        // the unsaved-changes prompt held for this save goes with it, rather than follow some later save.
+        if (!mSaveAsPending || !context.has_scene()) {
+            if (mSaveAsPending) {
+                mPending = {};
+            }
+            mSaveAsPending = false;
+            dialog.close();
+            return;
+        }
+        // True of a pre-filled path that ends in .scene.json and of one typed without it (the real-window run: "is
+        // added" was untrue of the first).
+        support::hint_line(SAVE_AS_HINT);
+        path_field(PATH_FIELD, "Path", mSaveAsPath, {}, dialog.appearing());
+        support::problem_line(mSaveAsError);
+        switch (dialog.buttons({.confirm = "Save", .cancel = "Cancel"})) {
+            case kit::dialog_choice::CONFIRM:
+                if (save_scene_as(context, mSaveAsPath)) {
+                    dialog.close();
+                }
+                break;
+            case kit::dialog_choice::CANCEL:
+                // Cancelling the save also cancels what the unsaved-changes prompt held for it.
+                mSaveAsPending = false;
+                mPending = {};
+                dialog.close();
+                break;
+            case kit::dialog_choice::ALTERNATIVE:
+            case kit::dialog_choice::NONE:
+                break;
+        }
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Menu bar
+
+    void editor_workspace::draw_menu_bar(editor_context &context) {
+        // A stock ImGui widget in the bar or its menus would show the canary (3.16.7): they are drawn with the kit
+        // alone. The title area of 3.15 is the menu bar: the kit paints its title chrome under the menus.
+        const kit::stock_canary_scope canary;
+        const kit::menu_bar bar;
+        if (!bar.open()) {
+            return;
+        }
+        draw_file_menu(context);
+        draw_edit_menu(context);
+        draw_assets_menu(context);
+        draw_entity_menu(context);
+        draw_play_menu(context);
+        draw_window_menu(context);
+        draw_help_menu(context);
+    }
+
+    void editor_workspace::draw_file_menu(editor_context &context) {
+        const bool hasProject = context.has_project();
+        const bool editing = context.play().is_editing();
+        // A project switch restarts the engine at the end of the frame: nothing else is started meanwhile.
+        const bool canSwitch = editing && !project_switch_busy(context);
+        const std::vector<recent_project> &recent = context.user_settings().recentProjects;
+        const bool canReopen = canSwitch && !recent.empty();
+        // scene.new, scene.open, scene.save and scene.save_as are editing-state commands: while playing the scene
+        // holds the play session's state.
+        const bool canOpenScene = hasProject && editing;
+        const bool canSaveScene = context.has_scene() && editing;
+        // Quit is always there: the title never goes disabled, by the rule every title follows.
+        const bool anyItem = any_enabled({canSwitch, canReopen, canOpenScene, canSaveScene, hasProject, true});
+        const kit::menu menu("File", {.label = "File", .enabled = anyItem});
+        if (!menu.open()) {
+            return;
+        }
+        if (item("New project...", {}, canSwitch)) {
+            open_dialog(context, dialog_kind::NEW_PROJECT);
+        }
+        if (item("Open project...", {}, canSwitch)) {
+            open_dialog(context, dialog_kind::OPEN_PROJECT);
+        }
+        const kit::menu_props recentProps = {.label = "Recent projects", .enabled = canReopen};
+        if (const kit::menu projects("Recent projects", recentProps); projects.open()) {
+            for (usize index = 0; index < recent.size(); ++index) {
+                const std::string root = support::utf8_from_path(recent[index].root);
+                const std::string &name = recent[index].name.empty() ? root : recent[index].name;
+                // Under its index, with the folder as its detail: two projects may share a name.
+                const kit::id_scope entry(static_cast<u64>(index));
+                if (recent_project_item(name, root)) {
+                    const core::result<void> opened = request_open_project(context, root);
+                    if (!opened.has_value()) {
+                        show_message(opened.get_error().message());
+                    }
+                }
+            }
+        }
+        kit::menu_separator();
+        if (item("New scene", {}, canOpenScene)) {
+            request_new_scene(context);
+        }
+        if (item("Open scene...", {}, canOpenScene)) {
+            open_dialog(context, dialog_kind::OPEN_SCENE);
+        }
+        if (item("Save scene", "Ctrl+S", canSaveScene)) {
+            request_save_scene(context);
+        }
+        if (item("Save scene as...", {}, canSaveScene)) {
+            request_save_scene_as(context);
+        }
+        if (item("Save project", {}, hasProject)) {
+            fire_menu_item(context, SAVE_PROJECT_ITEM);
+        }
+        kit::menu_separator();
+        if (item("Export...", {}, hasProject)) {
+            (void) open_panel("export");
+        }
+        kit::menu_separator();
+        if (item("Quit")) {
+            request_quit(context);
+        }
+    }
+
+    void editor_workspace::draw_edit_menu(editor_context &context) {
+        const bool undoFrozen = context.undo().frozen();
+        const bool canUndo = context.undo().can_undo() && !undoFrozen;
+        const bool canRedo = context.undo().can_redo() && !undoFrozen;
+        const bool hasScene = context.has_scene();
+        const bool canDelete = hasScene && !context.selection().empty();
+        // Per-user preferences (3.15) are no project's, so they stay available on the start screen, and with them the
+        // title.
+        const bool anyItem = any_enabled({canUndo, canRedo, hasScene, canDelete, true});
+        const kit::menu menu("Edit", {.label = "Edit", .enabled = anyItem});
+        if (!menu.open()) {
+            return;
+        }
+        if (item("Undo", "Ctrl+Z", canUndo)) {
+            fire_menu_item(context, UNDO_ITEM);
+        }
+        if (item("Redo", "Ctrl+Y", canRedo)) {
+            fire_menu_item(context, REDO_ITEM);
+        }
+        kit::menu_separator();
+        if (item("Create entity", {}, hasScene)) {
+            fire_menu_item(context, CREATE_ENTITY_ITEM);
+        }
+        if (item("Delete selection", "Del", canDelete)) {
+            destroy_selection(context);
+        }
+        kit::menu_separator();
+        if (const kit::menu preferences("Preferences", {.label = "Preferences"}); preferences.open()) {
+            if (item("Themes...")) {
+                (void) open_panel(theme_editor_panel::REGISTRY_NAME);
+            }
+            // The code font's ligatures (04b 3.16.2): editor.preferences.set from the UI client, as Themes... chooses
+            // a theme with editor.theme.set. It switches them at once and saves the choice.
+            const bool ligatures = context.user_settings().codeLigatures;
+            if (kit::menu_item("Code ligatures", {.label = "Code ligatures", .checked = ligatures})) {
+                core::json::document args = core::json::object({{"codeLigatures", !ligatures}});
+                support::fire_command(context, "editor.preferences.set", std::move(args));
+            }
+        }
+    }
+
+    void editor_workspace::draw_assets_menu(editor_context &context) {
+        // asset.import, asset.create_folder and asset.create_material change the project's files, which play.stop
+        // keeps (D21), so they stay available while playing; they need a project.
+        const bool hasProject = context.has_project();
+        const kit::menu menu("Assets", {.label = "Assets", .enabled = any_enabled({hasProject})});
+        if (!menu.open()) {
+            return;
+        }
+        if (item("Import...", {}, hasProject)) {
+            open_dialog(context, dialog_kind::IMPORT_ASSET);
+        }
+        if (item("New folder...", {}, hasProject)) {
+            open_dialog(context, dialog_kind::CREATE_FOLDER);
+        }
+        if (item("New material...", {}, hasProject)) {
+            open_dialog(context, dialog_kind::CREATE_MATERIAL);
+        }
+    }
+
+    void editor_workspace::draw_entity_menu(editor_context &context) {
+        // Every item acts on the scene: without one, the menu is disabled.
+        const bool hasScene = context.has_scene();
+        const bool selected = hasScene && !context.selection().empty();
+        const kit::menu menu("Entity", {.label = "Entity", .enabled = any_enabled({hasScene, selected})});
+        if (!menu.open()) {
+            return;
+        }
+        const std::string primary = primary_guid(context);
+        if (item("Create empty", {}, hasScene)) {
+            fire_menu_item(context, CREATE_ENTITY_ITEM);
+        }
+        if (item("Create child", {}, hasScene && !primary.empty())) {
+            core::json::document args = core::json::object({{"name", "Entity"}, {"parent", primary}});
+            support::fire_command(context, "entity.create", std::move(args));
+        }
+        if (item("Duplicate", {}, hasScene && !primary.empty())) {
+            support::fire_command(context, "entity.duplicate", core::json::object({{"entity", primary}}));
+        }
+        if (item("Delete", "Del", selected)) {
+            destroy_selection(context);
+        }
+        kit::menu_separator();
+        // view.focus without an entity frames the selection, or the whole scene when nothing is selected.
+        if (item("Focus", {}, hasScene)) {
+            fire_menu_item(context, FOCUS_ITEM);
+        }
+    }
+
+    void editor_workspace::draw_play_menu(editor_context &context) {
+        const play_state state = context.play().state();
+        // Play is disabled while it has nothing to do; without a scene to play, every item is, and so the title.
+        const menu_command *play = play_action(state, context.has_scene());
+        const bool playing = state == play_state::PLAYING;
+        const bool paused = state == play_state::PAUSED;
+        const bool stoppable = state != play_state::EDITING;
+        const bool anyItem = any_enabled({play != nullptr, playing, paused, stoppable});
+        const kit::menu menu("Play", {.label = "Play", .enabled = anyItem});
+        if (!menu.open()) {
+            return;
+        }
+        if (item("Play", "F5", play != nullptr) && play != nullptr) {
+            fire_menu_item(context, *play);
+        }
+        if (item("Pause", {}, playing)) {
+            fire_menu_item(context, PAUSE_ITEM);
+        }
+        if (item("Resume", {}, paused)) {
+            fire_menu_item(context, RESUME_ITEM);
+        }
+        if (item("Step", {}, paused)) {
+            fire_menu_item(context, STEP_ITEM);
+        }
+        if (item("Stop", "Shift+F5", stoppable)) {
+            fire_menu_item(context, STOP_ITEM);
+        }
+    }
+
+    void editor_workspace::draw_window_menu(editor_context &context) {
+        // The panels and their layout are a project's: without one, every item is disabled, and so the title.
+        const bool hasProject = context.has_project();
+        const kit::menu menu("Window", {.label = "Window", .enabled = any_enabled({hasProject})});
+        if (!menu.open()) {
+            return;
+        }
+        // Keyed by the registry name, which is unique where a module panel's title may not be; checked while open.
+        for (const panel_descriptor &descriptor : mPanels.descriptors()) {
+            editor_panel *instance = find_panel(descriptor.name);
+            const bool open = instance != nullptr && instance->is_open();
+            const kit::menu_item_props props = {.label = descriptor.title, .checked = open, .enabled = hasProject};
+            if (!kit::menu_item(descriptor.name, props)) {
+                continue;
+            }
+            if (!open) {
+                (void) open_panel(descriptor.name);
+            } else {
+                // Hidden once the panels drew this frame (hide_requested_panels): the menu runs before them.
+                mPanelsToHide.push_back(descriptor.name);
+            }
+        }
+        kit::menu_separator();
+        if (item("Reset layout", {}, hasProject)) {
+            request_layout_reset();
+        }
+    }
+
+    void editor_workspace::draw_help_menu(editor_context &context) {
+        // About is always there, so the title is too.
+        const kit::menu menu("Help", {.label = "Help", .enabled = any_enabled({true})});
+        if (!menu.open()) {
+            return;
+        }
+        if (item("About Conjure...")) {
+            open_dialog(context, dialog_kind::ABOUT);
+        }
+        const u16 port = protocol_port(context);
+        const std::string protocol = port != 0 ? std::format("AI protocol on port {}", port) : "AI protocol off";
+        // A line to read, never to click: a disabled item, under a key of its own as its label changes with the port.
+        (void) kit::menu_item("ai_protocol", {.label = protocol, .enabled = false});
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Dialogs
+
+    void editor_workspace::open_dialog(editor_context &context, dialog_kind kind) {
+        mDialog = kind;
+        mDialogOpenRequested = true;
+        mDialogProblem.clear();
+        mDialogField.clear();
+        mDialogSecondField.clear();
+        if (kind == dialog_kind::NEW_PROJECT && context.project() != nullptr) {
+            // Next to the open project is the likeliest place for another one.
+            mDialogSecondField = support::utf8_from_path(context.project()->root_directory().parent_path());
+        }
+        if (kind == dialog_kind::OPEN_SCENE) {
+            // Read once when the dialog opens, not every frame it is up.
+            mSceneList.clear();
+            mSceneChoice = 0;
+            const core::result<core::json::document> listed = support::run_command(
+              context,
+              LIST_SCENES_ITEM.command,
+              menu_args(LIST_SCENES_ITEM)
+            );
+            if (listed.has_value()) {
+                const core::json::value scenes = listed.value().root()["scenes"];
+                for (usize index = 0; index < scenes.size(); ++index) {
+                    mSceneList.emplace_back(scenes[index].as_string());
+                }
+            } else {
+                mDialogProblem = listed.get_error().message();
+            }
+        }
+    }
+
+    void editor_workspace::show_message(std::string message) {
+        mMessage = std::move(message);
+        mDialog = dialog_kind::MESSAGE;
+        mDialogOpenRequested = true;
+    }
+
+    void editor_workspace::draw_dialogs(editor_context &context) {
+        static_assert(DIALOGS.size() == static_cast<usize>(dialog_kind::MESSAGE) + 1, "one key and title per dialog");
+        // A stock ImGui widget in a dialog would show the canary (3.16.7): they are drawn with the kit alone.
+        const kit::stock_canary_scope canary;
+        // A dialog that ended outside its popup (resolve_unsaved_prompt from a protocol-driven test, a switch to
+        // another dialog) still has its popup up: it is closed first.
+        if (mShownDialog != dialog_kind::NONE && mShownDialog != mDialog) {
+            const dialog_text &stale = DIALOGS[static_cast<usize>(mShownDialog)];
+            kit::modal_dialog dialog(stale.key, dialog_props_of(stale));
+            dialog.close();
+            mShownDialog = dialog_kind::NONE;
+        }
+        if (mDialog == dialog_kind::NONE) {
+            return;
+        }
+        const dialog_kind drawn = mDialog;
+        const std::string_view key = DIALOGS[static_cast<usize>(drawn)].key;
+        if (mDialogOpenRequested) {
+            kit::open_popup(key);
+            mDialogOpenRequested = false;
+        }
+        if (!kit::is_popup_open(key)) {
+            // Closed by ImGui itself: whatever the prompt held is dropped with it.
+            if (drawn == dialog_kind::UNSAVED_CHANGES) {
+                mPending = {};
+            }
+            mDialog = dialog_kind::NONE;
+            return;
+        }
+        const bool close = draw_dialog_body(context, drawn);
+        if (close || mDialog != drawn) {
+            if (mDialog == drawn) {
+                mDialog = dialog_kind::NONE;
+            }
+            mShownDialog = dialog_kind::NONE;
+        }
+    }
+
+    bool editor_workspace::draw_dialog_body(editor_context &context, dialog_kind kind) {
+        const dialog_text &text = DIALOGS[static_cast<usize>(kind)];
+        kit::modal_dialog dialog(text.key, dialog_props_of(text));
+        if (!dialog.open()) {
+            // Open, but not drawn this frame (ImGui clipped it): it stays up.
+            return false;
+        }
+        mShownDialog = kind;
+        // A dialog's first field has the keyboard as the dialog appears, so the user can type at once.
+        const bool appearing = dialog.appearing();
+        bool close = false;
+        switch (kind) {
+            case dialog_kind::OPEN_PROJECT: {
+                support::hint_line("The project's folder, the one that holds project.json.");
+                path_field(FOLDER_FIELD, "Folder", mDialogField, "full path of the project folder", appearing);
+                support::problem_line(mDialogProblem);
+                const kit::dialog_choice choice = dialog.buttons({.confirm = "Open", .cancel = "Cancel"});
+                if (choice == kit::dialog_choice::CONFIRM) {
+                    close = succeeded(request_open_project(context, mDialogField), mDialogProblem);
+                } else {
+                    close = choice == kit::dialog_choice::CANCEL;
+                }
+                break;
+            }
+            case dialog_kind::NEW_PROJECT: {
+                const kit::type_role body = kit::type_role::BODY;
+                (void) support::labelled_field(NAME_FIELD, "Name", mDialogField, "My Game", body, appearing);
+                path_field(FOLDER_FIELD, "Folder", mDialogSecondField, "folder to create it in");
+                support::hint_line("The project gets a folder of its own, named after it, inside that folder.");
+                support::problem_line(mDialogProblem);
+                const kit::dialog_choice choice = dialog.buttons({.confirm = "Create", .cancel = "Cancel"});
+                if (choice == kit::dialog_choice::CONFIRM) {
+                    const core::result<void> created = request_create_project(
+                      context,
+                      mDialogSecondField,
+                      mDialogField
+                    );
+                    close = succeeded(created, mDialogProblem);
+                } else {
+                    close = choice == kit::dialog_choice::CANCEL;
+                }
+                break;
+            }
+            case dialog_kind::OPEN_SCENE: {
+                const bool hasScenes = !mSceneList.empty();
+                if (!hasScenes) {
+                    support::hint_line("This project has no scene yet: File > New scene makes one.");
+                } else {
+                    mSceneChoice = std::min(mSceneChoice, mSceneList.size() - 1);
+                    // The scene to open, chosen from the project's scenes in a list under the field.
+                    kit::label({.text = "Scene", .role = kit::type_role::BODY, .colour = kit::colour_token::MUTED});
+                    const kit::dropdown_props props = {
+                      .value = without_assets_scheme(mSceneList[mSceneChoice]),
+                      .look = kit::dropdown_look::FIELD,
+                      .open = kit::is_popup_open(SCENE_LIST_KEY),
+                      .fill = true,
+                    };
+                    if (kit::dropdown(SCENE_KEY, props)) {
+                        kit::open_popup(SCENE_LIST_KEY);
+                    }
+                    std::vector<kit::list_row> rows = {};
+                    rows.reserve(mSceneList.size());
+                    for (const std::string &scene : mSceneList) {
+                        rows.push_back(kit::list_row{.text = without_assets_scheme(scene)});
+                    }
+                    if (const std::optional<usize> chosen = kit::popup_list(SCENE_LIST_KEY, rows); chosen.has_value()) {
+                        mSceneChoice = *chosen;
+                    }
+                }
+                support::problem_line(mDialogProblem);
+                const kit::dialog_choice choice = dialog.buttons({
+                  .confirm = "Open",
+                  .cancel = "Cancel",
+                  .confirmEnabled = hasScenes,
+                });
+                if (choice == kit::dialog_choice::CONFIRM && hasScenes) {
+                    close = succeeded(request_open_scene(context, mSceneList[mSceneChoice]), mDialogProblem);
+                } else {
+                    close = choice == kit::dialog_choice::CANCEL;
+                }
+                break;
+            }
+            case dialog_kind::IMPORT_ASSET: {
+                const std::string_view fileHint = "file to import (full path, or relative to assets://)";
+                path_field(FILE_FIELD, "File", mDialogField, fileHint, appearing);
+                path_field(INTO_FIELD, "Into", mDialogSecondField, "folder under assets:// (optional)");
+                support::problem_line(mDialogProblem);
+                const kit::dialog_choice choice = dialog.buttons({.confirm = "Import", .cancel = "Cancel"});
+                if (choice != kit::dialog_choice::CONFIRM) {
+                    close = choice == kit::dialog_choice::CANCEL;
+                    break;
+                }
+                const std::string_view source = support::trim_path_text(mDialogField);
+                if (source.empty()) {
+                    mDialogProblem = "Enter the file to import.";
+                    break;
+                }
+                core::json::document args = core::json::object({{"source", source}});
+                std::string_view folder = support::trim_path_text(mDialogSecondField);
+                while (!folder.empty() && (folder.back() == '/' || folder.back() == '\\')) {
+                    folder.remove_suffix(1);
+                }
+                if (!folder.empty()) {
+                    // asset.import's destination is the copied file's own path: the file keeps its name there.
+                    const std::string name = support::utf8_from_path(support::path_from_utf8(source).filename());
+                    args.set("destination", std::format("{}/{}", folder, name));
+                }
+                close = succeeded(run_args(context, "asset.import", std::move(args)), mDialogProblem);
+                break;
+            }
+            case dialog_kind::CREATE_FOLDER:
+            case dialog_kind::CREATE_MATERIAL: {
+                const bool folder = kind == dialog_kind::CREATE_FOLDER;
+                const std::string_view hint = folder ? "folder under assets://, such as textures/ui" :
+                  "materials/stone.cmat";
+                path_field(PATH_FIELD, "Path", mDialogField, hint, appearing);
+                support::problem_line(mDialogProblem);
+                const kit::dialog_choice choice = dialog.buttons({.confirm = "Create", .cancel = "Cancel"});
+                if (choice != kit::dialog_choice::CONFIRM) {
+                    close = choice == kit::dialog_choice::CANCEL;
+                    break;
+                }
+                const std::string_view path = support::trim_path_text(mDialogField);
+                if (path.empty()) {
+                    mDialogProblem = "Enter a path under assets://.";
+                    break;
+                }
+                const std::string_view command = folder ? "asset.create_folder" : "asset.create_material";
+                close = succeeded(run_args(context, command, core::json::object({{"path", path}})), mDialogProblem);
+                break;
+            }
+            case dialog_kind::UNSAVED_CHANGES: {
+                std::string_view scene = without_assets_scheme(context.scene_path());
+                if (scene.empty()) {
+                    scene = context.has_scene() ? context.scene().name() : std::string_view();
+                }
+                const std::string question = std::format(
+                  "The scene '{}' has unsaved changes. Save them before you go on?",
+                  scene.empty() ? std::string_view("Untitled") : scene
+                );
+                support::paragraph(question, kit::type_role::BODY, kit::colour_token::BODY_TEXT);
+                support::problem_line(mDialogProblem);
+                // resolve_unsaved_prompt ends the dialog (mDialog moves on), which closes the popup below; a failed
+                // save keeps it up with the reason.
+                switch (dialog.buttons({.confirm = "Save", .alternative = "Discard", .cancel = "Cancel"})) {
+                    case kit::dialog_choice::CONFIRM:
+                        (void) resolve_unsaved_prompt(context, unsaved_choice::SAVE);
+                        break;
+                    case kit::dialog_choice::ALTERNATIVE:
+                        (void) resolve_unsaved_prompt(context, unsaved_choice::DISCARD);
+                        break;
+                    case kit::dialog_choice::CANCEL:
+                        (void) resolve_unsaved_prompt(context, unsaved_choice::CANCEL);
+                        break;
+                    case kit::dialog_choice::NONE:
+                        break;
+                }
+                break;
+            }
+            case dialog_kind::ABOUT: {
+                const std::string adapter = support::gpu_adapter_name(context);
+                const u16 port = protocol_port(context);
+                const std::string version = std::format("Conjure {}", engine::engine_version_string());
+                const std::string build = std::format("Build configuration: {}", CONJURE_CONFIGURATION_NAME);
+                const std::string gpu = std::format("GPU: {}", adapter.empty() ? "none (no renderer)" : adapter);
+                const std::string protocol = port != 0 ? std::format("AI protocol: port {} (127.0.0.1)", port) :
+                  std::string("AI protocol: off");
+                kit::label({.text = version, .role = kit::type_role::BODY, .colour = kit::colour_token::STRONG});
+                kit::label({.text = build});
+                kit::label({.text = gpu});
+                kit::label({.text = protocol});
+                close = dialog.buttons({.confirm = "Close"}) != kit::dialog_choice::NONE;
+                break;
+            }
+            case dialog_kind::MESSAGE: {
+                support::paragraph(mMessage, kit::type_role::BODY, kit::colour_token::BODY_TEXT);
+                close = dialog.buttons({.confirm = "OK"}) != kit::dialog_choice::NONE;
+                break;
+            }
+            case dialog_kind::NONE:
+                close = true;
+                break;
+        }
+        if (close || mDialog != kind) {
+            dialog.close();
+        }
+        return close;
+    }
+}

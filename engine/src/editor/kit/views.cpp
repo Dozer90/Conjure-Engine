@@ -1,0 +1,440 @@
+#include "conjure/editor/kit/views.h"
+
+#include "conjure/editor/kit/controls.h"
+#include "conjure/editor/kit/kit_context.h"
+#include "editor/kit/widget_look.h"
+
+#include "conjure/core/assert.h"
+
+#include <imgui.h>
+
+#include <algorithm>
+#include <cmath>
+
+// The kit's data views (docs/design/04b_editor_widget_kit.md 3.16.5): their pure layout, the names of their
+// enumerations and the empty state. The views themselves are in tree_view.cpp, list_view.cpp and table_view.cpp.
+
+namespace conjure::editor::kit {
+
+    namespace {
+        // The level and category columns of a log line (3.16.3, .log), in pixels at 100 %, and the time column's cells.
+        constexpr f32 LOG_LEVEL_WIDTH = 40.0f;
+        constexpr f32 LOG_CATEGORY_WIDTH = 64.0f;
+        constexpr f32 LOG_TIME_CELLS = 12.0f;
+
+        // The least the level and category columns hold, in cells of the LOG font's own advance: the longest level
+        // ("ERROR") and the longest built-in category ("scripting"). The code font's advance is snapped to whole
+        // pixels at each size, so at 125 % and 150 % nine cells come out wider than 64 px scaled, and "scripting" was
+        // cut.
+        constexpr f32 LOG_LEVEL_CELLS = 5.0f;
+        constexpr f32 LOG_CATEGORY_CELLS = 9.0f;
+
+        // A text fits when it is at most this much wider than its room (painter::text_in's own tolerance), so a
+        // column of whole cells never gains a pixel from a rounding error.
+        constexpr f32 FIT_TOLERANCE = 1.0f / 16.0f;
+
+        /// <summary>
+        /// The whole pixels 'cells' cells of 'cell' take.
+        /// </summary>
+        [[nodiscard]] f32 cells_width(f32 cell, f32 cells) noexcept {
+            return std::ceil(std::max(0.0f, cell * cells - FIT_TOLERANCE));
+        }
+
+        [[nodiscard]] f32 text_width(const text_metrics &metrics, type_role role, std::string_view text) {
+            return text.empty() ? 0.0f : metrics.measure(role, text).x;
+        }
+
+        /// <summary>
+        /// A square of 'size' centred vertically in 'area' at 'left'.
+        /// </summary>
+        [[nodiscard]] rect square_at(f32 left, const rect &area, f32 size) noexcept {
+            return rect::at(math::vec2(left, centre_in(area.min.y, area.height(), size)), math::vec2(size, size));
+        }
+
+        [[nodiscard]] button_props action_button(const empty_state_props &props) noexcept {
+            button_props button = {};
+            button.label = props.action;
+            button.look = button_look::FRAMED;
+            button.height = control_height::SMALL;
+            return button;
+        }
+    }
+
+    f32 view_px(f32 base, const token_set &tokens) noexcept {
+        return std::round(base * tokens.scale);
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Names
+
+    std::string_view to_string(select_mode mode) noexcept {
+        switch (mode) {
+            case select_mode::REPLACE:
+                return "replace";
+            case select_mode::TOGGLE:
+                return "toggle";
+            case select_mode::RANGE:
+                return "range";
+            case select_mode::RANGE_ADD:
+                return "range_add";
+            case select_mode::CLEAR:
+                return "clear";
+            default:
+                return {};
+        }
+    }
+
+    std::string_view to_string(drop_place place) noexcept {
+        switch (place) {
+            case drop_place::BEFORE:
+                return "before";
+            case drop_place::AFTER:
+                return "after";
+            case drop_place::INSIDE:
+                return "inside";
+            case drop_place::END:
+                return "end";
+            default:
+                return {};
+        }
+    }
+
+    std::string_view to_string(list_look look) noexcept {
+        switch (look) {
+            case list_look::LOG:
+                return "log";
+            case list_look::HISTORY:
+                return "history";
+            default:
+                return {};
+        }
+    }
+
+    std::string_view to_string(sort_direction direction) noexcept {
+        switch (direction) {
+            case sort_direction::NONE:
+                return "none";
+            case sort_direction::ASCENDING:
+                return "ascending";
+            case sort_direction::DESCENDING:
+                return "descending";
+            default:
+                return {};
+        }
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Tree rows
+
+    tree_row_parts arrange_tree_row(
+      const tree_row &row,
+      const rect &area,
+      const text_metrics &metrics,
+      const token_set &tokens
+    ) {
+        tree_row_parts parts = {};
+        const f32 inset = view_px(VIEW_ROW_INSET, tokens);
+        parts.fill = rect{
+          math::vec2(area.min.x + inset, area.min.y),
+          math::vec2(std::max(area.min.x + inset, area.max.x - inset), area.max.y),
+        };
+        const f32 gap = tokens.px(metric::GAP_ROW);
+
+        // Leading: the indent, the chevron (or its space), the icon, then the name.
+        const f32 indent = tokens.px(metric::TREE_INDENT_BASE) + tokens.px(metric::TREE_INDENT) *
+          static_cast<f32>(row.depth);
+        const f32 chevron = tokens.px(metric::ICON_TINY);
+        f32 cursor = parts.fill.min.x + indent;
+        if (row.hasChildren) {
+            parts.chevron = rect{math::vec2(cursor, area.min.y), math::vec2(cursor + chevron, area.max.y)};
+        }
+        cursor += chevron + gap;
+        if (!row.icon.empty() || row.iconSpace) {
+            const f32 icon = tokens.px(metric::ICON);
+            if (!row.icon.empty()) {
+                parts.icon = square_at(cursor, area, icon);
+            }
+            cursor += icon + gap;
+        }
+        const f32 nameStart = cursor;
+
+        // Trailing, from the end leftwards: the dot, the count, the badge's text and icon.
+        f32 end = parts.fill.max.x - view_px(VIEW_ROW_PADDING, tokens);
+        bool trailing = false;
+        if (row.changed) {
+            const f32 dot = tokens.px(metric::DOT);
+            parts.dot = square_at(end - dot, area, dot);
+            end -= dot;
+            trailing = true;
+        }
+        if (!row.count.empty()) {
+            if (trailing) {
+                end -= row.changed ? tokens.px(metric::GAP_CHECK) : gap;
+            }
+            const f32 width = text_width(metrics, type_role::BODY, row.count);
+            parts.count = rect{math::vec2(end - width, area.min.y), math::vec2(end, area.max.y)};
+            end -= width;
+            trailing = true;
+        }
+        if (!row.badge.empty() || !row.badgeIcon.empty()) {
+            if (trailing) {
+                end -= parts.count.empty() ? tokens.px(metric::GAP_CHECK) : gap;
+            }
+            if (!row.badge.empty()) {
+                const f32 width = text_width(metrics, type_role::BODY, row.badge);
+                parts.badge = rect{math::vec2(end - width, area.min.y), math::vec2(end, area.max.y)};
+                end -= width;
+            }
+            if (!row.badgeIcon.empty()) {
+                const f32 icon = tokens.px(metric::ICON_STATUS);
+                if (!row.badge.empty()) {
+                    end -= tokens.px(metric::GAP_ICON_TEXT);
+                }
+                parts.badgeIcon = square_at(end - icon, area, icon);
+                end -= icon;
+            }
+            trailing = true;
+        }
+        const f32 nameEnd = trailing ? end - gap : parts.fill.max.x - view_px(VIEW_ROW_PADDING, tokens);
+        parts.name = rect{math::vec2(nameStart, area.min.y), math::vec2(std::max(nameStart, nameEnd), area.max.y)};
+        return parts;
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Log lines
+
+    f32 log_time_width(const text_metrics &metrics) {
+        // One cell is the code font's own advance, so the column holds "12:02:41.118" in any code font.
+        return metrics.measure(type_role::LOG, "0").x * LOG_TIME_CELLS;
+    }
+
+    log_line_columns arrange_log_line(
+      const rect &area,
+      bool showTime,
+      const text_metrics &metrics,
+      const token_set &tokens
+    ) {
+        row_layout row(tokens.px(metric::GAP_LOG), tokens.px(metric::PAD_CONTROL), tokens.px(metric::PAD_CONTROL));
+        if (showTime) {
+            (void) row.fit(log_time_width(metrics));
+        }
+        const f32 cell = metrics.measure(type_role::LOG, "0").x;
+        (void) row.fixed(std::max(view_px(LOG_LEVEL_WIDTH, tokens), cells_width(cell, LOG_LEVEL_CELLS)));
+        (void) row.fixed(std::max(view_px(LOG_CATEGORY_WIDTH, tokens), cells_width(cell, LOG_CATEGORY_CELLS)));
+        (void) row.fill();
+        const row_arrangement placed = row.arrange(area.min.x, area.width());
+        const auto column = [&](usize index) {
+            const slot_box box = placed.box(index);
+            return rect{math::vec2(box.start, area.min.y), math::vec2(box.end(), area.max.y)};
+        };
+        log_line_columns columns = {};
+        usize index = 0;
+        if (showTime) {
+            columns.time = column(index);
+            ++index;
+        }
+        columns.level = column(index);
+        columns.category = column(index + 1);
+        columns.message = column(index + 2);
+        return columns;
+    }
+
+    log_level_colours colours_of(core::log_level level) noexcept {
+        switch (level) {
+            case core::log_level::TRACE:
+            case core::log_level::DEBUG:
+                return log_level_colours{colour_token::MUTED, colour_token::MUTED};
+            case core::log_level::WARN:
+                return log_level_colours{colour_token::PLAY, colour_token::PLAY_TEXT};
+            case core::log_level::ERR:
+            case core::log_level::FATAL:
+                return log_level_colours{colour_token::ERR, colour_token::ERR};
+            case core::log_level::INFO:
+            case core::log_level::OFF:
+            default:
+                return log_level_colours{colour_token::ACCENT, colour_token::BODY_TEXT};
+        }
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Table columns
+
+    row_arrangement arrange_columns(
+      std::span<const table_column> columns,
+      f32 origin,
+      f32 width,
+      const token_set &tokens,
+      std::span<const f32> widths
+    ) {
+        row_layout row(tokens.px(metric::GAP_LOG), tokens.px(metric::PAD_CONTROL), tokens.px(metric::PAD_CONTROL));
+        const usize count = std::min(columns.size(), MAX_ROW_SLOTS);
+        for (usize index = 0; index < count; ++index) {
+            const table_column &column = columns[index];
+            const f32 dragged = index < widths.size() ? widths[index] : 0.0f;
+            if (std::isfinite(dragged) && dragged > 0.0f && column.track.kind != slot_kind::FILL) {
+                (void) row.fixed(view_px(std::max(dragged, TABLE_MIN_COLUMN), tokens));
+                continue;
+            }
+            switch (column.track.kind) {
+                case slot_kind::FILL:
+                    (void) row.fill(column.track.weight, view_px(std::max(0.0f, column.track.size), tokens));
+                    break;
+                case slot_kind::FIT:
+                    (void) row.fit(view_px(std::max(0.0f, column.track.size), tokens));
+                    break;
+                case slot_kind::FIXED:
+                default:
+                    (void) row.fixed(view_px(std::max(0.0f, column.track.size), tokens));
+                    break;
+            }
+        }
+        return row.arrange(origin, width);
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Empty state
+
+    math::vec2 measure(const empty_state_props &props, const text_metrics &metrics, const token_set &tokens) {
+        const f32 gap = tokens.px(metric::GAP_HEADER);
+        f32 width = 0.0f;
+        f32 height = 0.0f;
+        usize parts = 0;
+        if (!props.icon.empty()) {
+            const f32 icon = view_px(EMPTY_STATE_ICON, tokens);
+            width = std::max(width, icon);
+            height += icon;
+            ++parts;
+        }
+        if (!props.text.empty()) {
+            const math::vec2 text = metrics.measure(type_role::BODY, props.text);
+            width = std::max(width, text.x);
+            height += text.y;
+            ++parts;
+        }
+        if (!props.action.empty()) {
+            const math::vec2 button = measure(action_button(props), metrics, tokens);
+            width = std::max(width, button.x);
+            height += button.y;
+            ++parts;
+        }
+        if (parts > 1) {
+            height += gap * static_cast<f32>(parts - 1);
+        }
+        return math::vec2(width, height);
+    }
+
+    math::vec2 empty_state_text_size(std::string_view text, f32 width, const text_metrics &metrics) {
+        const math::vec2 natural = metrics.measure(type_role::BODY, text);
+        if (text.empty() || natural.x <= width || !(width > 0.0f)) {
+            return natural;
+        }
+        // Wider than the area: whole words to a line, as a tooltip's text wraps, each line at most the area's width.
+        usize lines = 0;
+        f32 widest = 0.0f;
+        detail::for_each_wrapped_line(text, width, metrics, type_role::BODY, [&](std::string_view line) {
+            ++lines;
+            widest = std::max(widest, std::min(metrics.measure(type_role::BODY, line).x, width));
+        });
+        const f32 lineHeight = metrics.measure(type_role::BODY, std::string_view()).y;
+        return math::vec2(std::min(std::ceil(widest), width), lineHeight * static_cast<f32>(std::max<usize>(lines, 1)));
+    }
+
+    empty_state_parts arrange_empty_state(
+      const empty_state_props &props,
+      const rect &area,
+      const text_metrics &metrics,
+      const token_set &tokens
+    ) {
+        empty_state_parts parts = {};
+        const f32 gap = tokens.px(metric::GAP_HEADER);
+        const f32 areaWidth = std::max(0.0f, area.width());
+        // The block's height with its line wrapped to the area's width, so it is centred as drawn.
+        math::vec2 size = measure(props, metrics, tokens);
+        const math::vec2 natural = metrics.measure(type_role::BODY, props.text);
+        const math::vec2 wrapped = empty_state_text_size(props.text, areaWidth, metrics);
+        size.y += wrapped.y - natural.y;
+        // Centred as a block; each part centred across, never wider than the area.
+        const auto centred = [&](f32 top, f32 width, f32 height) {
+            const f32 fitted = std::min(width, areaWidth);
+            return rect::at(math::vec2(centre_in(area.min.x, areaWidth, fitted), top), math::vec2(fitted, height));
+        };
+        f32 top = centre_in(area.min.y, std::max(0.0f, area.height()), size.y);
+        if (!props.icon.empty()) {
+            const f32 icon = view_px(EMPTY_STATE_ICON, tokens);
+            parts.icon = rect::at(math::vec2(centre_in(area.min.x, areaWidth, icon), top), math::vec2(icon, icon));
+            top += icon + gap;
+        }
+        if (!props.text.empty()) {
+            parts.text = centred(top, wrapped.x, wrapped.y);
+            top += wrapped.y + gap;
+        }
+        if (!props.action.empty()) {
+            const math::vec2 button = measure(action_button(props), metrics, tokens);
+            parts.action = centred(top, button.x, button.y);
+        }
+        return parts;
+    }
+
+    bool empty_state(std::string_view key, const empty_state_props &props, const std::optional<rect> &bounds) {
+        kit_context &kit = require_kit();
+        const token_set &tokens = kit.tokens();
+        rect area = {};
+        if (bounds.has_value()) {
+            area = *bounds;
+        } else {
+            const ImVec2 available = ImGui::GetContentRegionAvail();
+            area = rect::at(layout_cursor(), math::vec2(std::max(0.0f, available.x), std::max(0.0f, available.y)));
+        }
+        const empty_state_parts parts = arrange_empty_state(props, area, kit.metrics(), tokens);
+
+        widget_options options = {};
+        options.kind = widget_kind::EMPTY_STATE;
+        options.interactive = false;
+        options.hoverable = false;
+        options.focusable = false;
+        bool pressed = false;
+        {
+            widget_scope scope(key, area, options);
+            const bool disabled = scope.disabled();
+            const colour_token icon = disabled ? colour_token::DISABLED_TEXT : colour_token::FAINT;
+            const colour_token text = disabled ? colour_token::DISABLED_TEXT : colour_token::MUTED;
+            scope.describe(colour_token::CLEAR, colour_token::CLEAR, text, type_role::BODY);
+            if (scope.visible()) {
+                const painter paint = scope.paint();
+                if (!props.icon.empty()) {
+                    paint.icon(props.icon, parts.icon.min, parts.icon.width(), icon);
+                }
+                const f32 lineHeight = kit.metrics().measure(type_role::BODY, std::string_view()).y;
+                if (!props.text.empty() && parts.text.height() <= lineHeight) {
+                    paint.text_in(type_role::BODY, parts.text, text, props.text, text_align::CENTRE);
+                } else if (!props.text.empty() && paint.draw_list() != nullptr) {
+                    // Wrapped: each line centred under the one before, drawn without recording it, so the record holds
+                    // the line whole.
+                    kit.record().append_text(scope.record_index(), props.text);
+                    const painter quiet(*paint.draw_list(), kit);
+                    f32 lineTop = parts.text.min.y;
+                    const f32 width = std::max(0.0f, area.width());
+                    const auto draw_line = [&](std::string_view line) {
+                        const rect row = rect::at(math::vec2(area.min.x, lineTop), math::vec2(width, lineHeight));
+                        quiet.text_in(type_role::BODY, row, text, line, text_align::CENTRE);
+                        lineTop += lineHeight;
+                    };
+                    detail::for_each_wrapped_line(props.text, width, kit.metrics(), type_role::BODY, draw_line);
+                }
+            }
+            CONJURE_ASSERT(props.action.empty() || !key.empty(), "an empty state with an action needs a key");
+            if (!props.action.empty() && !key.empty()) {
+                // The button lies inside the state's area, which already advanced the layout: it is put back after.
+                const layout_guard layout;
+                const id_scope inside(key);
+                pressed = button("action", action_button(props), parts.action);
+            }
+        }
+        return pressed;
+    }
+}

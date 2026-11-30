@@ -23,7 +23,9 @@
 // (access, open transaction bookkeeping is the undo stack's), parses inbound lines into requests, serialises
 // responses and events, applies the token handshake, the first-line rule, the MESSAGE_TOO_LARGE disconnect
 // and the backlog policy (drop `log` events above 8 MiB, disconnect above 64 MiB), and keeps the audit log of
-// the commands its clients had dispatched. Main thread only.
+// the commands its clients had dispatched. Main thread only: the transports report connects and disconnects
+// through poll() on that thread (the stdio reader thread only fills its own queue), so the client list and the
+// counts read from it need no lock.
 //
 // Who must present a token (decisions D23 and D24 of 04_editor.md, code sweep F740 and F187): a TCP client
 // always, because any program of the machine and any web page can reach a loopback port; a stdio or loopback
@@ -187,7 +189,21 @@ namespace conjure::editor {
                 return mBoundPort;
             }
 
+            /// <summary>
+            /// Connected clients of every transport, in-process loopback clients included.
+            /// </summary>
             [[nodiscard]] usize client_count() const noexcept;
+
+            /// <summary>
+            /// Connected agents: the TCP and stdio clients from the poll() that accepted them until the poll() that
+            /// reports them closed, less any the server is disconnecting (an oversized line, a failed handshake, a
+            /// backlog past the limit). A client that must present a token (every TCP client, a stdio one when a
+            /// token was set) counts only once its session.hello carried one (client_state::authenticated), so a
+            /// connection that sends nothing is not an agent. In-process loopback clients (the AI session panel,
+            /// tests) are not agents. The status bar shows it ("Connected", "AI port 47820, 1 client"), editor.state
+            /// as "agents".
+            /// </summary>
+            [[nodiscard]] usize agent_count() const noexcept;
 
             [[nodiscard]] const client_state *client(u32 clientId) const noexcept;
 

@@ -11,15 +11,27 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/panels/toolbar_panel.h` |
 | API ↗ | [The workspace UI](../../../../../api/editor/workspace-ui.md) |
 
-<p>The play bar: play / pause / resume / step / stop (play.*), the current play state and frame, undo and redo buttons (history.*), the scene path and dirty flag.</p>
+<p>The toolbar (drawn with the widget kit: 04b_editor_widget_kit.md 3.16.3, 3.16.11): a fixed bar under the main menu bar, not a dock node and not a panel, so it cannot be closed, undocked or lost. It is the mockup&#x27;s toolbar strip (40 px, the theme&#x27;s toolbar fill, a line2 edge below), left to right:</p>
 
+## Structs
 
+| File | Description |
+|---|---|
+| [`ui::toolbar_panel::pinned_pin`](toolbar-panel/ui-toolbar-panel-pinned-pin.md) | One pin as its row shows it, kept between frames so the row&#x27;s views stay valid. |
 
 ## Classes
 
 | File | Description |
 |---|---|
 | [`ui::toolbar_panel`](toolbar-panel/ui-toolbar-panel.md) |  |
+
+## Forward Declarations
+
+### `kit::toolbar_strip` {#symbol-kit-toolbar-strip}
+
+```cpp
+class toolbar_strip;
+```
 
 <!-- doc-content:notes:start -->
 
@@ -45,7 +57,6 @@ kind: header
 <a id="extension-points"></a>
 <a id="functions"></a>
 <a id="internals-and-algorithms"></a>
-<a id="structs"></a>
 <a id="structs-and-types"></a>
 <a id="tests"></a>
 <a id="threading-model"></a>

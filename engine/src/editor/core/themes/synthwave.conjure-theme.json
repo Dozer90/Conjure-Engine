@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "name": "Synthwave",
+  "base": "dark",
+  "colours": {
+    "panel": "#1a1030", "head": "#26164a", "sunken": "#120a22", "tabbar": "#150b24", "menu": "#160c26",
+    "line": "#33215a", "line2": "#0d0718", "control": "#251742", "controlLine": "#422a6e",
+    "text": "#e2d4f5", "strong": "#fbf3ff", "muted": "#a993c9", "faint": "#7a6698",
+    "accent": "#ff4fa3", "accentSoft": "#5a1b45", "accentText": "#ffe6f3",
+    "play": "#ffd166", "playSoft": "#4a3a14", "playText": "#ffe39e",
+    "persist": "#1dd7c0", "persistSoft": "#123d3b",
+    "prefab": "#7ab8ff", "prefabSoft": "#1d1f45", "prefabLine": "#33397a",
+    "script": "#c38bff", "warning": "#ffb347", "error": "#ff6b6b",
+    "overlay": "#10081ed9", "statusDim": "#ffd6ec", "frame": "#d7a6ff"
+  },
+  "chrome": {
+    "title": {"linear": {"angle": 90, "stops": [["#160a2b", 0], ["#2a0c3d", 0.5], ["#160a2b", 1]]}},
+    "toolbar": {"linear": {"angle": 180, "stops": [["#24133d", 0], ["#1c0f31", 1]]}},
+    "status": {"linear": {"angle": 90, "stops": [["#3b0f6b", 0], ["#8a1f8f", 0.35], ["#d2256f", 0.65], ["#b85200", 1]]},
+               "text": "#fff4fb"},
+    "viewportBackdrop": {"linear": {"angle": 180, "stops": [["#1d0f38", 0], ["#2a1046", 0.55], ["#3a1240", 1]]}},
+    "grid": "#ff4fa317", "gridMajor": "#ff4fa333"
+  },
+  "fonts": {"ui": "Inter", "mono": "Fira Code", "size": 13},
+  "metrics": {"rounding": 5, "density": "comfortable"}
+}

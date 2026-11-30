@@ -11,7 +11,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/string_id.h"
 #include "conjure/ecs/component_registry.h"
-#include "conjure/ecs/view.h"
+#include "conjure/ecs/query.h"
 #include "conjure/ecs/world.h"
 #include "conjure/renderer/camera.h"
 #include "conjure/renderer/components.h"
@@ -30,6 +30,10 @@
 namespace conjure::editor {
 
     namespace {
+        // The camera component's name, hashed at compile time: the Scene view asks for the game camera every frame, and
+        // a name hashed at run time is interned, which allocates.
+        constexpr core::string_id CAMERA_COMPONENT_ID(renderer::CAMERA_COMPONENT_TYPE_NAME);
+
         /// <summary>
         /// The entity's camera component, or nullptr. The renderer components are named in the ECS by the
         /// engine module, so the editor reaches them by registered id, as the picker does.
@@ -46,33 +50,69 @@ namespace conjure::editor {
         }
 
         /// <summary>
-        /// The scene camera the engine's extraction would show first: among the enabled cameras, the main
-        /// ones in priority order (every camera when none is main), world order breaking ties.
+        /// A scene camera's view as the engine presents it at run time: renderer::make_camera_view, plus the debug
+        /// lines the game draws (renderer_subsystem::extract adds DRAW_DEBUG to every camera it presents).
         /// </summary>
-        std::optional<renderer::render_view> first_scene_camera_view(
+        renderer::render_view scene_camera_view(
+          const renderer::camera_component &camera,
+          const math::mat4 &worldFromCamera,
+          renderer::render_target_id target
+        ) {
+            renderer::render_view view = renderer::make_camera_view(camera, worldFromCamera, target);
+            view.flags |= renderer::view_flags::DRAW_DEBUG;
+            return view;
+        }
+
+        /// <summary>
+        /// The scene camera the engine's extraction would show first: among the enabled cameras, the main
+        /// ones in priority order (every camera when none is main), world order breaking ties. Only the entities that
+        /// carry a camera are visited (the Scene view asks every frame for its camera frame, whatever the scene's
+        /// size); 'examined' counts them.
+        /// </summary>
+        std::optional<resolved_camera> first_scene_camera(
           ecs::world &world,
+          const scene::scene_component_ids &ids,
           ecs::component_id cameraId,
           renderer::render_target_id target
         ) {
-            std::optional<renderer::render_view> best = std::nullopt;
+            std::optional<resolved_camera> best = std::nullopt;
+            if (!cameraId.is_valid() || !ids.renderWorldTransform.is_valid()) {
+                return best;
+            }
+            ecs::query_desc desc = {};
+            desc.with.set(cameraId);
+            desc.with.set(ids.renderWorldTransform);
+            if (ids.disabled.is_valid()) {
+                desc.without.set(ids.disabled);
+            }
+            if (ids.inactive.is_valid()) {
+                desc.without.set(ids.inactive);
+            }
             i32 bestPriority = 0;
             bool bestIsMain = false;
-            world.view<const scene::render_world_transform>()
-              .without<scene::disabled>()
-              .without<scene::inactive>()
-              .for_each([&](ecs::entity entity, const scene::render_world_transform &transform) {
-                  const renderer::camera_component *camera = camera_of(world, entity, cameraId);
-                  if (camera == nullptr) {
-                      return;
-                  }
-                  const bool better = !best.has_value() || (camera->isMain && !bestIsMain) ||
-                    (camera->isMain == bestIsMain && camera->priority > bestPriority);
-                  if (better) {
-                      best = renderer::make_camera_view(*camera, transform.matrix, target);
-                      bestPriority = camera->priority;
-                      bestIsMain = camera->isMain;
-                  }
-              });
+            u32 examined = 0;
+            world.create_query(desc).for_each_chunk([&](ecs::chunk_view &chunk) {
+                for (const ecs::entity entity : chunk.entities()) {
+                    ++examined;
+                    const renderer::camera_component *camera = camera_of(world, entity, cameraId);
+                    // Read as const: a non-const get would stamp the transform's column as written every frame.
+                    const scene::render_world_transform *transform =
+                      world.get<const scene::render_world_transform>(entity);
+                    if (camera == nullptr || transform == nullptr) {
+                        continue;
+                    }
+                    const bool better = !best.has_value() || (camera->isMain && !bestIsMain) ||
+                      (camera->isMain == bestIsMain && camera->priority > bestPriority);
+                    if (better) {
+                        best = resolved_camera{scene_camera_view(*camera, transform->matrix, target), entity};
+                        bestPriority = camera->priority;
+                        bestIsMain = camera->isMain;
+                    }
+                }
+            });
+            if (best.has_value()) {
+                best->examined = examined;
+            }
             return best;
         }
 
@@ -176,7 +216,9 @@ namespace conjure::editor {
         view.viewFromWorld = camera.view_matrix();
         view.cameraPosition = camera.position();
         view.target = target;
-        // The debug overlays (grid, bounds, physics shapes) belong to the editor's picture of the scene.
+        // The game's own debug lines show in the editor's picture of the scene, as in a scene camera's. The editor's
+        // overlays (grid, bounds, colliders) are not among them: the Scene panel paints those over its picture with the
+        // kit (04b 3.16.12, code sweep F519), so no camera view of the game ever draws them.
         view.flags = renderer::view_flags::DRAW_DEBUG;
         if (!postProcess) {
             view.flags |= renderer::view_flags::NO_POST_PROCESS;
@@ -185,32 +227,30 @@ namespace conjure::editor {
         return view;
     }
 
-    core::result<renderer::render_view> resolve_camera_view(
+    core::result<resolved_camera> resolve_camera(
       editor_context &context,
       std::string_view camera,
       renderer::render_target_id target
     ) {
         if (camera == "editor") {
             const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
-            return make_editor_camera_view(context.camera(), target, !twoD);
+            return resolved_camera{make_editor_camera_view(context.camera(), target, !twoD), {}};
         }
         if (!context.has_scene()) {
             return core::make_error(protocol_error_code::SCENE_NOT_OPEN, "no scene is open");
         }
-        ecs::world &world = context.world();
-        const ecs::component_id cameraId = context.components().find(
-          core::string_id(renderer::CAMERA_COMPONENT_TYPE_NAME)
-        );
         if (camera == "game") {
-            const std::optional<renderer::render_view> view = first_scene_camera_view(world, cameraId, target);
-            if (!view.has_value()) {
+            const std::optional<resolved_camera> chosen = game_camera(context, target);
+            if (!chosen.has_value()) {
                 return core::make_error(
                   protocol_error_code::COMPONENT_NOT_FOUND,
                   "camera \"game\": the scene has no enabled camera"
                 );
             }
-            return *view;
+            return *chosen;
         }
+        ecs::world &world = context.world();
+        const ecs::component_id cameraId = context.components().find(CAMERA_COMPONENT_ID);
         const core::json::document reference = core::json::object({{"camera", camera}});
         CONJURE_TRY_ASSIGN(
           const ecs::entity entity,
@@ -224,7 +264,24 @@ namespace conjure::editor {
               std::format("camera '{}': the entity has no camera component", camera)
             );
         }
-        return renderer::make_camera_view(*component, transform->matrix, target);
+        return resolved_camera{scene_camera_view(*component, transform->matrix, target), entity};
+    }
+
+    std::optional<resolved_camera> game_camera(editor_context &context, renderer::render_target_id target) {
+        if (!context.has_scene()) {
+            return std::nullopt;
+        }
+        const ecs::component_id cameraId = context.components().find(CAMERA_COMPONENT_ID);
+        return first_scene_camera(context.world(), context.scene().ids(), cameraId, target);
+    }
+
+    core::result<renderer::render_view> resolve_camera_view(
+      editor_context &context,
+      std::string_view camera,
+      renderer::render_target_id target
+    ) {
+        CONJURE_TRY_ASSIGN(const resolved_camera chosen, resolve_camera(context, camera, target));
+        return chosen.view;
     }
 
     /*===========================================================================*/

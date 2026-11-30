@@ -1,11 +1,13 @@
 #include "conjure/editor/ui/editor_layer.h"
 
-#include "editor/ui/ui_support.h"
+#include "editor/ui/ui_common.h"
 
+#include "conjure/editor/kit/icons.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/ui/editor_icon.h"
 
 #include "conjure/engine/engine_context.h"
+#include "conjure/engine/project.h"
 #include "conjure/platform/platform_error.h"
 #include "conjure/platform/window.h"
 
@@ -38,32 +40,68 @@ namespace conjure::editor::ui {
 
     editor_layer::editor_layer(editor_context &context) :
         layer("editor-ui"),
-        mContext(&context) {}
+        mContext(&context) {
+        mThemes.attach_kit(&mKit);
+        mThemes.set_typography(&mKit.type());
+    }
 
-    editor_layer::~editor_layer() = default;
+    editor_layer::~editor_layer() {
+        unregister_host();
+    }
 
     core::result<void> editor_layer::on_attach(engine::engine_context &engineContext) {
         apply_window_icon(engineContext);
         mWorkspace = std::make_unique<editor_workspace>();
-        if (mContext->project() != nullptr) {
-            mWorkspace->set_layout_file(mContext->project()->root_directory() / ".conjure" / "editor_layout.ini");
+        mProjectRoot.clear();
+        if (const engine::project *project = mContext->project(); project != nullptr) {
+            mProjectRoot = project->root_directory();
+            mWorkspace->set_layout_file(std::string(LAYOUT_FILE));
         }
         mWorkspace->create_default_panels(*mContext);
+        // The engine attaches this layer between two frames (layer_stack::apply_pending), so the ImGui frame is
+        // closed and the layout lands before any window is submitted. Without an ImGui context (tests), the
+        // workspace's first draw loads it instead.
+        (void) mWorkspace->load_layout(*mContext);
+        // The theme as well: a new ImGui context (a project.open restart) starts with ImGui's own style and font.
+        // Fonts need the closed frame; without a context the first frame applies the colours and the first frame end
+        // the fonts.
+        mThemes.request_refresh();
+        (void) mThemes.apply_style(*mContext);
+        (void) mThemes.load_fonts(*mContext);
+        mThemeRefreshPending = false;
+        mContext->set_ui_host(this);
+        mHostRegistered = true;
         CONJURE_LOG_INFO(LOG_EDITOR, "editor ui attached with {} panel(s)", mWorkspace->open_panel_count());
         return core::result<void>::success();
     }
 
     void editor_layer::on_detach(engine::engine_context &engineContext) {
         (void) engineContext;
-        if (mWorkspace != nullptr) {
-            mWorkspace->save_layout();
-            mWorkspace.reset();
+        unregister_host();
+        release_module_icons();
+        // The Theme editor that previewed goes with the workspace; the next layer shows the active theme.
+        mThemes.clear_preview();
+        if (mWorkspace == nullptr) {
+            return;
         }
+        // After a project switch the context's file system is the next project's: the layout of this one is not
+        // written over there.
+        const engine::project *project = mContext->project();
+        const bool sameProject = project != nullptr && project->root_directory() == mProjectRoot;
+        if (sameProject) {
+            const core::result<void> saved = mWorkspace->save_layout(*mContext);
+            // INVALID_STATE: no ImGui context (a test without a frame scope), so no layout to save.
+            if (!saved.has_value() && !saved.get_error().is(core::error_code::INVALID_STATE)) {
+                CONJURE_LOG_WARN(LOG_EDITOR, "the layout could not be saved: {}", saved.get_error().to_string());
+            }
+        }
+        mWorkspace.reset();
     }
 
     void editor_layer::on_update(engine::engine_context &engineContext) {
         (void) engineContext;
         if (mWorkspace != nullptr) {
+            sync_module_icons();
             mWorkspace->update(*mContext);
         }
     }
@@ -73,8 +111,28 @@ namespace conjure::editor::ui {
         if (mWorkspace == nullptr || !support::frame_is_open()) {
             return;
         }
+        // Colours and metrics before any window is submitted this frame, so the whole frame shows one theme.
+        if (mThemeRefreshPending) {
+            mThemeRefreshPending = false;
+            mThemes.request_refresh();
+        }
+        (void) mThemes.apply_style(*mContext);
+        // A module that came after on_update has its icons before its panels draw.
+        sync_module_icons();
+        const kit::current_kit_scope kitScope(mKit);
+        mKit.begin_frame();
         mWorkspace->draw(*mContext);
+        (void) mKit.end_frame();
         ++mFramesDrawn;
+    }
+
+    void editor_layer::on_frame_end(engine::engine_context &engineContext) {
+        (void) engineContext;
+        if (mWorkspace == nullptr) {
+            return;
+        }
+        // The frame was rendered: the atlas is unlocked, and the next NewFrame takes the rebuilt one.
+        (void) mThemes.load_fonts(*mContext);
     }
 
     bool editor_layer::on_event(engine::engine_context &engineContext, const platform::event &event) {
@@ -82,6 +140,80 @@ namespace conjure::editor::ui {
         (void) event;
         // The engine's imgui_layer consumes what ImGui wants; the panels read ImGui's own input state.
         return false;
+    }
+
+    bool editor_layer::on_close_request(engine::engine_context &engineContext) {
+        (void) engineContext;
+        return mWorkspace != nullptr && mWorkspace->request_close(*mContext);
+    }
+
+    void editor_layer::request_layout_reset() {
+        if (mWorkspace != nullptr) {
+            mWorkspace->request_layout_reset();
+        }
+    }
+
+    void editor_layer::request_theme_refresh() {
+        mThemeRefreshPending = true;
+    }
+
+    void editor_layer::unregister_host() noexcept {
+        if (!mHostRegistered) {
+            return;
+        }
+        mHostRegistered = false;
+        // rebind() forgets the host of a layer that belonged to the old engine; a newer layer may be registered now.
+        if (mContext->ui_host() == this) {
+            mContext->set_ui_host(nullptr);
+        }
+    }
+
+    void editor_layer::sync_module_icons() {
+        editor_module_consumer &consumer = mContext->module_consumer();
+        if (&consumer != mModuleConsumer || !mModuleRecords.is_active()) {
+            // The first sync, or another consumer (a context rebound to another engine): listen to this one.
+            mModuleConsumer = &consumer;
+            mModuleRecords = consumer.on_records_changed().subscribe([this]() {
+                mModuleIconsChanged = true;
+            });
+            mModuleIconsChanged = true;
+        }
+        if (!mModuleIconsChanged) {
+            return;
+        }
+        mModuleIconsChanged = false;
+        // Every module icon is made again, not only those of the module that changed: a FULL reload detaches and
+        // attaches the module in one call (code sweep F116). The registry keeps no pointer into the module.
+        kit::icon_registry &icons = mKit.icons();
+        for (const std::string &name : mModuleIcons) {
+            (void) icons.remove(name);
+        }
+        mModuleIcons.clear();
+        for (const module_icon_entry &entry : consumer.icons()) {
+            const core::result<void> added = icons.add(entry.name, entry.svg);
+            if (!added.has_value()) {
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR,
+                  "module '{}': icon '{}' left out: {}",
+                  entry.owner,
+                  entry.name,
+                  added.get_error().message()
+                );
+                continue;
+            }
+            mModuleIcons.push_back(entry.name);
+        }
+    }
+
+    void editor_layer::release_module_icons() {
+        kit::icon_registry &icons = mKit.icons();
+        for (const std::string &name : mModuleIcons) {
+            (void) icons.remove(name);
+        }
+        mModuleIcons.clear();
+        mModuleRecords.release();
+        mModuleConsumer = nullptr;
+        mModuleIconsChanged = false;
     }
 
     std::unique_ptr<engine::layer> create_editor_layer(editor_context &context) {

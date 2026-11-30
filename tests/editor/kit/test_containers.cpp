@@ -1,0 +1,4010 @@
+#include "conjure/testing/doctest.h"
+
+#include "conjure/testing/allocation_scope.h"
+#include "conjure/testing/assert_capture.h"
+
+#include "kit/support/kit_test_support.h"
+#include "kit/text/bundled_font_support.h"
+
+#include "editor/kit/typography.h"
+#include "editor/kit/view_frame.h"
+
+#include "conjure/core/math.h"
+#include "conjure/core/string_utils.h"
+#include "conjure/core/types.h"
+#include "conjure/editor/kit/containers.h"
+#include "conjure/editor/kit/controls.h"
+#include "conjure/editor/kit/fields.h"
+#include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/layout.h"
+#include "conjure/editor/kit/record.h"
+#include "conjure/editor/kit/tokens.h"
+#include "conjure/editor/kit/widget.h"
+#include "conjure/editor/theme.h"
+
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <algorithm>
+#include <array>
+#include <cfloat>
+#include <cmath>
+#include <filesystem>
+#include <functional>
+#include <limits>
+#include <span>
+#include <string>
+#include <string_view>
+#include <set>
+#include <utility>
+#include <vector>
+
+// containers.h (docs/design/04b_editor_widget_kit.md 3.16.5): the toolbar strip (sizes, placement, the spacers and
+// their one-frame cache, separators, slots), its groups (the segmented track behind its widgets), the status strip
+// (pure arrangement and painting), steady frames without allocations, and no stock ImGui; the panel shell and the
+// dock chrome's parts (3.16.8): tab widths, the spelt window names, the plain shell, its content and footer, the
+// NewFrame hooks and the dockspace's scope. The chrome in a workspace is tested with editor_panel.h.
+
+using namespace conjure;
+using namespace conjure::editor;
+using namespace conjure::editor::kit;
+
+namespace {
+    constexpr f32 CAPTION_CELL = 11.0f * 0.6f;      // one character of the 11 px caption in fixed_text_metrics
+
+    [[nodiscard]] theme_colour colour_of(kit_test::kit_test_frame &frame, colour_token token) {
+        return frame.kit().tokens().colour(token);
+    }
+
+    [[nodiscard]] const record_item &recorded(kit_test::kit_test_frame &frame, std::string_view key) {
+        const record_item *item = frame.kit().record().find(key);
+        REQUIRE(item != nullptr);
+        return *item;
+    }
+
+    /// <summary>
+    /// The glyph a cut text ends with in a font: the ellipsis character, or the full stop of the three dots the
+    /// typography draws when the font has none.
+    /// </summary>
+    [[nodiscard]] const ImFontGlyph *ellipsis_glyph(ImFont *font) {
+        REQUIRE(font != nullptr);
+        const ImFontGlyph *glyph = font->FindGlyphNoFallback(static_cast<ImWchar>(0x2026));
+        return glyph != nullptr ? glyph : font->FindGlyphNoFallback(static_cast<ImWchar>('.'));
+    }
+
+    /// <summary>
+    /// The quads of a glyph in a draw list: each has one vertex at the glyph's top-left corner of the atlas.
+    /// </summary>
+    [[nodiscard]] usize glyph_quads(const ImDrawList &drawList, const ImFontGlyph &glyph) {
+        usize count = 0;
+        for (const ImDrawVert &vertex : drawList.VtxBuffer) {
+            if (vertex.uv.x == glyph.U0 && vertex.uv.y == glyph.V0) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    /// <summary>
+    /// The first vertex written in a colour (the order things were painted in); the vertex count when none.
+    /// </summary>
+    [[nodiscard]] usize first_written(const ImDrawList &drawList, const theme_colour &colour) {
+        const ImU32 packed = IM_COL32(colour.r, colour.g, colour.b, colour.a);
+        for (int index = 0; index < drawList.VtxBuffer.Size; ++index) {
+            if (drawList.VtxBuffer[index].col == packed) {
+                return static_cast<usize>(index);
+            }
+        }
+        return static_cast<usize>(drawList.VtxBuffer.Size);
+    }
+
+    /// <summary>
+    /// Where a colour is first drawn: the position in the draw list's index order (the order the renderer draws, which
+    /// a splitter rearranges while the vertices keep the order they were written in) of the first index of a vertex in
+    /// that colour; the index count when none.
+    /// </summary>
+    [[nodiscard]] usize first_drawn(const ImDrawList &drawList, const theme_colour &colour) {
+        const ImU32 packed = IM_COL32(colour.r, colour.g, colour.b, colour.a);
+        for (const ImDrawCmd &command : drawList.CmdBuffer) {
+            for (u32 offset = 0; offset < command.ElemCount; ++offset) {
+                const u32 position = command.IdxOffset + offset;
+                const u32 vertex = drawList.IdxBuffer[static_cast<int>(position)] + command.VtxOffset;
+                if (drawList.VtxBuffer[static_cast<int>(vertex)].col == packed) {
+                    return position;
+                }
+            }
+        }
+        return static_cast<usize>(drawList.IdxBuffer.Size);
+    }
+
+    /// <summary>
+    /// The mockup's toolbar: the tools group, Pivot and Snap, a spacer, the play group, the state text and the Persist
+    /// pill, a spacer, Undo, Redo, a separator and Layout (3.16.3).
+    /// </summary>
+    void mockup_toolbar() {
+        toolbar_strip strip("toolbar", strip_size::MAIN);
+        {
+            const toolbar_group tools(strip, group_look::SEGMENTED);
+            for (const std::string_view icon : {"tool.select", "tool.move", "tool.rotate", "tool.scale", "tool.rect"}) {
+                (void) toggle(icon, {.icon = icon, .on = icon == "tool.move"});
+            }
+        }
+        (void) button("pivot", {.label = "Pivot", .detail = "Local"});
+        (void) button("snap", {.label = "Snap", .icon = "snap.grid", .detail = "0.5", .monoDetail = true});
+        (void) strip.spacer();
+        {
+            const toolbar_group play(strip, group_look::SEGMENTED);
+            for (const std::string_view icon : {"play.play", "play.pause", "play.step", "play.stop"}) {
+                const toggle_props props = {
+                  .icon = icon,
+                  .size = icon_button_size::PLAY,
+                  .iconSize = metric::ICON,
+                  .emphasis = tone::PLAY,
+                  .on = icon == "play.pause",
+                };
+                (void) toggle(icon, props);
+            }
+        }
+        label({.text = "Playing, paused", .colour = colour_token::PLAY});
+        (void) button("persist", {.label = "Persist 4", .icon = "persist.pin", .emphasis = tone::PERSIST});
+        (void) strip.spacer();
+        (void) icon_button("undo", {.icon = "history.undo"});
+        (void) icon_button("redo", {.icon = "history.redo"});
+        strip.separator();
+        (void) button("layout", {.label = "Layout", .detail = "Default", .dropdown = true});
+    }
+}
+
+TEST_SUITE("editor/kit/containers") {
+    TEST_CASE("to_string - the bar edges") {
+        CHECK(to_string(bar_edge::TOP) == "top");
+        CHECK(to_string(bar_edge::BOTTOM) == "bottom");
+        CHECK(to_string(static_cast<bar_edge>(9)).empty());
+    }
+
+    TEST_CASE("viewport_bar - borderless bars without padding at the top and the bottom, reserving the work area") {
+        kit_test::kit_test_frame frame(math::vec2(800.0f, 600.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        bool topVisible = false;
+        bool bottomVisible = false;
+        const std::function<void()> body = [&] {
+            {
+                const viewport_bar top("##top_bar", bar_edge::TOP, 41.0f);
+                topVisible = top.visible();
+                CHECK(top.name() == "##top_bar");
+                label({.text = "top"});
+            }
+            {
+                const viewport_bar bottom("##bottom_bar", bar_edge::BOTTOM, 24.0f, false);
+                bottomVisible = bottom.visible();
+                label({.text = "bottom"});
+            }
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        CHECK(topVisible);
+        CHECK(bottomVisible);
+        const ImGuiWindow *top = ImGui::FindWindowByName("##top_bar");
+        const ImGuiWindow *bottom = ImGui::FindWindowByName("##bottom_bar");
+        REQUIRE(top != nullptr);
+        REQUIRE(bottom != nullptr);
+        CHECK(top->Pos.x == 0.0f);
+        CHECK(top->Pos.y == 0.0f);
+        CHECK(top->Size.x == 800.0f);
+        CHECK(top->Size.y == 41.0f);
+        CHECK(bottom->Pos.y == 600.0f - 24.0f);
+        CHECK(bottom->Size.y == 24.0f);
+        for (const ImGuiWindow *window : {top, bottom}) {
+            CHECK(window->WindowPadding.x == 0.0f);
+            CHECK(window->WindowPadding.y == 0.0f);
+            CHECK(window->WindowBorderSize == 0.0f);
+            CHECK((window->Flags & ImGuiWindowFlags_NoDocking) != 0);
+            CHECK((window->Flags & ImGuiWindowFlags_NoMove) != 0);
+            CHECK((window->Flags & ImGuiWindowFlags_NoScrollbar) != 0);
+            CHECK((window->Flags & ImGuiWindowFlags_NoSavedSettings) != 0);
+        }
+        // Keyboard navigation reaches the top bar (the toolbar) and not the bottom one (the status bar).
+        CHECK((top->Flags & ImGuiWindowFlags_NoNav) == 0);
+        CHECK((bottom->Flags & ImGuiWindowFlags_NoNav) != 0);
+        // A widget inside goes at the bar's corner, and the bars are taken from the work area.
+        const record_item *inside = nullptr;
+        for (const record_item &item : frame.kit().record().items()) {
+            inside = frame.kit().record().text_of(item) == "top" ? &item : inside;
+        }
+        REQUIRE(inside != nullptr);
+        CHECK(inside->bounds.min == math::vec2(0.0f, 0.0f));
+        CHECK(ImGui::GetMainViewport()->WorkPos.y == 41.0f);
+        CHECK(ImGui::GetMainViewport()->WorkSize.y == 600.0f - 41.0f - 24.0f);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("viewport_bar - an empty or too long name asserts, and the bar still opens under the kit's name or cut") {
+        kit_test::kit_test_frame frame;
+        const std::string tooLong(MAX_BAR_NAME + 10, 'x');
+        (void) frame.frame([&] {
+            CONJURE_CHECK_ASSERTS((void) viewport_bar(std::string_view(), bar_edge::TOP, 20.0f));
+            CONJURE_CHECK_ASSERTS(CHECK(viewport_bar(tooLong, bar_edge::BOTTOM, 20.0f).name().size() == MAX_BAR_NAME));
+        });
+        CHECK(ImGui::FindWindowByName("##kit_viewport_bar") != nullptr);
+        CHECK(ImGui::FindWindowByName(std::string(MAX_BAR_NAME, 'x').c_str()) != nullptr);
+    }
+
+    TEST_CASE("screen - covers the work area behind every window, its column centred by the padding, at any scale") {
+        for (const f32 uiScale : {1.0f, 1.5f}) {
+            CAPTURE(uiScale);
+            kit_test::kit_test_frame frame(math::vec2(1600.0f, 900.0f));
+            const fixed_text_metrics metrics;
+            frame.kit().set_metrics(&metrics);
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), uiScale);
+            const token_set &tokens = frame.kit().tokens();
+            const ImGuiStyle before = ImGui::GetStyle();
+            bool visible = false;
+            math::vec2 spacing(0.0f, 0.0f);
+            const std::function<void()> body = [&] {
+                // A bar along the top first: the screen takes the work area it leaves.
+                {
+                    const viewport_bar top("##top_bar", bar_edge::TOP, 40.0f);
+                }
+                const screen shown("Start###kit_test_screen", {.columnWidth = 560.0f, .margin = 24.0f});
+                visible = shown.visible();
+                CHECK(shown.name() == "Start###kit_test_screen");
+                spacing = math::vec2(ImGui::GetStyle().ItemSpacing.x, ImGui::GetStyle().ItemSpacing.y);
+                label({.text = "first"});
+                label({.text = "second"});
+            };
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            CHECK(visible);
+            const ImGuiWindow *window = ImGui::FindWindowByName("Start###kit_test_screen");
+            REQUIRE(window != nullptr);
+            // Over the work area the bar left.
+            CHECK(window->Pos.x == 0.0f);
+            CHECK(window->Pos.y == 40.0f);
+            CHECK(window->Size.x == 1600.0f);
+            CHECK(window->Size.y == 900.0f - 40.0f);
+            for (const ImGuiWindowFlags flag : {
+              ImGuiWindowFlags_NoTitleBar, ImGuiWindowFlags_NoMove, ImGuiWindowFlags_NoResize,
+              ImGuiWindowFlags_NoSavedSettings, ImGuiWindowFlags_NoDocking, ImGuiWindowFlags_NoBringToFrontOnFocus,
+            }) {
+                CHECK((window->Flags & flag) != 0);
+            }
+            // The column: its width centred, the margin above; widgets GAP_ROW apart inside.
+            const f32 column = std::round(560.0f * uiScale);
+            const f32 margin = std::round(24.0f * uiScale);
+            const f32 side = std::floor((1600.0f - column) * 0.5f);
+            CHECK(window->WindowPadding.x == side);
+            CHECK(window->WindowPadding.y == margin);
+            CHECK(spacing == math::vec2(tokens.px(metric::GAP_ROW), tokens.px(metric::GAP_ROW)));
+            const record_item *first = nullptr;
+            const record_item *second = nullptr;
+            for (const record_item &item : frame.kit().record().items()) {
+                first = frame.kit().record().text_of(item) == "first" ? &item : first;
+                second = frame.kit().record().text_of(item) == "second" ? &item : second;
+            }
+            REQUIRE(first != nullptr);
+            REQUIRE(second != nullptr);
+            CHECK(first->bounds.min == math::vec2(side, 40.0f + margin));
+            CHECK(second->bounds.min.y == first->bounds.max.y + tokens.px(metric::GAP_ROW));
+            // The style is the frame's again once the screen closes.
+            CHECK(ImGui::GetStyle().ItemSpacing.x == before.ItemSpacing.x);
+            CHECK(ImGui::GetStyle().ItemSpacing.y == before.ItemSpacing.y);
+            CHECK(ImGui::GetStyle().WindowPadding.x == before.WindowPadding.x);
+            CHECK(ImGui::GetStyle().WindowPadding.y == before.WindowPadding.y);
+            frame.kit().set_metrics(nullptr);
+        }
+    }
+
+    TEST_CASE("screen - a narrow work area keeps the margins, a column of 0 takes the width, bad sizes are none") {
+        kit_test::kit_test_frame frame(math::vec2(400.0f, 300.0f));
+        struct expectation {
+            screen_props props = {};
+            f32 side = 0.0f;
+            f32 top = 0.0f;
+        };
+        const std::array<expectation, 5> cases = {{
+            // Narrower than the column and two margins: the margins stay.
+            {{.columnWidth = 560.0f, .margin = 24.0f}, 24.0f, 24.0f},
+            // No column: the whole width, inside the margins.
+            {{.columnWidth = 0.0f, .margin = 10.0f}, 10.0f, 10.0f},
+            // A column narrower than the work area is centred.
+            {{.columnWidth = 200.0f, .margin = 24.0f}, 100.0f, 24.0f},
+            // Sizes that are not finite or not positive are none.
+            {{.columnWidth = -50.0f, .margin = -5.0f}, 0.0f, 0.0f},
+            {{.columnWidth = std::numeric_limits<f32>::quiet_NaN(), .margin = std::numeric_limits<f32>::infinity()},
+             0.0f, 0.0f},
+        }};
+        for (usize index = 0; index < cases.size(); ++index) {
+            CAPTURE(index);
+            const expectation &expected = cases[index];
+            const std::function<void()> body = [&] {
+                const screen shown("##narrow_screen", expected.props);
+            };
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            const ImGuiWindow *window = ImGui::FindWindowByName("##narrow_screen");
+            REQUIRE(window != nullptr);
+            CHECK(window->WindowPadding.x == expected.side);
+            CHECK(window->WindowPadding.y == expected.top);
+        }
+    }
+
+    TEST_CASE("screen - an empty or too long name asserts, and the screen still opens under the kit's name or cut") {
+        kit_test::kit_test_frame frame;
+        const std::string tooLong(MAX_BAR_NAME + 10, 'y');
+        (void) frame.frame([&] {
+            CONJURE_CHECK_ASSERTS((void) screen(std::string_view()));
+            CONJURE_CHECK_ASSERTS(CHECK(screen(tooLong).name().size() == MAX_BAR_NAME));
+        });
+        CHECK(ImGui::FindWindowByName("##kit_screen") != nullptr);
+        CHECK(ImGui::FindWindowByName(std::string(MAX_BAR_NAME, 'y').c_str()) != nullptr);
+    }
+
+    TEST_CASE("height_of and to_string - strips are 40, 32 and 30 tall") {
+        const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
+        CHECK(height_of(strip_size::MAIN, tokens) == 40.0f);
+        CHECK(height_of(strip_size::SUB, tokens) == 32.0f);
+        CHECK(height_of(strip_size::TOOL, tokens) == 30.0f);
+        CHECK(height_of(strip_size::MAIN, make_token_set(kit_test::builtin("Midnight"), 1.5f)) == 60.0f);
+        CHECK(to_string(strip_size::MAIN) == "main");
+        CHECK(to_string(strip_size::SUB) == "sub");
+        CHECK(to_string(strip_size::TOOL) == "tool");
+        CHECK(to_string(static_cast<strip_size>(9)).empty());
+    }
+
+    TEST_CASE("toolbar_strip - spans the line, fills MAIN, draws its line2 below and places widgets left to right") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        rect bounds = {};
+        math::vec2 after(0.0f, 0.0f);
+        const ImGuiWindow *window = frame.frame([&] {
+            {
+                toolbar_strip strip("toolbar", strip_size::MAIN);
+                bounds = strip.bounds();
+                CHECK(frame.kit().host() == &strip);
+                (void) button("pivot", {.label = "Pivot", .detail = "Local"});
+                (void) icon_button("undo", {.icon = "history.undo"});
+                CHECK(strip.next_start() == doctest::Approx(10.0f + 98.0f + 10.0f + 28.0f + 10.0f));
+            }
+            CHECK(frame.kit().host() == nullptr);
+            after = layout_cursor();
+            (void) button("below", {.label = "Below"});
+        });
+        CHECK(bounds == rect::at(math::vec2(0.0f, 0.0f), math::vec2(800.0f, 40.0f)));
+        const record_item &strip = recorded(frame, "toolbar");
+        CHECK(strip.kind == widget_kind::CONTAINER);
+        CHECK(strip.bounds == rect::at(math::vec2(0.0f, 0.0f), math::vec2(800.0f, 41.0f)));
+        CHECK(strip.line == colour_token::LINE2);
+        // Padding 10, gap 10, centred in the 40 px strip.
+        CHECK(recorded(frame, "pivot").bounds == rect::at(math::vec2(10.0f, 7.0f), math::vec2(98.0f, 26.0f)));
+        CHECK(recorded(frame, "undo").bounds == rect::at(math::vec2(118.0f, 7.0f), math::vec2(28.0f, 26.0f)));
+        // The line below the strip, and the next widget under it.
+        const ImDrawList &drawList = kit_test::window_draw_list(window);
+        CHECK(kit_test::vertex_bounds(drawList, colour_of(frame, colour_token::LINE2)) ==
+          rect::at(math::vec2(0.0f, 40.0f), math::vec2(800.0f, 1.0f)));
+        CHECK(after == math::vec2(0.0f, 41.0f));
+        CHECK(recorded(frame, "below").bounds.min == math::vec2(0.0f, 41.0f));
+        // The toolbar fill: Midnight's flat chrome.toolbar.
+        const theme_colour toolbar = frame.kit().tokens().fill(fill_token::TOOLBAR).colour;
+        CHECK(kit_test::vertex_bounds(drawList, toolbar) == bounds);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("toolbar_strip - SUB and TOOL keep the panel behind them, with their own padding and gaps") {
+        kit_test::kit_test_frame frame;
+        const ImGuiWindow *window = frame.frame([] {
+            {
+                toolbar_strip strip("view", strip_size::SUB);
+                (void) button("2d", {.label = "2D", .height = control_height::SMALL});
+                (void) button("ortho", {.label = "Orthographic", .height = control_height::SMALL});
+            }
+            {
+                toolbar_strip strip("tools", strip_size::TOOL);
+                (void) button("clear", {.label = "Clear all", .height = control_height::TINY});
+            }
+        });
+        CHECK(recorded(frame, "view").bounds.height() == 33.0f);
+        const rect twoD = recorded(frame, "2d").bounds;
+        CHECK(twoD.min == math::vec2(8.0f, 4.0f));
+        CHECK(recorded(frame, "ortho").bounds.min.x == twoD.max.x + 8.0f);
+        CHECK(recorded(frame, "tools").bounds.min.y == 33.0f);
+        CHECK(recorded(frame, "clear").bounds.min == math::vec2(10.0f, 33.0f + 4.0f));
+        const theme_colour toolbar = frame.kit().tokens().fill(fill_token::TOOLBAR).colour;
+        CHECK(kit_test::count_vertices(kit_test::window_draw_list(window), toolbar) == 0);
+    }
+
+    TEST_CASE("toolbar_strip - two spacers centre the middle cluster from the second frame, the first frame hides it") {
+        kit_test::kit_test_frame frame(math::vec2(1600.0f, 200.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        bool hidden = false;
+        rect first = {};
+        rect second = {};
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                mockup_toolbar();
+            });
+        };
+        (void) frame.frame([&] {
+            toolbar_strip strip("probe", strip_size::TOOL);
+            first = strip.spacer();
+            hidden = strip.hidden();
+            (void) button("after", {.label = "After"});
+        });
+        CHECK(hidden);
+        CHECK(first.width() == 0.0f);
+        CHECK_FALSE(recorded(frame, "after").has(item_state_flags::VISIBLE));
+        (void) frame.frame([&] {
+            toolbar_strip strip("probe", strip_size::TOOL);
+            second = strip.spacer();
+            hidden = strip.hidden();
+            (void) button("after", {.label = "After"});
+        });
+        CHECK_FALSE(hidden);
+        CHECK(recorded(frame, "after").has(item_state_flags::VISIBLE));
+
+        // The spacer takes what the button, its gap (8 in a tool row) and the padding leave.
+        CHECK(second.width() == doctest::Approx(1600.0f - 20.0f - 8.0f - recorded(frame, "after").bounds.width()));
+        CHECK(recorded(frame, "after").bounds.max.x == doctest::Approx(1590.0f));
+
+        draw();
+        draw();
+        const f32 snapEnd = recorded(frame, "snap").bounds.max.x;
+        const f32 undoStart = recorded(frame, "undo").bounds.min.x;
+        const f32 clusterStart = recorded(frame, "play.play").bounds.min.x - 2.0f;
+        const f32 clusterEnd = recorded(frame, "persist").bounds.max.x;
+        // The cluster between Snap and Undo, the two gaps around each spacer included, equal on both sides.
+        CHECK(clusterStart - snapEnd == doctest::Approx(undoStart - clusterEnd).epsilon(0.001));
+        CHECK(recorded(frame, "layout").bounds.max.x == doctest::Approx(1590.0f));
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("toolbar_group - the tools group is 152 x 30 on a sunken track painted behind its widgets") {
+        kit_test::kit_test_frame frame;
+        const ImGuiWindow *window = frame.frame([] {
+            mockup_toolbar();
+        });
+        const record_item &select = recorded(frame, "tool.select");
+        const record_item &rect5 = recorded(frame, "tool.rect");
+        CHECK(select.bounds == rect::at(math::vec2(12.0f, 7.0f), math::vec2(28.0f, 26.0f)));
+        CHECK(rect5.bounds.max.x == 160.0f);
+        const ImDrawList &drawList = kit_test::window_draw_list(window);
+        const theme_colour sunken = colour_of(frame, colour_token::SUNKEN);
+        // Both tracks: the tools group from x 10 and the play group, 30 tall at y 5 (rounded: half a pixel inside).
+        const rect tracks = kit_test::vertex_bounds(drawList, sunken);
+        CHECK(tracks.min.x == doctest::Approx(10.5f));
+        CHECK(tracks.min.y == doctest::Approx(5.5f));
+        CHECK(tracks.max.y == doctest::Approx(34.5f));
+        CHECK(recorded(frame, "pivot").bounds.min.x == 172.0f);
+        // Behind: the tracks are drawn before the on toggles' fills, though they were painted after them.
+        const usize track = first_drawn(drawList, sunken);
+        CHECK(track < first_drawn(drawList, colour_of(frame, colour_token::ACCENT_SOFT)));
+        CHECK(track < first_drawn(drawList, colour_of(frame, colour_token::PLAY_SOFT)));
+        CHECK(first_written(drawList, sunken) > first_written(drawList, colour_of(frame, colour_token::ACCENT_SOFT)));
+        CHECK(frame.kit().splitter_depth() == 0);
+    }
+
+    TEST_CASE("toolbar_group - a PLAIN group clusters its widgets at the strip's gap, with no track") {
+        kit_test::kit_test_frame frame;
+        rect group = {};
+        const ImGuiWindow *window = frame.frame([&] {
+            toolbar_strip strip("strip", strip_size::MAIN);
+            {
+                const toolbar_group plain(strip, group_look::PLAIN);
+                (void) icon_button("undo", {.icon = "history.undo"});
+                (void) icon_button("redo", {.icon = "history.redo"});
+                group = plain.bounds();
+            }
+            (void) icon_button("after", {.icon = "action.add"});
+        });
+        CHECK(recorded(frame, "undo").bounds.min.x == 10.0f);
+        CHECK(recorded(frame, "redo").bounds.min.x == 48.0f);
+        CHECK(group == rect::at(math::vec2(10.0f, 0.0f), math::vec2(66.0f, 40.0f)));
+        CHECK(recorded(frame, "after").bounds.min.x == 86.0f);
+        const ImDrawList &drawList = kit_test::window_draw_list(window);
+        CHECK(kit_test::count_vertices(drawList, colour_of(frame, colour_token::SUNKEN)) == 0);
+    }
+
+    TEST_CASE("toolbar_strip - separators are 1 x 20 in controlLine, slots take a fixed width of its full height") {
+        kit_test::kit_test_frame frame;
+        rect slot = {};
+        (void) frame.frame([&] {
+            toolbar_strip strip("strip", strip_size::MAIN);
+            strip.separator();
+            slot = strip.slot(100.0f);
+            (void) strip.slot(-5.0f);
+        });
+        const std::span<const record_item> items = frame.kit().record().items();
+        REQUIRE(items.size() == 2);
+        CHECK(items[1].kind == widget_kind::SEPARATOR);
+        CHECK(items[1].bounds == rect::at(math::vec2(10.0f, 10.0f), math::vec2(1.0f, 20.0f)));
+        CHECK(items[1].fill == colour_token::CONTROL_LINE);
+        CHECK(slot == rect::at(math::vec2(21.0f, 0.0f), math::vec2(100.0f, 40.0f)));
+    }
+
+    TEST_CASE("toolbar_group - a second group at once, or a spacer while one is open, asserts") {
+        kit_test::kit_test_frame frame;
+        (void) frame.frame([] {
+            toolbar_strip strip("strip", strip_size::MAIN);
+            const toolbar_group first(strip, group_look::PLAIN);
+            CONJURE_CHECK_ASSERTS((void) strip.spacer());
+            CONJURE_CHECK_ASSERTS(strip.separator());
+            CONJURE_CHECK_ASSERTS((void) strip.slot(10.0f));
+            CONJURE_CHECK_ASSERTS(const toolbar_group second(strip, group_look::PLAIN));
+        });
+    }
+
+    TEST_CASE("arrange_status - leading segments from the left, trailing ones from the right, gap 16, padding 10") {
+        const fixed_text_metrics metrics;
+        const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
+        const std::array<status_segment, 5> segments = {{
+            {.text = "Ready"},
+            {.text = "4 changes", .icon = "persist.pin"},
+            {.text = "AI port", .dot = true, .trailing = true},
+            {.text = "D3D12", .trailing = true},
+            {.text = "60 fps", .role = type_role::MONO_SMALL, .trailing = true},
+        }};
+        const math::vec2 ready = measure(segments[0], metrics, tokens);
+        CHECK(ready.x == doctest::Approx(5.0f * CAPTION_CELL));
+        CHECK(ready.y == 24.0f);
+        CHECK(measure(segments[1], metrics, tokens).x == doctest::Approx(11.0f + 4.0f + 9.0f * CAPTION_CELL));
+        CHECK(measure(segments[2], metrics, tokens).x == doctest::Approx(7.0f + 5.0f + 7.0f * CAPTION_CELL));
+        const status_arrangement placed = arrange_status(segments, 0.0f, 1600.0f, metrics, tokens);
+        REQUIRE(placed.count == 5);
+        CHECK(placed.boxes[0].start == 10.0f);
+        CHECK(placed.boxes[1].start == doctest::Approx(10.0f + 5.0f * CAPTION_CELL + 16.0f));
+        CHECK(placed.boxes[4].end() == doctest::Approx(1590.0f));
+        CHECK(placed.boxes[3].end() + 16.0f == doctest::Approx(placed.boxes[4].start));
+        CHECK(placed.boxes[2].end() + 16.0f == doctest::Approx(placed.boxes[3].start));
+        CHECK(placed.overflow == 0.0f);
+        // Too narrow: the leading segments keep their sizes and the overflow says by how much.
+        const status_arrangement narrow = arrange_status(segments, 0.0f, 100.0f, metrics, tokens);
+        CHECK(narrow.overflow > 0.0f);
+        CHECK(narrow.boxes[0].extent == doctest::Approx(5.0f * CAPTION_CELL));
+        CHECK(arrange_status({}, 0.0f, 100.0f, metrics, tokens).count == 0);
+    }
+
+    TEST_CASE("status_strip - 24 tall on the status fill, each segment a label in its colour, with its dot or icon") {
+        kit_test::kit_test_frame frame(math::vec2(1600.0f, 200.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        const ImGuiWindow *window = frame.frame([] {
+            status_strip status("status");
+            status.segment({.text = "Playing, paused"});
+            status.segment({.text = "grid_sweeper.scene, unsaved changes", .colour = colour_token::STATUS_DIM});
+            status.segment({.text = "4 changes persist on Stop", .icon = "persist.pin"});
+            status.segment({.text = "AI port 47820, 1 client", .dot = true, .trailing = true});
+            status.segment({.text = "60 fps", .role = type_role::MONO_SMALL, .trailing = true});
+            CHECK(status.segments().size() == 5);
+        });
+        const record_item &strip = recorded(frame, "status");
+        CHECK(strip.kind == widget_kind::CONTAINER);
+        CHECK(strip.bounds == rect::at(math::vec2(0.0f, 0.0f), math::vec2(1600.0f, 24.0f)));
+        const frame_record &record = frame.kit().record();
+        CHECK(record.count(widget_kind::LABEL) == 5);
+        std::array<const record_item *, 5> labels = {};
+        usize found = 0;
+        for (const record_item &item : record.items()) {
+            if (item.kind == widget_kind::LABEL && found < labels.size()) {
+                labels[found] = &item;
+                ++found;
+            }
+        }
+        REQUIRE(found == 5);
+        CHECK(record.text_of(*labels[0]) == "Playing, paused");
+        CHECK(labels[0]->text == colour_token::STATUS_TEXT);
+        CHECK(labels[0]->role == type_role::CAPTION);
+        CHECK(labels[0]->bounds.min.x == 10.0f);
+        CHECK(labels[1]->text == colour_token::STATUS_DIM);
+        // The pin before its text, the dot before the AI port.
+        CHECK(labels[2]->bounds.min.x == doctest::Approx(labels[1]->bounds.max.x + 16.0f + 11.0f + 4.0f));
+        CHECK(labels[4]->bounds.max.x == doctest::Approx(1590.0f));
+        CHECK(labels[4]->role == type_role::MONO_SMALL);
+        const ImDrawList &drawList = kit_test::window_draw_list(window);
+        CHECK(kit_test::count_vertices(drawList, colour_of(frame, colour_token::ONLINE)) > 0);
+        CHECK(kit_test::count_vertices(drawList, colour_of(frame, colour_token::STATUS_TEXT)) > 0);
+        const theme_colour status = frame.kit().tokens().fill(fill_token::STATUS).colour;
+        CHECK(kit_test::vertex_bounds(drawList, status) == strip.bounds);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("status_strip - more than MAX_STATUS_SEGMENTS segments asserts and drops the rest") {
+        kit_test::kit_test_frame frame;
+        (void) frame.frame([] {
+            status_strip status("status");
+            for (usize index = 0; index < MAX_STATUS_SEGMENTS; ++index) {
+                status.segment({.text = "x"});
+            }
+            CONJURE_CHECK_ASSERTS(status.segment({.text = "one too many"}));
+            CHECK(status.segments().size() == MAX_STATUS_SEGMENTS);
+        });
+    }
+
+    TEST_CASE("containers - steady frames of the toolbar and the status strip allocate nothing") {
+        kit_test::kit_test_frame frame(math::vec2(1600.0f, 200.0f));
+        const std::function<void()> body = [] {
+            mockup_toolbar();
+            status_strip status("status");
+            status.segment({.text = "Playing, paused"});
+            status.segment({.text = "60 fps", .role = type_role::MONO_SMALL, .trailing = true});
+        };
+        for (i32 warm = 0; warm < 3; ++warm) {
+            (void) frame.frame(body);
+        }
+        CONJURE_CHECK_NO_ALLOCATIONS((void) frame.frame(body));
+        CHECK(frame.kit().splitter_depth() == 0);
+    }
+
+    TEST_CASE("containers - zero canary vertices and zero stock items in every strip, in all six themes "
+      "[kit_conformance]") {
+        kit_test::kit_test_frame frame(math::vec2(1600.0f, 400.0f));
+        frame.kit().set_canary_enabled(true);
+        (void) frame.frame([] {});
+        kit_test::kit_probe_scope probe;
+        constexpr std::array<std::string_view, 6> THEMES = {
+            "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
+        };
+        for (const std::string_view name : THEMES) {
+            CAPTURE(name);
+            frame.kit().apply_theme(kit_test::builtin(name));
+            probe.reset();
+            (void) frame.frame([] {
+                const stock_canary_scope canary;
+                mockup_toolbar();
+                {
+                    toolbar_strip strip("view", strip_size::SUB);
+                    (void) checkbox("grid", {.label = "Grid", .checked = true});
+                    (void) strip.spacer();
+                    strip.separator();
+                }
+                status_strip status("status");
+                status.segment({.text = "Ready"});
+            });
+            CHECK(frame.last_canary().vertices == 0);
+            CHECK(probe.stock_items() == 0);
+            CHECK(probe.kit_items() > 0);
+        }
+    }
+
+    TEST_CASE("regression - controls-fields-5 strip labels and status segments at a UI scale of 110 % draw whole") {
+        kit_test::kit_test_frame frame(math::vec2(1600.0f, 600.0f));
+        const theme &midnight = kit_test::builtin("Midnight");
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        // At 110 % the glyph advances are not dyadic, so the edges of a slot placed for a text round its width.
+        frame.kit().apply_theme(midnight, 1.1f);
+        CONJURE_REQUIRE_OK(frame.kit().type().try_rebuild(midnight, 1.1f, folders));
+        const ImFontGlyph *control = ellipsis_glyph(frame.kit().type().font(type_role::CONTROL));
+        const ImFontGlyph *caption = ellipsis_glyph(frame.kit().type().font(type_role::CAPTION));
+        REQUIRE(control != nullptr);
+        REQUIRE(caption != nullptr);
+
+        // The probe sees a cut: a caption a pixel narrower than it measures ends in the ellipsis.
+        const ImGuiWindow *cut = frame.frame([&] {
+            const math::vec2 size = frame.kit().metrics().measure(type_role::CAPTION, "Ready");
+            const rect narrow = rect::at(math::vec2(100.0f, 100.0f), math::vec2(size.x - 1.0f, size.y));
+            label({.text = "Ready", .role = type_role::CAPTION}, narrow);
+        });
+        CHECK(glyph_quads(kit_test::window_draw_list(cut), *caption) > 0);
+
+        // Labels a strip places one after another (fractional starts), and segments a status strip places from both
+        // ends: none is cut.
+        constexpr std::array<std::string_view, 8> LABELS = {
+          "Pivot", "Local", "Global", "Snap", "Layout", "Default", "Persist 4", "Move (W)",
+        };
+        const ImGuiWindow *window = frame.frame([&] {
+            for (usize row = 0; row < LABELS.size(); ++row) {
+                const id_scope ids(row);
+                toolbar_strip strip("strip", strip_size::TOOL);
+                for (usize index = 0; index < 12; ++index) {
+                    label({.text = LABELS[(row + index) % LABELS.size()], .role = type_role::CONTROL});
+                }
+            }
+            for (usize row = 0; row < LABELS.size(); ++row) {
+                const id_scope ids(LABELS.size() + row);
+                status_strip status("status");
+                for (usize index = 0; index < LABELS.size(); ++index) {
+                    status.segment({.text = LABELS[(row + index) % LABELS.size()], .trailing = index >= 4});
+                }
+            }
+        });
+        const ImDrawList &drawList = kit_test::window_draw_list(window);
+        CHECK(glyph_quads(drawList, *control) == 0);
+        CHECK(glyph_quads(drawList, *caption) == 0);
+    }
+
+    TEST_CASE("regression - verifyB-2 a segmented group's layers never mark the window written") {
+        kit_test::kit_test_frame frame;
+        bool writtenByOpening = true;
+        bool writtenByClosing = true;
+        const ImGuiWindow *painted = frame.frame([&] {
+            ImGuiWindow *window = ImGui::GetCurrentWindowRead();
+            toolbar_strip strip("strip", strip_size::MAIN);
+            // Painting never marks the window written: right after Begin(), that would make IsItemHovered() say no for
+            // the title bar or tab Begin() submitted. The group splits the draw list into layers when it opens and
+            // paints its track behind its widgets when it closes; neither may mark it.
+            window->WriteAccessed = false;
+            {
+                const toolbar_group group(strip, group_look::SEGMENTED);
+                writtenByOpening = window->WriteAccessed;
+                window->WriteAccessed = false;
+            }
+            writtenByClosing = window->WriteAccessed;
+        });
+        CHECK_FALSE(writtenByOpening);
+        CHECK_FALSE(writtenByClosing);
+        // The track was painted all the same.
+        const theme_colour sunken = colour_of(frame, colour_token::SUNKEN);
+        CHECK(kit_test::count_vertices(kit_test::window_draw_list(painted), sunken) > 0);
+    }
+
+    /*-------------------------------------------------------------------*/
+    // Panel shells and the dock chrome (3.16.5, 3.16.8)
+
+    TEST_CASE("tab_width - 12 + [12 icon + 6] + title + [6 + badge] + [6 + dot] + [6 + unsaved dot] + 12 + 1") {
+        const fixed_text_metrics metrics{};
+        const theme &midnight = kit_test::builtin("Midnight");
+        for (const f32 uiScale : {1.0f, 1.5f}) {
+            CAPTURE(uiScale);
+            const token_set tokens = make_token_set(midnight, uiScale);
+            const f32 title = metrics.measure(type_role::BODY, "Persist").x;
+            const f32 padding = std::round(12.0f * uiScale);
+            const f32 line = tokens.px(metric::LINE_WIDTH);
+            const f32 gap = tokens.px(metric::GAP_ROW);
+            tab_decoration decoration = {};
+            CHECK(tab_width("Persist", decoration, metrics, tokens) == std::ceil(padding * 2.0f + title + line));
+            decoration.icon = "tab.scene";
+            const f32 withIcon = std::ceil(padding * 2.0f + tokens.px(metric::ICON_SMALL) + gap + title + line);
+            CHECK(tab_width("Persist", decoration, metrics, tokens) == withIcon);
+            decoration.icon.clear();
+            decoration.badge = "4";
+            const f32 badge = measure(badge_props{"4", tone::PERSIST}, metrics, tokens).x;
+            const f32 withBadge = std::ceil(padding * 2.0f + title + gap + badge + line);
+            CHECK(tab_width("Persist", decoration, metrics, tokens) == withBadge);
+            decoration.badge.clear();
+            decoration.statusDot = true;
+            const f32 dot = tokens.px(metric::STATUS_DOT);
+            const f32 withDot = std::ceil(padding * 2.0f + title + gap + dot + line);
+            CHECK(tab_width("Persist", decoration, metrics, tokens) == withDot);
+            decoration.statusDot = false;
+            decoration.unsaved = true;
+            const f32 unsaved = tokens.px(metric::DOT);
+            const f32 withUnsaved = std::ceil(padding * 2.0f + title + gap + unsaved + line);
+            CHECK(tab_width("Persist", decoration, metrics, tokens) == withUnsaved);
+            // Whole pixels, and an empty title still has its padding and divider.
+            CHECK(tab_width("", tab_decoration{}, metrics, tokens) == padding * 2.0f + line);
+            const f32 width = tab_width("Inspector", decoration, metrics, tokens);
+            CHECK(width == std::ceil(width));
+        }
+        // At 100 % the mockup's own: "Scene" with its icon, 12 + 12 + 6 + text + 12 + 1.
+        const token_set tokens = make_token_set(midnight, 1.0f);
+        tab_decoration scene = {};
+        scene.icon = "tab.scene";
+        const f32 text = metrics.measure(type_role::BODY, "Scene").x;
+        CHECK(tab_width("Scene", scene, metrics, tokens) == std::ceil(12.0f + 12.0f + 6.0f + text + 12.0f + 1.0f));
+    }
+
+    TEST_CASE("spell_window_name - spacers that spell the tab's width less one, then the window's identity") {
+        // Each spacer is three bytes, U+E000 + k, which advances 2^k pixels.
+        const auto spelt = [](std::string_view name) {
+            u32 pixels = 0;
+            usize index = 0;
+            while (index + 2 < name.size() && static_cast<unsigned char>(name[index]) == 0xEE) {
+                const u32 codepoint = ((static_cast<u32>(static_cast<unsigned char>(name[index])) & 0x0Fu) << 12) |
+                  ((static_cast<u32>(static_cast<unsigned char>(name[index + 1])) & 0x3Fu) << 6) |
+                  (static_cast<u32>(static_cast<unsigned char>(name[index + 2])) & 0x3Fu);
+                pixels += 1u << (codepoint - CHROME_SPACER_FIRST);
+                index += 3;
+            }
+            return std::make_pair(pixels, name.substr(index));
+        };
+        std::string name = "reused";
+        for (const f32 width : {1.0f, 2.0f, 29.0f, 128.0f, 129.0f, 300.0f, 1000.0f, 240.7f}) {
+            CAPTURE(width);
+            spell_window_name(name, width, "viewport");
+            const auto [pixels, rest] = spelt(name);
+            CHECK(pixels == static_cast<u32>(std::floor(width)) - 1);
+            CHECK(rest == "###viewport");
+            // ImGui takes the identity from "###" on, whatever the spacers.
+            CHECK(ImHashStr(name.c_str()) == ImHashStr("###viewport"));
+        }
+        // No width (or none that is a number) spells no spacer; a runaway width is held to MAX_SPELT_WIDTH's spacers.
+        for (const f32 width : {0.0f, 0.5f, -10.0f, std::numeric_limits<f32>::quiet_NaN()}) {
+            spell_window_name(name, width, "game");
+            CHECK(name == "###game");
+        }
+        spell_window_name(name, std::numeric_limits<f32>::infinity(), "game");
+        CHECK(name == "###game");
+        spell_window_name(name, 1.0e9f, "game");
+        CHECK(spelt(name).first == 65535u);
+    }
+
+    TEST_CASE("spell_window_name - the chrome font lays the name out exactly as wide as the tab less one") {
+        kit_test::kit_test_frame frame{};
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        CONJURE_REQUIRE_OK(frame.kit().type().try_rebuild(kit_test::builtin("Midnight"), 1.0f, folders));
+        ImFont *chrome = find_chrome_font(*ImGui::GetIO().Fonts);
+        REQUIRE(chrome != nullptr);
+        std::string name = {};
+        for (const f32 width : {1.0f, 2.0f, 29.0f, 128.0f, 129.0f, 300.0f, 1000.0f}) {
+            CAPTURE(width);
+            spell_window_name(name, width, "viewport");
+            const char *end = ImGui::FindRenderedTextEnd(name.c_str());
+            const f32 label = chrome->CalcTextSizeA(chrome->FontSize, FLT_MAX, 0.0f, name.c_str(), end).x;
+            CHECK(label == doctest::Approx(width - 1.0f));
+        }
+    }
+
+    TEST_CASE("panel_chrome - the plain name is the title and the identity until the dock chrome spells it") {
+        panel_chrome chrome{};
+        CHECK(chrome.window_name().empty());
+        chrome.set_identity("Scene", "viewport");
+        CHECK(chrome.title() == "Scene");
+        CHECK(chrome.registry_name() == "viewport");
+        CHECK(chrome.window_name() == "Scene###viewport");
+        CHECK_FALSE(chrome.spacer_name());
+        CHECK(chrome.tab_width() == 0.0f);
+        CHECK(chrome.window_id() == 0);
+        CHECK(chrome.frame() == 0);
+        CHECK_FALSE(chrome.tab_menu_requested());
+        CHECK(chrome.header_actions().empty());
+        chrome.set_identity("Tool", "");
+        CHECK(chrome.window_name() == "Tool");
+        const panel_chrome named("Game", "game");
+        CHECK(named.window_name() == "Game###game");
+    }
+
+    TEST_CASE("panel_shell - without the dock chrome it begins a plain window, and its header actions go in the body") {
+        kit_test::kit_test_frame frame{};
+        const fixed_text_metrics metrics{};
+        frame.kit().set_metrics(&metrics);
+        panel_chrome chrome("Tool", "tool");
+        bool visible = false;
+        bool pressed = false;
+        const auto draw = [&]() {
+            (void) frame.frame([&] {
+                panel_shell shell(chrome);
+                visible = shell.begin();
+                CHECK_FALSE(shell.chrome());
+                if (visible) {
+                    pressed = shell.header_action("add", "action.add", "Add an entity");
+                }
+            });
+        };
+        draw();
+        draw();
+        CHECK(visible);
+        CHECK(chrome.window_name() == "Tool###tool");
+        CHECK_FALSE(chrome.spacer_name());
+        const ImGuiWindow *window = ImGui::FindWindowByName("###tool");
+        REQUIRE(window != nullptr);
+        CHECK(chrome.window_id() == window->ID);
+        CHECK(chrome.frame() == static_cast<u64>(ImGui::GetFrameCount()));
+        CHECK_FALSE(window->HasCloseButton);
+        CHECK((window->Flags & ImGuiWindowFlags_NoCollapse) != 0);
+        // The action is a header icon button (22 x 22) at the layout cursor, its label its accessible name.
+        const record_item &add = recorded(frame, "add");
+        CHECK(add.kind == widget_kind::ICON_BUTTON);
+        CHECK(frame.kit().record().text_of(add) == "Add an entity");
+        CHECK(add.bounds.width() == doctest::Approx(frame.kit().tokens().px(metric::HEADER_ACTION)));
+        ImGui::ActivateItemByID(add.id);
+        draw();
+        CHECK(pressed);
+        draw();
+        CHECK_FALSE(pressed);
+        // No dock chrome, no record of a tab.
+        CHECK(frame.kit().record().find("tool") == nullptr);
+    }
+
+    TEST_CASE("panel_shell - a right click on a plain window's title bar asks for its tab menu where the pointer was") {
+        kit_test::kit_test_frame frame{};
+        panel_chrome tool("Tool", "tool");
+        panel_chrome unregistered("Other", "");
+        const auto draw = [&]() {
+            (void) frame.frame([&] {
+                ImGui::SetNextWindowPos(ImVec2(100.0f, 100.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(200.0f, 120.0f), ImGuiCond_Always);
+                {
+                    panel_shell shell(tool);
+                    (void) shell.begin();
+                }
+                ImGui::SetNextWindowPos(ImVec2(400.0f, 100.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(200.0f, 120.0f), ImGuiCond_Always);
+                {
+                    panel_shell shell(unregistered);
+                    (void) shell.begin();
+                }
+            });
+        };
+        draw();
+        draw();
+        // Never begun with a node: loose, nothing to undock, no request.
+        CHECK(tool.dock_node() == 0);
+        CHECK_FALSE(tool.can_undock());
+        CHECK_FALSE(tool.tab_menu_requested());
+        const auto right_click = [&](const math::vec2 &at) {
+            frame.set_mouse(at, false);
+            draw();
+            ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+            draw();
+            ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+            draw();
+        };
+        const ImGuiWindow *window = ImGui::FindWindowByName("###tool");
+        REQUIRE(window != nullptr);
+        const ImVec2 title = window->TitleBarRect().GetCenter();
+        right_click(math::vec2(title.x, title.y));
+        CHECK(tool.tab_menu_requested());
+        // ImGui keeps the pointer on whole pixels.
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        CHECK(mouse.x == doctest::Approx(std::floor(title.x)));
+        CHECK(tool.tab_menu_at().x == doctest::Approx(mouse.x));
+        CHECK(tool.tab_menu_at().y == doctest::Approx(mouse.y));
+        // For one frame only.
+        draw();
+        CHECK_FALSE(tool.tab_menu_requested());
+        // The body is not the title bar.
+        right_click(math::vec2(title.x, title.y + 50.0f));
+        CHECK_FALSE(tool.tab_menu_requested());
+        // A window without a registry name is no panel the workspace knows: it asks for nothing.
+        const ImGuiWindow *other = ImGui::FindWindowByName("Other");
+        REQUIRE(other != nullptr);
+        const ImVec2 otherTitle = other->TitleBarRect().GetCenter();
+        right_click(math::vec2(otherTitle.x, otherTitle.y));
+        CHECK_FALSE(unregistered.tab_menu_requested());
+    }
+
+    TEST_CASE("dock_chrome - undock refuses a panel never begun, a window that is gone and a loose one") {
+        dock_chrome chrome = {};
+        const panel_chrome never("Tool", "tool");
+        CHECK_FALSE(chrome.undock(never));
+        kit_test::kit_test_frame frame{};
+        panel_chrome tool("Tool", "tool");
+        (void) frame.frame([&] {
+            chrome.begin_frame();
+            panel_shell shell(tool);
+            (void) shell.begin();
+        });
+        REQUIRE(tool.window_id() != 0);
+        CHECK(tool.dock_node() == 0);
+        CHECK_FALSE(tool.can_undock());
+        (void) frame.frame([&] {
+            chrome.begin_frame();
+            CHECK_FALSE(chrome.undock(never));
+            CHECK_FALSE(chrome.undock(tool));
+        });
+    }
+
+    TEST_CASE("panel_shell - begins once, and its body's calls before a visible begin assert") {
+        kit_test::kit_test_frame frame{};
+        panel_chrome chrome("Tool", "tool");
+        (void) frame.frame([&] {
+            panel_shell shell(chrome);
+            CONJURE_CHECK_ASSERTS(CHECK_FALSE(shell.header_action("add", "action.add", "Add")));
+            CONJURE_CHECK_ASSERTS(CHECK_FALSE(shell.begin_content()));
+            CHECK(shell.begin());
+            CONJURE_CHECK_ASSERTS((void) shell.begin());
+        });
+        // A shell that never began ends nothing.
+        (void) frame.frame([&] {
+            const panel_shell idle(chrome);
+        });
+        CHECK(chrome.frame() == static_cast<u64>(ImGui::GetFrameCount()) - 1);
+    }
+
+    TEST_CASE("panel_shell - the content scrolls in a child above the footer, which shows its texts in CAPTION faint") {
+        kit_test::kit_test_frame frame{};
+        const fixed_text_metrics metrics{};
+        frame.kit().set_metrics(&metrics);
+        bool contentVisible = false;
+        const auto draw = [&](panel_chrome &chrome, bool footerFirst) {
+            (void) frame.frame([&] {
+                ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(262.0f, 400.0f), ImGuiCond_Always);
+                panel_shell shell(chrome);
+                REQUIRE(shell.begin());
+                if (footerFirst) {
+                    shell.footer("67 entities", "1 selected");
+                }
+                contentVisible = shell.begin_content();
+                if (contentVisible) {
+                    // More than the child holds: it scrolls, the window does not.
+                    for (int row = 0; row < 60; ++row) {
+                        label({.text = "Cell", .role = type_role::BODY});
+                    }
+                }
+                if (!footerFirst) {
+                    shell.footer("67 entities", "1 selected");
+                }
+            });
+        };
+        panel_chrome hierarchy("Hierarchy", "hierarchy");
+        draw(hierarchy, true);
+        draw(hierarchy, true);
+        draw(hierarchy, true);
+        CHECK(contentVisible);
+        const token_set &tokens = frame.kit().tokens();
+        const ImGuiWindow *window = ImGui::FindWindowByName("###hierarchy");
+        REQUIRE(window != nullptr);
+        const record_item &footer = recorded(frame, "panel_footer");
+        CHECK(footer.kind == widget_kind::CONTAINER);
+        CHECK(footer.line == colour_token::LINE2);
+        CHECK(footer.bounds.height() == doctest::Approx(tokens.px(metric::FOOTER) + tokens.px(metric::LINE_WIDTH)));
+        // The footer ends where the window's content does: the window itself does not scroll.
+        CHECK(footer.bounds.max.y == doctest::Approx(window->ContentRegionRect.Max.y));
+        CHECK(window->ScrollMax.y == doctest::Approx(0.0f));
+        // The content child ends where the footer begins, and scrolls.
+        const ImGuiWindow *content = nullptr;
+        for (const ImGuiWindow *candidate : ImGui::GetCurrentContext()->Windows) {
+            if (candidate->ParentWindow == window && (candidate->Flags & ImGuiWindowFlags_ChildWindow) != 0) {
+                content = candidate;
+            }
+        }
+        REQUIRE(content != nullptr);
+        CHECK(content->Pos.y + content->Size.y == doctest::Approx(footer.bounds.min.y));
+        CHECK(content->ScrollMax.y > 0.0f);
+        // Its texts: CAPTION in faint, the start from the left padding, the end at the right.
+        usize captions = 0;
+        for (const record_item &item : frame.kit().record().items()) {
+            const std::string_view text = frame.kit().record().text_of(item);
+            if (text != "67 entities" && text != "1 selected") {
+                continue;
+            }
+            ++captions;
+            CHECK(item.role == type_role::CAPTION);
+            CHECK(item.text == colour_token::FAINT);
+            if (text == "67 entities") {
+                CHECK(item.bounds.min.x == doctest::Approx(footer.bounds.min.x + tokens.px(metric::PAD_CONTROL)));
+            } else {
+                CHECK(item.bounds.max.x == doctest::Approx(footer.bounds.max.x - tokens.px(metric::PAD_CONTROL)));
+            }
+        }
+        CHECK(captions == 2);
+        const theme_colour &line2 = tokens.colour(colour_token::LINE2);
+        usize lineVertices = 0;
+        for (const ImDrawVert &vertex : window->DrawList->VtxBuffer) {
+            const f32 top = footer.bounds.min.y;
+            const bool onLine = vertex.pos.y >= top - 0.5f && vertex.pos.y <= top + 1.5f;
+            lineVertices += onLine && vertex.col == IM_COL32(line2.r, line2.g, line2.b, line2.a) ? 1 : 0;
+        }
+        CHECK(lineVertices > 0);
+
+        // A footer added after the content follows the child in its first frame, and has its height kept free
+        // from the next frame on.
+        panel_chrome late("Late", "late");
+        draw(late, false);
+        const ImGuiWindow *lateWindow = ImGui::FindWindowByName("###late");
+        REQUIRE(lateWindow != nullptr);
+        CHECK(recorded(frame, "panel_footer").bounds.max.y > lateWindow->ContentRegionRect.Max.y);
+        draw(late, false);
+        CHECK(recorded(frame, "panel_footer").bounds.max.y == doctest::Approx(lateWindow->ContentRegionRect.Max.y));
+    }
+
+    TEST_CASE("dock_chrome - installs its hooks once per context, turns Ctrl+Tab off and takes them off when it goes") {
+        kit_test::kit_test_frame frame{};
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        CONJURE_REQUIRE_OK(frame.kit().type().try_rebuild(kit_test::builtin("Midnight"), 1.0f, folders));
+        ImFont *chromeFont = find_chrome_font(*ImGui::GetIO().Fonts);
+        REQUIRE(chromeFont != nullptr);
+        // What NewFrame's floating nodes are laid out with, seen from a hook after the chrome's.
+        struct seen_at_new_frame {
+            ImFont *font = nullptr;
+            f32 framePadding = -1.0f;
+            f32 innerSpacing = -1.0f;
+        } seen = {};
+        ImGuiContextHook probe = {};
+        probe.Type = ImGuiContextHookType_NewFramePre;
+        probe.UserData = &seen;
+        probe.Callback = [](ImGuiContext *context, ImGuiContextHook *hook) {
+            seen_at_new_frame &values = *static_cast<seen_at_new_frame *>(hook->UserData);
+            values.font = context->IO.FontDefault;
+            values.framePadding = context->Style.FramePadding.y;
+            values.innerSpacing = context->Style.ItemInnerSpacing.x;
+        };
+        const ImVec2 framePadding = ImGui::GetStyle().FramePadding;
+        {
+            dock_chrome chrome = {};
+            CHECK_FALSE(chrome.installed());
+            (void) frame.frame([&] {
+                chrome.begin_frame();
+                chrome.begin_frame();
+            });
+            CHECK(chrome.installed());
+            CHECK(chrome.bar_height() == doctest::Approx(28.0f));
+            CHECK(GImGui->ConfigNavWindowingKeyNext == 0);
+            CHECK(GImGui->ConfigNavWindowingKeyPrev == 0);
+            const ImGuiID probeId = ImGui::AddContextHook(ImGui::GetCurrentContext(), &probe);
+            (void) frame.frame([] {});
+            ImGui::RemoveContextHook(ImGui::GetCurrentContext(), probeId);
+            CHECK(seen.font == chromeFont);
+            CHECK(seen.framePadding == doctest::Approx((28.0f - chromeFont->FontSize) * 0.5f));
+            CHECK(seen.innerSpacing == 0.0f);
+            // After NewFrame the style and the default font are back.
+            CHECK(ImGui::GetIO().FontDefault == nullptr);
+            CHECK(ImGui::GetStyle().FramePadding.y == framePadding.y);
+            CHECK(ImGui::GetFont() == ImGui::GetIO().Fonts->Fonts[0]);
+        }
+        // Gone, it leaves NewFrame alone.
+        seen = {};
+        const ImGuiID probeId = ImGui::AddContextHook(ImGui::GetCurrentContext(), &probe);
+        (void) frame.frame([] {});
+        ImGui::RemoveContextHook(ImGui::GetCurrentContext(), probeId);
+        CHECK(seen.font == nullptr);
+        CHECK(seen.framePadding == framePadding.y);
+    }
+
+    TEST_CASE("dock_chrome - outlives its context without touching it, and does nothing without one") {
+        dock_chrome chrome = {};
+        chrome.begin_frame();
+        CHECK_FALSE(chrome.installed());
+        {
+            ui::imgui_frame_scope scope{};
+            scope.begin_frame();
+            chrome.begin_frame();
+            CHECK(chrome.installed());
+            scope.end_frame();
+        }
+        // The context died with the hooks; the chrome knows.
+        CHECK_FALSE(chrome.installed());
+        // A new context gets them again.
+        ui::imgui_frame_scope scope{};
+        scope.begin_frame();
+        chrome.begin_frame();
+        CHECK(chrome.installed());
+        // No kit context: the paint draws nothing.
+        const std::array<const panel_chrome *, 1> none = {nullptr};
+        chrome.paint(none);
+        scope.end_frame();
+    }
+
+    TEST_CASE("dockspace_scope - pushes the chrome font and metrics with a kit context and the chrome font only") {
+        kit_test::kit_test_frame frame{};
+        (void) frame.frame([] {
+            const dockspace_scope scope{};
+            CHECK_FALSE(scope.active());
+        });
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        for (const f32 uiScale : {1.0f, 1.5f}) {
+            CAPTURE(uiScale);
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), uiScale);
+            CONJURE_REQUIRE_OK(frame.kit().type().try_rebuild(kit_test::builtin("Midnight"), uiScale, folders));
+            ImFont *chromeFont = find_chrome_font(*ImGui::GetIO().Fonts);
+            REQUIRE(chromeFont != nullptr);
+            const f32 bar = frame.kit().tokens().px(metric::TAB_BAR);
+            (void) frame.frame([&] {
+                const ImGuiStyle before = ImGui::GetStyle();
+                {
+                    const dockspace_scope scope{};
+                    CHECK(scope.active());
+                    CHECK(ImGui::GetFont() == chromeFont);
+                    CHECK(ImGui::GetFrameHeight() == doctest::Approx(bar));
+                    CHECK(ImGui::GetStyle().FramePadding.x == 0.0f);
+                    CHECK(ImGui::GetStyle().ItemInnerSpacing.x == 0.0f);
+                    CHECK(ImGui::GetStyle().WindowBorderSize == 0.0f);
+                }
+                CHECK(ImGui::GetFont() != chromeFont);
+                CHECK(ImGui::GetStyle().FramePadding.y == before.FramePadding.y);
+                CHECK(ImGui::GetStyle().ItemInnerSpacing.x == before.ItemInnerSpacing.x);
+            });
+        }
+    }
+
+    TEST_CASE("panel_shell - a decoration set after begin asserts and is ignored: the tab keeps its spelt width") {
+        kit_test::kit_test_frame frame{};
+        panel_chrome chrome("Tool", "tool");
+        (void) frame.frame([&] {
+            panel_shell shell(chrome);
+            shell.set_badge("4");
+            CHECK(shell.begin());
+            // The window name, which spells the tab's width, is spelt by now: these would never size the tab.
+            CONJURE_CHECK_ASSERTS(shell.set_badge("12", tone::PLAY));
+            CONJURE_CHECK_ASSERTS(shell.set_icon("tab.scene"));
+            CONJURE_CHECK_ASSERTS(shell.set_status_dot(true));
+            CONJURE_CHECK_ASSERTS(shell.set_unsaved(true));
+        });
+        const tab_decoration &decoration = chrome.decoration();
+        CHECK(decoration.badge == "4");
+        CHECK(decoration.badgeTone == tone::PERSIST);
+        CHECK(decoration.icon.empty());
+        CHECK_FALSE(decoration.statusDot);
+        CHECK_FALSE(decoration.unsaved);
+        // Before begin every setter publishes.
+        (void) frame.frame([&] {
+            panel_shell shell(chrome);
+            shell.set_icon("tab.scene");
+            shell.set_badge("12", tone::PLAY);
+            shell.set_status_dot(true);
+            shell.set_unsaved(true);
+            CHECK(shell.begin());
+        });
+        CHECK(chrome.decoration().icon == "tab.scene");
+        CHECK(chrome.decoration().badge == "12");
+        CHECK(chrome.decoration().badgeTone == tone::PLAY);
+        CHECK(chrome.decoration().statusDot);
+        CHECK(chrome.decoration().unsaved);
+    }
+
+    TEST_CASE("dock_chrome - close refuses a panel never begun, a window that is gone and one in no dock node") {
+        dock_chrome chrome = {};
+        const panel_chrome never("Tool", "tool");
+        CHECK_FALSE(chrome.close(never));
+        kit_test::kit_test_frame frame{};
+        panel_chrome tool("Tool", "tool");
+        (void) frame.frame([&] {
+            chrome.begin_frame();
+            panel_shell shell(tool);
+            (void) shell.begin();
+        });
+        REQUIRE(tool.window_id() != 0);
+        REQUIRE(tool.dock_node() == 0);
+        (void) frame.frame([&] {
+            chrome.begin_frame();
+            CHECK_FALSE(chrome.close(never));
+            CHECK_FALSE(chrome.close(tool));
+        });
+        // The window still begins as it did: nothing was taken from it.
+        (void) frame.frame([&] {
+            panel_shell shell(tool);
+            CHECK(shell.begin());
+        });
+    }
+
+    TEST_CASE("screen - a column taller than the work area scrolls, and the screen's scrollbar shows that it does") {
+        kit_test::kit_test_frame frame(math::vec2(800.0f, 300.0f));
+        // Fixed metrics: every label is a line tall (the typography measures nothing without its fonts).
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        i32 lines = 4;
+        const std::function<void()> body = [&] {
+            const screen shown("##tall_screen", {.columnWidth = 400.0f, .margin = 24.0f});
+            for (i32 line = 0; line < lines; ++line) {
+                label({.text = "A line of the screen's column"});
+            }
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        ImGuiWindow *window = ImGui::FindWindowByName("##tall_screen");
+        REQUIRE(window != nullptr);
+        // A column that fits shows no scrollbar.
+        CHECK_FALSE(window->ScrollbarY);
+        lines = 40;
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        CHECK((window->Flags & ImGuiWindowFlags_NoScrollbar) == 0);
+        REQUIRE(window->ScrollbarY);
+        CHECK(window->ScrollMax.y > 0.0f);
+        CHECK_FALSE(window->ScrollbarX);
+        // ImGui draws it in the scrollbar's PRIMITIVE colours, at the screen's right edge.
+        const ImU32 packedGrab = ImGui::GetColorU32(ImGuiCol_ScrollbarGrab);
+        const theme_colour grab = {
+          static_cast<u8>((packedGrab >> IM_COL32_R_SHIFT) & 0xFFu),
+          static_cast<u8>((packedGrab >> IM_COL32_G_SHIFT) & 0xFFu),
+          static_cast<u8>((packedGrab >> IM_COL32_B_SHIFT) & 0xFFu),
+          static_cast<u8>((packedGrab >> IM_COL32_A_SHIFT) & 0xFFu),
+        };
+        const rect grabBounds = kit_test::vertex_bounds(*window->DrawList, grab);
+        CHECK_FALSE(grabBounds.empty());
+        CHECK(grabBounds.max.x <= 800.0f);
+        CHECK(grabBounds.min.x >= 800.0f - ImGui::GetStyle().ScrollbarSize - 1.0f);
+        frame.kit().set_metrics(nullptr);
+    }
+}
+
+// The property containers (grid, section, row, group, reveal), the overlays (cards, banners) and the picture
+// (docs/design/04b_editor_widget_kit.md 3.16.5, phase 3), and the screen without a frame.
+
+namespace {
+    constexpr f32 INSPECTOR = 340.0f;
+
+    /// <summary>
+    /// The first item recorded with this text; nullptr when none.
+    /// </summary>
+    [[nodiscard]] const record_item *with_text(kit_test::kit_test_frame &frame, std::string_view text) {
+        const frame_record &record = frame.kit().record();
+        for (const record_item &item : record.items()) {
+            if (record.text_of(item) == text) {
+                return &item;
+            }
+        }
+        return nullptr;
+    }
+
+    /// <summary>
+    /// The first item of a kind; nullptr when none.
+    /// </summary>
+    [[nodiscard]] const record_item *first_of(kit_test::kit_test_frame &frame, widget_kind kind) {
+        for (const record_item &item : frame.kit().record().items()) {
+            if (item.kind == kind) {
+                return &item;
+            }
+        }
+        return nullptr;
+    }
+
+    /// <summary>
+    /// The first vertex written in a colour inside 'area' (the order things were painted in); the vertex count when
+    /// none.
+    /// </summary>
+    [[nodiscard]] usize first_written_in(const ImDrawList &list, const theme_colour &colour, const rect &area) {
+        const ImU32 packed = IM_COL32(colour.r, colour.g, colour.b, colour.a);
+        for (int index = 0; index < list.VtxBuffer.Size; ++index) {
+            const ImDrawVert &vertex = list.VtxBuffer[index];
+            const bool inside = vertex.pos.x >= area.min.x && vertex.pos.x <= area.max.x &&
+              vertex.pos.y >= area.min.y && vertex.pos.y <= area.max.y;
+            if (vertex.col == packed && inside) {
+                return static_cast<usize>(index);
+            }
+        }
+        return static_cast<usize>(list.VtxBuffer.Size);
+    }
+
+    /// <summary>
+    /// How many items of the frame record have this key.
+    /// </summary>
+    [[nodiscard]] usize keyed(kit_test::kit_test_frame &frame, std::string_view key) {
+        const frame_record &record = frame.kit().record();
+        usize count = 0;
+        for (const record_item &item : record.items()) {
+            count += record.key_of(item) == key ? 1u : 0u;
+        }
+        return count;
+    }
+
+    /// <summary>
+    /// The vertices of a draw list in exactly this colour whose position lies inside 'area' (edges included).
+    /// </summary>
+    [[nodiscard]] usize vertices_in(const ImDrawList &list, const theme_colour &colour, const rect &area) {
+        const ImU32 packed = IM_COL32(colour.r, colour.g, colour.b, colour.a);
+        usize count = 0;
+        for (const ImDrawVert &vertex : list.VtxBuffer) {
+            const bool across = vertex.pos.x >= area.min.x && vertex.pos.x <= area.max.x;
+            const bool down = vertex.pos.y >= area.min.y && vertex.pos.y <= area.max.y;
+            count += vertex.col == packed && across && down ? 1 : 0;
+        }
+        return count;
+    }
+
+    /// <summary>
+    /// The bounding rectangle of the vertices in exactly this colour inside 'area' (empty when there are none).
+    /// </summary>
+    [[nodiscard]] rect bounds_in(const ImDrawList &list, const theme_colour &colour, const rect &area) {
+        const ImU32 packed = IM_COL32(colour.r, colour.g, colour.b, colour.a);
+        rect found = {};
+        bool any = false;
+        for (const ImDrawVert &vertex : list.VtxBuffer) {
+            const math::vec2 at(vertex.pos.x, vertex.pos.y);
+            const bool inside = at.x >= area.min.x && at.x <= area.max.x && at.y >= area.min.y && at.y <= area.max.y;
+            if (vertex.col != packed || !inside) {
+                continue;
+            }
+            found.min = any ? math::vec2(std::min(found.min.x, at.x), std::min(found.min.y, at.y)) : at;
+            found.max = any ? math::vec2(std::max(found.max.x, at.x), std::max(found.max.y, at.y)) : at;
+            any = true;
+        }
+        return found;
+    }
+
+    /// <summary>
+    /// The pointer over 'point' for two frames, then a click there (down for a frame, up for a frame).
+    /// </summary>
+    void click(kit_test::kit_test_frame &frame, const math::vec2 &point, const std::function<void()> &body) {
+        frame.set_mouse(point, false);
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        frame.set_mouse(point, true);
+        (void) frame.frame(body);
+        frame.set_mouse(point, false);
+        (void) frame.frame(body);
+    }
+
+    /// <summary>
+    /// The pointer over 'point' for two frames, then the right button down for a frame and up in the next.
+    /// </summary>
+    void right_click(kit_test::kit_test_frame &frame, const math::vec2 &point, const std::function<void()> &body) {
+        frame.set_mouse(point, false);
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        (void) frame.frame(body);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        (void) frame.frame(body);
+    }
+
+    /// <summary>
+    /// A key down for a frame and up in the next.
+    /// </summary>
+    void press_key(kit_test::kit_test_frame &frame, ImGuiKey which, const std::function<void()> &body) {
+        kit_test::key(which, true);
+        (void) frame.frame(body);
+        kit_test::key(which, false);
+        (void) frame.frame(body);
+    }
+
+    /// <summary>
+    /// The mockup's Transform section: Position (while playing: changed by play, persisted, pinned), Rotation and
+    /// Scale, each a vector of three.
+    /// </summary>
+    void transform_section(property_grid &grid, std::array<f32, 3> &position, bool playing) {
+        property_section transform(grid, "transform", {.title = "Transform", .icon = "component.transform"});
+        if (!transform.open()) {
+            return;
+        }
+        row_marks marks = {};
+        marks.changedByPlay = playing;
+        marks.persisted = playing;
+        marks.pinnable = playing;
+        marks.pin = playing ? pin_state::PINNED : pin_state::OFF;
+        {
+            const property_row row(transform, "position", {.label = "Position", .marks = marks});
+            (void) vector_field("value", position, {.marks = row.field_marks()});
+        }
+        std::array<f32, 3> rotation = {0.0f, 0.0f, 0.0f};
+        {
+            const property_row row(transform, "rotation", {.label = "Rotation"});
+            (void) vector_field("value", rotation);
+        }
+        std::array<f32, 3> scale = {1.0f, 1.0f, 1.0f};
+        {
+            const property_row row(transform, "scale", {.label = "Scale"});
+            (void) vector_field("value", scale);
+        }
+    }
+}
+
+TEST_SUITE("editor/kit/containers") {
+    TEST_CASE("arrange_property_row - the inspector's row at 340 px is 6 | 78 | 198 | 20 at x 10, 22, 106 and 310") {
+        kit_test::kit_test_frame frame;
+        const token_set &tokens = frame.kit().tokens();
+        // The body of a 340 px inspector: PAD_CONTROL in on each side.
+        const rect row{math::vec2(10.0f, 40.0f), math::vec2(330.0f, 62.0f)};
+        const property_row_slots slots = arrange_property_row(row, true, tokens);
+        CHECK(slots.change == rect{math::vec2(10.0f, 40.0f), math::vec2(16.0f, 62.0f)});
+        CHECK(slots.label == rect{math::vec2(22.0f, 40.0f), math::vec2(100.0f, 62.0f)});
+        CHECK(slots.values == rect{math::vec2(106.0f, 40.0f), math::vec2(304.0f, 62.0f)});
+        CHECK(slots.pin == rect{math::vec2(310.0f, 40.0f), math::vec2(330.0f, 62.0f)});
+
+        // Without the pin column (editing) the values take its width and gap; the pin is empty at their end.
+        const property_row_slots editing = arrange_property_row(row, false, tokens);
+        CHECK(editing.values == rect{math::vec2(106.0f, 40.0f), math::vec2(330.0f, 62.0f)});
+        CHECK(editing.pin.min.x == 330.0f);
+        CHECK(editing.pin.empty());
+
+        // Too narrow: the fixed slots keep their sizes, the values none.
+        const property_row_slots narrow = arrange_property_row(rect{row.min, math::vec2(60.0f, 62.0f)}, true, tokens);
+        CHECK(narrow.label.width() == 78.0f);
+        CHECK(narrow.values.width() == 0.0f);
+
+        // At 150 %: the metrics scaled.
+        frame.kit().apply_theme(kit_test::builtin("Midnight"), 1.5f);
+        const token_set &large = frame.kit().tokens();
+        const rect wide{math::vec2(0.0f, 0.0f), math::vec2(480.0f, 33.0f)};
+        const property_row_slots scaled = arrange_property_row(wide, true, large);
+        CHECK(scaled.change.width() == large.px(metric::DOT));
+        CHECK(scaled.label.min.x == large.px(metric::DOT) + large.px(metric::GAP_ROW));
+        CHECK(scaled.label.width() == large.px(metric::LABEL_WIDTH));
+        CHECK(scaled.pin.width() == large.px(metric::PIN));
+        CHECK(scaled.pin.max.x == 480.0f);
+    }
+
+    TEST_CASE("property_section - a line2 line, a 28 px header, then 22 px rows 5 apart in a body padded 8 10 10") {
+        for (const f32 uiScale : {1.0f, 1.5f}) {
+            CAPTURE(uiScale);
+            kit_test::kit_test_frame frame(math::vec2(INSPECTOR * uiScale, 600.0f));
+            const fixed_text_metrics metrics;
+            frame.kit().set_metrics(&metrics);
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), uiScale);
+            const token_set &tokens = frame.kit().tokens();
+            std::array<f32, 3> position = {-1.25f, -0.5f, 0.0f};
+            bool spriteOpen = true;
+            const std::function<void()> body = [&] {
+                property_grid grid("inspector");
+                transform_section(grid, position, false);
+                property_section sprite(grid, "sprite", {.title = "Sprite", .defaultOpen = false});
+                spriteOpen = sprite.open();
+            };
+            (void) frame.frame(body);
+            const ImGuiWindow *window = frame.frame(body);
+            CHECK_FALSE(spriteOpen);
+            const f32 line = tokens.px(metric::LINE_WIDTH);
+            const f32 header = tokens.px(metric::HEADER);
+            const f32 row = tokens.px(metric::ROW);
+            const f32 gap = tokens.px(metric::GAP_SECTION_ROW);
+            const f32 padding = tokens.px(metric::PAD_CONTROL);
+            const f32 width = INSPECTOR * uiScale;
+            const rect headerArea{math::vec2(0.0f, line), math::vec2(width, line + header)};
+            CHECK(recorded(frame, "transform").bounds == headerArea);
+            CHECK(recorded(frame, "transform").kind == widget_kind::SECTION);
+            CHECK(recorded(frame, "transform").fill == colour_token::HEAD);
+            CHECK(recorded(frame, "transform").role == type_role::HEADING);
+            CHECK(frame.kit().record().text_of(recorded(frame, "transform")) == "Transform");
+            const f32 first = line + header + std::round(8.0f * tokens.scale);
+            CHECK(recorded(frame, "position").bounds == rect{
+              math::vec2(padding, first), math::vec2(width - padding, first + row),
+            });
+            CHECK(frame.kit().record().text_of(recorded(frame, "position")) == "Position");
+            CHECK(recorded(frame, "position").kind == widget_kind::PROPERTY_ROW);
+            CHECK(recorded(frame, "position").text == colour_token::MUTED);
+            CHECK(recorded(frame, "rotation").bounds.min.y == first + row + gap);
+            CHECK(recorded(frame, "scale").bounds.min.y == first + (row + gap) * 2.0f);
+            // The body's bottom padding, then the next section's line and header.
+            const f32 bottom = first + row * 3.0f + gap * 2.0f + std::round(10.0f * tokens.scale);
+            CHECK(recorded(frame, "sprite").bounds.min.y == bottom + line);
+            const ImDrawList &drawList = kit_test::window_draw_list(window);
+            const theme_colour line2 = colour_of(frame, colour_token::LINE2);
+            CHECK(vertices_in(drawList, line2, rect{math::vec2(0.0f, 0.0f), math::vec2(width, line)}) > 0);
+            CHECK(vertices_in(drawList, line2, rect{math::vec2(0.0f, bottom), math::vec2(width, bottom + line)}) > 0);
+            // The header's fill is head, across the grid.
+            const rect head = bounds_in(drawList, colour_of(frame, colour_token::HEAD), headerArea);
+            CHECK(kit_test::near(head, headerArea));
+            // The layout cursor's content ends below the last section, which is closed: its line and header.
+            CHECK(window->DC.CursorMaxPos.y == bottom + line + header);
+            frame.kit().set_metrics(nullptr);
+        }
+    }
+
+    TEST_CASE("property_section - the chevron at 10, the icon at 28, the title at 50, the trailing pin at 310") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        // The bundled fonts: the title's glyphs are drawn and can be found.
+        const theme &midnight = kit_test::builtin("Midnight");
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        CONJURE_REQUIRE_OK(frame.kit().type().try_rebuild(midnight, 1.0f, folders));
+        bool open = true;
+        std::string_view title = "Transform";
+        std::string_view icon = "component.transform";
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            property_section_props props = {.title = title, .icon = icon};
+            props.marks.pinnable = true;
+            props.pinLabel = "Pin the whole component";
+            property_section section(grid, "transform", props);
+            open = section.open();
+        };
+        (void) frame.frame(body);
+        const ImGuiWindow *window = frame.frame(body);
+        const rect header = recorded(frame, "transform").bounds;
+        // The chevron, alone in muted: ICON_TINY at PAD_CONTROL, pointing down while open (wider than tall).
+        const theme_colour muted = colour_of(frame, colour_token::MUTED);
+        const rect chevron = bounds_in(kit_test::window_draw_list(window), muted, header);
+        CHECK(chevron.min.x >= 10.0f);
+        CHECK(chevron.max.x <= 20.0f);
+        CHECK(chevron.width() > chevron.height());
+        // The pin at the trailing edge, PAD_CONTROL in: x 310 to 330, centred on the header.
+        const record_item *pin = first_of(frame, widget_kind::PIN_TOGGLE);
+        REQUIRE(pin != nullptr);
+        CHECK(pin->bounds.min.x == 310.0f);
+        CHECK(pin->bounds.max.x == 330.0f);
+        CHECK(pin->bounds.centre().y == header.centre().y);
+        CHECK(frame.kit().record().text_of(*pin) == "Pin the whole component");
+        // The icon in strong at 28, 14 px: without a title it is all of the strong ink.
+        title = {};
+        const ImGuiWindow *iconOnly = frame.frame(body);
+        const rect drawnIcon = bounds_in(kit_test::window_draw_list(iconOnly), colour_of(frame, colour_token::STRONG),
+          header);
+        CHECK_FALSE(drawnIcon.empty());
+        CHECK(drawnIcon.min.x >= 28.0f);
+        CHECK(drawnIcon.max.x <= 42.0f);
+        // The title in strong after the chevron's gap: at 28 without the icon (50 with it).
+        title = "Transform";
+        icon = {};
+        const ImGuiWindow *noIcon = frame.frame(body);
+        const rect text = bounds_in(kit_test::window_draw_list(noIcon), colour_of(frame, colour_token::STRONG), header);
+        // The glyphs' anti-aliased edges reach a fraction of a pixel left of the pen.
+        CHECK(text.min.x >= 27.0f);
+        CHECK(text.min.x < 31.0f);
+        // Collapsed, the chevron turns to point right: taller than wide.
+        click(frame, math::vec2(150.0f, header.centre().y), body);
+        CHECK_FALSE(open);
+        const ImGuiWindow *closed = frame.frame(body);
+        const rect turned = bounds_in(kit_test::window_draw_list(closed), muted, header);
+        CHECK(turned.height() > turned.width());
+        CHECK(turned.min.x >= 10.0f);
+        CHECK(turned.max.x <= 20.0f);
+        // With the icon the title starts at 50.
+        icon = "component.transform";
+        click(frame, math::vec2(150.0f, header.centre().y), body);
+        const ImGuiWindow *both = frame.frame(body);
+        const rect titled = bounds_in(kit_test::window_draw_list(both), colour_of(frame, colour_token::STRONG),
+          rect{math::vec2(44.0f, header.min.y), header.max});
+        CHECK(titled.min.x >= 49.0f);
+        CHECK(titled.min.x < 53.0f);
+    }
+
+    TEST_CASE("property_section - a click, Enter or Space toggles it, Left closes and Right opens it, kept per id") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 600.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        bool transformOpen = false;
+        bool spriteOpen = false;
+        bool focusHeader = false;
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            {
+                property_section transform(grid, "transform", {.title = "Transform"});
+                transformOpen = transform.open();
+                if (focusHeader) {
+                    ImGuiWindow *window = ImGui::GetCurrentWindowRead();
+                    ImGui::SetFocusID(transform.id(), window);
+                    ImGui::FocusWindow(window);
+                    ImGui::GetCurrentContext()->NavCursorVisible = true;
+                    focusHeader = false;
+                }
+                if (transform.open()) {
+                    const property_row row(transform, "position", {.label = "Position"});
+                }
+            }
+            property_section sprite(grid, "sprite", {.title = "Sprite"});
+            spriteOpen = sprite.open();
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        CHECK(transformOpen);
+        CHECK(spriteOpen);
+        CHECK(keyed(frame, "position") == 1);
+        const f32 headerY = recorded(frame, "transform").bounds.centre().y;
+        const f32 openSprite = recorded(frame, "sprite").bounds.min.y;
+
+        // A click closes it: its rows are not drawn and the next section moves up; the other keeps its state.
+        click(frame, math::vec2(100.0f, headerY), body);
+        CHECK_FALSE(transformOpen);
+        CHECK(spriteOpen);
+        (void) frame.frame(body);
+        CHECK(keyed(frame, "position") == 0);
+        CHECK(recorded(frame, "sprite").bounds.min.y < openSprite);
+        // The state is the window's, per id: it holds over frames.
+        (void) frame.frame(body);
+        CHECK_FALSE(transformOpen);
+
+        // An activation (Enter, Space) toggles it back.
+        ImGui::ActivateItemByID(recorded(frame, "transform").id);
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        CHECK(transformOpen);
+
+        // With the keyboard on it, Left closes it and Right opens it.
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        focusHeader = true;
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        press_key(frame, ImGuiKey_LeftArrow, body);
+        CHECK_FALSE(transformOpen);
+        press_key(frame, ImGuiKey_LeftArrow, body);
+        CHECK_FALSE(transformOpen);
+        press_key(frame, ImGuiKey_RightArrow, body);
+        CHECK(transformOpen);
+        // The keyboard stayed on the header: the arrows toggled it, they did not move the focus.
+        CHECK(ImGui::GetCurrentContext()->NavId == recorded(frame, "transform").id);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("property_section - the right button released over the header asks for its menu, at the pointer") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        bool requested = false;
+        math::vec2 at(0.0f);
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            property_section section(grid, "transform", {.title = "Transform"});
+            requested = requested || section.menu_requested();
+            if (section.menu_requested()) {
+                at = section.menu_at();
+            }
+            if (section.open()) {
+                const property_row row(section, "position", {.label = "Position"});
+            }
+        };
+        (void) frame.frame(body);
+        const rect header = recorded(frame, "transform").bounds;
+        right_click(frame, math::vec2(120.0f, header.centre().y), body);
+        CHECK(requested);
+        CHECK(at == math::vec2(120.0f, header.centre().y));
+        // A right click on a row asks for nothing, and neither does a left click on the header.
+        requested = false;
+        right_click(frame, recorded(frame, "position").bounds.centre(), body);
+        click(frame, math::vec2(120.0f, header.centre().y), body);
+        CHECK_FALSE(requested);
+    }
+
+    TEST_CASE("property_section - the trailing checkbox, tag and change dot, each only when given, report presses") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        bool checkPressed = false;
+        bool pinPressed = false;
+        bool open = false;
+        pin_state pin = pin_state::OFF;
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            property_section_props props = {.title = "Sprite", .icon = "component.sprite", .tag = "Game"};
+            props.checked = true;
+            props.checkLabel = "Enabled";
+            props.marks.changedByPlay = true;
+            props.marks.pinnable = true;
+            props.marks.pin = pin;
+            props.changeLabel = "Changed during play";
+            // Collapsed: its header shows the change dot its hidden rows would (3.16.12; open, it shows none).
+            props.defaultOpen = false;
+            property_section section(grid, "sprite", props);
+            checkPressed = checkPressed || section.check_pressed();
+            pinPressed = pinPressed || section.pin_pressed();
+            open = section.open();
+        };
+        (void) frame.frame(body);
+        const ImGuiWindow *window = frame.frame(body);
+        const ImDrawList &drawList = kit_test::window_draw_list(window);
+        // From the trailing edge in: the pin, the change dot, the checkbox, the tag, GAP_HEADER apart.
+        const record_item *check = first_of(frame, widget_kind::CHECKBOX);
+        const record_item *pinItem = first_of(frame, widget_kind::PIN_TOGGLE);
+        const record_item *dotItem = first_of(frame, widget_kind::DOT);
+        REQUIRE(check != nullptr);
+        REQUIRE(pinItem != nullptr);
+        REQUIRE(dotItem != nullptr);
+        CHECK(pinItem->bounds.max.x == 330.0f);
+        CHECK(dotItem->bounds.max.x == 310.0f - 8.0f);
+        CHECK(check->bounds.max.x == dotItem->bounds.min.x - 8.0f);
+        const record_item *tag = with_text(frame, "Game");
+        REQUIRE(tag != nullptr);
+        CHECK(tag->text == colour_token::ACCENT);
+        CHECK(tag->role == type_role::MONO);
+        CHECK(tag->bounds.max.x == check->bounds.min.x - 8.0f);
+        CHECK(vertices_in(drawList, colour_of(frame, colour_token::PLAY), dotItem->bounds) > 0);
+        const math::vec2 checkAt = check->bounds.centre();
+        const math::vec2 pinAt = pinItem->bounds.centre();
+
+        // A press on the checkbox is the checkbox's, not the header's: the section stays as it was, collapsed.
+        click(frame, checkAt, body);
+        CHECK(checkPressed);
+        CHECK_FALSE(open);
+        click(frame, pinAt, body);
+        CHECK(pinPressed);
+        CHECK_FALSE(open);
+        // A covered pin never presses.
+        pinPressed = false;
+        pin = pin_state::COVERED;
+        click(frame, pinAt, body);
+        CHECK_FALSE(pinPressed);
+
+        // Without them, none is drawn.
+        const std::function<void()> bare = [] {
+            property_grid grid("inspector");
+            property_section section(grid, "sprite", {.title = "Sprite"});
+        };
+        (void) frame.frame(bare);
+        CHECK(frame.kit().record().count(widget_kind::CHECKBOX) == 0);
+        CHECK(frame.kit().record().count(widget_kind::PIN_TOGGLE) == 0);
+        CHECK(frame.kit().record().count(widget_kind::DOT) == 0);
+        CHECK(frame.kit().record().count(widget_kind::LABEL) == 0);
+        frame.kit().set_metrics(nullptr);
+    }
+}
+
+TEST_SUITE("editor/kit/containers") {
+    TEST_CASE("property_row - its marks: the change dot in play, the persisted fields, the pin's four states") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        row_marks marks = {};
+        bool pinPressed = false;
+        field_mark_flags fieldMarks = field_mark_flags::NONE;
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            property_section section(grid, "transform", {.title = "Transform"});
+            const property_row row(section, "position", {
+              .label = "Position", .marks = marks, .pinLabel = "Pin this value", .changeLabel = "Changed during play",
+            });
+            fieldMarks = row.field_marks();
+            pinPressed = pinPressed || row.pin_pressed();
+            std::array<f32, 3> position = {-1.25f, -0.5f, 0.0f};
+            (void) vector_field("value", position, {.marks = row.field_marks()});
+        };
+        // At rest (editing): no dot, no pin, no mark; the values in their slot.
+        (void) frame.frame(body);
+        const ImGuiWindow *plain = frame.frame(body);
+        const record_item row = recorded(frame, "position");
+        CHECK(frame.kit().record().count(widget_kind::DOT) == 0);
+        CHECK(frame.kit().record().count(widget_kind::PIN_TOGGLE) == 0);
+        CHECK(fieldMarks == field_mark_flags::NONE);
+        const record_item *vector = first_of(frame, widget_kind::VECTOR_FIELD);
+        REQUIRE(vector != nullptr);
+        CHECK(vector->bounds == rect{math::vec2(106.0f, row.bounds.min.y), math::vec2(304.0f, row.bounds.max.y)});
+        CHECK(vertices_in(kit_test::window_draw_list(plain), colour_of(frame, colour_token::PERSIST), row.bounds) == 0);
+
+        // Changed by play and persisted: the 6 px play dot centred in the change slot (x 10 to 16), the persist edge
+        // on every component.
+        marks.changedByPlay = true;
+        marks.persisted = true;
+        const ImGuiWindow *changed = frame.frame(body);
+        const record_item *dot = first_of(frame, widget_kind::DOT);
+        REQUIRE(dot != nullptr);
+        const f32 top = row.bounds.min.y;
+        CHECK(dot->bounds == rect{math::vec2(10.0f, top + 8.0f), math::vec2(16.0f, top + 14.0f)});
+        CHECK(vertices_in(kit_test::window_draw_list(changed), colour_of(frame, colour_token::PLAY), dot->bounds) > 0);
+        CHECK(fieldMarks == field_mark_flags::PERSISTED);
+        usize persisted = 0;
+        for (const record_item &item : frame.kit().record().items()) {
+            persisted += item.kind == widget_kind::NUMBER_FIELD && item.line == colour_token::PERSIST ? 1 : 0;
+        }
+        CHECK(persisted == 3);
+
+        // Pinnable: the pin in the pin slot (x 310 to 330), in each of its states.
+        marks.pinnable = true;
+        (void) frame.frame(body);
+        const record_item *pin = first_of(frame, widget_kind::PIN_TOGGLE);
+        REQUIRE(pin != nullptr);
+        CHECK(pin->bounds.min.x == 310.0f);
+        CHECK(pin->bounds.max.x == 330.0f);
+        CHECK(pin->bounds.centre().y == row.bounds.centre().y);
+        CHECK(frame.kit().record().text_of(*pin) == "Pin this value");
+        CHECK(pin->fill == colour_token::CLEAR);
+        CHECK(pin->text == colour_token::FAINT);
+        marks.pin = pin_state::PINNED;
+        (void) frame.frame(body);
+        CHECK(first_of(frame, widget_kind::PIN_TOGGLE)->fill == colour_token::PERSIST_SOFT);
+        CHECK(first_of(frame, widget_kind::PIN_TOGGLE)->text == colour_token::PERSIST);
+        marks.pin = pin_state::PARTIAL;
+        (void) frame.frame(body);
+        CHECK(first_of(frame, widget_kind::PIN_TOGGLE)->fill == colour_token::CLEAR);
+        CHECK(first_of(frame, widget_kind::PIN_TOGGLE)->text == colour_token::PERSIST);
+        marks.pin = pin_state::COVERED;
+        (void) frame.frame(body);
+        CHECK(first_of(frame, widget_kind::PIN_TOGGLE)->fill == colour_token::PERSIST_SOFT);
+        CHECK(first_of(frame, widget_kind::PIN_TOGGLE)->text == colour_token::PERSIST);
+
+        // pin_pressed reports the pin's press, never a covered one's.
+        const math::vec2 pinAt = pin->bounds.centre();
+        click(frame, pinAt, body);
+        CHECK_FALSE(pinPressed);
+        marks.pin = pin_state::OFF;
+        click(frame, pinAt, body);
+        CHECK(pinPressed);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("property_row - the host of its values: left to right GAP_ROW apart, width 0 the rest, then a note") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        u32 bareId = 0;
+        const std::function<void()> body = [&] {
+            bareId = field_id("count");
+            property_grid grid("inspector");
+            property_section section(grid, "cell", {.title = "CellBehaviour"});
+            {
+                // The mockup's Revealed row: a checkbox, then the inline note.
+                property_row row(section, "revealed", {.label = "Revealed"});
+                (void) checkbox("value", {.checked = true});
+                row.note("changed by play");
+            }
+            {
+                // Two placed values: a measured one, then one that takes the rest.
+                const property_row row(section, "adjacent", {.label = "Adjacent"});
+                i32 adjacent = 2;
+                (void) number_field("count", adjacent, {.width = 60.0f});
+                std::string text = "rest";
+                (void) text_field("rest", text);
+            }
+            // A widget in the section without a rectangle goes on the body's next line, across it.
+            label({.text = "a line of the body"});
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        const record_item revealed = recorded(frame, "revealed");
+        const record_item *check = first_of(frame, widget_kind::CHECKBOX);
+        REQUIRE(check != nullptr);
+        CHECK(check->bounds.min.x == 106.0f);
+        CHECK(check->bounds.width() == 14.0f);
+        CHECK(check->bounds.centre().y == revealed.bounds.centre().y);
+        const record_item *note = with_text(frame, "changed by play");
+        REQUIRE(note != nullptr);
+        CHECK(note->bounds.min.x == 106.0f + 14.0f + 6.0f);
+        CHECK(note->bounds.max.x == 304.0f);
+        CHECK(note->role == type_role::CAPTION);
+        CHECK(note->text == colour_token::FAINT);
+
+        const record_item adjacent = recorded(frame, "adjacent");
+        const record_item *count = frame.kit().record().find("##count");
+        const record_item *rest = frame.kit().record().find("##rest");
+        REQUIRE(count != nullptr);
+        REQUIRE(rest != nullptr);
+        const f32 top = adjacent.bounds.min.y;
+        const f32 bottom = adjacent.bounds.max.y;
+        CHECK(count->bounds == rect{math::vec2(106.0f, top), math::vec2(166.0f, bottom)});
+        CHECK(rest->bounds == rect{math::vec2(172.0f, top), math::vec2(304.0f, bottom)});
+        // The values' ids are scoped under their row: "count" is the row's own.
+        CHECK(count->id != bareId);
+
+        const record_item *line = with_text(frame, "a line of the body");
+        REQUIRE(line != nullptr);
+        CHECK(line->bounds.min.x == 10.0f);
+        CHECK(line->bounds.min.y == adjacent.bounds.max.y + 5.0f);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("property_row - a matrix row of four lines, line() for each, and a read-only or mixed row's marks") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        std::array<rect, 5> lines = {};
+        rect values = {};
+        field_mark_flags readOnly = field_mark_flags::NONE;
+        field_mark_flags mixed = field_mark_flags::NONE;
+        (void) frame.frame([&] {
+            property_grid grid("inspector");
+            property_section section(grid, "matrix", {.title = "Matrix"});
+            {
+                const property_row row(section, "world", {.label = "World", .lines = 4});
+                values = row.values();
+                for (u32 index = 0; index < 5; ++index) {
+                    lines[index] = row.line(index);
+                }
+            }
+            {
+                const property_row row(section, "guid", {.label = "Guid", .readOnly = true});
+                readOnly = row.field_marks();
+            }
+            {
+                const property_row_props props = {.label = "Speed", .marks = {.persisted = true}, .mixed = true};
+                const property_row row(section, "speed", props);
+                mixed = row.field_marks();
+            }
+        });
+        const record_item world = recorded(frame, "world");
+        // Four lines of 22, 5 apart: 103 tall, the label and the marks on the first.
+        CHECK(world.bounds.height() == 22.0f * 4.0f + 5.0f * 3.0f);
+        CHECK(values == rect{math::vec2(106.0f, world.bounds.min.y), math::vec2(304.0f, world.bounds.max.y)});
+        for (u32 index = 0; index < 4; ++index) {
+            CAPTURE(index);
+            CHECK(lines[index].min.y == world.bounds.min.y + 27.0f * static_cast<f32>(index));
+            CHECK(lines[index].height() == 22.0f);
+            CHECK(lines[index].min.x == 106.0f);
+            CHECK(lines[index].max.x == 304.0f);
+        }
+        // An index past the end is the last line.
+        CHECK(lines[4] == lines[3]);
+        CHECK(recorded(frame, "guid").bounds.min.y == world.bounds.max.y + 5.0f);
+        CHECK(readOnly == field_mark_flags::READ_ONLY);
+        CHECK(mixed == (field_mark_flags::PERSISTED | field_mark_flags::MIXED));
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("property_group - a chevron and its label in the label slot, the rows inside indented, collapsing") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const theme &midnight = kit_test::builtin("Midnight");
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        CONJURE_REQUIRE_OK(frame.kit().type().try_rebuild(midnight, 1.0f, folders));
+        bool open = false;
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            property_section section(grid, "script", {.title = "Script"});
+            {
+                const property_group_props props = {.label = "fields", .detail = "2 values", .defaultOpen = true};
+                property_group fields(section, "/fields", props);
+                open = fields.open();
+                if (fields.open()) {
+                    {
+                        const property_row row(section, "/fields/speed", {.label = "speed"});
+                    }
+                    {
+                        const property_group nested(section, "/fields/inner", {.label = "inner", .defaultOpen = true});
+                        if (nested.open()) {
+                            const property_row deep(section, "/fields/inner/x", {.label = "x"});
+                        }
+                    }
+                }
+            }
+            const property_row after(section, "after", {.label = "after"});
+        };
+        (void) frame.frame(body);
+        const ImGuiWindow *window = frame.frame(body);
+        CHECK(open);
+        const record_item group = recorded(frame, "/fields");
+        CHECK(group.kind == widget_kind::PROPERTY_GROUP);
+        CHECK(group.has(item_state_flags::INTERACTIVE));
+        CHECK(frame.kit().record().text_of(group) == "fields 2 values");
+        // The chevron at the label slot's start, the label after it and GAP_ICON_TEXT.
+        const rect chevron = bounds_in(kit_test::window_draw_list(window), colour_of(frame, colour_token::MUTED),
+          rect{math::vec2(22.0f, group.bounds.min.y), math::vec2(32.0f, group.bounds.max.y)});
+        CHECK_FALSE(chevron.empty());
+        // The rows inside: their own ids under the group's, their labels in 14 px per depth; the slots stay.
+        const record_item *speed = with_text(frame, "speed");
+        const record_item *deep = with_text(frame, "x");
+        REQUIRE(speed != nullptr);
+        REQUIRE(deep != nullptr);
+        CHECK(speed->bounds.min.x == 10.0f);
+        CHECK(speed->bounds.min.y == group.bounds.max.y + 5.0f);
+        const record_item after = recorded(frame, "after");
+        CHECK(frame.kit().record().text_of(after) == "after");
+        // Label text positions: depth 0 at 22, depth 1 at 36, depth 2 at 50 (the glyphs start there).
+        const ImDrawList &drawList = kit_test::window_draw_list(window);
+        const theme_colour muted = colour_of(frame, colour_token::MUTED);
+        CHECK(bounds_in(drawList, muted, after.bounds).min.x >= 21.0f);
+        CHECK(bounds_in(drawList, muted, after.bounds).min.x < 24.0f);
+        CHECK(bounds_in(drawList, muted, speed->bounds).min.x >= 35.0f);
+        CHECK(bounds_in(drawList, muted, speed->bounds).min.x < 38.0f);
+        CHECK(bounds_in(drawList, muted, deep->bounds).min.x >= 49.0f);
+        CHECK(bounds_in(drawList, muted, deep->bounds).min.x < 52.0f);
+
+        // A click on the group collapses it and its rows; the row after it moves up.
+        const f32 afterOpen = after.bounds.min.y;
+        click(frame, group.bounds.centre(), body);
+        CHECK_FALSE(open);
+        (void) frame.frame(body);
+        CHECK(with_text(frame, "speed") == nullptr);
+        CHECK(recorded(frame, "after").bounds.min.y < afterOpen);
+        CHECK(recorded(frame, "after").bounds.min.y == recorded(frame, "/fields").bounds.max.y + 5.0f);
+    }
+
+    TEST_CASE("property_reveal - a collapsed section and group open on the way, the row scrolls into view, lit") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 800.0f));
+        // The bundled fonts: the row's label is drawn, over the highlight.
+        const theme &midnight = kit_test::builtin("Midnight");
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        CONJURE_REQUIRE_OK(frame.kit().type().try_rebuild(midnight, 1.0f, folders));
+        property_reveal reveal;
+        const std::function<void()> body = [&] {
+            // The panel's scrolling content: 200 tall, the sections far taller.
+            ImGui::BeginChild("content", ImVec2(INSPECTOR, 200.0f));
+            {
+                property_grid grid("inspector", {.reveal = &reveal});
+                for (const std::string_view key : {"a", "b", "c", "d", "e"}) {
+                    property_section section(grid, key, {.title = key, .defaultOpen = key != "e"});
+                    if (!section.open()) {
+                        continue;
+                    }
+                    for (const std::string_view row : {"one", "two", "three", "four"}) {
+                        const property_row line(section, row, {.label = row});
+                    }
+                    if (key == "e") {
+                        const property_group group(section, "/material", {.label = "material"});
+                        if (group.open()) {
+                            const property_row colour(section, "/material/colour", {.label = "colour"});
+                        }
+                    }
+                }
+            }
+            ImGui::EndChild();
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        ImGuiWindow *content = nullptr;
+        for (ImGuiWindow *window : ImGui::GetCurrentContext()->Windows) {
+            if (std::string_view(window->Name).starts_with("Kit/content_")) {
+                content = window;
+            }
+        }
+        REQUIRE(content != nullptr);
+        CHECK(content->Scroll.y == 0.0f);
+        CHECK(frame.kit().record().find("/material/colour") == nullptr);
+
+        // The section "e" is closed and its group too: both open on the way to the row.
+        reveal.request("e", "/material/colour");
+        CHECK(reveal.pending());
+        (void) frame.frame(body);
+        CHECK_FALSE(reveal.pending());
+        const record_item *target = frame.kit().record().find("/material/colour");
+        REQUIRE(target != nullptr);
+        CHECK(reveal.highlighted() == target->id);
+        // The scroll lands the next frame: the row inside the content's view.
+        (void) frame.frame(body);
+        target = frame.kit().record().find("/material/colour");
+        REQUIRE(target != nullptr);
+        CHECK(content->Scroll.y > 0.0f);
+        CHECK(target->bounds.min.y >= content->InnerRect.Min.y);
+        CHECK(target->bounds.max.y <= content->InnerRect.Max.y);
+        // Lit: a persistSoft band behind the row, reaching 4 across and 2 down past it.
+        const theme_colour band = colour_of(frame, colour_token::PERSIST_SOFT);
+        const rect lit = bounds_in(*content->DrawList, band, target->bounds.inset(-6.0f));
+        CHECK(kit_test::near(lit, target->bounds.inset(-4.0f, -2.0f)));
+        // Painted before the row's label, which lies over it, in text while the band shows (muted has 4.39:1 on
+        // persistSoft in Synthwave, 3.16.12).
+        const theme_colour text = colour_of(frame, colour_token::BODY_TEXT);
+        const usize bandAt = first_written_in(*content->DrawList, band, target->bounds.inset(-6.0f));
+        const usize labelAt = first_written_in(*content->DrawList, text, target->bounds);
+        CHECK(bandAt < labelAt);
+        CHECK(labelAt < static_cast<usize>(content->DrawList->VtxBuffer.Size));
+        // The section and group stay open afterwards.
+        (void) frame.frame(body);
+        CHECK(frame.kit().record().find("/material/colour") != nullptr);
+
+        // A request of a section alone lights its header and scrolls it into view.
+        reveal.request("a");
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        CHECK(reveal.highlighted() == recorded(frame, "a").id);
+        CHECK(content->Scroll.y == 0.0f);
+        CHECK(vertices_in(*content->DrawList, band, recorded(frame, "a").bounds) > 0);
+    }
+
+    TEST_CASE("property_reveal - a request for a part of a row's value is met by that row, a lookalike key is not") {
+        // A row draws its value whole (a vector's components), so an agent's pin of "position.x" ("/position/0") goes
+        // to the row "/position": its key extends the row's as a path does, by '/', '.' or '['.
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        property_reveal reveal;
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector", {.reveal = &reveal});
+            property_section section(grid, "transform", {.title = "Transform"});
+            for (const std::string_view key : {"/positional", "/position", "/scale"}) {
+                const property_row row(section, key, {.label = key});
+            }
+        };
+        (void) frame.frame(body);
+        for (const std::string_view part : {"/position/0", "/position.x", "/position[1]"}) {
+            CAPTURE(part);
+            reveal.request("transform", part);
+            (void) frame.frame(body);
+            CHECK_FALSE(reveal.pending());
+            CHECK(reveal.highlighted() == recorded(frame, "/position").id);
+            reveal.cancel();
+        }
+        // The row itself is still met by its own key, and the row before it, whose key only starts alike, never is.
+        reveal.request("transform", "/positional");
+        (void) frame.frame(body);
+        CHECK(reveal.highlighted() == recorded(frame, "/positional").id);
+        // A key that only starts like a row's ("/positionX" is no part of "/position") meets nothing and is dropped.
+        reveal.cancel();
+        reveal.request("transform", "/positionX");
+        for (u32 frameIndex = 0; frameIndex < REVEAL_PATIENCE; ++frameIndex) {
+            (void) frame.frame(body);
+        }
+        CHECK_FALSE(reveal.pending());
+        CHECK(reveal.highlighted() == 0);
+    }
+
+    TEST_CASE("property_reveal - the highlight holds REVEAL_HOLD_SECONDS, fades over REVEAL_FADE_SECONDS, is gone") {
+        // reveal_strength, pure.
+        CHECK(reveal_strength(-1.0) == 1.0f);
+        CHECK(reveal_strength(0.0) == 1.0f);
+        CHECK(reveal_strength(static_cast<f64>(REVEAL_HOLD_SECONDS)) == 1.0f);
+        const f64 halfway = static_cast<f64>(REVEAL_HOLD_SECONDS) + static_cast<f64>(REVEAL_FADE_SECONDS) * 0.5;
+        CHECK(reveal_strength(halfway) == doctest::Approx(0.5f));
+        CHECK(reveal_strength(static_cast<f64>(REVEAL_HOLD_SECONDS + REVEAL_FADE_SECONDS)) == 0.0f);
+        CHECK(reveal_strength(100.0) == 0.0f);
+        CHECK(reveal_strength(std::numeric_limits<f64>::quiet_NaN()) == 0.0f);
+        CHECK(reveal_strength(std::numeric_limits<f64>::infinity()) == 0.0f);
+
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        property_reveal reveal;
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector", {.reveal = &reveal});
+            property_section section(grid, "transform", {.title = "Transform"});
+            const property_row row(section, "position", {.label = "Position"});
+        };
+        (void) frame.frame(body);
+        reveal.request("transform", "position");
+        const ImGuiWindow *window = frame.frame(body);
+        const u32 id = recorded(frame, "position").id;
+        const theme_colour soft = colour_of(frame, colour_token::PERSIST_SOFT);
+        const rect area = recorded(frame, "position").bounds.inset(-4.0f, -2.0f);
+        CHECK(vertices_in(kit_test::window_draw_list(window), soft, area) > 0);
+        CHECK(reveal.strength(id, ImGui::GetTime()) == 1.0f);
+        CHECK(reveal.strength(id + 1, ImGui::GetTime()) == 0.0f);
+        CHECK(reveal.strength(0, ImGui::GetTime()) == 0.0f);
+        // Halfway through the fade the band is half as opaque.
+        ImGui::GetCurrentContext()->Time += halfway;
+        window = frame.frame(body);
+        theme_colour faded = soft;
+        faded.a = static_cast<u8>(std::lround(static_cast<f32>(soft.a) * reveal.strength(id, ImGui::GetTime())));
+        CHECK(faded.a < soft.a);
+        CHECK(faded.a > 0);
+        CHECK(vertices_in(kit_test::window_draw_list(window), soft, area) == 0);
+        CHECK(vertices_in(kit_test::window_draw_list(window), faded, area) > 0);
+        // Then it is gone.
+        ImGui::GetCurrentContext()->Time += static_cast<f64>(REVEAL_FADE_SECONDS);
+        window = frame.frame(body);
+        CHECK(reveal.strength(id, ImGui::GetTime()) == 0.0f);
+        // No vertex of persistSoft's colour, at any opacity.
+        usize band = 0;
+        for (const ImDrawVert &vertex : kit_test::window_draw_list(window).VtxBuffer) {
+            const ImU32 rgb = vertex.col & IM_COL32(255, 255, 255, 0);
+            band += rgb == IM_COL32(soft.r, soft.g, soft.b, 0) ? 1 : 0;
+        }
+        CHECK(band == 0);
+    }
+
+    TEST_CASE("property_reveal - a target that never shows is dropped after REVEAL_PATIENCE frames, cancel clears") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        property_reveal reveal;
+        bool drawGrid = true;
+        const std::function<void()> body = [&] {
+            if (!drawGrid) {
+                return;
+            }
+            property_grid grid("inspector", {.reveal = &reveal});
+            property_section section(grid, "transform", {.title = "Transform"});
+            const property_row row(section, "position", {.label = "Position"});
+        };
+        (void) frame.frame(body);
+        reveal.request("transform", "missing");
+        for (u32 frameIndex = 0; frameIndex + 1 < REVEAL_PATIENCE; ++frameIndex) {
+            (void) frame.frame(body);
+            CHECK(reveal.pending());
+        }
+        (void) frame.frame(body);
+        CHECK_FALSE(reveal.pending());
+        CHECK(reveal.highlighted() == 0);
+        CHECK(reveal.section() == "transform");
+        CHECK(reveal.row() == "missing");
+
+        // Frames that draw no grid (the panel hidden) do not count: the request waits for the grid.
+        reveal.request("transform", "position");
+        drawGrid = false;
+        for (u32 frameIndex = 0; frameIndex < REVEAL_PATIENCE * 2; ++frameIndex) {
+            (void) frame.frame(body);
+        }
+        CHECK(reveal.pending());
+        drawGrid = true;
+        (void) frame.frame(body);
+        CHECK_FALSE(reveal.pending());
+        CHECK(reveal.highlighted() == recorded(frame, "position").id);
+
+        // A new request replaces the pending one; cancel drops it and the highlight.
+        reveal.request("transform", "missing");
+        reveal.request("other");
+        CHECK(reveal.section() == "other");
+        CHECK(reveal.row().empty());
+        reveal.cancel();
+        CHECK_FALSE(reveal.pending());
+        CHECK(reveal.highlighted() == 0);
+    }
+
+    TEST_CASE("property_grid - a custom block is revealed by its own key and lit behind its contents") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        property_reveal reveal;
+        bool lit = false;
+        const rect block{math::vec2(0.0f, 0.0f), math::vec2(INSPECTOR, 90.0f)};
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector", {.reveal = &reveal});
+            lit = grid.reveal("entity", block);
+            label({.text = "Cell (19)"}, block);
+        };
+        (void) frame.frame(body);
+        CHECK_FALSE(lit);
+        // A request with a row is no block's.
+        reveal.request("entity", "position");
+        (void) frame.frame(body);
+        CHECK_FALSE(lit);
+        CHECK(reveal.pending());
+        reveal.request("entity");
+        const ImGuiWindow *window = frame.frame(body);
+        CHECK(lit);
+        CHECK_FALSE(reveal.pending());
+        CHECK(vertices_in(kit_test::window_draw_list(window), colour_of(frame, colour_token::PERSIST_SOFT), block) > 0);
+        // A grid without a reveal lights nothing.
+        (void) frame.frame([&] {
+            property_grid grid("inspector");
+            CHECK_FALSE(grid.reveal("entity", block));
+            CHECK(grid.width() == INSPECTOR);
+            CHECK(grid.left() == 0.0f);
+            CHECK(grid.pin_column());
+        });
+    }
+
+    TEST_CASE("property_section - note() lines in CAPTION, and a row of a closed section asserts") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        (void) frame.frame([] {
+            property_grid grid("inspector");
+            property_section section(grid, "tag", {.title = "Tag"});
+            section.note("(no editable data)");
+            section.note("could not read it", colour_token::ERR);
+        });
+        const record_item *first = with_text(frame, "(no editable data)");
+        const record_item *second = with_text(frame, "could not read it");
+        REQUIRE(first != nullptr);
+        REQUIRE(second != nullptr);
+        CHECK(first->role == type_role::CAPTION);
+        CHECK(first->text == colour_token::FAINT);
+        CHECK(first->bounds.min == math::vec2(10.0f, 1.0f + 28.0f + 8.0f));
+        CHECK(first->bounds.width() == 320.0f);
+        CHECK(first->bounds.height() == 16.0f);
+        CHECK(second->text == colour_token::ERR);
+        CHECK(second->bounds.min.y == first->bounds.max.y + 5.0f);
+
+        conjure::testing::expect_assert asserts = {};
+        (void) frame.frame([] {
+            property_grid grid("inspector");
+            property_section section(grid, "tag", {.title = "Tag", .defaultOpen = false});
+            if (!section.open()) {
+                const property_row row(section, "position", {.label = "Position"});
+            }
+        });
+        CHECK(asserts.count() == 2);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("property containers - steady frames allocate nothing, and every id of an inspector is unique") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 800.0f));
+        property_reveal reveal;
+        std::array<f32, 3> position = {-1.25f, -0.5f, 0.0f};
+        std::array<f32, 3> colour = {1.0f, 0.8f, 0.6f};
+        std::string texture = "cell_open";
+        usize space = 1;
+        constexpr std::array<std::string_view, 2> SPACES = {"Local", "World"};
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector", {.reveal = &reveal});
+            transform_section(grid, position, true);
+            property_section sprite(grid, "sprite", {.title = "Sprite", .checked = true});
+            if (sprite.open()) {
+                {
+                    const property_row row(sprite, "texture", {.label = "Texture"});
+                    (void) asset_slot("value", texture, {.thumbnail = theme_colour{0xd6, 0xdb, 0xe3, 0xff}});
+                }
+                {
+                    const property_row row(sprite, "colour", {.label = "Colour"});
+                    (void) colour_swatch("value", colour);
+                }
+                {
+                    const property_row row(sprite, "space", {.label = "Space"});
+                    (void) enum_field("value", space, {.names = SPACES});
+                }
+                const property_group group(sprite, "/extra", {.label = "extra", .defaultOpen = true});
+                if (group.open()) {
+                    property_row row(sprite, "/extra/flag", {.label = "flag"});
+                    (void) checkbox("value", {.checked = false});
+                    row.note("changed by play");
+                }
+            }
+        };
+        for (i32 warm = 0; warm < 3; ++warm) {
+            (void) frame.frame(body);
+        }
+        CONJURE_CHECK_NO_ALLOCATIONS((void) frame.frame(body));
+        // Every id the frame recorded is its own (the values of different rows share keys such as "value").
+        std::vector<u32> ids = {};
+        for (const record_item &item : frame.kit().record().items()) {
+            if (item.id != 0) {
+                ids.push_back(item.id);
+            }
+        }
+        std::sort(ids.begin(), ids.end());
+        CHECK(std::adjacent_find(ids.begin(), ids.end()) == ids.end());
+        CHECK(ids.size() > 10);
+    }
+
+    TEST_CASE("property containers - pinColumn false gives the values the pin's slot and gap") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        rect values = {};
+        (void) frame.frame([&] {
+            property_grid grid("inspector", {.pinColumn = false});
+            property_section section(grid, "transform", {.title = "Transform"});
+            const property_row row(section, "position", {.label = "Position", .marks = {.pinnable = true}});
+            values = row.values();
+        });
+        CHECK(values.min.x == 106.0f);
+        CHECK(values.max.x == 330.0f);
+        // No pin slot, so no pin, pinnable or not.
+        CHECK(frame.kit().record().count(widget_kind::PIN_TOGGLE) == 0);
+    }
+
+    TEST_CASE("property_grid - width gives it its own width, and 0, a negative or no finite width the line's") {
+        // A window much wider than the inspector: the grid at the mockup's 340 keeps the inspector's slots.
+        kit_test::kit_test_frame frame(math::vec2(1000.0f, 400.0f));
+        rect header = {};
+        rect values = {};
+        f32 width = 0.0f;
+        math::vec2 below(0.0f);
+        const auto draw = [&](f32 asked) {
+            (void) frame.frame([&] {
+                {
+                    property_grid grid("inspector", {.width = asked});
+                    width = grid.width();
+                    property_section section(grid, "transform", {.title = "Transform"});
+                    header = section.header();
+                    const property_row row(section, "position", {.label = "Position", .marks = {.pinnable = true}});
+                    values = row.values();
+                }
+                below = layout_cursor();
+            });
+        };
+        draw(INSPECTOR);
+        CHECK(width == INSPECTOR);
+        CHECK(header.min.x == 0.0f);
+        CHECK(header.max.x == INSPECTOR);
+        CHECK(values.min.x == 106.0f);
+        CHECK(values.max.x == 304.0f);
+        // What follows the grid starts under it, at the window's left.
+        CHECK(below.x == 0.0f);
+        CHECK(below.y >= header.max.y);
+        constexpr f32 NOT_A_NUMBER = std::numeric_limits<f32>::quiet_NaN();
+        constexpr f32 INFINITE_WIDTH = std::numeric_limits<f32>::infinity();
+        for (const f32 asked : {0.0f, -5.0f, NOT_A_NUMBER, INFINITE_WIDTH}) {
+            CAPTURE(asked);
+            draw(asked);
+            CHECK(width == 1000.0f);
+            CHECK(header.max.x == 1000.0f);
+        }
+    }
+
+    TEST_CASE("property_label_width - a wider label slot at the kit's scale, never under LABEL_WIDTH") {
+        kit_test::kit_test_frame frame;
+        const token_set &tokens = frame.kit().tokens();
+        CHECK(property_label_width(0.0f, tokens) == 78.0f);
+        CHECK(property_label_width(40.0f, tokens) == 78.0f);
+        CHECK(property_label_width(-120.0f, tokens) == 78.0f);
+        CHECK(property_label_width(std::numeric_limits<f32>::quiet_NaN(), tokens) == 78.0f);
+        CHECK(property_label_width(std::numeric_limits<f32>::infinity(), tokens) == 78.0f);
+        CHECK(property_label_width(140.0f, tokens) == 140.0f);
+        CHECK(property_label_width(140.4f, tokens) == 140.0f);
+        // At 150 %: the width scaled and rounded, LABEL_WIDTH scaled as the floor.
+        frame.kit().apply_theme(kit_test::builtin("Midnight"), 1.5f);
+        const token_set &large = frame.kit().tokens();
+        CHECK(property_label_width(140.0f, large) == 210.0f);
+        CHECK(property_label_width(0.0f, large) == large.px(metric::LABEL_WIDTH));
+        CHECK(property_label_width(60.0f, large) == large.px(metric::LABEL_WIDTH));
+
+        // arrange_property_row with it: the label slot widens, the values start after it and take what is left.
+        frame.kit().apply_theme(kit_test::builtin("Midnight"), 1.0f);
+        const rect row{math::vec2(10.0f, 40.0f), math::vec2(330.0f, 62.0f)};
+        const property_row_slots slots = arrange_property_row(row, true, frame.kit().tokens(), 140.0f);
+        CHECK(slots.label == rect{math::vec2(22.0f, 40.0f), math::vec2(162.0f, 62.0f)});
+        CHECK(slots.values == rect{math::vec2(168.0f, 40.0f), math::vec2(304.0f, 62.0f)});
+        CHECK(slots.pin == rect{math::vec2(310.0f, 40.0f), math::vec2(330.0f, 62.0f)});
+        CHECK(arrange_property_row(row, true, frame.kit().tokens(), 20.0f) ==
+              arrange_property_row(row, true, frame.kit().tokens()));
+    }
+
+    TEST_CASE("property_grid - labelWidth widens every row's and group's label slot, 0 keeps LABEL_WIDTH") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        // The bundled fonts, so the group's texts are drawn.
+        const theme &midnight = kit_test::builtin("Midnight");
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        CONJURE_REQUIRE_OK(frame.kit().type().try_rebuild(midnight, 1.0f, folders));
+        property_row_slots rowSlots = {};
+        f32 gridLabel = 0.0f;
+        const ImGuiWindow *window = nullptr;
+        const auto draw = [&](f32 labelWidth) {
+            window = frame.frame([&] {
+                property_grid grid("settings", {.width = INSPECTOR, .pinColumn = false, .labelWidth = labelWidth});
+                gridLabel = grid.label_width();
+                property_section section(grid, "time", {.title = "Time"});
+                {
+                    const property_row row(section, "steps", {.label = "Max fixed steps per frame"});
+                    rowSlots = row.slots();
+                }
+                const property_group group(section, "layers", {.label = "Layers", .detail = "3 items"});
+            });
+        };
+        const auto group_area = [&frame]() {
+            for (const record_item &item : frame.kit().record().items()) {
+                if (item.kind == widget_kind::PROPERTY_GROUP) {
+                    return item.bounds;
+                }
+            }
+            FAIL("no group recorded");
+            return rect{};
+        };
+        draw(0.0f);
+        CHECK(gridLabel == 78.0f);
+        CHECK(rowSlots.label.width() == 78.0f);
+        const f32 restValues = rowSlots.values.min.x;
+        // The group's detail ("3 items", muted) starts in the values slot, right after the 78 px label.
+        const rect group = group_area();
+        const rect between{math::vec2(restValues, group.min.y), math::vec2(restValues + 60.0f, group.max.y)};
+        const theme_colour muted = colour_of(frame, colour_token::MUTED);
+        CHECK(vertices_in(kit_test::window_draw_list(window), muted, between) > 0);
+
+        draw(150.0f);
+        CHECK(gridLabel == 150.0f);
+        CHECK(rowSlots.label.width() == 150.0f);
+        CHECK(rowSlots.values.min.x == restValues + 72.0f);
+        CHECK(rowSlots.values.max.x == INSPECTOR - 10.0f);
+        // The group's label slot widened with the rows': its detail starts past that band, its short label before it.
+        CHECK(vertices_in(kit_test::window_draw_list(window), muted, between) == 0);
+        const rect moved{math::vec2(restValues + 72.0f, group.min.y), math::vec2(INSPECTOR, group.max.y)};
+        CHECK(vertices_in(kit_test::window_draw_list(window), muted, moved) > 0);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("to_string - pin states and overlay corners") {
+        CHECK(to_string(pin_state::OFF) == "off");
+        CHECK(to_string(pin_state::PINNED) == "pinned");
+        CHECK(to_string(pin_state::COVERED) == "covered");
+        CHECK(to_string(pin_state::PARTIAL) == "partial");
+        CHECK(to_string(static_cast<pin_state>(200)).empty());
+        CHECK(to_string(overlay_corner::TOP_LEFT) == "top_left");
+        CHECK(to_string(overlay_corner::TOP_RIGHT) == "top_right");
+        CHECK(to_string(overlay_corner::BOTTOM_LEFT) == "bottom_left");
+        CHECK(to_string(overlay_corner::BOTTOM_RIGHT) == "bottom_right");
+        CHECK(to_string(static_cast<overlay_corner>(200)).empty());
+    }
+
+    TEST_CASE("place_overlay and arrange_overlay - corners and offsets scaled, lines, gaps and trailing spans") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        const token_set &tokens = frame.kit().tokens();
+        const rect picture{math::vec2(263.0f, 130.0f), math::vec2(1259.0f, 606.0f)};
+        const math::vec2 size(120.0f, 30.0f);
+        CHECK(place_overlay({picture, overlay_corner::TOP_LEFT, {12.0f, 12.0f}}, size, tokens).min ==
+          math::vec2(275.0f, 142.0f));
+        CHECK(place_overlay({picture, overlay_corner::TOP_RIGHT, {12.0f, 12.0f}}, size, tokens).min ==
+          math::vec2(1259.0f - 12.0f - 120.0f, 142.0f));
+        CHECK(place_overlay({picture, overlay_corner::BOTTOM_LEFT, {12.0f, 10.0f}}, size, tokens).min ==
+          math::vec2(275.0f, 606.0f - 10.0f - 30.0f));
+        const rect corner = place_overlay({picture, overlay_corner::BOTTOM_RIGHT, {12.0f, 10.0f}}, size, tokens);
+        CHECK(corner.max == math::vec2(1259.0f - 12.0f, 606.0f - 10.0f));
+        CHECK(corner.size() == size);
+        // An offset that is no number is none; at 150 % the offset scales.
+        const f32 nan = std::numeric_limits<f32>::quiet_NaN();
+        CHECK(place_overlay({picture, overlay_corner::TOP_LEFT, {nan, 4.0f}}, size, tokens).min ==
+          math::vec2(263.0f, 134.0f));
+        frame.kit().apply_theme(kit_test::builtin("Midnight"), 1.5f);
+        CHECK(place_overlay({picture, overlay_corner::TOP_LEFT, {12.0f, 12.0f}}, size, frame.kit().tokens()).min ==
+          math::vec2(281.0f, 148.0f));
+        frame.kit().apply_theme(kit_test::builtin("Midnight"), 1.0f);
+
+        // Four lines of MONO_SMALL (16 tall), 3 apart, padded 10 8: the stats card.
+        const std::array<overlay_span, 4> stats = {
+            overlay_span{.text = "frame 1284 sim 21.40 s"},
+            overlay_span{.text = "cpu 1.21 ms", .lineBreak = true},
+            overlay_span{.text = "draw calls 3 sprites 66", .lineBreak = true},
+            overlay_span{.text = "entities 67", .lineBreak = true},
+        };
+        const overlay_arrangement card = arrange_overlay(stats, math::vec2(10.0f, 8.0f), 3.0f, 0.0f, metrics, tokens);
+        const f32 cell = 11.0f * 0.6f;
+        CHECK(card.count == 4);
+        // Rounded up to whole pixels, so an overlay's edges both land on them.
+        CHECK(card.size == math::vec2(std::ceil(23.0f * cell + 20.0f), 16.0f * 4.0f + 3.0f * 3.0f + 16.0f));
+        CHECK(card.spans[0].min == math::vec2(10.0f, 8.0f));
+        CHECK(card.spans[1].min == math::vec2(10.0f, 8.0f + 19.0f));
+        CHECK(card.spans[3].min == math::vec2(10.0f, 8.0f + 57.0f));
+
+        // One line: spans GAP_ROW apart, an icon ICON_STATUS and GAP_ICON_TEXT before its text; trailing spans to the
+        // right edge of a wider overlay.
+        const std::array<overlay_span, 3> line = {
+            overlay_span{.text = "Prefab", .role = type_role::BODY},
+            overlay_span{.text = "prefabs/cell", .icon = "entity.prefab"},
+            overlay_span{.text = "2 overrides", .role = type_role::BODY, .trailing = true},
+        };
+        const overlay_arrangement banner = arrange_overlay(line, math::vec2(8.0f, 5.0f), 0.0f, 320.0f, metrics, tokens);
+        CHECK(banner.size.x == 320.0f);
+        CHECK(banner.spans[0].min.x == 8.0f);
+        CHECK(banner.spans[1].min.x == 8.0f + 6.0f * 12.0f * 0.6f + 6.0f);
+        CHECK(banner.spans[1].width() == doctest::Approx(11.0f + 4.0f + 12.0f * cell));
+        CHECK(banner.spans[2].max.x == 320.0f - 8.0f);
+        // Each span centred on its line, which is as tall as its tallest (the path's MONO_SMALL, 16).
+        CHECK(banner.size.y == 16.0f + 10.0f);
+        CHECK(banner.spans[1].centre().y == doctest::Approx(banner.spans[0].centre().y).epsilon(0.05));
+
+        // More spans than an overlay holds are left out; none gives an empty overlay of its padding.
+        std::array<overlay_span, MAX_OVERLAY_SPANS + 2> many = {};
+        CHECK(arrange_overlay(many, math::vec2(1.0f), 0.0f, 0.0f, metrics, tokens).count == MAX_OVERLAY_SPANS);
+        CHECK(arrange_overlay({}, math::vec2(4.0f, 2.0f), 0.0f, 0.0f, metrics, tokens).size == math::vec2(8.0f, 4.0f));
+    }
+
+    TEST_CASE("overlay_card - the stats card and the cursor chip at their corners on the overlay fill, no item") {
+        kit_test::kit_test_frame frame(math::vec2(1000.0f, 600.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        const rect picture{math::vec2(100.0f, 50.0f), math::vec2(900.0f, 550.0f)};
+        math::vec2 before(0.0f);
+        math::vec2 after(0.0f);
+        const ImGuiWindow *window = frame.frame([&] {
+            before = layout_cursor();
+            {
+                overlay_card stats("stats", {.anchor = {picture, overlay_corner::TOP_LEFT, {12.0f, 12.0f}}});
+                stats.span({.text = "frame 1284 sim 21.40 s"});
+                stats.span({.text = "entities 67", .lineBreak = true});
+            }
+            {
+                overlay_card chip("cursor", {
+                  .anchor = {picture, overlay_corner::BOTTOM_LEFT, {12.0f, 10.0f}}, .look = overlay_look::CHIP,
+                });
+                chip.span({.text = "cursor -1.25, 0.75"});
+                chip.span({.text = "zoom 100%", .colour = colour_token::MUTED});
+            }
+            after = layout_cursor();
+        });
+        // Over the picture: the layout cursor is where it was.
+        CHECK(after == before);
+        const record_item stats = recorded(frame, "stats");
+        CHECK(stats.kind == widget_kind::OVERLAY);
+        CHECK(stats.fill == colour_token::OVERLAY);
+        CHECK_FALSE(stats.has(item_state_flags::HOVERED));
+        CHECK(stats.bounds.min == math::vec2(112.0f, 62.0f));
+        CHECK(stats.bounds.height() == 8.0f + 16.0f + 3.0f + 16.0f + 8.0f);
+        const record_item chip = recorded(frame, "cursor");
+        CHECK(chip.bounds.min.x == 112.0f);
+        CHECK(chip.bounds.max.y == 540.0f);
+        CHECK(chip.bounds.height() == 4.0f + 16.0f + 4.0f);
+        const record_item *zoom = with_text(frame, "zoom 100%");
+        REQUIRE(zoom != nullptr);
+        CHECK(zoom->kind == widget_kind::LABEL);
+        CHECK(zoom->text == colour_token::MUTED);
+        CHECK(zoom->role == type_role::MONO_SMALL);
+        // Its padding: 8 at least, the size rounded up to whole pixels.
+        CHECK(zoom->bounds.max.x <= chip.bounds.max.x - 8.0f);
+        CHECK(zoom->bounds.max.x > chip.bounds.max.x - 9.0f);
+        // The overlay fill, rounded RADIUS_GROUP for the card and RADIUS_CONTROL for the chip (both inside), and
+        // the 1 px line edge on its outermost pixels (the v8 images: the fill alone vanished on an empty picture).
+        // A chip's fill is the overlay colour made opaque (phase 5: the camera frame's dashes showed through the
+        // cursor chip at the mockup's 82 %); a card's is the theme's overlay, translucent as the mockup's stats card
+        // (the review of phase 5: every card was opaque, so the Theme editor's overlay alpha reached none of them).
+        const ImDrawList &drawList = kit_test::window_draw_list(window);
+        const theme_colour translucent = colour_of(frame, colour_token::OVERLAY);
+        REQUIRE(translucent.a < 255);
+        theme_colour overlay = translucent;
+        overlay.a = 255;
+        const theme_colour line = colour_of(frame, colour_token::LINE);
+        CHECK(kit_test::near(bounds_in(drawList, translucent, stats.bounds.inset(-1.0f)), stats.bounds));
+        CHECK(kit_test::near(bounds_in(drawList, overlay, chip.bounds.inset(-1.0f)), chip.bounds));
+        CHECK(vertices_in(drawList, overlay, stats.bounds.inset(-1.0f)) == 0);
+        CHECK(vertices_in(drawList, translucent, chip.bounds.inset(-1.0f)) == 0);
+        CHECK(stats.line == colour_token::LINE);
+        CHECK(chip.line == colour_token::LINE);
+        CHECK(kit_test::near(bounds_in(drawList, line, stats.bounds.inset(-1.0f)), stats.bounds));
+        CHECK(kit_test::near(bounds_in(drawList, line, chip.bounds.inset(-1.0f)), chip.bounds));
+        // Past the rounded corners nothing inside is in the line's colour: an edge, not a second fill.
+        CHECK(vertices_in(drawList, line, stats.bounds.inset(10.0f)) == 0);
+
+        // A card holds MAX_OVERLAY_SPANS spans; one more asserts and is dropped.
+        conjure::testing::expect_assert asserts = {};
+        (void) frame.frame([&] {
+            overlay_card full("full", {.anchor = {picture}});
+            for (usize index = 0; index <= MAX_OVERLAY_SPANS; ++index) {
+                full.span({.text = "x", .lineBreak = true});
+            }
+        });
+        CHECK(asserts.count() == 1);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("banner - the prefab banner across the line with its edge, the play banner at its corner") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 600.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        const rect picture{math::vec2(0.0f, 200.0f), math::vec2(INSPECTOR, 600.0f)};
+        math::vec2 below(0.0f);
+        const ImGuiWindow *window = frame.frame([&] {
+            {
+                banner prefab("prefab", {.emphasis = tone::PREFAB});
+                prefab.span({
+                  .text = "Prefab", .icon = "entity.prefab", .role = type_role::BODY, .colour = colour_token::STRONG,
+                });
+                prefab.span({.text = "prefabs/cell", .role = type_role::MONO, .colour = colour_token::ACCENT});
+                prefab.span({
+                  .text = "2 overrides", .role = type_role::BODY, .colour = colour_token::MUTED, .trailing = true,
+                });
+            }
+            below = layout_cursor();
+            {
+                const overlay_anchor corner = {picture, overlay_corner::BOTTOM_RIGHT, {12.0f, 10.0f}};
+                banner play("play", {.emphasis = tone::PLAY, .anchor = corner});
+                play.span({.text = "Play mode: changes are discarded on Stop, except", .role = type_role::CAPTION,
+                  .colour = colour_token::PLAY_TEXT});
+                play.span({.text = "4 persisted", .icon = "persist.pin", .role = type_role::CAPTION,
+                  .colour = colour_token::PERSIST, .lineBreak = true});
+            }
+        });
+        const record_item prefab = recorded(frame, "prefab");
+        // In the flow: across the line, the mockup's 28 px (PREFAB_BANNER_HEIGHT; the text's line and padding 5 above
+        // and below give 25), its spans centred in it.
+        CHECK(prefab.bounds == rect{math::vec2(0.0f, 0.0f), math::vec2(INSPECTOR, 28.0f)});
+        CHECK(prefab.fill == colour_token::PREFAB_SOFT);
+        CHECK(prefab.line == colour_token::PREFAB_LINE);
+        CHECK(below.y == prefab.bounds.max.y);
+        const record_item *overrides = with_text(frame, "2 overrides");
+        REQUIRE(overrides != nullptr);
+        CHECK(overrides->bounds.max.x == INSPECTOR - 8.0f);
+        const record_item *path = with_text(frame, "prefabs/cell");
+        REQUIRE(path != nullptr);
+        CHECK(path->text == colour_token::ACCENT);
+        const ImDrawList &drawList = kit_test::window_draw_list(window);
+        CHECK(vertices_in(drawList, colour_of(frame, colour_token::PREFAB_LINE), prefab.bounds) > 0);
+
+        // Anchored: as wide as its spans, one line (a line break is ignored), on the play fill without an edge.
+        const record_item play = recorded(frame, "play");
+        CHECK(play.fill == colour_token::PLAY_SOFT);
+        CHECK(play.line == colour_token::CLEAR);
+        CHECK(play.bounds.max == math::vec2(INSPECTOR - 12.0f, 590.0f));
+        CHECK(play.bounds.height() == 4.0f + 16.0f + 4.0f);
+        const record_item *persisted = with_text(frame, "4 persisted");
+        REQUIRE(persisted != nullptr);
+        CHECK(persisted->bounds.max.x <= play.bounds.max.x - 10.0f);
+        CHECK(persisted->bounds.max.x > play.bounds.max.x - 11.0f);
+        CHECK(persisted->bounds.centre().y == doctest::Approx(play.bounds.centre().y));
+        const rect pinned = persisted->bounds.inset(-15.0f, 0.0f);
+        CHECK(vertices_in(drawList, colour_of(frame, colour_token::PERSIST), pinned) > 0);
+        CHECK(banner_padding(tone::PLAY, frame.kit().tokens()) == math::vec2(10.0f, 4.0f));
+        CHECK(banner_padding(tone::PREFAB, frame.kit().tokens()) == math::vec2(8.0f, 5.0f));
+        CHECK(banner_padding(tone::ACCENT, frame.kit().tokens()) == math::vec2(8.0f, 5.0f));
+
+        // In a section, the banner takes the body's next line.
+        (void) frame.frame([&] {
+            property_grid grid("inspector");
+            property_section section(grid, "entity", {.title = "Entity"});
+            banner prefabInside("inside", {.emphasis = tone::PREFAB});
+            prefabInside.span({.text = "Prefab", .role = type_role::BODY});
+        });
+        CHECK(recorded(frame, "inside").bounds.min.x == 10.0f);
+        CHECK(recorded(frame, "inside").bounds.width() == 320.0f);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("picture - the backdrop, the texture and the play border, a surface every button holds, NONE no hover") {
+        kit_test::kit_test_frame frame(math::vec2(800.0f, 600.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        constexpr u64 TEXTURE = 0x1234u;
+        picture_props props = {.texture = TEXTURE};
+        picture_reply reply = {};
+        const rect area{math::vec2(100.0f, 50.0f), math::vec2(500.0f, 350.0f)};
+        const std::function<void()> body = [&] {
+            reply = picture("scene", props, area);
+        };
+        (void) frame.frame(body);
+        const ImGuiWindow *window = frame.frame(body);
+        const ImDrawList &drawList = kit_test::window_draw_list(window);
+        bool textured = false;
+        for (const ImDrawCmd &command : drawList.CmdBuffer) {
+            textured = textured || static_cast<u64>(command.GetTexID()) == TEXTURE;
+        }
+        CHECK(textured);
+        CHECK(reply.bounds == area);
+        CHECK(recorded(frame, "scene").kind == widget_kind::PICTURE);
+        // NONE: passive and never hovered, even with the pointer on it.
+        frame.set_mouse(area.centre(), false);
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        CHECK_FALSE(reply.hovered);
+        CHECK_FALSE(recorded(frame, "scene").has(item_state_flags::INTERACTIVE));
+
+        // A surface: hovered, held by the right button too, pressed on release, and out of keyboard navigation.
+        props.input = picture_input::SURFACE;
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        CHECK(reply.hovered);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        (void) frame.frame(body);
+        CHECK(reply.held);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        (void) frame.frame(body);
+        CHECK(reply.pressed);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Middle, true);
+        (void) frame.frame(body);
+        CHECK(reply.held);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Middle, false);
+        (void) frame.frame(body);
+        frame.set_mouse(math::vec2(5.0f, 5.0f), false);
+        (void) frame.frame(body);
+
+        // The backdrops: the theme's viewport fill, black (data), or none; no texture, no image.
+        props = {.texture = 0, .backdrop = picture_backdrop::BLACK, .playBorder = true};
+        window = frame.frame(body);
+        const ImDrawList &black = kit_test::window_draw_list(window);
+        CHECK(kit_test::count_vertices(black, theme_colour{0, 0, 0, 255}) > 0);
+        for (const ImDrawCmd &command : black.CmdBuffer) {
+            CHECK(static_cast<u64>(command.GetTexID()) != TEXTURE);
+        }
+        // The play border: OVERLINE of play inside the edge.
+        const rect border = kit_test::vertex_bounds(black, colour_of(frame, colour_token::PLAY));
+        // A 2 px line is drawn from ImGui's line texture: its fringe vertices lie a pixel out, transparent there.
+        CHECK(kit_test::near(border, area, 1.5f));
+        CHECK(recorded(frame, "scene").line == colour_token::PLAY);
+        props = {.backdrop = picture_backdrop::NONE};
+        window = frame.frame(body);
+        CHECK(kit_test::count_vertices(kit_test::window_draw_list(window), theme_colour{0, 0, 0, 255}) == 0);
+        CHECK(kit_test::count_vertices(kit_test::window_draw_list(window), colour_of(frame, colour_token::PLAY)) == 0);
+
+        // Without a rectangle it fills the rest of the content region.
+        (void) frame.frame([&] {
+            label({.text = "above"});
+            reply = picture("rest", {});
+        });
+        CHECK(reply.bounds.min.x == 0.0f);
+        CHECK(reply.bounds.max == math::vec2(800.0f, 600.0f));
+        CHECK(reply.bounds.min.y > 0.0f);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("screen - no frame: the global window border draws no line2 around the work area") {
+        kit_test::kit_test_frame frame(math::vec2(800.0f, 600.0f));
+        // The style the unmigrated panels keep has a 1 px window border.
+        ImGui::GetStyle().WindowBorderSize = 1.0f;
+        const std::function<void()> body = [] {
+            {
+                const viewport_bar top("##top_bar", bar_edge::TOP, 27.0f);
+            }
+            // The test frame pushes a border of 0 around its body: the editor's style, with its border, around the
+            // screen.
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+            {
+                const screen shown("Start###kit_test_borderless", {.columnWidth = 400.0f});
+                label({.text = "Open a project"});
+            }
+            ImGui::PopStyleVar();
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        const ImGuiWindow *window = ImGui::FindWindowByName("Start###kit_test_borderless");
+        REQUIRE(window != nullptr);
+        CHECK(window->WindowBorderSize == 0.0f);
+        // ImGui draws a window's border in Border, line2: none at the screen's edges, the rule under the bar above
+        // included.
+        const ImU32 border = ImGui::GetColorU32(ImGuiCol_Border);
+        usize edges = 0;
+        for (const ImDrawVert &vertex : window->DrawList->VtxBuffer) {
+            edges += vertex.col == border ? 1 : 0;
+        }
+        CHECK(edges == 0);
+        // The style outside the screen keeps its border.
+        CHECK(ImGui::GetStyle().WindowBorderSize == 1.0f);
+    }
+
+    TEST_CASE("containers - no canary or stock item in the inspector, overlays, pictures, six themes, 100 and 150 % "
+      "[kit_conformance]") {
+        kit_test::kit_test_frame frame(math::vec2(1600.0f, 900.0f));
+        frame.kit().set_canary_enabled(true);
+        (void) frame.frame([] {});
+        kit_test::kit_probe_scope probe;
+        property_reveal reveal;
+        std::array<f32, 3> position = {-1.25f, -0.5f, 0.0f};
+        constexpr std::array<std::string_view, 6> THEMES = {
+            "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
+        };
+        const std::function<void()> body = [&] {
+            const stock_canary_scope canary;
+            ImGui::BeginChild("inspector", ImVec2(INSPECTOR, 600.0f));
+            {
+                property_grid grid("inspector", {.reveal = &reveal});
+                transform_section(grid, position, true);
+                property_section_props props = {.title = "Sprite", .icon = "component.sprite", .tag = "Game"};
+                props.checked = true;
+                props.marks = {.changedByPlay = true, .pinnable = true, .pin = pin_state::COVERED};
+                property_section sprite(grid, "sprite", props);
+                if (sprite.open()) {
+                    sprite.note("(no editable data)");
+                    const property_group group(sprite, "/a", {
+                      .label = "a", .detail = "2", .marks = {.pinnable = true, .pin = pin_state::PARTIAL},
+                      .defaultOpen = true,
+                    });
+                    if (group.open()) {
+                        property_row row(sprite, "/a/b", {.label = "b", .marks = {.pinnable = true}});
+                        row.note("changed by play");
+                    }
+                }
+            }
+            ImGui::EndChild();
+            const rect area{math::vec2(400.0f, 0.0f), math::vec2(1400.0f, 600.0f)};
+            (void) picture("scene", {.input = picture_input::SURFACE, .playBorder = true}, area);
+            {
+                overlay_card stats("stats", {.anchor = {area}});
+                stats.span({.text = "frame 1284"});
+            }
+            {
+                const overlay_anchor corner = {area, overlay_corner::BOTTOM_RIGHT};
+                banner play("play", {.emphasis = tone::PLAY, .anchor = corner});
+                play.span({.text = "4 persisted", .icon = "persist.pin", .colour = colour_token::PERSIST});
+            }
+        };
+        for (const f32 scale : {1.0f, 1.5f}) {
+            for (const std::string_view name : THEMES) {
+                CAPTURE(name);
+                CAPTURE(scale);
+                frame.kit().apply_theme(kit_test::builtin(name), scale);
+                (void) frame.frame(body);
+                reveal.request("transform", "position");
+                probe.reset();
+                (void) frame.frame(body);
+                CHECK(frame.last_canary().vertices == 0);
+                CHECK(probe.stock_items() == 0);
+                CHECK(probe.kit_items() > 0);
+            }
+        }
+    }
+}
+
+TEST_SUITE("editor/kit/containers") {
+    TEST_CASE("property_section - the header and a group row are ghosts: hovered and focused step, held, disabled") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        item_state_flags look = item_state_flags::NONE;
+        bool disabled = false;
+        const std::function<void()> body = [&] {
+            const disabled_scope off(disabled);
+            const state_preview_scope preview(look);
+            property_grid grid("inspector");
+            property_section section(grid, "script", {.title = "Script"});
+            if (section.open()) {
+                const property_group group(section, "/fields", {.label = "fields", .defaultOpen = true});
+            }
+        };
+        // At rest: head and a clear row, strong and muted.
+        (void) frame.frame(body);
+        CHECK(recorded(frame, "script").fill == colour_token::HEAD);
+        CHECK(recorded(frame, "script").text == colour_token::STRONG);
+        CHECK(recorded(frame, "/fields").fill == colour_token::CLEAR);
+        CHECK(recorded(frame, "/fields").text == colour_token::MUTED);
+        // Hovered or focused: the ghost's hovered fill; held: its held fill (the one state rule).
+        for (const item_state_flags state : {item_state_flags::HOVERED, item_state_flags::FOCUSED}) {
+            look = state;
+            (void) frame.frame(body);
+            CHECK(recorded(frame, "script").fill == colour_token::GHOST_HOVERED);
+            CHECK(recorded(frame, "/fields").fill == colour_token::GHOST_HOVERED);
+        }
+        look = item_state_flags::HOVERED | item_state_flags::HELD;
+        (void) frame.frame(body);
+        CHECK(recorded(frame, "script").fill == colour_token::GHOST_HELD);
+        CHECK(recorded(frame, "/fields").fill == colour_token::GHOST_HELD);
+        // Disabled: no step, the content dimmed.
+        look = item_state_flags::NONE;
+        disabled = true;
+        (void) frame.frame(body);
+        CHECK(recorded(frame, "script").fill == colour_token::HEAD);
+        CHECK(recorded(frame, "script").text == colour_token::DISABLED_TEXT);
+        CHECK(recorded(frame, "/fields").fill == colour_token::CLEAR);
+        CHECK(recorded(frame, "/fields").text == colour_token::DISABLED_TEXT);
+        // A disabled header never toggles, by the pointer or an activation.
+        ImGui::ActivateItemByID(recorded(frame, "script").id);
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        CHECK(keyed(frame, "/fields") == 1);
+        click(frame, recorded(frame, "script").bounds.centre(), body);
+        (void) frame.frame(body);
+        CHECK(keyed(frame, "/fields") == 1);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("property_group - an activation toggles it, Left closes and Right opens it, kept per id") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        bool open = false;
+        bool focus = false;
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            property_section section(grid, "script", {.title = "Script"});
+            if (!section.open()) {
+                return;
+            }
+            const property_group group(section, "/fields", {.label = "fields", .defaultOpen = true});
+            open = group.open();
+            if (focus) {
+                ImGuiWindow *window = ImGui::GetCurrentWindowRead();
+                // The group's own id: its key in the section's scope (the group scopes what follows under it).
+                const record_item *row = frame.kit().record().find("/fields");
+                REQUIRE(row != nullptr);
+                ImGui::SetFocusID(row->id, window);
+                ImGui::FocusWindow(window);
+                ImGui::GetCurrentContext()->NavCursorVisible = true;
+                focus = false;
+            }
+        };
+        (void) frame.frame(body);
+        CHECK(open);
+        ImGui::ActivateItemByID(recorded(frame, "/fields").id);
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        CHECK_FALSE(open);
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        focus = true;
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        press_key(frame, ImGuiKey_RightArrow, body);
+        CHECK(open);
+        press_key(frame, ImGuiKey_LeftArrow, body);
+        CHECK_FALSE(open);
+        CHECK(ImGui::GetCurrentContext()->NavId == recorded(frame, "/fields").id);
+    }
+
+    TEST_CASE("overlays and pictures - steady frames of the cards, banners and a picture allocate nothing") {
+        kit_test::kit_test_frame frame(math::vec2(1000.0f, 600.0f));
+        const rect area{math::vec2(100.0f, 50.0f), math::vec2(900.0f, 550.0f)};
+        const std::function<void()> body = [&] {
+            (void) picture("scene", {.texture = 0x1234u, .input = picture_input::SURFACE, .playBorder = true}, area);
+            {
+                overlay_card stats("stats", {.anchor = {area}});
+                stats.span({.text = "frame 1284 sim 21.40 s"});
+                stats.span({.text = "entities 67", .lineBreak = true});
+            }
+            {
+                const overlay_anchor corner = {area, overlay_corner::BOTTOM_RIGHT, {12.0f, 10.0f}};
+                banner play("play", {.emphasis = tone::PLAY, .anchor = corner});
+                play.span({.text = "Play mode", .role = type_role::CAPTION});
+                play.span({.text = "4 persisted", .icon = "persist.pin", .colour = colour_token::PERSIST});
+            }
+            banner prefab("prefab");
+            prefab.span({.text = "Prefab", .role = type_role::BODY});
+            prefab.span({.text = "2 overrides", .trailing = true});
+        };
+        for (i32 warm = 0; warm < 3; ++warm) {
+            (void) frame.frame(body);
+        }
+        CONJURE_CHECK_NO_ALLOCATIONS((void) frame.frame(body));
+    }
+
+    TEST_CASE("regression - phase3a props-3 a card and a banner over a surface leave the pointer to the picture") {
+        kit_test::kit_test_frame frame(math::vec2(800.0f, 600.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        picture_reply reply = {};
+        const rect area{math::vec2(0.0f, 0.0f), math::vec2(640.0f, 300.0f)};
+        const std::function<void()> body = [&] {
+            reply = picture("scene", {.input = picture_input::SURFACE}, area);
+            {
+                overlay_card stats("stats", {.anchor = {.area = area}});
+                stats.span({.text = "60 fps  1.2 ms"});
+            }
+            banner play("play", {.emphasis = tone::PLAY, .anchor = overlay_anchor{area, overlay_corner::BOTTOM_RIGHT}});
+            play.span({.text = "Playing", .colour = colour_token::PLAY_TEXT});
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        for (const std::string_view key : {std::string_view("stats"), std::string_view("play")}) {
+            CAPTURE(key);
+            const math::vec2 on = recorded(frame, key).bounds.centre();
+            frame.set_mouse(on, false);
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            CHECK(reply.hovered);
+            CHECK_FALSE(recorded(frame, key).has(item_state_flags::HOVERED));
+            frame.set_mouse(on, true);
+            (void) frame.frame(body);
+            CHECK(reply.held);
+            frame.set_mouse(on, false);
+            (void) frame.frame(body);
+            CHECK(reply.pressed);
+        }
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("regression - phase3a props-4 a card's and a banner's key are copied: a temporary key keys them") {
+        kit_test::kit_test_frame frame(math::vec2(800.0f, 600.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        const rect area{math::vec2(0.0f, 0.0f), math::vec2(640.0f, 300.0f)};
+        // Longer than any short-string buffer, so the temporary's text lives on the heap and is freed at once.
+        const std::string stem = "scene-view-overlay-with-a-long-name-";
+        (void) frame.frame([&] {
+            overlay_card stats(stem + "stats", {.anchor = {.area = area}});
+            stats.span({.text = "60 fps"});
+            banner play(stem + "play", {.emphasis = tone::PLAY, .anchor = overlay_anchor{area}});
+            play.span({.text = "Playing"});
+        });
+        CHECK(frame.kit().record().find(stem + "stats") != nullptr);
+        CHECK(frame.kit().record().find(stem + "play") != nullptr);
+        // A key longer than MAX_OVERLAY_KEY asserts and is cut there.
+        const std::string longKey(MAX_OVERLAY_KEY + 10, 'k');
+        conjure::testing::expect_assert asserts = {};
+        (void) frame.frame([&] {
+            overlay_card card(longKey, {.anchor = {.area = area}});
+            card.span({.text = "x"});
+        });
+        CHECK(asserts.count() >= 1);
+        CHECK(frame.kit().record().find(std::string_view(longKey).substr(0, MAX_OVERLAY_KEY)) != nullptr);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("regression - phase3a props-6 rows keyed enabled and pin never share the header's or a group's ids") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        const std::function<void()> body = [] {
+            property_grid grid("inspector");
+            property_section_props props = {.title = "Mine script"};
+            props.checked = true;
+            props.checkLabel = "Enabled";
+            props.marks = {.pinnable = true, .pin = pin_state::OFF};
+            property_section section(grid, "script", props);
+            if (!section.open()) {
+                return;
+            }
+            // A script with fields named "enabled" and "pin", keyed by member name as the header's example keys rows.
+            bool enabled = true;
+            {
+                const property_row row(section, "enabled", {.label = "Enabled", .marks = {.pinnable = true}});
+                (void) checkbox("value", {.checked = enabled, .marks = row.field_marks()});
+            }
+            {
+                const property_row row(section, "pin", {.label = "Pin"});
+                std::string text = "keep";
+                (void) text_field("value", text);
+            }
+            property_group_props material = {.label = "Material", .marks = {.pinnable = true}};
+            material.defaultOpen = true;
+            const property_group group(section, "material", material);
+            if (group.open()) {
+                const property_row row(section, "pin", {.label = "Pin", .marks = {.pinnable = true}});
+            }
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        // Every item with an id has its own.
+        std::set<u32> ids = {};
+        usize withId = 0;
+        for (const record_item &item : frame.kit().record().items()) {
+            if (item.id == 0) {
+                continue;
+            }
+            ids.insert(item.id);
+            ++withId;
+        }
+        CHECK(withId > 8);
+        CHECK(ids.size() == withId);
+        // The header's checkbox is named by its label in the record.
+        const record_item *check = first_of(frame, widget_kind::CHECKBOX);
+        REQUIRE(check != nullptr);
+        CHECK(frame.kit().record().text_of(*check) == "Enabled");
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("regression - phase3a props-8 a row's hint shows over its values and label, never over its pin") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        constexpr std::string_view HINT = "Metres per second";
+        constexpr std::string_view GROUP_HINT = "The sprite's material";
+        f64 speed = 4.0;
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            property_section section(grid, "mover", {.title = "Mover"});
+            if (!section.open()) {
+                return;
+            }
+            {
+                const property_row row(section, "speed", {
+                  .label = "Speed", .hint = HINT, .marks = {.pinnable = true}, .pinLabel = "Pin this value",
+                });
+                (void) number_field("value", speed);
+            }
+            const property_group_props material = {.label = "Material", .detail = "2 fields", .hint = GROUP_HINT};
+            const property_group group(section, "material", material);
+        };
+        const auto shown = [&](std::string_view text) {
+            for (const record_item &item : frame.kit().record().items()) {
+                if (item.kind == widget_kind::LABEL && frame.kit().record().text_of(item) == text) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        const auto rest_on = [&](const math::vec2 &at) {
+            frame.set_mouse(at, false);
+            for (i32 index = 0; index < 40; ++index) {
+                (void) frame.frame(body);
+            }
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        const record_item value = *first_of(frame, widget_kind::NUMBER_FIELD);
+        const record_item row = recorded(frame, "speed");
+        const record_item pin = *first_of(frame, widget_kind::PIN_TOGGLE);
+        // Over the value, which has the hover: the hint.
+        rest_on(value.bounds.centre());
+        CHECK(shown(HINT));
+        // Over the label.
+        rest_on(math::vec2(40.0f, row.bounds.centre().y));
+        CHECK(shown(HINT));
+        // Over the pin: its own name, not the hint as well.
+        rest_on(pin.bounds.centre());
+        CHECK(shown("Pin this value"));
+        CHECK_FALSE(shown(HINT));
+        // A group's hint over its detail.
+        rest_on(math::vec2(150.0f, recorded(frame, "material").bounds.centre().y));
+        CHECK(shown(GROUP_HINT));
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("regression - phase3a props-11 a surface picture is never a target of keyboard navigation") {
+        kit_test::kit_test_frame frame(math::vec2(800.0f, 600.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        const rect before = rect::at(math::vec2(100.0f, 10.0f), math::vec2(120.0f, 26.0f));
+        const rect area{math::vec2(100.0f, 50.0f), math::vec2(500.0f, 350.0f)};
+        const rect after = rect::at(math::vec2(100.0f, 360.0f), math::vec2(120.0f, 26.0f));
+        const std::function<void()> body = [&] {
+            (void) button("before", {.label = "Before"}, before);
+            (void) picture("scene", {.input = picture_input::SURFACE}, area);
+            (void) button("after", {.label = "After"}, after);
+        };
+        (void) frame.frame(body);
+        click(frame, before.centre(), body);
+        frame.set_mouse(math::vec2(700.0f, 500.0f), false);
+        (void) frame.frame(body);
+        const u32 pictureId = recorded(frame, "scene").id;
+        REQUIRE(pictureId != 0);
+        REQUIRE(ImGui::GetCurrentContext()->NavId == recorded(frame, "before").id);
+        // Down from Before skips the picture below it and lands on After; Up goes back to Before.
+        press_key(frame, ImGuiKey_DownArrow, body);
+        (void) frame.frame(body);
+        CHECK(ImGui::GetCurrentContext()->NavId != pictureId);
+        CHECK(ImGui::GetCurrentContext()->NavId == recorded(frame, "after").id);
+        press_key(frame, ImGuiKey_UpArrow, body);
+        (void) frame.frame(body);
+        CHECK(ImGui::GetCurrentContext()->NavId != pictureId);
+        CHECK(ImGui::GetCurrentContext()->NavId == recorded(frame, "before").id);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("regression - phase3a props-12 without the pin column a section header shows no pin either") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        bool pinColumn = false;
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector", {.pinColumn = pinColumn});
+            property_section section(grid, "transform", {.title = "Transform", .marks = {.pinnable = true}});
+        };
+        (void) frame.frame(body);
+        CHECK(frame.kit().record().count(widget_kind::PIN_TOGGLE) == 0);
+        pinColumn = true;
+        (void) frame.frame(body);
+        CHECK(frame.kit().record().count(widget_kind::PIN_TOGGLE) == 1);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // Phase 3b: a flush panel, a section's open state ahead, a pin's default name
+
+    TEST_CASE("panel_shell - set_flush begins the window without padding, so the content spans it edge to edge") {
+        kit_test::kit_test_frame frame{};
+        const fixed_text_metrics metrics{};
+        frame.kit().set_metrics(&metrics);
+        const auto draw = [&](panel_chrome &chrome, bool flush) {
+            (void) frame.frame([&] {
+                ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(340.0f, 400.0f), ImGuiCond_Always);
+                // The padding of the global style, as the panels not migrated draw with (the test window has none).
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 8.0f));
+                {
+                    panel_shell shell(chrome);
+                    shell.set_flush(flush);
+                    REQUIRE(shell.begin());
+                    if (shell.begin_content()) {
+                        label({.text = "Cell", .role = type_role::BODY});
+                    }
+                }
+                ImGui::PopStyleVar();
+            });
+        };
+        const auto content_of = [](const char *name) {
+            const ImGuiWindow *window = ImGui::FindWindowByName(name);
+            REQUIRE(window != nullptr);
+            for (const ImGuiWindow *candidate : ImGui::GetCurrentContext()->Windows) {
+                if (candidate->ParentWindow == window && (candidate->Flags & ImGuiWindowFlags_ChildWindow) != 0) {
+                    return std::make_pair(window, candidate);
+                }
+            }
+            FAIL("no content child");
+            return std::make_pair(window, window);
+        };
+        panel_chrome flushed("Inspector", "inspector");
+        panel_chrome padded("History", "history");
+        for (int round = 0; round < 2; ++round) {
+            draw(flushed, true);
+            draw(padded, false);
+        }
+        const auto [flushWindow, flushContent] = content_of("###inspector");
+        CHECK(flushWindow->WindowPadding.x == doctest::Approx(0.0f));
+        CHECK(flushContent->Pos.x == doctest::Approx(flushWindow->InnerRect.Min.x));
+        CHECK(flushContent->Size.x == doctest::Approx(flushWindow->InnerRect.GetWidth()));
+        // Another panel keeps the padding its stock widgets are laid out with, and so does what the flush one opens.
+        const auto [paddedWindow, paddedContent] = content_of("###history");
+        CHECK(paddedWindow->WindowPadding.x == doctest::Approx(8.0f));
+        CHECK(paddedContent->Pos.x == doctest::Approx(paddedWindow->InnerRect.Min.x + 8.0f));
+        // Set after begin, it asserts and changes nothing.
+        for (int round = 0; round < 2; ++round) {
+            (void) frame.frame([&] {
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 8.0f));
+                {
+                    panel_shell shell(padded);
+                    REQUIRE(shell.begin());
+                    CONJURE_CHECK_ASSERTS(shell.set_flush(true));
+                }
+                ImGui::PopStyleVar();
+            });
+        }
+        CHECK(content_of("###history").first->WindowPadding.x == doctest::Approx(8.0f));
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("panel_shell - set_scrollable(false) begins the window without a scrollbar or wheel scrolling") {
+        // The Scene view's picture fills its panel and zooms with the wheel: its window must never scroll, whatever
+        // lies past its edge. Every other panel keeps both.
+        kit_test::kit_test_frame frame{};
+        const fixed_text_metrics metrics{};
+        frame.kit().set_metrics(&metrics);
+        const auto draw = [&](panel_chrome &chrome, bool scrollable, f32 wheel) {
+            ImGui::GetIO().AddMouseWheelEvent(0.0f, wheel);
+            (void) frame.frame([&] {
+                ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(300.0f, 200.0f), ImGuiCond_Always);
+                panel_shell shell(chrome);
+                shell.set_flush(true);
+                shell.set_scrollable(scrollable);
+                REQUIRE(shell.begin());
+                // Content twice the window's height, as an overlay past the picture's edge would make.
+                ImGui::Dummy(ImVec2(100.0f, 400.0f));
+            });
+        };
+        panel_chrome fixed("Scene", "scene");
+        panel_chrome scrolling("History", "history");
+        for (int round = 0; round < 2; ++round) {
+            frame.set_mouse(math::vec2(100.0f, 100.0f), false);
+            draw(fixed, false, 0.0f);
+            frame.set_mouse(math::vec2(100.0f, 100.0f), false);
+            draw(scrolling, true, 0.0f);
+        }
+        const ImGuiWindow *fixedWindow = ImGui::FindWindowByName("###scene");
+        const ImGuiWindow *scrollingWindow = ImGui::FindWindowByName("###history");
+        REQUIRE(fixedWindow != nullptr);
+        REQUIRE(scrollingWindow != nullptr);
+        CHECK((fixedWindow->Flags & ImGuiWindowFlags_NoScrollbar) != 0);
+        CHECK((fixedWindow->Flags & ImGuiWindowFlags_NoScrollWithMouse) != 0);
+        CHECK_FALSE(fixedWindow->ScrollbarY);
+        CHECK((scrollingWindow->Flags & (ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) == 0);
+        CHECK(scrollingWindow->ScrollbarY);
+        // The wheel over each: the fixed one stays where it was, the other scrolls.
+        for (int round = 0; round < 3; ++round) {
+            frame.set_mouse(math::vec2(100.0f, 100.0f), false);
+            draw(fixed, false, round == 0 ? -1.0f : 0.0f);
+        }
+        CHECK(fixedWindow->Scroll.y == 0.0f);
+        for (int round = 0; round < 3; ++round) {
+            frame.set_mouse(math::vec2(100.0f, 100.0f), false);
+            draw(scrolling, true, round == 0 ? -1.0f : 0.0f);
+        }
+        CHECK(scrollingWindow->Scroll.y > 0.0f);
+        // Set after begin, it asserts and changes nothing.
+        (void) frame.frame([&] {
+            panel_shell shell(scrolling);
+            REQUIRE(shell.begin());
+            CONJURE_CHECK_ASSERTS(shell.set_scrollable(false));
+        });
+        CHECK((scrollingWindow->Flags & ImGuiWindowFlags_NoScrollWithMouse) == 0);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("property_grid - section_open tells a section's open state ahead of it, a pending reveal included") {
+        kit_test::kit_test_frame frame{};
+        property_reveal reveal;
+        bool openAhead = false;
+        bool closedAhead = true;
+        bool revealedAhead = false;
+        bool collapsedOpen = true;
+        const auto draw = [&]() {
+            (void) frame.frame([&] {
+                property_grid grid("inspector", {.reveal = &reveal});
+                openAhead = grid.section_open("transform");
+                closedAhead = grid.section_open("sprite", false);
+                revealedAhead = grid.section_open("camera");
+                {
+                    const property_section transform(grid, "transform", {.title = "Transform"});
+                }
+                {
+                    const property_section sprite(grid, "sprite", {.title = "Sprite", .defaultOpen = false});
+                }
+                {
+                    const property_section camera(grid, "camera", {.title = "Camera"});
+                    collapsedOpen = camera.open();
+                }
+                CHECK(grid.section_open("") == false);
+            });
+        };
+        draw();
+        CHECK(openAhead);
+        CHECK_FALSE(closedAhead);
+        CHECK(revealedAhead);
+        // Collapsed by its header: closed ahead from the next frame on.
+        ImGui::ActivateItemByID(recorded(frame, "camera").id);
+        draw();
+        draw();
+        CHECK_FALSE(collapsedOpen);
+        CHECK_FALSE(revealedAhead);
+        // A reveal of it opens it: section_open says so before the section is drawn.
+        reveal.request("camera");
+        draw();
+        CHECK(revealedAhead);
+        CHECK(collapsedOpen);
+    }
+
+    TEST_CASE("property_row - a pin without a label is named after its row, its group or its section") {
+        kit_test::kit_test_frame frame{};
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            property_section section(grid, "transform", {.title = "Transform", .marks = {.pinnable = true}});
+            {
+                const property_row unnamed(section, "/position", {.label = "Position", .marks = {.pinnable = true}});
+            }
+            {
+                const property_row named(section, "/scale", {
+                  .label = "Scale",
+                  .marks = {.pinnable = true},
+                  .pinLabel = "Keep the scale",
+                });
+            }
+            {
+                const property_group group(section, "/material", {.label = "Material", .marks = {.pinnable = true}});
+            }
+            {
+                // A long label is cut at MAX_DEFAULT_PIN_NAME (127) bytes, "Persist " and 119 of the label's.
+                const std::string longLabel = std::string(200, 'a') + "\xC3\xA9";
+                const property_row longRow(section, "/long", {.label = longLabel, .marks = {.pinnable = true}});
+            }
+            {
+                // Never inside a character: a two-byte one whose lead byte is the 127th goes whole...
+                const std::string label = std::string(118, 'a') + "\xC3\xA9" + std::string(20, 'b');
+                const property_row cutTwo(section, "/cut_two", {.label = label, .marks = {.pinnable = true}});
+            }
+            {
+                // ... a three-byte one that starts two bytes before the cut, or one before it, too...
+                const std::string early = std::string(117, 'a') + "\xE2\x82\xAC" + std::string(20, 'b');
+                const property_row cutThree(section, "/cut_three", {.label = early, .marks = {.pinnable = true}});
+            }
+            {
+                const std::string late = std::string(118, 'a') + "\xE2\x82\xAC" + std::string(20, 'b');
+                const property_row cutLate(section, "/cut_late", {.label = late, .marks = {.pinnable = true}});
+            }
+            {
+                // ... while one that ends at the 127th byte is kept.
+                const std::string fits = std::string(117, 'a') + "\xC3\xA9" + std::string(20, 'b');
+                const property_row kept(section, "/kept", {.label = fits, .marks = {.pinnable = true}});
+            }
+            {
+                const property_row blank(section, "/blank", {.marks = {.pinnable = true}});
+            }
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        std::vector<std::string> names = {};
+        for (const record_item &item : frame.kit().record().items()) {
+            if (item.kind == widget_kind::PIN_TOGGLE) {
+                names.emplace_back(frame.kit().record().text_of(item));
+            }
+        }
+        REQUIRE(names.size() == 10);
+        CHECK(names[0] == "Persist Transform");
+        CHECK(names[1] == "Persist Position");
+        CHECK(names[2] == "Keep the scale");
+        CHECK(names[3] == "Persist Material");
+        CHECK(names[4] == "Persist " + std::string(119, 'a'));
+        CHECK(names[5] == "Persist " + std::string(118, 'a'));
+        CHECK(names[6] == "Persist " + std::string(117, 'a'));
+        CHECK(names[7] == "Persist " + std::string(118, 'a'));
+        CHECK(names[8] == "Persist " + std::string(117, 'a') + "\xC3\xA9");
+        for (const std::string &name : names) {
+            CAPTURE(name);
+            CHECK(name.size() <= 127);
+            CHECK(core::str::is_valid_utf8(name));
+        }
+        CHECK(names[9] == "Persist");
+    }
+}
+
+/*---------------------------------------------------------------------------*/
+// Phase 4a: a header repeats its rows' marks only while they are hidden, every ink reads on a reveal's band, the
+// prefab banner's height
+
+TEST_SUITE("editor/kit/containers") {
+    TEST_CASE("property_section - open, its header shows no change dot and a PARTIAL pin plain, collapsed both") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        pin_state pin = pin_state::PARTIAL;
+        bool pinPressed = false;
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            property_section_props props = {.title = "Transform", .icon = "component.transform"};
+            props.marks.changedByPlay = true;
+            props.marks.pinnable = true;
+            props.marks.pin = pin;
+            props.pinLabel = "Persist Transform";
+            property_section section(grid, "transform", props);
+            pinPressed = pinPressed || section.pin_pressed();
+            if (section.open()) {
+                const property_row row(section, "position", {
+                  .label = "Position", .marks = {.changedByPlay = true, .pinnable = true, .pin = pin_state::PINNED},
+                });
+            }
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        // Open: the row inside shows its own dot and lit pin; the header neither repeats the dot nor lights its pin.
+        const record_item *header = &recorded(frame, "transform");
+        usize dots = 0;
+        for (const record_item &item : frame.kit().record().items()) {
+            if (item.kind == widget_kind::DOT && item.bounds.min.y < header->bounds.max.y) {
+                ++dots;
+            }
+        }
+        CHECK(dots == 0);
+        const record_item *headerPin = first_of(frame, widget_kind::PIN_TOGGLE);
+        REQUIRE(headerPin != nullptr);
+        CHECK(headerPin->bounds.max.y <= header->bounds.max.y);
+        CHECK(headerPin->text == colour_token::FAINT);
+        CHECK(headerPin->fill == colour_token::CLEAR);
+        // Its press still pins the whole component.
+        click(frame, headerPin->bounds.centre(), body);
+        CHECK(pinPressed);
+        // Collapsed: the dot shows, GAP_HEADER inside the pin, and the PARTIAL pin its persist outline.
+        click(frame, math::vec2(120.0f, header->bounds.centre().y), body);
+        (void) frame.frame(body);
+        header = &recorded(frame, "transform");
+        const record_item *dot = first_of(frame, widget_kind::DOT);
+        REQUIRE(dot != nullptr);
+        CHECK(dot->bounds.max.y <= header->bounds.max.y);
+        CHECK(dot->bounds.max.x == 310.0f - 8.0f);
+        const record_item *collapsedPin = first_of(frame, widget_kind::PIN_TOGGLE);
+        REQUIRE(collapsedPin != nullptr);
+        CHECK(collapsedPin->text == colour_token::PERSIST);
+        // PINNED and COVERED show as they are, open or not.
+        click(frame, math::vec2(120.0f, header->bounds.centre().y), body);
+        pin = pin_state::PINNED;
+        (void) frame.frame(body);
+        CHECK(first_of(frame, widget_kind::PIN_TOGGLE)->fill == colour_token::PERSIST_SOFT);
+        pin = pin_state::COVERED;
+        (void) frame.frame(body);
+        CHECK(first_of(frame, widget_kind::PIN_TOGGLE)->text == colour_token::PERSIST);
+        CHECK(first_of(frame, widget_kind::PIN_TOGGLE)->fill == colour_token::PERSIST_SOFT);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("regression - phase4a widgets-4 an open section whose rows show no change keeps its header's dot") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        // What the section holds this frame: no row, a row unchanged, a row that shows the change, a closed group.
+        enum class held : u8 {
+            NOTHING,
+            NOTE,
+            UNCHANGED_ROW,
+            CHANGED_ROW,
+            CHANGED_GROUP
+        };
+        held inside = held::NOTHING;
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            property_section_props props = {.title = "Audio source", .changeLabel = "Changed by play"};
+            props.marks.changedByPlay = true;
+            property_section section(grid, "audio", props);
+            if (!section.open()) {
+                return;
+            }
+            if (inside == held::NOTE) {
+                section.note("No editable data.");
+            } else if (inside == held::UNCHANGED_ROW) {
+                const property_row row(section, "volume", {.label = "Volume"});
+            } else if (inside == held::CHANGED_ROW) {
+                const property_row row(section, "volume", {.label = "Volume", .marks = {.changedByPlay = true}});
+            } else if (inside == held::CHANGED_GROUP) {
+                const property_group group(section, "/curve", {
+                  .label = "curve", .marks = {.changedByPlay = true}, .defaultOpen = false,
+                });
+            }
+        };
+        // The dots drawn in the header's band, and the header.
+        const auto header_dots = [&] {
+            const record_item &header = recorded(frame, "audio");
+            usize dots = 0;
+            for (const record_item &item : frame.kit().record().items()) {
+                if (item.kind == widget_kind::DOT && item.bounds.min.y >= header.bounds.min.y &&
+                  item.bounds.max.y <= header.bounds.max.y) {
+                    ++dots;
+                }
+            }
+            return dots;
+        };
+        // Open with no rows, a note or an unchanged row: the header shows the change, where a collapsed one would.
+        for (const held contents : {held::NOTHING, held::NOTE, held::UNCHANGED_ROW}) {
+            CAPTURE(static_cast<int>(contents));
+            inside = contents;
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            CHECK(header_dots() == 1);
+        }
+        const record_item *dot = first_of(frame, widget_kind::DOT);
+        REQUIRE(dot != nullptr);
+        CHECK(dot->bounds.max.x == INSPECTOR - 10.0f);
+        // A row or a group that shows it: the header leaves the dot to them (3.16.12).
+        for (const held contents : {held::CHANGED_ROW, held::CHANGED_GROUP}) {
+            CAPTURE(static_cast<int>(contents));
+            inside = contents;
+            (void) frame.frame(body);
+            CHECK(header_dots() == 0);
+        }
+        // The title keeps its place whether the late dot shows or not (the dot's slot is kept).
+        inside = held::CHANGED_ROW;
+        const ImGuiWindow *withRow = frame.frame(body);
+        const theme_colour strong = frame.kit().tokens().colour(colour_token::STRONG);
+        const rect titleWithRow = kit_test::vertex_bounds(kit_test::window_draw_list(withRow), strong);
+        inside = held::NOTHING;
+        const ImGuiWindow *empty = frame.frame(body);
+        CHECK(kit_test::vertex_bounds(kit_test::window_draw_list(empty), strong) == titleWithRow);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("property_reveal - every ink on the band reads: the label in text, the pin's outline muted, then back") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        property_reveal reveal;
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector", {.reveal = &reveal});
+            property_section section(grid, "transform", {
+              .title = "Transform", .marks = {.pinnable = true}, .pinLabel = "Persist Transform",
+            });
+            if (section.open()) {
+                {
+                    const property_row row(section, "scale", {.label = "Scale", .marks = {.pinnable = true}});
+                }
+                const property_group group(section, "/extra", {.label = "extra", .marks = {.pinnable = true}});
+            }
+        };
+        (void) frame.frame(body);
+        const auto pin_of = [&](std::string_view parent) {
+            const record_item &owner = recorded(frame, parent);
+            for (const record_item &item : frame.kit().record().items()) {
+                if (item.kind == widget_kind::PIN_TOGGLE && item.bounds.min.y >= owner.bounds.min.y - 1.0f &&
+                    item.bounds.max.y <= owner.bounds.max.y + 1.0f) {
+                    return item;
+                }
+            }
+            FAIL("no pin on the row");
+            return record_item{};
+        };
+        CHECK(recorded(frame, "scale").text == colour_token::MUTED);
+        CHECK(pin_of("scale").text == colour_token::FAINT);
+        reveal.request("transform", "scale");
+        (void) frame.frame(body);
+        CHECK(recorded(frame, "scale").text == colour_token::BODY_TEXT);
+        CHECK(pin_of("scale").text == colour_token::MUTED);
+        // The others keep theirs.
+        CHECK(recorded(frame, "/extra").text == colour_token::MUTED);
+        CHECK(pin_of("transform").text == colour_token::FAINT);
+        // A lit group's label and pin, and a lit header's pin, the same way. The row drawn before the new target is
+        // met keeps the old highlight that frame; from the next the new one alone shows.
+        reveal.request("transform", "/extra");
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        CHECK(recorded(frame, "/extra").text == colour_token::BODY_TEXT);
+        CHECK(pin_of("/extra").text == colour_token::MUTED);
+        CHECK(recorded(frame, "scale").text == colour_token::MUTED);
+        reveal.request("transform");
+        (void) frame.frame(body);
+        CHECK(pin_of("transform").text == colour_token::MUTED);
+        // Once the band is gone, the inks are the rest's again.
+        reveal.cancel();
+        (void) frame.frame(body);
+        CHECK(pin_of("transform").text == colour_token::FAINT);
+        CHECK(recorded(frame, "/extra").text == colour_token::MUTED);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("banner_height - a prefab banner is at least 28 px at 100 % (42 at 150 %), a play banner its spans'") {
+        const fixed_text_metrics metrics;
+        const std::array<overlay_span, 2> spans = {{
+            {.text = "Prefab", .icon = "entity.prefab", .role = type_role::BODY, .colour = colour_token::STRONG},
+            {.text = "prefabs/cell", .role = type_role::MONO, .colour = colour_token::PREFAB},
+        }};
+        const token_set normal = make_token_set(kit_test::builtin("Midnight"));
+        const token_set large = make_token_set(kit_test::builtin("Midnight"), 1.5f);
+        CHECK(banner_height(tone::PREFAB, spans, metrics, normal) == 28.0f);
+        CHECK(banner_height(tone::PREFAB, spans, fixed_text_metrics(0.6f, 1.5f), large) == 42.0f);
+        // Every tone but PLAY draws as PREFAB, so takes its height.
+        CHECK(banner_height(tone::NONE, spans, metrics, normal) == 28.0f);
+        // A play banner: its spans' line and padding 4 above and below.
+        const f32 line = metrics.measure(type_role::MONO, "x").y;
+        CHECK(banner_height(tone::PLAY, spans, metrics, normal) == std::ceil(line + 8.0f));
+        // Spans taller than the least height keep theirs.
+        const std::array<overlay_span, 1> tall = {{{.text = "Tall", .role = type_role::LOG}}};
+        const fixed_text_metrics huge(0.6f, 3.0f);
+        CHECK(banner_height(tone::PREFAB, tall, huge, normal) ==
+          arrange_overlay(tall, banner_padding(tone::PREFAB, normal), 0.0f, 0.0f, huge, normal).size.y);
+    }
+
+    TEST_CASE("banner - a prefab banner's spans are centred in its 28 px, the path in the prefab tone reads there") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 200.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        (void) frame.frame([] {
+            banner prefab("prefab", {.emphasis = tone::PREFAB});
+            prefab.span({.text = "Prefab", .role = type_role::BODY, .colour = colour_token::STRONG});
+            prefab.span({.text = "prefabs/cell", .role = type_role::MONO, .colour = colour_token::PREFAB});
+        });
+        const record_item &prefab = recorded(frame, "prefab");
+        CHECK(prefab.bounds.height() == 28.0f);
+        const record_item *path = with_text(frame, "prefabs/cell");
+        REQUIRE(path != nullptr);
+        CHECK(std::abs(path->bounds.centre().y - prefab.bounds.centre().y) <= 1.0f);
+        // The path in the prefab tone reads on the banner in every built-in (3.16.12, the v9 images).
+        constexpr std::array<std::string_view, 6> builtins = {
+            "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
+        };
+        for (const std::string_view name : builtins) {
+            CAPTURE(name);
+            const token_set tokens = make_token_set(kit_test::builtin(name));
+            CHECK(theme_contrast_ratio(tokens.colour(colour_token::PREFAB), tokens.colour(colour_token::PREFAB_SOFT)) >=
+              MIN_TEXT_CONTRAST);
+        }
+        frame.kit().set_metrics(nullptr);
+    }
+    TEST_CASE("regression - phase4a integration a banner narrower than its spans cuts them to lie inside it") {
+        // The inspector's prefab banner at 150 % in a column laid out at 100 % (the default layout's sweep): its spans
+        // ran past its right edge, the override count drawn outside the banner.
+        constexpr f32 NARROW = 200.0f;
+        kit_test::kit_test_frame frame(math::vec2(NARROW, 200.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        const auto draw = [&](std::string_view path, bool count) {
+            (void) frame.frame([&] {
+                banner prefab("prefab", {.emphasis = tone::PREFAB});
+                prefab.span({
+                  .text = "Prefab", .icon = "entity.prefab", .role = type_role::BODY, .colour = colour_token::STRONG,
+                });
+                prefab.span({.text = path, .role = type_role::MONO, .colour = colour_token::PREFAB});
+                if (count) {
+                    prefab.span({
+                      .text = "2 overrides", .role = type_role::BODY, .colour = colour_token::MUTED, .trailing = true,
+                    });
+                }
+            });
+        };
+        draw("prefabs/a_long_folder/cell_with_a_long_name", true);
+        const record_item prefab = recorded(frame, "prefab");
+        // The banner keeps the line's width, never its spans' (the window's content stays inside it).
+        CHECK(prefab.bounds.width() <= NARROW);
+        const f32 inner = prefab.bounds.max.x - 8.0f;
+        const record_item *overrides = with_text(frame, "2 overrides");
+        REQUIRE(overrides != nullptr);
+        // The trailing count whole at the right edge, before the padding.
+        CHECK(overrides->bounds.max.x == doctest::Approx(inner));
+        CHECK(overrides->bounds.width() == doctest::Approx(metrics.measure(type_role::BODY, "2 overrides").x));
+        // The path cut to end a gap before it; "Prefab" whole.
+        const record_item *path = with_text(frame, "prefabs/a_long_folder/cell_with_a_long_name");
+        REQUIRE(path != nullptr);
+        CHECK(path->bounds.max.x <= overrides->bounds.min.x - 6.0f + 0.01f);
+        CHECK(path->bounds.width() < metrics.measure(type_role::MONO, "prefabs/a_long_folder/cell_with_a_long_name").x);
+        const record_item *label = with_text(frame, "Prefab");
+        REQUIRE(label != nullptr);
+        CHECK(label->bounds.width() == doctest::Approx(metrics.measure(type_role::BODY, "Prefab").x));
+        for (const record_item &item : frame.kit().record().items()) {
+            if (item.kind == widget_kind::LABEL) {
+                CAPTURE(frame.kit().record().text_of(item));
+                CHECK(item.bounds.max.x <= inner + 0.01f);
+                CHECK(item.bounds.min.x >= prefab.bounds.min.x);
+            }
+        }
+        // Without trailing spans the last leading span ends at the padding.
+        draw("prefabs/a_long_folder/cell_with_a_long_name", false);
+        const record_item *alone = with_text(frame, "prefabs/a_long_folder/cell_with_a_long_name");
+        REQUIRE(alone != nullptr);
+        CHECK(alone->bounds.max.x == doctest::Approx(recorded(frame, "prefab").bounds.max.x - 8.0f));
+        // Spans that fit keep their natural places.
+        draw("p", true);
+        const record_item *fits = with_text(frame, "p");
+        REQUIRE(fits != nullptr);
+        CHECK(fits->bounds.width() == doctest::Approx(metrics.measure(type_role::MONO, "p").x));
+        frame.kit().set_metrics(nullptr);
+    }
+}
+
+// Phase 4b: a flush body's overlay scrollbar
+
+TEST_SUITE("editor/kit/containers") {
+    TEST_CASE("regression - phase4b images-1 a flush body scrolls under an overlay scrollbar, its rows keep 198 px") {
+        // The inspector's content child took ImGui's 6 px scrollbar gutter, so its rows' values slot was 192 px and a
+        // vector field's components too narrow for -1.25: a flush body's scrollbar lies over its right edge instead.
+        kit_test::kit_test_frame frame{};
+        const fixed_text_metrics metrics{};
+        frame.kit().set_metrics(&metrics);
+        rect values = {};
+        f32 gridWidth = 0.0f;
+        const auto draw = [&](panel_chrome &chrome, bool flush, f32 wheel) {
+            ImGui::GetIO().AddMouseWheelEvent(0.0f, wheel);
+            (void) frame.frame([&] {
+                ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(340.0f, 300.0f), ImGuiCond_Always);
+                panel_shell shell(chrome);
+                shell.set_flush(flush);
+                REQUIRE(shell.begin());
+                if (!shell.begin_content()) {
+                    return;
+                }
+                // Far more rows than the body shows: the content scrolls.
+                property_grid grid("grid", {.pinColumn = true});
+                gridWidth = grid.width();
+                property_section section(grid, "transform", {.title = "Transform"});
+                for (usize index = 0; index < 30 && section.open(); ++index) {
+                    const id_scope ids(index);
+                    const property_row row(section, "row", {.label = "Position"});
+                    values = row.values();
+                }
+            });
+        };
+        panel_chrome flushed("Inspector", "inspector");
+        panel_chrome padded("History", "history");
+        for (int round = 0; round < 2; ++round) {
+            frame.set_mouse(math::vec2(500.0f, 500.0f), false);
+            draw(flushed, true, 0.0f);
+        }
+        const auto content_of = [](const char *name) {
+            const ImGuiWindow *window = ImGui::FindWindowByName(name);
+            REQUIRE(window != nullptr);
+            for (ImGuiWindow *candidate : ImGui::GetCurrentContext()->Windows) {
+                if (candidate->ParentWindow == window && (candidate->Flags & ImGuiWindowFlags_ChildWindow) != 0) {
+                    return candidate;
+                }
+            }
+            FAIL("no content child");
+            return static_cast<ImGuiWindow *>(nullptr);
+        };
+        ImGuiWindow *content = content_of("###inspector");
+        // No gutter: the grid spans the panel, and a row's values slot is the mockup's 198 (3.16.3).
+        CHECK((content->Flags & ImGuiWindowFlags_NoScrollbar) != 0);
+        CHECK_FALSE(content->ScrollbarY);
+        CHECK(content->ScrollMax.y > 0.0f);
+        CHECK(gridWidth == doctest::Approx(340.0f));
+        CHECK(values.width() == doctest::Approx(198.0f));
+        // The grab is painted over the body's right edge, inside the panel, in the scrollbar's colour, while the
+        // pointer is over the body (at rest it is hidden, phase 5): its strip clear of the panel's edge by the hover
+        // padding.
+        for (int round = 0; round < 2; ++round) {
+            frame.set_mouse(math::vec2(100.0f, 150.0f), false);
+            draw(flushed, true, 0.0f);
+        }
+        const rect strip = detail::overlay_scrollbar_frame(*content);
+        REQUIRE_FALSE(strip.empty());
+        CHECK(strip.max.x == doctest::Approx(360.0f - ImGui::GetStyle().WindowBorderHoverPadding));
+        const ImU32 grab = ImGui::GetColorU32(ImGuiCol_ScrollbarGrab);
+        usize grabVertices = 0;
+        for (const ImDrawVert &vertex : content->DrawList->VtxBuffer) {
+            const bool inside = vertex.pos.x >= strip.min.x - 0.5f && vertex.pos.x <= strip.max.x + 0.5f;
+            grabVertices += vertex.col == grab && inside ? 1 : 0;
+        }
+        CHECK(grabVertices > 0);
+        // It scrolls with the wheel, as before.
+        for (int round = 0; round < 3; ++round) {
+            frame.set_mouse(math::vec2(100.0f, 150.0f), false);
+            draw(flushed, true, round == 0 ? -1.0f : 0.0f);
+        }
+        CHECK(content->Scroll.y > 0.0f);
+        // A panel that is not flush keeps ImGui's own scrollbar and its gutter.
+        for (int round = 0; round < 2; ++round) {
+            frame.set_mouse(math::vec2(500.0f, 500.0f), false);
+            draw(padded, false, 0.0f);
+        }
+        const ImGuiWindow *paddedContent = content_of("###history");
+        CHECK((paddedContent->Flags & ImGuiWindowFlags_NoScrollbar) == 0);
+        CHECK(paddedContent->ScrollbarY);
+        frame.kit().set_metrics(nullptr);
+    }
+}
+
+TEST_SUITE("editor/kit/containers") {
+    TEST_CASE("regression - phase4b tools-8 a label its slot cuts reads whole in the row's or group's tooltip") {
+        // A row or a group without a hint showed its cut label ("viewport...") with nothing to read it whole.
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        constexpr std::string_view LONG_LABEL = "viewportBackdrop";
+        constexpr std::string_view LONG_GROUP = "orthographicHeight";
+        constexpr std::string_view HINT = "Its own hint";
+        REQUIRE(metrics.measure(type_role::BODY, LONG_LABEL).x > frame.kit().tokens().px(metric::LABEL_WIDTH));
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            property_section section(grid, "fills", {.title = "Fills"});
+            if (!section.open()) {
+                return;
+            }
+            {
+                const property_row row(section, "long", {.label = LONG_LABEL});
+            }
+            {
+                const property_row row(section, "short", {.label = "Speed"});
+            }
+            {
+                const property_row row(section, "hinted", {.label = LONG_LABEL, .hint = HINT});
+            }
+            const property_group group(section, "group", {.label = LONG_GROUP, .detail = "2 fields"});
+        };
+        const auto shown = [&](std::string_view text) {
+            for (const record_item &item : frame.kit().record().items()) {
+                if (item.kind == widget_kind::LABEL && frame.kit().record().text_of(item) == text) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        const auto rest_on = [&](std::string_view key) {
+            const record_item row = recorded(frame, key);
+            frame.set_mouse(math::vec2(row.bounds.min.x + 30.0f, row.bounds.centre().y), false);
+            for (i32 index = 0; index < 40; ++index) {
+                (void) frame.frame(body);
+            }
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        rest_on("long");
+        CHECK(shown(LONG_LABEL));
+        // A label that fits has no tooltip.
+        rest_on("short");
+        CHECK_FALSE(shown("Speed"));
+        // A hint of its own is the row's tooltip, the label not added.
+        rest_on("hinted");
+        CHECK(shown(HINT));
+        CHECK_FALSE(shown(LONG_LABEL));
+        // A group's label after its chevron.
+        rest_on("group");
+        CHECK(shown(LONG_GROUP));
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("property_row - wrapLabel wraps a label its slot would cut onto lines of its own, the row as tall") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        const token_set &tokens = frame.kit().tokens();
+        constexpr std::string_view LONG_LABEL = "Max frame delta seconds";
+        REQUIRE(metrics.measure(type_role::BODY, LONG_LABEL).x > tokens.px(metric::LABEL_WIDTH));
+        rect firstValue = {};
+        const std::function<void()> body = [&] {
+            property_grid grid("settings");
+            property_section section(grid, "time", {.title = "Time"});
+            if (!section.open()) {
+                return;
+            }
+            {
+                property_row row(section, "wrapped", {.label = LONG_LABEL, .hint = "Its member", .wrapLabel = true});
+                firstValue = row.place(math::vec2(0.0f, tokens.px(metric::ROW)));
+            }
+            {
+                const property_row row(section, "cut", {.label = LONG_LABEL});
+            }
+            {
+                const property_row row(section, "fits", {.label = "Speed", .wrapLabel = true});
+            }
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        const f32 line = tokens.px(metric::ROW);
+        const f32 step = line + tokens.px(metric::GAP_SECTION_ROW);
+        const record_item wrapped = recorded(frame, "wrapped");
+        const record_item cut = recorded(frame, "cut");
+        const record_item fits = recorded(frame, "fits");
+        // Wrapped, the label is whole in the row, its lines recorded in order; the row is a line taller for each.
+        CHECK(frame.kit().record().text_of(wrapped) == LONG_LABEL);
+        CHECK(wrapped.bounds.height() >= line + step - 0.5f);
+        // Its value goes on the first line.
+        CHECK(firstValue.max.y <= wrapped.bounds.min.y + line + 0.5f);
+        // Without wrapLabel the same label is cut on one line; a label that fits never wraps.
+        CHECK(cut.bounds.height() == doctest::Approx(line));
+        CHECK(fits.bounds.height() == doctest::Approx(line));
+        // Resting on the wrapped label's last line shows the row's own hint, never the label (it is whole).
+        frame.set_mouse(math::vec2(wrapped.bounds.min.x + 30.0f, wrapped.bounds.max.y - 4.0f), false);
+        for (i32 index = 0; index < 40; ++index) {
+            (void) frame.frame(body);
+        }
+        bool hintShown = false;
+        bool labelShown = false;
+        for (const record_item &item : frame.kit().record().items()) {
+            if (item.kind != widget_kind::LABEL) {
+                continue;
+            }
+            hintShown = hintShown || frame.kit().record().text_of(item) == "Its member";
+            labelShown = labelShown || frame.kit().record().text_of(item) == LONG_LABEL;
+        }
+        CHECK(hintShown);
+        CHECK_FALSE(labelShown);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("property_label_room - the widest label slot that leaves the values 198 px, never under 78") {
+        const token_set tokens = make_token_set(kit_test::builtin("Midnight"), 1.0f);
+        // The inspector, 340 with its pin column, has exactly the 78 px slot; without the pin column its 26 px go to
+        // the label.
+        CHECK(property_label_room(340.0f, true, tokens) == 78.0f);
+        CHECK(property_label_room(340.0f, false, tokens) == 104.0f);
+        CHECK(property_label_room(700.0f, false, tokens) == 464.0f);
+        // Narrower, or a width that is no number: the kit's 78.
+        CHECK(property_label_room(300.0f, false, tokens) == 78.0f);
+        CHECK(property_label_room(0.0f, true, tokens) == 78.0f);
+        CHECK(property_label_room(std::numeric_limits<f32>::infinity(), false, tokens) == 78.0f);
+        CHECK(property_label_room(std::numeric_limits<f32>::quiet_NaN(), false, tokens) == 78.0f);
+        // The room it gives leaves the row's values the 198 px.
+        const rect row = rect::at(math::vec2(10.0f, 0.0f), math::vec2(320.0f, 22.0f));
+        CHECK(arrange_property_row(row, false, tokens, property_label_room(340.0f, false, tokens)).values.width() ==
+          PROPERTY_VALUES_WIDTH);
+        // At 150 %, pixels at 100 %: the same 104 of a panel 1.5 times as wide.
+        const token_set large = make_token_set(kit_test::builtin("Midnight"), 1.5f);
+        CHECK(property_label_room(510.0f, false, large) == 104.0f);
+        CHECK(property_label_room(450.0f, true, large) == 78.0f);
+    }
+}

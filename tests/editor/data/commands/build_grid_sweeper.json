@@ -1128,17 +1128,17 @@
     }
   },
   {
-    "id": "view-2d",
-    "cmd": "view.set_mode",
-    "args": {
-      "mode": "2d"
-    }
-  },
-  {
     "id": "view-focus",
     "cmd": "view.focus",
     "args": {
       "entity": "74fcd624-2d0f-5f74-99c9-c4b8a9ed367d"
+    }
+  },
+  {
+    "id": "view-2d",
+    "cmd": "view.set_mode",
+    "args": {
+      "mode": "2d"
     }
   },
   {

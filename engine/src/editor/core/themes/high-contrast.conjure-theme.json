@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "name": "High contrast",
+  "base": "dark",
+  "colours": {
+    "panel": "#000000", "head": "#0d0d0d", "sunken": "#000000", "tabbar": "#000000", "menu": "#000000",
+    "line": "#8a8a8a", "line2": "#5c5c5c", "control": "#000000", "controlLine": "#d9d9d9",
+    "text": "#ffffff", "strong": "#ffffff", "muted": "#e0e0e0", "faint": "#c4c4c4",
+    "accent": "#ffe100", "accentSoft": "#ffe100", "accentText": "#000000",
+    "play": "#fd9c2c", "playSoft": "#3d2400", "playText": "#ffc27a",
+    "persist": "#0cdfed", "persistSoft": "#00383b",
+    "prefab": "#7cc4ff", "prefabSoft": "#000000", "prefabLine": "#7cc4ff",
+    "script": "#ffb3ff", "warning": "#ffb347", "error": "#ff6b6b",
+    "overlay": "#000000e6", "statusDim": "#ffffff", "frame": "#ffffff"
+  },
+  "chrome": {
+    "title": "#000000",
+    "toolbar": "#000000",
+    "status": {"flat": "#000000", "text": "#ffffff"},
+    "viewportBackdrop": "#000000",
+    "grid": "#262626", "gridMajor": "#404040"
+  },
+  "fonts": {"ui": "Inter", "mono": "Fira Code", "size": 13},
+  "metrics": {"rounding": 2, "density": "comfortable"}
+}

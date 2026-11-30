@@ -50,18 +50,25 @@ class CONJURE_API play_controller
 <tbody>
 <tr><td>public</td><td><code class="signature">FILE_<wbr>EDITS_<wbr>LABEL</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"File changes during play"</span></code></td><td>The label of the undo entry <code>stop()</code> pushes for the file edits of a play session.</td></tr>
 <tr><td>private</td><td><code class="signature">mContext</code></td><td><code class="signature"><a href="../editor-context/editor-context.html">editor_context</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mEdits</code></td><td><code class="signature"><a href="../play-edit-log/play-edit-log.html">play_edit_log</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Ended<wbr>Fixed<wbr>Steps</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Ended<wbr>Simulation<wbr>Time</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-f64">f64</a></code></td><td><code class="signature"><span class="mi">0.0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFileEdits</code></td><td><code class="signature"><a href="../undo-stack/undo-entry.html">undo_entry</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mLastPersist</code></td><td><code class="signature"><a href="../persist-list/persist-report.html">persist_report</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Marker<wbr>Version</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPendingStep</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="play-controller-pending-step.html">pending_<wbr>step</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mPersist</code></td><td><code class="signature"><a href="../persist-list/persist-list.html">persist_list</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Selection<wbr>Backup</code></td><td><code class="signature">std::vector&lt;<a href="../../../engine/core/uuid/uuid.html">core::uuid</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Session<wbr>Start<wbr>Fixed<wbr>Step</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Session<wbr>Start<wbr>Fixed<wbr>Time</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-f64">f64</a></code></td><td><code class="signature"><span class="mi">0.0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Session<wbr>Start<wbr>Frame</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Simulation<wbr>Frames</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSnapshot</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../../../engine/scene/scene-snapshot/scene-snapshot.html">scene::<wbr>scene_<wbr>snapshot</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Snapshot<wbr>Json</code></td><td><code class="signature">std::<wbr>map&lt;<wbr>std::<wbr>pair&lt;<wbr>core::<wbr>uuid,<wbr> <a href="../../../engine/core/types.html#symbol-u16">u16</a>&gt;,<wbr> <a href="../../../engine/core/json/document/json-document.html">core::<wbr>json::<wbr>document</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mState</code></td><td><code class="signature"><a href="../play-controller.html#symbol-play-state">play_state</a></code></td><td><code class="signature">play_<wbr>state::<wbr>EDITING</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>State<wbr>Changes</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mTouched</code></td><td><code class="signature">std::vector&lt;<a href="../../../engine/core/uuid/uuid.html">core::uuid</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mUiOrigin</code></td><td><code class="signature"><a href="../play-edit-log.html#symbol-edit-origin">edit_origin</a></code></td><td><code class="signature">edit_<wbr>origin::<wbr>EDITOR</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Warned<wbr>File<wbr>Edit</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Warned<wbr>Unrecorded<wbr>Edit</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 </tbody>
@@ -77,11 +84,24 @@ class CONJURE_API play_controller
 
 <p>Puts the engine into the mode the state requires (<code>PAUSED</code> while <code>EDITING</code>): called after the engine is (re)initialised.</p>
 
+#### `changed_by` {#function-changed-by}
+
+<div class="function-declaration" id="function-changed-by-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../play-edit-log.html#symbol-edit-origin">edit_origin</a> changed_by(
+    <span class="k">const</span> <a href="../persist-list/persist-entry.html">persist_entry</a> &amp;entry);</code></pre></div>
+
+<p>What last changed what a pin keeps during this play session (<code>play_edit_log::changed_by</code>): the Persist panel&#x27;s &quot;Changed by&quot; and <code>play.persisted</code>&#x27;s changedBy. <code>NONE</code> while <code>EDITING</code>.</p>
+
 #### `describe` {#function-describe}
 
 <div class="function-declaration" id="function-describe-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/json/document/json-document.html">core::json::document</a> describe() <span class="k">const</span>;</code></pre></div>
 
 <p>The <code>play.state</code> event and the play.* results: {state, frame (the engine frame), simulationFrame, simulationTime, fixedStepIndex}, the last three from this play session (<code><a href="#function-simulation-frame-1">simulation_frame</a>()</code>, <code><a href="#function-simulation-time-1">simulation_time</a>()</code>, <code><a href="#function-simulation-fixed-steps-1">simulation_fixed_steps</a>()</code>).</p>
+
+#### `edits` {#function-edits}
+
+<div class="function-declaration" id="function-edits-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../play-edit-log/play-edit-log.html">play_edit_log</a> &amp;edits() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Who changed what this session&#x27;s scene edits reached (empty while <code>EDITING</code>; <code><a href="#function-start-1">start</a>()</code> and <code><a href="#function-stop-1">stop</a>()</code> clear it).</p>
 
 #### `has_pending_step` {#function-has-pending-step}
 
@@ -106,11 +126,33 @@ class CONJURE_API play_controller
 
 <p>The file edits kept in this play session so far (what the entry <code><a href="#function-stop-1">stop</a>()</code> pushes will hold); 0 while <code>EDITING</code>.</p>
 
+#### `last_persist_report` {#function-last-persist-report}
+
+<div class="function-declaration" id="function-last-persist-report-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../persist-list/persist-report.html">persist_report</a> &amp;last_persist_report() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>What the last <code><a href="#function-stop-1">stop</a>()</code> did with the pins (empty before the first stop with pins).</p>
+
+#### `marker_version` {#function-marker-version}
+
+<div class="function-declaration" id="function-marker-version-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u64">u64</a> marker_version() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Moves whenever a play-mode marker can change: a pin, an unpin, an entity touched for the first time, <code>play.start</code> and <code>play.stop</code>. <code>UI</code> caches compare it instead of the lists.</p>
+
+#### `note_play_edit` {#function-note-play-edit}
+
+<div class="function-declaration" id="function-note-play-edit-1"><pre><code><span class="k">void</span> note_play_edit(
+    <span class="k">const</span> <a href="../editor-command/command-inverse.html">command_inverse</a> &amp;inverse,
+    <span class="k">const</span> <a href="../../../engine/core/json/value/json-value.html">core::json::value</a> &amp;result,
+    <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId);</code></pre></div>
+
+<p>Logs what a scene edit that ran while not <code>EDITING</code> changed (<code>play_edit_log::note</code>), as the edit of the <code>UI</code> origin of now (<code><a href="edit-origin-scope.html">edit_origin_scope</a></code>) for the <code>UI</code>&#x27;s client 0, of a protocol client otherwise. Ignored while <code>EDITING</code>.</p>
+
 #### `note_unrecorded_edit` {#function-note-unrecorded-edit}
 
-<div class="function-declaration" id="function-note-unrecorded-edit-1"><pre><code><span class="k">void</span> note_unrecorded_edit();</code></pre></div>
+<div class="function-declaration" id="function-note-unrecorded-edit-1"><pre><code><span class="k">void</span> note_unrecorded_edit(
+    std::span&lt;<span class="k">const</span> <a href="../../../engine/core/uuid/uuid.html">core::uuid</a>&gt; touched = {});</code></pre></div>
 
-<p><code>A</code> scene edit ran while not <code>EDITING</code>: it is not recorded for undo and <code><a href="#function-stop-1">stop</a>()</code> discards it with the snapshot restore. Emits warning <code>UNRECORDED_PLAY_EDIT</code> once per session; its message names the <code>ON_DISK</code> commands, whose file changes are kept instead.</p>
+<p><code>A</code> scene edit ran while not <code>EDITING</code>: it is not recorded for undo and <code><a href="#function-stop-1">stop</a>()</code> discards it with the snapshot restore. Emits warning <code>UNRECORDED_PLAY_EDIT</code> once per session; its message names the <code>ON_DISK</code> commands, whose file changes are kept instead. <code>touched</code> are the guids the edit named, kept for <code><a href="#function-touched-in-play-1">touched_in_play</a>()</code> until the session ends.</p>
 
 #### `pause` {#function-pause}
 
@@ -118,11 +160,31 @@ class CONJURE_API play_controller
 
 <p><code>PLAYING</code> -&gt; <code>PAUSED</code>.</p>
 
+#### `persisted` {#function-persisted}
+
+<div class="function-declaration" id="function-persisted-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../persist-list/persist-list.html">persist_list</a> &amp;persisted() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The pins of this play session (empty while <code>EDITING</code>).</p>
+
+#### `pin` {#function-pin}
+
+<div class="function-declaration" id="function-pin-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<a href="../persist-list/persist-pin-result.html">persist_pin_result</a>&gt; pin(
+    <span class="k">const</span> <a href="../persist-list/persist-request.html">persist_request</a> &amp;request);</code></pre></div>
+
+<p>Pins a field, a component or an entity (<code>persist_list::pin</code>) and emits <code>persist.changed</code> when the list changed. <code>WRONG_PLAY_STATE</code> while <code>EDITING</code>.</p>
+
 #### `resume` {#function-resume}
 
 <div class="function-declaration" id="function-resume-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; resume();</code></pre></div>
 
 <p><code>PAUSED</code> -&gt; <code>PLAYING</code>.</p>
+
+#### `set_ui_origin` {#function-set-ui-origin}
+
+<div class="function-declaration" id="function-set-ui-origin-1"><pre><code><span class="k">void</span> set_ui_origin(
+    <a href="../play-edit-log.html#symbol-edit-origin">edit_origin</a> origin) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Sets the <code>UI</code>&#x27;s origin; <code><a href="edit-origin-scope.html">edit_origin_scope</a></code> sets it for a scope and puts the one before back.</p>
 
 #### `simulation_fixed_steps` {#function-simulation-fixed-steps}
 
@@ -141,6 +203,20 @@ class CONJURE_API play_controller
 <div class="function-declaration" id="function-simulation-time-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-f64">f64</a> simulation_time() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Simulated seconds of this play session, from the engine&#x27;s fixedTime at <code>play.start</code>: it advances only with fixed steps, so it stops while paused; while <code>EDITING</code> the time of the session that ended last.</p>
+
+#### `snapshot` {#function-snapshot}
+
+<div class="function-declaration" id="function-snapshot-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../../../engine/scene/scene-snapshot/scene-snapshot.html">scene::scene_snapshot</a> *snapshot() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The snapshot of the running play session; <code>nullptr</code> while <code>EDITING</code>.</p>
+
+#### `snapshot_component_json` {#function-snapshot-component-json}
+
+<div class="function-declaration" id="function-snapshot-component-json-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<a href="../../../engine/core/json/document/json-document.html">core::json::document</a>&gt; snapshot_component_json(
+    <span class="k">const</span> <a href="../../../engine/core/uuid/uuid.html">core::uuid</a> &amp;guid,
+    std::string_view component);</code></pre></div>
+
+<p>The component as the entity held it when play started, in the form <code>component.get</code> reads the live one (<code>scene_snapshot::component_json</code>): an unchanged component compares equal, except a running script (its live JSON adds &quot;started&quot; and &quot;created&quot; and the class&#x27;s default fields) and a reflected reference to an entity destroyed during play (a guid here, <code>null</code> live). Decoded on demand and cached for the play session. <code>WRONG_PLAY_STATE</code> while <code>EDITING</code>, <code>ENTITY_NOT_FOUND</code> for a guid the snapshot does not hold (an entity created during play), <code>COMPONENT_NOT_FOUND</code> when the entity had no such component, the errors of the type name otherwise.</p>
 
 #### `start` {#function-start}
 
@@ -168,9 +244,10 @@ class CONJURE_API play_controller
 
 #### `stop` {#function-stop}
 
-<div class="function-declaration" id="function-stop-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; stop();</code></pre></div>
+<div class="function-declaration" id="function-stop-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; stop(
+    <a href="../play-controller.html#symbol-play-stop-mode">play_stop_mode</a> mode = play_stop_mode::DISCARD_PINS);</code></pre></div>
 
-<p><code>PLAYING</code> or <code>PAUSED</code> -&gt; <code>EDITING</code>: <code>PAUSED</code> engine, <code>EDIT</code> scripts, snapshot restored (a failed restore logs an ERROR and leaves the scene empty), selection remapped, undo thawed, the file edits kept by <code><a href="#function-keep-file-edit-1">keep_file_edit</a>()</code> pushed as one undo entry labelled <code>FILE_EDITS_LABEL</code> (also after a failed restore: the files do not depend on the scene), <code>play.state</code> emitted with the ended session&#x27;s clocks, which stay until the next <code><a href="#function-start-1">start</a>()</code>.</p>
+<p><code>PLAYING</code> or <code>PAUSED</code> -&gt; <code>EDITING</code>: <code>PAUSED</code> engine; with <code>APPLY_PINS</code> the pinned values read (before the script runtime leaves play mode, since OnDestroy may change the scene); <code>EDIT</code> scripts; snapshot restored (a failed restore logs an ERROR, leaves the scene empty and drops the read values); selection remapped; undo thawed; the file edits kept by <code><a href="#function-keep-file-edit-1">keep_file_edit</a>()</code> pushed as one undo entry labelled <code>FILE_EDITS_LABEL</code> (also after a failed restore: the files do not depend on the scene); the read values applied as one more entry (<code>persist_list::apply</code>) and the selection of before play put back once more, since the apply may destroy entities; the pins cleared. Emits <code>persist.applied</code> (<code>APPLY_PINS</code> with pins), <code>persist.changed</code> (when there were pins), <code>play.state</code> with the ended session&#x27;s clocks, which stay until the next <code><a href="#function-start-1">start</a>()</code>, and <code>selection.changed</code>. The default discards the pins: only the paths that keep the scene apply them.</p>
 
 #### `tick` {#function-tick}
 
@@ -178,7 +255,37 @@ class CONJURE_API play_controller
 
 <p>Once per frame: completes a pending step and counts simulation frames.</p>
 
+#### `touched_entities` {#function-touched-entities}
+
+<div class="function-declaration" id="function-touched-entities-1"><pre><code>[[<span class="na">nodiscard</span>]] std::span&lt;<span class="k">const</span> <a href="../../../engine/core/uuid/uuid.html">core::uuid</a>&gt; touched_entities() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The entities editor commands changed during this play session, sorted.</p>
+
+#### `touched_in_play` {#function-touched-in-play}
+
+<div class="function-declaration" id="function-touched-in-play-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> touched_in_play(
+    <span class="k">const</span> <a href="../../../engine/core/uuid/uuid.html">core::uuid</a> &amp;guid) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when an editor command changed the entity during this play session (the hierarchy marker; it never diffs the scene). False while <code>EDITING</code>.</p>
+
+#### `ui_origin` {#function-ui-origin}
+
+<div class="function-declaration" id="function-ui-origin-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../play-edit-log.html#symbol-edit-origin">edit_origin</a> ui_origin() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The origin the <code>UI</code>&#x27;s commands (client 0) are logged with: <code>EDITOR</code> unless a panel&#x27;s <code><a href="edit-origin-scope.html">edit_origin_scope</a></code> says otherwise.</p>
+
+#### `unpin` {#function-unpin}
+
+<div class="function-declaration" id="function-unpin-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<a href="../../../engine/core/types.html#symbol-usize">usize</a>&gt; unpin(
+    <span class="k">const</span> <a href="../persist-list/persist-unpin-request.html">persist_unpin_request</a> &amp;request);</code></pre></div>
+
+<p>Removes pins (<code>persist_list::unpin</code>) and emits <code>persist.changed</code> when any went.</p>
+
 ### Private
+
+#### `emit_persist_changed` {#function-emit-persist-changed}
+
+<div class="function-declaration" id="function-emit-persist-changed-1"><pre><code><span class="k">void</span> emit_persist_changed();</code></pre></div>
 
 #### `emit_state` {#function-emit-state}
 

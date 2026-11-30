@@ -1,0 +1,13 @@
+{
+  "setup": [],
+  "request": {
+    "cmd": "editor.layout.reset",
+    "args": {}
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "NOT_AVAILABLE"
+    }
+  }
+}

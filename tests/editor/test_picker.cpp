@@ -192,6 +192,84 @@ TEST_SUITE("editor/picker") {
         CONJURE_CHECK_APPROX(mesh.distance, 10.0f);
     }
 
+    TEST_CASE("pick_bounds - one entity's candidate bounds without the gather, none for what the gather skips") {
+        editor_test::headless_editor editor = {};
+        const std::string sprite = editor.create_entity("sprite");
+        const std::string camera = editor.create_entity("camera");
+        const std::string empty = editor.create_entity("empty");
+        const std::string hidden = editor.create_entity("hidden");
+        const std::string gone = editor.create_entity("gone");
+        (void) editor.ok(
+          "entity.set_transform",
+          core::json::object({{"entity", camera}, {"position", core::json::array({3.0f, 1.0f, -2.0f})}})
+        );
+        for (const std::string &guid : {sprite, hidden, gone}) {
+            (void) editor.ok(
+              "component.add",
+              core::json::object({
+                {"entity", guid},
+                {"type", "sprite"},
+                {"value", core::json::object({{"size", core::json::array({2.0f, 1.0f})}})},
+              })
+            );
+        }
+        (void) editor.ok("component.add", core::json::object({{"entity", camera}, {"type", "camera"}}));
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", hidden}, {"enabled", false}}));
+        editor.pump(2);
+        const scene::scene &scene = editor.scene();
+        const auto entity_of = [&](const std::string &guid) {
+            const std::optional<core::uuid> parsed = core::uuid::parse(guid);
+            REQUIRE(parsed.has_value());
+            return scene.find_guid(*parsed);
+        };
+        const ecs::entity goneEntity = entity_of(gone);
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", gone}}));
+        editor.pump(1);
+
+        // Every candidate's bounds are its entity's pick_bounds: the sprite's quad, the camera's fixed box.
+        const std::vector<pick_candidate> candidates = gather_pick_candidates(scene);
+        REQUIRE(candidates.size() == 2);
+        for (const pick_candidate &candidate : candidates) {
+            CAPTURE(candidate.guid.to_string());
+            const std::optional<math::aabb> bounds = pick_bounds(scene, candidate.entity);
+            REQUIRE(bounds.has_value());
+            CHECK(bounds->min == candidate.worldBounds.min);
+            CHECK(bounds->max == candidate.worldBounds.max);
+        }
+        const std::optional<math::aabb> spriteBounds = pick_bounds(scene, entity_of(sprite));
+        REQUIRE(spriteBounds.has_value());
+        CONJURE_CHECK_APPROX(spriteBounds->max.x - spriteBounds->min.x, 2.0f);
+        CONJURE_CHECK_APPROX(spriteBounds->max.y - spriteBounds->min.y, 1.0f);
+        const std::optional<math::aabb> cameraBounds = pick_bounds(scene, entity_of(camera));
+        REQUIRE(cameraBounds.has_value());
+        CONJURE_CHECK_APPROX(cameraBounds->min.x, 2.5f);
+        CONJURE_CHECK_APPROX(cameraBounds->max.z, -1.5f);
+        // Nothing drawn or framed, disabled, destroyed, or no entity at all: no bounds, as the gather skips them.
+        CHECK_FALSE(pick_bounds(scene, entity_of(empty)).has_value());
+        CHECK_FALSE(pick_bounds(scene, entity_of(hidden)).has_value());
+        CHECK_FALSE(pick_bounds(scene, goneEntity).has_value());
+        CHECK_FALSE(pick_bounds(scene, ecs::entity{}).has_value());
+
+        // With the components looked up once (pick_component_ids), every entity's bounds are the same.
+        const pick_components components = pick_component_ids(scene);
+        CHECK(components.sprite.is_valid());
+        CHECK(components.camera.is_valid());
+        for (const std::string &guid : {sprite, camera, empty, hidden}) {
+            CAPTURE(guid);
+            const std::optional<math::aabb> once = pick_bounds(scene, components, entity_of(guid));
+            const std::optional<math::aabb> each = pick_bounds(scene, entity_of(guid));
+            REQUIRE(once.has_value() == each.has_value());
+            if (once.has_value()) {
+                CHECK(once->min == each->min);
+                CHECK(once->max == each->max);
+            }
+        }
+        // The ids given are the ones asked about: without the sprite's and the camera's, neither is pickable.
+        const pick_components none = {};
+        CHECK_FALSE(pick_bounds(scene, none, entity_of(sprite)).has_value());
+        CHECK_FALSE(pick_bounds(scene, none, entity_of(camera)).has_value());
+    }
+
     TEST_CASE("pick - physics mode delegates to the physics world and misses without bodies") {
         editor_test::headless_editor editor = {};
         pick_context context = {};

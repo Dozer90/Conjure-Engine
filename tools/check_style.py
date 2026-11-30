@@ -39,8 +39,12 @@ Checks every C++ file under engine/, editor/, runtime/, tests/ and samples/ for:
                         <Cocoa/...>) must first be added to SYSTEM_INCLUDE_DIRECTORIES. Files that drive a
                         library directly, with their reason, are listed under "third_party_in_tests" in
                         tools/style_exceptions.json
-  (all include rules)   read preprocessor lines only: a line inside a multi-line raw string literal that looks
-                        like `#include <imgui.h>` or `#if` is text, not a directive
+  (all include rules)   read a directive (#include, and #if / #endif for include-order) only where the code with
+                        comments and string literals blanked has one: a line inside a multi-line raw string literal
+                        that looks like `#include <imgui.h>` or `#if` is text, not a directive. Lines are read as
+                        the compiler splices them (a backslash at the end continues the directive), #include_next
+                        and the %:include digraph are includes too, and an include through a macro names no header
+                        (kit-only reports it; the other rules have nothing to judge)
   test-case-name        TEST_CASE names (also through TEST_CASE_TEMPLATE, TEST_CASE_FIXTURE and any
                         <PREFIX>_CASE("...") wrapper macro, comments excluded) follow "<type> - <behaviour>"
                         and contain no ';' or unbalanced '[' / ']' (doctest_discover_tests splits them as
@@ -63,6 +67,24 @@ Checks every C++ file under engine/, editor/, runtime/, tests/ and samples/ for:
                         (std::initializer_list, GLFW_NOT_INITIALIZED, the Win32, Vulkan, Jolt and .NET hosting
                         names the engine calls) are listed in AMERICAN_LIFECYCLE_NAMES
   file-name             file names are snake_case
+  kit-only              every editor source (each C++ file under engine/include/conjure/editor/, engine/src/editor/ and
+                        editor/) draws with the widget kit alone and never reaches ImGui (docs/design/04b_editor_widget_
+                        kit.md 3.16.7: after phase 4 the rule denies by default): no include of an ImGui header
+                        (<imgui.h>, <imgui_internal.h>, any imgui*.h, imconfig.h, imstb_*.h or ImGuizmo.h that is no
+                        repository header: conjure/renderer/imgui_renderer.h is followed as any other), no include
+                        through a macro (it cannot be followed), no include, quoted or in angle brackets, of a
+                        repository header that reaches one through its own includes (looked up as the compiler does: a
+                        quoted one next to the including file first, then both kinds under engine/include and
+                        engine/src; the shortest chain is reported), and no ImGui name in the code (ImGui::, an Im*
+                        type such as ImVec2, an IM_* macro such as IM_COL32, an IMGUI_* macro such as
+                        IMGUI_VERSION_NUM; comments, string literals and the text of raw string literals do not count).
+                        The files that must reach ImGui (the kit's own sources, the shell that wraps ImGui, COMPAT
+                        module code) are listed under "kit_only_exceptions" in tools/style_exceptions.json, each with
+                        its reason: a C++ source's repository-relative path, or a folder's ending in '/' for every
+                        source under it, inside the rule's folders and overlapping no other entry (a usage error
+                        otherwise). On a whole-repository run an entry that matches no checked file (gone, a different
+                        case, in a skipped folder) is reported, and so is one whose files no longer reach ImGui, so the
+                        list stays as small as the code allows
 
 With --tests-mirror-headers it also verifies that every engine/include/conjure/<module>/**/<name>.h
 has a tests/<module>/**/test_<name>.cpp, every tests/support/include/conjure/testing/<name>.h a
@@ -87,6 +109,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import collections
 import json
 import pathlib
 import re
@@ -205,7 +228,8 @@ FORBIDDEN_IN_TESTS = (
     (re.compile(r"(?<![A-Za-z0-9_])(?:std::)?getenv\s*\("), "environment variable read: only test_main reads them"),
 )
 
-INCLUDE_PATTERN = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]')
+# An include directive: '#' or its digraph '%:', then include or include_next (the compilers that know it).
+INCLUDE_PATTERN = re.compile(r'^\s*(?:#|%:)\s*include(?:_next)?\s*([<"])([^>"]+)[>"]')
 DIRECTIVE_PATTERN = re.compile(r"^\s*#\s*([a-z]+)")
 TEST_CASE_PATTERN = re.compile(
     r'\b(?:TEST_CASE|TEST_CASE_TEMPLATE|TEST_CASE_FIXTURE|[A-Z][A-Z0-9_]*_CASE)\s*\(\s*'
@@ -222,6 +246,31 @@ CONSTANT_NAME_PATTERN = re.compile(r"[A-Z][A-Z0-9_]*")
 DEFINE_PATTERN = re.compile(r"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_][A-Za-z0-9_]*)", re.MULTILINE)
 IDENTIFIER_PATTERN = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)")
 FILE_NAME_PATTERN = re.compile(r"^[a-z0-9_]+\.[a-z]+$")
+# The kit-only rule (docs/design/04b_editor_widget_kit.md 3.16.7): an ImGui header by its file name (imgui.h,
+# imgui_internal.h, imgui_stdlib.h, imconfig.h, the imstb_*.h it ships, ImGuizmo.h, also under a directory) where the
+# include names no repository header (conjure/renderer/imgui_renderer.h is the engine's own, followed as any), and the
+# names of ImGui's API: its namespace, its Im-prefixed types and functions (ImVec2, ImDrawList, ImHashStr), its IM_
+# macros (IM_COL32, IM_ASSERT) and its IMGUI_ macros (IMGUI_VERSION_NUM, IMGUI_CHECKVERSION).
+IMGUI_HEADER_PATTERN = re.compile(r"(?:^|/)(?:imgui|imguizmo|imconfig|imstb_)[^/]*\.h$", re.IGNORECASE)
+IMGUI_NAME_PATTERN = re.compile(r"\bImGui::|\bIm[A-Z][A-Za-z0-9_]*|\bIM_[A-Z0-9_]+\b|\bIMGUI_[A-Z0-9_]+\b")
+# The include directories of a module (cmake/ConjureModule.cmake) in which the kit-only rule looks up an include; a
+# quoted include is looked up next to the including file first, as the compiler does.
+KIT_ONLY_INCLUDE_ROOTS = ("engine/include", "engine/src")
+# The folders whose every C++ source the kit-only rule covers (the editor's public headers, its libraries and its
+# executable), unless tools/style_exceptions.json lists the file under kit_only_exceptions.
+KIT_ONLY_SCOPE = (
+    pathlib.PurePosixPath("engine/include/conjure/editor"),
+    pathlib.PurePosixPath("engine/src/editor"),
+    pathlib.PurePosixPath("editor"),
+)
+# What every kit-only finding in a covered file ends with: how to comply, and where the allowed exceptions are listed.
+KIT_ONLY_ADVICE = (
+    "an editor source draws with the widget kit alone (conjure/editor/kit/kit.h); a file that must reach ImGui is "
+    "listed under kit_only_exceptions in tools/style_exceptions.json with its reason")
+# An #include directive on a line whose comments and string literals are blanked (so the text of a raw string literal
+# is not one), and a directive whose target is a macro rather than a <header> or "header".
+INCLUDE_DIRECTIVE_PATTERN = re.compile(r"^\s*(?:#|%:)\s*include(?:_next)?\b")
+MACRO_INCLUDE_PATTERN = re.compile(r"^\s*(?:#|%:)\s*include(?:_next)?\s+([A-Za-z_][A-Za-z0-9_]*)")
 
 # Raw string literals (R"delimiter(...)delimiter"): encoding prefixes longest first, the longest delimiter
 # the standard allows and the characters a delimiter may not contain.
@@ -427,6 +476,7 @@ def check_file(
     path: pathlib.Path,
     forbidden_exceptions: exception_use,
     third_party_exceptions: exception_use,
+    kit_only: kit_only_rule | None = None,
 ) -> list[finding]:
     findings: list[finding] = []
     raw = path.read_bytes()
@@ -454,8 +504,7 @@ def check_file(
     code_lines = code.split("\n")
     # Include targets and TEST_CASE names are string literals: those rules read a copy that keeps them.
     literal_code = strip_comments(text, keep_strings=True)
-    # The include rules read real preprocessor lines only, with their quoted targets kept.
-    directive_lines = preprocessor_lines(code_lines, literal_code.split("\n"))
+    literal_lines = literal_code.split("\n")
 
     if is_header:
         check_pragma_once(path, code_lines, findings)
@@ -466,26 +515,20 @@ def check_file(
     check_windows_macro_names(path, code, findings)
     check_lifecycle_spelling(path, code, findings)
     check_enum_class(path, code, findings)
-    check_includes(path, relative, directive_lines, findings)
-    check_include_order(path, relative, directive_lines, findings)
+    if kit_only is not None:
+        kit_only.check_file(path, relative, code_lines, literal_lines, findings)
+    check_includes(path, relative, code_lines, literal_lines, findings)
+    check_include_order(path, relative, code_lines, literal_lines, findings)
     if is_test_code and not is_header:
         check_test_case_names(path, literal_code, findings)
     if is_test_code:
-        check_third_party_in_test(path, relative, directive_lines, third_party_exceptions, findings)
+        check_third_party_in_test(path, relative, code_lines, literal_lines, third_party_exceptions, findings)
         if not forbidden_exceptions.covers(relative.as_posix()):
             check_forbidden_in_tests(path, code, findings)
     else:
         in_jobs_area = any(relative.is_relative_to(directory) for directory in THREAD_ALLOWED_DIRECTORIES)
         check_thread_outside_jobs(path, code, in_jobs_area, findings)
     return findings
-
-
-def preprocessor_lines(code_lines: list[str], literal_lines: list[str]) -> list[str]:
-    """'literal_lines' (strings kept) with every line that is not a preprocessor directive blanked. 'code_lines'
-    (strings blanked) tells them apart: a line inside a multi-line raw string literal, such as `#include <imgui.h>`
-    in a source a generator test feeds to the code under test, is blanked there, while a real directive keeps its
-    '#' and keyword. Both lists come from strip_comments, which keeps every newline, so they have the same length."""
-    return [literal if DIRECTIVE_PATTERN.match(code) else "" for code, literal in zip(code_lines, literal_lines)]
 
 
 def include_spelling(target: str, quoted: bool) -> str:
@@ -614,20 +657,243 @@ def check_lifecycle_spelling(path: pathlib.Path, code: str, findings: list[findi
             f"in AMERICAN_LIFECYCLE_NAMES"))
 
 
+def spliced_lines(code_lines: list[str], literal_lines: list[str]) -> list[tuple[int, str, str]]:
+    """(line, code, literal) of each logical line of a file: a line whose code ends in a backslash goes on with the
+    next one, as the compiler splices them before it reads a directive (translation phase 2), numbered by its first
+    physical line. Where a line ends in a backslash is read from the code (code_lines), and both copies are joined
+    there, so they stay aligned."""
+    lines: list[tuple[int, str, str]] = []
+    index = 0
+    while index < len(code_lines):
+        number = index + 1
+        code = code_lines[index]
+        literal = literal_lines[index] if index < len(literal_lines) else ""
+        while code.endswith("\\") and index + 1 < len(code_lines):
+            index += 1
+            code = code[:-1] + code_lines[index]
+            literal = (literal[:-1] if literal.endswith("\\") else literal) + (
+                literal_lines[index] if index < len(literal_lines) else "")
+        lines.append((number, code, literal))
+        index += 1
+    return lines
+
+
+def include_directives(code_lines: list[str], literal_lines: list[str]) -> list[tuple[int, str, str]]:
+    """(line, delimiter, target) of each #include directive of a file: '<' or '"' with the header it names, or '' with
+    the macro that names it. A line is a directive only where the code with comments and string literals blanked
+    (code_lines) has one, so an "#include" in the text of a raw string literal is not; the target is read from the copy
+    that keeps the literals (literal_lines). The lines are read spliced (spliced_lines), so a directive broken over
+    lines by a backslash is one, and #include_next and the %:include digraph are directives too."""
+    directives: list[tuple[int, str, str]] = []
+    for number, code_line, literal_line in spliced_lines(code_lines, literal_lines):
+        if not INCLUDE_DIRECTIVE_PATTERN.match(code_line):
+            continue
+        named = INCLUDE_PATTERN.match(literal_line)
+        if named:
+            directives.append((number, named.group(1), named.group(2)))
+            continue
+        macro = MACRO_INCLUDE_PATTERN.match(code_line)
+        if macro:
+            directives.append((number, "", macro.group(1)))
+    return directives
+
+
+def is_normalised_path(key: str) -> bool:
+    """True for a repository-relative path written as the checker writes the files it checks: forward slashes, no '.'
+    or '..' part, nothing before the first folder and no empty part."""
+    path = pathlib.PurePosixPath(key)
+    return ("\\" not in key and ":" not in key and key != "" and not path.is_absolute() and path.as_posix() == key
+            and not any(part in (".", "..") for part in path.parts))
+
+
+def is_normalised_source_path(key: str) -> bool:
+    """True for a repository-relative path of a C++ source written as the checker writes the files it checks."""
+    return is_normalised_path(key) and pathlib.PurePosixPath(key).suffix in SOURCE_SUFFIXES
+
+
+def in_kit_only_scope(relative: pathlib.PurePosixPath) -> bool:
+    """True for a path inside one of the folders the kit-only rule covers (KIT_ONLY_SCOPE)."""
+    return any(relative.is_relative_to(folder) for folder in KIT_ONLY_SCOPE)
+
+
+class kit_only_rule:
+    """The kit-only rule over one run (docs/design/04b_editor_widget_kit.md 3.16.7): it covers every C++ source under
+    KIT_ONLY_SCOPE but the exceptions (a file's path, or a folder's ending in '/', mapped to the reason the file must
+    reach ImGui). It keeps the exceptions that covered a checked file and those that covered one reaching ImGui, so
+    that an exception matching no checked file, and one no longer needed, can be reported; and, read once per run,
+    each repository header's includes and how it reaches ImGui."""
+
+    def __init__(self, root: pathlib.Path, exceptions: dict[str, str]) -> None:
+        self.root = root
+        self.exceptions = exceptions
+        self.folders = tuple(sorted(entry for entry in exceptions if entry.endswith("/")))
+        self.matched: set[str] = set()
+        self.needed: set[str] = set()
+        self.includes: dict[pathlib.Path, list[tuple[str, str, pathlib.Path | None]]] = {}
+        self.reach: dict[pathlib.Path, str | None] = {}
+
+    def exception_of(self, relative: pathlib.PurePosixPath) -> str | None:
+        """The exception that covers a file: its own entry, or the folder entry it lies under; None for none."""
+        key = relative.as_posix()
+        if key in self.exceptions:
+            return key
+        return next((folder for folder in self.folders if key.startswith(folder)), None)
+
+    def check_file(
+        self,
+        path: pathlib.Path,
+        relative: pathlib.PurePosixPath,
+        code_lines: list[str],
+        literal_lines: list[str],
+        findings: list[finding],
+    ) -> None:
+        """The rule for one file of the run: nothing outside the scope; for a covered file, its findings; for an
+        excepted one, no finding, but whether its exception matched a file and was needed."""
+        if not in_kit_only_scope(relative):
+            return
+        exception = self.exception_of(relative)
+        found: list[finding] = []
+        self.check(path, code_lines, literal_lines, found)
+        if exception is None:
+            findings.extend(found)
+            return
+        self.matched.add(exception)
+        if found:
+            self.needed.add(exception)
+
+    def unmatched(self) -> list[str]:
+        """The exceptions no checked file matched: a file that is gone, a path whose case differs from the file's, or a
+        file in a folder the checker skips. Meaningful on a whole-repository run only."""
+        return sorted(set(self.exceptions) - self.matched)
+
+    def unneeded(self) -> list[str]:
+        """The exceptions whose files all draw without ImGui now, so the rule could cover them. Meaningful on a
+        whole-repository run only."""
+        return sorted(self.matched - self.needed)
+
+    def check(
+        self,
+        path: pathlib.Path,
+        code_lines: list[str],
+        literal_lines: list[str],
+        findings: list[finding],
+    ) -> None:
+        """The rule's findings for one file: its ImGui includes, its includes through a macro (which cannot be
+        followed), the repository headers it includes that reach ImGui, and ImGui names in its code (code_lines has
+        comments and string literals blanked; literal_lines keeps the include targets)."""
+        for number, delimiter, target in include_directives(code_lines, literal_lines):
+            if not delimiter:
+                findings.append(finding(
+                    path, number, "kit-only",
+                    f"includes through the macro {target}, which this rule cannot follow: name each header; "
+                    f"{KIT_ONLY_ADVICE}"))
+                continue
+            shown = f"<{target}>" if delimiter == "<" else f"\"{target}\""
+            resolved = self.resolve(path, delimiter, target)
+            if resolved is None and IMGUI_HEADER_PATTERN.search(target):
+                findings.append(finding(path, number, "kit-only", f"includes {shown}; {KIT_ONLY_ADVICE}"))
+                continue
+            if resolved is None:
+                continue
+            chain = self.reach_of_imgui(resolved)
+            if chain is not None:
+                findings.append(finding(
+                    path, number, "kit-only",
+                    f"includes {shown}, which reaches ImGui ({target} -> {chain}); take ImGui-free helpers "
+                    f"(editor/ui/ui_common.h); {KIT_ONLY_ADVICE}"))
+        for number, line in enumerate(code_lines, start=1):
+            if INCLUDE_DIRECTIVE_PATTERN.match(line):
+                continue
+            match = IMGUI_NAME_PATTERN.search(line)
+            if match:
+                findings.append(finding(
+                    path, number, "kit-only", f"uses ImGui ({match.group(0).rstrip(':')}); {KIT_ONLY_ADVICE}"))
+
+    def resolve(self, including: pathlib.Path, delimiter: str, target: str) -> pathlib.Path | None:
+        """The repository header an include names, looked up as the compiler does: a quoted include next to the
+        including file first, then either kind under the module include roots (engine/include, engine/src). None for a
+        header that is none of them (a standard, third-party or generated one)."""
+        bases = [self.root / directory for directory in KIT_ONLY_INCLUDE_ROOTS]
+        if delimiter == '"':
+            bases.insert(0, including.parent)
+        for base in bases:
+            candidate = base / target
+            if candidate.is_file():
+                return candidate.resolve()
+        return None
+
+    def header_includes(self, header: pathlib.Path) -> list[tuple[str, str, pathlib.Path | None]]:
+        """(delimiter, target, the repository header it resolves to) of each include of a header, read once per run. A
+        macro include has no delimiter and resolves to nothing: a followed header may include through a macro (the
+        scripting API's table does), and what it names is unknown here."""
+        if header not in self.includes:
+            text = header.read_text(encoding="utf-8", errors="replace")
+            code_lines = strip_comments(text).split("\n")
+            literal_lines = strip_comments(text, keep_strings=True).split("\n")
+            self.includes[header] = [
+                (delimiter, target, self.resolve(header, delimiter, target) if delimiter else None)
+                for _, delimiter, target in include_directives(code_lines, literal_lines)
+            ]
+        return self.includes[header]
+
+    def reach_of_imgui(self, header: pathlib.Path) -> str | None:
+        """How a repository header reaches ImGui through its includes, as the shortest chain of include targets
+        ("editor/ui/deeper.h -> imgui.h"), or None when it does not.
+
+        A breadth-first search from the header itself, so the answer does not depend on what was checked before, and
+        an include cycle simply ends where it closes. Where a header's includes resolve depends on that header alone,
+        so a search that finds nothing proves the same of every header it visited: all of them are cached as not
+        reaching, and later searches skip them. A chain is cached for the header it starts from only."""
+        if header in self.reach:
+            return self.reach[header]
+        previous: dict[pathlib.Path, tuple[pathlib.Path, str] | None] = {header: None}
+        queue = collections.deque([header])
+        found: tuple[pathlib.Path, str] | None = None
+        while queue and found is None:
+            current = queue.popleft()
+            for delimiter, target, resolved in self.header_includes(current):
+                if delimiter and resolved is None and IMGUI_HEADER_PATTERN.search(target):
+                    found = (current, target)
+                    break
+                if resolved is None or resolved in previous:
+                    continue
+                if resolved in self.reach and self.reach[resolved] is None:
+                    continue
+                previous[resolved] = (current, target)
+                queue.append(resolved)
+
+        if found is None:
+            for visited in previous:
+                self.reach[visited] = None
+            return None
+
+        including, target = found
+        steps = [target]
+        step = previous[including]
+        while step is not None:
+            including, target = step
+            steps.append(target)
+            step = previous[including]
+        chain = " -> ".join(reversed(steps))
+        self.reach[header] = chain
+        return chain
+
+
 def check_includes(
     path: pathlib.Path,
     relative: pathlib.PurePosixPath,
     code_lines: list[str],
+    literal_lines: list[str],
     findings: list[finding],
 ) -> None:
+    """The third-party-include and doctest-include rules over the file's #include directives (include_directives(), so
+    the text of a raw string literal is not one). An include through a macro names no header these rules can judge."""
     is_public_header = relative.parts[:2] == ("engine", "include")
     is_test_code = relative.parts[:1] == ("tests",)
-    for number, line in enumerate(code_lines, start=1):
-        match = INCLUDE_PATTERN.match(line)
-        if not match:
+    for number, delimiter, target in include_directives(code_lines, literal_lines):
+        if not delimiter:
             continue
-        target = match.group(2)
-        quoted = match.group(1) == '"'
+        quoted = delimiter == '"'
         if is_public_header and not is_allowed_public_include(target, quoted, relative):
             findings.append(finding(
                 path, number, "third-party-include",
@@ -665,20 +931,20 @@ def check_third_party_in_test(
     path: pathlib.Path,
     relative: pathlib.PurePosixPath,
     code_lines: list[str],
+    literal_lines: list[str],
     exceptions: exception_use,
     findings: list[finding],
 ) -> None:
-    """Reports every third-party library include of a test file, conditional ones included (a library reached only
-    under #if is still reached). A file listed under "third_party_in_tests" reports none; it is marked seen, and
-    needed when it still includes one, so that main can report an entry that has gone stale."""
+    """Reports every third-party library include of a test file (include_directives(), so the text of a raw string
+    literal is none), conditional ones included (a library reached only under #if is still reached); an include
+    through a macro names no header to judge. A file listed under "third_party_in_tests" reports none; it is marked
+    seen, and needed when it still includes one, so that main can report an entry that has gone stale."""
     key = relative.as_posix()
     excepted = exceptions.covers(key)
-    for number, line in enumerate(code_lines, start=1):
-        match = INCLUDE_PATTERN.match(line)
-        if not match:
+    for number, delimiter, target in include_directives(code_lines, literal_lines):
+        if not delimiter:
             continue
-        target = match.group(2)
-        quoted = match.group(1) == '"'
+        quoted = delimiter == '"'
         if not is_third_party_library(target, quoted):
             continue
         if excepted:
@@ -741,11 +1007,19 @@ def check_include_order(
     path: pathlib.Path,
     relative: pathlib.PurePosixPath,
     code_lines: list[str],
+    literal_lines: list[str],
     findings: list[finding],
 ) -> None:
     """Only unconditional includes (preprocessor depth 0) take part: platform switches legitimately
-    pick different system headers per branch."""
+    pick different system headers per branch. The conditionals are read on code_lines and the includes are
+    include_directives(), so neither can come from the text of a raw string literal; an include through a macro
+    names no header to order."""
     own = own_module(relative)
+    includes = {
+        number: (delimiter, target)
+        for number, delimiter, target in include_directives(code_lines, literal_lines)
+        if delimiter
+    }
     depth = 0
     highest_group = -1
     highest_target = ""
@@ -758,12 +1032,11 @@ def check_include_order(
         if directive and directive.group(1) == "endif":
             depth = max(depth - 1, 0)
             continue
-        match = INCLUDE_PATTERN.match(line)
-        if not match or depth > 0:
+        if number not in includes or depth > 0:
             continue
 
-        quoted = match.group(1) == '"'
-        target = match.group(2)
+        delimiter, target = includes[number]
+        quoted = delimiter == '"'
         if target.startswith("conjure/") and not quoted:
             findings.append(finding(
                 path, number, "include-order", f"Conjure header <{target}> must be included with quotes"))
@@ -809,6 +1082,39 @@ def exception_table(exceptions: dict[str, dict[str, str]], key: str) -> dict[str
     table = exceptions.get(key, {})
     if not isinstance(table, dict) or not all(isinstance(value, str) for value in table.values()):
         raise usage_error(f"tools/style_exceptions.json: {key} must map paths to reasons")
+    return table
+
+
+def kit_only_exceptions_table(exceptions: dict[str, dict[str, str]]) -> dict[str, str]:
+    """The kit_only_exceptions table of style_exceptions.json (path -> reason); usage_error when it is not a table, when
+    an entry is neither a C++ source's nor a folder's ('/' at its end) repository-relative path written as the checker
+    writes the files it checks (it could never match one), lies outside the rule's folders, is one of them or lies
+    under another entry's folder (two entries would cover one file), and for the 'kit_only' table of the migration,
+    which listed the covered files where the rule now covers every editor source."""
+    if "kit_only" in exceptions:
+        raise usage_error(
+            "tools/style_exceptions.json: 'kit_only' listed the files the kit-only rule covered during the migration; "
+            "the rule now covers every editor source, and 'kit_only_exceptions' lists the files allowed to reach ImGui")
+    table = exception_table(exceptions, "kit_only_exceptions")
+    scope = ", ".join(f"{folder}/" for folder in KIT_ONLY_SCOPE)
+    for key in table:
+        folder = key.endswith("/")
+        written = is_normalised_path(key[:-1]) if folder else is_normalised_source_path(key)
+        if not written:
+            raise usage_error(
+                f"tools/style_exceptions.json: kit_only_exceptions entry '{key}' must be the repository-relative path "
+                f"of a C++ source, or of a folder ending in '/', with forward slashes and no '.' or '..' part")
+        path = pathlib.PurePosixPath(key[:-1] if folder else key)
+        if not in_kit_only_scope(path) or path in KIT_ONLY_SCOPE:
+            raise usage_error(
+                f"tools/style_exceptions.json: kit_only_exceptions entry '{key}' must lie inside one of the folders "
+                f"the kit-only rule covers ({scope}), and not be one of them")
+        container = next((other for other in table if other != key and other.endswith("/") and key.startswith(other)),
+                         None)
+        if container is not None:
+            raise usage_error(
+                f"tools/style_exceptions.json: kit_only_exceptions entry '{key}' lies under the entry '{container}'; "
+                f"list each file once")
     return table
 
 
@@ -927,6 +1233,7 @@ def main(argv: list[str]) -> int:
         forbidden_exceptions = exception_use(exception_table(exceptions, "forbidden_in_tests"))
         mirror_exceptions = exception_use(exception_table(exceptions, "tests_mirror_headers"))
         third_party_exceptions = exception_use(exception_table(exceptions, "third_party_in_tests"))
+        kit_only = kit_only_rule(root, kit_only_exceptions_table(exceptions))
         files = iter_source_files(root, args.paths)
     except usage_error as error:
         print(f"check_style: {error}", file=sys.stderr)
@@ -934,7 +1241,7 @@ def main(argv: list[str]) -> int:
 
     findings: list[finding] = []
     for path in files:
-        findings.extend(check_file(root, path, forbidden_exceptions, third_party_exceptions))
+        findings.extend(check_file(root, path, forbidden_exceptions, third_party_exceptions, kit_only))
 
     exceptions_path = root / "tools" / "style_exceptions.json"
     # An entry whose file was checked and includes no third-party header is stale on any run; one whose file was
@@ -952,6 +1259,17 @@ def main(argv: list[str]) -> int:
             findings.append(finding(
                 exceptions_path, 1, "third-party-include-in-test",
                 f"exception '{key}' names no C++ source under tests/; remove it"))
+        for key in kit_only.unmatched():
+            findings.append(finding(
+                exceptions_path, 1, "kit-only",
+                f"kit_only_exceptions entry '{key}' matches no checked C++ source (the file is gone, the case of its "
+                f"path differs or it lies in a folder the checker skips); name the file exactly or remove the entry"))
+        for key in kit_only.unneeded():
+            subject = "no source under it reaches" if key.endswith("/") else "the file no longer reaches"
+            findings.append(finding(
+                exceptions_path, 1, "kit-only",
+                f"kit_only_exceptions entry '{key}' is not needed: {subject} ImGui; remove the entry, so that the "
+                f"rule covers it"))
 
     if args.tests_mirror_headers:
         findings.extend(check_tests_mirror_headers(root, mirror_exceptions))

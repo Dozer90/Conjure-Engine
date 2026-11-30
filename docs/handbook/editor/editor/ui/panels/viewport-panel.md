@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/panels/viewport_panel.h` |
 | API ↗ | [The workspace UI](../../../../../api/editor/workspace-ui.md) |
 
-<p>The viewport: the scene through the editor camera, drawn every frame into an off-screen target the size of the panel and shown as an image (without a window there is no ImGui renderer and the panel is the input surface alone), with the input surface over it: the gizmo for the selection, click picking through <code>view.pick</code>, right-drag orbit, middle-drag pan and wheel zoom of the editor camera, and the operation/space/snap toolbar. The picture, the pick ray and the gizmo all use the editor camera and the panel&#x27;s rectangle, so what is clicked is what is seen.</p>
+<p>The Scene panel (3.9, 3.10, 3.14; registry name &quot;viewport&quot;, so a saved layout keeps it), drawn with the widget kit alone (04b 3.16.3, the &quot;View-options strip&quot; and &quot;Scene overlays&quot; rows): the 32 px options strip, then the scene through the editor camera, drawn into an off-screen target the size of the picture and shown with <code>kit::picture</code>, with the input surface over it: the gizmo for the selection, click picking through <code>view.pick</code>, right-drag orbit, middle-drag pan and wheel zoom of the editor camera. The picture, the pick ray and the gizmo all use the editor camera and the picture&#x27;s rectangle, so what is clicked is what is seen. The gizmo&#x27;s tools (operation, space, snapping) are driven from the workspace&#x27;s toolbar through <code>gizmo()</code>; <code>W</code>, <code>E</code> and <code>R</code> pick the operation while the panel is focused or hovered, no text field has the keyboard and no gizmo drag is open. Over a gizmo handle the left button is the gizmo&#x27;s, while the wheel, <code>F</code> and a right or middle drag still move the camera; a camera drag goes on from its press over the picture until its release, wherever the cursor goes.</p>
 
 
 
@@ -21,12 +21,32 @@ kind: header
 |---|---|
 | [`ui::viewport_panel`](viewport-panel/ui-viewport-panel.md) |  |
 
-## Forward Declarations
+## Enumerations
 
-### `scene_view` {#symbol-scene-view}
+### `ui::viewport_panel::camera_drag` {#symbol-ui-viewport-panel-camera-drag}
 
 ```cpp
-class scene_view;
+enum class camera_drag : u8 {
+    NONE = 0,
+    RIGHT_BUTTON,
+    MIDDLE_BUTTON
+};
+```
+
+The button of a camera drag in progress: right orbits (pans in 2D), middle pans.
+
+## Forward Declarations
+
+### `convex_hull_cache` {#symbol-convex-hull-cache}
+
+```cpp
+class convex_hull_cache;
+```
+
+### `ui::scene_picture` {#symbol-ui-scene-picture}
+
+```cpp
+class scene_picture;
 ```
 
 <!-- doc-content:notes:start -->
@@ -57,6 +77,7 @@ class scene_view;
 <a id="scene_view"></a>
 <a id="structs"></a>
 <a id="structs-and-types"></a>
+<a id="symbol-scene-view"></a>
 <a id="tests"></a>
 <a id="threading-model"></a>
 <a id="uiviewport_panel"></a>

@@ -1,0 +1,54 @@
+---
+kind: struct
+---
+
+[Editor](../../../editor.md) → [Applications](../../applications.md) → [user_settings.h](../user-settings.md)
+
+# editor_user_settings
+<!-- doc-template:type -->
+
+|---|---|
+| Type | Struct |
+| Namespace | `conjure::editor` |
+| Include File Path | `engine/include/conjure/editor/user_settings.h` |
+| Source File Path | `engine/src/editor/core/user_settings.cpp` |
+| API ↗ | [The editor](../../../../api/editor/index.md) |
+
+## Syntax
+
+```cpp
+struct editor_user_settings
+```
+
+
+
+
+
+
+
+## Variables
+
+<table class="variable-table">
+<thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td>public</td><td><code class="signature">activeTheme</code></td><td><code class="signature">std::string</code></td><td><code class="signature">std::<wbr>string(DEFAULT_<wbr>THEME_<wbr>NAME)</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">code<wbr>Ligatures</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">recent<wbr>Projects</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="recent-project.html">recent_<wbr>project</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">uiScale</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature">DEFAULT_UI_SCALE</code></td><td></td></tr>
+</tbody>
+</table>
+
+
+
+## Operator Overloads
+
+### Public
+
+#### `operator==` {#operator-3d--3d}
+
+<div class="function-declaration" id="operator-3d--3d-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> <span class="k">operator</span>==(
+    <span class="k">const</span> <a href="editor-user-settings.html">editor_user_settings</a> &amp;) <span class="k">const</span> = <span class="k">default</span>;</code></pre></div>
+
+<!-- doc-content:notes:start -->
+
+<!-- doc-content:notes:end -->

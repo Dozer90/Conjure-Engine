@@ -1,25 +1,63 @@
 #pragma once
 
 #include "conjure/editor/editor_context.h"
+#include "conjure/editor/editor_module_consumer.h"
 #include "conjure/editor/ui/editor_panel.h"
+#include "conjure/editor/ui/gizmo_controller.h"
+#include "conjure/editor/ui/panels/toolbar_panel.h"
 #include "conjure/editor/ui/property_drawer.h"
+#include "conjure/editor/ui/start_screen.h"
+#include "conjure/editor/ui/status_bar.h"
 
 #include "conjure/core/api.h"
+#include "conjure/core/event.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/result.h"
 #include "conjure/core/types.h"
 
-#include <filesystem>
 #include <memory>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
-// The docking workspace (docs/design/04_editor.md 4.2, D12): the full-window dockspace with a pass-through
-// central node (the scene renders underneath), the main menu bar, the global shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+S,
-// F5, Shift+F5, handled here so they work whichever panels are open), the Save Scene As dialog, the project trust
-// question (decision D27: "Do you trust the authors of this project?", shown while the context's trust_prompt()
-// names a project), the panel instances and the layout file <project>/.conjure/editor_layout.ini.
+// The workspace (docs/design/04_editor.md 3.14, D12, D17): what the editor window shows.
+//
+//   menu bar     File, Edit, Assets, Entity, Play, Window, Help
+//   toolbar      a fixed strip drawn with the widget kit (toolbar_panel): tools, pivot, snap, play controls,
+//                persist, layout (undo and redo are the Edit menu's and Ctrl+Z / Ctrl+Y)
+//   dockspace    the panels, docked; a pass-through central node
+//   status bar   a fixed strip drawn with the widget kit (status_bar): AI state, scene, pins, AI port and clients,
+//                build and GPU, fps
+//
+// While no project is open the start screen (start_screen) takes the dockspace's place and no panel is drawn.
+//
+// The panels' tabs are the widget kit's dock chrome (docs/design/04b_editor_widget_kit.md 3.16.8): the workspace keeps
+// it on its ImGui context (kit::dock_chrome), submits the dockspace inside a kit::dockspace_scope, and paints every
+// open panel's decoration at the end of its draw, over ImGui's tab bars, which draw no ink of their own. Tabs have no
+// close button: a right click on a panel's tab (its header when it is alone in its node, its title bar while it is
+// loose) opens the tab's context menu at the pointer, a kit menu with Close, Close others (the other panels of its
+// node), Undock (into a floating node of its own) and Reset layout, each disabled where it cannot act; the Window menu
+// shows and hides panels too.
+//
+// The layout (where every panel is docked, and which panels are open) is kept in the project's
+// .conjure/editor_layout.ini through the project:// mount, never through ImGui's own file I/O (io.IniFilename stays
+// null): it is loaded when the UI layer attaches (or before the first dockspace), saved whenever ImGui reports a
+// change (io.WantSaveIniSettings) and when the layer detaches. A project without that file, or whose file holds no
+// dock state for the workspace's dockspace, gets the default layout of 3.14, built with ImGui's DockBuilder on the
+// first draw whose display is not degenerate; until then nothing is saved. Window > Reset layout and
+// editor.layout.reset rebuild that default.
+//
+// The global shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+S, F5, Shift+F5) are handled here, so they work whichever panels are open;
+// they wait while one of the workspace's dialogs is up. Opening a project, opening a scene, New scene, Quit and
+// closing the window (request_close) ask first while the scene has unsaved changes (Save, Discard, Cancel). Every
+// action goes through the command dispatcher as the UI client (client 0); only UI state (which panels are open, the
+// layout, the gizmo tools) is written directly. Main thread only.
+//
+// The project trust question (decision D27: "Do you trust the authors of this project?") is a kit dialog shown while
+// the context's trust_prompt() names a project, over the start screen or the panels; it closes when the person
+// answers it or when somebody else does (a protocol client trusts the project, or it is opened).
 
 namespace conjure::editor::ui {
 
@@ -31,25 +69,127 @@ namespace conjure::editor::ui {
         core::json::document args = core::json::document::object();
     };
 
+    /// <summary>
+    /// The project's layout file (D12), through the project:// mount.
+    /// </summary>
+    inline constexpr std::string_view LAYOUT_FILE = "project://.conjure/editor_layout.ini";
+
+    /// <summary>
+    /// The default layout's sizes at 100 % UI scale (3.14): the left column (Hierarchy), the right column
+    /// (Inspector, Project settings), the bottom row and the share of its width the left half takes (Assets, Persist,
+    /// Profiler, History; Console and AI session take the rest), the mockup's "1.45fr 1fr" either side of the 1 px
+    /// splitter (946 of the 1599 px a 1600 px row leaves). They scale with the UI (the font size over 13 px).
+    /// </summary>
+    inline constexpr f32 DEFAULT_LEFT_WIDTH = 262.0f;
+    inline constexpr f32 DEFAULT_RIGHT_WIDTH = 340.0f;
+    inline constexpr f32 DEFAULT_BOTTOM_HEIGHT = 236.0f;
+    inline constexpr f32 DEFAULT_BOTTOM_LEFT_SHARE = 1.45f / 2.45f;
+
+    /// <summary>
+    /// An answer to the unsaved-changes prompt.
+    /// </summary>
+    enum class unsaved_choice : u8 {
+        SAVE = 0,       // save the scene (Save scene as first when it has no file yet), then go on
+        DISCARD,        // go on and lose the changes
+        CANCEL          // do nothing
+    };
+
     class CONJURE_API editor_workspace {
+        public:
+            /// <summary>
+            /// The hint over the Save scene as dialog's path field: true whether the path typed or pre-filled ends in
+            /// .scene.json or not (the suffix is added where it is missing, editor_context::normalise_scene_path), and
+            /// for a path with or without its assets:// scheme.
+            /// </summary>
+            static constexpr std::string_view SAVE_AS_HINT = "A path under assets://, saved as a .scene.json file.";
+
         private:
             struct panel_instance {
                 std::string name = "";
                 std::unique_ptr<editor_panel> panel = nullptr;
+                bool lastOpen = true;                   // open state at the last draw (a change marks the layout dirty)
+            };
+
+            /// <summary>
+            /// An action that replaces the open scene or ends the session, held while the unsaved-changes prompt asks.
+            /// </summary>
+            enum class pending_kind : u8 {
+                NONE = 0,
+                OPEN_PROJECT,
+                CREATE_PROJECT,
+                OPEN_SCENE,
+                NEW_SCENE,
+                QUIT
+            };
+
+            struct pending_action {
+                pending_kind kind = pending_kind::NONE;
+                std::string path = "";                  // project folder (UTF-8) or scene path
+                std::string name = "";                  // CREATE_PROJECT: the project's name
+            };
+
+            /// <summary>
+            /// The workspace's modal dialogs; one is up at a time (Save scene as has its own).
+            /// </summary>
+            enum class dialog_kind : u8 {
+                NONE = 0,
+                OPEN_PROJECT,
+                NEW_PROJECT,
+                OPEN_SCENE,
+                IMPORT_ASSET,
+                CREATE_FOLDER,
+                CREATE_MATERIAL,
+                UNSAVED_CHANGES,
+                ABOUT,
+                MESSAGE
             };
 
             panel_registry mPanels = {};
             property_drawer_registry mDrawers = {};
             std::vector<panel_instance> mInstances = {};
-            std::filesystem::path mLayoutFile = {};
+            kit::dock_chrome mDockChrome = {};                  // the dock chrome's hooks on the context drawn in
+            std::vector<const kit::panel_chrome *> mDrawnChromes = {};  // this frame's panels, for the chrome's paint
+            // By registry name: what the layout file says, and the last state of a module panel whose module left.
+            std::vector<std::pair<std::string, bool>> mSavedOpenStates = {};
+            core::event_subscription mModulePanelsSubscription = {};   // the consumer's on_records_changed
+            toolbar_panel mToolbar = {};
+            status_bar mStatusBar = {};
+            start_screen mStartScreen = {};
+            pending_action mPending = {};
+            std::vector<std::string> mSceneList = {};   // project.list_scenes, read when Open scene opens
+            std::vector<std::string> mPanelsToHide = {};    // the Window menu's hides, done once the panels drew
+            std::string mLayoutFile = "";
+            std::string mSavedLayout = "";              // the layout text last read from or written to the file
             std::string mSaveAsPath = "";
             std::string mSaveAsError = "";
-            std::string mTrustPromptError = "";         // why the last "Trust and Open" recorded no answer
+            std::string mTrustPromptError = "";         // why the last "Trust and open" recorded no answer
+            std::string mDialogField = "";
+            std::string mDialogSecondField = "";
+            std::string mDialogProblem = "";
+            std::string mMessage = "";
+            std::string mPanelToShow = "";              // show_panel(): focused when it next draws
+            std::string mTabMenuPanel = "";             // the panel whose tab's context menu is open or opening
+            kit::rect mTabMenuAnchor = {};              // where that menu opens: the pointer at the right click
+            void *mSettingsContext = nullptr;           // the ImGui context (opaque here) the open-panel settings
+                                                        // handler is registered on
+            const editor_module_consumer *mModuleConsumer = nullptr;   // the consumer mModulePanelsSubscription is on
+            u32 mSettingsHook = 0;                    // the shutdown hook that tells us that context is gone
             u32 mFramesDrawn = 0;
+            u32 mDefaultLayoutsBuilt = 0;
+            u32 mDefaultTabsFrames = 0;                 // frames left to bring the default layout's front tabs forward
+            usize mSceneChoice = 0;
+            dialog_kind mDialog = dialog_kind::NONE;    // the dialog that is up or asked for
+            dialog_kind mShownDialog = dialog_kind::NONE;   // the dialog whose popup was drawn last
+            bool mDialogOpenRequested = false;          // open mDialog's popup on the next draw
             bool mLayoutLoaded = false;
-            bool mShowDemo = false;
-            bool mSaveAsPending = false;                // the Save Scene As dialog is requested or open
+            bool mDefaultLayoutPending = false;         // build the default layout at the next draw that can
+            bool mLayoutResetRequested = false;         // Reset layout / editor.layout.reset, consumed by draw()
+            bool mLayoutSaveFailed = false;             // one WARN per run of failed saves
+            bool mModulePanelsChanged = false;          // a module came, went or was reloaded since the last sync
+            bool mSaveAsPending = false;                // the Save scene as dialog is requested or open
             bool mSaveAsOpenRequested = false;          // open the dialog's popup on the next draw
+
+            friend struct workspace_settings_bridge;
 
         public:
             editor_workspace();
@@ -59,51 +199,69 @@ namespace conjure::editor::ui {
             editor_workspace &operator=(const editor_workspace &) = delete;
 
         public:
+            /*---------------------------------------------------------------*/
+            // Panels
+
             /// <summary>
             /// Registers the built-in panels and instantiates the ones open by default.
             /// </summary>
             void create_default_panels(editor_context &context);
 
             /// <summary>
-            /// Instantiates a registered panel (no-op when already open). False when unknown.
+            /// Shows a registered panel, instantiating it the first time (its window's identity is "###<name>").
+            /// False when unknown. Safe while the panels are being drawn: the new panel draws in the same frame.
             /// </summary>
             bool open_panel(std::string_view name);
 
             /// <summary>
-            /// Destroys a panel instance. False when not open.
+            /// Brings a registered panel to the front: opens it as open_panel() does and, when it next draws, gives its
+            /// window the focus, which shows its tab in its dock node (from the frame after). What the Persist pill's
+            /// pinned list does with the Inspector (docs/design/04b_editor_widget_kit.md 3.16.11). False when unknown.
+            /// A later request replaces one not carried out yet.
+            /// </summary>
+            bool show_panel(std::string_view name);
+
+            /// <summary>
+            /// The panel show_panel() will bring to the front at its next draw; "" when none.
+            /// </summary>
+            [[nodiscard]] std::string_view panel_to_show() const noexcept {
+                return mPanelToShow;
+            }
+
+            /// <summary>
+            /// Destroys a panel instance (the Window menu and the tab's context menu only hide one). False when there
+            /// is none.
             /// </summary>
             bool close_panel(std::string_view name);
 
             [[nodiscard]] editor_panel *find_panel(std::string_view name) noexcept;
 
             /// <summary>
-            /// Adds the panels of loaded modules to the registry (and removes those of unloaded ones).
+            /// Makes the module panels of the registry those of the loaded modules. On the first call, and after the
+            /// context's module consumer reported a module that came, went or was reloaded (on_records_changed), every
+            /// module panel's descriptor and instance is removed and made again from the consumer's entries, so no
+            /// panel keeps the draw function of an unloaded binary (a FULL reload detaches and attaches again in one
+            /// call); otherwise it does nothing. A module panel's open state comes from the layout file when it names
+            /// the panel, otherwise from its openByDefault; a panel whose module leaves or reloads keeps the state it
+            /// had, for the module's next load and for the layout file. Every call also points the property drawers
+            /// (drawers()) at the consumer, whose modules' drawers draw their types' values.
             /// </summary>
             void sync_module_panels(editor_context &context);
 
             /// <summary>
-            /// Per-frame updates of every panel instance (open or closed).
+            /// sync_module_panels, then the per-frame updates of every panel instance (open or closed).
             /// </summary>
             void update(editor_context &context);
 
             /// <summary>
-            /// Draws the dockspace, the menu bar and every open panel. Call inside an ImGui frame.
+            /// Draws the workspace: with a project the dockspace, the menu bar, the toolbar, the status bar, every open
+            /// panel, the tab's context menu and the dialogs; without one the menu bar, the status bar, the start
+            /// screen and the Themes panel when it is open, with its tab's context menu. Either way the project trust
+            /// question while the context's trust_prompt() asks it. A module that came, went or was reloaded since
+            /// update() has its panels made again before any panel draws. Call inside an ImGui frame (nothing happens
+            /// outside one).
             /// </summary>
             void draw(editor_context &context);
-
-            /// <summary>
-            /// The layout file; loaded on the first draw when it exists, saved by save_layout().
-            /// </summary>
-            void set_layout_file(std::filesystem::path path);
-
-            [[nodiscard]] const std::filesystem::path &layout_file() const noexcept {
-                return mLayoutFile;
-            }
-
-            /// <summary>
-            /// Writes the ImGui ini settings to the layout file (IO failures are logged).
-            /// </summary>
-            void save_layout();
 
             [[nodiscard]] panel_registry &panels() noexcept {
                 return mPanels;
@@ -113,7 +271,15 @@ namespace conjure::editor::ui {
                 return mDrawers;
             }
 
-            [[nodiscard]] usize open_panel_count() const noexcept {
+            /// <summary>
+            /// The panels that are instantiated and open (hidden instances are not counted).
+            /// </summary>
+            [[nodiscard]] usize open_panel_count() const noexcept;
+
+            /// <summary>
+            /// The panels instantiated so far, open or hidden.
+            /// </summary>
+            [[nodiscard]] usize instance_count() const noexcept {
                 return mInstances.size();
             }
 
@@ -121,22 +287,100 @@ namespace conjure::editor::ui {
                 return mFramesDrawn;
             }
 
+            [[nodiscard]] toolbar_panel &toolbar() noexcept {
+                return mToolbar;
+            }
+
+            [[nodiscard]] status_bar &status() noexcept {
+                return mStatusBar;
+            }
+
+            [[nodiscard]] start_screen &start() noexcept {
+                return mStartScreen;
+            }
+
+            /*---------------------------------------------------------------*/
+            // Layout (3.14, D17)
+
             /// <summary>
-            /// Every request the File, Edit and Play menus fire with fixed arguments, as the menu sends them
-            /// (Delete Selection builds its entity list at click time and Save Scene As takes the path typed in
-            /// its dialog, so neither is listed). Tests validate them against the command registry's schemas.
+            /// The layout file as a virtual path (LAYOUT_FILE for a project); "" keeps the layout in memory only.
+            /// Setting it makes the next draw load it again.
+            /// </summary>
+            void set_layout_file(std::string path);
+
+            [[nodiscard]] const std::string &layout_file() const noexcept {
+                return mLayoutFile;
+            }
+
+            /// <summary>
+            /// Loads the layout file into the current ImGui context (ImGui's ini text plus the open panels) and decides
+            /// whether the default layout is due: when there is no file, or it holds no dock state for the dockspace.
+            /// A file that cannot be read is one WARN and the default layout. Without a project or a layout file only
+            /// that decision is taken. INVALID_STATE without an ImGui context.
+            /// </summary>
+            [[nodiscard]] core::result<void> load_layout(editor_context &context);
+
+            /// <summary>
+            /// Writes the current layout to the layout file atomically through the context's file system, unless the
+            /// file already holds exactly that text. Nothing is written while the default layout is due and not built
+            /// yet (default_layout_pending(), a degenerate display): that file would hold the dockspace without the
+            /// default's regions, and the next session would not build them. Success without a project or a layout
+            /// file and while the default is due; INVALID_STATE without an ImGui context; the file system's error when
+            /// the file cannot be written.
+            /// </summary>
+            [[nodiscard]] core::result<void> save_layout(editor_context &context);
+
+            /// <summary>
+            /// Asks for the default layout: at the start of the next draw, before the dockspace is submitted, the dock
+            /// state is rebuilt as 3.14 draws it, the default panels are opened and the others hidden, and the result
+            /// is saved. What Window > Reset layout and editor.layout.reset do.
+            /// </summary>
+            void request_layout_reset() noexcept {
+                mLayoutResetRequested = true;
+            }
+
+            [[nodiscard]] bool layout_reset_pending() const noexcept {
+                return mLayoutResetRequested;
+            }
+
+            /// <summary>
+            /// True while the default layout is due but not built yet (no layout, or the display was degenerate).
+            /// </summary>
+            [[nodiscard]] bool default_layout_pending() const noexcept {
+                return mDefaultLayoutPending;
+            }
+
+            /// <summary>
+            /// How many times this workspace built the default layout.
+            /// </summary>
+            [[nodiscard]] u32 default_layouts_built() const noexcept {
+                return mDefaultLayoutsBuilt;
+            }
+
+            /// <summary>
+            /// The ImGui id (ImGuiID) of the workspace's dockspace node.
+            /// </summary>
+            [[nodiscard]] static u32 dockspace_id() noexcept;
+
+            /*---------------------------------------------------------------*/
+            // Menus, scene saving
+
+            /// <summary>
+            /// Every request the menus fire with fixed arguments, as the menus send them (the items that build their
+            /// arguments at click time, such as Delete or Open scene, are not listed). Tests validate them against the
+            /// command registry's schemas.
             /// </summary>
             [[nodiscard]] static std::vector<menu_request> menu_requests();
 
             /// <summary>
-            /// What File > Save Scene and Ctrl+S do: scene.save when the scene has a path, otherwise the Save
-            /// Scene As dialog (a scene made with New Scene has no path yet). No-op without a scene and while
+            /// What File > Save scene and Ctrl+S do: scene.save when the scene has a path, otherwise the Save
+            /// scene as dialog (a scene made with New scene has no path yet). No-op without a scene and while
             /// playing or paused: saving is an editing-state command, the playing scene is not the one to keep.
             /// </summary>
             void request_save_scene(editor_context &context);
 
             /// <summary>
-            /// Opens the Save Scene As dialog on the next draw, its path field set to the scene's path, or to
+            /// Opens the Save scene as dialog on the next draw, its path field set to the scene's path, or to
             /// "scenes/<scene name>" ("scenes/untitled" for an unnamed scene) when it has none. No-op without a
             /// scene, while playing or paused, or while the dialog is already pending.
             /// </summary>
@@ -144,8 +388,9 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// Saves the scene through scene.save_as (the path is relative to assets:// unless it names a
-            /// scheme; .scene.json is added). True on success, which also closes the dialog; on failure the
-            /// error text is kept for the dialog (save_as_error()) and false is returned.
+            /// scheme; .scene.json is added). True on success, which also closes the dialog and carries out an action
+            /// the unsaved-changes prompt held for this save; on failure the error text is kept for the dialog
+            /// (save_as_error()) and false is returned.
             /// </summary>
             bool save_scene_as(editor_context &context, std::string_view path);
 
@@ -157,7 +402,7 @@ namespace conjure::editor::ui {
             }
 
             /// <summary>
-            /// The path in the Save Scene As dialog's field.
+            /// The path in the Save scene as dialog's field.
             /// </summary>
             [[nodiscard]] const std::string &save_as_path() const noexcept {
                 return mSaveAsPath;
@@ -170,29 +415,153 @@ namespace conjure::editor::ui {
                 return mSaveAsError;
             }
 
+            /*---------------------------------------------------------------*/
+            // Switching projects and scenes (F105)
+
+            /// <summary>
+            /// File > Open project and Recent projects: checks the folder (project_flow: a project's folder or its
+            /// project.json), then sends project.open, or first asks while the scene has unsaved changes. The check's
+            /// error (INVALID_ARGUMENT, NOT_FOUND, with a sentence for the user), INVALID_STATE while playing or
+            /// paused, or the command's error.
+            /// </summary>
+            [[nodiscard]] core::result<void> request_open_project(editor_context &context, std::string_view folder);
+
+            /// <summary>
+            /// File > New project: checks the name and the folder to create the project in, then sends project.create
+            /// for <parentFolder>/<name> and project.open, or first asks while the scene has unsaved changes. Fails
+            /// like request_open_project (ALREADY_EXISTS for a folder in the way).
+            /// </summary>
+            [[nodiscard]] core::result<void> request_create_project(
+              editor_context &context,
+              std::string_view parentFolder,
+              std::string_view name
+            );
+
+            /// <summary>
+            /// File > Open scene: sends scene.open, or first asks while the scene has unsaved changes. INVALID_ARGUMENT
+            /// for an empty path, INVALID_STATE while playing or paused, or the command's error.
+            /// </summary>
+            [[nodiscard]] core::result<void> request_open_scene(editor_context &context, std::string_view path);
+
+            /// <summary>
+            /// File > New scene: scene.new, or first the unsaved-changes prompt. Nothing while playing or paused.
+            /// </summary>
+            void request_new_scene(editor_context &context);
+
+            /// <summary>
+            /// Opens the scene the Assets panel asked for (asset_browser_panel::take_open_scene_request) as File > Open
+            /// scene does, through request_open_scene: at once while the scene has no unsaved changes, else after the
+            /// unsaved-changes prompt; a refusal (playing) is shown as a message. The workspace calls it after its
+            /// panels draw; nothing when no request waits or the panel is not there.
+            /// </summary>
+            void take_asset_scene_request(editor_context &context);
+
+            /// <summary>
+            /// File > Quit: editor.quit, or first the unsaved-changes prompt (also while playing or paused).
+            /// </summary>
+            void request_quit(editor_context &context);
+
+            /// <summary>
+            /// The window was asked to close (its close button, Alt+F4; the UI layer's layer::on_close_request).
+            /// True when the window stays open: the scene has unsaved changes, so the unsaved-changes prompt now holds
+            /// a quit, or that prompt or Save scene as is up already and the user answers it first. False when nothing
+            /// needs asking (no scene, or no unsaved changes): nothing is done and the caller quits as it would.
+            /// </summary>
+            [[nodiscard]] bool request_close(editor_context &context);
+
+            /// <summary>
+            /// True while the unsaved-changes prompt holds an action.
+            /// </summary>
+            [[nodiscard]] bool unsaved_prompt_pending() const noexcept {
+                return mPending.kind != pending_kind::NONE;
+            }
+
+            /// <summary>
+            /// Answers the unsaved-changes prompt. SAVE saves the scene and carries out the held action; while playing
+            /// or paused it first stops play through play.stop, which keeps the values pinned during play (D16). A
+            /// scene without a file goes through Save scene as first, and the action follows that save (it is dropped
+            /// when the dialog is cancelled or loses its scene); a failed stop or save keeps the prompt up with the
+            /// error in dialog_problem(). DISCARD carries the action out at once; CANCEL drops it. INVALID_STATE
+            /// without a prompt; otherwise the stop's, the save's or the action's error.
+            /// </summary>
+            [[nodiscard]] core::result<void> resolve_unsaved_prompt(editor_context &context, unsaved_choice choice);
+
+            /// <summary>
+            /// The sentence a dialog shows under its fields after a failure ("" when none).
+            /// </summary>
+            [[nodiscard]] const std::string &dialog_problem() const noexcept {
+                return mDialogProblem;
+            }
+
+            /*---------------------------------------------------------------*/
+            // Project trust (D27)
+
             /// <summary>
             /// Answers the question the context's trust_prompt() asks; false, and nothing happens, when it asks
-            /// none. With 'trust' (the "Trust and Open" button) the project is trusted through project.trust
+            /// none. With 'trust' (the "Trust and open" button) the project is trusted through project.trust
             /// and then opened through project.open, the same two requests a protocol client sends: true when
             /// both were accepted. A project.trust that fails leaves the question open and its error in
             /// trust_prompt_error(); a project.open that fails afterwards (playing, say) is logged like any
-            /// menu command, and the project stays trusted. Without 'trust' ("Don't Open") the question is
+            /// menu command, and the project stays trusted. Without 'trust' ("Don't open") the question is
             /// closed, nothing is recorded and the editor stays as it is: true.
             /// </summary>
             bool answer_trust_prompt(editor_context &context, bool trust);
 
             /// <summary>
-            /// The error of the last "Trust and Open" whose project.trust failed ("" otherwise).
+            /// The error of the last "Trust and open" whose project.trust failed ("" otherwise).
             /// </summary>
             [[nodiscard]] const std::string &trust_prompt_error() const noexcept {
                 return mTrustPromptError;
             }
 
         private:
-            void draw_menu_bar(editor_context &context);
+            // editor_workspace.cpp
+            void paint_dock_chrome();
+            void draw_panel(editor_context &context, panel_instance &entry);
+            void draw_tab_menu(editor_context &context);
+            void draw_trust_prompt(editor_context &context);
+            void close_others(const editor_panel &panel);
+            void hide_requested_panels();
+            void retire_closed_tabs();
+            [[nodiscard]] usize others_in_node(const editor_panel &panel) const noexcept;
+            void track_open_states();
+            void remove_module_panels();
+            void remember_open_state(std::string_view name, bool open);
+            [[nodiscard]] gizmo_controller *scene_gizmo() noexcept;
+            [[nodiscard]] bool saved_open_state(std::string_view name, bool &outOpen) const noexcept;
+
+            // editor_workspace_layout.cpp
+            [[nodiscard]] bool build_default_layout();
+            void settle_default_tabs();
+            void reset_open_states();
+            void apply_saved_open_states();
+            void ensure_settings_handler();
+            void release_settings_handler() noexcept;
+            void save_layout_now(editor_context &context);
+            // The workspace's calls into ImGui's docking and settings, beside the layout code (the one file of the
+            // workspace the kit-only rule lets reach ImGui), so the rest of it draws with the kit alone.
+            void submit_dockspace() const;
+            [[nodiscard]] static bool layout_save_due() noexcept;
+            static void focus_next_window() noexcept;
+            [[nodiscard]] static u64 imgui_frame() noexcept;
+            static void mark_layout_changed() noexcept;
+
+            // editor_workspace_menus.cpp
             void handle_global_shortcuts(editor_context &context);
             void draw_save_as_modal(editor_context &context);
-            void draw_trust_prompt(editor_context &context);
-            void load_layout_once();
+            void draw_menu_bar(editor_context &context);
+            void draw_file_menu(editor_context &context);
+            void draw_edit_menu(editor_context &context);
+            void draw_assets_menu(editor_context &context);
+            void draw_entity_menu(editor_context &context);
+            void draw_play_menu(editor_context &context);
+            void draw_window_menu(editor_context &context);
+            void draw_help_menu(editor_context &context);
+            void open_dialog(editor_context &context, dialog_kind kind);
+            void show_message(std::string message);
+            void draw_dialogs(editor_context &context);
+            [[nodiscard]] bool draw_dialog_body(editor_context &context, dialog_kind kind);
+            [[nodiscard]] core::result<void> guard_scene(editor_context &context, pending_action action);
+            [[nodiscard]] core::result<void> perform(editor_context &context, const pending_action &action);
     };
 }

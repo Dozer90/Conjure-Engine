@@ -5,6 +5,7 @@
 #include "conjure/core/types.h"
 
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -24,10 +25,20 @@ namespace conjure::editor {
     struct console_record {
         u64 seq = 0;
         u64 frame = 0;
+        std::chrono::system_clock::time_point time = {};    // when the line was logged (log_message::timestamp)
         core::log_level level = core::log_level::INFO;
         std::string category = "";
         std::string text = "";
     };
+
+    /// <summary>
+    /// When a line was logged, in whole milliseconds since the Unix epoch (UTC), floored: the timeMs of the
+    /// console.read entries and of the log event.
+    /// </summary>
+    [[nodiscard]] inline i64 console_time_ms(const console_record &record) noexcept {
+        const auto since = std::chrono::floor<std::chrono::milliseconds>(record.time.time_since_epoch());
+        return static_cast<i64>(since.count());
+    }
 
     /// <summary>
     /// A filter for read().
@@ -49,6 +60,7 @@ namespace conjure::editor {
             struct entry {
                 u64 seq = 0;
                 u64 frame = 0;
+                std::chrono::system_clock::time_point time = {};
                 usize textOffset = 0;
                 u32 textLength = 0;
                 u32 categoryLength = 0;
@@ -65,6 +77,7 @@ namespace conjure::editor {
             usize mTextHead = 0;
             u64 mNextSeq = 1;
             u64 mDropped = 0;                               // entries whose text no longer fits (truncated)
+            u64 mWarnings = 0;                              // WARN, ERR and FATAL entries pushed since the last clear
             std::atomic<u64> mFrame = 0;
             std::shared_ptr<sink> mSink = nullptr;
 
@@ -84,9 +97,21 @@ namespace conjure::editor {
 
         public:
             /// <summary>
-            /// Appends one line. Thread-safe. Text longer than the text ring is truncated.
+            /// Appends one line stamped with the current wall-clock time. Thread-safe. Text longer than the text ring
+            /// is truncated.
             /// </summary>
             void push(core::log_level level, std::string_view category, std::string_view text);
+
+            /// <summary>
+            /// Appends one line stamped with 'time', when it was logged: the log sink passes the message's own
+            /// timestamp, so a line keeps the time it was logged at, not the time the ring took it. Thread-safe.
+            /// </summary>
+            void push(
+              core::log_level level,
+              std::string_view category,
+              std::string_view text,
+              std::chrono::system_clock::time_point time
+            );
 
             /// <summary>
             /// Registers a core::log sink that forwards every message into push(). Idempotent.
@@ -112,6 +137,28 @@ namespace conjure::editor {
             [[nodiscard]] std::vector<console_record> read(const console_query &query) const;
 
             /// <summary>
+            /// Appends to 'out' the sequence numbers of the entries matching 'query' (its sinceSeq, minLevel and
+            /// category; limit and newest are not read), oldest first, walking only the entries after sinceSeq, and
+            /// returns the newest sequence number it looked at (sinceSeq when the ring holds nothing newer). A view
+            /// that keeps the matches of its filter adds those of the entries pushed since it last looked, then reads
+            /// the lines it shows by number (read_one), so a frame's work follows the new entries and the visible
+            /// lines, never the ring. Copies no text; allocates only as 'out' grows.
+            /// </summary>
+            u64 match(const console_query &query, std::vector<u64> &out) const;
+
+            /// <summary>
+            /// Copies the entry numbered 'seq' into 'out', assigning its strings, so a reader that reuses one record
+            /// for the lines it shows allocates nothing once the record holds its longest line; false, with 'out' left
+            /// as it is, when the ring no longer holds that entry (overwritten, cleared, or not pushed yet).
+            /// </summary>
+            [[nodiscard]] bool read_one(u64 seq, console_record &out) const;
+
+            /// <summary>
+            /// The sequence number of the oldest entry the ring holds; last_seq() + 1 while it holds none.
+            /// </summary>
+            [[nodiscard]] u64 first_seq() const;
+
+            /// <summary>
             /// The most recent sequence number handed out (0 before the first push).
             /// </summary>
             [[nodiscard]] u64 last_seq() const;
@@ -120,6 +167,13 @@ namespace conjure::editor {
             /// Entries currently in the ring.
             /// </summary>
             [[nodiscard]] usize size() const;
+
+            /// <summary>
+            /// The warnings, errors and fatal errors pushed since the last clear(), also those the ring has overwritten
+            /// since: what the Console's tab badge counts (docs/design/04b_editor_widget_kit.md 3.16.3). Thread-safe;
+            /// reading it costs one lock, never a walk of the ring.
+            /// </summary>
+            [[nodiscard]] u64 warning_count() const;
 
             [[nodiscard]] usize entry_capacity() const noexcept {
                 return mEntries.size();
@@ -130,12 +184,17 @@ namespace conjure::editor {
             }
 
             /// <summary>
-            /// Forgets every entry; sequence numbers keep counting.
+            /// Forgets every entry and the warning count; sequence numbers keep counting.
             /// </summary>
             void clear();
 
         private:
-            void push_locked(core::log_level level, std::string_view category, std::string_view text);
+            void push_locked(
+              core::log_level level,
+              std::string_view category,
+              std::string_view text,
+              std::chrono::system_clock::time_point time
+            );
             [[nodiscard]] std::string_view text_at(usize offset, u32 length) const noexcept;
     };
 }

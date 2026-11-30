@@ -11,6 +11,7 @@
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/uuid.h"
 #include "conjure/editor/editor_error.h"
+#include "conjure/editor/reflection_path.h"
 #include "conjure/engine/project.h"
 
 #include <array>
@@ -197,6 +198,64 @@ TEST_SUITE("editor/command_support") {
         const std::vector<ecs::entity> alone = {d, d};
         CHECK(outermost(editor.scene(), alone) == std::vector<ecs::entity>{d});
         CHECK(outermost(editor.scene(), std::vector<ecs::entity>{}).empty());
+    }
+
+    TEST_CASE("resolve_path - the rules of component.set: full name first, then alias or suffix, then fields") {
+        editor_test::headless_editor editor = {};
+        const core::result<resolved_path> alias = resolve_path(editor.context(), "transform.position.x");
+        CONJURE_REQUIRE_OK(alias);
+        CHECK(alias.value().typeName == "conjure.scene.local_transform");
+        CHECK(alias.value().reference.pointer == "/position/0");
+        const core::result<resolved_path> full = resolve_path(editor.context(), "conjure.scene.local_transform.scale");
+        CONJURE_REQUIRE_OK(full);
+        CHECK(full.value().component == alias.value().component);
+        CHECK(full.value().path.component() == "conjure.scene.local_transform");
+        CHECK(full.value().reference.pointer == "/scale");
+        const core::result<resolved_path> whole = resolve_path(editor.context(), "sprite");
+        CONJURE_REQUIRE_OK(whole);
+        CHECK(whole.value().reference.is_whole_component());
+        CHECK(whole.value().typeName == "conjure.renderer.sprite");
+        // An unreflected component takes any field segments; only its JSON can tell.
+        const core::result<resolved_path> script = resolve_path(editor.context(), "script.scripts[0].fields.speed");
+        CONJURE_REQUIRE_OK(script);
+        CHECK(script.value().reference.pointer == "/scripts/0/fields/speed");
+
+        core::json::document details = core::json::document::object();
+        CONJURE_CHECK_ERROR(
+          resolve_path(editor.context(), "transform.nope", &details),
+          protocol_error_code::PATH_NOT_FOUND
+        );
+        CONJURE_CHECK_ERROR(resolve_path(editor.context(), "nothing.at_all"), protocol_error_code::TYPE_NOT_FOUND);
+        CONJURE_CHECK_ERROR(resolve_path(editor.context(), "a..b"), protocol_error_code::INVALID_ARGS);
+        CHECK(details.root().size() == 0);
+
+        reflection_path parsed = reflection_path::parse("conjure.renderer.sprite.size").value();
+        CHECK(qualified_component(editor.context().components(), parsed) == whole.value().component);
+        CHECK(parsed.component() == "conjure.renderer.sprite");
+        reflection_path shortName = reflection_path::parse("sprite.size").value();
+        CHECK_FALSE(qualified_component(editor.context().components(), shortName).is_valid());
+        CHECK(shortName.component() == "sprite");
+    }
+
+    TEST_CASE("capture_entity - the entity alone, without its children, in the prefab format") {
+        editor_test::headless_editor editor = {};
+        const std::string parent = editor.create_entity("Parent");
+        const std::string child = editor.create_entity("Child", parent);
+        const core::result<core::json::document> captured = capture_entity(editor.scene(), entity_of(editor, parent));
+        CONJURE_REQUIRE_OK(captured);
+        const core::json::value root = captured.value().root();
+        CHECK(root["format"].as_string() == "conjure.prefab");
+        CHECK(root["name"].as_string() == "Parent");
+        REQUIRE(root["archive"]["entities"].size() == 1);
+        CHECK(root["archive"]["entities"][0]["components"]["conjure.scene.guid"]["value"].as_string() == parent);
+        const core::result<core::json::document> subtree = capture_subtree(editor.scene(), entity_of(editor, parent));
+        CONJURE_REQUIRE_OK(subtree);
+        CHECK(subtree.value().root()["archive"]["entities"].size() == 2);
+        CONJURE_CHECK_ERROR(
+          capture_entity(editor.scene(), ecs::entity{4000, 9}),
+          protocol_error_code::ENTITY_NOT_FOUND
+        );
+        CONJURE_UNUSED(child);
     }
 
     TEST_CASE("parse_tool_diagnostic - MSVC, linker, GCC/Clang and CMake formats are recognised") {

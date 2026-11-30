@@ -8,8 +8,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <filesystem>
 #include <format>
 #include <limits>
+#include <string>
 
 namespace conjure::editor {
 
@@ -48,6 +50,8 @@ namespace conjure::editor {
           "  --scripting              windowed session: turn scripting on for a project that disables it; no\n"
           "                           effect with --headless; cannot be combined with --no-scripting\n"
           "  --dotnet                 with --headless: the real .NET script host instead of the null host\n"
+          "  --user-config <dir>      folder of the per-user settings, themes and recent projects (default: the\n"
+          "                           platform's user configuration folder, %APPDATA%/Conjure on Windows)\n"
           "  --help                   print this text\n"
           "\n"
           "Every other flag is handed to the engine (its options follow); an option neither knows is a bad\n"
@@ -58,6 +62,14 @@ namespace conjure::editor {
 
         [[nodiscard]] core::error bad_argument(std::string message) {
             return core::make_error(protocol_error_code::INVALID_ARGS, std::move(message));
+        }
+
+        /// <summary>
+        /// A path from a UTF-8 argument, through char8_t: a narrow string would be read in the ANSI code page on
+        /// Windows, and the user configuration folder often carries the user's name.
+        /// </summary>
+        [[nodiscard]] std::filesystem::path path_from_utf8(std::string_view text) {
+            return std::filesystem::path(std::u8string(text.begin(), text.end()));
         }
 
         [[nodiscard]] core::result<std::string_view> take_value(
@@ -164,6 +176,12 @@ namespace conjure::editor {
                 options.engineArguments.emplace_back(token);
             } else if (token == "--dotnet") {
                 options.dotnetHost = true;
+            } else if (token == "--user-config") {
+                CONJURE_TRY_ASSIGN(const std::string_view value, take_value(args, index, token));
+                if (value.empty()) {
+                    return bad_argument("--user-config needs a folder, not an empty value");
+                }
+                options.userConfigDirectory = path_from_utf8(value);
             } else if (token == "--help" || token == "-h") {
                 options.showHelp = true;
             } else {

@@ -7,6 +7,8 @@ namespace conjure::editor {
     void register_builtin_commands(command_registry &registry) {
         support::register_session_commands(registry);
         support::register_editor_commands(registry);
+        support::register_theme_commands(registry);
+        support::register_preference_commands(registry);
         support::register_history_commands(registry);
         support::register_console_commands(registry);
         support::register_project_commands(registry);

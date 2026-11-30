@@ -21,6 +21,9 @@ TEST_SUITE("editor/event_broadcaster") {
             CHECK(parse_editor_event(name) == event);
         }
         CHECK(to_string(editor_event::SCENE_CHANGED) == "scene.changed");
+        CHECK(to_string(editor_event::PERSIST_CHANGED) == "persist.changed");
+        CHECK(to_string(editor_event::PERSIST_APPLIED) == "persist.applied");
+        CHECK(to_string(editor_event::THEME_CHANGED) == "theme.changed");
         CHECK_FALSE(parse_editor_event("nope").has_value());
         CHECK(event_bit(editor_event::LOG) == 1);
     }
@@ -31,6 +34,10 @@ TEST_SUITE("editor/event_broadcaster") {
         CHECK((mask & event_bit(editor_event::COMMAND_EXECUTED)) == 0);
         CHECK((mask & event_bit(editor_event::SCENE_CHANGED)) != 0);
         CHECK((mask & event_bit(editor_event::WARNING)) != 0);
+        // The persist events are on by default, like every event a client would otherwise miss.
+        CHECK((mask & event_bit(editor_event::PERSIST_CHANGED)) != 0);
+        CHECK((mask & event_bit(editor_event::PERSIST_APPLIED)) != 0);
+        CHECK((mask & event_bit(editor_event::THEME_CHANGED)) != 0);
     }
 
     TEST_CASE("event_broadcaster - delivers to subscribed clients only") {

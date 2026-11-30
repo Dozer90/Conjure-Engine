@@ -2,6 +2,7 @@
 
 #include "conjure/editor/builtin_commands.h"
 #include "conjure/editor/log_category.h"
+#include "conjure/editor/protocol/protocol_server.h"
 
 #include "conjure/core/assert.h"
 #include "conjure/core/platform_detect.h"
@@ -109,6 +110,18 @@ namespace conjure::editor {
         mConsole.install_sink();
         register_builtin_commands(mRegistry);
         mDispatcher = std::make_unique<command_dispatcher>(*this, mRegistry, mUndo);
+        // An entry's maker as the History panel names it, told while the client is connected: an agent is a client of
+        // the TCP or stdio transport, as the status bar counts them.
+        mUndo.set_source_resolver([this](u32 clientId) {
+            if (clientId == 0) {
+                return undo_source::EDITOR;
+            }
+            const protocol_server *protocol = server();
+            const client_state *client = protocol != nullptr ? protocol->client(clientId) : nullptr;
+            const bool agent = client != nullptr &&
+              (client->kind == transport_kind::TCP || client->kind == transport_kind::STDIO);
+            return agent ? undo_source::AGENT : undo_source::CLIENT;
+        });
         mPlay = std::make_unique<play_controller>(*this);
         mScreenshots = std::make_unique<screenshot_service>(*this);
         mModuleConsumer = std::make_unique<editor_module_consumer>(mRegistry, mPlay.get());
@@ -210,6 +223,9 @@ namespace conjure::editor {
         mScreenshots->cancel_pending();
         mLastScriptConfiguration = "Debug";
         mConsumerInstalled = false;
+        // The UI layer that registered a host was the old engine's and is gone with it; the new engine's layer
+        // registers its own when it attaches, after this call.
+        mUiHost = nullptr;
         bind_engine(engine);
     }
 
@@ -393,6 +409,42 @@ namespace conjure::editor {
         mLastScriptConfiguration = std::move(configuration);
     }
 
+    void editor_context::set_user_config_directory(std::filesystem::path directory) {
+        mUserConfigDirectory = std::move(directory);
+        mThemes.set_directory(
+          mUserConfigDirectory.empty() ? std::filesystem::path() : mUserConfigDirectory / THEME_FOLDER_NAME
+        );
+        mTicksSinceThemeScan = 0;
+        sync_themes();
+    }
+
+    void editor_context::set_user_settings(editor_user_settings settings) {
+        mUserSettings = std::move(settings);
+        sync_themes();
+    }
+
+    void editor_context::sync_themes() {
+        mThemes.request(mUserSettings.activeTheme);
+        if (mThemes.revision() == mNotifiedThemeRevision) {
+            return;
+        }
+        mNotifiedThemeRevision = mThemes.revision();
+        mEvents.emit(
+          editor_event::THEME_CHANGED,
+          core::json::object({{"active", std::string_view(mThemes.active().name)}})
+        );
+        if (mUiHost != nullptr) {
+            mUiHost->request_theme_refresh();
+        }
+    }
+
+    bool editor_context::rescan_themes() {
+        mTicksSinceThemeScan = 0;
+        const bool changed = mThemes.rescan();
+        sync_themes();
+        return changed;
+    }
+
     void editor_context::set_viewport_aspect(f32 aspect) noexcept {
         if (!std::isfinite(aspect) || aspect <= 0.0f) {
             return;
@@ -445,6 +497,12 @@ namespace conjure::editor {
                 continue;
             }
             ++index;
+        }
+
+        // 6. The theme folder watch (04_editor.md 3.15): a cheap listing a few times a second, on this thread.
+        ++mTicksSinceThemeScan;
+        if (mTicksSinceThemeScan >= THEME_WATCH_INTERVAL_TICKS) {
+            (void) rescan_themes();
         }
 
         // 7. Events and outbound bytes.
@@ -517,7 +575,9 @@ namespace conjure::editor {
         state.set("headless", is_headless());
         state.set("offscreen", offscreen());
         state.set("port", mServer == nullptr ? u32{0} : u32{mServer->bound_port()});
+        // Every connection, in-process loopback clients included, and the agents among them (the status bar's count).
         state.set("clients", mServer == nullptr ? usize{0} : mServer->client_count());
+        state.set("agents", mServer == nullptr ? usize{0} : mServer->agent_count());
         state.set("frame", frame_index());
         if (mTrustPrompt.has_value()) {
             state.set("trustPrompt", mTrustPrompt->generic_string());
@@ -577,6 +637,7 @@ namespace conjure::editor {
               core::json::object({
                 {"seq", record.seq},
                 {"frame", record.frame},
+                {"timeMs", console_time_ms(record)},
                 {"level", core::to_string(record.level)},
                 {"category", std::string_view(record.category)},
                 {"message", std::string_view(record.text)},

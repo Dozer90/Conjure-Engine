@@ -1,16 +1,16 @@
 #include "conjure/editor/ui/panels/export_dialog.h"
 
-#include "editor/ui/ui_support.h"
+#include "editor/ui/display_text.h"
+#include "editor/ui/ui_common.h"
+#include "editor/ui/ui_forms.h"
 
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/event_broadcaster.h"
+#include "conjure/editor/kit/kit.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/protocol/protocol_message.h"
 
 #include "conjure/engine/project.h"
-
-#include <imgui.h>
-#include <misc/cpp/imgui_stdlib.h>
 
 #include <format>
 #include <memory>
@@ -54,15 +54,21 @@ namespace conjure::editor::ui {
         }
         const protocol_response &response = *mState->response;
         if (response.ok) {
+            // A count as people read it: "1 asset, 64 bytes".
+            const u64 assets = response.result.root()["assetCount"].as_u64(0);
+            const u64 bytes = response.result.root()["bytes"].as_u64(0);
             mStatus = std::format(
-              "exported {} asset(s), {} byte(s) to {}",
-              response.result.root()["assetCount"].as_u64(0),
-              response.result.root()["bytes"].as_u64(0),
+              "exported {} {}, {} {} to {}",
+              assets,
+              display::noun_for(assets, "asset", "assets"),
+              bytes,
+              display::noun_for(bytes, "byte", "bytes"),
               response.result.root()["directory"].as_string("")
             );
             mProgress = 1.0f;
         } else {
             mStatus = std::format("export failed: {} {}", to_string(response.errorCode), response.errorMessage);
+            mFailed = true;
         }
         release_callbacks();
         mRunning = false;
@@ -70,26 +76,38 @@ namespace conjure::editor::ui {
         mContext = nullptr;
     }
 
-    void export_dialog::draw_contents(editor_context &context) {
+    void export_dialog::draw_contents(editor_context &context, kit::panel_shell &shell) {
+        (void) shell;
+        // The panel's body is drawn with the kit alone (a stock widget here would show the canary, 3.16.7): without
+        // a current kit context there is nothing to draw it with.
+        if (kit::current() == nullptr) {
+            return;
+        }
+        const kit::stock_canary_scope canary;
         if (!context.has_project()) {
-            support::hint_text("Open a project to export it.");
+            support::hint_line("Open a project to export it.");
             return;
         }
         if (mDirectory.empty() && context.project() != nullptr) {
             mDirectory = (context.project()->root_directory() / "export").generic_string();
         }
-        ImGui::BeginDisabled(mRunning);
-        ImGui::InputText("Output directory", &mDirectory);
-        if (ImGui::Button("Export")) {
-            start_export(context);
+        {
+            const kit::disabled_scope running(mRunning);
+            (void) support::labelled_field(DIRECTORY_KEY, "Output directory", mDirectory, {}, kit::type_role::MONO);
+            if (kit::button(EXPORT_KEY, {.label = "Export", .look = kit::button_look::PRIMARY})) {
+                start_export(context);
+            }
         }
-        ImGui::EndDisabled();
         if (mRunning) {
-            ImGui::SameLine();
-            ImGui::ProgressBar(mProgress, ImVec2(-1.0f, 0.0f));
+            // The running export's progress across the width left on the line (the kit's passive progress bar); the
+            // status line under it says the same in words.
+            kit::progress({.fraction = mProgress});
         }
-        if (!mStatus.empty()) {
-            ImGui::TextWrapped("%s", mStatus.c_str());
+        // A failure is a problem, BODY in the error colour (3.16.12); the progress and the outcome are hints.
+        if (mFailed) {
+            support::problem_line(mStatus);
+        } else if (!mStatus.empty()) {
+            support::hint_line(mStatus);
         }
     }
 
@@ -119,6 +137,7 @@ namespace conjure::editor::ui {
         request.args = core::json::object({{"directory", mDirectory}});
         request.clientId = state->clientId;
         mRunning = true;
+        mFailed = false;
         mProgress = 0.0f;
         mStatus = "exporting...";
         mState = state;

@@ -1,29 +1,103 @@
 #pragma once
 
 #include "conjure/editor/editor_context.h"
+#include "conjure/editor/kit/views.h"
 #include "conjure/editor/ui/editor_panel.h"
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/core/api.h"
 #include "conjure/core/types.h"
 
+#include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
-// The asset browser: the database's records as a filterable table (path, type, status), import by path,
-// reimport, delete, open scenes and instantiate prefabs; all through asset.*, scene.open and prefab.instantiate.
-// Deleting the file behind the open scene asks first: a confirmation dialog closes the scene and deletes its
-// file (code sweep F656); every other asset is deleted at once and comes back with undo.
+// The asset browser (docs/design/04_editor.md 3.14; docs/design/04b_editor_widget_kit.md 3.16.11: a table now, tiles
+// once a thumbnail source exists), drawn with the widget kit: the database's primary assets in a kit::table_view
+// sorted by path (Path in the code font, Type, Status; Type and Status resizable by the grips after them, a double
+// click on one giving it its width back), under a tool strip with the filter, the file to import and Import; all
+// through asset.* and prefab.instantiate, and scenes opened through the workspace (scene.open behind its
+// unsaved-changes question).
+//
+// - The filter narrows the rows to the paths that hold its text, as it is typed. The import field takes a file
+//   (absolute, or relative to assets://); Enter in it, or Import, sends asset.import and clears it. Import is disabled
+//   while the field is empty.
+// - A click selects a row (the selection is the panel's); the pointer resting on a row shows its uuid. A double click
+//   on a row, or Enter on the row the keyboard is on (kit::table_row::activated), opens its asset: a scene is asked of
+//   the workspace (take_open_scene_request), which opens it as File > Open scene does, asking first while the open
+//   scene has unsaved changes; a prefab is instantiated into the open scene (prefab.instantiate); other assets have no
+//   opening.
+// - A row's context menu (the right button released over it, which also selects it), in sentence case: Reimport, Open
+//   scene (a scene, as a double click opens it), Instantiate (a prefab; disabled without an open scene), Copy UUID,
+//   then Delete.
+// - Rows are not dragged out: nothing in the editor takes an asset dropped on it yet (04b 3.16.12).
+// - Deleting the file behind the open scene asks first: a dialog, "Delete open scene", whose Close and delete closes
+//   the scene and deletes its file (code sweep F656; disabled while playing, as the command refuses it then; a press
+//   of it alone confirms, never Enter, as it destroys); every other asset is deleted at once and comes back with
+//   undo.
+// - Without an asset database (no project, or a cooked one), or without an asset in it, the panel says so; a filter
+//   that matches nothing shows an empty state whose Clear filter brings the rows back.
 
 namespace conjure::editor::ui {
 
     class CONJURE_API asset_browser_panel final : public editor_panel {
+        public:
+            /// <summary>
+            /// The panel's registry name (the workspace's Window menu and layout key).
+            /// </summary>
+            static constexpr const char *REGISTRY_NAME = "assets";
+
+            /// <summary>
+            /// The keys of the panel's kit widgets (tests and automation find them in the frame record): the filter
+            /// and import fields (their edits' ids are kit::field_id of the key), Import, the table, a row's context
+            /// menu (keyed under the row's index in the table's rows), its items, the delete dialog and the empty
+            /// states.
+            /// </summary>
+            static constexpr std::string_view FILTER_KEY = "filter";
+            static constexpr std::string_view IMPORT_FIELD_KEY = "import_path";
+            static constexpr std::string_view IMPORT_KEY = "import";
+            static constexpr std::string_view TABLE_KEY = "assets";
+            static constexpr std::string_view MENU_KEY = "asset_menu";
+            static constexpr std::string_view REIMPORT_ITEM = "reimport";
+            static constexpr std::string_view OPEN_SCENE_ITEM = "open_scene";
+            static constexpr std::string_view INSTANTIATE_ITEM = "instantiate";
+            static constexpr std::string_view COPY_UUID_ITEM = "copy_uuid";
+            static constexpr std::string_view DELETE_ITEM = "delete";
+            static constexpr std::string_view DELETE_DIALOG_KEY = "delete_open_scene";
+            static constexpr std::string_view NO_DATABASE_KEY = "no_database";
+            static constexpr std::string_view NO_ASSETS_KEY = "no_assets";
+            static constexpr std::string_view NO_MATCH_KEY = "no_match";
+
         private:
+            /// <summary>
+            /// One row of the table: a primary asset of the database.
+            /// </summary>
+            struct asset_row {
+                std::string path = "";
+                std::string type = "";
+                std::string status = "";
+                std::string uuid = "";
+            };
+
+            /// <summary>
+            /// A type's registered name or a status's name and its title as the Type or Status column shows it
+            /// (display::asset_type_title, display::asset_status_title).
+            /// </summary>
+            struct worded_title {
+                std::string name = "";
+                std::string title = "";
+            };
+
+            std::vector<asset_row> mRows = {};          // this frame's rows, sorted by path (the memory is reused)
+            std::vector<worded_title> mTypeTitles = {};     // each type's title, worded once (a project has few)
+            std::vector<worded_title> mStatusTitles = {};   // each status's title, worded once
             std::string mFilter = "";
             std::string mImportPath = "";
             std::string mSelectedPath = "";
             std::string mPendingDeleteUuid = "";        // the open scene's asset, waiting for the confirmation
             std::string mPendingDeletePath = "";
+            std::optional<std::string> mOpenSceneRequest = std::nullopt;   // a scene to open, for the workspace
             u32 mRowsDrawn = 0;
             bool mConfirmOpenRequested = false;         // the confirmation dialog opens on the next draw
 
@@ -32,7 +106,13 @@ namespace conjure::editor::ui {
             ~asset_browser_panel() override;
 
         public:
-            void draw_contents(editor_context &context) override;
+            /// <summary>
+            /// The body begins at the window's edges (kit::panel_shell::set_flush): the strip and the table run across
+            /// the panel.
+            /// </summary>
+            void decorate(editor_context &context, kit::panel_shell &shell) override;
+
+            void draw_contents(editor_context &context, kit::panel_shell &shell) override;
 
             /// <summary>
             /// The Delete action of a row (tests call it directly). An asset is deleted at once through asset.delete.
@@ -56,7 +136,7 @@ namespace conjure::editor::ui {
             }
 
             /// <summary>
-            /// The dialog's "Close and Delete": one asset.delete with closeOpenScene, which deletes the scene's
+            /// The dialog's "Close and delete": one asset.delete with closeOpenScene, which deletes the scene's
             /// file and closes the scene (unsaved changes are dropped). Nothing happens when no delete is pending.
             /// While playing or paused the command refuses closeOpenScene, so nothing is sent and the delete stays
             /// pending: the dialog disables the button and asks to stop playing first.
@@ -68,16 +148,58 @@ namespace conjure::editor::ui {
             /// </summary>
             void cancel_pending_delete() noexcept;
 
+            /// <summary>
+            /// Opens an asset as a double click on its row does: a scene (".scene.json") becomes the request the
+            /// workspace takes (take_open_scene_request), a prefab (".prefab.json") is instantiated into the open scene
+            /// through prefab.instantiate; nothing for another asset, or for a prefab without an open scene. Returns
+            /// whether the asset was asked to open.
+            /// </summary>
+            bool open_asset(editor_context &context, std::string_view path, std::string_view uuid);
+
+            /// <summary>
+            /// Takes the scene the panel last asked to open (its asset path), once: the workspace opens it through
+            /// request_open_scene, which asks first while the open scene has unsaved changes (scene.open drops them and
+            /// clears the undo stack). nullopt when none is waiting.
+            /// </summary>
+            [[nodiscard]] std::optional<std::string> take_open_scene_request() noexcept;
+
+            /// <summary>
+            /// The rows the last draw drew (the table's visible rows).
+            /// </summary>
             [[nodiscard]] u32 rows_drawn() const noexcept {
                 return mRowsDrawn;
             }
 
+            /// <summary>
+            /// The path of the selected row's asset, "" when none is selected.
+            /// </summary>
             [[nodiscard]] const std::string &selected_path() const noexcept {
                 return mSelectedPath;
             }
 
+            /// <summary>
+            /// The filter's text: a row is listed when its path holds it.
+            /// </summary>
+            [[nodiscard]] const std::string &filter() const noexcept {
+                return mFilter;
+            }
+
         private:
-            void draw_table(editor_context &context, const assets::asset_database &database);
+            void draw_strip(editor_context &context);
+            void collect_rows(const assets::asset_database &database);
+
+            /// <summary>
+            /// The title of a type's registered name (or an importer's id), worded the first time it is asked for and
+            /// kept, so steady frames word nothing.
+            /// </summary>
+            [[nodiscard]] std::string_view title_of_type(std::string_view name);
+
+            /// <summary>
+            /// The title of a record's status ("Missing source" of MISSING_SOURCE), worded once as a type's is.
+            /// </summary>
+            [[nodiscard]] std::string_view title_of_status(std::string_view name);
+            void draw_table(editor_context &context);
+            void draw_row_menu(editor_context &context, const asset_row &row);
             void draw_delete_confirmation(editor_context &context);
     };
 }

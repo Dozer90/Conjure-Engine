@@ -425,6 +425,17 @@ namespace conjure::editor::access {
         return core::result<void>::success();
     }
 
+    std::vector<std::string> entity_field_pointers(const type_info *type) {
+        std::vector<std::string> pointers = {};
+        if (type == nullptr) {
+            return pointers;
+        }
+        visit_entity_fields(*type, "", [&pointers](const std::string &pointer) {
+            pointers.push_back(pointer);
+        });
+        return pointers;
+    }
+
     core::json::document alias_table() {
         core::json::document table = core::json::document::object();
         for (const alias_entry &entry : ALIASES) {

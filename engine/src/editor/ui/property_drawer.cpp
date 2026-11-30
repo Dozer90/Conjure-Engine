@@ -1,16 +1,20 @@
 #include "conjure/editor/ui/property_drawer.h"
 
-#include "editor/ui/ui_support.h"
+#include "editor/ui/display_text.h"
 
+#include "conjure/editor/editor_module_consumer.h"
+#include "conjure/editor/kit/controls.h"
+#include "conjure/editor/kit/fields.h"
+
+#include "conjure/core/math.h"
+#include "conjure/core/reflect/type_info.h"
 #include "conjure/core/uuid.h"
-
-#include <imgui.h>
-#include <misc/cpp/imgui_stdlib.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <format>
+#include <iterator>
 #include <limits>
 #include <numbers>
 #include <optional>
@@ -21,9 +25,10 @@
 #include <utility>
 #include <vector>
 
-// The default drawers: one ImGui widget per field kind over the component's JSON form (04_editor.md 4.2).
-// Each drawer edits the JSON value in place and returns true when the widget reported a change, so the
-// inspector writes exactly what the agent protocol would write.
+// The default drawers: one kit field per field kind over the component's JSON form (04_editor.md 4.2; the widget kit,
+// 04b_editor_widget_kit.md 3.16.4). Each drawer edits the JSON value in place and returns true when its field changed
+// the value, so the inspector writes exactly what the agent protocol would write. Every field is keyed "value" (or by
+// its part: "position", a flag's name) in the id scope of its row.
 //
 // Floats follow the reflection JSON encoding (10_core.md C15): a finite value is a number, +infinity the string
 // "inf", -infinity the string "-inf" and NaN null. The float drawers read all four and write back what they read
@@ -32,36 +37,59 @@
 //
 // A float field's unit attribute (core::reflect::field_unit) changes only what is shown: a RADIANS field is shown
 // and typed in degrees, and its min, max and step, authored in radians, are converted with it; a DEGREES field is
-// shown as stored. Both carry a "deg" suffix. What is written back is in the stored unit, and only when the user
-// changed the value, so a field that is merely shown keeps its exact value.
+// shown as stored. Both show the degree sign after the value (kit::ANGLE_UNIT, "90°"). What is written back is in the
+// stored unit, and only when the user changed the value, so a field that is merely shown keeps its exact value.
 
 namespace conjure::editor::ui {
 
     namespace {
         using core::reflect::field_kind;
 
-        [[nodiscard]] const char *label_of(const property_draw_context &context) noexcept {
-            return context.label.c_str();
-        }
+        /// <summary>
+        /// The key of a drawer's field in its row's id scope.
+        /// </summary>
+        constexpr std::string_view VALUE_KEY = "value";
 
-        [[nodiscard]] ImGuiInputTextFlags input_flags(const property_draw_context &context) noexcept {
-            return context.readOnly ? ImGuiInputTextFlags_ReadOnly : ImGuiInputTextFlags_None;
+        /// <summary>
+        /// What a drag moves a float field by per pixel without a step attribute.
+        /// </summary>
+        constexpr f64 FLOAT_SPEED = 0.05;
+
+        /// <summary>
+        /// What an integer field drags by per pixel without a step attribute.
+        /// </summary>
+        constexpr f64 INTEGER_SPEED = 1.0;
+
+        /// <summary>
+        /// What an angle drags by per pixel, in degrees: a rotation's Euler angles, and a float field with a unit and
+        /// no step attribute.
+        /// </summary>
+        constexpr f64 ANGLE_SPEED = 0.5;
+
+        /// <summary>
+        /// The placeholder of an empty reference (an entity, an asset).
+        /// </summary>
+        constexpr std::string_view NO_REFERENCE = "None";
+
+        /// <summary>
+        /// A JSON scalar as a document of its own.
+        /// </summary>
+        template <typename Value>
+        [[nodiscard]] core::json::document scalar(Value value) {
+            return core::json::document::from_value(core::json::object({{"v", value}}).root()["v"]);
         }
 
         /// <summary>
-        /// How a float field's unit is shown: the factor from the stored value to the shown one and the ImGui
-        /// formats that carry the unit. Only F32 and F64 fields (and their array elements) take a unit, as
-        /// validate_layout requires; any other field, a hand-built one included, is shown as a plain number.
+        /// How a float field's unit is shown: the factor from the stored value to the shown one and the unit its number
+        /// field shows after the value (the degree sign, kit::ANGLE_UNIT, for an angle). Only F32 and F64 fields (and
+        /// their array elements) take a unit, as validate_layout requires; any other field, a hand-built one included,
+        /// is shown as a plain number.
         /// </summary>
         struct unit_display {
             f64 scale = 1.0;
-            const char *singleFormat = "%.3f";
-            const char *doubleFormat = "%.6f";
+            std::string_view unit = {};
             bool isAngle = false;
         };
-
-        // Degrees per pixel of a drag over an angle without a step: the rate of the rotation widget.
-        constexpr f32 ANGLE_DRAG_SPEED = 0.5f;
 
         [[nodiscard]] unit_display unit_display_of(const property_draw_context &context) noexcept {
             if (context.field == nullptr || !core::reflect::is_float_kind(context.field->value_kind())) {
@@ -69,9 +97,9 @@ namespace conjure::editor::ui {
             }
             switch (context.field->attributes.unit) {
                 case core::reflect::field_unit::RADIANS:
-                    return unit_display{180.0 / std::numbers::pi_v<f64>, "%.3f deg", "%.6f deg", true};
+                    return unit_display{180.0 / std::numbers::pi_v<f64>, kit::ANGLE_UNIT, true};
                 case core::reflect::field_unit::DEGREES:
-                    return unit_display{1.0, "%.3f deg", "%.6f deg", true};
+                    return unit_display{1.0, kit::ANGLE_UNIT, true};
                 case core::reflect::field_unit::NONE:
                     break;
             }
@@ -79,15 +107,15 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// Value per pixel of a drag, in the shown unit: the field's step converted from the stored unit, or a
-        /// default (half a degree for an angle).
+        /// Value per pixel of a drag, in the shown unit: the field's step converted from the stored unit, or a default
+        /// ('fallback'; ANGLE_SPEED for an angle).
         /// </summary>
-        [[nodiscard]] f32 drag_speed(const property_draw_context &context) noexcept {
+        [[nodiscard]] f64 drag_speed(const property_draw_context &context, f64 fallback) noexcept {
             const unit_display display = unit_display_of(context);
             if (context.field != nullptr && context.field->attributes.step > 0.0) {
-                return static_cast<f32>(context.field->attributes.step * display.scale);
+                return context.field->attributes.step * display.scale;
             }
-            return display.isAngle ? ANGLE_DRAG_SPEED : 0.05f;
+            return display.isAngle ? ANGLE_SPEED : fallback;
         }
 
         [[nodiscard]] std::optional<f64> minimum_of(const property_draw_context &context) noexcept {
@@ -96,6 +124,17 @@ namespace conjure::editor::ui {
 
         [[nodiscard]] std::optional<f64> maximum_of(const property_draw_context &context) noexcept {
             return context.field != nullptr ? context.field->attributes.max : std::nullopt;
+        }
+
+        /// <summary>
+        /// Where value line 'index' of the drawer's row lies; nullopt without a row (the field goes at the layout
+        /// position, or where the layout host puts it).
+        /// </summary>
+        [[nodiscard]] std::optional<kit::rect> line_of(const property_draw_context &context, u32 index) {
+            if (context.row == nullptr) {
+                return std::nullopt;
+            }
+            return context.row->line(index);
         }
 
         /// <summary>
@@ -115,14 +154,6 @@ namespace conjure::editor::ui {
                 return std::numeric_limits<Integer>::max();
             }
             return static_cast<Integer>(value);
-        }
-
-        /// <summary>
-        /// A float bound from a double attribute, saturated to the float range.
-        /// </summary>
-        [[nodiscard]] f32 float_bound(f64 value) noexcept {
-            const f64 largest = static_cast<f64>(std::numeric_limits<f32>::max());
-            return static_cast<f32>(std::clamp(value, -largest, largest));
         }
 
         constexpr std::string_view POSITIVE_INFINITY_TEXT = "inf";
@@ -154,52 +185,68 @@ namespace conjure::editor::ui {
             return source.as_f64(fallback);
         }
 
-        void show_tooltip(const property_draw_context &context) {
-            if (context.field != nullptr && !context.field->attributes.tooltip.empty() && ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("%s", context.field->attributes.tooltip.c_str());
+        /// <summary>
+        /// True when an edit moved a float: NaN-aware, so a NaN left as it was is no edit and a number typed over one
+        /// is.
+        /// </summary>
+        [[nodiscard]] bool float_moved(f64 before, f64 after) noexcept {
+            if (std::isnan(before) && std::isnan(after)) {
+                return false;
             }
+            return before != after;
         }
 
         bool draw_bool(const property_draw_context &context, core::json::document &value) {
-            bool current = value.root().as_bool(false);
-            ImGui::BeginDisabled(context.readOnly);
-            const bool changed = ImGui::Checkbox(label_of(context), &current);
-            ImGui::EndDisabled();
-            show_tooltip(context);
-            if (changed) {
-                value = core::json::document::from_value(core::json::object({{"v", current}}).root()["v"]);
+            const bool current = value.root().as_bool(false);
+            kit::checkbox_props props = {};
+            props.checked = current;
+            props.name = context.label;
+            props.marks = context.marks;
+            // A read-only checkbox (its row's READ_ONLY mark) never presses.
+            if (!kit::checkbox(VALUE_KEY, props, line_of(context, 0))) {
+                return false;
             }
-            return changed;
+            value = scalar(!current);
+            return true;
+        }
+
+        /// <summary>
+        /// The limits an integer field of the type range [typeMin, typeMax] keeps to: each bound attribute on its own,
+        /// clamped to the type; an inverted pair is no limit (the type's range).
+        /// </summary>
+        template <typename Integer>
+        [[nodiscard]] std::pair<Integer, Integer> integer_limits(
+          const property_draw_context &context,
+          Integer typeMin,
+          Integer typeMax
+        ) noexcept {
+            Integer lower = typeMin;
+            Integer upper = typeMax;
+            if (const std::optional<f64> minimum = minimum_of(context); minimum.has_value()) {
+                lower = std::clamp(saturate_to<Integer>(*minimum), typeMin, typeMax);
+            }
+            if (const std::optional<f64> maximum = maximum_of(context); maximum.has_value()) {
+                upper = std::clamp(saturate_to<Integer>(*maximum), typeMin, typeMax);
+            }
+            if (lower > upper) {
+                return {typeMin, typeMax};
+            }
+            return {lower, upper};
         }
 
         /// <summary>
         /// An integer field edited in its own domain (Integer is i64 for signed kinds, u64 for unsigned ones;
-        /// [typeMin, typeMax] is the field kind's range). A slider only when both bounds are set and within
-        /// ImGui's slider limits (half the 64-bit range), otherwise a drag clamped to whatever bounds exist, so
-        /// a field with one bound stays usable and typed values outside the range are clamped.
+        /// [typeMin, typeMax] is the field kind's range): a number field held within the limits, so a typed or dragged
+        /// value outside them is clamped. A value stored outside them shows clamped and is written only when edited.
         /// </summary>
         template <typename Integer>
         bool draw_integer_as(
           const property_draw_context &context,
           core::json::document &value,
-          ImGuiDataType dataType,
           Integer typeMin,
           Integer typeMax
         ) {
-            const std::optional<f64> minimum = minimum_of(context);
-            const std::optional<f64> maximum = maximum_of(context);
-            Integer lower = typeMin;
-            Integer upper = typeMax;
-            if (minimum.has_value()) {
-                lower = std::clamp(saturate_to<Integer>(*minimum), typeMin, typeMax);
-            }
-            if (maximum.has_value()) {
-                upper = std::clamp(saturate_to<Integer>(*maximum), typeMin, typeMax);
-            }
-            if (lower > upper) {
-                lower = typeMin;
-                upper = typeMax;
-            }
+            const auto [lower, upper] = integer_limits<Integer>(context, typeMin, typeMax);
             Integer current = Integer{0};
             if constexpr (std::is_signed_v<Integer>) {
                 current = value.root().as_i64(0);
@@ -207,36 +254,18 @@ namespace conjure::editor::ui {
                 current = value.root().as_u64(0);
             }
             current = std::clamp(current, lower, upper);
-            bool sliderFits = upper <= std::numeric_limits<Integer>::max() / 2;
-            if constexpr (std::is_signed_v<Integer>) {
-                sliderFits = sliderFits && lower >= std::numeric_limits<Integer>::lowest() / 2;
-            }
-            ImGui::BeginDisabled(context.readOnly);
-            bool changed = false;
-            if (minimum.has_value() && maximum.has_value() && sliderFits) {
-                changed = ImGui::SliderScalar(label_of(context), dataType, &current, &lower, &upper);
-            } else {
-                const f32 speed = context.field != nullptr && context.field->attributes.step > 0.0 ?
-                  static_cast<f32>(context.field->attributes.step) :
-                  1.0f;
-                changed = ImGui::DragScalar(
-                  label_of(context),
-                  dataType,
-                  &current,
-                  speed,
-                  &lower,
-                  &upper,
-                  nullptr,
-                  ImGuiSliderFlags_AlwaysClamp
-                );
-            }
-            ImGui::EndDisabled();
-            show_tooltip(context);
-            if (!changed) {
+            const Integer before = current;
+            kit::number_field_props props = {};
+            props.speed = drag_speed(context, INTEGER_SPEED);
+            props.minimum = static_cast<f64>(lower);
+            props.maximum = static_cast<f64>(upper);
+            props.marks = context.marks;
+            (void) kit::number_field(VALUE_KEY, current, props, line_of(context, 0));
+            current = std::clamp(current, lower, upper);
+            if (current == before) {
                 return false;
             }
-            current = std::clamp(current, lower, upper);
-            value = core::json::document::from_value(core::json::object({{"v", current}}).root()["v"]);
+            value = scalar(current);
             return true;
         }
 
@@ -248,7 +277,6 @@ namespace conjure::editor::ui {
             return draw_integer_as<i64>(
               context,
               value,
-              ImGuiDataType_S64,
               static_cast<i64>(std::numeric_limits<Field>::min()),
               static_cast<i64>(std::numeric_limits<Field>::max())
             );
@@ -259,18 +287,17 @@ namespace conjure::editor::ui {
         /// </summary>
         template <typename Field>
         bool draw_unsigned(const property_draw_context &context, core::json::document &value) {
-            return draw_integer_as<u64>(
-              context,
-              value,
-              ImGuiDataType_U64,
-              u64{0},
-              static_cast<u64>(std::numeric_limits<Field>::max())
-            );
+            return draw_integer_as<u64>(context, value, u64{0}, static_cast<u64>(std::numeric_limits<Field>::max()));
         }
 
+        /// <summary>
+        /// A float field: a number field over f32 (shortest single text) or f64, each bound attribute applying on its
+        /// own (an inverted pair is open). An infinity or NaN it holds shows as inf, -inf or nan and stays until a
+        /// number is typed or dragged over it; a non-finite value typed is not written.
+        /// </summary>
         bool draw_number(const property_draw_context &context, core::json::document &value, bool singlePrecision) {
             // Each bound applies on its own; a missing or inverted one is open. The bounds and the value are in the
-            // stored unit; the widget works on them in the shown unit (degrees for a RADIANS field).
+            // stored unit; the field works on them in the shown unit (degrees for a RADIANS field).
             f64 lower = minimum_of(context).value_or(-std::numeric_limits<f64>::infinity());
             f64 upper = maximum_of(context).value_or(std::numeric_limits<f64>::infinity());
             if (lower > upper) {
@@ -278,95 +305,129 @@ namespace conjure::editor::ui {
                 upper = std::numeric_limits<f64>::infinity();
             }
             const unit_display display = unit_display_of(context);
-            const f64 shownLower = lower * display.scale;
-            const f64 shownUpper = upper * display.scale;
-            f64 shown = read_float(value.root(), 0.0) * display.scale;
-            // A slider needs both bounds within ImGui's float slider limits (half the float range) and a finite
-            // value to place its grab at; otherwise the clamped drag takes the saturated bounds. The drag leaves
-            // an infinity or a NaN alone until a number is typed over it, and shows it as inf, -inf or nan.
-            const f64 sliderLimit = static_cast<f64>(std::numeric_limits<f32>::max()) / 2.0;
-            const bool sliderFits = std::isfinite(shown) && std::isfinite(shownLower) && std::isfinite(shownUpper) &&
-              shownLower < shownUpper && shownLower >= -sliderLimit && shownUpper <= sliderLimit;
-            ImGui::BeginDisabled(context.readOnly);
-            bool changed = false;
+            kit::number_field_props props = {};
+            props.speed = drag_speed(context, FLOAT_SPEED);
+            props.minimum = lower * display.scale;
+            props.maximum = upper * display.scale;
+            props.marks = context.marks;
+            props.unit = display.unit;
+            const f64 shown = read_float(value.root(), 0.0) * display.scale;
+            f64 edited = shown;
             if (singlePrecision) {
                 f32 single = static_cast<f32>(shown);
-                if (sliderFits) {
-                    changed = ImGui::SliderFloat(
-                      label_of(context),
-                      &single,
-                      float_bound(shownLower),
-                      float_bound(shownUpper),
-                      display.singleFormat
-                    );
-                } else {
-                    changed = ImGui::DragFloat(
-                      label_of(context),
-                      &single,
-                      drag_speed(context),
-                      float_bound(shownLower),
-                      float_bound(shownUpper),
-                      display.singleFormat,
-                      ImGuiSliderFlags_AlwaysClamp
-                    );
+                const f32 before = single;
+                (void) kit::number_field(VALUE_KEY, single, props, line_of(context, 0));
+                if (!float_moved(static_cast<f64>(before), static_cast<f64>(single))) {
+                    return false;
                 }
-                shown = static_cast<f64>(single);
+                edited = static_cast<f64>(single);
             } else {
-                changed = ImGui::InputDouble(
-                  label_of(context),
-                  &shown,
-                  0.0,
-                  0.0,
-                  display.doubleFormat,
-                  input_flags(context)
-                );
+                (void) kit::number_field(VALUE_KEY, edited, props, line_of(context, 0));
+                if (!float_moved(shown, edited)) {
+                    return false;
+                }
             }
-            ImGui::EndDisabled();
-            show_tooltip(context);
-            if (changed && std::isfinite(shown)) {
-                // Back in the stored unit, clamped there so that rounding through the shown unit cannot leave the
-                // authored range.
-                const f64 stored = std::clamp(shown / display.scale, lower, upper);
-                value = core::json::document::from_value(core::json::object({{"v", stored}}).root()["v"]);
-                return true;
+            if (!std::isfinite(edited)) {
+                return false;
             }
-            return false;
+            // Back in the stored unit, clamped there so that rounding through the shown unit cannot leave the authored
+            // range.
+            value = scalar(std::clamp(edited / display.scale, lower, upper));
+            return true;
         }
 
         bool draw_string(const property_draw_context &context, core::json::document &value) {
             std::string current = std::string(value.root().as_string(""));
-            const bool changed = ImGui::InputText(
-              label_of(context),
-              &current,
-              input_flags(context) | ImGuiInputTextFlags_EnterReturnsTrue
-            );
-            show_tooltip(context);
-            if (changed) {
-                value = core::json::document::from_value(core::json::object({{"v", current}}).root()["v"]);
+            kit::text_field_props props = {};
+            props.marks = context.marks;
+            // The value changes only on a commit (Enter, a click elsewhere); the same text is no commit.
+            if (!kit::text_field(VALUE_KEY, current, props, line_of(context, 0)).committed) {
+                return false;
             }
-            return changed;
+            value = scalar(std::string_view(current));
+            return true;
+        }
+
+        /// <summary>
+        /// A guid typed into a field: "" for an empty text, its canonical form for one that parses, nullopt for one
+        /// that does not (nothing is written).
+        /// </summary>
+        [[nodiscard]] std::optional<std::string> typed_guid(std::string_view text) {
+            if (text.empty()) {
+                return std::string();
+            }
+            const std::optional<core::uuid> parsed = core::uuid::parse(text);
+            if (!parsed.has_value()) {
+                return std::nullopt;
+            }
+            return parsed->to_string();
+        }
+
+        /// <summary>
+        /// INVALID for a guid text that is neither empty nor a guid.
+        /// </summary>
+        [[nodiscard]] kit::field_mark_flags guid_marks(std::string_view text) {
+            const bool invalid = !text.empty() && !core::uuid::parse(text).has_value();
+            return invalid ? kit::field_mark_flags::INVALID : kit::field_mark_flags::NONE;
         }
 
         bool draw_uuid(const property_draw_context &context, core::json::document &value) {
             std::string current = std::string(value.root().as_string(""));
-            const bool changed = ImGui::InputText(
-              label_of(context),
-              &current,
-              input_flags(context) | ImGuiInputTextFlags_EnterReturnsTrue
-            );
-            show_tooltip(context);
-            if (!changed) {
+            kit::text_field_props props = {};
+            props.role = kit::type_role::MONO;
+            props.marks = context.marks | guid_marks(current);
+            if (!kit::text_field(VALUE_KEY, current, props, line_of(context, 0)).committed) {
                 return false;
             }
-            if (current.empty()) {
-                value = core::json::document::from_value(core::json::object({{"v", ""}}).root()["v"]);
-                return true;
-            }
-            const std::optional<core::uuid> parsed = core::uuid::parse(current);
-            if (!parsed.has_value()) {
+            const std::optional<std::string> guid = typed_guid(current);
+            if (!guid.has_value()) {
                 return false;
             }
-            value = core::json::document::from_value(core::json::object({{"v", parsed->to_string()}}).root()["v"]);
+            value = scalar(std::string_view(*guid));
+            return true;
+        }
+
+        bool draw_asset(const property_draw_context &context, core::json::document &value) {
+            std::string current = std::string(value.root().as_string(""));
+            kit::asset_slot_props props = {};
+            props.placeholder = NO_REFERENCE;
+            props.marks = context.marks | guid_marks(current);
+            if (!kit::asset_slot(VALUE_KEY, current, props, line_of(context, 0)).committed) {
+                return false;
+            }
+            const std::optional<std::string> guid = typed_guid(current);
+            if (!guid.has_value()) {
+                return false;
+            }
+            value = scalar(std::string_view(*guid));
+            return true;
+        }
+
+        bool draw_entity(const property_draw_context &context, core::json::document &value) {
+            std::string current = value.root().is_string() ? std::string(value.root().as_string()) : std::string();
+            // The entity's name at rest, its guid while edited; a guid that names nothing is marked invalid.
+            std::optional<std::string> name = std::nullopt;
+            kit::field_mark_flags marks = context.marks | guid_marks(current);
+            if (!current.empty() && context.entityName != nullptr && *context.entityName &&
+                core::uuid::parse(current).has_value()) {
+                name = (*context.entityName)(current);
+                if (!name.has_value()) {
+                    marks |= kit::field_mark_flags::INVALID;
+                }
+            }
+            kit::reference_field_props props = {};
+            props.display = name.has_value() ? std::string_view(*name) : std::string_view();
+            props.placeholder = NO_REFERENCE;
+            props.role = kit::type_role::MONO;
+            props.marks = marks;
+            if (!kit::reference_field(VALUE_KEY, current, props, line_of(context, 0)).committed) {
+                return false;
+            }
+            const std::optional<std::string> guid = typed_guid(current);
+            if (!guid.has_value()) {
+                return false;
+            }
+            value = guid->empty() ? scalar(nullptr) : scalar(std::string_view(*guid));
             return true;
         }
 
@@ -403,7 +464,7 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// What an edit of a row of floats may write. A component the widget left non-finite goes back to what it
+        /// What an edit of a row of floats may write. A component the field left non-finite goes back to what it
         /// was: either it was not touched (the infinity or NaN the value holds), or the user typed "inf" or "nan"
         /// or dragged a NaN, which adds nothing a field can use. Returns true when a component still differs from
         /// 'before'.
@@ -421,32 +482,59 @@ namespace conjure::editor::ui {
             return changed;
         }
 
+        /// <summary>
+        /// True when a colour's channels may lie past 1 or below 0 (an HDR colour), which its swatch's picker then
+        /// edits unclamped and without a hex: the field's limits say so (a max above 1 or a min below 0), or the value
+        /// already lies outside 0 to 1, which a picker held to 0 to 1 would clamp at its first edit. Any other colour
+        /// (a sprite's tint, a light's colour) is held to 0 to 1, with its hex.
+        /// </summary>
+        [[nodiscard]] bool allows_hdr(const property_draw_context &context, std::span<const f32> channels) noexcept {
+            if (context.field != nullptr) {
+                const core::reflect::field_attributes &limits = context.field->attributes;
+                if ((limits.max.has_value() && *limits.max > 1.0) || (limits.min.has_value() && *limits.min < 0.0)) {
+                    return true;
+                }
+            }
+            return std::any_of(channels.begin(), channels.end(), [](f32 channel) {
+                return channel < 0.0f || channel > 1.0f;
+            });
+        }
+
+        /// <summary>
+        /// A vector of floats in one field: a colour swatch for a colour of three or four finite channels (a VEC3 or
+        /// VEC4 field whose name says colour; HDR only where allows_hdr), a vector field otherwise, with channel tags
+        /// for a colour (one with an infinite or NaN channel has no swatch colour, so it is edited as numbers) and axis
+        /// tags for the rest.
+        /// </summary>
+        bool draw_floats(
+          const property_draw_context &context,
+          std::span<f32> components,
+          bool asColour,
+          std::string_view key,
+          const std::optional<kit::rect> &bounds
+        ) {
+            std::array<f32, 16> before = {};
+            std::copy(components.begin(), components.end(), before.begin());
+            if (asColour && components.size() >= 3 && all_finite(components)) {
+                kit::colour_swatch_props props = {};
+                props.marks = context.marks;
+                props.hdr = allows_hdr(context, components);
+                (void) kit::colour_swatch(key, components, props, bounds);
+            } else {
+                kit::vector_field_props props = {};
+                props.number.speed = drag_speed(context, FLOAT_SPEED);
+                props.marks = context.marks;
+                props.tags = asColour ? kit::vector_tags::CHANNELS : kit::vector_tags::AXES;
+                (void) kit::vector_field(key, components, props, bounds);
+            }
+            return accept_float_edit(std::span<const f32>(before.data(), components.size()), components);
+        }
+
         template <usize Count>
         bool draw_vector(const property_draw_context &context, core::json::document &value, bool asColour) {
             std::array<f32, Count> components = {};
             (void) read_floats(value.root(), components);
-            const std::array<f32, Count> before = components;
-            // A colour picker converts its channels to bytes, which an infinity or a NaN has no value for: such a
-            // colour is drawn as plain numbers until every channel is finite again.
-            const bool asPicker = asColour && all_finite(components);
-            ImGui::BeginDisabled(context.readOnly);
-            bool changed = false;
-            if (asPicker && Count == 4) {
-                changed = ImGui::ColorEdit4(label_of(context), components.data(), ImGuiColorEditFlags_Float);
-            } else if (asPicker && Count == 3) {
-                changed = ImGui::ColorEdit3(label_of(context), components.data(), ImGuiColorEditFlags_Float);
-            } else {
-                changed = ImGui::DragScalarN(
-                  label_of(context),
-                  ImGuiDataType_Float,
-                  components.data(),
-                  static_cast<int>(Count),
-                  drag_speed(context)
-                );
-            }
-            ImGui::EndDisabled();
-            show_tooltip(context);
-            if (!changed || !accept_float_edit(before, components)) {
+            if (!draw_floats(context, components, asColour, VALUE_KEY, line_of(context, 0))) {
                 return false;
             }
             value = floats_to_json(components);
@@ -454,49 +542,82 @@ namespace conjure::editor::ui {
         }
 
         [[nodiscard]] bool looks_like_colour(const property_draw_context &context) noexcept {
-            if (context.field == nullptr) {
-                return false;
-            }
-            const std::string &name = context.field->name;
-            return name.find("colour") != std::string::npos || name.find("color") != std::string::npos ||
-              name.find("Colour") != std::string::npos || name.find("Color") != std::string::npos ||
-              name.find("tint") != std::string::npos;
+            return context.field != nullptr && display::names_colour(context.field->name);
         }
 
         /// <summary>
-        /// Where a rotation widget keeps the Euler angles it shows, in the window's ImGui state storage: the
-        /// degrees and the quaternion they produced, so the angles are derived from the quaternion only when it
-        /// changed elsewhere (an Euler decomposition folds yaw past 90 degrees into (180, 180 - yaw, 180)).
+        /// True for a VEC4 field whose name says it holds a UV rectangle ("uvRect", or a name ending in "UvRect"): the
+        /// renderer stores one as its two corners (min u, min v, max u, max v; sprite_batch.h), never as a corner and
+        /// a size.
         /// </summary>
-        struct euler_cache_keys {
-            std::array<ImGuiID, 3> degrees = {};
-            std::array<ImGuiID, 4> quaternion = {};
-            ImGuiID valid = 0;
-        };
-
-        [[nodiscard]] euler_cache_keys euler_cache_keys_of(const property_draw_context &context) {
-            euler_cache_keys keys = {};
-            ImGui::PushID(label_of(context));
-            keys.degrees = {ImGui::GetID("##ex"), ImGui::GetID("##ey"), ImGui::GetID("##ez")};
-            keys.quaternion = {ImGui::GetID("##qx"), ImGui::GetID("##qy"), ImGui::GetID("##qz"), ImGui::GetID("##qw")};
-            keys.valid = ImGui::GetID("##euler_valid");
-            ImGui::PopID();
-            return keys;
-        }
-
-        void store_euler(const euler_cache_keys &keys, const std::array<f32, 3> &degrees, const math::quat &rotation) {
-            ImGuiStorage *storage = ImGui::GetStateStorage();
-            for (usize axis = 0; axis < degrees.size(); ++axis) {
-                storage->SetFloat(keys.degrees[axis], degrees[axis]);
+        [[nodiscard]] bool looks_like_corner_rect(const property_draw_context &context) noexcept {
+            if (context.field == nullptr) {
+                return false;
             }
-            storage->SetFloat(keys.quaternion[0], rotation.x);
-            storage->SetFloat(keys.quaternion[1], rotation.y);
-            storage->SetFloat(keys.quaternion[2], rotation.z);
-            storage->SetFloat(keys.quaternion[3], rotation.w);
-            storage->SetBool(keys.valid, true);
+            const std::string_view name = context.field->name;
+            return name == "uvRect" || name.ends_with("UvRect");
         }
 
-        bool draw_quat(const property_draw_context &context, core::json::document &value) {
+        /// <summary>
+        /// A rectangle stored as its two corners shown as its corner and size, X Y W H (kit::vector_tags::RECT,
+        /// docs/design/04b_editor_widget_kit.md 3.16.12): X and Y the first corner, W and H the second less the first.
+        /// An edit writes the corners back, the second the corner plus the size, so changing X or Y moves the
+        /// rectangle and W or H resizes it. One with a corner, or a size, that is not finite has no corner and size to
+        /// show and is edited as its four numbers with axis tags.
+        /// </summary>
+        bool draw_corner_rect(const property_draw_context &context, core::json::document &value) {
+            std::array<f32, 4> corners = {};
+            (void) read_floats(value.root(), corners);
+            std::array<f32, 4> shown = {corners[0], corners[1], corners[2] - corners[0], corners[3] - corners[1]};
+            if (!all_finite(corners) || !all_finite(shown)) {
+                return draw_vector<4>(context, value, false);
+            }
+            const std::array<f32, 4> before = shown;
+            kit::vector_field_props props = {};
+            props.number.speed = drag_speed(context, FLOAT_SPEED);
+            props.marks = context.marks;
+            props.tags = kit::vector_tags::RECT;
+            (void) kit::vector_field(VALUE_KEY, shown, props, line_of(context, 0));
+            if (!accept_float_edit(before, shown)) {
+                return false;
+            }
+            corners = {shown[0], shown[1], shown[0] + shown[2], shown[1] + shown[3]};
+            value = floats_to_json(corners);
+            return true;
+        }
+
+        /// <summary>
+        /// The state keys of the Euler angles a rotation field shows, in its id scope: the degrees and the quaternion
+        /// they produced, so the angles are derived from the quaternion only when it changed elsewhere (an Euler
+        /// decomposition folds yaw past 90 degrees into (180, 180 - yaw, 180)).
+        /// </summary>
+        constexpr std::array<std::string_view, 3> EULER_DEGREE_KEYS = {"euler.x", "euler.y", "euler.z"};
+        constexpr std::array<std::string_view, 4> EULER_QUATERNION_KEYS = {
+          "euler.qx", "euler.qy", "euler.qz", "euler.qw",
+        };
+        constexpr std::string_view EULER_VALID_KEY = "euler.valid";
+
+        void store_euler(const std::array<f32, 3> &degrees, const math::quat &rotation) {
+            for (usize axis = 0; axis < degrees.size(); ++axis) {
+                kit::store_f32(EULER_DEGREE_KEYS[axis], degrees[axis]);
+            }
+            kit::store_f32(EULER_QUATERNION_KEYS[0], rotation.x);
+            kit::store_f32(EULER_QUATERNION_KEYS[1], rotation.y);
+            kit::store_f32(EULER_QUATERNION_KEYS[2], rotation.z);
+            kit::store_f32(EULER_QUATERNION_KEYS[3], rotation.w);
+            kit::store_bool(EULER_VALID_KEY, true);
+        }
+
+        /// <summary>
+        /// A rotation (a quaternion in JSON, x y z w) as an angle field of its Euler angles in degrees, kept in the
+        /// window's state under the current id scope between frames. Returns true with 'value' rewritten when an angle
+        /// was edited.
+        /// </summary>
+        bool draw_rotation(
+          const property_draw_context &context,
+          core::json::document &value,
+          const std::optional<kit::rect> &bounds
+        ) {
             std::array<f32, 4> components = {0.0f, 0.0f, 0.0f, 1.0f};
             (void) read_floats(value.root(), components);
             const math::quat rotation = glm::normalize(math::quat(
@@ -505,36 +626,36 @@ namespace conjure::editor::ui {
               components[1],
               components[2]
             ));
-            const euler_cache_keys keys = euler_cache_keys_of(context);
-            const ImGuiStorage *storage = ImGui::GetStateStorage();
             const math::quat cached = math::quat(
-              storage->GetFloat(keys.quaternion[3], 1.0f),
-              storage->GetFloat(keys.quaternion[0]),
-              storage->GetFloat(keys.quaternion[1]),
-              storage->GetFloat(keys.quaternion[2])
+              kit::stored_f32(EULER_QUATERNION_KEYS[3], 1.0f),
+              kit::stored_f32(EULER_QUATERNION_KEYS[0]),
+              kit::stored_f32(EULER_QUATERNION_KEYS[1]),
+              kit::stored_f32(EULER_QUATERNION_KEYS[2])
             );
             std::array<f32, 3> degrees = {};
             if (!all_finite(components)) {
-                // A quaternion with an infinite or NaN component is no rotation, so its three angles are NaN,
-                // shown as nan. They are set here, not decomposed: a NaN that arithmetic produced (an infinity
-                // normalises through inf * 0) may carry a sign, which the C library prints ("-nan(ind)", "-nan").
-                // Typing an angle repairs the rotation, with the angles that are still not numbers taken as zero.
+                // A quaternion with an infinite or NaN component is no rotation, so its three angles are NaN, shown
+                // as nan. They are set here, not decomposed: a NaN that arithmetic produced (an infinity normalises
+                // through inf * 0) may carry a sign. Typing an angle repairs the rotation, with the angles that are
+                // still not numbers taken as zero.
                 degrees.fill(std::numeric_limits<f32>::quiet_NaN());
-            } else if (storage->GetBool(keys.valid) && math::same_rotation(cached, rotation, EULER_CACHE_TOLERANCE)) {
+            } else if (
+              kit::stored_bool(EULER_VALID_KEY) && math::same_rotation(cached, rotation, EULER_CACHE_TOLERANCE)
+            ) {
                 for (usize axis = 0; axis < degrees.size(); ++axis) {
-                    degrees[axis] = storage->GetFloat(keys.degrees[axis]);
+                    degrees[axis] = kit::stored_f32(EULER_DEGREE_KEYS[axis]);
                 }
             } else {
                 const math::vec3 euler = glm::degrees(glm::eulerAngles(rotation));
                 degrees = {euler.x, euler.y, euler.z};
-                store_euler(keys, degrees, rotation);
+                store_euler(degrees, rotation);
             }
             const std::array<f32, 3> before = degrees;
-            ImGui::BeginDisabled(context.readOnly);
-            const bool changed = ImGui::DragFloat3(label_of(context), degrees.data(), 0.5f, 0.0f, 0.0f, "%.1f deg");
-            ImGui::EndDisabled();
-            show_tooltip(context);
-            if (!changed || !accept_float_edit(before, degrees)) {
+            kit::angle_field_props props = {};
+            props.speed = ANGLE_SPEED;
+            props.marks = context.marks;
+            (void) kit::angle_field(VALUE_KEY, degrees, props, bounds);
+            if (!accept_float_edit(before, degrees)) {
                 return false;
             }
             for (f32 &angle : degrees) {
@@ -545,29 +666,31 @@ namespace conjure::editor::ui {
               degrees[1],
               degrees[2]
             ))));
-            store_euler(keys, degrees, updated);
+            store_euler(degrees, updated);
             const std::array<f32, 4> out = {updated.x, updated.y, updated.z, updated.w};
             value = floats_to_json(out);
             return true;
+        }
+
+        bool draw_quat(const property_draw_context &context, core::json::document &value) {
+            return draw_rotation(context, value, line_of(context, 0));
         }
 
         bool draw_mat4(const property_draw_context &context, core::json::document &value) {
             std::array<f32, 16> cells = {};
             (void) read_floats(value.root(), cells);
             const std::array<f32, 16> before = cells;
-            bool changed = false;
-            ImGui::TextUnformatted(label_of(context));
-            ImGui::BeginDisabled(context.readOnly);
-            // Scoped by the field label: two matrices of one component must not share the rows' IDs.
-            ImGui::PushID(label_of(context));
-            for (usize row = 0; row < 4; ++row) {
-                ImGui::PushID(static_cast<int>(row));
-                changed = ImGui::DragFloat4("##row", cells.data() + row * 4, drag_speed(context)) || changed;
-                ImGui::PopID();
+            // One line per row of the matrix: four plain fields, no axis tags, each line in an id scope of its own.
+            for (u32 row = 0; row < 4; ++row) {
+                const kit::id_scope line(static_cast<u64>(row));
+                kit::vector_field_props props = {};
+                props.number.speed = drag_speed(context, FLOAT_SPEED);
+                props.marks = context.marks;
+                props.tags = kit::vector_tags::NONE;
+                const std::span<f32> values = std::span<f32>(cells).subspan(static_cast<usize>(row) * 4, 4);
+                (void) kit::vector_field(VALUE_KEY, values, props, line_of(context, row));
             }
-            ImGui::PopID();
-            ImGui::EndDisabled();
-            if (!changed || !accept_float_edit(before, cells)) {
+            if (!accept_float_edit(before, cells)) {
                 return false;
             }
             value = floats_to_json(cells);
@@ -583,33 +706,64 @@ namespace conjure::editor::ui {
                 });
             }
             bool changed = false;
-            ImGui::TextUnformatted(label_of(context));
-            ImGui::Indent();
-            // The children's labels are fixed, so the field label scopes them for a second transform field.
-            ImGui::PushID(label_of(context));
-            core::json::document position = core::json::document::from_value(value.root()["position"]);
-            core::json::document rotation = core::json::document::from_value(value.root()["rotation"]);
-            core::json::document scale = core::json::document::from_value(value.root()["scale"]);
-            property_draw_context child = context;
-            child.field = nullptr;
-            child.label = "Position";
-            if (draw_vector<3>(child, position, false)) {
-                value.set("position", position);
+            // Its position, rotation (Euler degrees) and scale on three lines, each part keyed by its name.
+            std::array<f32, 3> position = {};
+            (void) read_floats(value.root()["position"], position);
+            if (draw_floats(context, position, false, "position", line_of(context, 0))) {
+                value.set("position", floats_to_json(position));
                 changed = true;
             }
-            child.label = "Rotation";
-            if (draw_quat(child, rotation)) {
-                value.set("rotation", rotation);
+            {
+                const kit::id_scope rotationIds("rotation");
+                core::json::document rotation = core::json::document::from_value(value.root()["rotation"]);
+                if (draw_rotation(context, rotation, line_of(context, 1))) {
+                    value.set("rotation", rotation);
+                    changed = true;
+                }
+            }
+            std::array<f32, 3> scale = {1.0f, 1.0f, 1.0f};
+            (void) read_floats(value.root()["scale"], scale);
+            if (draw_floats(context, scale, false, "scale", line_of(context, 2))) {
+                value.set("scale", floats_to_json(scale));
                 changed = true;
             }
-            child.label = "Scale";
-            if (draw_vector<3>(child, scale, false)) {
-                value.set("scale", scale);
-                changed = true;
-            }
-            ImGui::PopID();
-            ImGui::Unindent();
             return changed;
+        }
+
+        /// <summary>
+        /// The flags of a flags enumeration: a checkbox per non-zero enumerator, labelled with its name in sentence
+        /// words, one a value line, keyed by the enumerator's name.
+        /// </summary>
+        bool draw_flags(
+          const property_draw_context &context,
+          const core::reflect::enum_info &info,
+          std::string_view current,
+          core::json::document &value
+        ) {
+            const i64 bits = info.parse_value(current).value_or(0);
+            i64 updated = bits;
+            bool changed = false;
+            u32 line = 0;
+            for (const auto &[name, bit] : info.values) {
+                if (bit == 0) {
+                    continue;
+                }
+                const std::string shown = display::sentence_words(name);
+                kit::checkbox_props props = {};
+                props.label = shown;
+                props.checked = (bits & bit) == bit;
+                props.marks = context.marks;
+                if (kit::checkbox(name, props, line_of(context, line))) {
+                    updated = props.checked ? (updated & ~bit) : (updated | bit);
+                    changed = true;
+                }
+                ++line;
+            }
+            if (!changed) {
+                return false;
+            }
+            value = scalar(std::string_view(info.format_value(updated).value_or(std::to_string(updated))));
+            return true;
         }
 
         bool draw_enum(const property_draw_context &context, core::json::document &value) {
@@ -621,76 +775,180 @@ namespace conjure::editor::ui {
             if (value.root().is_integer()) {
                 current = info->format_value(value.root().as_i64()).value_or(std::to_string(value.root().as_i64()));
             }
-            bool changed = false;
-            ImGui::BeginDisabled(context.readOnly);
             if (info->isFlags) {
-                ImGui::TextUnformatted(label_of(context));
-                ImGui::Indent();
-                // The checkboxes are labelled by enumerator, so the field label scopes them for a second field.
-                ImGui::PushID(label_of(context));
-                const i64 bits = info->parse_value(current).value_or(0);
-                i64 updated = bits;
-                for (const auto &[name, bit] : info->values) {
-                    if (bit == 0) {
-                        continue;
-                    }
-                    bool set = (bits & bit) == bit;
-                    if (ImGui::Checkbox(name.c_str(), &set)) {
-                        updated = set ? (updated | bit) : (updated & ~bit);
-                        changed = true;
-                    }
-                }
-                ImGui::PopID();
-                ImGui::Unindent();
-                if (changed) {
-                    value = core::json::document::from_value(
-                      core::json::object(
-                        {{"v", info->format_value(updated).value_or(std::to_string(updated))}}
-                      ).root()["v"]
-                    );
-                }
-            } else if (ImGui::BeginCombo(label_of(context), current.c_str())) {
-                for (const auto &[name, enumValue] : info->values) {
-                    (void) enumValue;
-                    const bool selected = name == current;
-                    if (ImGui::Selectable(name.c_str(), selected)) {
-                        value = core::json::document::from_value(core::json::object({{"v", name}}).root()["v"]);
-                        changed = true;
-                    }
-                    if (selected) {
-                        ImGui::SetItemDefaultFocus();
-                    }
-                }
-                ImGui::EndCombo();
+                return draw_flags(context, *info, current, value);
             }
-            ImGui::EndDisabled();
-            show_tooltip(context);
-            return changed;
-        }
-
-        bool draw_entity(const property_draw_context &context, core::json::document &value) {
-            std::string current = value.root().is_string() ? std::string(value.root().as_string()) : std::string("");
-            const bool changed = ImGui::InputTextWithHint(
-              label_of(context),
-              "entity guid or empty",
-              &current,
-              input_flags(context) | ImGuiInputTextFlags_EnterReturnsTrue
-            );
-            show_tooltip(context);
-            if (!changed) {
+            // The enumerators in sentence words ("WORLD" is "World"); a value no enumerator has shows as it is, faint.
+            std::vector<std::string> shown = {};
+            std::vector<std::string_view> names = {};
+            shown.reserve(info->values.size());
+            names.reserve(info->values.size());
+            usize selected = info->values.size();
+            for (usize index = 0; index < info->values.size(); ++index) {
+                shown.push_back(display::sentence_words(info->values[index].first));
+                if (info->values[index].first == current) {
+                    selected = index;
+                }
+            }
+            for (const std::string &name : shown) {
+                names.push_back(name);
+            }
+            kit::enum_field_props props = {};
+            props.names = names;
+            props.placeholder = current;
+            props.marks = context.marks;
+            // A choice commits (a mixed field's commits its row again too); Escape or a click outside commits nothing.
+            const kit::edit_result result = kit::enum_field(VALUE_KEY, selected, props, line_of(context, 0));
+            if (!result.committed || selected >= info->values.size()) {
                 return false;
             }
-            if (current.empty()) {
-                value = core::json::document::from_value(core::json::object({{"v", nullptr}}).root()["v"]);
-                return true;
-            }
-            const std::optional<core::uuid> parsed = core::uuid::parse(current);
-            if (!parsed.has_value()) {
-                return false;
-            }
-            value = core::json::document::from_value(core::json::object({{"v", parsed->to_string()}}).root()["v"]);
+            value = scalar(std::string_view(info->values[selected].first));
             return true;
         }
+
+        /// <summary>
+        /// A value no drawer edits: its short text (display::value_text, never JSON; its JSON where it has none), MONO
+        /// in faint, read only.
+        /// </summary>
+        bool draw_fallback(const property_draw_context &context, core::json::document &value) {
+            std::string text = display::value_text(value.root());
+            if (text.empty()) {
+                text = value.to_string();
+            }
+            kit::label({text, kit::type_role::MONO, kit::colour_token::FAINT}, line_of(context, 0));
+            return false;
+        }
+
+        /// <summary>
+        /// The kind an unreflected JSON value draws as when it is one field: a bool, an integer, a number, a string,
+        /// or a list of two to four numbers (a vector). nullopt for null, an object and any other list.
+        /// </summary>
+        [[nodiscard]] std::optional<field_kind> json_leaf_kind(const core::json::value &value) noexcept {
+            if (value.is_bool()) {
+                return field_kind::BOOL;
+            }
+            if (value.is_integer()) {
+                return field_kind::I64;
+            }
+            if (value.is_number()) {
+                return field_kind::F64;
+            }
+            if (value.is_string()) {
+                return field_kind::STRING;
+            }
+            if (!value.is_array() || value.size() < 2 || value.size() > 4) {
+                return std::nullopt;
+            }
+            for (usize index = 0; index < value.size(); ++index) {
+                if (!value[index].is_number()) {
+                    return std::nullopt;
+                }
+            }
+            constexpr std::array<field_kind, 3> VECTOR_KINDS = {field_kind::VEC2, field_kind::VEC3, field_kind::VEC4};
+            return VECTOR_KINDS[value.size() - 2];
+        }
+
+        /// <summary>
+        /// A list's summary in its group's values: "1 item", "3 items".
+        /// </summary>
+        [[nodiscard]] std::string items_text(usize count) {
+            return std::format("{} {}", count, count == 1 ? "item" : "items");
+        }
+
+        /// <summary>
+        /// The label of a list element's row or group: its index in brackets.
+        /// </summary>
+        [[nodiscard]] std::string element_label(usize index) {
+            return std::format("[{}]", index);
+        }
+    }
+
+    u32 value_lines(core::reflect::field_kind kind, const core::reflect::field_info *field) noexcept {
+        switch (kind) {
+            case field_kind::MAT4:
+                return 4;
+            case field_kind::TRANSFORM:
+                return 3;
+            case field_kind::ENUM: {
+                if (field == nullptr || field->enumType == nullptr || !field->enumType->isFlags) {
+                    return 1;
+                }
+                const auto flags = std::count_if(
+                  field->enumType->values.begin(),
+                  field->enumType->values.end(),
+                  [](const std::pair<std::string, i64> &value) { return value.second != 0; }
+                );
+                return std::max(1u, static_cast<u32>(flags));
+            }
+            default:
+                return 1;
+        }
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // field_walk
+
+    std::pair<usize, usize> property_drawer_registry::field_walk::enter_member(std::string_view name) {
+        const std::pair<usize, usize> mark(path.size(), pointer.size());
+        if (!path.empty()) {
+            path += '.';
+        }
+        path += name;
+        pointer += '/';
+        // RFC 6901: '~' and '/' inside a key are escaped.
+        for (const char character : name) {
+            if (character == '~') {
+                pointer += "~0";
+            } else if (character == '/') {
+                pointer += "~1";
+            } else {
+                pointer += character;
+            }
+        }
+        return mark;
+    }
+
+    std::pair<usize, usize> property_drawer_registry::field_walk::enter_element(usize index) {
+        const std::pair<usize, usize> mark(path.size(), pointer.size());
+        std::format_to(std::back_inserter(path), "[{}]", index);
+        std::format_to(std::back_inserter(pointer), "/{}", index);
+        return mark;
+    }
+
+    void property_drawer_registry::field_walk::leave(std::pair<usize, usize> mark) noexcept {
+        path.resize(mark.first);
+        pointer.resize(mark.second);
+    }
+
+    property_field_marks property_drawer_registry::field_walk::marks_of(
+      const core::reflect::field_info *field,
+      bool container
+    ) const {
+        if (marks == nullptr || !marks->marks) {
+            return {};
+        }
+        property_field current = {};
+        current.field = field;
+        current.path = path;
+        current.pointer = pointer;
+        current.container = container;
+        return marks->marks(current);
+    }
+
+    void property_drawer_registry::field_walk::pin_pressed(
+      const core::reflect::field_info *field,
+      bool container
+    ) const {
+        if (marks == nullptr || !marks->pinPressed) {
+            return;
+        }
+        property_field current = {};
+        current.field = field;
+        current.path = path;
+        current.pointer = pointer;
+        current.container = container;
+        marks->pinPressed(current);
     }
 
     /*===========================================================================*/
@@ -731,10 +989,117 @@ namespace conjure::editor::ui {
         return function(context, value);
     }
 
+    property_row_reply property_drawer_registry::draw_row(
+      kit::property_section &section,
+      std::string_view key,
+      field_kind kind,
+      const property_draw_context &context,
+      core::json::document &value,
+      const property_field_marks &marks,
+      std::string_view valueScope
+    ) const {
+        return draw_row_with(section, key, kind, context, value, marks, valueScope, nullptr);
+    }
+
+    const module_drawer_entry *property_drawer_registry::module_drawer_of(const core::reflect::type_info *type) const {
+        if (mModuleDrawers == nullptr || type == nullptr) {
+            return nullptr;
+        }
+        return mModuleDrawers->find_drawer(type->name);
+    }
+
+    property_row_reply property_drawer_registry::draw_row_with(
+      kit::property_section &section,
+      std::string_view key,
+      field_kind kind,
+      const property_draw_context &context,
+      core::json::document &value,
+      const property_field_marks &marks,
+      std::string_view valueScope,
+      const module_drawer_entry *module
+    ) const {
+        kit::property_row_props props = {};
+        props.label = context.label;
+        if (context.field != nullptr) {
+            props.hint = context.field->attributes.tooltip;
+        }
+        props.marks = marks.marks;
+        props.pinLabel = marks.pinLabel;
+        props.changeLabel = marks.changeLabel;
+        props.lines = value_lines(kind, context.field);
+        props.readOnly = context.readOnly;
+        kit::property_row row(section, key, props);
+        std::optional<kit::id_scope> values = std::nullopt;
+        if (!valueScope.empty()) {
+            values.emplace(valueScope);
+        }
+        property_draw_context inner = context;
+        // The row is the layout host while it lives: the drawer's fields land in its values slot.
+        inner.row = &row;
+        inner.marks = context.marks | row.field_marks();
+        property_row_reply reply = {};
+        if (module == nullptr) {
+            reply.changed = draw(kind, inner, value);
+        } else if (module->draw != nullptr && !context.readOnly) {
+            reply.changed = module->draw(&row, &value, module->userData);
+        } else if (module->draw != nullptr) {
+            // Read only: the module draws a copy (its row's field marks say READ_ONLY), so nothing it does is kept.
+            core::json::document shown = core::json::document::from_value(value.root());
+            (void) module->draw(&row, &shown, module->userData);
+        }
+        reply.pinPressed = row.pin_pressed();
+        return reply;
+    }
+
     bool property_drawer_registry::draw_object(
       const core::reflect::type_info &type,
       core::json::document &object,
-      bool readOnly
+      bool readOnly,
+      kit::property_section &section,
+      const property_walk &walk
+    ) const {
+        field_walk state = {};
+        state.path = std::string(walk.basePath);
+        state.pointer = std::string(walk.basePointer);
+        state.marks = walk.marks;
+        state.entityName = walk.entityName;
+        state.section = &section;
+        state.valueScope = walk.valueScope;
+        return draw_fields(type, object, readOnly, state);
+    }
+
+    bool property_drawer_registry::draw_json(
+      std::string_view label,
+      core::json::document &value,
+      bool readOnly,
+      kit::property_section &section,
+      const property_walk &walk
+    ) const {
+        field_walk state = {};
+        state.path = std::string(walk.basePath);
+        state.pointer = std::string(walk.basePointer);
+        state.marks = walk.marks;
+        state.entityName = walk.entityName;
+        state.section = &section;
+        state.valueScope = walk.valueScope;
+        if (value.root().is_object() || (value.root().is_array() && !json_leaf_kind(value.root()).has_value())) {
+            return draw_json_members(value, readOnly, state);
+        }
+        // A value that is no container is one row of its own: 'value' itself is not marked.
+        property_draw_context context = {};
+        context.label = std::string(label);
+        context.readOnly = readOnly;
+        context.entityName = walk.entityName;
+        const field_kind kind = json_leaf_kind(value.root()).value_or(field_kind::COUNT);
+        const std::string_view key = state.pointer.empty() ? label : std::string_view(state.pointer);
+        return draw_row(section, key, kind, context, value, {}, walk.valueScope).changed;
+    }
+
+    bool property_drawer_registry::draw_fields(
+      const core::reflect::type_info &type,
+      core::json::document &object,
+      bool readOnly,
+      field_walk &walk
     ) const {
         bool changed = false;
         for (const core::reflect::field_info &field : type.fields) {
@@ -743,55 +1108,70 @@ namespace conjure::editor::ui {
             }
             property_draw_context context = {};
             context.field = &field;
-            context.label = field.name;
+            context.label = display::field_title(field.name);
             context.readOnly = readOnly || field.attributes.readOnly;
+            context.entityName = walk.entityName;
             const core::json::value member = object.root()[field.name];
             core::json::document value = core::json::document::from_value(member);
             if (!member.is_valid() && (field.kind == field_kind::F32 || field.kind == field_kind::F64)) {
                 // A member the object does not hold copies as null, which a float drawer reads as NaN. Null means
                 // NaN only where the object holds it: a missing float starts at zero like every other number.
-                value = core::json::document::from_value(core::json::object({{"v", 0.0}}).root()["v"]);
+                value = scalar(0.0);
             }
+            const std::pair<usize, usize> mark = walk.enter_member(field.name);
             bool fieldChanged = false;
-            if (field.kind == field_kind::STRUCT && field.structType != nullptr) {
-                if (ImGui::TreeNodeEx(field.name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+            const module_drawer_entry *module =
+              field.kind == field_kind::STRUCT ? module_drawer_of(field.structType) : nullptr;
+            if (module != nullptr) {
+                // A module draws the whole struct in one row (kit_drawer_desc).
+                if (!value.root().is_object()) {
+                    value = core::json::document::object();
+                }
+                fieldChanged = draw_leaf(field.kind, context, value, walk, &field, module);
+            } else if (field.kind == field_kind::STRUCT && field.structType != nullptr) {
+                const property_field_marks marks = walk.marks_of(&field, true);
+                kit::property_group_props props = {};
+                props.label = context.label;
+                props.hint = field.attributes.tooltip;
+                props.marks = marks.marks;
+                props.pinLabel = marks.pinLabel;
+                props.changeLabel = marks.changeLabel;
+                props.defaultOpen = true;
+                const kit::property_group group(*walk.section, walk.pointer, props);
+                if (group.pin_pressed()) {
+                    walk.pin_pressed(&field, true);
+                }
+                if (group.open()) {
                     if (!value.root().is_object()) {
                         value = core::json::document::object();
                     }
-                    fieldChanged = draw_object(*field.structType, value, context.readOnly);
-                    ImGui::TreePop();
+                    fieldChanged = draw_fields(*field.structType, value, context.readOnly, walk);
                 }
             } else if (field.kind == field_kind::ARRAY) {
-                if (ImGui::TreeNodeEx(field.name.c_str(), ImGuiTreeNodeFlags_None)) {
-                    if (!value.root().is_array()) {
-                        value = core::json::document::array();
-                    }
-                    const usize count = value.root().size();
-                    for (usize index = 0; index < count; ++index) {
-                        property_draw_context element = context;
-                        element.label = std::format("[{}]", index);
-                        core::json::document item = core::json::document::from_value(value.root()[index]);
-                        bool itemChanged = false;
-                        ImGui::PushID(static_cast<int>(index));
-                        if (field.elementKind == field_kind::STRUCT && field.structType != nullptr) {
-                            if (ImGui::TreeNodeEx(element.label.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
-                                itemChanged = draw_object(*field.structType, item, context.readOnly);
-                                ImGui::TreePop();
-                            }
-                        } else {
-                            itemChanged = draw(field.elementKind, element, item);
-                        }
-                        ImGui::PopID();
-                        if (itemChanged) {
-                            (void) value.set_pointer(std::format("/{}", index), item);
-                            fieldChanged = true;
-                        }
-                    }
-                    ImGui::TreePop();
+                if (!value.root().is_array()) {
+                    value = core::json::document::array();
+                }
+                const property_field_marks marks = walk.marks_of(&field, true);
+                const std::string detail = items_text(value.root().size());
+                kit::property_group_props props = {};
+                props.label = context.label;
+                props.detail = detail;
+                props.hint = field.attributes.tooltip;
+                props.marks = marks.marks;
+                props.pinLabel = marks.pinLabel;
+                props.changeLabel = marks.changeLabel;
+                props.defaultOpen = false;
+                const kit::property_group group(*walk.section, walk.pointer, props);
+                if (group.pin_pressed()) {
+                    walk.pin_pressed(&field, true);
+                }
+                if (group.open()) {
+                    fieldChanged = draw_elements(field, context, value, walk);
                 }
             } else {
-                fieldChanged = draw(field.kind, context, value);
+                fieldChanged = draw_leaf(field.kind, context, value, walk, &field);
             }
+            walk.leave(mark);
             if (fieldChanged) {
                 object.set(field.name, value);
                 changed = true;
@@ -800,79 +1180,147 @@ namespace conjure::editor::ui {
         return changed;
     }
 
-    bool property_drawer_registry::draw_json(std::string_view label, core::json::document &value, bool readOnly) const {
-        const std::string labelText = std::string(label);
+    bool property_drawer_registry::draw_elements(
+      const core::reflect::field_info &field,
+      const property_draw_context &context,
+      core::json::document &list,
+      field_walk &walk
+    ) const {
+        bool changed = false;
+        const bool structs = field.elementKind == field_kind::STRUCT && field.structType != nullptr;
+        const module_drawer_entry *module = structs ? module_drawer_of(field.structType) : nullptr;
+        const usize count = list.root().size();
+        for (usize index = 0; index < count; ++index) {
+            property_draw_context element = context;
+            element.label = element_label(index);
+            core::json::document item = core::json::document::from_value(list.root()[index]);
+            const std::pair<usize, usize> mark = walk.enter_element(index);
+            bool itemChanged = false;
+            if (module != nullptr) {
+                // A module draws each element in one row (kit_drawer_desc).
+                if (!item.root().is_object()) {
+                    item = core::json::document::object();
+                }
+                itemChanged = draw_leaf(field.elementKind, element, item, walk, &field, module);
+            } else if (structs) {
+                const property_field_marks marks = walk.marks_of(&field, true);
+                kit::property_group_props props = {};
+                props.label = element.label;
+                props.marks = marks.marks;
+                props.pinLabel = marks.pinLabel;
+                props.changeLabel = marks.changeLabel;
+                props.defaultOpen = true;
+                const kit::property_group group(*walk.section, walk.pointer, props);
+                if (group.pin_pressed()) {
+                    walk.pin_pressed(&field, true);
+                }
+                if (group.open()) {
+                    if (!item.root().is_object()) {
+                        item = core::json::document::object();
+                    }
+                    itemChanged = draw_fields(*field.structType, item, context.readOnly, walk);
+                }
+            } else {
+                itemChanged = draw_leaf(field.elementKind, element, item, walk, &field);
+            }
+            walk.leave(mark);
+            if (itemChanged) {
+                (void) list.set_pointer(std::format("/{}", index), item);
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    bool property_drawer_registry::draw_json_members(
+      core::json::document &value,
+      bool readOnly,
+      field_walk &walk
+    ) const {
+        bool changed = false;
+        if (value.root().is_array()) {
+            const usize count = value.root().size();
+            for (usize index = 0; index < count; ++index) {
+                core::json::document item = core::json::document::from_value(value.root()[index]);
+                const std::pair<usize, usize> mark = walk.enter_element(index);
+                const bool itemChanged = draw_json_value(element_label(index), item, readOnly, walk);
+                walk.leave(mark);
+                if (itemChanged) {
+                    (void) value.set_pointer(std::format("/{}", index), item);
+                    changed = true;
+                }
+            }
+            return changed;
+        }
+        std::vector<std::string> keys = {};
+        for (const core::json::member entry : value.root().members()) {
+            keys.emplace_back(entry.key);
+        }
+        for (const std::string &key : keys) {
+            core::json::document item = core::json::document::from_value(value.root()[key]);
+            const std::pair<usize, usize> mark = walk.enter_member(key);
+            const bool itemChanged = draw_json_value(display::field_title(key), item, readOnly, walk);
+            walk.leave(mark);
+            if (itemChanged) {
+                value.set(key, item);
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    bool property_drawer_registry::draw_json_value(
+      std::string_view label,
+      core::json::document &value,
+      bool readOnly,
+      field_walk &walk
+    ) const {
+        const std::optional<field_kind> leafKind = json_leaf_kind(value.root());
+        const bool container = !leafKind.has_value() && (value.root().is_array() || value.root().is_object());
         property_draw_context context = {};
-        context.label = labelText;
+        context.label = std::string(label);
         context.readOnly = readOnly;
-        const core::json::value root = value.root();
-        if (root.is_bool()) {
-            return draw(field_kind::BOOL, context, value);
+        context.entityName = walk.entityName;
+        if (!container) {
+            // A null (or anything else without a field) shows its short text, read only.
+            return draw_leaf(leafKind.value_or(field_kind::COUNT), context, value, walk, nullptr);
         }
-        if (root.is_integer()) {
-            return draw(field_kind::I64, context, value);
+        const property_field_marks marks = walk.marks_of(nullptr, true);
+        const std::string detail = value.root().is_array() ? items_text(value.root().size()) : std::string();
+        kit::property_group_props props = {};
+        props.label = label;
+        props.detail = detail;
+        props.marks = marks.marks;
+        props.pinLabel = marks.pinLabel;
+        props.changeLabel = marks.changeLabel;
+        props.defaultOpen = true;
+        const kit::property_group group(*walk.section, walk.pointer, props);
+        if (group.pin_pressed()) {
+            walk.pin_pressed(nullptr, true);
         }
-        if (root.is_number()) {
-            return draw(field_kind::F64, context, value);
+        if (!group.open()) {
+            return false;
         }
-        if (root.is_string()) {
-            return draw(field_kind::STRING, context, value);
+        return draw_json_members(value, readOnly, walk);
+    }
+
+    bool property_drawer_registry::draw_leaf(
+      field_kind kind,
+      const property_draw_context &context,
+      core::json::document &value,
+      field_walk &walk,
+      const core::reflect::field_info *field,
+      const module_drawer_entry *module
+    ) const {
+        const property_field_marks marks = walk.marks_of(field, false);
+        // Keyed by its pointer, unique in the section; the label where the walk starts at the component's root.
+        const std::string_view key = walk.pointer.empty() ? std::string_view(context.label) : walk.pointer;
+        const property_row_reply reply =
+          draw_row_with(*walk.section, key, kind, context, value, marks, walk.valueScope, module);
+        if (reply.pinPressed) {
+            walk.pin_pressed(field, false);
         }
-        if (root.is_array()) {
-            bool numeric = root.size() > 0 && root.size() <= 4;
-            for (usize index = 0; numeric && index < root.size(); ++index) {
-                numeric = root[index].is_number();
-            }
-            if (numeric) {
-                switch (root.size()) {
-                    case 2:
-                        return draw(field_kind::VEC2, context, value);
-                    case 3:
-                        return draw(field_kind::VEC3, context, value);
-                    case 4:
-                        return draw(field_kind::VEC4, context, value);
-                    default:
-                        break;
-                }
-            }
-            bool changed = false;
-            if (ImGui::TreeNodeEx(labelText.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
-                const usize count = root.size();
-                for (usize index = 0; index < count; ++index) {
-                    core::json::document item = core::json::document::from_value(value.root()[index]);
-                    ImGui::PushID(static_cast<int>(index));
-                    if (draw_json(std::format("[{}]", index), item, readOnly)) {
-                        (void) value.set_pointer(std::format("/{}", index), item);
-                        changed = true;
-                    }
-                    ImGui::PopID();
-                }
-                ImGui::TreePop();
-            }
-            return changed;
-        }
-        if (root.is_object()) {
-            bool changed = false;
-            if (ImGui::TreeNodeEx(labelText.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
-                std::vector<std::string> keys = {};
-                for (const core::json::member entry : root.members()) {
-                    keys.emplace_back(entry.key);
-                }
-                for (const std::string &key : keys) {
-                    core::json::document item = core::json::document::from_value(value.root()[key]);
-                    ImGui::PushID(key.c_str());
-                    if (draw_json(key, item, readOnly)) {
-                        value.set(key, item);
-                        changed = true;
-                    }
-                    ImGui::PopID();
-                }
-                ImGui::TreePop();
-            }
-            return changed;
-        }
-        ImGui::TextDisabled("%s: null", labelText.c_str());
-        return false;
+        return reply.changed;
     }
 
     void property_drawer_registry::install_defaults() {
@@ -917,6 +1365,9 @@ namespace conjure::editor::ui {
             return draw_vector<3>(context, value, looks_like_colour(context));
         });
         set(field_kind::VEC4, [](const property_draw_context &context, core::json::document &value) {
+            if (looks_like_corner_rect(context)) {
+                return draw_corner_rect(context, value);
+            }
             return draw_vector<4>(context, value, looks_like_colour(context));
         });
         set(field_kind::QUAT, &draw_quat);
@@ -924,11 +1375,7 @@ namespace conjure::editor::ui {
         set(field_kind::TRANSFORM, &draw_transform);
         set(field_kind::ENUM, &draw_enum);
         set(field_kind::ENTITY, &draw_entity);
-        set(field_kind::ASSET_REF, &draw_uuid);
-        mFallback = [](const property_draw_context &context, core::json::document &value) {
-            const std::string text = value.to_string();
-            ImGui::TextDisabled("%s: %s", label_of(context), text.c_str());
-            return false;
-        };
+        set(field_kind::ASSET_REF, &draw_asset);
+        mFallback = &draw_fallback;
     }
 }

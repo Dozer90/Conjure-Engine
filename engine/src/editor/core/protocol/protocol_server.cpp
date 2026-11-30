@@ -311,6 +311,20 @@ namespace conjure::editor {
         return count;
     }
 
+    usize protocol_server::agent_count() const noexcept {
+        usize count = 0;
+        for (const client_state &client : mClients) {
+            // A client that must present a token is an agent only from its valid session.hello: a connection that
+            // never sends one (a port scanner, a health probe, a stuck client) can issue no command, and nothing
+            // times it out.
+            const bool agent = client.kind == transport_kind::TCP || client.kind == transport_kind::STDIO;
+            if (agent && client.connected && !client.closing && client.authenticated()) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
     const client_state *protocol_server::client(u32 clientId) const noexcept {
         for (const client_state &entry : mClients) {
             if (entry.id == clientId) {

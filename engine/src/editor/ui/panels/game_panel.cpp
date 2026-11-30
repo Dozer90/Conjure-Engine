@@ -1,0 +1,168 @@
+#include "conjure/editor/ui/panels/game_panel.h"
+
+#include "editor/core/scene_view.h"
+#include "editor/ui/scene_picture.h"
+
+#include "conjure/editor/kit/kit.h"
+#include "conjure/editor/log_category.h"
+#include "conjure/editor/play_controller.h"
+
+#include "conjure/core/log.h"
+#include "conjure/core/result.h"
+#include "conjure/engine/engine_context.h"
+#include "conjure/platform/input.h"
+#include "conjure/platform/window.h"
+
+#include <algorithm>
+#include <string_view>
+
+namespace conjure::editor::ui {
+
+    namespace {
+        constexpr std::string_view SURFACE_KEY = "game_surface";
+        constexpr std::string_view STATUS_KEY = "game_status";
+
+        // The editor never changes the cursor mode of its window; only a game does (input_set_cursor_mode).
+        constexpr platform::cursor_mode EDITOR_CURSOR_MODE = platform::cursor_mode::NORMAL;
+
+        /// <summary>
+        /// Puts the window's cursor back to the editor's mode when a game left it hidden, captured or disabled.
+        /// </summary>
+        void restore_editor_cursor(editor_context &context) {
+            const engine::engine_context &engineContext = context.engine_context();
+            platform::window *window = engineContext.window;
+            if (window == nullptr || window->current_cursor_mode() == EDITOR_CURSOR_MODE) {
+                return;
+            }
+            const core::result<void> restored = window->set_cursor_mode(EDITOR_CURSOR_MODE);
+            if (!restored.has_value()) {
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR,
+                  "Game panel: the cursor the game set could not be given back to the editor: {}",
+                  restored.get_error().to_string()
+                );
+                return;
+            }
+            if (engineContext.input != nullptr) {
+                // The OS repositions the cursor on a mode change; the editor camera must not read it as a jump.
+                engineContext.input->skip_next_mouse_delta();
+            }
+        }
+
+        [[nodiscard]] std::string_view status_message(game_view_status status) noexcept {
+            switch (status) {
+                case game_view_status::NO_SCENE:
+                    return "No scene is open";
+                case game_view_status::NO_CAMERA:
+                    return "No camera shows the game: give an enabled entity a camera component";
+                case game_view_status::CAMERA:
+                    return {};
+            }
+            return {};
+        }
+    }
+
+    std::string_view to_string(game_view_status status) noexcept {
+        switch (status) {
+            case game_view_status::NO_SCENE:
+                return "no_scene";
+            case game_view_status::NO_CAMERA:
+                return "no_camera";
+            case game_view_status::CAMERA:
+                return "camera";
+        }
+        return "no_scene";
+    }
+
+    game_panel::game_panel() :
+        editor_panel("Game"),
+        mPicture(std::make_unique<scene_picture>("Game panel")) {}
+
+    // Out of line: scene_picture is complete only here.
+    game_panel::~game_panel() = default;
+
+    u64 game_panel::views_submitted() const noexcept {
+        return mPicture->views_submitted();
+    }
+
+    u64 game_panel::shown_texture() const noexcept {
+        return mPicture->shown_texture();
+    }
+
+    void game_panel::update(editor_context &context) {
+        // The game had the panel's input in the last frame only when the panel was drawn in it.
+        const bool playing = context.play().state() == play_state::PLAYING;
+        const bool gameHasInput = playing && mDrawnSinceUpdate && (mMouseToGame || mKeyboardToGame);
+        mDrawnSinceUpdate = false;
+        // The cursor is the editor's again when play stops or pauses, or when the game loses the panel's input
+        // (another panel took the focus, the tab was hidden): a game's "click to capture the mouse" would otherwise
+        // leave the editor without a usable cursor. Only on that change, never every frame: a game that sets its
+        // mode in every update would otherwise have it switched back and forth each frame.
+        if ((mGameHadInput && !gameHasInput) || (mWasPlaying && !playing)) {
+            restore_editor_cursor(context);
+        }
+        mGameHadInput = gameHasInput;
+        mWasPlaying = playing;
+    }
+
+    std::string_view game_panel::icon() const noexcept {
+        return "tab.game";
+    }
+
+    void game_panel::decorate(editor_context &context, kit::panel_shell &shell) {
+        (void) context;
+        // The picture fills the panel to its edges and is the game's: the panel never scrolls under it.
+        shell.set_flush(true);
+        shell.set_scrollable(false);
+    }
+
+    void game_panel::draw_contents(editor_context &context, kit::panel_shell &shell) {
+        (void) shell;
+        mDrawnSinceUpdate = true;
+        // A stock ImGui widget here would show the canary (04b 3.16.7): the Game view is drawn with the kit alone.
+        const kit::stock_canary_scope canary;
+        const math::vec2 available = kit::available_size();
+        mRectMin = kit::layout_cursor();
+        mRectSize = math::vec2(std::max(available.x, 1.0f), std::max(available.y, 1.0f));
+        mPicture->set_rectangle(mRectMin, mRectSize);
+        const kit::rect area = kit::rect::at(mRectMin, mRectSize);
+
+        // The camera view.screenshot calls "game", into this panel's own target; the renderer derives the
+        // projection's aspect from the target, which has the panel's shape.
+        mStatus = context.has_scene() ? game_view_status::NO_CAMERA : game_view_status::NO_SCENE;
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (context.has_scene()) {
+            const core::result<renderer::render_view> view = resolve_camera_view(context, "game", {});
+            if (view.has_value()) {
+                mStatus = game_view_status::CAMERA;
+                mPicture->render(context.renderer(), view.value());
+            }
+        }
+#endif
+        // The picture over black, the colour of game pixels nothing was drawn into (the runtime's window shows black
+        // where its views drew nothing; game pixels are never themed, 04_editor.md 3.15), only a texture the picture
+        // hands out. Playing or paused, the play border frames it: it is no game pixel. The picture is the input
+        // surface too: a press in it never moves a floating window, and it tells where the game's mouse is; it is out
+        // of keyboard navigation, so keys the game reads never activate it.
+        const u64 texture = mStatus == game_view_status::CAMERA ? mPicture->shown_texture() : 0;
+        kit::picture_props picture = {};
+        picture.texture = texture;
+        picture.backdrop = texture != 0 ? kit::picture_backdrop::BLACK : kit::picture_backdrop::NONE;
+        picture.input = kit::picture_input::SURFACE;
+        picture.playBorder = !context.play().is_editing();
+        const kit::picture_reply reply = kit::picture(SURFACE_KEY, picture, area);
+        if (texture != 0) {
+            ++mPicturesDrawn;
+        }
+        if (const std::string_view message = status_message(mStatus); !message.empty()) {
+            (void) kit::empty_state(STATUS_KEY, {.icon = icon(), .text = message}, area);
+        }
+
+        // While playing, the events the panel receives belong to the game: ImGui keeps seeing them (the editor's
+        // shortcuts still work) but stops consuming them, so they also reach the engine's input.
+        const bool playing = context.play().state() == play_state::PLAYING;
+        mMouseToGame = playing && (reply.hovered || reply.held);
+        mKeyboardToGame = playing && kit::window_focused();
+        kit::leave_input_to_engine(mMouseToGame, mKeyboardToGame);
+    }
+}

@@ -47,10 +47,13 @@ class CONJURE_API editor_camera
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">DEFAULT_<wbr>ORTHOGRAPHIC_<wbr>HEIGHT</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">10.0</span>f</code></td><td>The orthographic height the 2D view starts at, which <code>view.set_mode</code> 2d sets: the 2D view&#x27;s zoom of 100 % (<code>orthographic_zoom</code>). The camera&#x27;s own orthographic height starts there too.</td></tr>
+<tr><td>public</td><td><code class="signature">MAX_<wbr>ORTHOGRAPHIC_<wbr>HEIGHT</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">1.0</span>e7f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFarPlane</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">1000.0</span>f</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">MIN_<wbr>ORTHOGRAPHIC_<wbr>HEIGHT</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.01</span>f</code></td><td>The range an orthographic height is held to, by every way it is set (zoom, frame, <code>view.set_camera</code>): a zoom of 1000 times at most and a millionth of it at least, so <code>orthographic_zoom()</code> stays a finite number (a height near 0 made it infinite, which a JSON document cannot hold).</td></tr>
 <tr><td>private</td><td><code class="signature">mNearPlane</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.1</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Orthographic</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">m<wbr>Orthographic<wbr>Height</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">10.0</span>f</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Orthographic<wbr>Height</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature">DEFAULT_<wbr>ORTHOGRAPHIC_<wbr>HEIGHT</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPosition</code></td><td><code class="signature"><a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a></code></td><td><code class="signature"><a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::<wbr>vec3</a>(<span class="mi">10.0</span>f,<wbr> <span class="mi">10.0</span>f,<wbr> <span class="mi">10.0</span>f)</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTarget</code></td><td><code class="signature"><a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a></code></td><td><code class="signature"><a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a>(<span class="mi">0.0</span>f)</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mUp</code></td><td><code class="signature"><a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::vec3</a></code></td><td><code class="signature"><a href="../../../engine/core/math/glm-types.html#symbol-vec3">math::<wbr>vec3</a>(<span class="mi">0.0</span>f,<wbr> <span class="mi">1.0</span>f,<wbr> <span class="mi">0.0</span>f)</code></td><td></td></tr>
@@ -104,6 +107,12 @@ class CONJURE_API editor_camera
 
 <div class="function-declaration" id="function-orthographic-height-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-f32">f32</a> orthographic_height() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+#### `orthographic_zoom` {#function-orthographic-zoom}
+
+<div class="function-declaration" id="function-orthographic-zoom-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-f32">f32</a> orthographic_zoom() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>How far the orthographic view is zoomed, as a ratio of <code>DEFAULT_ORTHOGRAPHIC_HEIGHT</code> to the orthographic height: 1 at the height <code>view.set_mode</code> 2d sets (100 %), 2 at half of it (closer in), 0.5 at twice. The 2D view&#x27;s cursor chip shows it as a percentage, and <code>view.get_camera</code> reports it in 2D.</p>
+
 #### `pan` {#function-pan}
 
 <div class="function-declaration" id="function-pan-1"><pre><code><span class="k">void</span> pan(
@@ -147,6 +156,8 @@ class CONJURE_API editor_camera
 
 <div class="function-declaration" id="function-set-orthographic-height-1"><pre><code><span class="k">void</span> set_orthographic_height(
     <a href="../../../engine/core/types.html#symbol-f32">f32</a> height) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Sets the orthographic height, held to <code>MIN_ORTHOGRAPHIC_HEIGHT</code> to <code>MAX_ORTHOGRAPHIC_HEIGHT</code>; a height that is not a positive finite number is ignored.</p>
 
 #### `set_planes` {#function-set-planes}
 

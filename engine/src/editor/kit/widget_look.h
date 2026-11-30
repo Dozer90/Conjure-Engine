@@ -1,0 +1,312 @@
+#pragma once
+
+#include "conjure/editor/kit/layout.h"
+#include "conjure/editor/kit/paint.h"
+#include "conjure/editor/kit/record.h"
+#include "conjure/editor/kit/tokens.h"
+#include "conjure/editor/kit/widget.h"
+
+#include "conjure/core/types.h"
+
+#include <array>
+#include <optional>
+#include <string_view>
+
+// The state rules the kit's controls and fields share (docs/design/04b_editor_widget_kit.md 3.16.2, derived states):
+// which colour token a surface takes at rest, hovered and held, the focus ring, and how a widget's scope is opened at
+// an explicit rectangle or at its measured size. Private to the kit; no ImGui.
+
+namespace conjure::editor::kit::detail {
+
+    /// <summary>
+    /// A surface's fill at rest, under the pointer and while held.
+    /// </summary>
+    struct state_fills {
+        colour_token rest = colour_token::CONTROL;
+        colour_token hovered = colour_token::CONTROL_HOVERED;
+        colour_token held = colour_token::CONTROL_HELD;
+
+        /// <summary>
+        /// The fill for a widget's look: held wins over hovered.
+        /// </summary>
+        [[nodiscard]] constexpr colour_token pick(item_state_flags look) const noexcept {
+            if ((look & item_state_flags::HELD) == item_state_flags::HELD) {
+                return held;
+            }
+            if ((look & item_state_flags::HOVERED) == item_state_flags::HOVERED) {
+                return hovered;
+            }
+            return rest;
+        }
+    };
+
+    /// <summary>
+    /// A framed control's fills in a tone (the value button, the Persist pill).
+    /// </summary>
+    [[nodiscard]] constexpr state_fills framed_fills(tone emphasis) noexcept {
+        switch (emphasis) {
+            case tone::ACCENT:
+                return {colour_token::ACCENT_SOFT, colour_token::SELECTED_HOVERED, colour_token::SELECTED_HELD};
+            case tone::PLAY:
+                return {colour_token::PLAY_SOFT, colour_token::PLAY_HOVERED, colour_token::PLAY_HELD};
+            case tone::PERSIST:
+                return {colour_token::PERSIST_SOFT, colour_token::PERSIST_HOVERED, colour_token::PERSIST_HELD};
+            case tone::PREFAB:
+                return {colour_token::PREFAB_SOFT, colour_token::PREFAB_SOFT, colour_token::PREFAB_SOFT};
+            case tone::WARNING:
+            case tone::ERR:
+                return {colour_token::CLEAR, colour_token::ALERT_HOVERED, colour_token::ALERT_HELD};
+            case tone::NONE:
+            default:
+                return {colour_token::CONTROL, colour_token::CONTROL_HOVERED, colour_token::CONTROL_HELD};
+        }
+    }
+
+    /// <summary>
+    /// A borderless control's fills (a ghost button, an icon button or toggle that is off): clear at rest, towards its
+    /// text under the pointer and away from it held, on every surface it sits on, or between the surface and the
+    /// hovered fill where the surface lies at that pole (High contrast's black; the one state rule, 3.16.12).
+    /// </summary>
+    inline constexpr state_fills GHOST_FILLS = {
+        colour_token::CLEAR, colour_token::GHOST_HOVERED, colour_token::GHOST_HELD,
+    };
+
+    /// <summary>
+    /// A borderless button's fills in a tone: the warning and error tones' own steps, which keep their colours
+    /// readable (clear at rest, as their framed look is), else GHOST_FILLS.
+    /// </summary>
+    [[nodiscard]] constexpr state_fills ghost_fills(tone emphasis) noexcept {
+        if (emphasis == tone::WARNING || emphasis == tone::ERR) {
+            return framed_fills(emphasis);
+        }
+        return GHOST_FILLS;
+    }
+
+    /// <summary>
+    /// A sunken box pressed as a button (a clear checkbox's box, a FIELD dropdown): sunken at rest and under the
+    /// pointer, which its edge shows as a field's does, and held SUNKEN_HELD, which lies MIN_HELD_STEP away from the
+    /// text on sunken (as far as the pole allows), or the ghost's press between sunken and the ghost's hover where
+    /// sunken lies at that pole (3.16.12).
+    /// </summary>
+    inline constexpr state_fills SUNKEN_FILLS = {
+        colour_token::SUNKEN, colour_token::SUNKEN, colour_token::SUNKEN_HELD,
+    };
+
+    /// <summary>
+    /// The accent fill's states (a primary button, a ticked checkbox). Text and icons on them take ACCENT_FILL_TEXT,
+    /// the theme's accentText (white or black only where no fill of the accent's hue lets it read), which reads on
+    /// each: ACCENT_FILL is accent with the lightness it needs, so the raw accent, which accentText need not read on,
+    /// fills none of them.
+    /// </summary>
+    inline constexpr state_fills ACCENT_FILLS = {
+        colour_token::ACCENT_FILL, colour_token::ACCENT_HOVERED, colour_token::ACCENT_HELD,
+    };
+
+    /// <summary>
+    /// The fill of a disabled toggle or pin: the control fill when it is on, none when off. The tone's own fill under
+    /// the dimmed content would be unreadable (High contrast's accent is a bright yellow), so a disabled control keeps
+    /// its on state as a plain fill and its content in DISABLED_TEXT.
+    /// </summary>
+    [[nodiscard]] constexpr colour_token disabled_fill(bool on) noexcept {
+        return on ? colour_token::CONTROL : colour_token::CLEAR;
+    }
+
+    /// <summary>
+    /// The edge of a disabled toggle or pin: the disabled edge when it is on, none when off. Where the control fill is
+    /// the colour of what lies under it (High contrast's control, sunken and panel are one black), the edge is what
+    /// still shows that the control is on, as a disabled framed button keeps its edge.
+    /// </summary>
+    [[nodiscard]] constexpr colour_token disabled_line(bool on) noexcept {
+        return on ? colour_token::DISABLED_LINE : colour_token::CLEAR;
+    }
+
+    /// <summary>
+    /// The text colour of a tone's soft surface (NONE: text).
+    /// </summary>
+    [[nodiscard]] inline colour_token tone_text(tone emphasis) noexcept {
+        return colours_of(emphasis).text;
+    }
+
+    /// <summary>
+    /// The edge of an enabled field: an edit in progress (or a held look) is accent; then INVALID's error, PERSISTED's
+    /// persist, a hover's faint, and controlLine at rest. A disabled field's edge is DISABLED_LINE, which its caller
+    /// takes instead.
+    /// </summary>
+    [[nodiscard]] colour_token field_line(item_state_flags look, bool editing, bool invalid, bool persisted) noexcept;
+
+    /// <summary>
+    /// Joins a part's edit_result into a composite's (a vector field's components, a colour picker's surfaces and
+    /// fields): started, changed, committed, cancelled or submitted when any part was.
+    /// </summary>
+    constexpr void join_results(edit_result &into, const edit_result &part) noexcept {
+        into.started = into.started || part.started;
+        into.changed = into.changed || part.changed;
+        into.committed = into.committed || part.committed;
+        into.cancelled = into.cancelled || part.cancelled;
+        into.submitted = into.submitted || part.submitted;
+    }
+
+    /// <summary>
+    /// Paints the 1 px focus ring just outside 'bounds' when the look shows the navigation focus.
+    /// </summary>
+    void focus_ring(
+      const painter &paint,
+      item_state_flags look,
+      const rect &bounds,
+      f32 radius,
+      corner_flags corners = corner_flags::ALL
+    );
+
+    /// <summary>
+    /// The widget options of a kind: interactive and focusable unless 'passive'.
+    /// </summary>
+    [[nodiscard]] widget_options options_of(widget_kind kind, bool passive = false) noexcept;
+
+    /// <summary>
+    /// The options of a field: passive (the field runs its own activation: a click starts an edit, ButtonBehavior
+    /// would end it on release), hovered, and focusable by keyboard navigation.
+    /// </summary>
+    [[nodiscard]] widget_options field_options(widget_kind kind) noexcept;
+
+    /// <summary>
+    /// The options of a composite's frame (a segmented control's track, a vector field): passive, never hovered,
+    /// never focused, so its parts take the hover and the focus.
+    /// </summary>
+    [[nodiscard]] widget_options frame_options(widget_kind kind) noexcept;
+
+    /// <summary>
+    /// The rectangle a widget of 'size' takes when no rectangle is given and it fills: the width left on the line
+    /// when 'width' is 0 (outside a layout host), else 'width'.
+    /// </summary>
+    [[nodiscard]] math::vec2 fill_size(const math::vec2 &size, f32 width);
+
+    /// <summary>
+    /// Runs 'body' with a widget scope at 'bounds' when given, else at 'size' (the layout cursor or the host).
+    /// </summary>
+    template <typename BodyType>
+    decltype(auto) with_scope(
+      std::string_view key,
+      const std::optional<rect> &bounds,
+      const math::vec2 &size,
+      const widget_options &options,
+      BodyType &&body
+    ) {
+        if (bounds.has_value()) {
+            widget_scope scope(key, *bounds, options);
+            return body(scope);
+        }
+        widget_scope scope(key, size, options);
+        return body(scope);
+    }
+
+    /// <summary>
+    /// The most bytes of a field key: its hidden label "##<key>" lives in a fixed buffer, so drawing a field never
+    /// allocates.
+    /// </summary>
+    inline constexpr usize MAX_FIELD_KEY = 125;
+
+    /// <summary>
+    /// A field's hidden label, "##<key>", zero-terminated (the label TempInputText rehashes, phase 0 memo).
+    /// </summary>
+    class hidden_label final {
+        private:
+            std::array<char, MAX_FIELD_KEY + 3> mText = {};
+            usize mLength = 0;
+
+        public:
+            /// <summary>
+            /// The label of 'key'. Asserts on a key longer than MAX_FIELD_KEY; in a build without asserts it is cut.
+            /// </summary>
+            explicit hidden_label(std::string_view key) noexcept;
+
+        public:
+            [[nodiscard]] const char *c_str() const noexcept {
+                return mText.data();
+            }
+
+            [[nodiscard]] std::string_view view() const noexcept {
+                return std::string_view(mText.data(), mLength);
+            }
+    };
+
+    /// <summary>
+    /// Writes 'index' as decimal text into 'buffer' (the key of a composite's part) and returns it.
+    /// </summary>
+    [[nodiscard]] std::string_view index_key(usize index, std::array<char, 24> &buffer) noexcept;
+
+    /// <summary>
+    /// One line of a wrapped text: its text ends at 'end' (the spaces after its last word left out), and the next line
+    /// starts at 'next'.
+    /// </summary>
+    struct wrapped_line {
+        usize end = 0;
+        usize next = 0;
+    };
+
+    /// <summary>
+    /// The line of 'text' that starts at 'start' when lines wrap at 'width' pixels of 'role': as many whole words as
+    /// fit, a line break ending it earlier; a first word wider than the width alone breaks after the last character
+    /// that fits (one at least). Spaces at a line's start after a line break are kept (an indented line of a stack
+    /// trace); after a wrap they are skipped. Defined in popups.cpp (a tooltip's text, an empty state's line).
+    /// </summary>
+    [[nodiscard]] wrapped_line wrap_line(
+      std::string_view text,
+      usize start,
+      f32 width,
+      const text_metrics &metrics,
+      type_role role
+    );
+
+    /// <summary>
+    /// Calls 'each' with every line of 'text' wrapped at 'width' pixels of 'role' (wrap_line), a line ending in a
+    /// carriage return without it. Allocates nothing.
+    /// </summary>
+    template <typename Each>
+    void for_each_wrapped_line(
+      std::string_view text,
+      f32 width,
+      const text_metrics &metrics,
+      type_role role,
+      Each &&each
+    ) {
+        usize start = 0;
+        while (start < text.size()) {
+            const wrapped_line line = wrap_line(text, start, width, metrics, role);
+            std::string_view shown = text.substr(start, line.end - start);
+            if (!shown.empty() && shown.back() == '\r') {
+                shown.remove_suffix(1);
+            }
+            each(shown);
+            if (line.next <= start) {
+                break;
+            }
+            start = line.next;
+        }
+    }
+
+    /// <summary>
+    /// The longest hex a colour is spelt in: "#rrggbbaa".
+    /// </summary>
+    inline constexpr usize HEX_TEXT_SIZE = 9;
+
+    /// <summary>
+    /// A colour's hex as theme files spell it ("#rrggbb", "#rrggbbaa" while translucent: theme.h's to_string), written
+    /// into 'buffer' without allocating (the colour picker's hex field, the colour swatch's Copy hex). Defined in
+    /// colour_picker.cpp.
+    /// </summary>
+    [[nodiscard]] std::string_view hex_text(
+      const theme_colour &colour,
+      std::array<char, HEX_TEXT_SIZE> &buffer
+    ) noexcept;
+
+    /// <summary>
+    /// True when the item submitted last shows its tooltip now: ImGui's tooltip rule for it (IsItemHovered with
+    /// ImGuiHoveredFlags_ForTooltip and 'hoveredFlags', an ImGuiHoveredFlags: the delay and the stationary pointer, or
+    /// the keyboard's focus while ImGui's cursor shows) and the kit's on top (kit_context::tooltip_allowed: the
+    /// keyboard's focus only after a navigation key moved it there and a deliberate dwell, the pointer never left
+    /// resting as a popup closed or a press ended, nor while a button is down), never for the item held down (ImGui's
+    /// active item). Every tooltip the kit shows over an item goes through it, and kit::tooltip_due, the
+    /// public form, with no flags. Defined in popups.cpp.
+    /// </summary>
+    [[nodiscard]] bool tooltip_due(i32 hoveredFlags);
+}

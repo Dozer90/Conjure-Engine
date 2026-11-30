@@ -1,38 +1,254 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/allocation_scope.h"
 #include "conjure/testing/approx.h"
+#include "conjure/testing/assert_capture.h"
+#include "conjure/testing/log_capture.h"
+#include "conjure/testing/soft_raster.h"
 
 #include "editor_test_support.h"
 
+#include "kit/support/kit_test_support.h"
+#include "ui/draw_test_support.h"
+#include "ui/picture_test_support.h"
+
+#include "editor/core/overlay_shapes.h"
+#include "editor/ui/scene_overlays.h"
+
+#include "conjure/core/image.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/log.h"
 #include "conjure/core/math.h"
+#include "conjure/core/uuid.h"
 #include "conjure/editor/editor_camera.h"
+#include "conjure/editor/kit/kit.h"
+#include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/paint.h"
+#include "conjure/editor/kit/record.h"
+#include "conjure/editor/picker.h"
+#include "conjure/editor/play_controller.h"
+#include "conjure/editor/play_edit_log.h"
 #include "conjure/editor/selection_set.h"
+#include "conjure/editor/theme.h"
+#include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
+#include "conjure/editor/ui/panels/game_panel.h"
 #include "conjure/editor/ui/panels/viewport_panel.h"
+#include "conjure/editor/ui/theme_applier.h"
+#include "conjure/editor/undo_stack.h"
+#include "conjure/scene/scene.h"
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/renderer/render_scene.h"
+    #include "conjure/renderer/render_target.h"
+    #include "conjure/renderer/renderer.h"
+#endif
 
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <vector>
 
-// viewport_panel.h: the input surface over the scene, picking and the gizmo toolbar.
+// viewport_panel.h, the Scene panel, drawn with the widget kit (04b 3.16.3, "View-options strip" and "Scene overlays"):
+// the options strip and its commands, the editor camera's picture with the input surface over it (picking, camera
+// input, the gizmo and its W / E / R shortcuts), the overlays over the picture at the mockup's places (the 2D view's
+// zoom in the cursor chip), the Gizmos flag hiding the gizmo and the camera's frame, the drag that ends when the panel
+// is hidden or the gizmos are, a drag pinned during play that Stop keeps, and the sweep (no canary vertex and no stock
+// item in six themes at 100 and 150 %). The gizmo's tools (operation, space, snapping) are the workspace toolbar's:
+// test_toolbar_panel.cpp. The overlays' geometry without a frame: test_scene_overlays.cpp.
 
 using namespace conjure;
 using namespace conjure::editor;
 using namespace conjure::editor::ui;
 
 namespace {
+    constexpr std::array<std::string_view, 6> THEMES = {
+        "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
+    };
+
+    /// <summary>
+    /// One frame of the panel in a window pinned to (0, 0) and 'size', inside a kit frame of the test's ui_kit, as the
+    /// workspace draws it: every panel's update first.
+    /// </summary>
+    void draw_at(
+      editor_test::headless_editor &editor,
+      viewport_panel &panel,
+      imgui_frame_scope &scope,
+      const math::vec2 &size
+    ) {
+        panel.update(editor.context());
+        scope.begin_frame();
+        {
+            const editor_test::kit_frame frame(editor.context());
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(size.x, size.y), ImGuiCond_Always);
+            panel.draw(editor.context());
+        }
+        scope.end_frame();
+    }
+
     /// <summary>
     /// One frame of the panel in a window pinned to the whole 800x600 display.
     /// </summary>
     void draw_pinned(editor_test::headless_editor &editor, viewport_panel &panel, imgui_frame_scope &scope) {
+        draw_at(editor, panel, scope, math::vec2(800.0f, 600.0f));
+    }
+
+    /// <summary>
+    /// One frame in which the panel's window is not drawn, as for a docked tab behind another one: the workspace
+    /// still runs its update().
+    /// </summary>
+    void hidden_frame(editor_test::headless_editor &editor, viewport_panel &panel, imgui_frame_scope &scope) {
+        panel.update(editor.context());
         scope.begin_frame();
-        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
-        ImGui::SetNextWindowSize(ImVec2(800.0f, 600.0f), ImGuiCond_Always);
-        panel.draw(editor.context());
+        {
+            const editor_test::kit_frame frame(editor.context());
+        }
         scope.end_frame();
+    }
+
+    [[nodiscard]] const kit::frame_record &record() {
+        REQUIRE(kit::current() != nullptr);
+        return kit::current()->record();
+    }
+
+    /// <summary>
+    /// The last frame's record item of a key.
+    /// </summary>
+    [[nodiscard]] const kit::record_item &recorded(std::string_view key) {
+        const kit::record_item *item = record().find(key);
+        REQUIRE_MESSAGE(item != nullptr, key);
+        return *item;
+    }
+
+    [[nodiscard]] bool has_recorded(std::string_view key) {
+        return record().find(key) != nullptr;
+    }
+
+    [[nodiscard]] std::string recorded_text(std::string_view key) {
+        return std::string(record().text_of(recorded(key)));
+    }
+
+    /// <summary>
+    /// What an overlay card, chip or banner says: the texts of the labels recorded inside its bounds (one per span),
+    /// in their order, a space between them.
+    /// </summary>
+    [[nodiscard]] std::string overlay_text(std::string_view key) {
+        const kit::rect area = recorded(key).bounds;
+        std::string joined = {};
+        for (const kit::record_item &item : record().items()) {
+            const bool inside = item.bounds.min.x >= area.min.x && item.bounds.min.y >= area.min.y &&
+              item.bounds.max.x <= area.max.x && item.bounds.max.y <= area.max.y;
+            if (item.kind != kit::widget_kind::LABEL || !inside) {
+                continue;
+            }
+            if (!joined.empty()) {
+                joined += ' ';
+            }
+            joined += record().text_of(item);
+        }
+        return joined;
+    }
+
+    /// <summary>
+    /// Activates a control of the panel the way keyboard navigation does: pressed in the next frame.
+    /// </summary>
+    void click(
+      editor_test::headless_editor &editor,
+      viewport_panel &panel,
+      imgui_frame_scope &scope,
+      std::string_view key
+    ) {
+        ImGui::ActivateItemByID(recorded(key).id);
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+    }
+
+    [[nodiscard]] const ImGuiWindow *panel_window(const viewport_panel &panel) {
+        return ImGui::FindWindowByName(std::string(panel.window_name()).c_str());
+    }
+
+    [[nodiscard]] kit::rect picture_of(const viewport_panel &panel) {
+        return kit::rect::at(panel.rect_min(), panel.rect_size());
+    }
+
+    /// <summary>
+    /// The vertices of the panel window's draw list in exactly this colour inside 'area'.
+    /// </summary>
+    [[nodiscard]] usize vertices_in(const viewport_panel &panel, const theme_colour &colour, const kit::rect &area) {
+        const ImGuiWindow *window = panel_window(panel);
+        REQUIRE(window != nullptr);
+        const ImU32 packed = IM_COL32(colour.r, colour.g, colour.b, colour.a);
+        usize count = 0;
+        for (const ImDrawVert &vertex : window->DrawList->VtxBuffer) {
+            const bool inside = vertex.pos.x >= area.min.x && vertex.pos.x <= area.max.x &&
+              vertex.pos.y >= area.min.y && vertex.pos.y <= area.max.y;
+            if (vertex.col == packed && inside) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    /// <summary>
+    /// The bounding rectangle of the panel window's vertices in exactly this colour inside 'area' (empty when none).
+    /// </summary>
+    [[nodiscard]] kit::rect bounds_in(const viewport_panel &panel, const theme_colour &colour, const kit::rect &area) {
+        const ImGuiWindow *window = panel_window(panel);
+        REQUIRE(window != nullptr);
+        const ImU32 packed = IM_COL32(colour.r, colour.g, colour.b, colour.a);
+        kit::rect found{math::vec2(1.0e9f), math::vec2(-1.0e9f)};
+        for (const ImDrawVert &vertex : window->DrawList->VtxBuffer) {
+            const bool inside = vertex.pos.x >= area.min.x && vertex.pos.x <= area.max.x &&
+              vertex.pos.y >= area.min.y && vertex.pos.y <= area.max.y;
+            if (vertex.col != packed || !inside) {
+                continue;
+            }
+            found.min = glm::min(found.min, math::vec2(vertex.pos.x, vertex.pos.y));
+            found.max = glm::max(found.max, math::vec2(vertex.pos.x, vertex.pos.y));
+        }
+        return found;
+    }
+
+    [[nodiscard]] const theme_colour &token(kit::colour_token colour) {
+        return kit::current()->tokens().colour(colour);
+    }
+
+    /// <summary>
+    /// Presses the left button on the gizmo's screen-move handle at the centre and drags it 40 pixels right: the
+    /// gizmo is then dragging, inside an undo transaction of the UI client.
+    /// </summary>
+    void start_gizmo_drag(editor_test::headless_editor &editor, viewport_panel &panel, imgui_frame_scope &scope) {
+        draw_pinned(editor, panel, scope);
+        const math::vec2 centre = panel.rect_min() + panel.rect_size() * 0.5f;
+        for (int frame = 0; frame < 3; ++frame) {
+            scope.set_mouse(centre, false);
+            draw_pinned(editor, panel, scope);
+        }
+        REQUIRE(panel.gizmo().is_over());
+        scope.set_mouse(centre, true);
+        draw_pinned(editor, panel, scope);
+        scope.set_mouse(centre + math::vec2(40.0f, 0.0f), true);
+        draw_pinned(editor, panel, scope);
+        REQUIRE(panel.gizmo().is_dragging());
+        REQUIRE(editor.context().undo().has_transaction(0));
+    }
+
+    [[nodiscard]] f32 position_x(editor_test::headless_editor &editor, const std::string &guid) {
+        const std::optional<core::uuid> parsed = core::uuid::parse(guid);
+        REQUIRE(parsed.has_value());
+        const ecs::entity entity = editor.scene().find_guid(*parsed);
+        const std::optional<math::transform> local = editor.scene().local_transform_of(entity);
+        REQUIRE(local.has_value());
+        return local->position.x;
     }
 
     /// <summary>
@@ -96,35 +312,196 @@ namespace {
         io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
         draw_pinned(editor, panel, scope);
     }
+
+    [[nodiscard]] std::vector<core::uuid> guids_of(std::string_view guid) {
+        const std::optional<core::uuid> parsed = core::uuid::parse(guid);
+        REQUIRE(parsed.has_value());
+        return {*parsed};
+    }
+
+    void use_theme(editor_test::headless_editor &editor, std::string_view name) {
+        editor.context().user_settings().activeTheme = std::string(name);
+        editor.context().sync_themes();
+        REQUIRE(editor.context().themes().active().name == name);
+    }
+
+    /// <summary>
+    /// A 2 x 2 x 2 box collider (a trigger or not) on a new entity at 'position'; its guid.
+    /// </summary>
+    [[nodiscard]] std::string add_box_collider(
+      editor_test::headless_editor &editor,
+      std::string_view name,
+      const math::vec3 &position,
+      bool trigger
+    ) {
+        const std::string guid = editor.create_entity(name);
+        (void) editor.ok(
+          "component.add",
+          core::json::object({
+            {"entity", guid},
+            {"type", "box_collider"},
+            {"value", core::json::object({
+              {"halfExtents", core::json::array({1.0f, 1.0f, 1.0f})},
+              {"isTrigger", trigger},
+            })},
+          })
+        );
+        (void) editor.ok(
+          "entity.set_transform",
+          core::json::object({{"entity", guid}, {"position", core::json::array({position.x, position.y, position.z})}})
+        );
+        return guid;
+    }
+
+    /// <summary>
+    /// The game's camera: "Main", orthographic and 10 units high at (0, 0, 10), looking down -z as the 2D view does.
+    /// </summary>
+    void add_game_camera(editor_test::headless_editor &editor) {
+        const std::string camera = editor.create_entity("Main");
+        (void) editor.ok(
+          "component.add",
+          core::json::object({
+            {"entity", camera},
+            {"type", "camera"},
+            {"value", core::json::object({
+              {"cameraData", core::json::object({{"projection", "ORTHOGRAPHIC"}, {"orthographicHeight", 10.0f}})},
+            })},
+          })
+        );
+        (void) editor.ok(
+          "entity.set_transform",
+          core::json::object({{"entity", camera}, {"position", core::json::array({0.0f, 0.0f, 10.0f})}})
+        );
+        editor.pump(2);
+    }
+
+    /// <summary>
+    /// The last frame's draw data rasterised over opaque black (soft_raster, as the renderer's ImGui backend draws it,
+    /// clip rectangles included), with ImGui's font atlas registered for its glyphs and anti-aliased lines.
+    /// </summary>
+    [[nodiscard]] testing::soft_raster rasterise_last_frame(const imgui_frame_scope &scope) {
+        ImFontAtlas &atlas = *ImGui::GetIO().Fonts;
+        unsigned char *pixels = nullptr;
+        int width = 0;
+        int height = 0;
+        atlas.GetTexDataAsRGBA32(&pixels, &width, &height);
+        const math::vec2 display = scope.display_size();
+        testing::soft_raster raster(static_cast<u32>(display.x), static_cast<u32>(display.y));
+        raster.add_texture(testing::raster_texture{
+          static_cast<u64>(atlas.TexID),
+          static_cast<u32>(width),
+          static_cast<u32>(height),
+          pixels
+        });
+        raster.clear(core::rgba8{0, 0, 0, 255});
+        const ImDrawData *drawData = ImGui::GetDrawData();
+        REQUIRE(drawData != nullptr);
+        (void) raster.draw(*drawData);
+        return raster;
+    }
+
+    /// <summary>
+    /// An FNV-1a hash of the last frame's pixels inside the panel's picture, the stats chip left out (its CPU time is
+    /// the measured frames').
+    /// </summary>
+    [[nodiscard]] u64 picture_hash(const viewport_panel &panel, const imgui_frame_scope &scope) {
+        const testing::soft_raster raster = rasterise_last_frame(scope);
+        const kit::rect picture = kit::rect::at(panel.rect_min(), panel.rect_size());
+        const kit::rect stats = has_recorded(viewport_panel::STATS_KEY) ? recorded(viewport_panel::STATS_KEY).bounds :
+          kit::rect{};
+        u64 hash = 14695981039346656037ull;
+        for (u32 y = static_cast<u32>(picture.min.y); y < static_cast<u32>(picture.max.y); ++y) {
+            for (u32 x = static_cast<u32>(picture.min.x); x < static_cast<u32>(picture.max.x); ++x) {
+                const math::vec2 centre(static_cast<f32>(x) + 0.5f, static_cast<f32>(y) + 0.5f);
+                if (stats.contains(centre)) {
+                    continue;
+                }
+                const core::rgba8 pixel = raster.pixel(x, y);
+                for (const u8 channel : {pixel.r, pixel.g, pixel.b, pixel.a}) {
+                    hash = (hash ^ channel) * 1099511628211ull;
+                }
+            }
+        }
+        return hash;
+    }
 }
 
 TEST_SUITE("editor/ui/panels/viewport_panel") {
 
-    TEST_CASE("viewport_panel - constructs with a translate gizmo") {
+    TEST_CASE("viewport_panel - constructs titled Scene with a translate gizmo") {
         viewport_panel panel = {};
-        CHECK(panel.title() == "Viewport");
+        CHECK(panel.title() == "Scene");
+        CHECK(panel.is_open());
         CHECK(panel.gizmo().operation() == gizmo_operation::TRANSLATE);
         CHECK(panel.pick_count() == 0);
         CHECK(panel.rect_size().x == doctest::Approx(1.0f));
+        CHECK(panel.views_submitted() == 0);
+        CHECK_FALSE(panel.is_shown());
+        CHECK(panel.outline_count() == 0);
+        CHECK_FALSE(panel.cursor_point().has_value());
+        CHECK_FALSE(panel.camera_frame_drawn());
     }
 
-    TEST_CASE("viewport_panel - draws and records the rectangle") {
+    TEST_CASE("viewport_panel - the window is known by its registry name whatever its title") {
+        editor_test::headless_editor editor = {};
+        viewport_panel panel = {};
+        // The workspace names it "viewport", the layout key a saved layout has used since it was titled Viewport.
+        panel.set_registry_name("viewport");
+        CHECK(panel.window_name() == "Scene###viewport");
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        ImGuiWindow *window = ImGui::FindWindowByName("###viewport");
+        REQUIRE(window != nullptr);
+        CHECK(window == ImGui::FindWindowByName("Scene###viewport"));
+        CHECK(window == ImGui::FindWindowByName("Viewport###viewport"));
+        CHECK(std::string(window->Name) == "Scene###viewport");
+        CHECK(ImGui::FindWindowByName("Scene") == nullptr);
+    }
+
+    TEST_CASE("viewport_panel - draws and records the rectangle, the picture under the options strip") {
         editor_test::headless_editor editor = {};
         (void) editor.create_entity("Thing");
         viewport_panel panel = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
-        scope.begin_frame();
-        panel.draw(editor.context());
-        scope.end_frame();
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
         CHECK(panel.rect_size().x >= 1.0f);
         CHECK(panel.rect_size().y >= 1.0f);
-        scope.begin_frame();
-        panel.draw(editor.context());
-        scope.end_frame();
         CHECK(panel.pick_count() == 0);
-        // Headless there is no ImGui renderer to show a picture with: the panel is the input surface alone
-        // and asks the engine for no view.
+        // Headless there is no renderer: the panel is the picture's backdrop and the input surface alone and asks the
+        // engine for no view.
         CHECK(panel.pictures_drawn() == 0);
+        CHECK(panel.views_submitted() == 0);
+        // 3.16.3: the strip is 32 tall with its 1 px line below (recorded together), the picture right under it to
+        // the window's bottom.
+        const kit::record_item &strip = recorded(viewport_panel::STRIP_KEY);
+        CHECK(strip.bounds.height() == 33.0f);
+        CHECK(panel.rect_min().y == strip.bounds.max.y);
+        CHECK(panel.rect_min().x == strip.bounds.min.x);
+        CHECK(panel.rect_size().x == doctest::Approx(strip.bounds.width()));
+        const ImGuiWindow *window = panel_window(panel);
+        REQUIRE(window != nullptr);
+        CHECK(panel.rect_min().y + panel.rect_size().y == doctest::Approx(window->ContentRegionRect.Max.y));
+        const kit::record_item &picture = recorded(viewport_panel::PICTURE_KEY);
+        CHECK(picture.kind == kit::widget_kind::PICTURE);
+        CHECK(picture.bounds == picture_of(panel));
+        // The surface covers the picture and takes every button, never the keyboard.
+        const kit::record_item &surface = recorded(viewport_panel::SURFACE_KEY);
+        CHECK(surface.bounds == picture_of(panel));
+        CHECK(surface.has(kit::item_state_flags::INTERACTIVE));
+        // Nothing past the picture: the window never scrolls, so the wheel is the camera's.
+        CHECK(window->ScrollMax.y == 0.0f);
+        // Flush and fixed (3.16.3): the strip and the picture fill the window from edge to edge, and the window has
+        // neither a scrollbar nor wheel scrolling.
+        CHECK(window->WindowPadding.x == 0.0f);
+        CHECK(strip.bounds.min.x == window->InnerRect.Min.x);
+        CHECK(strip.bounds.max.x == doctest::Approx(window->InnerRect.Max.x));
+        CHECK(strip.bounds.min.y == window->InnerRect.Min.y);
+        CHECK(panel.rect_min().y + panel.rect_size().y == doctest::Approx(window->InnerRect.Max.y));
+        CHECK((window->Flags & ImGuiWindowFlags_NoScrollbar) != 0);
+        CHECK((window->Flags & ImGuiWindowFlags_NoScrollWithMouse) != 0);
     }
 
     TEST_CASE("viewport_panel - pick_at selects the sprite under the centre and clears on a miss") {
@@ -160,12 +537,55 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(panel.pick_count() == 4);
     }
 
+    TEST_CASE("viewport_panel - a click picks, with Ctrl or Shift it adds to the selection and takes away again") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = add_centred_sprite(editor);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        const math::vec2 centre = panel.rect_min() + panel.rect_size() * 0.5f;
+        const auto click_at = [&](const math::vec2 &where, ImGuiKey modifier) {
+            scope.set_mouse(where, false);
+            draw_pinned(editor, panel, scope);
+            if (modifier != ImGuiKey_None) {
+                ImGui::GetIO().AddKeyEvent(modifier, true);
+                draw_pinned(editor, panel, scope);
+            }
+            scope.set_mouse(where, true);
+            draw_pinned(editor, panel, scope);
+            scope.set_mouse(where, false);
+            draw_pinned(editor, panel, scope);
+            if (modifier != ImGuiKey_None) {
+                ImGui::GetIO().AddKeyEvent(modifier, false);
+            }
+            draw_pinned(editor, panel, scope);
+        };
+        click_at(centre, ImGuiKey_None);
+        CHECK(panel.pick_count() == 1);
+        REQUIRE(editor.context().selection().size() == 1);
+        CHECK(editor.context().selection().primary().to_string() == guid);
+        // A click off the sprite (away from the gizmo) clears it; with Ctrl it keeps it.
+        const math::vec2 corner = panel.rect_min() + math::vec2(30.0f, panel.rect_size().y - 60.0f);
+        click_at(corner, ImGuiMod_Ctrl);
+        CHECK(panel.pick_count() == 2);
+        CHECK(editor.context().selection().size() == 1);
+        click_at(corner, ImGuiKey_None);
+        CHECK(panel.pick_count() == 3);
+        CHECK(editor.context().selection().empty());
+        // With Shift the sprite joins the selection.
+        click_at(centre, ImGuiMod_Shift);
+        CHECK(panel.pick_count() == 4);
+        CHECK(editor.context().selection().size() == 1);
+    }
+
     TEST_CASE("viewport_panel - a click picks again after the selection under the gizmo was cleared") {
         editor_test::headless_editor editor = {};
         const std::string guid = add_centred_sprite(editor);
         (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
         viewport_panel panel = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
         draw_pinned(editor, panel, scope);
         // The projected origin: inside the translate gizmo's screen-move handle while the sprite is selected.
         const math::vec2 centre = panel.rect_min() + panel.rect_size() * 0.5f;
@@ -190,6 +610,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         editor_test::headless_editor editor = {};
         viewport_panel panel = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
         draw_pinned(editor, panel, scope);
         ImGuiIO &io = ImGui::GetIO();
         const math::vec2 centre = panel.rect_min() + panel.rect_size() * 0.5f;
@@ -215,11 +636,55 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(panel.pick_count() == 0);
     }
 
+    TEST_CASE("viewport_panel - a middle drag pans, the wheel zooms, a right drag pans in 2D instead of orbiting") {
+        editor_test::headless_editor editor = {};
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        ImGuiIO &io = ImGui::GetIO();
+        const math::vec2 centre = panel.rect_min() + panel.rect_size() * 0.5f;
+        scope.set_mouse(centre, false);
+        draw_pinned(editor, panel, scope);
+        // Middle: the camera and its target move together (a pan keeps the view's direction).
+        const math::vec3 offset = editor.context().camera().target() - editor.context().camera().position();
+        const math::vec3 target = editor.context().camera().target();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Middle, true);
+        draw_pinned(editor, panel, scope);
+        scope.set_mouse(centre + math::vec2(30.0f, 20.0f), false);
+        draw_pinned(editor, panel, scope);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Middle, false);
+        draw_pinned(editor, panel, scope);
+        CHECK(glm::length(editor.context().camera().target() - target) > 1.0e-3f);
+        const math::vec3 after = editor.context().camera().target() - editor.context().camera().position();
+        CHECK(glm::length(after - offset) < 1.0e-4f);
+        // The wheel brings the camera nearer its target.
+        const f32 distance = glm::length(after);
+        io.AddMouseWheelEvent(0.0f, 2.0f);
+        draw_pinned(editor, panel, scope);
+        const f32 zoomed = glm::length(editor.context().camera().target() - editor.context().camera().position());
+        CHECK(zoomed == doctest::Approx(distance * 0.81f).epsilon(1.0e-4));
+        // In 2D the right button pans: the camera keeps looking down -z.
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        draw_pinned(editor, panel, scope);
+        const math::vec3 flatTarget = editor.context().camera().target();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw_pinned(editor, panel, scope);
+        scope.set_mouse(centre + math::vec2(-40.0f, 0.0f), false);
+        draw_pinned(editor, panel, scope);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw_pinned(editor, panel, scope);
+        CHECK(editor.context().camera().target().x > flatTarget.x);
+        CHECK(editor.context().camera().forward().z == doctest::Approx(-1.0f));
+        CHECK(panel.pick_count() == 0);
+    }
+
     TEST_CASE("regression - viewport_panel a vertical right drag in 3D tilts the view the way the mouse moves") {
         editor_test::headless_editor editor = {};
         place_level_camera(editor);
         viewport_panel panel = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
         draw_pinned(editor, panel, scope);
         const editor_camera &camera = editor.context().camera();
         const math::vec3 target = camera.target();
@@ -247,6 +712,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         place_level_camera(editor);
         viewport_panel panel = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
         draw_pinned(editor, panel, scope);
         const editor_camera &camera = editor.context().camera();
         const math::vec3 target = camera.target();
@@ -273,50 +739,2542 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         editor_test::headless_editor editor = {};
         viewport_panel panel = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
         draw_pinned(editor, panel, scope);
         const f32 expected = panel.rect_size().x / panel.rect_size().y;
         CHECK(editor.context().viewport_aspect() == doctest::Approx(expected));
         CHECK(editor.context().viewport_aspect() != doctest::Approx(editor_context::DEFAULT_VIEWPORT_ASPECT));
     }
 
-    TEST_CASE("viewport_panel - the toolbar's Snap toggle and step field drive the gizmo's snapping") {
+    TEST_CASE("viewport_panel - the options strip: 2D, Orthographic, spacer, Grid, Bounds, Physics, Gizmos, Focus") {
         editor_test::headless_editor editor = {};
         viewport_panel panel = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
-        draw_pinned(editor, panel, scope);
-        ImGuiWindow *window = ImGui::FindWindowByName("Viewport");
-        REQUIRE(window != nullptr);
-        CHECK_FALSE(panel.gizmo().snap_enabled());
-        ImGui::ActivateItemByID(window->GetID("Snap"));
+        editor_test::ui_kit uiKit;
         draw_pinned(editor, panel, scope);
         draw_pinned(editor, panel, scope);
-        REQUIRE(panel.gizmo().snap_enabled());
+        const kit::rect strip = recorded(viewport_panel::STRIP_KEY).bounds;
+        const std::array<std::string_view, 7> order = {
+            viewport_panel::TWO_D_KEY,
+            viewport_panel::ORTHOGRAPHIC_KEY,
+            viewport_panel::GRID_KEY,
+            viewport_panel::BOUNDS_KEY,
+            viewport_panel::PHYSICS_KEY,
+            viewport_panel::GIZMOS_KEY,
+            viewport_panel::FOCUS_KEY,
+        };
+        // Left to right in the mockup's order, inside the strip, centred on it; 2D first after the 8 px padding.
+        f32 previous = strip.min.x;
+        for (const std::string_view key : order) {
+            CAPTURE(key);
+            const kit::rect area = recorded(key).bounds;
+            CHECK(area.min.x >= previous);
+            CHECK(area.min.y >= strip.min.y);
+            CHECK(area.max.y <= strip.max.y);
+            CHECK(area.centre().y == doctest::Approx(strip.centre().y).epsilon(0.02));
+            previous = area.max.x;
+        }
+        CHECK(recorded(viewport_panel::TWO_D_KEY).bounds.min.x == strip.min.x + 8.0f);
+        // The buttons are the small value buttons (24 tall); the checkboxes their labels; Focus ends 8 px in.
+        CHECK(recorded(viewport_panel::TWO_D_KEY).bounds.height() == 24.0f);
+        CHECK(recorded(viewport_panel::FOCUS_KEY).bounds.height() == 24.0f);
+        CHECK(recorded(viewport_panel::FOCUS_KEY).bounds.max.x == doctest::Approx(strip.max.x - 8.0f));
+        CHECK(recorded(viewport_panel::GRID_KEY).kind == kit::widget_kind::CHECKBOX);
+        CHECK(recorded_text(viewport_panel::GRID_KEY) == "Grid");
+        CHECK(recorded_text(viewport_panel::TWO_D_KEY) == "2D");
+        CHECK(recorded_text(viewport_panel::ORTHOGRAPHIC_KEY) == "Orthographic");
+        CHECK(recorded_text(viewport_panel::FOCUS_KEY).find("Focus") != std::string::npos);
+        // The spacer puts the flags at the right: a gap after Orthographic.
+        const f32 spacer =
+          recorded(viewport_panel::GRID_KEY).bounds.min.x - recorded(viewport_panel::ORTHOGRAPHIC_KEY).bounds.max.x;
+        CHECK(spacer > 100.0f);
+        // The mockup's Gizmos checkbox, ticked as the mockup draws it (the flag is on by default).
+        CHECK(recorded(viewport_panel::GIZMOS_KEY).kind == kit::widget_kind::CHECKBOX);
+        CHECK(recorded_text(viewport_panel::GIZMOS_KEY) == "Gizmos");
+        CHECK(recorded(viewport_panel::GIZMOS_KEY).fill == recorded(viewport_panel::GRID_KEY).fill);
+        CHECK(editor.context().debug_draw().gizmos);
+        // The mockup's Shaded menu has no feature behind it (the renderer draws one shading): left out, never faked.
+        CHECK_FALSE(has_recorded("shaded"));
+        for (const kit::record_item &item : record().items()) {
+            CHECK(record().text_of(item) != "Shaded");
+        }
+    }
+
+    TEST_CASE("viewport_panel - the options strip's controls send their commands and show their state") {
+        editor_test::headless_editor editor = {};
+        (void) add_centred_sprite(editor);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const testing::log_capture logs;
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+
+        // The debug-draw flags flip one by one, as view.debug_draw reports them.
+        const editor_context::debug_draw_flags before = editor.context().debug_draw();
+        const std::array<std::string_view, 4> flagKeys = {
+            viewport_panel::GRID_KEY,
+            viewport_panel::BOUNDS_KEY,
+            viewport_panel::PHYSICS_KEY,
+            viewport_panel::GIZMOS_KEY,
+        };
+        for (const std::string_view key : flagKeys) {
+            CAPTURE(key);
+            click(editor, panel, scope, key);
+        }
+        CHECK(editor.context().debug_draw().grid != before.grid);
+        CHECK(editor.context().debug_draw().bounds != before.bounds);
+        CHECK(editor.context().debug_draw().physics != before.physics);
+        CHECK(editor.context().debug_draw().gizmos != before.gizmos);
+        // Each checkbox shows its flag: Gizmos clear once off, as Grid is, Bounds ticked.
+        CHECK(recorded(viewport_panel::GIZMOS_KEY).fill == recorded(viewport_panel::GRID_KEY).fill);
+        CHECK(recorded(viewport_panel::GIZMOS_KEY).fill != recorded(viewport_panel::BOUNDS_KEY).fill);
+        click(editor, panel, scope, viewport_panel::GRID_KEY);
+        CHECK(editor.context().debug_draw().grid == before.grid);
+        click(editor, panel, scope, viewport_panel::GIZMOS_KEY);
+        CHECK(editor.context().debug_draw().gizmos == before.gizmos);
+
+        // 2D: off in 3D, lit while the view is 2D (view.set_mode), and back.
+        CHECK(editor.context().current_view_mode() == editor_context::view_mode::THREE_D);
+        CHECK(recorded(viewport_panel::TWO_D_KEY).fill == kit::colour_token::CONTROL);
+        click(editor, panel, scope, viewport_panel::TWO_D_KEY);
+        CHECK(editor.context().current_view_mode() == editor_context::view_mode::TWO_D);
+        CHECK(editor.context().camera().is_orthographic());
+        CHECK(recorded(viewport_panel::TWO_D_KEY).fill == kit::colour_token::ACCENT_SOFT);
+        // The 2D view is always orthographic: the button shows it, disabled, and its press does nothing.
+        CHECK(recorded(viewport_panel::ORTHOGRAPHIC_KEY).has(kit::item_state_flags::DISABLED));
+        click(editor, panel, scope, viewport_panel::ORTHOGRAPHIC_KEY);
+        CHECK(editor.context().camera().is_orthographic());
+        click(editor, panel, scope, viewport_panel::TWO_D_KEY);
+        CHECK(editor.context().current_view_mode() == editor_context::view_mode::THREE_D);
+        CHECK_FALSE(editor.context().camera().is_orthographic());
+
+        // Orthographic in 3D: the camera's projection through view.set_camera, lit while on.
+        CHECK_FALSE(recorded(viewport_panel::ORTHOGRAPHIC_KEY).has(kit::item_state_flags::DISABLED));
+        CHECK(recorded(viewport_panel::ORTHOGRAPHIC_KEY).fill == kit::colour_token::CONTROL);
+        click(editor, panel, scope, viewport_panel::ORTHOGRAPHIC_KEY);
+        CHECK(editor.context().camera().is_orthographic());
+        CHECK(editor.context().current_view_mode() == editor_context::view_mode::THREE_D);
+        CHECK(recorded(viewport_panel::ORTHOGRAPHIC_KEY).fill == kit::colour_token::ACCENT_SOFT);
+        click(editor, panel, scope, viewport_panel::ORTHOGRAPHIC_KEY);
+        CHECK_FALSE(editor.context().camera().is_orthographic());
+
+        // Focus frames the scene (view.focus): the camera comes to the sprite from far away.
+        (void) editor.ok(
+          "view.set_camera",
+          core::json::object({
+            {"position", core::json::array({40.0f, 30.0f, 50.0f})},
+            {"target", core::json::array({40.0f, 30.0f, 0.0f})},
+          })
+        );
+        click(editor, panel, scope, viewport_panel::FOCUS_KEY);
+        CHECK(glm::length(editor.context().camera().target()) < 1.0f);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("viewport_panel - without a scene Focus is disabled and sends nothing, and the picture says why") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const testing::log_capture logs;
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        CHECK(recorded(viewport_panel::FOCUS_KEY).has(kit::item_state_flags::DISABLED));
+        const math::vec3 camera = editor.context().camera().position();
+        click(editor, panel, scope, viewport_panel::FOCUS_KEY);
+        CHECK(editor.context().camera().position() == camera);
+        // F over the picture does nothing either (view.focus needs a scene: it would be refused with a WARN).
+        scope.set_mouse(panel.rect_min() + panel.rect_size() * 0.5f, false);
+        draw_pinned(editor, panel, scope);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_F, true);
+        draw_pinned(editor, panel, scope);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_F, false);
+        draw_pinned(editor, panel, scope);
+        CHECK(editor.context().camera().position() == camera);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        // The empty state in the picture's middle, muted, where the scene would be; no scene, no counts in the stats.
+        const kit::record_item &empty = recorded(viewport_panel::NO_SCENE_KEY);
+        CHECK(empty.kind == kit::widget_kind::EMPTY_STATE);
+        CHECK(recorded_text(viewport_panel::NO_SCENE_KEY) == "No scene is open");
+        CHECK(empty.text == kit::colour_token::MUTED);
+        CHECK(empty.bounds == picture_of(panel));
+        if (has_recorded(viewport_panel::STATS_KEY)) {
+            CHECK(overlay_text(viewport_panel::STATS_KEY).find("entities") == std::string::npos);
+        }
+        CHECK(panel.outline_count() == 0);
+    }
+
+    TEST_CASE("viewport_panel - W, E and R pick the gizmo operation while the panel is focused or under the cursor") {
+        editor_test::headless_editor editor = {};
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
         ImGuiIO &io = ImGui::GetIO();
-        for (const gizmo_operation operation : {
-          gizmo_operation::TRANSLATE, gizmo_operation::ROTATE, gizmo_operation::SCALE, gizmo_operation::UNIVERSAL,
-        }) {
-            CAPTURE(to_string(operation));
-            panel.gizmo().set_operation(operation);
-            panel.gizmo().set_snap(true, 0.5f, 15.0f, 0.1f);
+        // The panel on the left half, another window on the right half that takes the focus when asked to.
+        bool focusOther = true;
+        const auto frame = [&]() {
+            panel.update(editor.context());
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame kitFrame(editor.context());
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(400.0f, 600.0f), ImGuiCond_Always);
+                panel.draw(editor.context());
+                ImGui::SetNextWindowPos(ImVec2(400.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(400.0f, 600.0f), ImGuiCond_Always);
+                if (focusOther) {
+                    ImGui::SetNextWindowFocus();
+                }
+                ImGui::Begin("Other");
+                ImGui::End();
+            }
+            scope.end_frame();
+        };
+        const auto press = [&](ImGuiKey key) {
+            io.AddKeyEvent(key, true);
+            frame();
+            io.AddKeyEvent(key, false);
+            frame();
+        };
+        // Off the panel and without its focus, the keys belong to someone else.
+        scope.set_mouse(math::vec2(600.0f, 300.0f), false);
+        frame();
+        press(ImGuiKey_E);
+        CHECK(panel.gizmo().operation() == gizmo_operation::TRANSLATE);
+        // Under the cursor, another window keeping the focus.
+        scope.set_mouse(panel.rect_min() + panel.rect_size() * 0.5f, false);
+        frame();
+        press(ImGuiKey_E);
+        CHECK(panel.gizmo().operation() == gizmo_operation::ROTATE);
+        // Focused, the cursor elsewhere.
+        focusOther = false;
+        ImGui::SetWindowFocus(std::string(panel.window_name()).c_str());
+        scope.set_mouse(math::vec2(600.0f, 300.0f), false);
+        frame();
+        press(ImGuiKey_W);
+        CHECK(panel.gizmo().operation() == gizmo_operation::TRANSLATE);
+        press(ImGuiKey_E);
+        CHECK(panel.gizmo().operation() == gizmo_operation::ROTATE);
+        press(ImGuiKey_R);
+        CHECK(panel.gizmo().operation() == gizmo_operation::SCALE);
+        press(ImGuiKey_W);
+        CHECK(panel.gizmo().operation() == gizmo_operation::TRANSLATE);
+        // With a modifier the key is someone else's shortcut.
+        io.AddKeyEvent(ImGuiMod_Ctrl, true);
+        press(ImGuiKey_E);
+        io.AddKeyEvent(ImGuiMod_Ctrl, false);
+        frame();
+        CHECK(panel.gizmo().operation() == gizmo_operation::TRANSLATE);
+    }
+
+    TEST_CASE("viewport_panel - W, E and R are typed, not tools, while a text field has the keyboard") {
+        editor_test::headless_editor editor = {};
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        ImGuiIO &io = ImGui::GetIO();
+        // The panel on the left half with a field of its own (as an overlay could have), an inspector with a name
+        // field on the right half; 'focus' gives one of them the keyboard on the next frame.
+        std::array<char, 32> name = {};
+        std::array<char, 32> filter = {};
+        std::string focus = {};
+        const auto frame = [&]() {
+            panel.update(editor.context());
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame kitFrame(editor.context());
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(400.0f, 600.0f), ImGuiCond_Always);
+                panel.draw(editor.context());
+                ImGui::Begin(std::string(panel.window_name()).c_str());
+                ImGui::SetCursorScreenPos(ImVec2(20.0f, 500.0f));
+                if (focus == "filter") {
+                    ImGui::SetKeyboardFocusHere();
+                }
+                ImGui::SetNextItemWidth(120.0f);
+                ImGui::InputText("##filter", filter.data(), filter.size());
+                ImGui::End();
+                ImGui::SetNextWindowPos(ImVec2(400.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(400.0f, 600.0f), ImGuiCond_Always);
+                ImGui::Begin("Inspector");
+                if (focus == "name") {
+                    ImGui::SetKeyboardFocusHere();
+                }
+                ImGui::InputText("Name", name.data(), name.size());
+                ImGui::End();
+            }
+            scope.end_frame();
+            focus.clear();
+        };
+        // SetKeyboardFocusHere moves the focus in one frame and activates the field in the next; WantTextInput
+        // follows a frame later.
+        const auto give_keyboard_to = [&](std::string_view field) {
+            focus = std::string(field);
+            for (int index = 0; index < 4; ++index) {
+                frame();
+            }
+        };
+        const auto type = [&](ImGuiKey key, char character) {
+            io.AddKeyEvent(key, true);
+            io.AddInputCharacter(static_cast<unsigned int>(character));
+            frame();
+            io.AddKeyEvent(key, false);
+            frame();
+        };
+        frame();
+        scope.set_mouse(panel.rect_min() + panel.rect_size() * 0.5f, false);
+        frame();
+
+        // The inspector's field has the keyboard, the cursor rests over the panel.
+        give_keyboard_to("name");
+        REQUIRE(io.WantTextInput);
+        type(ImGuiKey_E, 'e');
+        type(ImGuiKey_R, 'r');
+        CHECK(std::string(name.data()) == "er");
+        CHECK(panel.gizmo().operation() == gizmo_operation::TRANSLATE);
+
+        // A field inside the panel's own window: the panel is focused, and only the text field guard holds.
+        give_keyboard_to("filter");
+        REQUIRE(io.WantTextInput);
+        const ImGuiWindow *panelWindow = panel_window(panel);
+        REQUIRE(ImGui::GetCurrentContext()->NavWindow == panelWindow);
+        type(ImGuiKey_E, 'e');
+        CHECK(std::string(filter.data()) == "e");
+        CHECK(panel.gizmo().operation() == gizmo_operation::TRANSLATE);
+
+        // The field lets go of the keyboard: the keys are tools again.
+        ImGui::ClearActiveID();
+        frame();
+        frame();
+        REQUIRE_FALSE(io.WantTextInput);
+        type(ImGuiKey_E, 'e');
+        CHECK(panel.gizmo().operation() == gizmo_operation::ROTATE);
+    }
+
+    TEST_CASE("regression - viewport_panel F is typed, not a focus, while a text field has the keyboard") {
+        editor_test::headless_editor editor = {};
+        (void) add_centred_sprite(editor);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        ImGuiIO &io = ImGui::GetIO();
+        std::array<char, 32> name = {};
+        bool focusName = false;
+        const auto frame = [&]() {
+            panel.update(editor.context());
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame kitFrame(editor.context());
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(400.0f, 600.0f), ImGuiCond_Always);
+                panel.draw(editor.context());
+                ImGui::SetNextWindowPos(ImVec2(400.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(400.0f, 600.0f), ImGuiCond_Always);
+                ImGui::Begin("Inspector");
+                if (focusName) {
+                    ImGui::SetKeyboardFocusHere();
+                }
+                ImGui::InputText("Name", name.data(), name.size());
+                ImGui::End();
+            }
+            scope.end_frame();
+            focusName = false;
+        };
+        const auto type_f = [&]() {
+            io.AddKeyEvent(ImGuiKey_F, true);
+            io.AddInputCharacter(static_cast<unsigned int>('f'));
+            frame();
+            io.AddKeyEvent(ImGuiKey_F, false);
+            frame();
+        };
+        // The camera far off to the side: view.focus would bring it to the sprite.
+        (void) editor.ok(
+          "view.set_camera",
+          core::json::object({
+            {"position", core::json::array({40.0f, 30.0f, 50.0f})},
+            {"target", core::json::array({40.0f, 30.0f, 0.0f})},
+          })
+        );
+        const math::vec3 away = editor.context().camera().position();
+        frame();
+        scope.set_mouse(panel.rect_min() + panel.rect_size() * 0.5f, false);
+        frame();
+        focusName = true;
+        for (int index = 0; index < 4; ++index) {
+            frame();
+        }
+        REQUIRE(io.WantTextInput);
+        type_f();
+        CHECK(std::string(name.data()) == "f");
+        CHECK(editor.context().camera().position() == away);
+        // The field lets go of the keyboard: F frames the scene again.
+        ImGui::ClearActiveID();
+        frame();
+        frame();
+        REQUIRE_FALSE(io.WantTextInput);
+        type_f();
+        CHECK(editor.context().camera().position() != away);
+    }
+
+    TEST_CASE("viewport_panel - the theme's viewport backdrop fills the picture's rectangle under the scene") {
+        editor_test::headless_editor editor = {};
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        const ImGuiWindow *window = panel_window(panel);
+        REQUIRE(window != nullptr);
+        const theme_fill &flat = editor.context().themes().active().chrome.viewportBackdrop;
+        REQUIRE(flat.kind == theme_fill_kind::FLAT);
+        CHECK(editor_test::count_vertices(window, flat.colour) == 4);
+        CHECK(bounds_in(panel, flat.colour, picture_of(panel)) == picture_of(panel));
+        // A radial backdrop (Deep Ocean): a fan from its centre, its rings clipped to the picture.
+        use_theme(editor, "Deep Ocean");
+        draw_pinned(editor, panel, scope);
+        const theme_fill &glow = editor.context().themes().active().chrome.viewportBackdrop;
+        REQUIRE(glow.kind == theme_fill_kind::RADIAL);
+        CHECK(editor_test::count_vertices(window, glow.stops.front().colour) >= 1);
+        CHECK(editor_test::count_vertices(window, glow.stops.back().colour) >= kit::RADIAL_FILL_SEGMENTS);
+    }
+
+    TEST_CASE("viewport_panel - the play-mode border frames the picture while playing or paused") {
+        editor_test::headless_editor editor = {};
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const theme_colour &play = editor.context().themes().active().colours.play;
+        const auto border_vertices = [&]() {
             draw_pinned(editor, panel, scope);
-            // Activating the step field for text input (what Ctrl+click does) shows it is drawn for this operation.
-            ImGui::ActivateItemByID(window->GetID("##snap_step"));
-            ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
-            draw_pinned(editor, panel, scope);
-            io.AddInputCharactersUTF8("7");
-            draw_pinned(editor, panel, scope);
-            io.AddKeyEvent(ImGuiKey_Enter, true);
-            draw_pinned(editor, panel, scope);
-            io.AddKeyEvent(ImGuiKey_Enter, false);
-            draw_pinned(editor, panel, scope);
-            if (operation == gizmo_operation::ROTATE) {
-                CHECK(panel.gizmo().snap_rotate_degrees() == doctest::Approx(7.0f));
-            } else if (operation == gizmo_operation::SCALE) {
-                CHECK(panel.gizmo().snap_scale() == doctest::Approx(7.0f));
-            } else {
-                CHECK(panel.gizmo().snap_translate() == doctest::Approx(7.0f));
+            return editor_test::count_vertices(panel_window(panel), play);
+        };
+        CHECK(border_vertices() == 0);
+        (void) editor.ok("play.start");
+        CHECK(border_vertices() > 0);
+        // 2 px of play just inside the picture's edge (3.16.3): its centre line 1 px in, which ImGui's anti-aliased
+        // line draws as a quad 2 px either side of it, so its vertices reach a pixel past the edge.
+        const kit::rect picture = picture_of(panel);
+        const kit::rect border = bounds_in(panel, play, picture.inset(-4.0f));
+        CHECK(kit_test::near(border, picture.inset(-1.0f), 0.01f));
+        CHECK(vertices_in(panel, play, picture.inset(4.0f)) == 0);
+        CHECK(recorded(viewport_panel::PICTURE_KEY).line == kit::colour_token::PLAY);
+        (void) editor.ok("play.pause");
+        CHECK(border_vertices() > 0);
+        (void) editor.ok("play.stop");
+        CHECK(border_vertices() == 0);
+        CHECK(recorded(viewport_panel::PICTURE_KEY).line == kit::colour_token::CLEAR);
+    }
+
+    TEST_CASE("viewport_panel - the stats chip at the top left: the session's frame and time, cpu, sprites, entities") {
+        editor_test::headless_editor editor = {};
+        (void) add_centred_sprite(editor);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        const kit::record_item &stats = recorded(viewport_panel::STATS_KEY);
+        CHECK(stats.kind == kit::widget_kind::OVERLAY);
+        CHECK(stats.fill == kit::colour_token::OVERLAY);
+        CHECK(stats.bounds.min == panel.rect_min() + math::vec2(12.0f, 12.0f));
+        // While editing there is no session: no frame or time line; the scene's counts are its own.
+        const std::string editing = overlay_text(viewport_panel::STATS_KEY);
+        CAPTURE(editing);
+        CHECK(editing.find("frame") == std::string::npos);
+        const usize entities = editor.scene().guids().size();
+        CHECK(editing.find("entities " + std::to_string(entities)) != std::string::npos);
+        // The scene's entities, as the Hierarchy's footer counts them: a raw entity of the world (a script's, made in
+        // play) has no guid, is in no scene and is not counted.
+        REQUIRE(editor.context().world().create_entity().has_value());
+        draw_pinned(editor, panel, scope);
+        REQUIRE(editor.context().world().entity_count() != editor.scene().guids().size());
+        const std::string withRaw = overlay_text(viewport_panel::STATS_KEY);
+        CHECK(withRaw.find("entities " + std::to_string(entities)) != std::string::npos);
+        CHECK(editing.find("sprites 1") != std::string::npos);
+        // Headless there is no renderer: nothing timed the GPU or counted draw calls, so neither is shown.
+        CHECK(editing.find("gpu") == std::string::npos);
+        CHECK(editing.find("draw calls") == std::string::npos);
+        // Engine frames measured: the CPU's share of them.
+        editor.pump(3);
+        draw_pinned(editor, panel, scope);
+        CHECK(overlay_text(viewport_panel::STATS_KEY).find("cpu ") != std::string::npos);
+        CHECK(overlay_text(viewport_panel::STATS_KEY).find(" ms") != std::string::npos);
+        // Playing: the session's simulation frame and time first.
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        draw_pinned(editor, panel, scope);
+        const std::string playing = overlay_text(viewport_panel::STATS_KEY);
+        CAPTURE(playing);
+        const play_controller &play = editor.context().play();
+        CHECK(playing.find("frame " + std::to_string(play.simulation_frame()) + " sim ") == 0);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("viewport_panel - the cursor chip at the bottom left names the world point under the pointer") {
+        editor_test::headless_editor editor = {};
+        (void) add_centred_sprite(editor);
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        // Off the picture: no point, no chip.
+        scope.set_mouse(math::vec2(5.0f, 5.0f), false);
+        draw_pinned(editor, panel, scope);
+        CHECK_FALSE(panel.cursor_point().has_value());
+        CHECK_FALSE(has_recorded(viewport_panel::CURSOR_KEY));
+        // At the picture's centre the 2D camera's target; 50 px right, 50 px of the camera's units further.
+        const math::vec2 centre = panel.rect_min() + panel.rect_size() * 0.5f;
+        scope.set_mouse(centre + math::vec2(50.0f, 0.0f), false);
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        REQUIRE(panel.cursor_point().has_value());
+        const f32 unitsPerPixel = editor.context().camera().world_units_per_pixel(panel.rect_size().y);
+        CHECK(panel.cursor_point()->x == doctest::Approx(50.0f * unitsPerPixel).epsilon(1.0e-3));
+        CHECK(panel.cursor_point()->y == doctest::Approx(0.0f).epsilon(1.0e-3));
+        std::array<char, OVERLAY_TEXT_CAPACITY> buffer = {};
+        const std::string point(format_cursor(buffer, *panel.cursor_point(), true));
+        // In 2D the view's zoom follows the point, as the mockup's "cursor -1.25, 0.75 zoom 100%" with the house
+        // style's space before the unit: 100 % at the height view.set_mode 2d sets.
+        CHECK(overlay_text(viewport_panel::CURSOR_KEY) == point + " zoom 100 %");
+        const kit::record_item &chip = recorded(viewport_panel::CURSOR_KEY);
+        CHECK(chip.kind == kit::widget_kind::OVERLAY);
+        CHECK(chip.bounds.min.x == panel.rect_min().x + 12.0f);
+        CHECK(chip.bounds.max.y == panel.rect_min().y + panel.rect_size().y - 10.0f);
+        // The zoom is muted after the point's text, in the chip's code font, inside the chip.
+        const kit::record_item *zoom = nullptr;
+        const kit::record_item *coordinates = nullptr;
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kit::widget_kind::LABEL && record().text_of(item) == "zoom 100 %") {
+                zoom = &item;
+            }
+            if (item.kind == kit::widget_kind::LABEL && record().text_of(item) == point) {
+                coordinates = &item;
             }
         }
-        CHECK(panel.gizmo().snap_enabled());
+        REQUIRE(zoom != nullptr);
+        REQUIRE(coordinates != nullptr);
+        CHECK(zoom->text == kit::colour_token::MUTED);
+        CHECK(zoom->role == kit::type_role::MONO_SMALL);
+        CHECK(coordinates->text == kit::colour_token::BODY_TEXT);
+        CHECK(zoom->bounds.min.x > coordinates->bounds.max.x);
+        CHECK(zoom->bounds.max.x <= chip.bounds.max.x);
+        // The wheel zooms in: the figure follows the camera's height.
+        ImGui::GetIO().AddMouseWheelEvent(0.0f, 1.0f);
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        CHECK(editor.context().camera().orthographic_zoom() == doctest::Approx(1.0f / 0.9f));
+        CHECK(overlay_text(viewport_panel::CURSOR_KEY).ends_with(" zoom 111 %"));
+        // In 3D the point on the ground (y = 0), three coordinates.
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "3d"}}));
+        (void) editor.ok(
+          "view.set_camera",
+          core::json::object({
+            {"position", core::json::array({0.0f, 10.0f, 10.0f})},
+            {"target", core::json::array({0.0f, 0.0f, 0.0f})},
+          })
+        );
+        scope.set_mouse(centre, false);
+        draw_pinned(editor, panel, scope);
+        REQUIRE(panel.cursor_point().has_value());
+        CHECK(glm::length(*panel.cursor_point()) < 1.0e-3f);
+        // 3D has no zoom level: the point alone.
+        CHECK(overlay_text(viewport_panel::CURSOR_KEY) == "cursor 0.00, 0.00, 0.00");
+        // Looking up at the sky the pointer meets no ground: no chip.
+        (void) editor.ok(
+          "view.set_camera",
+          core::json::object({
+            {"position", core::json::array({0.0f, 1.0f, 0.0f})},
+            {"target", core::json::array({0.0f, 5.0f, 10.0f})},
+          })
+        );
+        draw_pinned(editor, panel, scope);
+        CHECK_FALSE(panel.cursor_point().has_value());
+        CHECK_FALSE(has_recorded(viewport_panel::CURSOR_KEY));
+    }
+
+    TEST_CASE("viewport_panel - the play banner 12 / 10 in at the bottom right while playing, with the pins' count") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = add_centred_sprite(editor);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        CHECK_FALSE(has_recorded(viewport_panel::PLAY_BANNER_KEY));
+        (void) editor.ok("play.start");
+        draw_pinned(editor, panel, scope);
+        const kit::record_item &banner = recorded(viewport_panel::PLAY_BANNER_KEY);
+        CHECK(banner.kind == kit::widget_kind::OVERLAY);
+        CHECK(banner.fill == kit::colour_token::PLAY_SOFT);
+        CHECK(banner.text == kit::colour_token::PLAY_TEXT);
+        CHECK(banner.bounds.max == panel.rect_min() + panel.rect_size() - math::vec2(12.0f, 10.0f));
+        CHECK(overlay_text(viewport_panel::PLAY_BANNER_KEY) == "Play mode: changes are discarded on Stop");
+        // Pins: "except" and the count in the persist colour with its pin.
+        (void) editor.ok("play.persist", core::json::object({{"entity", guid}, {"path", "transform.position"}}));
+        (void) editor.ok("play.persist", core::json::object({{"entity", guid}, {"path", "transform.scale"}}));
+        draw_pinned(editor, panel, scope);
+        CHECK(overlay_text(viewport_panel::PLAY_BANNER_KEY) ==
+          "Play mode: changes are discarded on Stop, except 2 persisted");
+        const kit::rect bannerArea = recorded(viewport_panel::PLAY_BANNER_KEY).bounds;
+        CHECK(vertices_in(panel, token(kit::colour_token::PERSIST), bannerArea) > 0);
+        (void) editor.ok("play.pause");
+        draw_pinned(editor, panel, scope);
+        CHECK(has_recorded(viewport_panel::PLAY_BANNER_KEY));
+        (void) editor.ok("play.stop");
+        draw_pinned(editor, panel, scope);
+        CHECK_FALSE(has_recorded(viewport_panel::PLAY_BANNER_KEY));
+    }
+
+    TEST_CASE("viewport_panel - the overlay cards keep apart from an empty backdrop: a line edge in all six themes") {
+        // The v8 images: the stats and cursor cards' translucent fill lay 0 to 2.7 in CIEDE2000 from some backdrops
+        // (High contrast's black on black), so on an empty picture they vanished. The card's line edge shows on all.
+        editor_test::headless_editor editor = {};
+        (void) add_centred_sprite(editor);
+        // 2D, so the pointer at the picture's centre names a point and the cursor chip shows.
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        (void) editor.ok("play.start");
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        for (const std::string_view name : THEMES) {
+            CAPTURE(name);
+            use_theme(editor, name);
+            scope.set_mouse(panel.rect_min() + panel.rect_size() * 0.5f, false);
+            draw_pinned(editor, panel, scope);
+            draw_pinned(editor, panel, scope);
+            for (const std::string_view key : {viewport_panel::STATS_KEY, viewport_panel::CURSOR_KEY}) {
+                CAPTURE(key);
+                const kit::record_item &card = recorded(key);
+                CHECK(card.fill == kit::colour_token::OVERLAY);
+                CHECK(card.line == kit::colour_token::LINE);
+                CHECK(vertices_in(panel, token(kit::colour_token::LINE), card.bounds) > 0);
+            }
+        }
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("viewport_panel - the selection outline: 2 px of accent, 4 px outside each selected entity's bounds") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = add_centred_sprite(editor);
+        // Autumn: its accent is no axis colour (Midnight's is the Z axis's blue, which the gizmo also draws).
+        use_theme(editor, "Autumn");
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.outline_count() == 0);
+        editor.context().selection().set(guids_of(guid));
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.outline_count() == 1);
+        // Where the sprite's bounds land in the picture, through the editor camera: the bounds a click picks with.
+        const editor_camera &camera = editor.context().camera();
+        const kit::rect picture = picture_of(panel);
+        const math::mat4 clipFromWorld = camera.projection_matrix(picture.width() / picture.height()) *
+          camera.view_matrix();
+        std::optional<math::aabb> bounds = std::nullopt;
+        for (const pick_candidate &candidate : gather_pick_candidates(editor.scene())) {
+            if (candidate.guid == guids_of(guid).front()) {
+                bounds = candidate.worldBounds;
+            }
+        }
+        REQUIRE(bounds.has_value());
+        const std::optional<kit::rect> covered = screen_bounds(*bounds, clipFromWorld, picture);
+        REQUIRE(covered.has_value());
+        const selection_outline outline = outline_around(*covered, kit::current()->tokens());
+        CHECK(outline.area.min == glm::floor(covered->min - math::vec2(4.0f)));
+        CHECK(outline.thickness == 2.0f);
+        CHECK(outline.radius == doctest::Approx(7.0f));
+        // Its drawn accent lies on that rectangle (the stroke's opaque core within a pixel of its edges).
+        const kit::rect drawn = bounds_in(panel, token(kit::colour_token::ACCENT), outline.area.inset(-6.0f));
+        CHECK(kit_test::near(drawn, outline.area, 1.0f));
+        // Every selected entity with bounds gets one; one without bounds (an empty entity) none.
+        const std::string bare = editor.create_entity("Bare");
+        editor.context().selection().set(std::vector<core::uuid>{guids_of(guid).front(), guids_of(bare).front()});
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.outline_count() == 1);
+        editor.context().selection().clear();
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.outline_count() == 0);
+    }
+
+    TEST_CASE("viewport_panel - the outline looks at no more than MAX_SELECTION_VISITS selected entities a frame") {
+        // Groups and empties have no bounds, so they draw no outline: a selection of thousands of them must still
+        // cost a bounded frame.
+        editor_test::headless_editor editor = {};
+        const u32 count = static_cast<u32>(MAX_SELECTION_VISITS) + 76;
+        const core::json::document made = editor.ok("entity.create_many", core::json::object({{"count", count}}));
+        std::vector<core::uuid> guids = {};
+        for (const core::json::value guid : made.root()["guids"]) {
+            guids.push_back(core::uuid::parse(guid.as_string()).value());
+        }
+        REQUIRE(guids.size() == count);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        editor.context().selection().set(std::span<const core::uuid>(guids.data(), 10));
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.outline_visits() == 10);
+        CHECK(panel.outline_count() == 0);
+        editor.context().selection().set(guids);
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.outline_visits() == MAX_SELECTION_VISITS);
+        CHECK(panel.outline_count() == 0);
+        editor.context().selection().clear();
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.outline_visits() == 0);
+    }
+
+    TEST_CASE("viewport_panel - the view-axes disc: 64 px, 12 px in at the top right, X right and Y up in 2D") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        const kit::rect picture = picture_of(panel);
+        const kit::record_item &disc = recorded(viewport_panel::VIEW_AXES_KEY);
+        CHECK(disc.kind == kit::widget_kind::OVERLAY);
+        CHECK(disc.fill == kit::colour_token::OVERLAY);
+        CHECK(disc.line == kit::colour_token::LINE);
+        const math::vec2 corner(picture.max.x - 12.0f - 64.0f, picture.min.y + 12.0f);
+        CHECK(disc.bounds == kit::rect::at(corner, math::vec2(64.0f)));
+        // The balls in the axis colours, X to the right of the centre and Y above it; Z a dot at the centre.
+        const math::vec2 centre = disc.bounds.centre();
+        const kit::rect xBall = bounds_in(panel, token(kit::colour_token::AXIS_X), disc.bounds);
+        const kit::rect yBall = bounds_in(panel, token(kit::colour_token::AXIS_Y), disc.bounds);
+        const kit::rect zDot = bounds_in(panel, token(kit::colour_token::AXIS_Z), disc.bounds);
+        CHECK(xBall.max.x == doctest::Approx(centre.x + 20.0f + 7.0f).epsilon(0.02));
+        CHECK(yBall.min.y == doctest::Approx(centre.y - 20.0f - 7.0f).epsilon(0.02));
+        CHECK(zDot.width() <= 8.5f);
+        CHECK(kit_test::near(kit::rect{zDot.centre(), zDot.centre()}, kit::rect{centre, centre}, 1.0f));
+        // Its edge in line keeps it apart from an empty backdrop of its own colour.
+        CHECK(vertices_in(panel, token(kit::colour_token::LINE), disc.bounds.inset(-1.0f)) > 0);
+        // The 2D camera only looks down Z: the balls take no click.
+        CHECK_FALSE(has_recorded("axis.x"));
+        CHECK_FALSE(has_recorded("axis.y"));
+    }
+
+    TEST_CASE("viewport_panel - a click on a ball of the view-axes disc turns the 3D camera to look along its axis") {
+        editor_test::headless_editor editor = {};
+        (void) add_centred_sprite(editor);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const testing::log_capture logs;
+        // The editor camera's default place, every axis across the view.
+        (void) editor.ok(
+          "view.set_camera",
+          core::json::object({
+            {"position", core::json::array({6.0f, 6.0f, 6.0f})},
+            {"target", core::json::array({0.0f, 0.0f, 0.0f})},
+          })
+        );
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        const kit::record_item &ball = recorded("axis.y");
+        CHECK(ball.kind == kit::widget_kind::BUTTON);
+        CHECK(recorded_text("axis.y") == "Look along the Y axis");
+        CHECK(ball.fill == kit::colour_token::AXIS_Y);
+        const math::vec2 at = ball.bounds.centre();
+        const f32 distance = glm::length(editor.context().camera().position());
+        for (int frame = 0; frame < 3; ++frame) {
+            scope.set_mouse(at, false);
+            draw_pinned(editor, panel, scope);
+        }
+        // Hovered: a ring in strong around it; the surface under it no longer hovered, so no pick follows the click.
+        CHECK(recorded("axis.y").has(kit::item_state_flags::HOVERED));
+        CHECK(vertices_in(panel, token(kit::colour_token::STRONG), ball.bounds.inset(-1.0f)) > 0);
+        scope.set_mouse(at, true);
+        draw_pinned(editor, panel, scope);
+        scope.set_mouse(at, false);
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        const math::vec3 position = editor.context().camera().position();
+        CHECK(position.x == doctest::Approx(0.0f).epsilon(1.0e-4));
+        CHECK(position.y == doctest::Approx(distance).epsilon(1.0e-4));
+        CHECK(position.z == doctest::Approx(0.0f).epsilon(1.0e-4));
+        CHECK(glm::length(editor.context().camera().target()) < 1.0e-4f);
+        CHECK(panel.pick_count() == 0);
+        // Seen from +Y the Y axis is end on: a dot, no ball to click.
+        CHECK_FALSE(has_recorded("axis.y"));
+        CHECK(has_recorded("axis.x"));
+        CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("viewport_panel - where two balls of the view-axes disc overlap, the one drawn on top takes the click") {
+        editor_test::headless_editor editor = {};
+        (void) add_centred_sprite(editor);
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "3d"}}));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const testing::log_capture logs;
+        // Yaw near 135 degrees, low pitch: X points away from the viewer, Z towards it, their tips 6.5 px apart.
+        (void) editor.ok(
+          "view.set_camera",
+          core::json::object({
+            {"position", core::json::array({-6.0f, 2.0f, 6.0f})},
+            {"target", core::json::array({0.0f, 0.0f, 0.0f})},
+          })
+        );
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        const view_axes_layout layout =
+          arrange_view_axes(editor.context().camera().view_matrix(), picture_of(panel), kit::current()->tokens());
+        const view_axis &xAxis = layout.axes[static_cast<usize>(gizmo_axis::X)];
+        const view_axis &zAxis = layout.axes[static_cast<usize>(gizmo_axis::Z)];
+        REQUIRE(zAxis.towardViewer > xAxis.towardViewer);
+        // Z is drawn after X, so on top; the centre of the Z ball lies inside the X ball's square.
+        const auto drawn_at = [&layout](gizmo_axis axis) {
+            return std::find(layout.drawOrder.begin(), layout.drawOrder.end(), static_cast<u8>(axis)) -
+              layout.drawOrder.begin();
+        };
+        REQUIRE(drawn_at(gizmo_axis::Z) > drawn_at(gizmo_axis::X));
+        const math::vec2 at = recorded("axis.z").bounds.centre();
+        REQUIRE(recorded("axis.x").bounds.contains(at));
+        const f32 distance = glm::length(editor.context().camera().position());
+        for (int frame = 0; frame < 3; ++frame) {
+            scope.set_mouse(at, false);
+            draw_pinned(editor, panel, scope);
+        }
+        CHECK(recorded("axis.z").has(kit::item_state_flags::HOVERED));
+        CHECK_FALSE(recorded("axis.x").has(kit::item_state_flags::HOVERED));
+        scope.set_mouse(at, true);
+        draw_pinned(editor, panel, scope);
+        scope.set_mouse(at, false);
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        // Looking along Z, from its positive side.
+        const math::vec3 position = editor.context().camera().position();
+        CHECK(std::abs(position.x) < 1.0e-3f);
+        CHECK(std::abs(position.y) < 1.0e-3f);
+        CHECK(position.z == doctest::Approx(distance).epsilon(1.0e-4));
+        CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+
+    TEST_CASE("viewport_panel - a camera whose planes make no box draws no frame and never asserts") {
+        // far at or before near: reflection bounds each plane alone, so the Inspector, an agent or a script can set it.
+        // renderer::clip_from_view asserts on such a camera; the Scene view must not hand it one.
+        editor_test::headless_editor editor = {};
+        const std::string camera = editor.create_entity("Main");
+        (void) editor.ok(
+          "component.add",
+          core::json::object({
+            {"entity", camera},
+            {"type", "camera"},
+            {"value", core::json::object({
+              {"cameraData", core::json::object({
+                {"projection", "ORTHOGRAPHIC"},
+                {"orthographicHeight", 10.0f},
+                {"nearPlane", 2000.0f},
+                {"farPlane", 1000.0f},
+              })},
+            })},
+          })
+        );
+        (void) editor.ok(
+          "entity.set_transform",
+          core::json::object({{"entity", camera}, {"position", core::json::array({0.0f, 0.0f, 10.0f})}})
+        );
+        editor.pump(2);
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        {
+            testing::expect_assert guard = {};
+            draw_pinned(editor, panel, scope);
+            draw_pinned(editor, panel, scope);
+            CHECK(guard.count() == 0);
+        }
+        CHECK_FALSE(panel.camera_frame_drawn());
+        CHECK_FALSE(has_recorded(viewport_panel::CAMERA_FRAME_KEY));
+        // Far just short of near, and equal to it: no box either.
+        for (const f32 far : {0.05f, 0.1f}) {
+            CAPTURE(far);
+            (void) editor.ok(
+              "component.set",
+              core::json::object({
+                {"entity", camera},
+                {"path", "camera.cameraData"},
+                {"value", core::json::object({
+                  {"projection", "ORTHOGRAPHIC"},
+                  {"orthographicHeight", 10.0f},
+                  {"nearPlane", 0.1f},
+                  {"farPlane", far},
+                })},
+              })
+            );
+            editor.pump(1);
+            testing::expect_assert guard = {};
+            draw_pinned(editor, panel, scope);
+            CHECK(guard.count() == 0);
+            CHECK_FALSE(panel.camera_frame_drawn());
+        }
+        // Made valid again, its frame is back.
+        (void) editor.ok(
+          "component.set",
+          core::json::object({{"entity", camera}, {"path", "camera.cameraData.farPlane"}, {"value", 1000.0f}})
+        );
+        editor.pump(1);
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.camera_frame_drawn());
+    }
+
+    TEST_CASE("viewport_panel - a camera frame the 3D view turns is labelled above the rectangle around it") {
+        editor_test::headless_editor editor = {};
+        const std::string camera = editor.create_entity("Main");
+        (void) editor.ok(
+          "component.add",
+          core::json::object({
+            {"entity", camera},
+            {"type", "camera"},
+            {"value", core::json::object({
+              {"cameraData", core::json::object({{"projection", "ORTHOGRAPHIC"}, {"orthographicHeight", 10.0f}})},
+            })},
+          })
+        );
+        (void) editor.ok(
+          "entity.set_transform",
+          core::json::object({{"entity", camera}, {"position", core::json::array({0.0f, 0.0f, 10.0f})}})
+        );
+        editor.pump(2);
+        // A perspective editor camera a little off the game camera's axis: the frame shows as a turned quadrilateral.
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "3d"}}));
+        (void) editor.ok(
+          "view.set_camera",
+          core::json::object({
+            {"position", core::json::array({3.0f, 2.0f, 40.0f})},
+            {"target", core::json::array({0.0f, 0.0f, 0.0f})},
+          })
+        );
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        REQUIRE(panel.camera_frame_drawn());
+        const kit::rect picture = picture_of(panel);
+        const kit::rect dashes = bounds_in(panel, token(kit::colour_token::FRAME), picture);
+        REQUIRE_FALSE(dashes.empty());
+        // Named as an upright frame is, above the top-left corner of the rectangle around the turned one.
+        REQUIRE(has_recorded(viewport_panel::CAMERA_FRAME_KEY));
+        CHECK(recorded_text(viewport_panel::CAMERA_FRAME_KEY) == "Main, orthographic 10 units");
+        const kit::record_item &label = recorded(viewport_panel::CAMERA_FRAME_KEY);
+        CHECK(label.role == kit::type_role::CAPTION);
+        CHECK(label.text == kit::colour_token::FRAME);
+        CHECK(label.bounds.max.y <= dashes.min.y + 1.0f);
+        CHECK(std::abs(label.bounds.min.x - dashes.min.x) <= 2.0f);
+    }
+
+    TEST_CASE("viewport_panel - the game camera's frame, dashed in frame, with its label, for an orthographic camera") {
+        editor_test::headless_editor editor = {};
+        const std::string camera = editor.create_entity("Main");
+        (void) editor.ok(
+          "component.add",
+          core::json::object({
+            {"entity", camera},
+            {"type", "camera"},
+            {"value", core::json::object({
+              {"cameraData", core::json::object({{"projection", "ORTHOGRAPHIC"}, {"orthographicHeight", 10.0f}})},
+            })},
+          })
+        );
+        (void) editor.ok(
+          "entity.set_transform",
+          core::json::object({{"entity", camera}, {"position", core::json::array({0.0f, 0.0f, 10.0f})}})
+        );
+        editor.pump(2);
+        // The editor's 2D view shows 20 units of height: the game's 10 are half the picture.
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        (void) editor.ok(
+          "view.set_camera",
+          core::json::object({
+            {"position", core::json::array({0.0f, 0.0f, 10.0f})},
+            {"target", core::json::array({0.0f, 0.0f, 0.0f})},
+            {"orthographicHeight", 20.0f},
+          })
+        );
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        REQUIRE(panel.camera_frame_drawn());
+        const kit::rect picture = picture_of(panel);
+        // The game's window shape is the project's (1600 x 900 by default).
+        const f32 height = picture.height() * 0.5f;
+        const f32 width = height * 1600.0f / 900.0f;
+        const math::vec2 frameSize(width, height);
+        const kit::rect expected = kit::rect::at(picture.centre() - frameSize * 0.5f, frameSize);
+        const kit::rect dashes = bounds_in(panel, token(kit::colour_token::FRAME), picture);
+        CHECK(std::abs(dashes.min.x - expected.min.x) <= 1.0f);
+        CHECK(std::abs(dashes.min.y - expected.min.y) <= 1.0f);
+        // The last dash of an edge may stop up to a dash and a gap (3 + 3 px) short of the corner.
+        CHECK(dashes.max.x >= expected.max.x - 7.0f);
+        CHECK(dashes.max.x <= expected.max.x + 1.0f);
+        CHECK(dashes.max.y >= expected.max.y - 7.0f);
+        CHECK(vertices_in(panel, token(kit::colour_token::FRAME), picture) > 40);
+        // Its label above the frame's top-left corner in CAPTION, frame's colour, naming the camera's entity as the
+        // mockup's "Camera, orthographic 10 units" does.
+        const kit::record_item &label = recorded(viewport_panel::CAMERA_FRAME_KEY);
+        CHECK(recorded_text(viewport_panel::CAMERA_FRAME_KEY) == "Main, orthographic 10 units");
+        CHECK(label.role == kit::type_role::CAPTION);
+        CHECK(label.text == kit::colour_token::FRAME);
+        CHECK(label.bounds.min.x == doctest::Approx(expected.min.x).epsilon(0.01));
+        CHECK(label.bounds.max.y <= expected.min.y);
+        // Renamed, the label follows; without a name it reads as the entity's short guid, as the Hierarchy's row.
+        (void) editor.ok("entity.rename", core::json::object({{"entity", camera}, {"name", "Overhead"}}));
+        draw_pinned(editor, panel, scope);
+        CHECK(recorded_text(viewport_panel::CAMERA_FRAME_KEY) == "Overhead, orthographic 10 units");
+        const std::optional<core::uuid> cameraGuid = core::uuid::parse(camera);
+        REQUIRE(cameraGuid.has_value());
+        CONJURE_REQUIRE_OK(editor.scene().set_name(editor.scene().find_guid(*cameraGuid), core::string_id()));
+        draw_pinned(editor, panel, scope);
+        CHECK(recorded_text(viewport_panel::CAMERA_FRAME_KEY) ==
+          camera.substr(0, 8) + "\xE2\x80\xA6, orthographic 10 units");
+        // The frame is a gizmo: with Gizmos off it is not drawn, its label neither; on again, it is back.
+        editor.context().debug_draw().gizmos = false;
+        draw_pinned(editor, panel, scope);
+        CHECK_FALSE(panel.camera_frame_drawn());
+        CHECK_FALSE(has_recorded(viewport_panel::CAMERA_FRAME_KEY));
+        CHECK(vertices_in(panel, token(kit::colour_token::FRAME), picture) == 0);
+        editor.context().debug_draw().gizmos = true;
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.camera_frame_drawn());
+        // A perspective camera's view is a frustum, which no frame stands for.
+        (void) editor.ok(
+          "component.set",
+          core::json::object({{"entity", camera}, {"path", "camera.cameraData.projection"}, {"value", "PERSPECTIVE"}})
+        );
+        editor.pump(1);
+        draw_pinned(editor, panel, scope);
+        CHECK_FALSE(panel.camera_frame_drawn());
+        CHECK_FALSE(has_recorded(viewport_panel::CAMERA_FRAME_KEY));
+    }
+
+#endif
+
+    TEST_CASE("viewport_panel - an overlay that does not fit the picture is left out, so the window never scrolls") {
+        editor_test::headless_editor editor = {};
+        (void) add_centred_sprite(editor);
+        (void) editor.ok("play.start");
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        // A panel only a little taller than its strip: the picture is too short for any overlay.
+        const math::vec2 tiny(260.0f, 120.0f);
+        for (int frame = 0; frame < 3; ++frame) {
+            scope.set_mouse(math::vec2(100.0f, 110.0f), false);
+            draw_at(editor, panel, scope, tiny);
+        }
+        const kit::rect picture = picture_of(panel);
+        CHECK(picture.height() < 80.0f);
+        for (const std::string_view key : {
+               viewport_panel::STATS_KEY,
+               viewport_panel::VIEW_AXES_KEY,
+               viewport_panel::CURSOR_KEY,
+               viewport_panel::PLAY_BANNER_KEY,
+             }) {
+            CAPTURE(key);
+            if (has_recorded(key)) {
+                const kit::rect area = recorded(key).bounds;
+                CHECK(area.min.x >= picture.min.x);
+                CHECK(area.min.y >= picture.min.y);
+                CHECK(area.max.x <= picture.max.x);
+                CHECK(area.max.y <= picture.max.y);
+            }
+        }
+        CHECK_FALSE(has_recorded(viewport_panel::STATS_KEY));
+        CHECK_FALSE(has_recorded(viewport_panel::VIEW_AXES_KEY));
+        CHECK(panel_window(panel)->ScrollMax.y == 0.0f);
+        // The wheel zooms and never scrolls the window.
+        const f32 distance = glm::length(editor.context().camera().position() - editor.context().camera().target());
+        ImGui::GetIO().AddMouseWheelEvent(0.0f, 1.0f);
+        draw_at(editor, panel, scope, tiny);
+        CHECK(glm::length(editor.context().camera().position() - editor.context().camera().target()) < distance);
+        CHECK(panel_window(panel)->Scroll.y == 0.0f);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("regression - viewport_panel a tool chosen during a gizmo drag waits for the drag to end") {
+        // ImGuizmo ends a drag only in the handler of the drag's operation: switching to rotate mid-drag left the
+        // drag and its undo transaction open, and the entity jumped when the tool came back.
+        editor_test::headless_editor editor = {};
+        const std::string guid = add_centred_sprite(editor);
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        ImGuiIO &io = ImGui::GetIO();
+        const usize undoBefore = editor.context().undo().size();
+        start_gizmo_drag(editor, panel, scope);
+        const math::vec2 centre = panel.rect_min() + panel.rect_size() * 0.5f;
+
+        // E with the button still down is ignored: the drag keeps translating.
+        io.AddKeyEvent(ImGuiKey_E, true);
+        draw_pinned(editor, panel, scope);
+        io.AddKeyEvent(ImGuiKey_E, false);
+        scope.set_mouse(centre + math::vec2(60.0f, 0.0f), true);
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.gizmo().is_dragging());
+        CHECK(panel.gizmo().operation() == gizmo_operation::TRANSLATE);
+        scope.set_mouse(centre + math::vec2(60.0f, 0.0f), false);
+        draw_pinned(editor, panel, scope);
+        CHECK_FALSE(panel.gizmo().is_dragging());
+        CHECK_FALSE(editor.context().undo().has_transaction(0));
+        CHECK(editor.context().undo().size() == undoBefore + 1);
+        const f32 moved = position_x(editor, guid);
+        CHECK(moved > 0.1f);
+        (void) editor.ok("history.undo");
+
+        // The toolbar choosing a tool mid-drag: the drag ends with the tool it began with, the new one follows.
+        start_gizmo_drag(editor, panel, scope);
+        panel.gizmo().set_operation(gizmo_operation::ROTATE);
+        scope.set_mouse(centre + math::vec2(60.0f, 0.0f), true);
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.gizmo().is_dragging());
+        CHECK(panel.gizmo().active_operation() == gizmo_operation::TRANSLATE);
+        scope.set_mouse(centre + math::vec2(60.0f, 0.0f), false);
+        draw_pinned(editor, panel, scope);
+        CHECK_FALSE(panel.gizmo().is_dragging());
+        CHECK_FALSE(editor.context().undo().has_transaction(0));
+        CHECK(panel.gizmo().active_operation() == gizmo_operation::ROTATE);
+        const f32 released = position_x(editor, guid);
+        CHECK(released == doctest::Approx(moved));
+        // Nothing moves once the drag is over, whichever tool is chosen.
+        scope.set_mouse(centre + math::vec2(150.0f, 40.0f), false);
+        draw_pinned(editor, panel, scope);
+        panel.gizmo().set_operation(gizmo_operation::TRANSLATE);
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        CHECK(position_x(editor, guid) == doctest::Approx(released));
+        CHECK_FALSE(editor.context().undo().has_transaction(0));
+    }
+
+    TEST_CASE("regression - viewport_panel the wheel and camera drags work over a gizmo handle") {
+        // Over a handle the panel submits no input surface, so the gizmo can take the left button; the wheel, F and
+        // right or middle drags used to be lost there too.
+        editor_test::headless_editor editor = {};
+        const std::string guid = add_centred_sprite(editor);
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        ImGuiIO &io = ImGui::GetIO();
+        draw_pinned(editor, panel, scope);
+        const math::vec2 centre = panel.rect_min() + panel.rect_size() * 0.5f;
+        for (int frame = 0; frame < 3; ++frame) {
+            scope.set_mouse(centre, false);
+            draw_pinned(editor, panel, scope);
+        }
+        REQUIRE(panel.gizmo().is_over());
+        // No surface while the gizmo has the pointer.
+        CHECK_FALSE(has_recorded(viewport_panel::SURFACE_KEY));
+
+        const math::vec3 before = editor.context().camera().position();
+        io.AddMouseWheelEvent(0.0f, 1.0f);
+        draw_pinned(editor, panel, scope);
+        const math::vec3 zoomed = editor.context().camera().position();
+        CHECK(glm::length(zoomed - before) > 1.0e-3f);
+
+        // A right drag that starts on the handle orbits, across the handles and past the panel's edge.
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw_pinned(editor, panel, scope);
+        scope.set_mouse(centre + math::vec2(40.0f, 0.0f), false);
+        draw_pinned(editor, panel, scope);
+        const math::vec3 orbited = editor.context().camera().position();
+        CHECK(glm::length(orbited - zoomed) > 1.0e-3f);
+        scope.set_mouse(math::vec2(900.0f, centre.y), false);
+        draw_pinned(editor, panel, scope);
+        CHECK(glm::length(editor.context().camera().position() - orbited) > 1.0e-3f);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw_pinned(editor, panel, scope);
+        const math::vec3 released = editor.context().camera().position();
+        scope.set_mouse(math::vec2(950.0f, centre.y + 30.0f), false);
+        draw_pinned(editor, panel, scope);
+        CHECK(glm::length(editor.context().camera().position() - released) < 1.0e-6f);
+        // Neither the wheel nor the right button picked or dragged the gizmo.
+        CHECK(panel.pick_count() == 0);
+        CHECK_FALSE(panel.gizmo().is_dragging());
+        CHECK_FALSE(editor.context().undo().has_transaction(0));
+    }
+
+    TEST_CASE("regression - viewport_panel a gizmo handle under the input surface can be dragged") {
+        // ImGuizmo starts a drag only on a frame in which no ImGui item is hovered; the surface covering the
+        // picture used to be hovered on every frame, so no drag ever started from the mouse.
+        editor_test::headless_editor editor = {};
+        const std::string guid = add_centred_sprite(editor);
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const usize undoBefore = editor.context().undo().size();
+        start_gizmo_drag(editor, panel, scope);
+        const math::vec2 centre = panel.rect_min() + panel.rect_size() * 0.5f;
+        scope.set_mouse(centre + math::vec2(40.0f, 0.0f), false);
+        draw_pinned(editor, panel, scope);
+        CHECK_FALSE(panel.gizmo().is_dragging());
+        CHECK_FALSE(editor.context().undo().has_transaction(0));
+        CHECK(editor.context().undo().size() == undoBefore + 1);
+        CHECK(position_x(editor, guid) > 0.1f);
+        // The press went to the gizmo, not to picking.
+        CHECK(panel.pick_count() == 0);
+    }
+
+    TEST_CASE("viewport_panel - with Gizmos off no gizmo shows or takes the pointer, and the outline stays") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = add_centred_sprite(editor);
+        // Autumn: its accent (the outline) is no axis colour (Midnight's is the Z axis's blue, which the gizmo draws).
+        use_theme(editor, "Autumn");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        const math::vec2 centre = panel.rect_min() + panel.rect_size() * 0.5f;
+        // The gizmo's handles around the selection, away from the view-axes disc (whose balls share the axis colours).
+        const kit::rect around = kit::rect::at(centre - math::vec2(150.0f), math::vec2(300.0f));
+        for (int frame = 0; frame < 3; ++frame) {
+            scope.set_mouse(centre, false);
+            draw_pinned(editor, panel, scope);
+        }
+        REQUIRE(panel.gizmo().is_over());
+        CHECK(vertices_in(panel, token(kit::colour_token::AXIS_X), around) > 0);
+        CHECK(panel.outline_count() == 1);
+
+        // Off (the strip's Gizmos): the gizmo is gone, so the pointer over the selection's centre is the picture's.
+        click(editor, panel, scope, viewport_panel::GIZMOS_KEY);
+        REQUIRE_FALSE(editor.context().debug_draw().gizmos);
+        for (int frame = 0; frame < 3; ++frame) {
+            scope.set_mouse(centre, false);
+            draw_pinned(editor, panel, scope);
+        }
+        CHECK_FALSE(panel.gizmo().is_over());
+        CHECK_FALSE(panel.gizmo().lit_axis().has_value());
+        CHECK(vertices_in(panel, token(kit::colour_token::AXIS_X), around) == 0);
+        CHECK(vertices_in(panel, token(kit::colour_token::AXIS_Y), around) == 0);
+        // The selection outline is no gizmo: it stays.
+        CHECK(panel.outline_count() == 1);
+        CHECK(vertices_in(panel, token(kit::colour_token::ACCENT), around) > 0);
+        // A press at the centre picks (the sprite under it) instead of starting a drag; nothing moves.
+        const u32 picks = panel.pick_count();
+        const usize undoBefore = editor.context().undo().size();
+        scope.set_mouse(centre, true);
+        draw_pinned(editor, panel, scope);
+        scope.set_mouse(centre + math::vec2(40.0f, 0.0f), true);
+        draw_pinned(editor, panel, scope);
+        scope.set_mouse(centre + math::vec2(40.0f, 0.0f), false);
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.pick_count() == picks + 1);
+        CHECK_FALSE(panel.gizmo().is_dragging());
+        CHECK(position_x(editor, guid) == doctest::Approx(0.0f));
+        CHECK(editor.context().undo().size() == undoBefore);
+        CHECK(editor.context().selection().contains(guids_of(guid).front()));
+
+        // On again: the gizmo is back under the pointer.
+        click(editor, panel, scope, viewport_panel::GIZMOS_KEY);
+        for (int frame = 0; frame < 3; ++frame) {
+            scope.set_mouse(centre, false);
+            draw_pinned(editor, panel, scope);
+        }
+        CHECK(panel.gizmo().is_over());
+        CHECK(vertices_in(panel, token(kit::colour_token::AXIS_X), around) > 0);
+    }
+
+    TEST_CASE("viewport_panel - turning the gizmos off ends a gizmo drag with its transaction") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = add_centred_sprite(editor);
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const usize undoBefore = editor.context().undo().size();
+        start_gizmo_drag(editor, panel, scope);
+        const f32 moved = position_x(editor, guid);
+        CHECK(moved > 0.1f);
+        // An agent turns the gizmos off mid-drag (view.debug_draw), the button still down.
+        editor.context().debug_draw().gizmos = false;
+        const math::vec2 centre = panel.rect_min() + panel.rect_size() * 0.5f;
+        scope.set_mouse(centre + math::vec2(80.0f, 0.0f), true);
+        draw_pinned(editor, panel, scope);
+        CHECK_FALSE(panel.gizmo().is_dragging());
+        CHECK_FALSE(editor.context().undo().has_transaction(0));
+        CHECK(editor.context().undo().size() == undoBefore + 1);
+        CHECK(position_x(editor, guid) == doctest::Approx(moved));
+        // On again while the button is still held: the press that belonged to the ended drag starts nothing.
+        editor.context().debug_draw().gizmos = true;
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        CHECK_FALSE(panel.gizmo().is_dragging());
+        CHECK(position_x(editor, guid) == doctest::Approx(moved));
+        scope.set_mouse(centre + math::vec2(80.0f, 0.0f), false);
+        draw_pinned(editor, panel, scope);
+        CHECK(editor.context().undo().size() == undoBefore + 1);
+        CHECK_FALSE(editor.context().undo().has_transaction(0));
+    }
+
+    TEST_CASE("regression - viewport_panel a gizmo drag ends with its transaction when the panel is hidden") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = add_centred_sprite(editor);
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const usize undoBefore = editor.context().undo().size();
+        start_gizmo_drag(editor, panel, scope);
+        const f32 moved = position_x(editor, guid);
+        CHECK(moved > 0.1f);
+
+        // The tab is switched away with the button still down: draw_contents no longer runs, update() still does,
+        // and the next one sees that the window was not drawn.
+        hidden_frame(editor, panel, scope);
+        hidden_frame(editor, panel, scope);
+        CHECK_FALSE(panel.is_shown());
+        CHECK_FALSE(panel.gizmo().is_dragging());
+        CHECK_FALSE(editor.context().undo().has_transaction(0));
+        CHECK(editor.context().undo().size() == undoBefore + 1);
+
+        // Back in front with the button still held: the press that belonged to the ended drag starts nothing.
+        const math::vec2 centre = panel.rect_min() + panel.rect_size() * 0.5f;
+        scope.set_mouse(centre + math::vec2(80.0f, 0.0f), true);
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.is_shown());
+        CHECK_FALSE(panel.gizmo().is_dragging());
+        CHECK_FALSE(editor.context().undo().has_transaction(0));
+        CHECK(position_x(editor, guid) == doctest::Approx(moved));
+        scope.set_mouse(centre + math::vec2(80.0f, 0.0f), false);
+        draw_pinned(editor, panel, scope);
+        CHECK(editor.context().undo().size() == undoBefore + 1);
+        // The undo entry holds the whole drag.
+        (void) editor.ok("history.undo");
+        CHECK(position_x(editor, guid) == doctest::Approx(0.0f));
+
+        // A new press on the handle drags again.
+        start_gizmo_drag(editor, panel, scope);
+        scope.set_mouse(centre + math::vec2(40.0f, 0.0f), false);
+        draw_pinned(editor, panel, scope);
+        CHECK_FALSE(editor.context().undo().has_transaction(0));
+    }
+
+    TEST_CASE("viewport_panel - without a kit context it draws nothing and counts as hidden, so a drag still ends") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = add_centred_sprite(editor);
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        {
+            editor_test::ui_kit uiKit;
+            start_gizmo_drag(editor, panel, scope);
+        }
+        REQUIRE(kit::current() == nullptr);
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        CHECK_FALSE(panel.is_shown());
+        CHECK_FALSE(panel.gizmo().is_dragging());
+        CHECK_FALSE(editor.context().undo().has_transaction(0));
+    }
+
+    TEST_CASE("viewport_panel - a gizmo drag pinned during play is in the scene after stop as one undo entry") {
+        // The section 10 run of 04_editor.md through the Scene panel's input headless: the gizmo's own transaction
+        // and transform commands during play, not protocol stand-ins.
+        editor_test::headless_editor editor = {};
+        const std::string guid = add_centred_sprite(editor);
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const usize undoBefore = editor.context().undo().size();
+        (void) editor.ok("play.start");
+        (void) editor.ok("play.persist", core::json::object({{"entity", guid}, {"path", "transform.position"}}));
+        start_gizmo_drag(editor, panel, scope);
+        const math::vec2 centre = panel.rect_min() + panel.rect_size() * 0.5f;
+        scope.set_mouse(centre + math::vec2(40.0f, 0.0f), false);
+        draw_pinned(editor, panel, scope);
+        CHECK_FALSE(panel.gizmo().is_dragging());
+        CHECK_FALSE(editor.context().undo().has_transaction(0));
+        const f32 moved = position_x(editor, guid);
+        CHECK(moved > 0.1f);
+        // Play records nothing: the drag's transaction ended empty.
+        CHECK(editor.context().undo().size() == undoBefore);
+        // The drag's edits are the gizmo's: the Persist panel says so (play_edit_log.h), and the UI's origin is the
+        // editor's again after the gizmo drew.
+        REQUIRE(editor.context().play().persisted().size() == 1);
+        CHECK(editor.context().play().changed_by(editor.context().play().persisted().entries()[0]) ==
+          edit_origin::GIZMO);
+        CHECK(editor.context().play().ui_origin() == edit_origin::EDITOR);
+
+        const core::json::document stopped = editor.ok("play.stop");
+        CHECK(stopped.root()["applied"].as_u64() == 1);
+        CHECK(stopped.root()["undoLabel"].as_string() == "Persist from play (1)");
+        CHECK(position_x(editor, guid) == doctest::Approx(moved));
+        const std::vector<const undo_entry *> history = editor.context().undo().entries();
+        REQUIRE(history.size() == undoBefore + 1);
+        CHECK(history.back()->label == "Persist from play (1)");
+        const auto persistEntries = std::count_if(history.begin(), history.end(), [](const undo_entry *entry) {
+            return entry->label == "Persist from play (1)";
+        });
+        CHECK(persistEntries == 1);
+        (void) editor.ok("history.undo");
+        CHECK(position_x(editor, guid) == doctest::Approx(0.0f));
+        (void) editor.ok("history.redo");
+        CHECK(position_x(editor, guid) == doctest::Approx(moved));
+    }
+
+    TEST_CASE("viewport_panel - a closed panel ends its drag too") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = add_centred_sprite(editor);
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        start_gizmo_drag(editor, panel, scope);
+        panel.set_open(false);
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        CHECK_FALSE(panel.gizmo().is_dragging());
+        CHECK_FALSE(editor.context().undo().has_transaction(0));
+    }
+
+    TEST_CASE("viewport_panel - zero canary vertices and zero stock items in all six themes at 100 and 150 % "
+      "[kit_conformance]") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = add_centred_sprite(editor);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1000.0f, 700.0f));
+        editor_test::ui_kit uiKit;
+        const math::vec2 size(1000.0f, 700.0f);
+        draw_at(editor, panel, scope, size);
+        kit_test::kit_probe_scope probe;
+        for (const std::string_view name : THEMES) {
+            use_theme(editor, name);
+            for (const f32 scale : {1.0f, 1.5f}) {
+                uiKit.kit().apply_theme(editor.context().themes().active(), scale);
+                // Each play state; the selection outlined, the pointer over the picture (the cursor chip), the strip's
+                // toggles both ways.
+                for (const char *command : {"", "play.start", "play.pause"}) {
+                    if (std::string_view(command).size() > 0) {
+                        (void) editor.ok(command);
+                    }
+                    editor.context().selection().set(guids_of(guid));
+                    for (const char *mode : {"3d", "2d"}) {
+                        CAPTURE(name);
+                        CAPTURE(scale);
+                        CAPTURE(command);
+                        CAPTURE(mode);
+                        (void) editor.ok("view.set_mode", core::json::object({{"mode", mode}}));
+                        if (std::string_view(mode) == "3d") {
+                            (void) editor.ok(
+                              "view.set_camera",
+                              core::json::object({
+                                {"position", core::json::array({0.0f, 6.0f, 10.0f})},
+                                {"target", core::json::array({0.0f, 0.0f, 0.0f})},
+                              })
+                            );
+                        }
+                        scope.set_mouse(panel.rect_min() + math::vec2(60.0f, panel.rect_size().y * 0.5f), false);
+                        draw_at(editor, panel, scope, size);
+                        probe.reset();
+                        draw_at(editor, panel, scope, size);
+                        CHECK(kit_test::canary_vertices() == 0);
+                        CHECK(probe.stock_items() == 0);
+                        CHECK(probe.kit_items() > 10);
+                        CHECK(uiKit.kit().canary_warnings() == 0);
+                        CHECK(has_recorded(viewport_panel::STATS_KEY));
+                        CHECK(has_recorded(viewport_panel::VIEW_AXES_KEY));
+                        CHECK(has_recorded(viewport_panel::CURSOR_KEY));
+                        CHECK(has_recorded(viewport_panel::PLAY_BANNER_KEY) == (std::string_view(command).size() > 0));
+                        CHECK(panel.outline_count() == 1);
+                    }
+                }
+                (void) editor.ok("play.stop");
+            }
+        }
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+
+    TEST_CASE("viewport_panel - the editor camera is drawn every frame the panel is open and shown when visible") {
+        editor_test::picture_editor fixture = {};
+        fixture.use_window_renderer(true);
+        editor_context &context = fixture.context();
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        viewport_panel panel = {};
+        const auto frame = [&](bool visible) {
+            panel.update(context);
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame kitFrame(context);
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(640.0f, 480.0f), ImGuiCond_Always);
+                if (visible) {
+                    panel.draw(context);
+                }
+            }
+            scope.end_frame();
+            fixture.end_frame();
+        };
+        // A command of the panel's window drawing the picture's own texture (scene_picture::shown_texture), whose
+        // vertices span exactly the picture's rectangle: what kit::picture draws there.
+        const auto draws_picture = [&]() {
+            const ImGuiWindow *window = panel_window(panel);
+            const u64 texture = panel.shown_texture();
+            if (window == nullptr || texture == 0) {
+                return false;
+            }
+            const kit::rect expected = picture_of(panel);
+            for (const ImDrawCmd &command : window->DrawList->CmdBuffer) {
+                if (command.ElemCount == 0 || static_cast<u64>(command.GetTexID()) != texture) {
+                    continue;
+                }
+                kit::rect covered{math::vec2(1.0e9f), math::vec2(-1.0e9f)};
+                for (u32 element = 0; element < command.ElemCount; ++element) {
+                    const ImDrawIdx index = window->DrawList->IdxBuffer[static_cast<int>(command.IdxOffset + element)];
+                    const ImDrawVert &vertex = window->DrawList->VtxBuffer[static_cast<int>(command.VtxOffset + index)];
+                    covered.min = glm::min(covered.min, math::vec2(vertex.pos.x, vertex.pos.y));
+                    covered.max = glm::max(covered.max, math::vec2(vertex.pos.x, vertex.pos.y));
+                }
+                if (kit_test::near(covered, expected, 0.5f)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        // The first frame lays the panel out; its picture follows from the next one.
+        frame(true);
+        CHECK(panel.views_submitted() == 0);
+        CHECK(panel.pictures_drawn() == 0);
+        for (int index = 0; index < 3; ++index) {
+            frame(true);
+        }
+        CHECK(panel.views_submitted() == 3);
+        CHECK(panel.pictures_drawn() == 3);
+        REQUIRE(fixture.last_window_scene() != nullptr);
+        REQUIRE(fixture.last_window_scene()->views.size() == 1);
+        const renderer::render_view &view = fixture.last_window_scene()->views[0];
+        CHECK(has_flag(view.flags, renderer::view_flags::DRAW_DEBUG));
+        // Transparent where the scene draws nothing, so the backdrop and the grid painted under it show there (3.15),
+        // where an "editor" screenshot shows the Scene view's grey.
+        CHECK(has_flag(view.flags, renderer::view_flags::KEEP_COVERAGE_ALPHA));
+        const renderer::render_target *target = fixture.window_renderer().get_render_target(view.target);
+        REQUIRE(target != nullptr);
+        CHECK(target->size().x == static_cast<u32>(std::lround(panel.rect_size().x)));
+        CHECK(target->size().y == static_cast<u32>(std::lround(panel.rect_size().y)));
+        // Drawn by kit::picture over the picture's rectangle.
+        CHECK(draws_picture());
+        CHECK(recorded(viewport_panel::PICTURE_KEY).bounds == picture_of(panel));
+        // The stats chip counts the draw calls the renderer recorded for this view, its own, never the frame's; the
+        // null device's timer queries read 0, so no GPU time is shown.
+        const renderer::view_stats *rendered = fixture.window_renderer().stats().view_of(view.target);
+        REQUIRE(rendered != nullptr);
+        CHECK(rendered->drawCalls > 0);
+        const std::string stats = overlay_text(viewport_panel::STATS_KEY);
+        CAPTURE(stats);
+        CHECK(stats.find("draw calls " + std::to_string(rendered->drawCalls)) != std::string::npos);
+        CHECK(stats.find("gpu") == std::string::npos);
+        CHECK_FALSE(fixture.window_renderer().stats().gpuTimed);
+        // Hidden behind another tab it is still drawn (it keeps its place before the Game panel's view), and
+        // shown again at once when the tab comes back.
+        frame(false);
+        CHECK(panel.views_submitted() == 4);
+        CHECK(panel.pictures_drawn() == 3);
+        frame(true);
+        CHECK(panel.pictures_drawn() == 4);
+        // A closed panel draws nothing.
+        panel.set_open(false);
+        frame(false);
+        CHECK(panel.views_submitted() == 5);
+        CHECK(fixture.last_window_scene()->views.empty());
+    }
+
+    TEST_CASE("viewport_panel - the null device's resolved timings are no GPU time, for the chip and the profiler") {
+        editor_test::picture_editor fixture = {};
+        fixture.use_window_renderer(true);
+        editor_context &context = fixture.context();
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        viewport_panel panel = {};
+        // Enough frames for the first frame's timer queries to resolve (they are read MAX_FRAMES_IN_FLIGHT, four,
+        // frames late).
+        for (int index = 0; index < 8; ++index) {
+            panel.update(context);
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame kitFrame(context);
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(640.0f, 480.0f), ImGuiCond_Always);
+                panel.draw(context);
+            }
+            scope.end_frame();
+            fixture.end_frame();
+        }
+        const renderer::render_stats &rendered = fixture.window_renderer().stats();
+        CHECK_FALSE(rendered.gpuTimed);
+        const std::string stats = overlay_text(viewport_panel::STATS_KEY);
+        CAPTURE(stats);
+        CHECK(stats.find("gpu") == std::string::npos);
+        CHECK(stats.find("draw calls") != std::string::npos);
+        // profiler.frame_stats agrees: a frame of timings that read 0 has no gpuMs, while its draw calls count.
+        const core::json::document profiled = fixture.ok("profiler.frame_stats");
+        CHECK(profiled.root()["gpuMs"].is_null());
+        CHECK(profiled.root()["drawCalls"].as_u64() > 0);
+        // The timings were there to sum: a Debug or Development build times every pass, the null device included.
+        CHECK_FALSE(rendered.passTimings.empty());
+    }
+
+#endif
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // The editor's overlays (04b 3.16.12: Grid, Bounds and Physics; code sweep F519)
+
+    TEST_CASE("viewport_panel - Grid draws the theme's lines behind the scene: a unit apart at 100 %, axes in major") {
+        editor_test::headless_editor editor = {};
+        (void) add_centred_sprite(editor);
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        // A quarter unit up, so no line lies on the picture's top or bottom edge.
+        (void) editor.ok(
+          "view.set_camera",
+          core::json::object({
+            {"position", core::json::array({0.0f, 0.25f, 10.0f})},
+            {"target", core::json::array({0.0f, 0.25f, 0.0f})},
+          })
+        );
+        (void) editor.ok("play.start");
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        // On by default, as the mockup's ticked Grid.
+        REQUIRE(editor.context().debug_draw().grid);
+        CHECK(panel.grid_lines_drawn() > 10);
+        const kit::rect picture = picture_of(panel);
+        const theme &shown = editor.context().themes().active();
+        const theme_colour &minor = shown.chrome.grid;
+        const theme_colour &major = shown.chrome.gridMajor;
+        // Lines of whole pixels, every unit (the picture's height is 10 units at 100 %) in grid, the axes through the
+        // origin in gridMajor.
+        const f32 unit = picture.height() / 10.0f;
+        const ImGuiWindow *window = panel_window(panel);
+        REQUIRE(window != nullptr);
+        std::vector<f32> columns = {};
+        for (const ImDrawVert &vertex : window->DrawList->VtxBuffer) {
+            if (vertex.col == IM_COL32(minor.r, minor.g, minor.b, minor.a)) {
+                CHECK(vertex.pos.x == std::floor(vertex.pos.x));
+                CHECK(vertex.pos.y >= picture.min.y - 0.01f);
+                CHECK(vertex.pos.y <= picture.max.y + 0.01f);
+                if (std::abs(vertex.pos.y - picture.min.y) < 0.5f) {
+                    columns.push_back(vertex.pos.x);
+                }
+            }
+        }
+        std::sort(columns.begin(), columns.end());
+        columns.erase(std::unique(columns.begin(), columns.end()), columns.end());
+        // Each vertical line is a pixel wide (its two left and right edges); the left edges lie a unit apart, the one
+        // at the origin left to gridMajor.
+        std::vector<f32> lefts = {};
+        for (usize index = 0; index < columns.size(); index += 2) {
+            lefts.push_back(columns[index]);
+        }
+        REQUIRE(lefts.size() >= 10);
+        for (usize index = 1; index < lefts.size(); ++index) {
+            CAPTURE(index);
+            const f32 gap = lefts[index] - lefts[index - 1];
+            const bool oneUnit = std::abs(gap - unit) <= 1.0f;
+            const bool overTheAxis = std::abs(gap - 2.0f * unit) <= 1.0f;
+            CHECK((oneUnit || overTheAxis));
+        }
+        const kit::rect axes = bounds_in(panel, major, picture);
+        REQUIRE_FALSE(axes.empty());
+        CHECK(std::abs(axes.min.x - picture.min.x) <= 0.5f);
+        CHECK(std::abs(axes.max.x - picture.max.x) <= 0.5f);
+        CHECK(std::abs(axes.min.y - picture.min.y) <= 0.5f);
+        CHECK(std::abs(axes.max.y - picture.max.y) <= 0.5f);
+        // The two axes, a rectangle each.
+        CHECK(vertices_in(panel, major, picture.inset(-1.0f)) == 8);
+        // Behind the scene: painted after the backdrop and before the picture's play border, never over it.
+        const theme_colour backdrop = shown.chrome.viewportBackdrop.colour;
+        const theme_colour &play = shown.colours.play;
+        int lastBackdrop = -1;
+        int firstGrid = -1;
+        int lastGrid = -1;
+        int firstBorder = -1;
+        for (int index = 0; index < window->DrawList->VtxBuffer.Size; ++index) {
+            const ImU32 colour = window->DrawList->VtxBuffer[index].col;
+            if (colour == IM_COL32(backdrop.r, backdrop.g, backdrop.b, backdrop.a)) {
+                lastBackdrop = index;
+            }
+            const bool grid = colour == IM_COL32(minor.r, minor.g, minor.b, minor.a) ||
+              colour == IM_COL32(major.r, major.g, major.b, major.a);
+            if (grid) {
+                firstGrid = firstGrid < 0 ? index : firstGrid;
+                lastGrid = index;
+            }
+            if (colour == IM_COL32(play.r, play.g, play.b, play.a) && firstBorder < 0) {
+                firstBorder = index;
+            }
+        }
+        CHECK(lastBackdrop >= 0);
+        CHECK(firstGrid > lastBackdrop);
+        CHECK(firstBorder > lastGrid);
+        // The shown theme's colours: Autumn's.
+        use_theme(editor, "Autumn");
+        uiKit.kit().apply_theme(editor.context().themes().active());
+        draw_pinned(editor, panel, scope);
+        CHECK(vertices_in(panel, editor.context().themes().active().chrome.grid, picture) > 0);
+        // Off: none.
+        editor.context().debug_draw().grid = false;
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.grid_lines_drawn() == 0);
+        CHECK(vertices_in(panel, editor.context().themes().active().chrome.grid, picture) == 0);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("viewport_panel - no grid where no scene is open: the picture says so alone") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        CHECK(editor.context().debug_draw().grid);
+        CHECK(panel.grid_lines_drawn() == 0);
+        CHECK(vertices_in(panel, editor.context().themes().active().chrome.grid, picture_of(panel)) == 0);
+        CHECK(has_recorded(viewport_panel::NO_SCENE_KEY));
+    }
+
+    TEST_CASE("viewport_panel - the 3D grid lies on the ground and fades with the distance from the eye") {
+        editor_test::headless_editor editor = {};
+        (void) add_centred_sprite(editor);
+        // Looking down at the ground from 6 up and 10 back: the top of the picture shows the ground far away.
+        (void) editor.ok(
+          "view.set_camera",
+          core::json::object({
+            {"position", core::json::array({0.0f, 6.0f, 10.0f})},
+            {"target", core::json::array({0.0f, 0.0f, 0.0f})},
+          })
+        );
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.grid_lines_drawn() > 10);
+        const kit::rect picture = picture_of(panel);
+        const theme_colour &minor = editor.context().themes().active().chrome.grid;
+        const ImGuiWindow *window = panel_window(panel);
+        REQUIRE(window != nullptr);
+        // The lines' vertices in the grid's colour at any opacity: whole near the eye (the bottom of the picture),
+        // fading towards the top, where the ground lies farthest.
+        u32 nearest = 0;
+        u32 farthest = 0;
+        usize fading = 0;
+        usize whole = 0;
+        for (const ImDrawVert &vertex : window->DrawList->VtxBuffer) {
+            const u32 alpha = (vertex.col >> IM_COL32_A_SHIFT) & 0xFFu;
+            if ((vertex.col & ~IM_COL32_A_MASK) != (IM_COL32(minor.r, minor.g, minor.b, 0)) || alpha == 0) {
+                continue;
+            }
+            CHECK(picture.inset(-2.0f).contains(math::vec2(vertex.pos.x, vertex.pos.y)));
+            whole += alpha == minor.a ? 1 : 0;
+            fading += alpha < minor.a ? 1 : 0;
+            if (vertex.pos.y > picture.min.y + picture.height() * 0.75f) {
+                nearest = std::max(nearest, alpha);
+            }
+            if (vertex.pos.y < picture.min.y + picture.height() * 0.1f) {
+                farthest = std::max(farthest, alpha);
+            }
+        }
+        CHECK(whole > 0);
+        CHECK(fading > 0);
+        CHECK(nearest == minor.a);
+        CHECK(farthest < nearest);
+        // Seen from below the ground lies behind the camera's view: nothing of it is drawn past the horizon.
+        (void) editor.ok(
+          "view.set_camera",
+          core::json::object({
+            {"position", core::json::array({0.0f, 6.0f, 10.0f})},
+            {"target", core::json::array({0.0f, 12.0f, 0.0f})},
+          })
+        );
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.grid_lines_drawn() == 0);
+    }
+
+    TEST_CASE("regression - prelanding scene-1 the 3D view's grid shows at any orthographic zoom") {
+        // The review: an orthographic 3D camera's grid took its reach from its eye's distance, which the wheel never
+        // changes: zoomed in (a height of 0.1) the grid was not drawn at all, zoomed out (400) it was the two axes in a
+        // patch. At every height the picture shows lines across its middle now.
+        editor_test::headless_editor editor = {};
+        (void) add_centred_sprite(editor);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const theme &shown = editor.context().themes().active();
+        for (const f32 height : {0.1f, 3.0f, 400.0f}) {
+            CAPTURE(height);
+            (void) editor.ok(
+              "view.set_camera",
+              core::json::object({
+                {"position", core::json::array({10.0f, 10.0f, 10.0f})},
+                {"target", core::json::array({0.0f, 0.0f, 0.0f})},
+                {"orthographic", true},
+                {"orthographicHeight", height},
+              })
+            );
+            draw_pinned(editor, panel, scope);
+            draw_pinned(editor, panel, scope);
+            CHECK(panel.grid_lines_drawn() > 10);
+            // Lines in the middle half of the picture, at full strength somewhere (the target's ground shows whole).
+            const kit::rect picture = picture_of(panel);
+            const kit::rect middle{picture.min + picture.size() * 0.25f, picture.max - picture.size() * 0.25f};
+            const ImGuiWindow *window = panel_window(panel);
+            REQUIRE(window != nullptr);
+            usize inMiddle = 0;
+            for (const ImDrawVert &vertex : window->DrawList->VtxBuffer) {
+                const u32 rgb = vertex.col & ~IM_COL32_A_MASK;
+                const theme_colour &minor = shown.chrome.grid;
+                const theme_colour &major = shown.chrome.gridMajor;
+                const bool grid = rgb == (IM_COL32(minor.r, minor.g, minor.b, 0)) ||
+                  rgb == (IM_COL32(major.r, major.g, major.b, 0));
+                const bool alpha = ((vertex.col >> IM_COL32_A_SHIFT) & 0xFFu) > 0;
+                if (grid && alpha && middle.contains(math::vec2(vertex.pos.x, vertex.pos.y))) {
+                    ++inMiddle;
+                }
+            }
+            CHECK(inMiddle > 8);
+        }
+    }
+
+    TEST_CASE("regression - prelanding scene-9 the 2D grid's finer lines fade in at the level's opacity") {
+        // The review: no test saw the panel paint the 2D grid's minor lines at their level's opacity (every 2D test
+        // ran at full strength or accepted either colour), so a panel that drew them whole would have passed. At a
+        // height where the finer cells are 24 px across, half way between GRID_MIN_CELL and GRID_FULL_CELL, they show
+        // at half their colour's alpha; the major lines whole.
+        editor_test::headless_editor editor = {};
+        (void) add_centred_sprite(editor);
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        const kit::rect picture = picture_of(panel);
+        // A unit is 24 px: the step stays 1 and its opacity is (24 - 12) / (36 - 12).
+        (void) editor.ok("view.set_camera", core::json::object({{"orthographicHeight", picture.height() / 24.0f}}));
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        const std::optional<grid_layout> layout =
+          arrange_grid(editor.context().camera(), true, picture, kit::current()->tokens());
+        REQUIRE(layout.has_value());
+        REQUIRE(layout->minor.step == doctest::Approx(1.0f));
+        REQUIRE(layout->minor.opacity == doctest::Approx(0.5f).epsilon(0.02));
+        const theme &shown = editor.context().themes().active();
+        const theme_colour minor = shown.chrome.grid;
+        REQUIRE(minor.a == 255);
+        theme_colour faded = minor;
+        faded.a = static_cast<u8>(std::lround(static_cast<f32>(minor.a) * layout->minor.opacity));
+        // Every minor line at the faded alpha, none whole; the major lines whole.
+        CHECK(vertices_in(panel, faded, picture) > 40);
+        CHECK(vertices_in(panel, minor, picture) == 0);
+        CHECK(vertices_in(panel, shown.chrome.gridMajor, picture) > 0);
+    }
+
+    TEST_CASE("viewport_panel - Bounds draws each entity's world bounds muted, a selected one's in the accent") {
+        editor_test::headless_editor editor = {};
+        const std::string centre = add_centred_sprite(editor);
+        const std::string other = editor.create_entity("Other");
+        (void) editor.ok(
+          "component.add",
+          core::json::object({
+            {"entity", other},
+            {"type", "sprite"},
+            {"value", core::json::object({{"size", core::json::array({1.0f, 1.0f})}})},
+          })
+        );
+        (void) editor.ok(
+          "entity.set_transform",
+          core::json::object({{"entity", other}, {"position", core::json::array({5.0f, 2.0f, 0.0f})}})
+        );
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        (void) editor.ok("view.set_camera", core::json::object({{"orthographicHeight", 16.0f}}));
+        editor.pump(1);
+        // Autumn: its accent is no axis colour, and its muted is no other mark's.
+        use_theme(editor, "Autumn");
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        uiKit.kit().apply_theme(editor.context().themes().active());
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        const kit::rect picture = picture_of(panel);
+        CHECK(panel.bounds_drawn() == 0);
+        CHECK(vertices_in(panel, token(kit::colour_token::MUTED), picture) == 0);
+        editor.context().debug_draw().bounds = true;
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.bounds_drawn() == 2);
+        // The centred 4 x 4 sprite: its quad on screen, a unit being the picture's height over 16.
+        const f32 unit = picture.height() / 16.0f;
+        const kit::rect expected = kit::rect::at(picture.centre() - math::vec2(2.0f * unit), math::vec2(4.0f * unit));
+        const kit::rect muted = bounds_in(panel, token(kit::colour_token::MUTED), expected.inset(-3.0f));
+        CHECK(kit_test::near(muted, expected, 1.5f));
+        // Both are muted while nothing is selected; the selected one turns to the accent, the other stays muted.
+        const usize mutedBefore = vertices_in(panel, token(kit::colour_token::MUTED), picture);
+        const usize accentBefore = vertices_in(panel, token(kit::colour_token::ACCENT), picture);
+        editor.context().selection().set(guids_of(centre));
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        const usize mutedSelected = vertices_in(panel, token(kit::colour_token::MUTED), picture);
+        CHECK(mutedSelected > 0);
+        CHECK(mutedSelected < mutedBefore);
+        editor.context().debug_draw().bounds = false;
+        draw_pinned(editor, panel, scope);
+        const usize accentOutlineOnly = vertices_in(panel, token(kit::colour_token::ACCENT), picture);
+        editor.context().debug_draw().bounds = true;
+        draw_pinned(editor, panel, scope);
+        CHECK(vertices_in(panel, token(kit::colour_token::ACCENT), picture) > accentOutlineOnly);
+        CHECK(accentBefore == 0);
+        // A disabled entity has none.
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", other}, {"enabled", false}}));
+        editor.pump(1);
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.bounds_drawn() == 1);
+    }
+
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+
+    TEST_CASE("viewport_panel - Physics draws each collider's shape in script, a trigger's dashed") {
+        editor_test::headless_editor editor = {};
+        (void) add_centred_sprite(editor);
+        const std::string solid = add_box_collider(editor, "Solid", math::vec3(-4.0f, 0.0f, 0.0f), false);
+        const std::string trigger = add_box_collider(editor, "Trigger", math::vec3(4.0f, 0.0f, 0.0f), true);
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        (void) editor.ok("view.set_camera", core::json::object({{"orthographicHeight", 16.0f}}));
+        editor.pump(1);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        const kit::rect picture = picture_of(panel);
+        const theme_colour &script = token(kit::colour_token::SCRIPT);
+        CHECK(panel.colliders_drawn() == 0);
+        CHECK(vertices_in(panel, script, picture) == 0);
+        editor.context().debug_draw().physics = true;
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.colliders_drawn() == 2);
+        // Each 2 x 2 box where it lies: a unit is the picture's height over 16.
+        const f32 unit = picture.height() / 16.0f;
+        const auto box_at = [&](f32 x) {
+            const math::vec2 centre = picture.centre() + math::vec2(x * unit, 0.0f);
+            return kit::rect::at(centre - math::vec2(unit), math::vec2(2.0f * unit));
+        };
+        const kit::rect solidArea = box_at(-4.0f);
+        const kit::rect triggerArea = box_at(4.0f);
+        CHECK(kit_test::near(bounds_in(panel, script, solidArea.inset(-3.0f)), solidArea, 1.5f));
+        // A dashed edge may end a dash and a gap (3 + 3 px) short of its corner.
+        CHECK(kit_test::near(bounds_in(panel, script, triggerArea.inset(-3.0f)), triggerArea, 6.5f));
+        // The solid box's edges are rectangles, its front and back faces' on one another (32 vertices; the edges
+        // along its depth, seen end on, draw nothing); the trigger's are dashed, many short pieces.
+        const usize solidVertices = vertices_in(panel, script, solidArea.inset(-3.0f));
+        const usize triggerVertices = vertices_in(panel, script, triggerArea.inset(-3.0f));
+        CHECK(solidVertices == 32);
+        CHECK(triggerVertices > 4 * solidVertices);
+        // Off again: none.
+        editor.context().debug_draw().physics = false;
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.colliders_drawn() == 0);
+        CHECK(vertices_in(panel, script, picture) == 0);
+        (void) solid;
+        (void) trigger;
+    }
+
+    TEST_CASE("viewport_panel - Physics draws convex colliders' hulls, a few built a frame, then none") {
+        // Five convex colliders, each of its own collision mesh (a cube about its place): the hulls are built at most
+        // MAX_HULL_BUILDS_PER_FRAME a frame, so the frames after the first draw the rest, and a steady frame builds
+        // and allocates nothing.
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path models = editor.project_directory() / "assets" / "models";
+        std::filesystem::create_directories(models);
+        constexpr usize ROCKS = MAX_HULL_BUILDS_PER_FRAME + 1;
+        for (usize index = 0; index < ROCKS; ++index) {
+            const std::string file = "rock" + std::to_string(index) + ".obj";
+            {
+                std::ofstream obj(models / file);
+                const f32 x = static_cast<f32>(index) * 2.0f - 4.0f;
+                for (u32 corner = 0; corner < 8; ++corner) {
+                    obj << "v " << x + ((corner & 1u) != 0 ? 0.5f : -0.5f) << " " << ((corner & 2u) != 0 ? 0.5f : -0.5f)
+                        << " " << ((corner & 4u) != 0 ? 0.5f : -0.5f) << "\n";
+                }
+                obj << "f 1 3 2\nf 2 3 4\nf 5 6 7\nf 6 8 7\nf 1 2 6\nf 1 6 5\n"
+                    << "f 3 7 8\nf 3 8 4\nf 1 5 7\nf 1 7 3\nf 2 4 8\nf 2 8 6\n";
+            }
+            const core::json::document imported =
+              editor.ok("asset.import", core::json::object({{"source", "models/" + file}}));
+            const std::string rock = editor.create_entity("Rock " + std::to_string(index));
+            (void) editor.ok(
+              "component.add",
+              core::json::object({
+                {"entity", rock},
+                {"type", "convex_collider"},
+                {"value", core::json::object({{"mesh", std::string(imported.root()["uuid"].as_string())}})},
+              })
+            );
+        }
+        // A collision mesh loads with the scene that names it.
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.open", core::json::object({{"path", std::string(editor_test::TEST_SCENE)}}));
+        editor.pump(30);
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        editor.context().debug_draw().grid = false;
+        editor.context().debug_draw().physics = true;
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.colliders_drawn() == MAX_HULL_BUILDS_PER_FRAME);
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.colliders_drawn() == ROCKS);
+        // Each cube's hull: its front face's outline over its back face's, in script, about its place.
+        const kit::rect picture = picture_of(panel);
+        const f32 unit = picture.height() / 10.0f;
+        const theme_colour &script = token(kit::colour_token::SCRIPT);
+        for (usize index = 0; index < ROCKS; ++index) {
+            CAPTURE(index);
+            const f32 x = static_cast<f32>(index) * 2.0f - 4.0f;
+            const kit::rect expected =
+              kit::rect::at(picture.centre() + math::vec2((x - 0.5f) * unit, -0.5f * unit), math::vec2(unit));
+            CHECK(kit_test::near(bounds_in(panel, script, expected.inset(-3.0f)), expected, 1.5f));
+        }
+        CONJURE_CHECK_NO_ALLOCATIONS(draw_pinned(editor, panel, scope));
+        CHECK(panel.colliders_drawn() == ROCKS);
+    }
+
+    TEST_CASE("viewport_panel - each of Grid, Bounds and Physics changes the picture alone, and off it is as before") {
+        editor_test::headless_editor editor = {};
+        (void) add_centred_sprite(editor);
+        (void) add_box_collider(editor, "Solid", math::vec3(-4.0f, 1.0f, 0.0f), false);
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        (void) editor.ok("view.set_camera", core::json::object({{"orthographicHeight", 16.0f}}));
+        editor.pump(1);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        editor_context::debug_draw_flags &flags = editor.context().debug_draw();
+        const theme &shown = editor.context().themes().active();
+        const auto set_flags = [&](bool grid, bool bounds, bool physics) {
+            flags.grid = grid;
+            flags.bounds = bounds;
+            flags.physics = physics;
+            draw_pinned(editor, panel, scope);
+            draw_pinned(editor, panel, scope);
+        };
+        // Which marks the frame drew, by their colours inside the picture.
+        struct marks {
+            bool grid = false;
+            bool bounds = false;
+            bool colliders = false;
+            u64 picture = 0;
+        };
+        const auto drawn = [&]() {
+            const kit::rect picture = picture_of(panel);
+            marks found = {};
+            found.grid = vertices_in(panel, shown.chrome.grid, picture) > 0 ||
+              vertices_in(panel, shown.chrome.gridMajor, picture) > 0;
+            found.bounds = vertices_in(panel, token(kit::colour_token::MUTED), picture) > 0;
+            found.colliders = vertices_in(panel, token(kit::colour_token::SCRIPT), picture) > 0;
+            found.picture = picture_hash(panel, scope);
+            return found;
+        };
+        set_flags(false, false, false);
+        const marks none = drawn();
+        CHECK_FALSE(none.grid);
+        CHECK_FALSE(none.bounds);
+        CHECK_FALSE(none.colliders);
+        set_flags(true, false, false);
+        const marks grid = drawn();
+        CHECK(grid.grid);
+        CHECK_FALSE(grid.bounds);
+        CHECK_FALSE(grid.colliders);
+        set_flags(false, true, false);
+        const marks bounds = drawn();
+        CHECK_FALSE(bounds.grid);
+        CHECK(bounds.bounds);
+        CHECK_FALSE(bounds.colliders);
+        set_flags(false, false, true);
+        const marks colliders = drawn();
+        CHECK_FALSE(colliders.grid);
+        CHECK_FALSE(colliders.bounds);
+        CHECK(colliders.colliders);
+        // Each changes the picture, each in its own way, and all three off give the picture as it was.
+        CHECK(grid.picture != none.picture);
+        CHECK(bounds.picture != none.picture);
+        CHECK(colliders.picture != none.picture);
+        CHECK(grid.picture != bounds.picture);
+        CHECK(bounds.picture != colliders.picture);
+        CHECK(grid.picture != colliders.picture);
+        set_flags(false, false, false);
+        CHECK(drawn().picture == none.picture);
+        // All three together draw all three.
+        set_flags(true, true, true);
+        const marks all = drawn();
+        CHECK(all.grid);
+        CHECK(all.bounds);
+        CHECK(all.colliders);
+    }
+
+    TEST_CASE("regression - prelanding scene-6 a small trigger reads dashed: its dashes run on around its circle") {
+        // The review: each of a circle's 32 segments started its own dash, clamped to the segment, so a trigger sphere
+        // whose segments are shorter than a dash (3 px) drew a solid circle, the same as a solid collider. Its dashes
+        // run on from one segment to the next now: about half of its circle is gaps.
+        editor_test::headless_editor editor = {};
+        (void) add_centred_sprite(editor);
+        const auto add_ball = [&](std::string_view name, f32 x, bool trigger) {
+            const std::string ball = editor.create_entity(name);
+            (void) editor.ok(
+              "entity.set_transform",
+              core::json::object({{"entity", ball}, {"position", core::json::array({x, 3.0f, 0.0f})}})
+            );
+            (void) editor.ok(
+              "component.add",
+              core::json::object({
+                {"entity", ball},
+                {"type", "sphere_collider"},
+                {"value", core::json::object({{"radius", 0.25f}, {"isTrigger", trigger}})},
+              })
+            );
+        };
+        add_ball("Solid", -3.0f, false);
+        add_ball("Trigger", 3.0f, true);
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        editor.pump(1);
+        editor.context().debug_draw().grid = false;
+        editor.context().debug_draw().physics = true;
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        REQUIRE(panel.colliders_drawn() == 2);
+        // At 100 % a unit is the picture's height over 10: the circles' segments are under 3 px.
+        const kit::rect picture = picture_of(panel);
+        const f32 unit = picture.height() / 10.0f;
+        REQUIRE(2.0f * 3.14159f * 0.25f * unit / 32.0f < 3.0f);
+        // The pixels each ball's lines cover on the backdrop, in a square about it.
+        const testing::soft_raster raster = rasterise_last_frame(scope);
+        const auto covered = [&](f32 x) {
+            const math::vec2 centre = picture.centre() + math::vec2(x * unit, -3.0f * unit);
+            const f32 half = 0.5f * unit;
+            const core::rgba8 backdrop = raster.pixel(
+              static_cast<u32>(centre.x - half - 2.0f),
+              static_cast<u32>(centre.y - half - 2.0f)
+            );
+            usize count = 0;
+            for (u32 y = static_cast<u32>(centre.y - half); y < static_cast<u32>(centre.y + half); ++y) {
+                for (u32 x2 = static_cast<u32>(centre.x - half); x2 < static_cast<u32>(centre.x + half); ++x2) {
+                    const core::rgba8 pixel = raster.pixel(x2, y);
+                    const bool differs = pixel.r != backdrop.r || pixel.g != backdrop.g || pixel.b != backdrop.b;
+                    count += differs ? 1 : 0;
+                }
+            }
+            return count;
+        };
+        const usize solid = covered(-3.0f);
+        const usize dashed = covered(3.0f);
+        CAPTURE(solid);
+        CAPTURE(dashed);
+        REQUIRE(solid > 40);
+        CHECK(dashed > solid / 4);
+        CHECK(dashed * 4 < solid * 3);
+    }
+
+    TEST_CASE("regression - prelanding scene-2 lines out of view count, and the chip says what is left out") {
+        // The review: the line budget counted only the lines the view kept, so a big collision mesh mostly out of view
+        // was walked whole every frame; and a walk cut short left shapes out silently. Every line handed over counts
+        // now, and while Bounds or Physics leaves shapes out the stats chip says so.
+        editor_test::headless_editor editor = {};
+        const std::string first = add_centred_sprite(editor);
+        const std::filesystem::path models = editor.project_directory() / "assets" / "models";
+        std::filesystem::create_directories(models);
+        {
+            // A strip of 6000 triangles along x from the origin: 18000 edges, more than MAX_OVERLAY_LINES, though the
+            // view shows a few of them.
+            std::ofstream obj(models / "strip.obj");
+            for (u32 index = 0; index <= 3000; ++index) {
+                obj << "v " << index << " 0 0\nv " << index << " 1 0\n";
+            }
+            for (u32 index = 0; index < 3000; ++index) {
+                const u32 a = index * 2 + 1;
+                obj << "f " << a << " " << a + 2 << " " << a + 1 << "\nf " << a + 1 << " " << a + 2 << " " << a + 3
+                    << "\n";
+            }
+        }
+        const core::json::document imported =
+          editor.ok("asset.import", core::json::object({{"source", "models/strip.obj"}}));
+        const std::string ground = editor.create_entity("Ground");
+        (void) editor.ok(
+          "component.add",
+          core::json::object({
+            {"entity", ground},
+            {"type", "mesh_collider"},
+            {"value", core::json::object({{"mesh", std::string(imported.root()["uuid"].as_string())}})},
+          })
+        );
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.open", core::json::object({{"path", std::string(editor_test::TEST_SCENE)}}));
+        editor.pump(30);
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        editor.context().debug_draw().grid = false;
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto chip = [&]() {
+            draw_pinned(editor, panel, scope);
+            draw_pinned(editor, panel, scope);
+            return overlay_text(viewport_panel::STATS_KEY);
+        };
+        // Nothing on: no such line.
+        CHECK(chip().find("left out") == std::string::npos);
+        // Physics: the strip's edges run past the budget, so the walk is cut short and the chip says so.
+        // (A collision mesh loads with the scene that names it, on the jobs: a few frames may pass first.)
+        editor.context().debug_draw().physics = true;
+        std::string physics = chip();
+        for (int frame = 0; frame < 2000 && physics.find("left out") == std::string::npos; ++frame) {
+            editor.pump(1);
+            physics = chip();
+        }
+        CAPTURE(physics);
+        CHECK(physics.find("some colliders left out") != std::string::npos);
+        CHECK(panel.colliders_drawn() == 0);
+        // Bounds of a few sprites: whole, no line.
+        editor.context().debug_draw().physics = false;
+        editor.context().debug_draw().bounds = true;
+        CHECK(chip().find("left out") == std::string::npos);
+        CHECK(panel.bounds_drawn() == 1);
+        // 1400 sprites in view: 16800 edges, past the budget.
+        (void) editor.ok("entity.duplicate", core::json::object({{"entity", first}, {"count", 1400}}));
+        editor.pump(1);
+        CHECK(chip().find("some bounds left out") != std::string::npos);
+        CHECK(panel.bounds_drawn() < 1400);
+        // Both.
+        editor.context().debug_draw().physics = true;
+        CHECK(chip().find("some bounds and colliders left out") != std::string::npos);
+    }
+
+    TEST_CASE("viewport_panel - steady frames with Grid, Bounds and Physics on allocate nothing, in 2D and 3D") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = add_centred_sprite(editor);
+        (void) add_box_collider(editor, "Solid", math::vec3(-4.0f, 1.0f, 0.0f), false);
+        (void) add_box_collider(editor, "Trigger", math::vec3(4.0f, 1.0f, 0.0f), true);
+        editor.context().selection().set(guids_of(guid));
+        editor_context::debug_draw_flags &flags = editor.context().debug_draw();
+        flags.grid = true;
+        flags.bounds = true;
+        flags.physics = true;
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        for (const char *mode : {"2d", "3d"}) {
+            CAPTURE(mode);
+            (void) editor.ok("view.set_mode", core::json::object({{"mode", mode}}));
+            if (std::string_view(mode) == "3d") {
+                (void) editor.ok(
+                  "view.set_camera",
+                  core::json::object({
+                    {"position", core::json::array({0.0f, 6.0f, 10.0f})},
+                    {"target", core::json::array({0.0f, 0.0f, 0.0f})},
+                  })
+                );
+            }
+            for (int frame = 0; frame < 4; ++frame) {
+                draw_pinned(editor, panel, scope);
+            }
+            CONJURE_CHECK_NO_ALLOCATIONS(draw_pinned(editor, panel, scope));
+            CHECK(panel.grid_lines_drawn() > 0);
+            CHECK(panel.bounds_drawn() == 1);
+            CHECK(panel.colliders_drawn() == 2);
+        }
+    }
+
+    TEST_CASE("regression - real-window v13-2: where a collider meets its entity's bounds, the collider shows") {
+        // The real window: a flat box collider as large as its sprite was hidden under the Bounds overlay's muted
+        // outline. The overlays stack in the options strip's order, the bounds under the colliders.
+        editor_test::headless_editor editor = {};
+        const std::string cell = add_box_collider(editor, "Cell", math::vec3(0.0f), false);
+        (void) editor.ok(
+          "component.add",
+          core::json::object({
+            {"entity", cell},
+            {"type", "sprite"},
+            {"value", core::json::object({{"size", core::json::array({2.0f, 2.0f})}})},
+          })
+        );
+        (void) editor.ok(
+          "view.set_camera",
+          core::json::object({
+            {"position", core::json::array({0.0f, 0.0f, 10.0f})},
+            {"target", core::json::array({0.0f, 0.0f, 0.0f})},
+          })
+        );
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        (void) editor.ok("view.set_camera", core::json::object({{"orthographicHeight", 16.0f}}));
+        editor.pump(2);
+        // Autumn: its muted and its script are no other mark's.
+        use_theme(editor, "Autumn");
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        uiKit.kit().apply_theme(editor.context().themes().active());
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        const kit::rect picture = picture_of(panel);
+        // The sprite's 2 x 2 quad and the box's faces seen end on: one square, a unit being the picture's height / 16.
+        const f32 unit = picture.height() / 16.0f;
+        const kit::rect square = kit::rect::at(picture.centre() - math::vec2(unit), math::vec2(2.0f * unit));
+        const kit::rect around = square.inset(-3.0f);
+        const theme_colour &muted = token(kit::colour_token::MUTED);
+        const theme_colour &script = token(kit::colour_token::SCRIPT);
+        REQUIRE(vertices_in(panel, muted, around) == 0);
+        REQUIRE(vertices_in(panel, script, around) == 0);
+        editor.context().debug_draw().bounds = true;
+        editor.context().debug_draw().physics = true;
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.bounds_drawn() == 1);
+        CHECK(panel.colliders_drawn() == 1);
+        CHECK(kit_test::near(bounds_in(panel, muted, around), square, 1.5f));
+        CHECK(kit_test::near(bounds_in(panel, script, around), square, 1.5f));
+        // The order ImGui draws the window's triangles in (its commands' indices): the first and last of a colour.
+        struct drawn_span {
+            usize first = 0;
+            usize last = 0;
+        };
+        const auto drawn = [&panel, &around](const theme_colour &colour) {
+            const ImGuiWindow *window = panel_window(panel);
+            REQUIRE(window != nullptr);
+            const ImDrawList &list = *window->DrawList;
+            const ImU32 packed = IM_COL32(colour.r, colour.g, colour.b, colour.a);
+            std::optional<drawn_span> span = std::nullopt;
+            usize order = 0;
+            for (const ImDrawCmd &command : list.CmdBuffer) {
+                for (u32 element = 0; element < command.ElemCount; ++element) {
+                    const u32 index = command.VtxOffset + list.IdxBuffer[static_cast<int>(command.IdxOffset + element)];
+                    const ImDrawVert &vertex = list.VtxBuffer[static_cast<int>(index)];
+                    const bool inside = vertex.pos.x >= around.min.x && vertex.pos.x <= around.max.x &&
+                      vertex.pos.y >= around.min.y && vertex.pos.y <= around.max.y;
+                    if (vertex.col == packed && inside) {
+                        span = drawn_span{.first = span.has_value() ? span->first : order, .last = order};
+                    }
+                    ++order;
+                }
+            }
+            return span;
+        };
+        const std::optional<drawn_span> boundsDrawn = drawn(muted);
+        const std::optional<drawn_span> collidersDrawn = drawn(script);
+        REQUIRE(boundsDrawn.has_value());
+        REQUIRE(collidersDrawn.has_value());
+        // Every collider line after every bounds line: where they meet, the collider's shows.
+        CHECK(collidersDrawn->first > boundsDrawn->last);
+    }
+
+#endif
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+
+    TEST_CASE("viewport_panel - the camera frame's label keeps clear of the stats chip and the disc at any width") {
+        editor_test::headless_editor editor = {};
+        (void) add_centred_sprite(editor);
+        add_game_camera(editor);
+        // The editor's 2D view at 100 % on the game camera's spot: the game's 10 units are the picture's whole height.
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1600.0f, 900.0f));
+        editor_test::ui_kit uiKit;
+        usize labelled = 0;
+        for (f32 width = 260.0f; width <= 1600.0f; width += 37.0f) {
+            CAPTURE(width);
+            const math::vec2 size(width, 640.0f);
+            draw_at(editor, panel, scope, size);
+            draw_at(editor, panel, scope, size);
+            REQUIRE(panel.camera_frame_drawn());
+            if (!has_recorded(viewport_panel::CAMERA_FRAME_KEY)) {
+                continue;
+            }
+            ++labelled;
+            const kit::rect label = recorded(viewport_panel::CAMERA_FRAME_KEY).bounds;
+            const kit::rect picture = picture_of(panel);
+            CHECK(label.min.x >= picture.min.x);
+            CHECK(label.min.y >= picture.min.y);
+            CHECK(label.max.x <= picture.max.x);
+            CHECK(label.max.y <= picture.max.y);
+            for (const std::string_view key : {viewport_panel::STATS_KEY, viewport_panel::VIEW_AXES_KEY}) {
+                CAPTURE(key);
+                if (!has_recorded(key)) {
+                    continue;
+                }
+                const kit::rect overlay = recorded(key).bounds;
+                const bool meets = label.min.x < overlay.max.x && overlay.min.x < label.max.x &&
+                  label.min.y < overlay.max.y && overlay.min.y < label.max.y;
+                CHECK_FALSE(meets);
+            }
+        }
+        CHECK(labelled > 25);
+    }
+
+    TEST_CASE("regression - prelanding the camera frame's label at 100 % lies inside the frame, right of the chip") {
+        // The fixture's 2D view at 100 %: the game camera's frame is the picture's whole height, its top on the
+        // picture's, so no label fits above it. The label goes inside the frame, right of the stats chip, which in the
+        // real window grew over it (a wider second line with its GPU time).
+        editor_test::headless_editor editor = {};
+        (void) add_centred_sprite(editor);
+        add_game_camera(editor);
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1600.0f, 900.0f));
+        editor_test::ui_kit uiKit;
+        const math::vec2 size(996.0f, 509.0f);
+        draw_at(editor, panel, scope, size);
+        draw_at(editor, panel, scope, size);
+        REQUIRE(panel.camera_frame_drawn());
+        REQUIRE(has_recorded(viewport_panel::CAMERA_FRAME_KEY));
+        REQUIRE(has_recorded(viewport_panel::STATS_KEY));
+        const kit::rect picture = picture_of(panel);
+        const kit::rect label = recorded(viewport_panel::CAMERA_FRAME_KEY).bounds;
+        const kit::rect stats = recorded(viewport_panel::STATS_KEY).bounds;
+        const kit::rect dashes = bounds_in(panel, token(kit::colour_token::FRAME), picture.inset(-1.0f));
+        CHECK(recorded_text(viewport_panel::CAMERA_FRAME_KEY) == "Main, orthographic 10 units");
+        CHECK(std::abs(dashes.min.y - picture.min.y) <= 3.0f);
+        CHECK(label.min.x >= stats.max.x);
+        CHECK(label.min.y >= picture.min.y);
+        CHECK(label.min.y < stats.max.y);
+        CHECK(label.min.x > dashes.min.x);
+        // The frame's top and bottom edges lie under the play border, which shows whole over them: the marks end at
+        // its inner edge while it frames the picture. The border's two rows at the top and its inner row at the bottom
+        // (this test's floating window clips its last row of pixels, its own border).
+        const theme_colour &play = editor.context().themes().active().colours.play;
+        const testing::soft_raster raster = rasterise_last_frame(scope);
+        const u32 top = static_cast<u32>(picture.min.y);
+        const u32 bottom = static_cast<u32>(picture.max.y) - 2;
+        usize covered = 0;
+        for (u32 x = static_cast<u32>(dashes.min.x) + 1; x < static_cast<u32>(dashes.max.x); ++x) {
+            for (const u32 y : {top, top + 1, bottom}) {
+                const core::rgba8 pixel = raster.pixel(x, y);
+                covered += pixel.r == play.r && pixel.g == play.g && pixel.b == play.b ? 0 : 1;
+            }
+        }
+        CHECK(covered == 0);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("viewport_panel - the Game view and the renderer's debug draw never show Grid, Bounds or Physics") {
+        editor_test::picture_editor fixture = {};
+        fixture.use_window_renderer(true);
+        editor_context &context = fixture.context();
+        (void) fixture.add_camera("Main", core::json::document::object(), math::vec3(0.0f, 0.0f, 10.0f));
+        const core::json::document box = fixture.ok("entity.create", core::json::object({{"name", "Box"}}));
+        const std::string guid(box.root()["guid"].as_string());
+        (void) fixture.ok(
+          "component.add",
+          core::json::object({
+            {"entity", guid},
+            {"type", "sprite"},
+            {"value", core::json::object({{"size", core::json::array({2.0f, 2.0f})}})},
+          })
+        );
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+        (void) fixture.ok("component.add", core::json::object({{"entity", guid}, {"type", "box_collider"}}));
+#endif
+        // view.debug_draw turns the three on (the fixture is an --offscreen session, which has a viewport).
+        const core::json::document flags = fixture.ok(
+          "view.debug_draw",
+          core::json::object({{"grid", true}, {"bounds", true}, {"physics", true}})
+        );
+        CHECK(flags.root()["grid"].as_bool());
+        CHECK(flags.root()["bounds"].as_bool());
+        CHECK(flags.root()["physics"].as_bool());
+        (void) fixture.ok(
+          "view.set_camera",
+          core::json::object({
+            {"position", core::json::array({0.0f, 4.0f, 10.0f})},
+            {"target", core::json::array({0.0f, 0.0f, 0.0f})},
+          })
+        );
+        fixture.end_frame();
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        viewport_panel scenePanel = {};
+        game_panel gamePanel = {};
+        const auto frame = [&]() {
+            scenePanel.update(context);
+            gamePanel.update(context);
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame kitFrame(context);
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(400.0f, 400.0f), ImGuiCond_Always);
+                scenePanel.draw(context);
+                ImGui::SetNextWindowPos(ImVec2(400.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(400.0f, 400.0f), ImGuiCond_Always);
+                gamePanel.draw(context);
+            }
+            scope.end_frame();
+            fixture.end_frame();
+        };
+        for (int index = 0; index < 4; ++index) {
+            frame();
+        }
+        // The Scene view draws them, over its own picture.
+        CHECK(scenePanel.grid_lines_drawn() > 0);
+        CHECK(scenePanel.bounds_drawn() >= 1);
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+        CHECK(scenePanel.colliders_drawn() == 1);
+#endif
+        // The Game view draws none of their colours.
+        const theme &shown = context.themes().active();
+        const ImGuiWindow *game = ImGui::FindWindowByName(std::string(gamePanel.window_name()).c_str());
+        REQUIRE(game != nullptr);
+        for (const theme_colour &colour : {
+               shown.chrome.grid,
+               shown.chrome.gridMajor,
+               token(kit::colour_token::MUTED),
+               token(kit::colour_token::SCRIPT),
+             }) {
+            CAPTURE(to_string(colour));
+            CHECK(editor_test::count_vertices(game, colour) == 0);
+        }
+        // Nothing went through the renderer's debug draw, which every camera view draws (a scene camera's screenshot
+        // and an exported game too): no debug line was submitted or drawn.
+        REQUIRE(fixture.last_window_scene() != nullptr);
+        CHECK(fixture.last_window_scene()->debugDraw.empty());
+        CHECK(fixture.window_renderer().stats().debugVerticesDrawn == 0);
+        CHECK(fixture.engine_renderer().stats().debugVerticesDrawn == 0);
+        // view.debug_draw turns them off again, as the strip's checkboxes do.
+        (void) fixture.ok(
+          "view.debug_draw",
+          core::json::object({{"grid", false}, {"bounds", false}, {"physics", false}})
+        );
+        frame();
+        CHECK(scenePanel.grid_lines_drawn() == 0);
+        CHECK(scenePanel.bounds_drawn() == 0);
+        CHECK(scenePanel.colliders_drawn() == 0);
+    }
+
+#endif
+
+    TEST_CASE("viewport_panel - its tab shows the scene icon") {
+        const viewport_panel panel = {};
+        CHECK(panel.icon() == "tab.scene");
     }
 }

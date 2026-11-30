@@ -1,0 +1,167 @@
+#include "editor/ui/ui_forms.h"
+
+#include "conjure/editor/kit/containers.h"
+#include "conjure/editor/kit/controls.h"
+#include "conjure/editor/kit/fields.h"
+#include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/popups.h"
+
+#include <algorithm>
+
+namespace conjure::editor::ui::support {
+
+    namespace {
+        /// <summary>
+        /// A paragraph's widget: a passive LABEL that neither takes the keyboard focus nor needs a key.
+        /// </summary>
+        constexpr kit::widget_options PARAGRAPH_OPTIONS = {
+          .kind = kit::widget_kind::LABEL,
+          .interactive = false,
+          .focusable = false,
+        };
+
+        /// <summary>
+        /// Calls 'line' with each line of 'text' wrapped at 'width' (wrap_line_end), the spaces between them and any
+        /// empty line left out.
+        /// </summary>
+        template <typename LineFunction>
+        void for_each_line(
+          std::string_view text,
+          f32 width,
+          kit::type_role role,
+          const kit::text_metrics &metrics,
+          LineFunction &&line
+        ) {
+            std::string_view rest = text;
+            while (!rest.empty()) {
+                const usize start = rest.find_first_not_of(' ');
+                if (start == std::string_view::npos) {
+                    return;
+                }
+                rest.remove_prefix(start);
+                const usize end = wrap_line_end(rest, width, role, metrics);
+                if (end == 0) {
+                    // A line break with nothing before it: an empty line, left out.
+                    rest.remove_prefix(1);
+                    continue;
+                }
+                line(rest.substr(0, end));
+                rest.remove_prefix(end);
+                // The spaces after the line, then the line break that may have ended it.
+                const usize next = rest.find_first_not_of(' ');
+                if (next == std::string_view::npos) {
+                    return;
+                }
+                rest.remove_prefix(next);
+                if (rest.front() == '\n') {
+                    rest.remove_prefix(1);
+                }
+            }
+        }
+    }
+
+    usize wrap_line_end(std::string_view text, f32 width, kit::type_role role, const kit::text_metrics &metrics) {
+        const std::string_view segment = text.substr(0, text.find('\n'));
+        usize fitting = 0;
+        usize wordEnd = 0;
+        while (wordEnd < segment.size()) {
+            const usize wordStart = segment.find_first_not_of(' ', wordEnd);
+            if (wordStart == std::string_view::npos) {
+                break;
+            }
+            wordEnd = std::min(segment.find(' ', wordStart), segment.size());
+            // The first word stays on the line whatever its width: a line never holds nothing.
+            if (fitting != 0 && metrics.measure(role, segment.substr(0, wordEnd)).x > width) {
+                break;
+            }
+            fitting = wordEnd;
+        }
+        return fitting;
+    }
+
+    void paragraph(std::string_view text, kit::type_role role, kit::colour_token colour) {
+        kit::kit_context &kit = kit::require_kit();
+        const kit::text_metrics &metrics = kit.metrics();
+        const f32 width = std::max(0.0f, kit::available_width());
+        // Measured first, so the widget is as tall as its lines and as wide as the widest (at most the width).
+        usize lines = 0;
+        f32 widest = 0.0f;
+        for_each_line(text, width, role, metrics, [&](std::string_view line) {
+            ++lines;
+            widest = std::max(widest, std::min(metrics.measure(role, line).x, width));
+        });
+        if (lines == 0) {
+            return;
+        }
+        const f32 lineHeight = metrics.measure(role, std::string_view()).y;
+        kit::widget_scope scope({}, math::vec2(widest, lineHeight * static_cast<f32>(lines)), PARAGRAPH_OPTIONS);
+        const kit::colour_token shown = scope.disabled() ? kit::colour_token::DISABLED_TEXT : colour;
+        scope.describe(kit::colour_token::CLEAR, kit::colour_token::CLEAR, shown, role);
+        if (!scope.visible()) {
+            return;
+        }
+        const kit::painter paint = scope.paint();
+        const f32 left = scope.bounds().min.x;
+        f32 top = scope.bounds().min.y;
+        for_each_line(text, width, role, metrics, [&](std::string_view line) {
+            const f32 lineWidth = std::min(metrics.measure(role, line).x, width);
+            paint.text_in(role, kit::rect::at(math::vec2(left, top), math::vec2(lineWidth, lineHeight)), shown, line);
+            top += lineHeight;
+        });
+    }
+
+    void section_note(kit::property_section &section, std::string_view text, kit::colour_token colour) {
+        const kit::kit_context &kit = kit::require_kit();
+        const kit::text_metrics &metrics = kit.metrics();
+        const f32 padding = kit.tokens().px(kit::metric::PAD_CONTROL);
+        const f32 width = std::max(1.0f, section.header().width() - 2.0f * padding);
+        const f32 lineHeight = metrics.measure(kit::type_role::CAPTION, std::string_view()).y;
+        usize lines = 0;
+        for_each_line(text, width, kit::type_role::CAPTION, metrics, [&lines](std::string_view) {
+            ++lines;
+        });
+        if (lines == 0) {
+            return;
+        }
+        const kit::rect area = section.place(math::vec2(0.0f, lineHeight * static_cast<f32>(lines)));
+        f32 top = area.min.y;
+        for_each_line(text, width, kit::type_role::CAPTION, metrics, [&](std::string_view shown) {
+            const kit::rect line{math::vec2(area.min.x, top), math::vec2(area.max.x, top + lineHeight)};
+            kit::label({shown, kit::type_role::CAPTION, colour}, line);
+            if (kit::cuts_text(metrics.measure(kit::type_role::CAPTION, shown).x, line.width())) {
+                // A word wider than the body: the line is cut, so the note reads whole in its tooltip.
+                (void) kit::tooltip(text);
+            }
+            top += lineHeight;
+        });
+    }
+
+    void problem_line(std::string_view text) {
+        if (text.empty()) {
+            return;
+        }
+        paragraph(text, kit::type_role::BODY, kit::colour_token::ERR);
+    }
+
+    void hint_line(std::string_view text) {
+        paragraph(text, kit::type_role::BODY, kit::colour_token::MUTED);
+    }
+
+    kit::edit_result labelled_field(
+      std::string_view key,
+      std::string_view label,
+      std::string &value,
+      std::string_view placeholder,
+      kit::type_role role,
+      bool takeFocus
+    ) {
+        kit::label({.text = label, .role = kit::type_role::BODY, .colour = kit::colour_token::MUTED});
+        const kit::text_field_props props = {
+          .placeholder = placeholder,
+          .role = role,
+          .height = kit::field_height::REGULAR,
+          .takeFocus = takeFocus,
+        };
+        return kit::text_field(key, value, props);
+    }
+}

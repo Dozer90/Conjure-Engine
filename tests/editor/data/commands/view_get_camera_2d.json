@@ -1,0 +1,29 @@
+{
+  "setup": [
+    {
+      "cmd": "view.set_mode",
+      "args": {
+        "mode": "2d"
+      }
+    },
+    {
+      "cmd": "view.set_camera",
+      "args": {
+        "orthographicHeight": 4
+      }
+    }
+  ],
+  "request": {
+    "cmd": "view.get_camera",
+    "args": {}
+  },
+  "expect": {
+    "ok": true,
+    "result": {
+      "mode": "2d",
+      "orthographic": true,
+      "orthographicHeight": 4,
+      "zoom": 250
+    }
+  }
+}

@@ -1,0 +1,42 @@
+---
+kind: struct
+---
+
+[Editor](../../../../../editor.md) → [User Interface](../../../../user-interface.md) → [ai_session_panel.h](../ai-session-panel.md)
+
+# ui::transcript_line
+<!-- doc-template:type -->
+
+|---|---|
+| Type | Struct |
+| Namespace | `conjure::editor::ui` |
+| Include File Path | `engine/include/conjure/editor/ui/panels/ai_session_panel.h` |
+| Source File Path | `engine/src/editor/ui/panels/ai_session_panel.cpp` |
+| API ↗ | [The workspace UI](../../../../../../api/editor/workspace-ui.md) |
+
+## Syntax
+
+```cpp
+struct transcript_line
+```
+
+
+
+
+
+
+
+## Variables
+
+<table class="variable-table">
+<thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td>public</td><td><code class="signature">kind</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">level</code></td><td><code class="signature"><a href="../../../../../engine/core/log.html#symbol-log-level">core::log_level</a></code></td><td><code class="signature">core::<wbr>log_<wbr>level::<wbr>INFO</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">text</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+</tbody>
+</table>
+
+<!-- doc-content:notes:start -->
+
+<!-- doc-content:notes:end -->

@@ -1,0 +1,805 @@
+#include "conjure/testing/doctest.h"
+
+#include "editor_test_support.h"
+
+#include "conjure/testing/log_capture.h"
+#include "conjure/testing/temp_directory.h"
+
+#include "conjure/core/json/document.h"
+#include "conjure/core/log.h"
+#include "conjure/core/types.h"
+#include "conjure/editor/builtin_commands.h"
+#include "conjure/editor/command_registry.h"
+#include "conjure/editor/editor_command.h"
+#include "conjure/editor/editor_context.h"
+#include "conjure/editor/editor_error.h"
+#include "conjure/editor/editor_ui_host.h"
+#include "conjure/editor/protocol/protocol_message.h"
+#include "conjure/editor/theme.h"
+#include "conjure/editor/theme_library.h"
+#include "conjure/editor/user_settings.h"
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+// The editor.theme.* commands and the theme half of editor_context (docs/design/04_editor.md D18, 3.15, 4.4): list,
+// get, set, save and delete through the dispatcher of a headless editor, theme.changed, the UI host's refresh, the
+// user settings file, the folder watch driven by tick() and the theme surviving a project.open restart; and the other
+// per-user preferences, editor.preferences.get and editor.preferences.set (04b 3.16.2, the code ligatures). A fake UI
+// host stands in for the UI layer; every user configuration folder is the editor's scratch one.
+
+using namespace conjure;
+using namespace conjure::editor;
+
+namespace {
+    /// <summary>
+    /// Counts the theme refreshes the UI layer would apply.
+    /// </summary>
+    class refresh_counter final : public editor_ui_host {
+        private:
+            u32 mThemeRefreshes = 0;
+
+        public:
+            refresh_counter() = default;
+            ~refresh_counter() override = default;
+
+        public:
+            void request_layout_reset() override {}
+
+            void request_theme_refresh() override {
+                ++mThemeRefreshes;
+            }
+
+            [[nodiscard]] u32 theme_refreshes() const noexcept {
+                return mThemeRefreshes;
+            }
+    };
+
+    /// <summary>
+    /// Registers a host for the lifetime of a case and forgets it again, as the UI layer does on detach.
+    /// </summary>
+    class registered_host {
+        private:
+            editor_context &mContext;
+
+        public:
+            refresh_counter host = {};
+
+        public:
+            explicit registered_host(editor_context &context) :
+                mContext(context) {
+                mContext.set_ui_host(&host);
+            }
+
+            ~registered_host() {
+                mContext.set_ui_host(nullptr);
+            }
+
+            registered_host(const registered_host &) = delete;
+            registered_host &operator=(const registered_host &) = delete;
+    };
+
+    [[nodiscard]] theme user_theme(std::string_view name, std::string_view prefab = "#5aa2fe") {
+        theme value = builtin_themes().front();
+        value.name = std::string(name);
+        const std::optional<theme_colour> parsed = parse_theme_colour(prefab);
+        REQUIRE(parsed.has_value());
+        value.colours.prefab = *parsed;
+        return value;
+    }
+
+    [[nodiscard]] std::filesystem::path themes_folder(editor_test::headless_editor &editor) {
+        return editor.context().user_config_directory() / THEME_FOLDER_NAME;
+    }
+
+    void write_file(const std::filesystem::path &file, std::string_view text) {
+        std::error_code ignored = {};
+        std::filesystem::create_directories(file.parent_path(), ignored);
+        std::ofstream output(file, std::ios::binary | std::ios::trunc);
+        REQUIRE_MESSAGE(output.is_open(), file.generic_string());
+        output.write(text.data(), static_cast<std::streamsize>(text.size()));
+    }
+
+    void write_theme(editor_test::headless_editor &editor, std::string_view fileName, const theme &value) {
+        write_file(themes_folder(editor) / fileName, serialise_theme(value));
+    }
+
+    /// <summary>
+    /// Moves a file's write time an hour on, so the watch sees a change whatever the file system's time resolution.
+    /// </summary>
+    void touch_later(const std::filesystem::path &file) {
+        std::error_code error = {};
+        const std::filesystem::file_time_type stamp = std::filesystem::last_write_time(file, error);
+        REQUIRE_FALSE(error);
+        std::filesystem::last_write_time(file, stamp + std::chrono::hours(1), error);
+        REQUIRE_FALSE(error);
+    }
+
+    [[nodiscard]] std::vector<std::string> theme_events(const editor_test::headless_editor &editor) {
+        std::vector<std::string> active = {};
+        for (const protocol_event &event : editor.events()) {
+            if (event.name == "theme.changed") {
+                active.emplace_back(event.data.root()["active"].as_string());
+            }
+        }
+        return active;
+    }
+
+    [[nodiscard]] std::optional<editor_user_settings> settings_file(editor_test::headless_editor &editor) {
+        const std::filesystem::path file = editor.context().user_config_directory() / USER_SETTINGS_FILE_NAME;
+        if (!std::filesystem::exists(file)) {
+            return std::nullopt;
+        }
+        core::result<editor_user_settings> parsed = parse_user_settings(editor_test::read_text_file(file));
+        REQUIRE(parsed.has_value());
+        return std::move(parsed).value();
+    }
+
+    [[nodiscard]] std::optional<core::json::value> find_row(const core::json::document &list, std::string_view name) {
+        for (const core::json::value entry : list.root()["themes"]) {
+            if (entry["name"].as_string() == name) {
+                return entry;
+            }
+        }
+        return std::nullopt;
+    }
+
+    /// <summary>
+    /// How many WARN messages hold 'text' (a headless editor may warn about other things while it starts).
+    /// </summary>
+    [[nodiscard]] usize warnings_about(editor_test::headless_editor &editor, std::string_view text) {
+        usize count = 0;
+        for (const testing::captured_log_entry &entry : editor.log().entries()) {
+            if (entry.level == core::log_level::WARN && entry.text.find(text) != std::string::npos) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    /// <summary>
+    /// The arguments of editor.preferences.set that switch the code ligatures.
+    /// </summary>
+    [[nodiscard]] core::json::document ligatures(bool enabled) {
+        return core::json::object({{"codeLigatures", enabled}});
+    }
+
+    [[nodiscard]] core::json::document dim_theme_document(std::string_view name) {
+        return core::json::object({
+          {"name", name},
+          {"colours", core::json::object({{"text", "#5a5f68"}})},
+        });
+    }
+}
+
+TEST_SUITE("editor/commands_theme") {
+
+    /*-------------------------------------------------------------------*/
+    // editor.theme.list / editor.theme.get
+
+    TEST_CASE("editor.theme.list - lists the built-ins and the user themes with their problems") {
+        editor_test::headless_editor editor = {};
+        write_theme(editor, "mine.conjure-theme.json", user_theme("Mine"));
+        write_file(themes_folder(editor) / "dim.conjure-theme.json", dim_theme_document("Dim").to_string());
+        CHECK(editor.context().rescan_themes());
+
+        const core::json::document list = editor.ok("editor.theme.list");
+        CHECK(list.root()["active"].as_string() == "Midnight");
+        CHECK(list.root()["requested"].as_string() == "Midnight");
+        REQUIRE(list.root()["themes"].size() == builtin_themes().size() + 2);
+        const core::json::value first = list.root()["themes"][0];
+        CHECK(first["name"].as_string() == "Midnight");
+        CHECK(first["builtIn"].as_bool());
+        CHECK(first["valid"].as_bool());
+        CHECK_FALSE(first.contains("file"));
+        CHECK_FALSE(first.contains("problems"));
+
+        const std::optional<core::json::value> mine = find_row(list, "Mine");
+        REQUIRE(mine.has_value());
+        CHECK_FALSE((*mine)["builtIn"].as_bool(true));
+        CHECK((*mine)["valid"].as_bool());
+        CHECK((*mine)["file"].as_string() == "mine.conjure-theme.json");
+        const std::optional<core::json::value> dim = find_row(list, "Dim");
+        REQUIRE(dim.has_value());
+        CHECK_FALSE((*dim)["valid"].as_bool(true));
+        REQUIRE((*dim)["problems"].size() == 3);
+        CHECK((*dim)["problems"][0]["rule"].as_string() == "contrast");
+        CHECK((*dim)["problems"][0]["path"].as_string() == "colours.text");
+    }
+
+    TEST_CASE("editor.theme.get - a theme document by name, or the active theme") {
+        editor_test::headless_editor editor = {};
+        const core::json::document ocean = editor.ok("editor.theme.get", core::json::object({{"name", "deep ocean"}}));
+        CHECK(ocean.root()["name"].as_string() == "Deep Ocean");
+        CHECK(ocean.root()["builtIn"].as_bool());
+        CHECK(ocean.root()["valid"].as_bool());
+        CHECK(ocean.root()["problems"].size() == 0);
+        // The document is a complete theme file: it reads back as the built-in.
+        const theme_parse_result parsed = parse_theme(ocean.root()["theme"]);
+        REQUIRE(parsed.ok());
+        CHECK(parsed.value == *find_builtin_theme("Deep Ocean"));
+
+        const core::json::document active = editor.ok("editor.theme.get");
+        CHECK(active.root()["name"].as_string() == "Midnight");
+        CHECK(active.root()["theme"]["colours"]["accent"].as_string() == "#4c8dff");
+
+        write_file(themes_folder(editor) / "broken.conjure-theme.json", "{ not json");
+        (void) editor.context().rescan_themes();
+        const core::json::document broken = editor.ok("editor.theme.get", core::json::object({{"name", "broken"}}));
+        CHECK_FALSE(broken.root()["valid"].as_bool(true));
+        CHECK(broken.root()["theme"].is_null());
+        CHECK(broken.root()["file"].as_string() == "broken.conjure-theme.json");
+        CHECK(broken.root()["problems"][0]["rule"].as_string() == "document");
+
+        const protocol_response unknown = editor.send("editor.theme.get", core::json::object({{"name", "Nope"}}));
+        REQUIRE_FALSE(unknown.ok);
+        CHECK(unknown.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(unknown.errorMessage == "args.name: there is no theme named 'Nope'");
+        CHECK(unknown.errorDetails.root()["themes"].size() == builtin_themes().size() + 1);
+    }
+
+    /*-------------------------------------------------------------------*/
+    // editor.theme.set
+
+    TEST_CASE("editor.theme.set - chooses a theme, saves the choice and announces it") {
+        editor_test::headless_editor editor = {};
+        registered_host registered(editor.context());
+        const u64 revision = editor.context().revision();
+        const usize history = editor.context().undo().size();
+        editor.clear_events();
+
+        const core::json::document set = editor.ok("editor.theme.set", core::json::object({{"name", "autumn"}}));
+        CHECK(set.root()["active"].as_string() == "Autumn");
+        CHECK(set.root()["persisted"].as_bool());
+        CHECK(editor.context().themes().active() == *find_builtin_theme("Autumn"));
+        CHECK(editor.context().user_settings().activeTheme == "Autumn");
+        const std::optional<editor_user_settings> stored = settings_file(editor);
+        REQUIRE(stored.has_value());
+        CHECK(stored->activeTheme == "Autumn");
+        CHECK(theme_events(editor) == std::vector<std::string>{"Autumn"});
+        CHECK(registered.host.theme_refreshes() == 1);
+
+        // Choosing the theme that shows changes nothing, so nothing is announced.
+        (void) editor.ok("editor.theme.set", core::json::object({{"name", "Autumn"}}));
+        CHECK(theme_events(editor).size() == 1);
+        CHECK(registered.host.theme_refreshes() == 1);
+        // Per-user UI state: no revision, no undo entry.
+        CHECK(editor.context().revision() == revision);
+        CHECK(editor.context().undo().size() == history);
+    }
+
+    TEST_CASE("editor.theme.set - refuses unknown and invalid themes, and needs the UI") {
+        editor_test::headless_editor editor = {};
+        write_file(themes_folder(editor) / "dim.conjure-theme.json", dim_theme_document("Dim").to_string());
+        (void) editor.context().rescan_themes();
+
+        // Headless: a theme that could be chosen is NOT_AVAILABLE, a wrong argument is still INVALID_ARGS.
+        const protocol_error_code headless = editor.fail("editor.theme.set", core::json::object({{"name", "Aurora"}}));
+        CHECK(headless == protocol_error_code::NOT_AVAILABLE);
+        const protocol_error_code unknown = editor.fail("editor.theme.set", core::json::object({{"name", "Nope"}}));
+        CHECK(unknown == protocol_error_code::INVALID_ARGS);
+
+        registered_host registered(editor.context());
+        const protocol_response dim = editor.send("editor.theme.set", core::json::object({{"name", "dim"}}));
+        REQUIRE_FALSE(dim.ok);
+        CHECK(dim.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(dim.errorMessage.starts_with("args.name: the theme 'Dim' cannot be applied: colours.text:"));
+        CHECK(dim.errorDetails.root()["problems"].size() == 3);
+        CHECK(editor.fail("editor.theme.set", core::json::document::object()) == protocol_error_code::INVALID_ARGS);
+        CHECK(editor.fail("editor.theme.set", core::json::object({{"name", "Aurora"}, {"extra", 1}})) ==
+              protocol_error_code::INVALID_ARGS);
+
+        CHECK(editor.context().themes().active().name == "Midnight");
+        CHECK(registered.host.theme_refreshes() == 0);
+        CHECK_FALSE(settings_file(editor).has_value());
+    }
+
+    TEST_CASE("editor.theme.set - without a user configuration folder the choice lasts for the session") {
+        editor_test::headless_editor editor = {};
+        registered_host registered(editor.context());
+        editor.context().set_user_config_directory({});
+        const core::json::document set = editor.ok("editor.theme.set", core::json::object({{"name", "Synthwave"}}));
+        CHECK(set.root()["active"].as_string() == "Synthwave");
+        CHECK_FALSE(set.root()["persisted"].as_bool(true));
+        CHECK(editor.context().user_settings().activeTheme == "Synthwave");
+        CHECK(registered.host.theme_refreshes() == 1);
+    }
+
+    TEST_CASE("editor.theme.set - a settings file that cannot be written keeps the choice for the session") {
+        editor_test::headless_editor editor = {};
+        registered_host registered(editor.context());
+        editor.clear_events();
+        // A folder where the settings file belongs: it can be neither read nor written.
+        const std::filesystem::path settings = editor.context().user_config_directory() / USER_SETTINGS_FILE_NAME;
+        std::error_code error = {};
+        REQUIRE(std::filesystem::create_directories(settings, error));
+
+        const core::json::document set = editor.ok("editor.theme.set", core::json::object({{"name", "Autumn"}}));
+        CHECK(set.root()["active"].as_string() == "Autumn");
+        CHECK_FALSE(set.root()["persisted"].as_bool(true));
+        CHECK(editor.context().themes().active() == *find_builtin_theme("Autumn"));
+        CHECK(editor.context().user_settings().activeTheme == "Autumn");
+        CHECK(warnings_about(editor, "themes: the choice of 'Autumn' could not be saved") == 1);
+        CHECK(warnings_about(editor, "it lasts for this session") == 1);
+        CHECK(theme_events(editor) == std::vector<std::string>{"Autumn"});
+        CHECK(registered.host.theme_refreshes() == 1);
+        CHECK(std::filesystem::is_directory(settings));
+    }
+
+    /*-------------------------------------------------------------------*/
+    // editor.theme.save
+
+    TEST_CASE("editor.theme.save - validates, writes a user theme and lists it") {
+        editor_test::headless_editor editor = {};
+        editor.clear_events();
+        const core::json::document saved = editor.ok(
+          "editor.theme.save",
+          core::json::object({{"theme", core::json::object({{"name", "Ocean Copy"}, {"base", "Deep Ocean"}})}})
+        );
+        CHECK(saved.root()["name"].as_string() == "Ocean Copy");
+        CHECK(saved.root()["file"].as_string() == "ocean-copy.conjure-theme.json");
+        // 'active' is the active theme, as in the other theme commands: here not the saved one.
+        CHECK(saved.root()["active"].as_string() == "Midnight");
+        // Written complete: the file never depends on its base.
+        const std::filesystem::path file = themes_folder(editor) / "ocean-copy.conjure-theme.json";
+        const theme_parse_result written = parse_theme(editor_test::read_text_file(file));
+        REQUIRE(written.ok());
+        // Deep Ocean's roles; the five optional ones, which the request left out, derived from them (04b 3.16.2).
+        theme_colours expected = find_builtin_theme("Deep Ocean")->colours;
+        const theme_derived_roles derived = derive_theme_roles(*find_builtin_theme("Deep Ocean"));
+        expected.prefabSoft = derived.prefabSoft;
+        expected.prefabLine = derived.prefabLine;
+        expected.overlay = derived.overlay;
+        expected.statusDim = derived.statusDim;
+        expected.frame = derived.frame;
+        CHECK(written.value.colours == expected);
+        CHECK(written.value.base == "Deep Ocean");
+        REQUIRE(editor.context().themes().find("ocean copy") != nullptr);
+        // Not the active theme: nothing to announce.
+        CHECK(theme_events(editor).empty());
+
+        // A name argument saves a copy under that name.
+        const core::json::document copy = editor.ok(
+          "editor.theme.save",
+          core::json::object({{"theme", editor.ok("editor.theme.get").root()["theme"]}, {"name", "My Midnight"}})
+        );
+        CHECK(copy.root()["name"].as_string() == "My Midnight");
+        CHECK(copy.root()["file"].as_string() == "my-midnight.conjure-theme.json");
+        CHECK(editor.context().themes().find("My Midnight")->value.colours == builtin_themes().front().colours);
+    }
+
+    TEST_CASE("editor.theme.save - saving the active theme announces its new values") {
+        editor_test::headless_editor editor = {};
+        registered_host registered(editor.context());
+        CONJURE_REQUIRE_OK(editor.context().themes().save(user_theme("Mine")));
+        (void) editor.context().rescan_themes();
+        (void) editor.ok("editor.theme.set", core::json::object({{"name", "Mine"}}));
+        editor.clear_events();
+        const u32 refreshes = registered.host.theme_refreshes();
+
+        const core::json::document saved = editor.ok(
+          "editor.theme.save",
+          core::json::object({{"theme", theme_to_json(user_theme("Mine", "#5aa2f0"))}})
+        );
+        CHECK(saved.root()["active"].as_string() == "Mine");
+        CHECK(theme_events(editor) == std::vector<std::string>{"Mine"});
+        CHECK(registered.host.theme_refreshes() == refreshes + 1);
+        CHECK(editor.context().themes().active() == user_theme("Mine", "#5aa2f0"));
+    }
+
+    TEST_CASE("editor.theme.save - refuses invalid themes, built-in names and a missing folder") {
+        editor_test::headless_editor editor = {};
+
+        const protocol_response malformed = editor.send(
+          "editor.theme.save",
+          core::json::object({
+            {"theme", core::json::object({{"name", "Bad"}, {"colours", core::json::object({{"text", "red"}})}})},
+          })
+        );
+        REQUIRE_FALSE(malformed.ok);
+        CHECK(malformed.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(malformed.errorMessage.starts_with("args.theme.colours.text: 'red' is not a colour"));
+        CHECK(malformed.errorDetails.root()["problems"][0]["path"].as_string() == "args.theme.colours.text");
+
+        const protocol_response dim = editor.send(
+          "editor.theme.save",
+          core::json::object({{"theme", dim_theme_document("Dim")}})
+        );
+        REQUIRE_FALSE(dim.ok);
+        CHECK(dim.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(dim.errorDetails.root()["problems"].size() == 3);
+        CHECK(dim.errorDetails.root()["problems"][0]["rule"].as_string() == "contrast");
+        CHECK(dim.errorMessage.find("and 2 more problems") != std::string::npos);
+
+        const protocol_response renamedBadly = editor.send(
+          "editor.theme.save",
+          core::json::object({{"theme", core::json::object({{"name", "Fine"}})}, {"name", " Spaced"}})
+        );
+        REQUIRE_FALSE(renamedBadly.ok);
+        CHECK(renamedBadly.errorMessage.starts_with("args.name: "));
+
+        const protocol_response builtIn = editor.send(
+          "editor.theme.save",
+          core::json::object({{"theme", core::json::object({{"name", "aurora"}})}})
+        );
+        REQUIRE_FALSE(builtIn.ok);
+        CHECK(builtIn.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(builtIn.errorMessage.ends_with("built-in themes are read-only; save a copy under another name"));
+        CHECK(editor.fail(
+          "editor.theme.save",
+          core::json::object({{"theme", core::json::object({{"name", "Fine"}})}, {"name", "Midnight"}})
+        ) == protocol_error_code::INVALID_ARGS);
+        CHECK(editor.fail("editor.theme.save", core::json::document::object()) == protocol_error_code::INVALID_ARGS);
+        CHECK(editor.fail("editor.theme.save", core::json::object({{"theme", "Midnight"}})) ==
+              protocol_error_code::INVALID_ARGS);
+        CHECK_FALSE(std::filesystem::exists(themes_folder(editor)));
+
+        editor.context().set_user_config_directory({});
+        const core::json::document fine = core::json::object({{"theme", core::json::object({{"name", "Fine"}})}});
+        CHECK(editor.fail("editor.theme.save", fine) == protocol_error_code::NOT_AVAILABLE);
+    }
+
+    TEST_CASE("regression - editor.theme.save a bad name argument moves only the name problem to args.name") {
+        // The whole list used to take the name argument's prefix, so a contrast problem read args.colours.text.
+        editor_test::headless_editor editor = {};
+        const protocol_response saved = editor.send(
+          "editor.theme.save",
+          core::json::object({{"theme", dim_theme_document("Fine")}, {"name", " Spaced"}})
+        );
+        REQUIRE_FALSE(saved.ok);
+        CHECK(saved.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(saved.errorMessage.starts_with("args.name: begins or ends with a space"));
+        const core::json::value problems = saved.errorDetails.root()["problems"];
+        REQUIRE(problems.size() == 4);
+        CHECK(problems[0]["rule"].as_string() == "name");
+        CHECK(problems[0]["path"].as_string() == "args.name");
+        for (usize index = 1; index < problems.size(); ++index) {
+            CAPTURE(index);
+            CHECK(problems[index]["rule"].as_string() == "contrast");
+            CHECK(problems[index]["path"].as_string() == "args.theme.colours.text");
+        }
+
+        // Without the name argument the name problem is the theme's own.
+        const protocol_response unnamed = editor.send(
+          "editor.theme.save",
+          core::json::object({{"theme", dim_theme_document(" Spaced")}})
+        );
+        REQUIRE_FALSE(unnamed.ok);
+        CHECK(unnamed.errorMessage.starts_with("args.theme.name: begins or ends with a space"));
+        CHECK(unnamed.errorDetails.root()["problems"][1]["path"].as_string() == "args.theme.colours.text");
+    }
+
+    /*-------------------------------------------------------------------*/
+    // editor.theme.delete
+
+    TEST_CASE("editor.theme.save - a themes folder that cannot be written is an IO_ERROR") {
+        editor_test::headless_editor editor = {};
+        write_file(themes_folder(editor), "a file where the themes folder should be");
+        (void) editor.context().rescan_themes();
+        const protocol_response saved = editor.send(
+          "editor.theme.save",
+          core::json::object({{"theme", core::json::object({{"name", "Nowhere"}})}})
+        );
+        REQUIRE_FALSE(saved.ok);
+        CHECK(saved.errorCode == protocol_error_code::IO_ERROR);
+        CHECK(saved.errorMessage.starts_with("the theme 'Nowhere' could not be saved: "));
+        CHECK(editor.context().themes().find("Nowhere") == nullptr);
+    }
+
+    TEST_CASE("editor.theme.delete - deletes a user theme, and the chosen one gives way to Midnight") {
+        editor_test::headless_editor editor = {};
+        registered_host registered(editor.context());
+        (void) editor.ok("editor.theme.save", core::json::object({{"theme", theme_to_json(user_theme("Doomed"))}}));
+        (void) editor.ok("editor.theme.set", core::json::object({{"name", "Doomed"}}));
+        REQUIRE(editor.context().themes().active().name == "Doomed");
+        editor.clear_events();
+
+        const core::json::document deleted = editor.ok("editor.theme.delete", core::json::object({{"name", "doomed"}}));
+        CHECK(deleted.root()["name"].as_string() == "Doomed");
+        CHECK(deleted.root()["file"].as_string() == "doomed.conjure-theme.json");
+        CHECK(deleted.root()["active"].as_string() == "Midnight");
+        CHECK_FALSE(std::filesystem::exists(themes_folder(editor) / "doomed.conjure-theme.json"));
+        CHECK(editor.context().user_settings().activeTheme == "Midnight");
+        CHECK(settings_file(editor)->activeTheme == "Midnight");
+        CHECK(theme_events(editor) == std::vector<std::string>{"Midnight"});
+
+        // Deleting a theme that is not the chosen one leaves the choice alone.
+        (void) editor.ok("editor.theme.save", core::json::object({{"theme", theme_to_json(user_theme("Spare"))}}));
+        (void) editor.ok("editor.theme.set", core::json::object({{"name", "Aurora"}}));
+        (void) editor.ok("editor.theme.delete", core::json::object({{"name", "Spare"}}));
+        CHECK(editor.context().themes().active().name == "Aurora");
+        CHECK(settings_file(editor)->activeTheme == "Aurora");
+
+        CHECK(editor.fail("editor.theme.delete", core::json::object({{"name", "High Contrast"}})) ==
+              protocol_error_code::INVALID_ARGS);
+        const protocol_response unknown = editor.send("editor.theme.delete", core::json::object({{"name", "Spare"}}));
+        REQUIRE_FALSE(unknown.ok);
+        CHECK(unknown.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(unknown.errorDetails.root()["themes"].size() == 0);
+    }
+
+    TEST_CASE("editor.theme.delete - a theme file that cannot be removed is an IO_ERROR") {
+        editor_test::headless_editor editor = {};
+        registered_host registered(editor.context());
+        (void) editor.ok("editor.theme.save", core::json::object({{"theme", theme_to_json(user_theme("Stuck"))}}));
+        (void) editor.ok("editor.theme.set", core::json::object({{"name", "Stuck"}}));
+        // A folder that is not empty where the file was, which the library has not listed yet.
+        const std::filesystem::path file = themes_folder(editor) / "stuck.conjure-theme.json";
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(file, error));
+        write_file(file / "keep.txt", "keeps the folder from being removed");
+        editor.clear_events();
+        const u32 refreshes = registered.host.theme_refreshes();
+
+        const protocol_response deleted = editor.send("editor.theme.delete", core::json::object({{"name", "stuck"}}));
+        REQUIRE_FALSE(deleted.ok);
+        CHECK(deleted.errorCode == protocol_error_code::IO_ERROR);
+        CHECK(deleted.errorMessage.starts_with("the theme 'Stuck' could not be deleted: "));
+        // Nothing changed: the theme is listed, still chosen and still shown.
+        CHECK(editor.context().themes().find("Stuck") != nullptr);
+        CHECK(editor.context().themes().active().name == "Stuck");
+        CHECK(editor.context().user_settings().activeTheme == "Stuck");
+        CHECK(settings_file(editor)->activeTheme == "Stuck");
+        CHECK(theme_events(editor).empty());
+        CHECK(registered.host.theme_refreshes() == refreshes);
+        CHECK(std::filesystem::is_directory(file));
+    }
+
+    TEST_CASE("editor.theme.delete - the chosen theme gives way to Midnight when the settings cannot be written") {
+        editor_test::headless_editor editor = {};
+        registered_host registered(editor.context());
+        (void) editor.ok("editor.theme.save", core::json::object({{"theme", theme_to_json(user_theme("Doomed"))}}));
+        (void) editor.ok("editor.theme.set", core::json::object({{"name", "Doomed"}}));
+        REQUIRE(settings_file(editor)->activeTheme == "Doomed");
+        // The settings file replaced by a folder: the choice of Midnight cannot be saved.
+        const std::filesystem::path settings = editor.context().user_config_directory() / USER_SETTINGS_FILE_NAME;
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(settings, error));
+        REQUIRE(std::filesystem::create_directories(settings, error));
+        editor.clear_events();
+
+        const core::json::document deleted = editor.ok("editor.theme.delete", core::json::object({{"name", "doomed"}}));
+        CHECK(deleted.root()["active"].as_string() == "Midnight");
+        CHECK_FALSE(std::filesystem::exists(themes_folder(editor) / "doomed.conjure-theme.json"));
+        CHECK(editor.context().user_settings().activeTheme == "Midnight");
+        CHECK(warnings_about(editor, "themes: the choice of 'Midnight' could not be saved") == 1);
+        CHECK(theme_events(editor) == std::vector<std::string>{"Midnight"});
+        CHECK(std::filesystem::is_directory(settings));
+    }
+
+    TEST_CASE("editor.theme commands - are per-user UI state, never edits") {
+        command_registry registry = {};
+        register_builtin_commands(registry);
+        for (const std::string_view name : {
+               "editor.theme.list", "editor.theme.get", "editor.theme.set", "editor.theme.save", "editor.theme.delete",
+             }) {
+            CAPTURE(name);
+            const command_descriptor *descriptor = registry.find(name);
+            REQUIRE(descriptor != nullptr);
+            CHECK(descriptor->flags == command_flags::NONE);
+        }
+
+        editor_test::headless_editor editor = {};
+        registered_host registered(editor.context());
+        const u64 revision = editor.context().revision();
+        const usize history = editor.context().undo().size();
+        const bool dirty = editor.context().scene_dirty();
+        (void) editor.ok("editor.theme.save", core::json::object({{"theme", theme_to_json(user_theme("Brief"))}}));
+        (void) editor.ok("editor.theme.set", core::json::object({{"name", "Brief"}}));
+        (void) editor.ok("editor.theme.delete", core::json::object({{"name", "Brief"}}));
+        CHECK(editor.context().revision() == revision);
+        CHECK(editor.context().undo().size() == history);
+        CHECK(editor.context().scene_dirty() == dirty);
+    }
+
+    /*-------------------------------------------------------------------*/
+    // editor.preferences.get / editor.preferences.set
+
+    TEST_CASE("editor.preferences.get - the user's preferences as the editor holds them") {
+        editor_test::headless_editor editor = {};
+        const core::json::document fresh = editor.ok("editor.preferences.get");
+        CHECK(fresh.root()["activeTheme"].as_string() == "Midnight");
+        CHECK(fresh.root()["uiScale"].as_u64() == DEFAULT_UI_SCALE);
+        CHECK(fresh.root()["codeLigatures"].as_bool(false));
+        editor.context().user_settings().uiScale = 150;
+        editor.context().user_settings().codeLigatures = false;
+        const core::json::document changed = editor.ok("editor.preferences.get");
+        CHECK(changed.root()["uiScale"].as_u64() == 150);
+        CHECK_FALSE(changed.root()["codeLigatures"].as_bool(true));
+        // Reading writes nothing.
+        CHECK_FALSE(settings_file(editor).has_value());
+    }
+
+    TEST_CASE("editor.preferences.set - switches the code ligatures and saves the choice, headless too") {
+        editor_test::headless_editor editor = {};
+        const u64 revision = editor.context().revision();
+        const usize history = editor.context().undo().size();
+        editor.clear_events();
+
+        const core::json::document off = editor.ok("editor.preferences.set", ligatures(false));
+        CHECK_FALSE(off.root()["codeLigatures"].as_bool(true));
+        CHECK(off.root()["persisted"].as_bool(false));
+        CHECK(off.root()["activeTheme"].as_string() == "Midnight");
+        CHECK(off.root()["uiScale"].as_u64() == DEFAULT_UI_SCALE);
+        CHECK_FALSE(editor.context().user_settings().codeLigatures);
+        std::optional<editor_user_settings> stored = settings_file(editor);
+        REQUIRE(stored.has_value());
+        CHECK_FALSE(stored->codeLigatures);
+
+        const core::json::document on = editor.ok("editor.preferences.set", ligatures(true));
+        CHECK(on.root()["codeLigatures"].as_bool(false));
+        CHECK(editor.context().user_settings().codeLigatures);
+        stored = settings_file(editor);
+        REQUIRE(stored.has_value());
+        CHECK(stored->codeLigatures);
+        // Per-user UI state: no revision, no undo entry, no event.
+        CHECK(editor.context().revision() == revision);
+        CHECK(editor.context().undo().size() == history);
+        CHECK(editor.events().empty());
+    }
+
+    TEST_CASE("editor.preferences.set - without a user configuration folder the choice lasts for the session") {
+        editor_test::headless_editor editor = {};
+        editor.context().set_user_config_directory({});
+        const core::json::document set = editor.ok("editor.preferences.set", ligatures(false));
+        CHECK_FALSE(set.root()["codeLigatures"].as_bool(true));
+        CHECK_FALSE(set.root()["persisted"].as_bool(true));
+        CHECK_FALSE(editor.context().user_settings().codeLigatures);
+        CHECK(warnings_about(editor, "code ligatures") == 0);
+    }
+
+    TEST_CASE("editor.preferences.set - a settings file that cannot be written keeps the choice for the session") {
+        editor_test::headless_editor editor = {};
+        // A folder where the settings file belongs: it can be neither read nor written.
+        const std::filesystem::path settings = editor.context().user_config_directory() / USER_SETTINGS_FILE_NAME;
+        std::error_code error = {};
+        REQUIRE(std::filesystem::create_directories(settings, error));
+
+        const core::json::document set = editor.ok("editor.preferences.set", ligatures(false));
+        CHECK_FALSE(set.root()["codeLigatures"].as_bool(true));
+        CHECK_FALSE(set.root()["persisted"].as_bool(true));
+        CHECK_FALSE(editor.context().user_settings().codeLigatures);
+        CHECK(warnings_about(editor, "code ligatures") == 1);
+        CHECK(warnings_about(editor, "preferences: the code ligatures setting could not be saved") == 1);
+        CHECK(warnings_about(editor, "it lasts for this session") == 1);
+        CHECK(std::filesystem::is_directory(settings));
+    }
+
+    TEST_CASE("editor.preferences.set - refuses anything but one boolean codeLigatures, and changes nothing then") {
+        editor_test::headless_editor editor = {};
+        const core::json::document none = core::json::document::object();
+        CHECK(editor.fail("editor.preferences.set", none) == protocol_error_code::INVALID_ARGS);
+        CHECK(editor.fail("editor.preferences.set", core::json::object({{"codeLigatures", 0}})) ==
+              protocol_error_code::INVALID_ARGS);
+        CHECK(editor.fail("editor.preferences.set", core::json::object({{"codeLigatures", false}, {"uiScale", 150}})) ==
+              protocol_error_code::INVALID_ARGS);
+        CHECK(editor.context().user_settings().codeLigatures);
+        CHECK(editor.context().user_settings().uiScale == DEFAULT_UI_SCALE);
+        CHECK_FALSE(settings_file(editor).has_value());
+    }
+
+    TEST_CASE("editor.preferences commands - are per-user UI state, never edits") {
+        command_registry registry = {};
+        register_builtin_commands(registry);
+        for (const std::string_view name : {"editor.preferences.get", "editor.preferences.set"}) {
+            CAPTURE(name);
+            const command_descriptor *descriptor = registry.find(name);
+            REQUIRE(descriptor != nullptr);
+            CHECK(descriptor->flags == command_flags::NONE);
+        }
+    }
+
+    /*-------------------------------------------------------------------*/
+    // editor_context
+
+    TEST_CASE("editor_context - the folder watch applies a theme file another program saved") {
+        editor_test::headless_editor editor = {};
+        registered_host registered(editor.context());
+        write_theme(editor, "live.conjure-theme.json", user_theme("Live"));
+        (void) editor.context().rescan_themes();
+        (void) editor.ok("editor.theme.set", core::json::object({{"name", "Live"}}));
+        editor.clear_events();
+        const u32 refreshes = registered.host.theme_refreshes();
+
+        // Saved from a text editor: nothing happens until the watch looks, and it looks every
+        // THEME_WATCH_INTERVAL_TICKS ticks (rescan_themes() restarts the count).
+        (void) editor.context().rescan_themes();
+        const std::filesystem::path file = themes_folder(editor) / "live.conjure-theme.json";
+        write_theme(editor, "live.conjure-theme.json", user_theme("Live", "#5aa2f0"));
+        touch_later(file);
+        editor.pump(editor_context::THEME_WATCH_INTERVAL_TICKS - 1);
+        CHECK(theme_events(editor).empty());
+        editor.pump(1);
+        CHECK(theme_events(editor) == std::vector<std::string>{"Live"});
+        CHECK(registered.host.theme_refreshes() == refreshes + 1);
+        CHECK(editor.context().themes().active() == user_theme("Live", "#5aa2f0"));
+
+        // A file that appears is listed by the next look.
+        write_theme(editor, "new.conjure-theme.json", user_theme("New"));
+        editor.pump(editor_context::THEME_WATCH_INTERVAL_TICKS);
+        CHECK(editor.context().themes().find("New") != nullptr);
+        CHECK(theme_events(editor).size() == 1);
+    }
+
+    TEST_CASE("editor_context - an unknown chosen theme falls back to Midnight with one warning") {
+        editor_user_settings stored = {};
+        stored.activeTheme = "Gone";
+        editor_test::headless_editor_options options = {};
+        options.userSettingsJson = serialise_user_settings(stored);
+        editor_test::headless_editor editor(options);
+        CHECK(editor.context().themes().active().name == "Midnight");
+        CHECK(editor.context().themes().requested() == "Gone");
+        CHECK(editor.context().user_settings().activeTheme == "Gone");
+        CHECK(warnings_about(editor, "themes:") == 1);
+        CHECK(warnings_about(editor, "no theme named 'Gone'") == 1);
+        // Watching the folder does not repeat the warning.
+        editor.pump(editor_context::THEME_WATCH_INTERVAL_TICKS * 2);
+        CHECK(warnings_about(editor, "themes:") == 1);
+        // The file was not rewritten: the choice waits for the theme to come back.
+        CHECK(settings_file(editor)->activeTheme == "Gone");
+        write_theme(editor, "gone.conjure-theme.json", user_theme("Gone"));
+        editor.pump(editor_context::THEME_WATCH_INTERVAL_TICKS);
+        CHECK(editor.context().themes().active().name == "Gone");
+    }
+
+    TEST_CASE("editor_context - set_user_settings and set_user_config_directory apply the chosen theme") {
+        editor_test::headless_editor editor = {};
+        registered_host registered(editor.context());
+        editor.clear_events();
+        editor_user_settings settings = editor.context().user_settings();
+        settings.activeTheme = "Deep Ocean";
+        editor.context().set_user_settings(settings);
+        CHECK(editor.context().themes().active().name == "Deep Ocean");
+        CHECK(theme_events(editor) == std::vector<std::string>{"Deep Ocean"});
+        CHECK(registered.host.theme_refreshes() == 1);
+        // Nothing changed, nothing announced.
+        editor.context().sync_themes();
+        CHECK(registered.host.theme_refreshes() == 1);
+
+        const testing::temp_directory other = {};
+        const std::string elsewhere = serialise_theme(user_theme("Elsewhere"));
+        CONJURE_REQUIRE_OK(other.write_text("themes/elsewhere.conjure-theme.json", elsewhere));
+        settings.activeTheme = "Elsewhere";
+        editor.context().set_user_settings(settings);
+        CHECK(editor.context().themes().active().name == "Midnight");
+        editor.context().set_user_config_directory(other.path());
+        CHECK(editor.context().themes().directory() == other.path() / THEME_FOLDER_NAME);
+        CHECK(editor.context().themes().active().name == "Elsewhere");
+        CHECK(theme_events(editor) == std::vector<std::string>{"Deep Ocean", "Midnight", "Elsewhere"});
+        CHECK(warnings_about(editor, "no theme named 'Elsewhere'") == 1);
+    }
+
+    TEST_CASE("editor_context - the themes survive a project.open restart") {
+        editor_test::headless_editor editor = {};
+        write_theme(editor, "kept.conjure-theme.json", user_theme("Kept"));
+        CHECK(editor.context().rescan_themes());
+        editor_user_settings settings = editor.context().user_settings();
+        settings.activeTheme = "Kept";
+        editor.context().set_user_settings(settings);
+        REQUIRE(editor.context().themes().active().name == "Kept");
+        const u64 revision = editor.context().themes().revision();
+
+        const std::filesystem::path other = editor.project_directory() / "other_project";
+        std::error_code ignored = {};
+        std::filesystem::create_directories(other / "assets", ignored);
+        CONJURE_REQUIRE_OK(
+          core::json::object({{"schema_version", 1}, {"name", "other"}, {"assets_root", "assets"}})
+            .write_file(other / "project.json", true)
+        );
+        editor.trust_project(other);
+        CONJURE_REQUIRE_OK(editor.application().request_open_project(other));
+        editor.pump(1);
+        REQUIRE(editor.context().project() != nullptr);
+        CHECK(editor.context().project()->description().name == "other");
+        CHECK(editor.context().themes().active().name == "Kept");
+        CHECK(editor.context().themes().revision() == revision);
+        CHECK(editor.context().themes().find("Kept") != nullptr);
+    }
+}

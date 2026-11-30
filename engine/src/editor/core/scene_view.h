@@ -4,6 +4,7 @@
 #include "conjure/core/math.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
+#include "conjure/ecs/entity.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/gpu_ids.h"
@@ -11,11 +12,13 @@
 #endif
 
 #include <memory>
+#include <optional>
 #include <string_view>
 
 // Scene views (docs/design/04_editor.md 3.8, 3.10; code sweep F104): the editor's own pictures of the scene,
-// drawn into an off-screen render target instead of the swapchain. The viewport panel shows one through the
-// editor camera, view.screenshot captures one through the camera it names. Every frame the owner submits one
+// drawn into an off-screen render target instead of the swapchain. The Scene panel shows one through the
+// editor camera, the Game panel one through the game camera, view.screenshot captures one through the camera it
+// names. Every frame the owner submits one
 // renderer::render_view; the renderer draws it with the scene's own views and before the ImGui pass, so a
 // panel shows the picture in the frame it was drawn.
 //
@@ -36,8 +39,10 @@ namespace conjure::editor {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
 
     /// <summary>
-    /// The grey the Scene view (the viewport panel's picture and an "editor" camera screenshot) shows where the
-    /// scene draws nothing and has no sky: render_view::background, sRGB-encoded. Game views keep black.
+    /// The grey an "editor" camera screenshot shows where the scene draws nothing and has no sky:
+    /// render_view::background, sRGB-encoded. Game views keep black. The Scene panel's own picture keeps the coverage
+    /// as alpha instead (renderer::view_flags::KEEP_COVERAGE_ALPHA) and shows the theme's viewport backdrop and the
+    /// grid there (docs/design/04_editor.md 3.15).
     /// </summary>
     inline constexpr core::rgba8 SCENE_VIEW_BACKGROUND = {30, 31, 36, 255};
 
@@ -54,11 +59,40 @@ namespace conjure::editor {
     );
 
     /// <summary>
-    /// The view a screenshot's camera names, into 'target': "editor" is the editor camera (as the viewport
-    /// shows it), "game" the scene camera the engine would show first (the main camera of the highest
-    /// priority; any camera when none is main) and anything else the guid of an entity with a camera.
-    /// SCENE_NOT_OPEN without a scene, COMPONENT_NOT_FOUND when "game" finds no camera or the entity has none,
-    /// ENTITY_NOT_FOUND for a guid that names no live entity.
+    /// A camera resolve_camera chose: its view, and the entity carrying it (the null entity for "editor").
+    /// </summary>
+    struct resolved_camera {
+        renderer::render_view view = {};
+        ecs::entity entity = {};
+        u32 examined = 0;       // "game": the entities the choice looked at, those carrying a camera alone (the
+                                // budget of a Scene view that asks every frame); 0 for "editor" and a guid
+    };
+
+    /// <summary>
+    /// The camera a screenshot's camera names, its view into 'target': "editor" is the editor camera (as the Scene
+    /// panel shows it), "game" the scene camera the engine would show first (the main camera of the highest
+    /// priority; any camera when none is main; what the Game panel shows) and anything else the guid of an entity
+    /// with a camera. A scene camera's view is the one the runtime presents: the camera's own settings and the
+    /// debug lines the game draws (DRAW_DEBUG). SCENE_NOT_OPEN without a scene, COMPONENT_NOT_FOUND when "game"
+    /// finds no camera or the entity has none, ENTITY_NOT_FOUND for a guid that names no live entity.
+    /// </summary>
+    [[nodiscard]] core::result<resolved_camera> resolve_camera(
+      editor_context &context,
+      std::string_view camera,
+      renderer::render_target_id target
+    );
+
+    /// <summary>
+    /// resolve_camera's "game": the scene camera the engine would show first, nullopt without a scene or an enabled
+    /// camera. Nothing is allocated on the way, so the Scene view asks for it every frame (its camera frame).
+    /// </summary>
+    [[nodiscard]] std::optional<resolved_camera> game_camera(
+      editor_context &context,
+      renderer::render_target_id target
+    );
+
+    /// <summary>
+    /// resolve_camera's view alone.
     /// </summary>
     [[nodiscard]] core::result<renderer::render_view> resolve_camera_view(
       editor_context &context,

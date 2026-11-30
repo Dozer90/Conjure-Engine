@@ -9,7 +9,7 @@ kind: class
 
 |---|---|
 | Type | Class |
-| Namespace | `conjure::editor::ui` |
+| Namespace | `conjure::editor` |
 | Include File Path | `engine/include/conjure/editor/ui/property_drawer.h` |
 | Source File Path | `engine/src/editor/ui/property_drawer.cpp` |
 | API ↗ | [The workspace UI](../../../../../api/editor/workspace-ui.md) |
@@ -49,6 +49,7 @@ class CONJURE_API property_drawer_registry
 <tbody>
 <tr><td>private</td><td><code class="signature">mDrawers</code></td><td><code class="signature"><a href="../property-drawer.html#symbol-ui-draw-fn">draw_<wbr>fn</a>[<span class="na">static_<wbr>cast</span>&lt;<wbr><a href="../../../../engine/core/types.html#symbol-usize">usize</a>&gt;(core::<wbr>reflect::<wbr>field_<wbr>kind::<wbr>COUNT)]</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFallback</code></td><td><code class="signature"><a href="../property-drawer.html#symbol-ui-draw-fn">draw_fn</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Module<wbr>Drawers</code></td><td><code class="signature"><span class="k">const</span> <a href="../../editor-module-consumer/editor-module-consumer.html">editor_<wbr>module_<wbr>consumer</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -63,32 +64,55 @@ class CONJURE_API property_drawer_registry
     <span class="k">const</span> <a href="ui-property-draw-context.html">property_draw_context</a> &amp;context,
     <a href="../../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;value) <span class="k">const</span>;</code></pre></div>
 
-<p>Draws a value with the drawer of its kind. Returns <code>true</code> when it changed.</p>
+<p>Draws a value with the drawer of its kind, where <code>context</code> says (its row, or the layout position). Returns <code>true</code> when it changed.</p>
 
 #### `draw_json` {#function-draw-json}
 
 <div class="function-declaration" id="function-draw-json-1"><pre><code><span class="k">bool</span> draw_json(
     std::string_view label,
     <a href="../../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;value,
-    <span class="k">bool</span> readOnly) <span class="k">const</span>;</code></pre></div>
+    <span class="k">bool</span> readOnly,
+    <a href="../../kit/containers/kit-property-section.html">kit::property_section</a> &amp;section,
+    <span class="k">const</span> <a href="ui-property-walk.html">property_walk</a> &amp;walk = {}) <span class="k">const</span>;</code></pre></div>
 
-<p>Draws an unreflected JSON value member by member (script fields, unknown components).</p>
+<p>Draws an unreflected JSON value (script fields, unknown components) into an open section: an object&#x27;s members and a list&#x27;s elements a row each (a bool, a number, a string or a list of two to four numbers, drawn as the kind it reads as) or a group (an object, any other list), keyed and marked as <code>draw_object</code> does; <code>value</code> itself is not marked. <code>A</code> value that is not an object or a list is one row labelled <code>label</code>.</p>
 
 #### `draw_object` {#function-draw-object}
 
 <div class="function-declaration" id="function-draw-object-1"><pre><code><span class="k">bool</span> draw_object(
     <span class="k">const</span> <a href="../../../../engine/core/reflect/type-info/reflect-type-info.html">core::reflect::type_info</a> &amp;type,
     <a href="../../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;object,
-    <span class="k">bool</span> readOnly) <span class="k">const</span>;</code></pre></div>
+    <span class="k">bool</span> readOnly,
+    <a href="../../kit/containers/kit-property-section.html">kit::property_section</a> &amp;section,
+    <span class="k">const</span> <a href="ui-property-walk.html">property_walk</a> &amp;walk = {}) <span class="k">const</span>;</code></pre></div>
 
-<p>Draws a whole reflected object: every field of the description, nested structs as tree nodes. Returns <code>true</code> when any field changed; <code>object</code> is updated in place. <code>A</code> float member <code>object</code> does not hold is drawn as 0; it is NaN only where <code>object</code> holds <code>null</code>.</p>
+<p>Draws a whole reflected object into an open section: a row per field of the description, a nested struct or a list as a group of rows, a list&#x27;s elements as rows (or groups, for structs) labelled by their index; a struct (a member or an element) of a type a module draws (<code>set_module_drawers</code>) is one row drawn by the module&#x27;s callback. Every row and group is keyed by its JSON pointer (<code>walk.basePointer</code>, then &quot;/name&quot; and &quot;/index&quot;) and has the marks <code>walk.marks</code> gives it for its property path (<code>walk.basePath</code>, then &quot;.name&quot; and &quot;[index]&quot;); hidden fields are neither drawn nor marked. Returns <code>true</code> when any field changed; <code>object</code> is updated in place. <code>A</code> float member <code>object</code> does not hold is drawn as 0; it is NaN only where <code>object</code> holds <code>null</code>.</p>
+
+#### `draw_row` {#function-draw-row}
+
+<div class="function-declaration" id="function-draw-row-1"><pre><code><a href="ui-property-row-reply.html">property_row_reply</a> draw_row(
+    <a href="../../kit/containers/kit-property-section.html">kit::property_section</a> &amp;section,
+    std::string_view key,
+    <a href="../../../../engine/core/reflect/field-info.html#symbol-reflect-field-kind">core::reflect::field_kind</a> kind,
+    <span class="k">const</span> <a href="ui-property-draw-context.html">property_draw_context</a> &amp;context,
+    <a href="../../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;value,
+    <span class="k">const</span> <a href="ui-property-field-marks.html">property_field_marks</a> &amp;marks = {},
+    std::string_view valueScope = {}) <span class="k">const</span>;</code></pre></div>
+
+<p>One property on the section&#x27;s next line: a <code><a href="../../kit/containers/kit-property-row.html">kit::property_row</a></code> keyed <code>key</code> (unique in the section; never starting with &#x27;#&#x27;, which the kit&#x27;s own scopes use) with the context&#x27;s label, the field&#x27;s tooltip as its hint, <code>value_lines(kind)</code> lines, read only as the context says and the given marks, and the drawer of <code>kind</code> drawing the value in it, its fields&#x27; ids under <code>valueScope</code> when it is not empty (the row&#x27;s own id, its groups&#x27; open state and its pin are the same whatever the scope: an entity&#x27;s fields are its own while what the rows show is shared). The section must be open.</p>
 
 #### `drawer` {#function-drawer}
 
 <div class="function-declaration" id="function-drawer-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../property-drawer.html#symbol-ui-draw-fn">draw_fn</a> &amp;drawer(
     <a href="../../../../engine/core/reflect/field-info.html#symbol-reflect-field-kind">core::reflect::field_kind</a> kind) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The drawer for a kind (the fallback for <code>COUNT</code>: a read-only JSON text).</p>
+<p>The drawer for a kind (the fallback for <code>COUNT</code>: the value in short, read only).</p>
+
+#### `module_drawers` {#function-module-drawers}
+
+<div class="function-declaration" id="function-module-drawers-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../../editor-module-consumer/editor-module-consumer.html">editor_module_consumer</a> *module_drawers() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The consumer <code><a href="#function-set-module-drawers-1">set_module_drawers</a>()</code> gave; <code>nullptr</code> for none.</p>
 
 #### `set` {#function-set}
 
@@ -98,11 +122,80 @@ class CONJURE_API property_drawer_registry
 
 <p>Replaces the drawer of a kind (an empty function restores the built-in one).</p>
 
+#### `set_module_drawers` {#function-set-module-drawers}
+
+<div class="function-declaration" id="function-set-module-drawers-1"><pre><code><span class="k">void</span> set_module_drawers(
+    <span class="k">const</span> <a href="../../editor-module-consumer/editor-module-consumer.html">editor_module_consumer</a> *consumer) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The module consumer whose attached modules&#x27; drawers (<code><a href="../../kit-panel-desc/kit-drawer-desc.html">kit_drawer_desc</a></code>) draw the values of their types in <code>draw_object</code>; <code>nullptr</code> (the default) for none. The consumer must outlive every draw that follows; its entries are looked up per draw, so a module that came or went between frames is seen at once.</p>
+
 ### Private
+
+#### `draw_elements` {#function-draw-elements}
+
+<div class="function-declaration" id="function-draw-elements-1"><pre><code><span class="k">bool</span> draw_elements(
+    <span class="k">const</span> <a href="../../../../engine/core/reflect/field-info/reflect-field-info.html">core::reflect::field_info</a> &amp;field,
+    <span class="k">const</span> <a href="ui-property-draw-context.html">property_draw_context</a> &amp;context,
+    <a href="../../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;list,
+    <a href="ui-property-drawer-registry-field-walk.html">field_walk</a> &amp;walk) <span class="k">const</span>;</code></pre></div>
+
+#### `draw_fields` {#function-draw-fields}
+
+<div class="function-declaration" id="function-draw-fields-1"><pre><code><span class="k">bool</span> draw_fields(
+    <span class="k">const</span> <a href="../../../../engine/core/reflect/type-info/reflect-type-info.html">core::reflect::type_info</a> &amp;type,
+    <a href="../../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;object,
+    <span class="k">bool</span> readOnly,
+    <a href="ui-property-drawer-registry-field-walk.html">field_walk</a> &amp;walk) <span class="k">const</span>;</code></pre></div>
+
+#### `draw_json_members` {#function-draw-json-members}
+
+<div class="function-declaration" id="function-draw-json-members-1"><pre><code><span class="k">bool</span> draw_json_members(
+    <a href="../../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;value,
+    <span class="k">bool</span> readOnly,
+    <a href="ui-property-drawer-registry-field-walk.html">field_walk</a> &amp;walk) <span class="k">const</span>;</code></pre></div>
+
+#### `draw_json_value` {#function-draw-json-value}
+
+<div class="function-declaration" id="function-draw-json-value-1"><pre><code><span class="k">bool</span> draw_json_value(
+    std::string_view label,
+    <a href="../../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;value,
+    <span class="k">bool</span> readOnly,
+    <a href="ui-property-drawer-registry-field-walk.html">field_walk</a> &amp;walk) <span class="k">const</span>;</code></pre></div>
+
+#### `draw_leaf` {#function-draw-leaf}
+
+<div class="function-declaration" id="function-draw-leaf-1"><pre><code><span class="k">bool</span> draw_leaf(
+    <a href="../../../../engine/core/reflect/field-info.html#symbol-reflect-field-kind">core::reflect::field_kind</a> kind,
+    <span class="k">const</span> <a href="ui-property-draw-context.html">property_draw_context</a> &amp;context,
+    <a href="../../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;value,
+    <a href="ui-property-drawer-registry-field-walk.html">field_walk</a> &amp;walk,
+    <span class="k">const</span> <a href="../../../../engine/core/reflect/field-info/reflect-field-info.html">core::reflect::field_info</a> *field,
+    <span class="k">const</span> <a href="../../editor-module-consumer/module-drawer-entry.html">module_drawer_entry</a> *module = nullptr) <span class="k">const</span>;</code></pre></div>
+
+#### `draw_row_with` {#function-draw-row-with}
+
+<div class="function-declaration" id="function-draw-row-with-1"><pre><code><a href="ui-property-row-reply.html">property_row_reply</a> draw_row_with(
+    <a href="../../kit/containers/kit-property-section.html">kit::property_section</a> &amp;section,
+    std::string_view key,
+    <a href="../../../../engine/core/reflect/field-info.html#symbol-reflect-field-kind">core::reflect::field_kind</a> kind,
+    <span class="k">const</span> <a href="ui-property-draw-context.html">property_draw_context</a> &amp;context,
+    <a href="../../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;value,
+    <span class="k">const</span> <a href="ui-property-field-marks.html">property_field_marks</a> &amp;marks,
+    std::string_view valueScope,
+    <span class="k">const</span> <a href="../../editor-module-consumer/module-drawer-entry.html">module_drawer_entry</a> *module) <span class="k">const</span>;</code></pre></div>
+
+<p><code>draw_row</code> with the value drawn by <code>module</code> (a module&#x27;s drawer) when it is not <code>null</code>, else by the drawer of <code>kind</code>.</p>
 
 #### `install_defaults` {#function-install-defaults}
 
 <div class="function-declaration" id="function-install-defaults-1"><pre><code><span class="k">void</span> install_defaults();</code></pre></div>
+
+#### `module_drawer_of` {#function-module-drawer-of}
+
+<div class="function-declaration" id="function-module-drawer-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../../editor-module-consumer/module-drawer-entry.html">module_drawer_entry</a> *module_drawer_of(
+    <span class="k">const</span> <a href="../../../../engine/core/reflect/type-info/reflect-type-info.html">core::reflect::type_info</a> *type) <span class="k">const</span>;</code></pre></div>
+
+<p>The drawer an attached module gives the type; <code>nullptr</code> without the consumer, a type or such a module.</p>
 
 <!-- doc-content:notes:start -->
 

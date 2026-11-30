@@ -49,6 +49,7 @@ class CONJURE_API selection_set
 <tbody>
 <tr><td>private</td><td><code class="signature">mByEntity</code></td><td><code class="signature"><a href="../../../engine/core/bit-vector/bit-vector.html">core::bit_vector</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mGuids</code></td><td><code class="signature">std::vector&lt;<a href="../../../engine/core/uuid/uuid.html">core::uuid</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mLookups</code></td><td><code class="signature"><span class="k">mutable</span> std::atomic&lt;<a href="../../../engine/core/types.html#symbol-u64">u64</a>&gt;</code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mOnChanged</code></td><td><code class="signature"><a href="../../../engine/core/event/event.html">core::event</a>&lt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPrimary</code></td><td><code class="signature"><a href="../../../engine/core/uuid/uuid.html">core::uuid</a></code></td><td><code class="signature">core::<wbr>uuid::<wbr>null()</code></td><td></td></tr>
 </tbody>
@@ -76,6 +77,8 @@ class CONJURE_API selection_set
 <div class="function-declaration" id="function-contains-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> contains(
     <span class="k">const</span> <a href="../../../engine/core/uuid/uuid.html">core::uuid</a> &amp;guid) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+<p>True when the guid is selected. <code>O(log n)</code>.</p>
+
 <div class="function-declaration" id="function-contains-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> contains(
     <a href="../../../engine/ecs/entity/entity.html">ecs::entity</a> entity) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
@@ -88,6 +91,12 @@ class CONJURE_API selection_set
 #### `guids` {#function-guids}
 
 <div class="function-declaration" id="function-guids-1"><pre><code>[[<span class="na">nodiscard</span>]] std::span&lt;<span class="k">const</span> <a href="../../../engine/core/uuid/uuid.html">core::uuid</a>&gt; guids() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `lookups` {#function-lookups}
+
+<div class="function-declaration" id="function-lookups-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u64">u64</a> lookups() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>How many times <code><a href="#function-contains-1">contains</a>()</code> has answered, either form, since the set was made: what the budget tests of the panels that ask it per row check (04b 3.16.10: a frame&#x27;s count must not grow with the entities).</p>
 
 #### `on_changed` {#function-on-changed}
 

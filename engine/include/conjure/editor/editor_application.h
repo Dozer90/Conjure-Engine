@@ -25,9 +25,12 @@
 // editor_context and the protocol_server, drives the frame integration headless (through a core layer) or
 // with the UI layer the executable injects, restarts the engine when project.open names another project and
 // runs --export / --exec / the interactive loop. The command file of --exec is read and parsed before the engine
-// starts, so a missing or malformed file fails at once (decision D22).
+// starts, so a missing or malformed file fails at once (decision D22). A windowed editor whose --project cannot be
+// opened starts without a project, on the start screen, instead of failing (falls_back_to_start_screen). It also
+// resolves the per-user configuration folder, loads the user settings into the context and keeps the recent-projects
+// list (3.14, 3.15).
 //
-// It is also the gate of project trust (decision D27): an engine starts over a project only when the
+// It is the gate of project trust as well (decision D27): an engine starts over a project only when the
 // application's project_trust says somebody answered for it. The three places a project is opened ask it:
 // initialise() for --project, request_open_project() for project.open, and the restart itself, in case the
 // answer was revoked between the request and the frame boundary.
@@ -66,6 +69,7 @@ namespace conjure::editor {
             project_trust mTrust = {};                              // which projects may be opened (D27)
             std::optional<std::filesystem::path> mPendingProject = std::nullopt;
             std::vector<protocol_request> mExecRequests = {};       // the parsed --exec file, read by initialise()
+            std::string mStartupProblem = "";                       // why --project could not be opened, or ""
             int mExitCode = 0;
             u32 mTicks = 0;
             bool mQuitRequested = false;
@@ -87,7 +91,15 @@ namespace conjure::editor {
             /// (headless_runner::load_command_file; a missing or malformed file is the engine's BAD_ARGUMENTS
             /// with the runner's message), then whether the project may be opened, and only then the engine.
             /// conjure_editor's main exits 3 for BAD_ARGUMENTS or an INVALID_CONFIG that a flag caused,
-            /// otherwise 2.
+            /// otherwise 2. A --project that cannot be opened (project.json missing or invalid, or settings that
+            /// do not validate even without an engine flag) fails the start only when falls_back_to_start_screen()
+            /// is false: otherwise it is one ERROR, the engine starts without a project (the workspace shows the
+            /// start screen), options().projectPath is empty, startup_problem() says why and nobody is asked to
+            /// trust the project. When the context is created the user configuration folder is resolved
+            /// (user_config_directory_for) and its editor_settings.json loaded into the context, before the UI
+            /// layer exists; a windowed editor that started over a project records it as the most recent one
+            /// (records_recent_projects), as it does after every successful project.open restart. Neither step can
+            /// fail the start.
             ///
             /// Project trust (decision D27). options.trustStoreFile names the store of remembered answers
             /// (empty: nothing is remembered) and options.trustProject answers for options.projectPath for
@@ -142,6 +154,15 @@ namespace conjure::editor {
             /// </summary>
             [[nodiscard]] core::result<void> request_open_project(const std::filesystem::path &directory) override;
             [[nodiscard]] bool has_pending_project_open() const noexcept override;
+
+            /// <summary>
+            /// The sentence that says why --project could not be opened when the editor started on the start screen
+            /// instead (falls_back_to_start_screen): "The project '<folder>' could not be opened: <reason>". Empty
+            /// otherwise, and again once a project.open restarted the engine.
+            /// </summary>
+            [[nodiscard]] const std::string &startup_problem() const noexcept override {
+                return mStartupProblem;
+            }
 
             /// <summary>
             /// True once request_quit() was called on the editor; it stays true for the application's lifetime. A
@@ -251,12 +272,57 @@ namespace conjure::editor {
               const std::filesystem::path &projectPath
             );
 
+            /// <summary>
+            /// The user configuration folder the options select (docs/design/04_editor.md 3.15): --user-config made
+            /// absolute against the working folder and lexically normal when given, otherwise
+            /// platform::user_config_directory(). Empty, after one WARN, when none can be resolved: the editor then
+            /// keeps its user settings and its recent projects in memory only. Never fails. Exposed for tests.
+            /// </summary>
+            [[nodiscard]] static std::filesystem::path user_config_directory_for(const editor_options &options);
+
+            /// <summary>
+            /// True when a session with these options records the projects it opens in the user's recent list:
+            /// options.recordRecentProjects when it is set, otherwise a windowed editor run by a person, not
+            /// --headless, --exec or --export (scripted and CI runs leave the list alone). Exposed for tests.
+            /// </summary>
+            [[nodiscard]] static bool records_recent_projects(const editor_options &options) noexcept;
+
+            /// <summary>
+            /// True when a --project that cannot be opened leaves a session with these options on the start screen
+            /// instead of failing initialise(): options.fallBackToStartScreen when it is set, otherwise a windowed
+            /// editor run by a person, not --headless, --exec or --export (their callers need exit code 2). Exposed for
+            /// tests.
+            /// </summary>
+            [[nodiscard]] static bool falls_back_to_start_screen(const editor_options &options) noexcept;
+
         private:
             [[nodiscard]] core::result<void> require_trusted(const std::filesystem::path &projectPath) const;
+
+            /// <summary>
+            /// make_engine_desc over options.projectPath, or, when that fails because of the project alone and
+            /// falls_back_to_start_screen() says so, the configuration without a project, with mStartupProblem set
+            /// and mOptions.projectPath cleared for the start screen; initialise() logs the one ERROR once the
+            /// run's log file is held.
+            /// </summary>
+            [[nodiscard]] core::result<engine::application_desc> make_startup_desc(const editor_options &options);
+
             [[nodiscard]] core::result<void> start_engine(const std::filesystem::path &projectPath);
             [[nodiscard]] core::result<void> boot_engine(engine::application_desc desc);
             [[nodiscard]] core::result<void> apply_pending_project_open();
             [[nodiscard]] int run_export();
             [[nodiscard]] int run_exec();
+
+            /// <summary>
+            /// Resolves the user configuration folder and hands it and the settings it holds to the new context.
+            /// </summary>
+            void load_user_configuration();
+
+            /// <summary>
+            /// Records the context's open project as the most recent one when records_recent_projects() says so: in
+            /// the file of the user configuration folder, whose recent list the context then adopts (keeping its own
+            /// theme), or, without a folder or when the file cannot be written (one WARN), in the context's list
+            /// alone.
+            /// </summary>
+            void remember_open_project();
     };
 }

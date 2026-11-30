@@ -302,7 +302,7 @@ class CONJURE_API null_backend final : public window
 <div class="function-declaration" id="function-simulate-monitor-scale-1"><pre><code><span class="k">void</span> simulate_monitor_scale(
     <a href="../../core/math/glm-types.html#symbol-vec2">math::vec2</a> scale);</code></pre></div>
 
-<p>Changes the virtual monitor&#x27;s OS UI scale (<code>monitor_info::contentScale</code>) alone: the window&#x27;s <code><a href="#function-content-scale-1">content_scale</a>()</code> and framebuffer stay as they are, as on a Windows or <code>X11</code> monitor set to 150 %, whose framebuffer is as large as the window. No event is queued (a real Windows window raises none either).</p>
+<p>Changes the virtual monitor&#x27;s OS <code>UI</code> scale (<code>monitor_info::contentScale</code>) alone: the window&#x27;s <code><a href="#function-content-scale-1">content_scale</a>()</code> and framebuffer stay as they are, as on a Windows or <code>X11</code> monitor set to 150 %, whose framebuffer is as large as the window. No event is queued (a real Windows window raises none either).</p>
 
 #### `simulate_resize` {#function-simulate-resize}
 

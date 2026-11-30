@@ -3,6 +3,7 @@
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/headless_runner.h"
 #include "conjure/editor/log_category.h"
+#include "conjure/editor/user_settings.h"
 
 #include "conjure/core/log.h"
 #include "conjure/core/platform_detect.h"
@@ -11,6 +12,7 @@
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/exit_code.h"
 #include "conjure/engine/project.h"
+#include "conjure/platform/user_directories.h"
 
 #if defined(CONJURE_BUILD_EDITOR) && CONJURE_BUILD_EDITOR
     #include "conjure/engine/imgui_layer.h"
@@ -129,6 +131,21 @@ namespace conjure::editor {
               )
             );
         }
+
+        /// <summary>
+        /// A session run by a person at a window: not --headless, --exec or --export, whose callers are scripts.
+        /// </summary>
+        [[nodiscard]] bool run_by_a_person(const editor_options &options) noexcept {
+            return !options.headless && options.execFile.empty() && options.exportDirectory.empty();
+        }
+
+        /// <summary>
+        /// The path as UTF-8 with forward slashes, for a sentence the user reads.
+        /// </summary>
+        [[nodiscard]] std::string utf8_text(const std::filesystem::path &path) {
+            const std::u8string text = path.generic_u8string();
+            return std::string(text.begin(), text.end());
+        }
     }
 
     editor_application::editor_application() = default;
@@ -216,15 +233,20 @@ namespace conjure::editor {
         mOptions = options;
         mUiFactory = std::move(uiFactory);
         mExecRequests.clear();
+        mStartupProblem.clear();
         // Fail fast (decision D22): everything that can be wrong without an engine is checked before one starts.
         // The arguments and the project come first, so a bad flag or a missing project is still what is reported
         // when the command file is unusable as well. Only checked here, and the log file read from it: the
         // description the engine starts from is made further down, from the project the trust check lets through.
-        CONJURE_TRY_ASSIGN(const engine::application_desc checked, make_engine_desc(options, options.projectPath));
+        // A --project that falls back to the start screen (make_startup_desc) is gone from mOptions from here on.
+        CONJURE_TRY_ASSIGN(const engine::application_desc checked, make_startup_desc(options));
         // The log file opens once the arguments are known to be good, before the rest of the startup logs; the
         // engine joins this hold and keeps the file open after initialise() lets go of it. From here on every
         // refusal goes through refuse_startup, so the file says why the run ended.
         const log_file_hold logFile(checked.config.logFile);
+        if (!mStartupProblem.empty()) {
+            CONJURE_LOG_ERROR(LOG_EDITOR, "{}; the editor starts on the start screen", mStartupProblem);
+        }
         if (!options.execFile.empty() && options.exportDirectory.empty()) {
             core::result<std::vector<protocol_request>> requests = headless_runner::load_command_file(options.execFile);
             if (!requests.has_value()) {
@@ -238,13 +260,16 @@ namespace conjure::editor {
         }
         // The last check that needs no engine (decision D27): starting the engine over a project loads the
         // project's native modules and its game assembly, so nothing of it may start before somebody answered.
+        // Planned over mOptions, so a project that fell back to the start screen is not asked about.
         mTrust.set_store_file(options.trustStoreFile);
-        core::result<startup_plan> planned = plan_startup(options, mTrust);
+        core::result<startup_plan> planned = plan_startup(mOptions, mTrust);
         if (!planned.has_value()) {
             return refuse_startup(logFile, std::move(planned).get_error());
         }
         startup_plan plan = std::move(planned).value();
-        mOptions.projectPath = plan.desc.project.has_value() ? options.projectPath : std::filesystem::path();
+        if (!plan.desc.project.has_value()) {
+            mOptions.projectPath.clear();
+        }
         core::result<void> booted = boot_engine(std::move(plan.desc));
         if (!booted.has_value()) {
             return refuse_startup(logFile, std::move(booted).get_error());
@@ -275,6 +300,7 @@ namespace conjure::editor {
               started.get_error().message()
             );
         }
+        remember_open_project();
         mInitialised = true;
         return core::result<void>::success();
     }
@@ -392,7 +418,7 @@ namespace conjure::editor {
     }
 
     bool editor_application::can_ask_about_trust(const editor_options &options) noexcept {
-        return !options.headless && options.execFile.empty() && options.exportDirectory.empty();
+        return run_by_a_person(options);
     }
 
     core::result<startup_project> editor_application::resolve_startup_project(
@@ -435,6 +461,80 @@ namespace conjure::editor {
         return not_trusted(projectPath);
     }
 
+    std::filesystem::path editor_application::user_config_directory_for(const editor_options &options) {
+        if (!options.userConfigDirectory.empty()) {
+            std::error_code error = {};
+            const std::filesystem::path absolute = std::filesystem::absolute(options.userConfigDirectory, error);
+            if (error) {
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR,
+                  "--user-config: the folder cannot be made absolute ({}); user settings and recent projects are kept "
+                  "in memory only",
+                  error.message()
+                );
+                return {};
+            }
+            // One spelling of the folder: lexically normal, without the trailing separator "conf/" would leave.
+            std::filesystem::path normal = absolute.lexically_normal();
+            if (!normal.has_filename() && normal.has_relative_path()) {
+                normal = normal.parent_path();
+            }
+            return normal;
+        }
+        core::result<std::filesystem::path> directory = platform::user_config_directory();
+        if (!directory.has_value()) {
+            CONJURE_LOG_WARN(
+              LOG_EDITOR,
+              "{}; user settings and recent projects are kept in memory only (pass --user-config <dir> to choose a "
+              "folder)",
+              directory.get_error().message()
+            );
+            return {};
+        }
+        return std::move(directory).value();
+    }
+
+    bool editor_application::records_recent_projects(const editor_options &options) noexcept {
+        if (options.recordRecentProjects.has_value()) {
+            return *options.recordRecentProjects;
+        }
+        return run_by_a_person(options);
+    }
+
+    bool editor_application::falls_back_to_start_screen(const editor_options &options) noexcept {
+        if (options.fallBackToStartScreen.has_value()) {
+            return *options.fallBackToStartScreen;
+        }
+        return run_by_a_person(options);
+    }
+
+    core::result<engine::application_desc> editor_application::make_startup_desc(const editor_options &options) {
+        core::result<engine::application_desc> desc = make_engine_desc(options, options.projectPath);
+        if (desc.has_value() || options.projectPath.empty() || !falls_back_to_start_screen(options)) {
+            return desc;
+        }
+        // Only the project's own failure falls back, as conjure_editor's main tells exit code 2 from 3: the options
+        // must make a configuration without the project, and the project must fail without any engine flag too.
+        core::result<engine::application_desc> withoutProject = make_engine_desc(options, {});
+        if (!withoutProject.has_value()) {
+            return desc;
+        }
+        editor_options withoutFlags = options;
+        withoutFlags.engineArguments.clear();
+        const core::result<engine::application_desc> projectAlone = make_engine_desc(withoutFlags, options.projectPath);
+        if (projectAlone.has_value()) {
+            return desc;
+        }
+        // initialise() logs the ERROR once the run's log file is held, so the file says why there is no project.
+        mStartupProblem = std::format(
+          "The project '{}' could not be opened: {}",
+          utf8_text(options.projectPath),
+          projectAlone.get_error().message()
+        );
+        mOptions.projectPath.clear();
+        return withoutProject;
+    }
+
     core::result<void> editor_application::start_engine(const std::filesystem::path &projectPath) {
         CONJURE_TRY_ASSIGN(engine::application_desc desc, make_engine_desc(mOptions, projectPath));
         return boot_engine(std::move(desc));
@@ -457,6 +557,9 @@ namespace conjure::editor {
         CONJURE_TRY(engine->initialise());
         if (mContext == nullptr) {
             mContext = std::make_unique<editor_context>(*engine, this, display_mode_for(mOptions));
+            // Here rather than earlier: the context's console sink now records the warnings of the load, and the
+            // UI layer created below already finds the settings.
+            load_user_configuration();
         } else {
             mContext->rebind(*engine);
         }
@@ -480,6 +583,8 @@ namespace conjure::editor {
             CONJURE_LOG_WARN(LOG_EDITOR, "project.open dropped: {}", trusted.get_error().message());
             return core::result<void>::success();
         }
+        // The user moved on from the project that could not be opened: the next start screen does not repeat it.
+        mStartupProblem.clear();
         const std::filesystem::path previous = mOptions.projectPath;
         CONJURE_LOG_INFO(LOG_EDITOR, "opening project '{}'", next.generic_string());
         // The log file outlives the engine it was opened for: the next engine continues it, and what is logged
@@ -527,6 +632,7 @@ namespace conjure::editor {
             mOptions.projectPath = fallback;
         } else {
             mOptions.projectPath = next;
+            remember_open_project();
         }
         old.reset();
         if (mServer != nullptr && mContext != nullptr) {
@@ -601,5 +707,50 @@ namespace conjure::editor {
             return static_cast<int>(engine::exit_code::RUNTIME_FAILURE);
         }
         return summary.value().exitCode;
+    }
+
+    void editor_application::load_user_configuration() {
+        std::filesystem::path directory = user_config_directory_for(mOptions);
+        user_settings_load loaded = load_user_settings(directory);
+        mContext->set_user_config_directory(std::move(directory));
+        mContext->set_user_settings(std::move(loaded.settings));
+    }
+
+    void editor_application::remember_open_project() {
+        if (mContext == nullptr || !records_recent_projects(mOptions)) {
+            return;
+        }
+        const engine::project *project = mContext->project();
+        if (project == nullptr) {
+            return;
+        }
+        // The project's own root (absolute, lexically normal), not the argument it was opened with, which may be
+        // relative or spelled differently.
+        const std::filesystem::path &root = project->root_directory();
+        const std::string &name = project->description().name;
+        editor_user_settings &settings = mContext->user_settings();
+        if (mContext->user_config_directory().empty()) {
+            // No folder to keep the list in (user_config_directory_for warned once): the list of this session still
+            // gets the project. A root that is not absolute cannot be listed at all, so that failure is ignored.
+            (void) add_recent_project(settings, root, name);
+            return;
+        }
+        core::result<editor_user_settings> recorded = record_recent_project(
+          mContext->user_config_directory(),
+          root,
+          name
+        );
+        if (!recorded.has_value()) {
+            CONJURE_LOG_WARN(
+              LOG_EDITOR,
+              "recent projects: the project could not be recorded ({}); only this session lists it",
+              recorded.get_error().to_string()
+            );
+            (void) add_recent_project(settings, root, name);
+            return;
+        }
+        // Only the list is taken from the file: another editor may have chosen another theme meanwhile, and this one
+        // keeps showing its own until the user changes it here.
+        settings.recentProjects = std::move(recorded).value().recentProjects;
     }
 }

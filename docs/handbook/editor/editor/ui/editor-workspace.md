@@ -11,13 +11,14 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/editor_workspace.h` |
 | API ↗ | [The workspace UI](../../../../api/editor/workspace-ui.md) |
 
-<p>The docking workspace: the full-window dockspace with a pass-through central node (the scene renders underneath), the main menu bar, the global shortcuts (Ctrl+<code>Z</code>, Ctrl+<code>Y</code>, Ctrl+<code>S</code>, <code>F5</code>, Shift+<code>F5</code>, handled here so they work whichever panels are open), the Save Scene As dialog, the project trust question (decision: &quot;Do you trust the authors of this project?&quot;, shown while the context&#x27;s <code>trust_prompt()</code> names a project), the panel instances and the layout file &lt;project&gt;/.conjure/<code>editor_layout.ini</code>.</p>
+<p>The workspace: what the editor window shows.</p>
 
 ## Structs
 
 | File | Description |
 |---|---|
 | [`ui::editor_workspace::panel_instance`](editor-workspace/ui-editor-workspace-panel-instance.md) |  |
+| [`ui::editor_workspace::pending_action`](editor-workspace/ui-editor-workspace-pending-action.md) |  |
 | [`ui::menu_request`](editor-workspace/ui-menu-request.md) | <code>A</code> command the menu bar fires with a fixed argument set. |
 
 ## Classes
@@ -25,6 +26,64 @@ kind: header
 | File | Description |
 |---|---|
 | [`ui::editor_workspace`](editor-workspace/ui-editor-workspace.md) |  |
+
+## Enumerations
+
+### `ui::editor_workspace::dialog_kind` {#symbol-ui-editor-workspace-dialog-kind}
+
+```cpp
+enum class dialog_kind : u8 {
+    NONE = 0,
+    OPEN_PROJECT,
+    NEW_PROJECT,
+    OPEN_SCENE,
+    IMPORT_ASSET,
+    CREATE_FOLDER,
+    CREATE_MATERIAL,
+    UNSAVED_CHANGES,
+    ABOUT,
+    MESSAGE
+};
+```
+
+The workspace&#x27;s modal dialogs; one is up at a time (Save scene as has its own).
+
+### `ui::editor_workspace::pending_kind` {#symbol-ui-editor-workspace-pending-kind}
+
+```cpp
+enum class pending_kind : u8 {
+    NONE = 0,
+    OPEN_PROJECT,
+    CREATE_PROJECT,
+    OPEN_SCENE,
+    NEW_SCENE,
+    QUIT
+};
+```
+
+An action that replaces the open scene or ends the session, held while the unsaved-changes prompt asks.
+
+### `ui::unsaved_choice` {#symbol-ui-unsaved-choice}
+
+```cpp
+enum class unsaved_choice : u8 {
+    SAVE = 0,       // save the scene (Save scene as first when it has no file yet), then go on
+    DISCARD,        // go on and lose the changes
+    CANCEL          // do nothing
+};
+```
+
+An answer to the unsaved-changes prompt.
+
+## Constants
+
+| Name | Type | Value | Description |
+|---|---|---|---|
+| <a id="variable-ui::DEFAULT_BOTTOM_HEIGHT"></a><code>ui::DEFAULT_BOTTOM_HEIGHT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">236.0</span>f</code> |  |
+| <a id="variable-ui::DEFAULT_BOTTOM_LEFT_SHARE"></a><code>ui::DEFAULT_BOTTOM_LEFT_SHARE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">1.45</span>f / <span class="mi">2.45</span>f</code> |  |
+| <a id="variable-ui::DEFAULT_LEFT_WIDTH"></a><code>ui::DEFAULT_LEFT_WIDTH</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">262.0</span>f</code> | The default layout&#x27;s sizes at 100 % <code>UI</code> scale (3.14): the left column (Hierarchy), the right column (Inspector, Project settings), the bottom row and the share of its width the left half takes (Assets, Persist, Profiler, History; Console and AI session take the rest), the mockup&#x27;s &quot;1.45fr 1fr&quot; either side of the 1 px splitter (946 of the 1599 px a 1600 px row leaves). They scale with the <code>UI</code> (the font size over 13 px). |
+| <a id="variable-ui::DEFAULT_RIGHT_WIDTH"></a><code>ui::DEFAULT_RIGHT_WIDTH</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">340.0</span>f</code> |  |
+| <a id="variable-ui::LAYOUT_FILE"></a><code>ui::LAYOUT_FILE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"project://.conjure/editor_<wbr>layout.ini"</span></code> | The project&#x27;s layout file, through the project:// mount. |
 
 <!-- doc-content:notes:start -->
 

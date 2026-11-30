@@ -26,6 +26,20 @@ kind: header
 | [`transaction_scope`](undo-stack/transaction-scope.md) | RAII transaction: begins in the constructor (inactive when a transaction is already open) and ends in the destructor. |
 | [`undo_stack`](undo-stack/undo-stack.md) |  |
 
+## Enumerations
+
+### `undo_source` {#symbol-undo-source}
+
+```cpp
+enum class undo_source : u8 {
+    EDITOR = 0,
+    AGENT,
+    CLIENT
+};
+```
+
+Who made an undo entry, told when the entry is pushed (a client that disconnects later keeps its kind): the editor&#x27;s own <code>UI</code> (client 0), an agent (a <code>TCP</code> or stdio client of the AI protocol), or another client (an in-process one: the AI session panel, a test, a command file).
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->

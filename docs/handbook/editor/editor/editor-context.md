@@ -17,7 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`editor_context::debug_draw_flags`](editor-context/editor-context-debug-draw-flags.md) |  |
+| [`editor_context::debug_draw_flags`](editor-context/editor-context-debug-draw-flags.md) | What the Scene view draws besides the scene (<code>view.<a href="../../engine/renderer/debug-draw/debug-draw.html">debug_draw</a></code>, the options strip&#x27;s checkboxes): the colliders&#x27; shapes, each entity&#x27;s bounds, the grid (on by default), and its gizmos (the transform gizmo and the game camera&#x27;s frame; the selection outline shows either way). The editor&#x27;s own overlays: the Scene panel paints them, never the renderer&#x27;s debug draw, so no game view shows them (04b 3.16.12). |
 
 ## Classes
 

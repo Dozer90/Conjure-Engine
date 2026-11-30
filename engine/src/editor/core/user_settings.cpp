@@ -1,0 +1,408 @@
+#include "conjure/editor/user_settings.h"
+
+#include "conjure/editor/log_category.h"
+
+#include "conjure/core/error.h"
+#include "conjure/core/json/document.h"
+#include "conjure/core/json/value.h"
+#include "conjure/core/log.h"
+#include "conjure/core/string_utils.h"
+#include "conjure/core/vfs/native_file_system.h"
+
+#include <cstddef>
+#include <filesystem>
+#include <format>
+#include <span>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+// editor_settings.json (docs/design/04_editor.md 3.15): parse, serialise and the read-modify-write cycle. Every
+// file access goes through a native_file_system over the user configuration folder, whose write_file_atomic makes
+// each save all-or-nothing.
+
+namespace conjure::editor {
+
+    namespace {
+
+        /// <summary>
+        /// What one read of the settings file found, with the parsed document of a usable file so a save can keep
+        /// the members this version does not know.
+        /// </summary>
+        struct settings_file {
+            user_settings_load load = {};
+            core::json::document document = core::json::document::object();
+            std::vector<std::byte> bytes = {};  // the file as read; INVALID: what the save copies to the backup
+            core::error readError = {};         // UNREADABLE: why the file could not be read
+        };
+
+        /// <summary>
+        /// How two roots of the list are compared.
+        /// </summary>
+        enum class root_comparison : u8 {
+            SPELLING = 0,   // equal canonical forms; never asks the disk
+            FOLDER          // same_recent_root: another letter case may also be the same folder on disk
+        };
+
+        /// <summary>
+        /// UTF-8 text of a path with forward slashes (the spelling the file stores and the log shows).
+        /// </summary>
+        [[nodiscard]] std::string generic_utf8(const std::filesystem::path &path) {
+            const std::u8string text = path.generic_u8string();
+            return std::string(text.begin(), text.end());
+        }
+
+        /// <summary>
+        /// A path from UTF-8 text, through char8_t: a narrow string would be read in the ANSI code page on Windows.
+        /// </summary>
+        [[nodiscard]] std::filesystem::path path_from_utf8(std::string_view text) {
+            return std::filesystem::path(std::u8string(text.begin(), text.end()));
+        }
+
+        [[nodiscard]] core::error invalid_settings(std::string message) {
+            return core::error(core::error_code::INVALID_ARGUMENT, std::move(message));
+        }
+
+        /// <summary>
+        /// add_recent_project with the comparison the caller chooses: FOLDER for a project being recorded, SPELLING
+        /// for the entries of a file being read.
+        /// </summary>
+        [[nodiscard]] core::result<void> put_recent_project(
+          editor_user_settings &settings,
+          const std::filesystem::path &root,
+          std::string_view name,
+          root_comparison comparison
+        ) {
+            if (root.empty() || !root.is_absolute()) {
+                return invalid_settings(
+                  std::format("recent project '{}': expected an absolute folder", generic_utf8(root))
+                );
+            }
+            recent_project entry = {};
+            entry.root = normalise_recent_root(root);
+            entry.name = name.empty() ? generic_utf8(entry.root.filename()) : std::string(name);
+            if (entry.name.empty()) {
+                entry.name = generic_utf8(entry.root);
+            }
+
+            std::erase_if(settings.recentProjects, [&entry, comparison](const recent_project &existing) {
+                if (comparison == root_comparison::FOLDER) {
+                    return same_recent_root(existing.root, entry.root);
+                }
+                return normalise_recent_root(existing.root) == entry.root;
+            });
+            settings.recentProjects.insert(settings.recentProjects.begin(), std::move(entry));
+            if (settings.recentProjects.size() > MAX_RECENT_PROJECTS) {
+                settings.recentProjects.resize(MAX_RECENT_PROJECTS);
+            }
+            return core::result<void>::success();
+        }
+
+        /// <summary>
+        /// The settings a parsed settings document holds; see parse_user_settings for the rules.
+        /// </summary>
+        [[nodiscard]] core::result<editor_user_settings> settings_from_document(const core::json::document &document) {
+            const core::json::value root = document.root();
+            if (!root.is_object()) {
+                return invalid_settings("the settings file is not a JSON object");
+            }
+
+            editor_user_settings settings = {};
+            if (root.contains("schema_version")) {
+                const core::json::value version = root["schema_version"];
+                if (!version.is_integer() || version.as_i64(-1) != i64{USER_SETTINGS_SCHEMA_VERSION}) {
+                    return invalid_settings(std::format("schema_version: expected {}", USER_SETTINGS_SCHEMA_VERSION));
+                }
+            }
+            if (root.contains("activeTheme")) {
+                const core::json::value theme = root["activeTheme"];
+                if (!theme.is_string() || theme.as_string().empty()) {
+                    return invalid_settings("activeTheme: expected the name of a theme");
+                }
+                settings.activeTheme = std::string(theme.as_string());
+            }
+            if (root.contains("uiScale")) {
+                const core::json::value scale = root["uiScale"];
+                const i64 percent = scale.as_i64(0);
+                if (!scale.is_integer() || percent < i64{MIN_UI_SCALE} || percent > i64{MAX_UI_SCALE}) {
+                    return invalid_settings(
+                      std::format("uiScale: expected a percentage from {} to {}", MIN_UI_SCALE, MAX_UI_SCALE)
+                    );
+                }
+                settings.uiScale = static_cast<u32>(percent);
+            }
+            if (root.contains("codeLigatures")) {
+                const core::json::value ligatures = root["codeLigatures"];
+                if (!ligatures.is_bool()) {
+                    return invalid_settings("codeLigatures: expected true or false");
+                }
+                settings.codeLigatures = ligatures.as_bool(true);
+            }
+            if (!root.contains("recentProjects")) {
+                return settings;
+            }
+
+            const core::json::value list = root["recentProjects"];
+            if (!list.is_array()) {
+                return invalid_settings("recentProjects: expected an array");
+            }
+            std::vector<recent_project> entries = {};
+            usize index = 0;
+            for (const core::json::value entry : list) {
+                // operator[] of a value that is no object is an invalid value, which is no string either.
+                const core::json::value rootText = entry["root"];
+                const core::json::value name = entry["name"];
+                if (!rootText.is_string() || !name.is_string()) {
+                    return invalid_settings(
+                      std::format("recentProjects[{}]: expected an object with a string root and a string name", index)
+                    );
+                }
+                std::filesystem::path projectRoot = path_from_utf8(rootText.as_string());
+                if (!projectRoot.is_absolute()) {
+                    return invalid_settings(std::format("recentProjects[{}].root: expected an absolute folder", index));
+                }
+                entries.push_back({std::move(projectRoot), std::string(name.as_string())});
+                ++index;
+            }
+            // From the oldest to the most recent, so each entry lands in front of the older ones and a duplicate keeps
+            // the place of its most recent spelling. Spellings only: each entry was compared with the others when it
+            // was recorded, and a load must not wait on a drive or share that is offline now.
+            for (auto entry = entries.rbegin(); entry != entries.rend(); ++entry) {
+                CONJURE_TRY(put_recent_project(settings, entry->root, entry->name, root_comparison::SPELLING));
+            }
+            return settings;
+        }
+
+        /// <summary>
+        /// Writes the members this version owns into 'document' (an object), keeping every other member.
+        /// </summary>
+        void fill_document(core::json::document &document, const editor_user_settings &settings) {
+            core::json::document projects = core::json::document::array();
+            for (const recent_project &project : settings.recentProjects) {
+                projects.push_back(core::json::object({
+                  {"root", std::string_view(generic_utf8(project.root))},
+                  {"name", std::string_view(project.name)},
+                }));
+            }
+            document.set("schema_version", USER_SETTINGS_SCHEMA_VERSION);
+            document.set("activeTheme", std::string_view(settings.activeTheme));
+            document.set("uiScale", settings.uiScale);
+            document.set("codeLigatures", settings.codeLigatures);
+            document.set("recentProjects", projects);
+        }
+
+        /// <summary>
+        /// The checks a save makes so the editor never writes a file it would refuse to read back.
+        /// </summary>
+        [[nodiscard]] core::result<void> validate_for_save(const editor_user_settings &settings) {
+            if (settings.activeTheme.empty()) {
+                return invalid_settings("activeTheme: a theme name is required");
+            }
+            if (settings.uiScale < MIN_UI_SCALE || settings.uiScale > MAX_UI_SCALE) {
+                return invalid_settings(
+                  std::format("uiScale: expected a percentage from {} to {}", MIN_UI_SCALE, MAX_UI_SCALE)
+                );
+            }
+            for (usize index = 0; index < settings.recentProjects.size(); ++index) {
+                if (!settings.recentProjects[index].root.is_absolute()) {
+                    return invalid_settings(std::format("recentProjects[{}].root: expected an absolute folder", index));
+                }
+            }
+            return core::result<void>::success();
+        }
+
+        [[nodiscard]] settings_file read_settings_file(core::vfs::native_file_system &fileSystem) {
+            settings_file file = {};
+            core::result<std::vector<std::byte>> bytes = fileSystem.read_file(USER_SETTINGS_FILE_NAME);
+            if (!bytes.has_value()) {
+                if (bytes.get_error().is(core::error_code::NOT_FOUND)) {
+                    return file;
+                }
+                file.load.state = user_settings_state::UNREADABLE;
+                file.load.problem = bytes.get_error().to_string();
+                file.readError = bytes.get_error();
+                return file;
+            }
+            // The bytes are kept as read, so the backup of an unusable file is that file byte for byte; the JSON is
+            // what follows a UTF-8 byte order mark, as file_system::read_text_file would hand it over.
+            file.bytes = std::move(bytes).value();
+            constexpr std::string_view UTF8_BOM = "\xEF\xBB\xBF";
+            std::string_view text(reinterpret_cast<const char *>(file.bytes.data()), file.bytes.size());
+            if (text.starts_with(UTF8_BOM)) {
+                text.remove_prefix(UTF8_BOM.size());
+            }
+            core::result<core::json::document> document = core::json::document::parse(text);
+            if (!document.has_value()) {
+                file.load.state = user_settings_state::INVALID;
+                file.load.problem = document.get_error().to_string();
+                return file;
+            }
+            core::result<editor_user_settings> settings = settings_from_document(document.value());
+            if (!settings.has_value()) {
+                file.load.state = user_settings_state::INVALID;
+                file.load.problem = settings.get_error().to_string();
+                return file;
+            }
+            file.load.state = user_settings_state::LOADED;
+            file.load.settings = std::move(settings).value();
+            file.document = std::move(document).value();
+            return file;
+        }
+
+        /// <summary>
+        /// Saves 'settings' over what read_settings_file found: an unreadable file stops the save, an unusable one
+        /// is copied aside first, a usable one lends its unknown members.
+        /// </summary>
+        [[nodiscard]] core::result<void> write_settings_file(
+          core::vfs::native_file_system &fileSystem,
+          const editor_user_settings &settings,
+          settings_file &file
+        ) {
+            CONJURE_TRY(validate_for_save(settings));
+            if (file.load.state == user_settings_state::UNREADABLE) {
+                // Writing over a file that could not be read could destroy settings that are fine (a file another
+                // program holds locked for a moment): the save is refused instead.
+                return file.readError;
+            }
+            core::json::document document = file.load.state == user_settings_state::LOADED ?
+              std::move(file.document) :
+              core::json::document::object();
+            if (file.load.state == user_settings_state::INVALID) {
+                // The bytes this save judged, not a rename of whatever file is there now: another editor may have
+                // backed up the same file and saved a usable one meanwhile, and a rename would put that one over the
+                // user's original in the backup.
+                CONJURE_TRY(fileSystem.write_file_atomic(USER_SETTINGS_BACKUP_FILE_NAME, file.bytes));
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR,
+                  "user settings: {} was not usable ({}); it was copied to {} before the new settings were saved",
+                  generic_utf8(fileSystem.root() / USER_SETTINGS_FILE_NAME),
+                  file.load.problem,
+                  USER_SETTINGS_BACKUP_FILE_NAME
+                );
+            }
+            fill_document(document, settings);
+            std::string text = document.to_string(true);
+            if (text.empty()) {
+                return invalid_settings("the settings hold text that is not UTF-8");
+            }
+            text += '\n';
+            return fileSystem.write_file_atomic(USER_SETTINGS_FILE_NAME, std::as_bytes(std::span(text)));
+        }
+    }
+
+    std::filesystem::path normalise_recent_root(const std::filesystem::path &root) {
+        std::filesystem::path normal = root.lexically_normal();
+        // "C:/Games/Sweeper/" normalises to a path whose last element is empty; the list keeps one spelling of a
+        // folder, so the trailing separator goes (a bare root such as "C:/" or "/" keeps it).
+        if (!normal.has_filename() && normal.has_relative_path()) {
+            normal = normal.parent_path();
+        }
+        return normal;
+    }
+
+    bool same_recent_root(const std::filesystem::path &first, const std::filesystem::path &second) {
+        const std::filesystem::path firstRoot = normalise_recent_root(first);
+        const std::filesystem::path secondRoot = normalise_recent_root(second);
+        if (firstRoot == secondRoot) {
+            return true;
+        }
+        // Only another letter case asks the disk, which knows whether the volume ignores case. Any other pair is two
+        // projects without a look at the disk: opening a folder on a drive or share that is offline blocks for the
+        // network's timeout, and the list is compared whenever a project is recorded. equivalent() fails when either
+        // folder is missing, and two missing folders are only the same when they are spelled the same.
+        if (!core::str::iequals(generic_utf8(firstRoot), generic_utf8(secondRoot))) {
+            return false;
+        }
+        std::error_code error = {};
+        const bool equivalent = std::filesystem::equivalent(firstRoot, secondRoot, error);
+        return equivalent && !error;
+    }
+
+    core::result<void> add_recent_project(
+      editor_user_settings &settings,
+      const std::filesystem::path &root,
+      std::string_view name
+    ) {
+        return put_recent_project(settings, root, name, root_comparison::FOLDER);
+    }
+
+    core::result<editor_user_settings> parse_user_settings(std::string_view text) {
+        CONJURE_TRY_ASSIGN(const core::json::document document, core::json::document::parse(text));
+        return settings_from_document(document);
+    }
+
+    std::string serialise_user_settings(const editor_user_settings &settings) {
+        core::json::document document = core::json::document::object();
+        fill_document(document, settings);
+        std::string text = document.to_string(true);
+        text += '\n';
+        return text;
+    }
+
+    user_settings_load load_user_settings(const std::filesystem::path &configDirectory) {
+        if (configDirectory.empty()) {
+            return {};
+        }
+        core::vfs::native_file_system fileSystem(configDirectory, true);
+        settings_file file = read_settings_file(fileSystem);
+        if (file.load.state == user_settings_state::INVALID) {
+            CONJURE_LOG_WARN(
+              LOG_EDITOR,
+              "user settings: {} is not usable ({}); the defaults apply, and the next save copies the file to {} first",
+              generic_utf8(configDirectory / USER_SETTINGS_FILE_NAME),
+              file.load.problem,
+              USER_SETTINGS_BACKUP_FILE_NAME
+            );
+        } else if (file.load.state == user_settings_state::UNREADABLE) {
+            CONJURE_LOG_WARN(
+              LOG_EDITOR,
+              "user settings: {} cannot be read ({}); the defaults apply and nothing is saved over it",
+              generic_utf8(configDirectory / USER_SETTINGS_FILE_NAME),
+              file.load.problem
+            );
+        }
+        return std::move(file.load);
+    }
+
+    core::result<void> save_user_settings(
+      const std::filesystem::path &configDirectory,
+      const editor_user_settings &settings
+    ) {
+        CONJURE_TRY(update_user_settings(configDirectory, [&settings](editor_user_settings &target) {
+            target = settings;
+        }));
+        return core::result<void>::success();
+    }
+
+    core::result<editor_user_settings> update_user_settings(
+      const std::filesystem::path &configDirectory,
+      const user_settings_change &change
+    ) {
+        if (configDirectory.empty()) {
+            return invalid_settings("there is no user configuration folder to save the settings in");
+        }
+        core::vfs::native_file_system fileSystem(configDirectory);
+        settings_file file = read_settings_file(fileSystem);
+        editor_user_settings settings = file.load.settings;
+        if (change) {
+            change(settings);
+        }
+        CONJURE_TRY(write_settings_file(fileSystem, settings, file));
+        return settings;
+    }
+
+    core::result<editor_user_settings> record_recent_project(
+      const std::filesystem::path &configDirectory,
+      const std::filesystem::path &root,
+      std::string_view name
+    ) {
+        // Checked before the file is touched: an argument that cannot be recorded writes nothing.
+        editor_user_settings probe = {};
+        CONJURE_TRY(add_recent_project(probe, root, name));
+        return update_user_settings(configDirectory, [&root, name](editor_user_settings &settings) {
+            (void) add_recent_project(settings, root, name);
+        });
+    }
+}

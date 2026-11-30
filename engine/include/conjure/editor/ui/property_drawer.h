@@ -1,5 +1,8 @@
 #pragma once
 
+#include "conjure/editor/kit/containers.h"
+#include "conjure/editor/kit/widget.h"
+
 #include "conjure/core/api.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
@@ -7,44 +10,197 @@
 #include "conjure/core/types.h"
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
-// Property drawers (docs/design/04_editor.md 4.2): one ImGui widget per reflection field kind. The inspector
-// reads a component as JSON, hands each field's value to the drawer for its kind and, when the widget
-// reports a change, writes the new value back through component.set. Modules may replace the drawer of a
-// kind for their own tooling.
+// Property drawers (docs/design/04_editor.md 4.2, drawn with the widget kit: 04b_editor_widget_kit.md 3.16.3, 3.16.5):
+// one kit field per reflection field kind. The inspector reads a component as JSON, hands each field's value to the
+// drawer for its kind inside the property row the registry opens for it (kit::property_row: the change dot, the label,
+// the values, the pin) and, when the value changed, writes it back through component.set. Modules may replace the
+// drawer of a kind for their own tooling; a drawer draws the value's fields with the kit alone, in the row's values
+// slot (the kit's layout host while the row lives) or on the row's value lines (property_row::line).
 //
-// A float arrives in the reflection JSON encoding (docs/design/10_core.md C15): a number, the string "inf" or
-// "-inf" for an infinity, null for NaN. The built-in drawers show those as inf, -inf and nan, write them back
-// unchanged when a neighbouring field or component is edited and never add one (a typed "inf" is not written);
-// a replacement drawer for a float kind receives the same values.
+// The built-in drawers: a bool is a checkbox, an integer or a float a number field (dragged, or typed with Enter or a
+// click), a string a text field, a guid or an asset reference a field of its guid, an entity reference a reference
+// field showing the entity's name, a vector a vector field with axis tags (a colour, by its name: a swatch; a UV rect,
+// stored as its two corners: its corner and size, tagged X Y W H), a rotation an angle field of its Euler angles in
+// degrees, a matrix four rows of four numbers, a transform its position, rotation and scale on three lines, an
+// enumeration an enum field opening on its value (a flags enumeration a checkbox per flag, one a line), anything else
+// its value in short, read only. A nested struct, a list and a JSON object are
+// kit::property_groups, keyed by their JSON pointers, so a reveal (the Persist pill's pinned list) opens the groups on
+// its way to a row.
 //
-// A float field whose attributes carry a unit (core::reflect::field_unit) is shown as an angle by the built-in
-// drawers: a RADIANS field in degrees, its min, max and step converted from the radians they are authored in, a
-// DEGREES field as stored; both with a "deg" suffix. The value is written back in the stored unit, and only when
-// the user changed it.
+// A float arrives in the reflection JSON encoding (docs/design/10_core.md C15): a number, the string "inf" or "-inf"
+// for an infinity, null for NaN. The built-in drawers show those as inf, -inf and nan, write them back unchanged when
+// a neighbouring field or component is edited and never add one (a typed "inf" or "nan" is not written); a replacement
+// drawer for a float kind receives the same values.
+//
+// A float field whose attributes carry a unit (core::reflect::field_unit) is shown as an angle by the built-in drawers:
+// a RADIANS field in degrees, its min, max and step converted from the radians they are authored in, a DEGREES field as
+// stored; both with the degree sign after the value (kit::ANGLE_UNIT). The value is written back in the stored unit,
+// and only when the user changed it.
+//
+// The path-aware draws (draw_object, draw_json) key each row by its JSON pointer in the component ("/position",
+// "/scripts/0/fields/speed") and ask their caller for the row's marks with the field's property path and pointer
+// (property_marks): the inspector's pins and change dots during play (D16, 3.13), which replace the field hooks of the
+// stock drawers, and the persisted mark on a pinned value.
+//
+// A module's drawer (kit_drawer_desc, 04b 3.16.9) draws the values of one reflected type: given the module consumer
+// (set_module_drawers), the path-aware draw shows a struct member or a list's struct element of a type an attached
+// module draws as one row whose values the module's callback draws, instead of a group of its fields. Its changes are
+// written back as any row's; a read-only row's never are.
+
+namespace conjure::editor {
+    class editor_module_consumer;
+    struct module_drawer_entry;
+}
 
 namespace conjure::editor::ui {
 
     /// <summary>
-    /// What a drawer receives: the field description (attributes drive ranges, units and tooltips) and the value.
+    /// Names the entity a reference value points at: its name for a guid that names an entity of the scene, nullopt
+    /// for one that names none (the reference field then shows its INVALID mark).
+    /// </summary>
+    using entity_name_fn = std::function<std::optional<std::string>(std::string_view guid)>;
+
+    /// <summary>
+    /// What a drawer receives: the field description (attributes drive limits, steps, units and tooltips), how the row
+    /// reads, the marks its fields take and where it draws.
     /// </summary>
     struct property_draw_context {
         const core::reflect::field_info *field = nullptr;   // nullptr for unreflected values
-        std::string label = "";
+        std::string label = "";                             // the row's label as people read it ("Position")
         bool readOnly = false;
+        kit::field_mark_flags marks = kit::field_mark_flags::NONE;  // the row's field marks (READ_ONLY, PERSISTED)
+        kit::property_row *row = nullptr;                   // the value's row; nullptr: the fields go at the layout
+                                                            // position (one under the other for several lines)
+        const entity_name_fn *entityName = nullptr;         // names an entity reference; nullptr: shown as its guid
     };
 
     /// <summary>
-    /// Draws one value. Returns true when the user changed it; 'value' then holds the new JSON.
+    /// Draws one value with the kit. Returns true when the value changed (a commit, or each frame of a drag); 'value'
+    /// then holds the new JSON.
     /// </summary>
     using draw_fn = std::function<bool(const property_draw_context &context, core::json::document &value)>;
 
+    /// <summary>
+    /// How many value lines the property row of a kind holds (kit::property_row_props::lines): four for a MAT4 (a line
+    /// per row of the matrix), three for a TRANSFORM (position, rotation, scale), one per flag (a non-zero
+    /// enumerator) of a flags enumeration, one otherwise.
+    /// </summary>
+    [[nodiscard]] CONJURE_API u32 value_lines(
+      core::reflect::field_kind kind,
+      const core::reflect::field_info *field
+    ) noexcept;
+
+    /// <summary>
+    /// A field a path-aware draw_object or draw_json draws, as its caller's marks see it. The views are valid during
+    /// the call only.
+    /// </summary>
+    struct property_field {
+        const core::reflect::field_info *field = nullptr;   // the reflected field (an element: its list's); else null
+        std::string_view path = {};                         // the property path: the base, ".name", "[index]"
+        std::string_view pointer = {};                      // the JSON pointer of the value in the component
+        bool container = false;                             // drawn as a group: a struct, a list, a JSON object
+    };
+
+    /// <summary>
+    /// What a field's row shows during play: its marks (the change dot, the persisted mark of its values, its pin) and
+    /// the pin's and the dot's tooltips. The texts must outlive the draw.
+    /// </summary>
+    struct property_field_marks {
+        kit::row_marks marks = {};
+        std::string_view pinLabel = {};
+        std::string_view changeLabel = {};
+    };
+
+    /// <summary>
+    /// The marks of the row a path-aware draw opens for a field.
+    /// </summary>
+    using field_marks_fn = std::function<property_field_marks(const property_field &field)>;
+
+    /// <summary>
+    /// Called in the frame a field's pin (on its row or its group) is pressed.
+    /// </summary>
+    using field_pin_fn = std::function<void(const property_field &field)>;
+
+    /// <summary>
+    /// What a path-aware draw asks its caller about each field and tells it: the row_marks of the field's row (the
+    /// inspector's pins and change dots during play, 3.13; they replace the stock drawers' field hooks) and the press
+    /// of its pin. Either may be empty: no marks, no pin.
+    /// </summary>
+    struct property_marks {
+        field_marks_fn marks = {};
+        field_pin_fn pinPressed = {};
+    };
+
+    /// <summary>
+    /// Where a path-aware draw starts and what it shows around the fields.
+    /// </summary>
+    struct property_walk {
+        std::string_view basePath = {};         // the property path of the drawn value, as component.set and
+                                                // play.persist spell it: the component's registered name
+        std::string_view basePointer = {};      // its JSON pointer in the component ("" for the component itself;
+                                                // "/scripts/0/fields" for a script's fields)
+        const property_marks *marks = nullptr;
+        const entity_name_fn *entityName = nullptr;
+        std::string_view valueScope = {};       // an id scope every row's values take (draw_row): the inspector's
+                                                // entity guid, so an edit stays with the entity it began on
+    };
+
+    /// <summary>
+    /// What one property row reported: its value changed, its pin was pressed.
+    /// </summary>
+    struct property_row_reply {
+        bool changed = false;
+        bool pinPressed = false;
+    };
+
     class CONJURE_API property_drawer_registry {
         private:
+            /// <summary>
+            /// Where a path-aware draw is: the path and the pointer of the value being drawn, extended and cut back as
+            /// the walk goes down and up, and what the caller gave it.
+            /// </summary>
+            struct CONJURE_API field_walk {
+                std::string path = "";
+                std::string pointer = "";
+                const property_marks *marks = nullptr;
+                const entity_name_fn *entityName = nullptr;
+                kit::property_section *section = nullptr;
+                std::string_view valueScope = {};
+
+                /// <summary>
+                /// Appends a member ("." + name, "/" + escaped name) and answers the lengths leave() cuts back to.
+                /// </summary>
+                [[nodiscard]] std::pair<usize, usize> enter_member(std::string_view name);
+
+                /// <summary>
+                /// Appends a list element ("[index]", "/index") and answers the lengths leave() cuts back to.
+                /// </summary>
+                [[nodiscard]] std::pair<usize, usize> enter_element(usize index);
+
+                void leave(std::pair<usize, usize> mark) noexcept;
+
+                /// <summary>
+                /// The marks of the field the walk is at (none without the caller's marks).
+                /// </summary>
+                [[nodiscard]] property_field_marks marks_of(
+                  const core::reflect::field_info *field,
+                  bool container
+                ) const;
+
+                /// <summary>
+                /// Tells the caller the pin of the field the walk is at was pressed.
+                /// </summary>
+                void pin_pressed(const core::reflect::field_info *field, bool container) const;
+            };
+
             draw_fn mDrawers[static_cast<usize>(core::reflect::field_kind::COUNT)] = {};
             draw_fn mFallback = {};
+            const editor_module_consumer *mModuleDrawers = nullptr;
 
         public:
             /// <summary>
@@ -63,12 +219,29 @@ namespace conjure::editor::ui {
             void set(core::reflect::field_kind kind, draw_fn drawer);
 
             /// <summary>
-            /// The drawer for a kind (the fallback for COUNT: a read-only JSON text).
+            /// The drawer for a kind (the fallback for COUNT: the value in short, read only).
             /// </summary>
             [[nodiscard]] const draw_fn &drawer(core::reflect::field_kind kind) const noexcept;
 
             /// <summary>
-            /// Draws a value with the drawer of its kind. Returns true when it changed.
+            /// The module consumer whose attached modules' drawers (kit_drawer_desc) draw the values of their types in
+            /// draw_object; nullptr (the default) for none. The consumer must outlive every draw that follows; its
+            /// entries are looked up per draw, so a module that came or went between frames is seen at once.
+            /// </summary>
+            void set_module_drawers(const editor_module_consumer *consumer) noexcept {
+                mModuleDrawers = consumer;
+            }
+
+            /// <summary>
+            /// The consumer set_module_drawers() gave; nullptr for none.
+            /// </summary>
+            [[nodiscard]] const editor_module_consumer *module_drawers() const noexcept {
+                return mModuleDrawers;
+            }
+
+            /// <summary>
+            /// Draws a value with the drawer of its kind, where 'context' says (its row, or the layout position).
+            /// Returns true when it changed.
             /// </summary>
             bool draw(
               core::reflect::field_kind kind,
@@ -77,18 +250,105 @@ namespace conjure::editor::ui {
             ) const;
 
             /// <summary>
-            /// Draws a whole reflected object: every field of the description, nested structs as tree nodes.
-            /// Returns true when any field changed; 'object' is updated in place. A float member 'object' does not
-            /// hold is drawn as 0; it is NaN only where 'object' holds null.
+            /// One property on the section's next line: a kit::property_row keyed 'key' (unique in the section; never
+            /// starting with '#', which the kit's own scopes use) with the context's label, the field's tooltip as its
+            /// hint, value_lines(kind) lines, read only as the context says and the given marks, and the drawer of
+            /// 'kind' drawing the value in it, its fields' ids under 'valueScope' when it is not empty (the row's own
+            /// id, its groups' open state and its pin are the same whatever the scope: an entity's fields are its own
+            /// while what the rows show is shared). The section must be open.
             /// </summary>
-            bool draw_object(const core::reflect::type_info &type, core::json::document &object, bool readOnly) const;
+            property_row_reply draw_row(
+              kit::property_section &section,
+              std::string_view key,
+              core::reflect::field_kind kind,
+              const property_draw_context &context,
+              core::json::document &value,
+              const property_field_marks &marks = {},
+              std::string_view valueScope = {}
+            ) const;
 
             /// <summary>
-            /// Draws an unreflected JSON value member by member (script fields, unknown components).
+            /// Draws a whole reflected object into an open section: a row per field of the description, a nested
+            /// struct or a list as a group of rows, a list's elements as rows (or groups, for structs) labelled by
+            /// their index; a struct (a member or an element) of a type a module draws (set_module_drawers) is one row
+            /// drawn by the module's callback. Every row and group is keyed by its JSON pointer (walk.basePointer,
+            /// then "/name" and "/index") and has the marks walk.marks gives it for its property path (walk.basePath,
+            /// then ".name" and "[index]"); hidden fields are neither drawn nor marked. Returns true when any field
+            /// changed; 'object' is updated in place. A float member 'object' does not hold is drawn as 0; it is NaN
+            /// only where 'object' holds null.
             /// </summary>
-            bool draw_json(std::string_view label, core::json::document &value, bool readOnly) const;
+            bool draw_object(
+              const core::reflect::type_info &type,
+              core::json::document &object,
+              bool readOnly,
+              kit::property_section &section,
+              const property_walk &walk = {}
+            ) const;
+
+            /// <summary>
+            /// Draws an unreflected JSON value (script fields, unknown components) into an open section: an object's
+            /// members and a list's elements a row each (a bool, a number, a string or a list of two to four numbers,
+            /// drawn as the kind it reads as) or a group (an object, any other list), keyed and marked as draw_object
+            /// does; 'value' itself is not marked. A value that is not an object or a list is one row labelled
+            /// 'label'.
+            /// </summary>
+            bool draw_json(
+              std::string_view label,
+              core::json::document &value,
+              bool readOnly,
+              kit::property_section &section,
+              const property_walk &walk = {}
+            ) const;
 
         private:
             void install_defaults();
+
+            /// <summary>
+            /// The drawer an attached module gives the type; nullptr without the consumer, a type or such a module.
+            /// </summary>
+            [[nodiscard]] const module_drawer_entry *module_drawer_of(const core::reflect::type_info *type) const;
+
+            /// <summary>
+            /// draw_row with the value drawn by 'module' (a module's drawer) when it is not null, else by the drawer of
+            /// 'kind'.
+            /// </summary>
+            property_row_reply draw_row_with(
+              kit::property_section &section,
+              std::string_view key,
+              core::reflect::field_kind kind,
+              const property_draw_context &context,
+              core::json::document &value,
+              const property_field_marks &marks,
+              std::string_view valueScope,
+              const module_drawer_entry *module
+            ) const;
+
+            bool draw_fields(
+              const core::reflect::type_info &type,
+              core::json::document &object,
+              bool readOnly,
+              field_walk &walk
+            ) const;
+            bool draw_elements(
+              const core::reflect::field_info &field,
+              const property_draw_context &context,
+              core::json::document &list,
+              field_walk &walk
+            ) const;
+            bool draw_json_members(core::json::document &value, bool readOnly, field_walk &walk) const;
+            bool draw_json_value(
+              std::string_view label,
+              core::json::document &value,
+              bool readOnly,
+              field_walk &walk
+            ) const;
+            bool draw_leaf(
+              core::reflect::field_kind kind,
+              const property_draw_context &context,
+              core::json::document &value,
+              field_walk &walk,
+              const core::reflect::field_info *field,
+              const module_drawer_entry *module = nullptr
+            ) const;
     };
 }

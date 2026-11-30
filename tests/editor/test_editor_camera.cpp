@@ -196,4 +196,58 @@ TEST_SUITE("editor/editor_camera") {
         );
         CHECK(camera.vertical_fov() == doctest::Approx(math::radians(1.0f)));
     }
+
+    TEST_CASE("editor_camera - orthographic_zoom is 1 at the default height, more closer in, less further out") {
+        editor_camera camera = {};
+        // The camera starts at the height view.set_mode 2d gives the 2D view: its 100 %.
+        CHECK(editor_camera::DEFAULT_ORTHOGRAPHIC_HEIGHT == 10.0f);
+        CHECK(camera.orthographic_height() == editor_camera::DEFAULT_ORTHOGRAPHIC_HEIGHT);
+        CHECK(camera.orthographic_zoom() == doctest::Approx(1.0f));
+        camera.set_orthographic(true);
+        camera.set_orthographic_height(4.0f);
+        CHECK(camera.orthographic_zoom() == doctest::Approx(2.5f));
+        camera.set_orthographic_height(40.0f);
+        CHECK(camera.orthographic_zoom() == doctest::Approx(0.25f));
+        // The wheel's zoom scales the height, so the zoom by its inverse.
+        camera.set_orthographic_height(editor_camera::DEFAULT_ORTHOGRAPHIC_HEIGHT);
+        camera.zoom(0.5f);
+        CHECK(camera.orthographic_zoom() == doctest::Approx(2.0f));
+        // The height never reaches zero (zoom stops at a hundredth, set_orthographic_height refuses it): the zoom stays
+        // finite.
+        camera.zoom(1.0e-9f);
+        CHECK(std::isfinite(camera.orthographic_zoom()));
+        CHECK(camera.orthographic_zoom() == doctest::Approx(editor_camera::DEFAULT_ORTHOGRAPHIC_HEIGHT / 0.01f));
+        camera.set_orthographic_height(0.0f);
+        camera.set_orthographic_height(-1.0f);
+        CHECK(std::isfinite(camera.orthographic_zoom()));
+        // In perspective it still reads the height, which only the 2D view shows as a zoom.
+        camera.set_orthographic(false);
+        CHECK(camera.orthographic_zoom() == doctest::Approx(1000.0f));
+    }
+
+    TEST_CASE("regression - phase4b follow-3 an orthographic height is held to a range whose zoom stays finite") {
+        // apply_json took any positive height: at 2e-38, 10 / height overflowed to infinity, which a JSON document
+        // cannot hold (view.mode asserted in Debug and reported null in a release build).
+        editor_camera camera = {};
+        camera.set_orthographic(true);
+        camera.set_orthographic_height(2.0e-38f);
+        CHECK(camera.orthographic_height() == editor_camera::MIN_ORTHOGRAPHIC_HEIGHT);
+        CHECK(std::isfinite(camera.orthographic_zoom()));
+        camera.set_orthographic_height(3.0e38f);
+        CHECK(camera.orthographic_height() == editor_camera::MAX_ORTHOGRAPHIC_HEIGHT);
+        CHECK(std::isfinite(camera.orthographic_zoom()));
+        CHECK(camera.orthographic_zoom() > 0.0f);
+        // The wheel stops at the range's ends too.
+        camera.set_orthographic_height(editor_camera::DEFAULT_ORTHOGRAPHIC_HEIGHT);
+        for (int step = 0; step < 200; ++step) {
+            camera.zoom(4.0f);
+        }
+        CHECK(camera.orthographic_height() == editor_camera::MAX_ORTHOGRAPHIC_HEIGHT);
+        // Through view.set_camera's members.
+        CONJURE_REQUIRE_OK(camera.apply_json(core::json::object({{"orthographicHeight", 2.0e-38f}}).root()));
+        CHECK(camera.orthographic_height() == editor_camera::MIN_ORTHOGRAPHIC_HEIGHT);
+        CONJURE_REQUIRE_OK(camera.apply_json(core::json::object({{"orthographicHeight", 1.0e30f}}).root()));
+        CHECK(camera.orthographic_height() == editor_camera::MAX_ORTHOGRAPHIC_HEIGHT);
+        CHECK(std::isfinite(camera.orthographic_zoom()));
+    }
 }

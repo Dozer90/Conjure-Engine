@@ -9,12 +9,15 @@
 #include "conjure/core/string_id.h"
 #include "conjure/core/uuid.h"
 #include "conjure/ecs/component_registry.h"
+#include "conjure/ecs/entity.h"
 #include "conjure/editor/protocol/protocol_message.h"
+#include "conjure/editor/undo_stack.h"
 #include "conjure/scene/scene.h"
 
 #include <array>
 #include <optional>
 #include <string>
+#include <vector>
 
 // component.* (docs/design/04_editor.md 3.5, R40): values move through JSON only.
 
@@ -69,6 +72,28 @@ TEST_SUITE("editor/commands_component") {
         (void) editor.ok("history.undo");
         const editor_test::editor_snapshot afterUndoAdd = editor_test::capture_snapshot(editor);
         CHECK_MESSAGE(bare == afterUndoAdd, editor_test::describe_difference(bare, afterUndoAdd));
+    }
+
+    TEST_CASE("regression - phase4a images-4 component.set_many names its count as people read it") {
+        // The History panel showed "Set 1 values".
+        editor_test::headless_editor editor = {};
+        const std::string a = editor.create_entity("A");
+        const auto last_label = [&editor]() {
+            const std::vector<const undo_entry *> entries = editor.context().undo().entries();
+            REQUIRE_FALSE(entries.empty());
+            return entries.back()->label;
+        };
+        const core::json::document one = core::json::array({
+          core::json::object({{"entity", a}, {"path", "transform.position.x"}, {"value", 5.0f}}),
+        });
+        (void) editor.ok("component.set_many", core::json::object({{"sets", one}}));
+        CHECK(last_label() == "Set 1 value");
+        const core::json::document two = core::json::array({
+          core::json::object({{"entity", a}, {"path", "transform.position.x"}, {"value", 6.0f}}),
+          core::json::object({{"entity", a}, {"path", "transform.position.y"}, {"value", 7.0f}}),
+        });
+        (void) editor.ok("component.set_many", core::json::object({{"sets", two}}));
+        CHECK(last_label() == "Set 2 values");
     }
 
     TEST_CASE("component.set_many - one undo entry, all or nothing") {
@@ -292,6 +317,90 @@ TEST_SUITE("editor/commands_component") {
           "component.get",
           core::json::object({{"entity", guid}, {"path", "script"}})
         ) == protocol_error_code::COMPONENT_NOT_FOUND);
+    }
+
+    TEST_CASE("component.set / add - entityRefs write the packed id of the entity carrying the guid on every run") {
+        editor_test::headless_editor editor = {};
+        const std::string anchor = editor.create_entity("Anchor");
+        const std::string holder = editor.create_entity("Holder");
+        const std::string field = "script.scripts[0].fields.target";
+        (void) editor.ok(
+          "script.attach",
+          core::json::object({{"entity", holder}, {"className", "Game.Follower"}, {"fields", core::json::object({
+            {"target", 0},
+          })}})
+        );
+        const auto packed_of = [&editor](const std::string &guid) {
+            return editor.scene().find_guid(core::uuid::parse(guid).value()).to_u64();
+        };
+        const auto target_of = [&editor, &holder, &field]() {
+            return editor.ok("component.get", core::json::object({{"entity", holder}, {"path", field}})).root()["value"]
+              .as_u64();
+        };
+        const auto refs = [](std::string_view pointer, std::string_view guid) {
+            return core::json::array({core::json::object({{"pointer", pointer}, {"guid", guid}})});
+        };
+
+        // The value's own number is replaced; the pointer is relative to the value ("" is the value itself).
+        (void) editor.ok(
+          "component.set",
+          core::json::object({{"entity", holder}, {"path", field}, {"value", 12345}, {"entityRefs", refs("", anchor)}})
+        );
+        const u64 first = packed_of(anchor);
+        CHECK(target_of() == first);
+        // Destroyed and brought back by undo, the anchor is another entity id; the redo of the set names that one.
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", anchor}}));
+        (void) editor.ok("history.undo");
+        REQUIRE(packed_of(anchor) != first);
+        CHECK(target_of() == first);
+        (void) editor.ok("history.undo");
+        CHECK(target_of() == 0);
+        (void) editor.ok("history.redo");
+        CHECK(target_of() == packed_of(anchor));
+
+        // component.add resolves them as well, and its redo again.
+        const core::json::document script =
+          editor.ok("component.get", core::json::object({{"entity", holder}, {"path", "script"}}));
+        const core::json::document whole = core::json::document::from_value(script.root()["value"]);
+        (void) editor.ok("component.remove", core::json::object({{"entity", holder}, {"type", "script"}}));
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", holder},
+          {"type", "script"},
+          {"value", whole},
+          {"entityRefs", refs("/scripts/0/fields/target", anchor)},
+        }));
+        CHECK(target_of() == packed_of(anchor));
+        const u64 added = packed_of(anchor);
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", anchor}}));
+        (void) editor.ok("history.undo");
+        (void) editor.ok("history.undo");
+        CHECK(editor.fail("component.get", core::json::object({{"entity", holder}, {"path", "script"}})) ==
+          protocol_error_code::COMPONENT_NOT_FOUND);
+        (void) editor.ok("history.redo");
+        REQUIRE(packed_of(anchor) != added);
+        CHECK(target_of() == packed_of(anchor));
+
+        // A null guid writes the null entity.
+        core::json::document none = core::json::array({core::json::object({{"pointer", ""}, {"guid", nullptr}})});
+        (void) editor.ok(
+          "component.set",
+          core::json::object({{"entity", holder}, {"path", field}, {"value", 1}, {"entityRefs", none}})
+        );
+        CHECK(target_of() == ecs::NULL_ENTITY.to_u64());
+
+        // Refused before anything is written.
+        const auto refused = [&](core::json::document entityRefs) {
+            return editor.fail(
+              "component.set",
+              core::json::object({{"entity", holder}, {"path", "script"}, {"value", whole}, {"entityRefs", entityRefs}})
+            );
+        };
+        CHECK(refused(refs("/scripts/0/fields/nope", anchor)) == protocol_error_code::INVALID_ARGS);
+        CHECK(refused(refs("/scripts/0/fields/target", "not-a-guid")) == protocol_error_code::INVALID_ARGS);
+        CHECK(refused(refs("/scripts/0/fields/target", core::uuid(5, 6).to_string())) ==
+          protocol_error_code::ENTITY_NOT_FOUND);
+        CHECK(refused(core::json::array({core::json::object({{"pointer", ""}})})) == protocol_error_code::INVALID_ARGS);
+        CHECK(target_of() == ecs::NULL_ENTITY.to_u64());
     }
 
     TEST_CASE("component.set - entity references travel as guid strings") {

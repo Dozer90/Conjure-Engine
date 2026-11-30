@@ -1,0 +1,273 @@
+#pragma once
+
+#include "conjure/editor/kit/layout.h"
+#include "conjure/editor/kit/widget.h"
+
+#include "conjure/core/types.h"
+
+#include <array>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// The one edit session the kit's text fields share (docs/design/04b_editor_widget_kit.md 3.16.1, graft 4; phase 0
+// memo, section 1). A field paints itself until it is activated; then ImGui's TempInputText edits one reused buffer
+// over the field's rectangle with ImGui's frame made invisible, and the session reports started, changed, committed or
+// cancelled. Only one item is active at a time, but a field drawn earlier in a frame can take the activation from one
+// drawn later: the displaced field's final text, with the text its edit started from, moves to a one-slot pending
+// commit that the field collects the next time it is drawn.
+//
+// The id coupling: InputTextEx rehashes its label, so a field's id must be that of its hidden label "##<key>"
+// (field_id) and the same label is passed to edit(). kit_context owns one session. Main thread, inside an ImGui frame.
+//
+// A number field's drag is a session too: only one item is active at a time, so one slot holds the field being dragged
+// and the value its drag started from (put back on Escape, compared at the end for committed or cancelled), exactly:
+// a float field's as a 64-bit float, an integer field's as a 64-bit integer.
+//
+// The code ligatures in the active edit field (3.16.2, phase 4): given the typography and a mono role whose font
+// replays them, the session draws the edit's text itself, shaped, at ImGui's text origin and scroll, while ImGui's own
+// text and caret are drawn transparent; a run of substituted cells that holds the caret (touches it on either side)
+// is drawn as plain characters, so typing "!", "=", "=" shows each step before it joins. The selection stays ImGui's,
+// and the caret is drawn where and when ImGui would draw it (its blink), in the edit's text colour.
+//
+// The session belongs to the ImGui context it began in: the ids it holds mean nothing in another one. It follows that
+// context through its shutdown hook, as theme_applier does: a context destroyed while an edit is open forgets the edit
+// (reset()), so a context made later, even at the same address, never receives it. The first begin(), begin_drag(),
+// collect(), has_ended(), edit() or run() in another live context forgets it too and follows that one, so an edit begun
+// in one context is never committed into a field of another.
+
+struct ImFont;
+struct ImGuiContext;
+struct ImGuiContextHook;
+
+namespace conjure::editor::kit {
+
+    class typography;
+
+    /// <summary>
+    /// The capacity of the shared edit buffer for a field's edit in bytes, its terminating zero included: a longer text
+    /// is cut at a character boundary and edited read-only, so a cut text is never committed. An unbounded edit (a
+    /// field that takes a text of any length, text_field_props::unbounded) grows the buffer instead, as far as its text
+    /// goes; multi-line texts need their own InputTextEx call.
+    /// </summary>
+    inline constexpr usize EDIT_BUFFER_SIZE = 1024;
+
+    class edit_session {
+        private:
+            // At least EDIT_BUFFER_SIZE; an unbounded edit grows it, and the memory is kept for the next edits.
+            std::vector<char> mBuffer = std::vector<char>(EDIT_BUFFER_SIZE, '\0');
+            std::string mInitialText = {};
+            std::string mPendingText = {};
+            std::string mPendingInitialText = {};
+            ImGuiContext *mContext = nullptr;   // the context the session follows (nullptr: none yet, or destroyed)
+            u32 mContextHook = 0;               // the shutdown hook on mContext
+            u32 mOwner = 0;
+            u32 mPendingOwner = 0;
+            u32 mDragOwner = 0;
+            i32 mEscapedUnchangedFrame = -1;    // the ImGui frame in which Escape ended an edit with nothing to revert
+            f64 mDragStart = 0.0;
+            i64 mIntegerDragStart = 0;
+            bool mCut = false;                  // the owner's text did not fit the buffer: its edit is read-only
+            bool mPendingCut = false;
+            bool mUnbounded = false;            // the owner's edit grows the buffer as its text does
+
+        public:
+            edit_session();
+
+            /// <summary>
+            /// Removes the shutdown hook from the context the session follows, while that context exists.
+            /// </summary>
+            ~edit_session();
+
+            edit_session(const edit_session &) = delete;
+            edit_session &operator=(const edit_session &) = delete;
+            edit_session(edit_session &&) = delete;
+            edit_session &operator=(edit_session &&) = delete;
+
+        public:
+            /// <summary>
+            /// Starts editing 'text' for the field 'id'. A field still holding the session is displaced: its buffer
+            /// and the text its edit started from move to the pending slot (collect) before the buffer is reused. A
+            /// text longer than EDIT_BUFFER_SIZE holds is cut at a character boundary (never inside a UTF-8 sequence)
+            /// and edited read-only, with a warning: it can be selected and copied, and it is never committed. With
+            /// 'unbounded' the buffer takes the whole text and grows as it is typed or pasted (ImGui's resize
+            /// callback), so nothing is cut.
+            /// </summary>
+            void begin(u32 id, std::string_view text, bool unbounded = false);
+
+            /// <summary>
+            /// Collects the end of a field's edit that happened while it was not drawn: true when 'id' was displaced
+            /// (its final text is in the pending slot) or its edit ended without it (ImGui let go of the item). Then
+            /// 'result' says committed (the final text differs from the text the edit started from, and was not cut)
+            /// and 'text' holds the final text, or cancelled and 'text' is left as it is.
+            /// </summary>
+            bool collect(u32 id, std::string &text, edit_result &result);
+
+            /// <summary>
+            /// True when collect() would report the end of the edit of 'id' (it was displaced, or ImGui let go of it),
+            /// so a field formats its value for collect() only then.
+            /// </summary>
+            [[nodiscard]] bool has_ended(u32 id);
+
+            /// <summary>
+            /// Runs one frame of the edit over 'frame', the field's rectangle: ImGui's hover test, its click and its
+            /// caret placement use the whole rectangle, so wherever a click starts an edit ImGui takes it.
+            /// TempInputText edits the shared buffer with ImGui's frame invisible, its text inset by 'padding' (the
+            /// left and top insets; the kit has painted the field), in 'font' (nullptr: the current font) and
+            /// 'textColour' (a packed ImGui colour; 0: ImGui's text colour). What it draws is clipped to 'clip' (the
+            /// frame when nullopt), so a scrolled text never covers the field's icon or edge. 'hiddenLabel' is
+            /// "##<key>", whose id is 'id'. A frame without area ends the edit as a click elsewhere does (ImGui would
+            /// size its item from the window). When the edit ends this frame, 'text' receives the final text on a
+            /// commit and the session is released. Returns started false (begin() reports nothing), changed when the
+            /// buffer changed this frame, committed or cancelled when the edit ended, and submitted when Enter (or the
+            /// keypad's) ended it. With 'shaper' and a 'role' it shapes (typography::shapes), the session draws the
+            /// text itself with the code ligatures (see the header comment).
+            /// </summary>
+            edit_result edit(
+              const rect &frame,
+              u32 id,
+              const char *hiddenLabel,
+              i32 inputFlags,
+              ImFont *font,
+              const math::vec2 &padding,
+              std::string &text,
+              u32 textColour = 0,
+              const std::optional<rect> &clip = std::nullopt,
+              const typography *shaper = nullptr,
+              type_role role = type_role::BODY
+            );
+
+            /// <summary>
+            /// edit() without a string to receive the final text: when the edit ends this frame, buffer() holds that
+            /// text until the next begin(). A caller that parses the text (a number field) needs no string of its
+            /// own, so the frames of an edit allocate nothing.
+            /// </summary>
+            edit_result run(
+              const rect &frame,
+              u32 id,
+              const char *hiddenLabel,
+              i32 inputFlags,
+              ImFont *font,
+              const math::vec2 &padding,
+              u32 textColour = 0,
+              const std::optional<rect> &clip = std::nullopt,
+              const typography *shaper = nullptr,
+              type_role role = type_role::BODY
+            );
+
+            /// <summary>
+            /// True while 'id' holds the session.
+            /// </summary>
+            [[nodiscard]] bool owns(u32 id) const noexcept {
+                return id != 0 && mOwner == id;
+            }
+
+            /// <summary>
+            /// The id of the field being edited; 0 when none is.
+            /// </summary>
+            [[nodiscard]] u32 owner() const noexcept {
+                return mOwner;
+            }
+
+            /// <summary>
+            /// The id of the displaced field whose final text waits in the pending slot for collect(); 0 when none.
+            /// </summary>
+            [[nodiscard]] u32 pending_owner() const noexcept {
+                return mPendingOwner;
+            }
+
+            /// <summary>
+            /// The text being edited.
+            /// </summary>
+            [[nodiscard]] std::string_view buffer() const noexcept;
+
+            /// <summary>
+            /// True in the frame Escape ended an edit whose text was the one it started from (nothing to put back): a
+            /// dialog takes that Escape as its own, where an Escape that put a changed text back is the edit's alone.
+            /// </summary>
+            [[nodiscard]] bool escaped_unchanged_this_frame() const noexcept;
+
+            /// <summary>
+            /// Starts the drag of the float field 'id' from 'start' (a drag of another field is forgotten).
+            /// </summary>
+            void begin_drag(u32 id, f64 start) noexcept;
+
+            /// <summary>
+            /// Starts the drag of the integer field 'id' from 'start' (a drag of another field is forgotten).
+            /// </summary>
+            void begin_drag(u32 id, i64 start) noexcept;
+
+            /// <summary>
+            /// True while 'id' is being dragged.
+            /// </summary>
+            [[nodiscard]] bool dragging(u32 id) const noexcept {
+                return id != 0 && mDragOwner == id;
+            }
+
+            /// <summary>
+            /// The value the current drag of a float field started from.
+            /// </summary>
+            [[nodiscard]] f64 drag_start() const noexcept {
+                return mDragStart;
+            }
+
+            /// <summary>
+            /// The value the current drag of an integer field started from.
+            /// </summary>
+            [[nodiscard]] i64 integer_drag_start() const noexcept {
+                return mIntegerDragStart;
+            }
+
+            /// <summary>
+            /// Ends the current drag.
+            /// </summary>
+            void end_drag() noexcept;
+
+            /// <summary>
+            /// Forgets the session, the pending slot and the drag; it still follows the same ImGui context. The session
+            /// calls it itself when that context is destroyed or another one becomes current (see the header comment).
+            /// </summary>
+            void reset() noexcept;
+
+        private:
+            /// <summary>
+            /// Draws the edit's text with the code ligatures over the edit ImGui ran (transparent) this frame: at
+            /// ImGui's text origin ('origin', the frame's corner plus the padding) less its scroll, the run that holds
+            /// the caret plain, and the caret where ImGui places it, while it blinks on. An edit that ended this frame
+            /// draws its text unscrolled and without a caret, as ImGui's own last frame of it does.
+            /// </summary>
+            void draw_shaped(
+              const typography &shaper,
+              type_role role,
+              u32 id,
+              const math::vec2 &origin,
+              u32 textColour,
+              const rect &clip
+            ) const;
+
+            /// <summary>
+            /// Releases the session at the end of its edit: committed when the buffer differs from the text the edit
+            /// started from (and was not cut), else cancelled. The buffer keeps the final text until the next begin().
+            /// </summary>
+            void finish(edit_result &result);
+
+            /// <summary>
+            /// Forgets a session begun in another ImGui context than the current one, and follows the current one: its
+            /// shutdown hook replaces the one on the context followed so far.
+            /// </summary>
+            void follow_context() noexcept;
+
+            /// <summary>
+            /// The shutdown hook of the context the session follows: the context is going, so the session forgets its
+            /// edit and the context (the hook goes with the context).
+            /// </summary>
+            static void context_shutdown(ImGuiContext *context, ImGuiContextHook *hook);
+
+            /// <summary>
+            /// ImGui's TempInputText over the buffer with its resize callback, which ImGui's own does not take: the
+            /// edit of an unbounded field. Returns whether the text changed this frame.
+            /// </summary>
+            bool grow_input(const rect &frame, u32 id, const char *hiddenLabel, i32 flags);
+    };
+}

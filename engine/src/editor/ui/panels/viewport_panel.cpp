@@ -1,28 +1,46 @@
 #include "conjure/editor/ui/panels/viewport_panel.h"
 
+#include "editor/core/overlay_shapes.h"
 #include "editor/core/scene_view.h"
-#include "editor/ui/ui_support.h"
+#include "editor/kit/shaded_line.h"
+#include "editor/ui/display_text.h"
+#include "editor/ui/scene_overlays.h"
+#include "editor/ui/scene_picture.h"
+#include "editor/ui/ui_common.h"
 
 #include "conjure/editor/editor_camera.h"
-#include "conjure/editor/log_category.h"
+#include "conjure/editor/kit/containers.h"
+#include "conjure/editor/kit/controls.h"
+#include "conjure/editor/kit/input.h"
+#include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/paint.h"
+#include "conjure/editor/kit/popups.h"
+#include "conjure/editor/kit/views.h"
+#include "conjure/editor/kit/widget.h"
 #include "conjure/editor/picker.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/selection_set.h"
+#include "conjure/editor/theme.h"
+#include "conjure/editor/theme_library.h"
 
-#include "conjure/core/log.h"
+#include "conjure/core/json/document.h"
+#include "conjure/core/uuid.h"
+#include "conjure/engine/application.h"
+#include "conjure/engine/frame_stats.h"
+#include "conjure/platform/key.h"
+#include "conjure/scene/scene.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-    #include "conjure/renderer/imgui_renderer.h"
+    #include "conjure/renderer/camera.h"
+    #include "conjure/renderer/render_scene.h"
     #include "conjure/renderer/renderer.h"
 #endif
-
-#include <imgui.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 
@@ -31,140 +49,541 @@ namespace conjure::editor::ui {
     namespace {
         constexpr f32 ORBIT_RADIANS_PER_PIXEL = 0.005f;
         constexpr f32 ZOOM_PER_WHEEL_TICK = 0.9f;
-        constexpr f32 SNAP_FIELD_WIDTH = 70.0f;
-        constexpr f32 MIN_SNAP_STEP = 0.001f;           // ImGuizmo silently skips steps near zero
+
+        // The game camera's frame is drawn at the shape of the game's window: the project's window settings, or 16:9
+        // without a project (the shape the editor assumes for a view it has no panel for).
+        constexpr f32 DEFAULT_GAME_ASPECT = 16.0f / 9.0f;
+
+        // The play banner's words (3.16.3), with the pin count after them while pins exist.
+        constexpr std::string_view PLAY_TEXT_WITH_PINS = "Play mode: changes are discarded on Stop, except";
+        constexpr std::string_view PLAY_TEXT = "Play mode: changes are discarded on Stop";
+
+        // The camera frame's label names the camera the Game view shows by its entity's name, else its short guid,
+        // else (an entity without a guid, which only code can make) this.
+        constexpr std::string_view UNNAMED_CAMERA = "Camera";
+
+        static_assert(
+          viewport_panel::CAMERA_LABEL_CAPACITY == OVERLAY_TEXT_CAPACITY,
+          "the camera frame's label is kept whole as format_camera_label writes it"
+        );
+
+        /// <summary>
+        /// A passive widget that records an overlay or a mark the panel paints itself: never hovered or focused, so the
+        /// picture and the gizmo under it keep the pointer.
+        /// </summary>
+        [[nodiscard]] kit::widget_options passive_options(kit::widget_kind kind) noexcept {
+            kit::widget_options options = {};
+            options.kind = kind;
+            options.interactive = false;
+            options.hoverable = false;
+            options.focusable = false;
+            return options;
+        }
+
+        [[nodiscard]] kit::colour_token axis_token(gizmo_axis axis) noexcept {
+            switch (axis) {
+                case gizmo_axis::X:
+                    return kit::colour_token::AXIS_X;
+                case gizmo_axis::Y:
+                    return kit::colour_token::AXIS_Y;
+                case gizmo_axis::Z:
+                    return kit::colour_token::AXIS_Z;
+            }
+            return kit::colour_token::AXIS_X;
+        }
+
+        [[nodiscard]] std::string_view axis_key(gizmo_axis axis) noexcept {
+            switch (axis) {
+                case gizmo_axis::X:
+                    return "axis.x";
+                case gizmo_axis::Y:
+                    return "axis.y";
+                case gizmo_axis::Z:
+                    return "axis.z";
+            }
+            return "axis.x";
+        }
+
+        [[nodiscard]] std::string_view axis_name(gizmo_axis axis) noexcept {
+            switch (axis) {
+                case gizmo_axis::X:
+                    return "Look along the X axis";
+                case gizmo_axis::Y:
+                    return "Look along the Y axis";
+                case gizmo_axis::Z:
+                    return "Look along the Z axis";
+            }
+            return "Look along the X axis";
+        }
+
+        /// <summary>
+        /// The square a ball of the view-axes disc fills.
+        /// </summary>
+        [[nodiscard]] kit::rect ball_area(const view_axis &axis, const view_axes_layout &layout) noexcept {
+            return kit::rect::at(axis.tip - math::vec2(layout.ball * 0.5f), math::vec2(layout.ball));
+        }
+
+        [[nodiscard]] core::json::document vec3_json(const math::vec3 &value) {
+            return core::json::array({value.x, value.y, value.z});
+        }
+
+        /// <summary>
+        /// The CPU's share of the last frames (their frame time less the pacer's sleep, as the engine's debug overlay
+        /// counts it), averaged over up to 'frames'; nullopt before the first frame was measured.
+        /// </summary>
+        [[nodiscard]] std::optional<f32> cpu_milliseconds(const engine::frame_stats &stats, usize frames) noexcept {
+            const usize count = std::min(frames, stats.sample_count());
+            if (count == 0) {
+                return std::nullopt;
+            }
+            f64 total = 0.0;
+            for (usize age = 0; age < count; ++age) {
+                const engine::frame_sample &sample = stats.sample_at(age);
+                total += static_cast<f64>(std::max(sample.frameMilliseconds - sample.pacerSleepMilliseconds, 0.0f));
+            }
+            return static_cast<f32>(total / static_cast<f64>(count));
+        }
+
+        /// <summary>
+        /// The shape of the game's window, which the game camera's frame takes.
+        /// </summary>
+        [[nodiscard]] f32 game_aspect(editor_context &context) noexcept {
+            const engine::project *project = context.project();
+            if (project == nullptr) {
+                return DEFAULT_GAME_ASPECT;
+            }
+            const engine::window_settings &window = project->description().window;
+            if (window.width == 0 || window.height == 0) {
+                return DEFAULT_GAME_ASPECT;
+            }
+            return static_cast<f32>(window.width) / static_cast<f32>(window.height);
+        }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        /// <summary>
+        /// True when an orthographic camera makes a box renderer::clip_from_view projects without asserting (its
+        /// renderer::camera rules): finite planes with near above zero and far beyond near, a finite height above
+        /// zero, and a window shape above zero. The renderer clamps any other camera with a WARN.
+        /// </summary>
+        [[nodiscard]] bool usable_orthographic(const renderer::camera &camera, f32 aspect) noexcept {
+            const bool finite = std::isfinite(camera.nearPlane) && std::isfinite(camera.farPlane) &&
+              std::isfinite(camera.orthographicHeight) && std::isfinite(aspect);
+            return finite && aspect > 0.0f && camera.nearPlane > 0.0f && camera.farPlane > camera.nearPlane &&
+              camera.orthographicHeight > 0.0f;
+        }
+#endif
+
+        /// <summary>
+        /// The renderer's numbers for the view it drew into the picture's target in its last frame
+        /// (picture_frame_stats_of): none without a renderer (headless) or a target.
+        /// </summary>
+        [[nodiscard]] picture_frame_stats picture_numbers(editor_context &context, u64 target) noexcept {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            const renderer::renderer *instance = context.renderer();
+            if (instance == nullptr) {
+                return {};
+            }
+            return picture_frame_stats_of(instance->stats(), target);
+#else
+            (void) context;
+            (void) target;
+            return {};
+#endif
+        }
+
+        /// <summary>
+        /// The editor camera's clip-from-world matrix at the picture's shape: what the picture shows, the gizmo uses
+        /// and a pick casts through.
+        /// </summary>
+        [[nodiscard]] math::mat4 editor_clip_from_world(const editor_camera &camera, const math::vec2 &size) noexcept {
+            return camera.projection_matrix(size.x / std::max(size.y, 1.0f)) * camera.view_matrix();
+        }
+
+        /*-------------------------------------------------------------------*/
+        // The editor's overlays (3.16.12: Grid, Bounds and Physics)
+
+        // Two ends of a line closer than this across (pixels) lie on one row or column, which is drawn crisp.
+        constexpr f32 AXIS_SNAP = 0.01f;
+
+        // A projected line shorter than this (pixels) is an edge seen end on (a flat box's depth): nothing to draw.
+        constexpr f32 MIN_LINE_LENGTH = 0.01f;
+
+        // A line whose start lies this near the last line's end on screen (pixels) runs on from it: a trigger's dashes
+        // go on across the join. A circle's segments meet within a millionth of a pixel; unrelated lines meet exactly
+        // only at a shared corner, where running on is as right.
+        constexpr f32 JOIN_TOLERANCE = 0.05f;
+
+        /// <summary>
+        /// The theme the kit shows (a theme being previewed in the Theme editor too), else the editor's active one: the
+        /// grid's colours are its chrome's, which no colour token carries.
+        /// </summary>
+        [[nodiscard]] const theme &shown_theme(editor_context &context) noexcept {
+            const kit::kit_context *kit = kit::current();
+            if (kit != nullptr && kit->applied_theme().has_value()) {
+                return *kit->applied_theme();
+            }
+            return context.themes().active();
+        }
+
+        /// <summary>
+        /// A colour with its alpha scaled by an opacity from 0 to 1.
+        /// </summary>
+        [[nodiscard]] theme_colour with_opacity(const theme_colour &colour, f32 opacity) noexcept {
+            theme_colour faded = colour;
+            const f32 alpha = static_cast<f32>(colour.a) * std::clamp(opacity, 0.0f, 1.0f);
+            faded.a = static_cast<u8>(std::lround(alpha));
+            return faded;
+        }
+
+        /// <summary>
+        /// One piece of a grid line: crisp on whole pixels where it runs along a row or a column in one colour (the 2D
+        /// grid), as painter::line draws such a line, else shaded from one end's colour to the other's.
+        /// </summary>
+        void paint_grid_piece(
+          const kit::painter &paint,
+          math::vec2 from,
+          math::vec2 to,
+          const theme_colour &fromColour,
+          const theme_colour &toColour,
+          f32 width
+        ) {
+            const bool flat = fromColour == toColour;
+            if (flat && std::abs(from.x - to.x) < AXIS_SNAP) {
+                const f32 left = std::round(from.x - width * 0.5f);
+                paint.fill_colour(
+                  kit::rect{math::vec2(left, std::min(from.y, to.y)), math::vec2(left + width, std::max(from.y, to.y))},
+                  fromColour
+                );
+                return;
+            }
+            if (flat && std::abs(from.y - to.y) < AXIS_SNAP) {
+                const f32 top = std::round(from.y - width * 0.5f);
+                paint.fill_colour(
+                  kit::rect{math::vec2(std::min(from.x, to.x), top), math::vec2(std::max(from.x, to.x), top + width)},
+                  fromColour
+                );
+                return;
+            }
+            (void) kit::paint_shaded_line(paint, from, to, fromColour, toColour, width);
+        }
+
+        /// <summary>
+        /// One level of the grid: its lines of constant u, then of constant v, each from end to end of the level's
+        /// stretch, cut to the picture once, in 'colour' at the level's opacity. Where the level fades with the
+        /// distance (3D), the part a line shows is drawn in GRID_SEGMENTS pieces, each shaded from its ends'
+        /// opacity, a clear piece left out. A minor level leaves out the lines a major one draws. Returns the lines
+        /// that showed.
+        /// </summary>
+        [[nodiscard]] u32 paint_grid_level(
+          const kit::painter &paint,
+          const grid_layout &layout,
+          const grid_level &level,
+          bool minor,
+          const theme_colour &colour,
+          const math::mat4 &clipFromWorld,
+          const kit::rect &picture
+        ) {
+            const f32 width = paint.tokens().px(kit::metric::LINE_WIDTH);
+            const bool fades = level.fadeEnd > 0.0f;
+            u32 shown = 0;
+            for (usize axis = 0; axis < 2; ++axis) {
+                for (i64 index = level.first[axis]; index <= level.last[axis]; ++index) {
+                    if (minor && index % GRID_MAJOR_EVERY == 0) {
+                        continue;
+                    }
+                    const f32 at = static_cast<f32>(index) * level.step;
+                    const math::vec3 start = axis == 0 ? grid_point(layout.plane, at, level.low.y) :
+                      grid_point(layout.plane, level.low.x, at);
+                    const math::vec3 end = axis == 0 ? grid_point(layout.plane, at, level.high.y) :
+                      grid_point(layout.plane, level.high.x, at);
+                    const std::optional<picture_segment> visible = clip_segment(clipFromWorld, start, end, picture);
+                    if (!visible.has_value()) {
+                        continue;
+                    }
+                    if (!fades) {
+                        const theme_colour flat = with_opacity(colour, level.opacity);
+                        if (flat.a > 0) {
+                            paint_grid_piece(paint, visible->from, visible->to, flat, flat, width);
+                            ++shown;
+                        }
+                        continue;
+                    }
+                    // The pieces of the part shown: their ends inside the view, so each projects whole.
+                    bool drawn = false;
+                    math::vec2 fromScreen = visible->from;
+                    f32 fromOpacity = grid_opacity(level, layout.eye, glm::mix(start, end, visible->fromAt));
+                    for (u32 piece = 1; piece <= GRID_SEGMENTS; ++piece) {
+                        const f32 share = static_cast<f32>(piece) / static_cast<f32>(GRID_SEGMENTS);
+                        const math::vec3 point = glm::mix(start, end, glm::mix(visible->fromAt, visible->toAt, share));
+                        const std::optional<math::vec2> projected = piece == GRID_SEGMENTS ?
+                          std::optional<math::vec2>(visible->to) :
+                          project_to_picture(clipFromWorld, point, picture);
+                        if (!projected.has_value()) {
+                            break;
+                        }
+                        const f32 toOpacity = grid_opacity(level, layout.eye, point);
+                        if (fromOpacity > 0.0f || toOpacity > 0.0f) {
+                            const theme_colour fromColour = with_opacity(colour, fromOpacity);
+                            const theme_colour toColour = with_opacity(colour, toOpacity);
+                            paint_grid_piece(paint, fromScreen, *projected, fromColour, toColour, width);
+                            drawn = true;
+                        }
+                        fromScreen = *projected;
+                        fromOpacity = toOpacity;
+                    }
+                    shown += drawn ? 1 : 0;
+                }
+            }
+            return shown;
+        }
+
+        /// <summary>
+        /// The colour a mark of the Bounds and Physics overlays is drawn in: an entity's bounds muted, a selected
+        /// entity's in the accent (as its outline), a collider's in script (no theme role names physics: script's
+        /// violet reads on the backdrop and on sprites and is no other mark's colour in the Scene view).
+        /// </summary>
+        [[nodiscard]] kit::colour_token mark_colour(overlay_mark mark) noexcept {
+            switch (mark) {
+                case overlay_mark::BOUNDS:
+                    return kit::colour_token::MUTED;
+                case overlay_mark::SELECTED_BOUNDS:
+                    return kit::colour_token::ACCENT;
+                case overlay_mark::COLLIDER:
+                case overlay_mark::TRIGGER:
+                    return kit::colour_token::SCRIPT;
+            }
+            return kit::colour_token::MUTED;
+        }
+
+        /// <summary>
+        /// Paints the overlays' world-space lines over the picture: each cut to what the camera shows, crisp along a
+        /// row or a column, a trigger's dashed, its dashes running on along the lines of an outline that join (a small
+        /// circle's segments are shorter than a dash). At most MAX_OVERLAY_LINES are handed to it a walk, those the
+        /// view cuts away included, after which it refuses the rest; a shape whose box the view cannot show is never
+        /// handed over (sees).
+        /// </summary>
+        class overlay_painter final : public overlay_line_sink {
+            private:
+                kit::painter mPaint;                // no default: the painter that draws nothing is the kit's own
+                math::mat4 mClipFromWorld = math::mat4(1.0f);
+                kit::rect mPicture = {};
+                f32 mWidth = 1.0f;
+                f32 mDash = 3.0f;
+                u32 mLines = 0;
+                // Where the last dashed line ended on screen and how far into the dash pattern: the next one that
+                // starts there runs on.
+                math::vec2 mDashEnd = math::vec2(0.0f);
+                f32 mDashPhase = 0.0f;
+                bool mDashRuns = false;
+
+            public:
+                overlay_painter(const kit::painter &paint, const math::mat4 &clipFromWorld, const kit::rect &picture) :
+                    mPaint(paint),
+                    mClipFromWorld(clipFromWorld),
+                    mPicture(picture),
+                    mWidth(paint.tokens().px(kit::metric::LINE_WIDTH)),
+                    mDash(paint.tokens().px(kit::metric::DASH)) {}
+
+                ~overlay_painter() override = default;
+
+            public:
+                [[nodiscard]] bool line(const math::vec3 &from, const math::vec3 &to, overlay_mark mark) override {
+                    // Every line handed over counts, the ones the view cuts away too: the walk's cost is bounded by
+                    // the lines it makes, not only by those that show.
+                    if (mLines >= MAX_OVERLAY_LINES) {
+                        return false;
+                    }
+                    ++mLines;
+                    const std::optional<picture_segment> cut = clip_segment(mClipFromWorld, from, to, mPicture);
+                    const bool dashed = mark == overlay_mark::TRIGGER;
+                    if (!cut.has_value()) {
+                        mDashRuns = false;
+                        return true;
+                    }
+                    const math::vec2 start = cut->from;
+                    math::vec2 end = cut->to;
+                    if (std::abs(end.y - start.y) < AXIS_SNAP) {
+                        end.y = start.y;
+                    }
+                    if (std::abs(end.x - start.x) < AXIS_SNAP) {
+                        end.x = start.x;
+                    }
+                    const f32 length = glm::length(end - start);
+                    const bool runsOn = dashed && mDashRuns && glm::length(start - mDashEnd) <= JOIN_TOLERANCE;
+                    const f32 phase = runsOn ? mDashPhase : 0.0f;
+                    mDashRuns = dashed;
+                    mDashEnd = end;
+                    mDashPhase = dashed ? std::fmod(phase + length, mDash * 2.0f) : 0.0f;
+                    if (length < MIN_LINE_LENGTH) {
+                        return true;
+                    }
+                    if (dashed) {
+                        mPaint.dashed_line(start, end, mark_colour(mark), mDash, mDash, mWidth, phase);
+                    } else {
+                        mPaint.line(start, end, mark_colour(mark), mWidth);
+                    }
+                    return true;
+                }
+
+                [[nodiscard]] bool sees(const math::aabb &bounds) const override {
+                    return box_in_view(mClipFromWorld, bounds);
+                }
+        };
     }
 
     viewport_panel::viewport_panel() :
-        editor_panel("Viewport"),
-        mSceneView(std::make_unique<scene_view>()) {}
+        editor_panel("Scene"),
+        mPicture(std::make_unique<scene_picture>("Scene panel")),
+        mHulls(std::make_unique<convex_hull_cache>()) {}
 
-    viewport_panel::~viewport_panel() {
-#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-        // The texture id first: it names the target's colour texture, which goes with the scene view.
-        renderer::renderer *owner = mSceneView->owner();
-        if (mSceneTexture != 0 && owner != nullptr && owner->imgui() == mTextureOwner) {
-            owner->imgui()->unregister_texture(mSceneTexture);
+    // Out of line: scene_picture and convex_hull_cache are complete only here.
+    viewport_panel::~viewport_panel() = default;
+
+    u64 viewport_panel::views_submitted() const noexcept {
+        return mPicture->views_submitted();
+    }
+
+    u64 viewport_panel::shown_texture() const noexcept {
+        return mPicture->shown_texture();
+    }
+
+    void viewport_panel::update(editor_context &context) {
+        mShown = mDrawnSinceUpdate;
+        mDrawnSinceUpdate = false;
+        if (!mShown && mGizmo.is_dragging()) {
+            // Nobody sees the drag any more (the tab was switched away or the panel closed) and draw_contents,
+            // which would notice the release, no longer runs: the undo transaction would stay open until the
+            // panel came back.
+            mGizmo.end_drag(context);
         }
+        if (!is_open()) {
+            return;
+        }
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
+        // The panel paints its themed backdrop and the grid under the picture, so the picture keeps the scene's
+        // coverage as alpha instead of the Scene view's opaque grey, which view.screenshot keeps (04_editor.md 3.15).
+        renderer::render_view view = make_editor_camera_view(context.camera(), {}, !twoD);
+        view.flags |= renderer::view_flags::KEEP_COVERAGE_ALPHA;
+        mPicture->render(context.renderer(), view);
 #endif
     }
 
-    void viewport_panel::draw_contents(editor_context &context) {
-        draw_toolbar(context);
-        const ImVec2 origin = ImGui::GetCursorScreenPos();
-        ImVec2 available = ImGui::GetContentRegionAvail();
-        available.x = std::max(available.x, 1.0f);
-        available.y = std::max(available.y, 1.0f);
-        mRectMin = support::from_imvec(origin);
-        mRectSize = support::from_imvec(available);
+    std::string_view viewport_panel::icon() const noexcept {
+        return "tab.scene";
+    }
+
+    void viewport_panel::decorate(editor_context &context, kit::panel_shell &shell) {
+        (void) context;
+        shell.set_flush(true);
+        shell.set_scrollable(false);
+    }
+
+    void viewport_panel::draw_contents(editor_context &context, kit::panel_shell &shell) {
+        (void) shell;
+        if (kit::current() == nullptr) {
+            // Nothing can be laid out without the kit: the panel counts as hidden, so update() ends a gizmo drag.
+            return;
+        }
+        mDrawnSinceUpdate = true;
+        // A stock ImGui widget here would show the canary (3.16.7): the Scene view is drawn with the kit alone.
+        const kit::stock_canary_scope canary;
+        const kit::token_set &tokens = kit::require_kit().tokens();
+
+        // The options strip across the top, the picture under its line to the bottom of the window.
+        const math::vec2 origin = kit::layout_cursor();
+        const math::vec2 available = kit::available_size();
+        kit::rect strip = {};
+        draw_options_strip(context, strip);
+        const f32 top = strip.max.y + tokens.px(kit::metric::LINE_WIDTH);
+        const kit::rect picture{
+          math::vec2(origin.x, top),
+          math::vec2(origin.x + std::max(available.x, 1.0f), std::max(origin.y + available.y, top + 1.0f)),
+        };
+        mRectMin = picture.min;
+        mRectSize = math::vec2(std::max(picture.width(), 1.0f), std::max(picture.height(), 1.0f));
         // view.pick from a protocol client builds its ray with the shape the user sees.
         context.set_viewport_aspect(mRectSize.x / std::max(mRectSize.y, 1.0f));
 
-        // The scene through the editor camera, then the input surface over the same rectangle.
-        if (draw_scene_picture(context, mRectMin, mRectSize)) {
+        // The picture update() queued, at this frame's rectangle (the next update() sizes the target to it), over the
+        // theme's viewport backdrop and the grid: the picture is transparent where the scene draws nothing (its view
+        // keeps the coverage as alpha, renderer::view_flags::KEEP_COVERAGE_ALPHA), and only there do the backdrop and
+        // the grid show (3.15: the scene itself is never themed), so the grid lies behind the scene. Playing or paused,
+        // the play border says that what this view shows is the play session.
+        mPicture->set_rectangle(mRectMin, mRectSize);
+        (void) kit::painter::window().fill(picture, kit::fill_token::VIEWPORT);
+        draw_grid(context, picture);
+        const u64 texture = mPicture->shown_texture();
+        kit::picture_props shown = {};
+        shown.texture = texture;
+        shown.backdrop = kit::picture_backdrop::NONE;
+        shown.playBorder = !context.play().is_editing();
+        (void) kit::picture(PICTURE_KEY, shown, picture);
+        if (texture != 0) {
             ++mPicturesDrawn;
         }
-        ImGui::SetCursorScreenPos(origin);
-        ImGui::InvisibleButton(
-          "##viewport_surface",
-          available,
-          ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle
-        );
-        const bool hovered = ImGui::IsItemHovered();
-        // A drag that started on the surface keeps the camera moving after the cursor leaves the panel.
-        const bool active = ImGui::IsItemActive();
-        if (hovered || active) {
-            handle_camera_input(context);
+        // Under the gizmo: the game camera's frame and the selection's outlines.
+        draw_scene_marks(context, picture);
+
+        // The gizmo first: ImGuizmo starts a drag only on a frame in which no ImGui item is hovered, so the
+        // input surface below leaves the mouse to it while the cursor is over a handle.
+        const bool gizmoUsed = draw_gizmo(context);
+        // A camera drag keeps the surface: a handle it passes over cannot take the left button meanwhile.
+        const bool cameraDragging = mCameraDrag != camera_drag::NONE;
+        const bool gizmoOwnsCursor = mGizmo.is_over() && !mGizmo.is_dragging() && !mSurfaceActive && !cameraDragging;
+        const std::optional<math::vec2> mouse = kit::mouse_position();
+        bool hovered = false;
+        bool active = false;
+        if (gizmoOwnsCursor) {
+            // ImGuizmo uses the left button only: the wheel, F and the camera drags stay the panel's over a handle.
+            hovered = kit::window_hovered() && mouse.has_value() && picture.contains(*mouse);
+        } else {
+            // Submitted while the gizmo drags too: the press then lands on the surface, which keeps ImGui from
+            // taking it for a click on empty window space (that would move a floating window). Every button holds
+            // it, so a drag that started on it keeps the camera moving after the cursor leaves the panel.
+            kit::picture_props surface = {};
+            surface.backdrop = kit::picture_backdrop::NONE;
+            surface.input = kit::picture_input::SURFACE;
+            const kit::picture_reply reply = kit::picture(SURFACE_KEY, surface, picture);
+            hovered = reply.hovered;
+            active = reply.held;
         }
-        // Drawn every frame: without a scene or a selection it returns false, ends a pending drag and clears its
-        // hover state, so a hover left over from the last selection cannot block the next pick.
-        const bool gizmoUsed = mGizmo.draw(context, mRectMin, mRectSize);
-        if (
-          hovered && !gizmoUsed && !mGizmo.is_over() && ImGui::IsMouseClicked(
-            ImGuiMouseButton_Left
-          ) && context.has_scene()
-        ) {
-            const ImVec2 mouse = ImGui::GetMousePos();
-            const math::vec2 uv = math::vec2((mouse.x - origin.x) / available.x, (mouse.y - origin.y) / available.y);
-            pick_at(context, uv, ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeyShift);
+        mSurfaceActive = active;
+        if (mGizmo.is_dragging()) {
+            mCameraDrag = camera_drag::NONE;
+        } else {
+            handle_camera_input(context, hovered, active);
+        }
+        handle_tool_shortcuts();
+        const bool clicked = hovered && kit::mouse_clicked(kit::mouse_button::LEFT);
+        const bool gizmoBusy = gizmoUsed || mGizmo.is_over() || mGizmo.is_dragging();
+        if (clicked && !gizmoBusy && context.has_scene() && mouse.has_value()) {
+            const math::vec2 uv = (*mouse - picture.min) / mRectSize;
+            const platform::key_modifier_flags held = kit::modifiers_held();
+            const bool additive = has_flag(held, platform::key_modifier_flags::CONTROL) ||
+              has_flag(held, platform::key_modifier_flags::SHIFT);
+            pick_at(context, uv, additive);
         }
 
-        // Overlay text in the corner: camera, mode and play state.
-        ImDrawList *drawList = ImGui::GetWindowDrawList();
-        const editor_camera &camera = context.camera();
-        const std::string overlay = std::format(
-          "{} | {} | cam ({:.1f}, {:.1f}, {:.1f}) | {} {}",
-          context.current_view_mode() == editor_context::view_mode::TWO_D ? "2D" : "3D",
-          to_string(context.play().state()),
-          camera.position().x,
-          camera.position().y,
-          camera.position().z,
-          to_string(mGizmo.operation()),
-          mGizmo.space() == gizmo_space::LOCAL ? "local" : "world"
-        );
-        drawList->AddText(ImVec2(origin.x + 6.0f, origin.y + 4.0f), IM_COL32(230, 230, 230, 220), overlay.c_str());
-        if (context.debug_draw().grid && !context.has_scene()) {
-            drawList->AddText(ImVec2(origin.x + 6.0f, origin.y + 22.0f), IM_COL32(180, 180, 180, 200), "no scene open");
-        }
+        draw_overlays(context, picture, hovered);
     }
 
-    bool viewport_panel::draw_scene_picture(editor_context &context, const math::vec2 &origin, const math::vec2 &size) {
-#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-        renderer::renderer *renderer = context.renderer();
-        renderer::imgui_renderer *backend = renderer != nullptr ? renderer->imgui() : nullptr;
-        if (backend == nullptr) {
-            // No window: nothing could show the picture, so none is drawn (view.screenshot renders its own).
-            return false;
-        }
-        // The target is as large as the rectangle is on screen: ImGui lays out in logical units, the
-        // framebuffer scale turns them into pixels.
-        const ImVec2 scale = ImGui::GetIO().DisplayFramebufferScale;
-        const math::uvec2 pixels(
-          static_cast<u32>(std::max(std::lround(size.x * std::max(scale.x, 0.0f)), 1L)),
-          static_cast<u32>(std::max(std::lround(size.y * std::max(scale.y, 0.0f)), 1L))
-        );
-        // Resizing waits for the GPU, so the target keeps its size while a mouse button is down: dragging a
-        // splitter would otherwise stall every frame. The picture is stretched meanwhile and snaps to the
-        // rectangle when the button goes up.
-        const bool settled = !ImGui::IsMouseDown(ImGuiMouseButton_Left);
-        if (!mSceneView->is_valid() || mSceneView->owner() != renderer || settled) {
-            const core::result<void> sized = mSceneView->ensure(*renderer, pixels);
-            if (!sized.has_value()) {
-                if (!mTargetFailureLogged) {
-                    mTargetFailureLogged = true;
-                    CONJURE_LOG_WARN(
-                      LOG_EDITOR,
-                      "viewport: no {}x{} render target, the scene is not shown: {}",
-                      pixels.x,
-                      pixels.y,
-                      sized.get_error().to_string()
-                    );
-                }
-                return false;
+    bool viewport_panel::draw_gizmo(editor_context &context) {
+        if (!context.debug_draw().gizmos) {
+            // Gizmos off (the strip's Gizmos, view.debug_draw): none shows, so none holds a drag or the pointer. A drag
+            // in progress ends with its transaction, and a draw into an empty rectangle shows nothing and forgets the
+            // handle the pointer was over, so the picture picks and the camera moves as without a selection.
+            if (mGizmo.is_dragging()) {
+                mGizmo.end_drag(context);
             }
-            mTargetFailureLogged = false;
-        }
-        // The colour texture's id survives a resize, so one registration lasts as long as the ImGui renderer.
-        if (mSceneTexture == 0 || mTextureOwner != backend) {
-            mSceneTexture = backend->register_texture(mSceneView->colour_texture());
-            mTextureOwner = backend;
-        }
-        const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
-        mSceneView->submit(make_editor_camera_view(context.camera(), mSceneView->target(), !twoD));
-        if (mSceneTexture == 0) {
+            (void) mGizmo.draw(context, mRectMin, math::vec2(0.0f));
             return false;
         }
-        // The picture is opaque (the Scene view's grey where the scene drew nothing, SCENE_VIEW_BACKGROUND), so
-        // nothing behind the panel shows through it.
-        ImGui::SetCursorScreenPos(support::to_imvec(origin));
-        ImGui::Image(static_cast<ImTextureID>(mSceneTexture), support::to_imvec(size));
-        return true;
-#else
-        (void) context;
-        (void) origin;
-        (void) size;
-        return false;
-#endif
+        // Drawn every frame: without a scene or a selection it returns false, ends a pending drag and clears its hover
+        // state, so a hover left over from the last selection cannot block the next pick. A drag's edits are the
+        // gizmo's: the Persist panel's "Changed by" names it (play_edit_log.h).
+        const edit_origin_scope gizmoEdits(context.play(), edit_origin::GIZMO);
+        return mGizmo.draw(context, mRectMin, mRectSize);
     }
 
     void viewport_panel::pick_at(editor_context &context, const math::vec2 &viewportUv, bool additive) {
@@ -197,97 +616,612 @@ namespace conjure::editor::ui {
         context.selection().rebuild(context.scene());
     }
 
-    void viewport_panel::draw_toolbar(editor_context &context) {
-        const std::array<std::pair<const char *, gizmo_operation>, 4> operations = {
-            std::pair{"Move", gizmo_operation::TRANSLATE},
-            std::pair{"Rotate", gizmo_operation::ROTATE},
-            std::pair{"Scale", gizmo_operation::SCALE},
-            std::pair{"All", gizmo_operation::UNIVERSAL},
-        };
-        for (const auto &[label, operation] : operations) {
-            if (ImGui::RadioButton(label, mGizmo.operation() == operation)) {
-                mGizmo.set_operation(operation);
-            }
-            ImGui::SameLine();
-        }
-        support::vertical_separator();
-        ImGui::SameLine();
-        if (ImGui::RadioButton("World", mGizmo.space() == gizmo_space::WORLD)) {
-            mGizmo.set_space(gizmo_space::WORLD);
-        }
-        ImGui::SameLine();
-        if (ImGui::RadioButton("Local", mGizmo.space() == gizmo_space::LOCAL)) {
-            mGizmo.set_space(gizmo_space::LOCAL);
-        }
-        ImGui::SameLine();
-        draw_snap_controls();
-        ImGui::SameLine();
-        support::vertical_separator();
-        ImGui::SameLine();
+    void viewport_panel::draw_options_strip(editor_context &context, kit::rect &strip) {
+        // The view-options strip (3.16.3): the view's mode and projection, a spacer, the editor's debug-draw flags, a
+        // separator and Focus. The mockup's Shaded menu has no feature behind it (the renderer draws one shading), so
+        // it is left out (3.16.12).
+        kit::toolbar_strip options(STRIP_KEY, kit::strip_size::SUB);
+        strip = options.bounds();
         const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
-        if (ImGui::Button(twoD ? "2D" : "3D")) {
+        kit::button_props mode = {};
+        mode.label = "2D";
+        mode.emphasis = twoD ? kit::tone::ACCENT : kit::tone::NONE;
+        mode.height = kit::control_height::SMALL;
+        if (kit::button(TWO_D_KEY, mode)) {
             support::fire_command(context, "view.set_mode", core::json::object({{"mode", twoD ? "3d" : "2d"}}));
         }
-        ImGui::SameLine();
-        if (ImGui::Button("Focus") && context.has_scene()) {
-            support::fire_command(context, "view.focus", core::json::document::object());
+        (void) kit::tooltip(
+          twoD ? "Back to the 3D camera, which orbits" : "Look at the scene in 2D: orthographic, down the Z axis"
+        );
+        {
+            // The 2D view is always orthographic: view.set_mode makes it so, and its camera only pans.
+            const kit::disabled_scope locked(twoD);
+            const bool orthographic = context.camera().is_orthographic();
+            kit::button_props projection = {};
+            projection.label = "Orthographic";
+            projection.emphasis = orthographic ? kit::tone::ACCENT : kit::tone::NONE;
+            projection.height = kit::control_height::SMALL;
+            if (kit::button(ORTHOGRAPHIC_KEY, projection)) {
+                const core::json::document args = core::json::object({{"orthographic", !orthographic}});
+                support::fire_command(context, "view.set_camera", args);
+            }
+            if (twoD) {
+                (void) kit::tooltip("The 2D view is always orthographic");
+            } else {
+                (void) kit::tooltip(
+                  orthographic ? "Back to perspective" : "Look without perspective: parallel lines stay parallel"
+                );
+            }
         }
-        ImGui::SameLine();
+        (void) options.spacer();
+
+        // The flags are the editor context's own, as view.debug_draw reports them.
         editor_context::debug_draw_flags &flags = context.debug_draw();
-        ImGui::Checkbox("Grid", &flags.grid);
-        ImGui::SameLine();
-        ImGui::Checkbox("Bounds", &flags.bounds);
-        ImGui::SameLine();
-        ImGui::Checkbox("Physics", &flags.physics);
-        if (ImGui::Shortcut(ImGuiKey_W)) {
+        if (kit::checkbox(GRID_KEY, {.label = "Grid", .checked = flags.grid})) {
+            flags.grid = !flags.grid;
+        }
+        (void) kit::tooltip("Show the grid");
+        if (kit::checkbox(BOUNDS_KEY, {.label = "Bounds", .checked = flags.bounds})) {
+            flags.bounds = !flags.bounds;
+        }
+        (void) kit::tooltip("Show the entities' bounds");
+        if (kit::checkbox(PHYSICS_KEY, {.label = "Physics", .checked = flags.physics})) {
+            flags.physics = !flags.physics;
+        }
+        (void) kit::tooltip("Show the physics shapes");
+        if (kit::checkbox(GIZMOS_KEY, {.label = "Gizmos", .checked = flags.gizmos})) {
+            flags.gizmos = !flags.gizmos;
+        }
+        (void) kit::tooltip("Show the transform gizmo and the game camera's frame");
+        options.separator();
+        {
+            const kit::disabled_scope noScene(!context.has_scene());
+            kit::button_props focus = {};
+            focus.label = "Focus";
+            focus.shortcut = "F";
+            focus.height = kit::control_height::SMALL;
+            if (kit::button(FOCUS_KEY, focus)) {
+                support::fire_command(context, "view.focus", core::json::document::object());
+            }
+            (void) kit::tooltip("Frame the selection, or the whole scene without one (F)");
+        }
+    }
+
+    void viewport_panel::draw_grid(editor_context &context, const kit::rect &picture) {
+        // The Grid (3.16.12): the theme's grid and gridMajor lines on the 2D view's XY plane or the 3D view's ground,
+        // painted between the backdrop and the picture, so the scene covers it. An editor mark: no grid without a
+        // scene, where the picture says that none is open.
+        mGridLines = 0;
+        if (!context.debug_draw().grid || !context.has_scene()) {
+            return;
+        }
+        const kit::painter paint = kit::painter::window();
+        const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
+        const std::optional<grid_layout> layout = arrange_grid(context.camera(), twoD, picture, paint.tokens());
+        if (!layout.has_value()) {
+            return;
+        }
+        const theme &colours = shown_theme(context);
+        const math::mat4 clipFromWorld = editor_clip_from_world(context.camera(), mRectSize);
+        const kit::clip_scope clip(paint, picture);
+        const theme_colour &minor = colours.chrome.grid;
+        const theme_colour &major = colours.chrome.gridMajor;
+        mGridLines += paint_grid_level(paint, *layout, layout->minor, true, minor, clipFromWorld, picture);
+        mGridLines += paint_grid_level(paint, *layout, layout->major, false, major, clipFromWorld, picture);
+    }
+
+    void viewport_panel::draw_scene_marks(editor_context &context, const kit::rect &picture) {
+        mOutlines = 0;
+        mOutlineVisits = 0;
+        mBoundsDrawn = 0;
+        mCollidersDrawn = 0;
+        mBoundsPartial = false;
+        mCollidersPartial = false;
+        mCameraFrame = false;
+        mCameraLabelLength = 0;
+        if (!context.has_scene()) {
+            return;
+        }
+        const kit::painter paint = kit::painter::window();
+        // The marks belong to the picture: an outline or a frame that reaches past it ends at its edge, and while the
+        // play border frames the picture, at the border's inner edge, so no mark is painted over it (at 100 % the game
+        // camera's frame lies on the picture's top and bottom edges). The camera's frame is a gizmo (Gizmos hides it);
+        // the selection outline shows whatever the flag.
+        const f32 border = context.play().is_editing() ? 0.0f : paint.tokens().px(kit::metric::OVERLINE);
+        const kit::clip_scope clip(paint, picture.inset(border));
+        draw_editor_overlays(context, picture);
+        if (context.debug_draw().gizmos) {
+            draw_camera_frame(context, picture);
+        }
+
+        // The selection outline (3.16.3): 2 px of accent, 4 px outside each selected entity's screen bounds. The bounds
+        // are the ones a click picks with (the picker's: a mesh's or a sprite's own, a small box around a camera or a
+        // light), so the outline marks what was clicked; an entity the picker skips (inactive, or with nothing drawn
+        // or framed) has none, and the gizmo alone marks it. Only the selection is visited, never the whole scene, and
+        // at most MAX_SELECTION_VISITS of it, the components a click picks by looked up once for all of them.
+        if (context.selection().empty()) {
+            return;
+        }
+        const math::mat4 clipFromWorld = editor_clip_from_world(context.camera(), mRectSize);
+        const kit::token_set &tokens = paint.tokens();
+        const scene::scene &scene = context.scene();
+        const pick_components pickable = overlay_pick_components(scene);
+        for (const core::uuid &guid : context.selection().guids()) {
+            if (mOutlines >= MAX_SELECTION_OUTLINES || mOutlineVisits >= MAX_SELECTION_VISITS) {
+                break;
+            }
+            ++mOutlineVisits;
+            const std::optional<math::aabb> bounds = pick_bounds(scene, pickable, scene.find_guid(guid));
+            if (!bounds.has_value()) {
+                continue;
+            }
+            const std::optional<kit::rect> covered = screen_bounds(*bounds, clipFromWorld, picture);
+            if (!covered.has_value()) {
+                continue;
+            }
+            const selection_outline outline = outline_around(*covered, tokens);
+            paint.stroke(outline.area, kit::colour_token::ACCENT, outline.radius, outline.thickness);
+            ++mOutlines;
+        }
+    }
+
+    void viewport_panel::draw_editor_overlays(editor_context &context, const kit::rect &picture) {
+        // Bounds and Physics (3.16.12): the world-space lines editor/core/overlay_shapes.h walks the scene for, painted
+        // over the picture under the camera's frame and the selection outline. They stack in the options strip's order,
+        // as the Grid, first there, lies under both: the bounds, the muted box a click picks by, then the colliders
+        // over them, so a collider as large as its entity's bounds (a box collider on a sprite of its size) still
+        // shows where the two lines meet; the bounds were drawn last and hid it.
+        const editor_context::debug_draw_flags &flags = context.debug_draw();
+        if (!flags.bounds && !flags.physics) {
+            return;
+        }
+        const kit::painter paint = kit::painter::window();
+        const math::mat4 clipFromWorld = editor_clip_from_world(context.camera(), mRectSize);
+        if (flags.bounds) {
+            overlay_painter bounds(paint, clipFromWorld, picture);
+            const overlay_walk walk = emit_bounds(context.scene(), context.selection(), bounds);
+            mBoundsDrawn = walk.shapes;
+            mBoundsPartial = !walk.complete;
+        }
+        if (flags.physics) {
+            overlay_painter colliders(paint, clipFromWorld, picture);
+            mHulls->begin_frame();
+            const overlay_walk walk = emit_colliders(context.scene(), *mHulls, colliders);
+            mCollidersDrawn = walk.shapes;
+            mCollidersPartial = !walk.complete;
+        }
+    }
+
+    void viewport_panel::draw_camera_frame(editor_context &context, const kit::rect &picture) {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        // The frame of what the Game view shows (3.16.3: dashed 1 px in frame), for an orthographic camera, whose view
+        // is a box: a perspective camera's is a frustum, which no rectangle in the picture stands for.
+        // Looked up without an error when there is none (a scene without a camera is no failure here), so the
+        // frame allocates nothing.
+        const std::optional<resolved_camera> chosen = game_camera(context, {});
+        if (!chosen.has_value()) {
+            return;
+        }
+        if (chosen->view.cameraData.projection != renderer::projection_type::ORTHOGRAPHIC) {
+            return;
+        }
+        const renderer::render_view &view = chosen->view;
+        const renderer::camera &camera = view.cameraData;
+        const f32 aspect = game_aspect(context);
+        if (!usable_orthographic(camera, aspect)) {
+            // Its planes or height make no box (far at or before near, set in the Inspector, by an agent or a
+            // script): clip_from_view would assert, and the Game view shows no picture of it either.
+            return;
+        }
+        const math::mat4 cameraClipFromWorld = renderer::clip_from_view(camera, aspect) * view.viewFromWorld;
+        const std::optional<std::array<math::vec2, 4>> corners = camera_frame(
+          glm::inverse(cameraClipFromWorld),
+          editor_clip_from_world(context.camera(), mRectSize),
+          picture
+        );
+        if (!corners.has_value()) {
+            return;
+        }
+        const kit::painter paint = kit::painter::window();
+        const kit::token_set &tokens = paint.tokens();
+        const f32 dash = tokens.px(kit::metric::DASH);
+        const std::optional<kit::rect> frame = axis_aligned_frame(std::span<const math::vec2, 4>(*corners));
+        // The rectangle around the frame, whose top-left corner its label goes by: the frame itself seen straight on,
+        // else the rectangle around the quadrilateral the projection turned it into (a 3D view off the camera's axis, a
+        // camera rolled in 2D).
+        kit::rect around{(*corners)[0], (*corners)[0]};
+        if (frame.has_value()) {
+            paint.dashed(*frame, kit::colour_token::FRAME, dash, dash);
+            around = *frame;
+        } else {
+            // Turned by the projection: its four edges, dashed one by one.
+            for (usize index = 0; index < corners->size(); ++index) {
+                const math::vec2 &from = (*corners)[index];
+                const math::vec2 &to = (*corners)[(index + 1) % corners->size()];
+                paint.dashed_line(from, to, kit::colour_token::FRAME, dash, dash);
+                around.min = glm::min(around.min, from);
+                around.max = glm::max(around.max, from);
+            }
+        }
+        mCameraFrame = true;
+        mCameraFrameArea = around;
+
+        // Its label in CAPTION: which camera (its entity's name, or its short guid when it has none, as the Hierarchy
+        // reads it) and how much it shows. It is placed once the overlays have claimed their room (draw_camera_label),
+        // so neither covers the other.
+        const scene::scene &scene = context.scene();
+        std::array<char, display::SHORT_GUID_TEXT> guidText = {};
+        std::string_view name = scene.name_of(chosen->entity).view();
+        if (name.empty()) {
+            const std::optional<core::uuid> guid = scene.guid_of(chosen->entity);
+            name = guid.has_value() ? display::short_guid(guidText, *guid) : UNNAMED_CAMERA;
+        }
+        mCameraLabelLength = format_camera_label(mCameraLabel, name, camera.orthographicHeight).size();
+#else
+        (void) context;
+        (void) picture;
+#endif
+    }
+
+    void viewport_panel::draw_camera_label(const kit::rect &picture, std::span<const kit::rect> taken) {
+        if (!mCameraFrame || mCameraLabelLength == 0) {
+            return;
+        }
+        kit::kit_context &kit = kit::require_kit();
+        const std::string_view label(mCameraLabel.data(), mCameraLabelLength);
+        const math::vec2 size = kit.metrics().measure(kit::type_role::CAPTION, label);
+        const f32 gap = kit.tokens().px(kit::metric::GAP_ICON_TEXT);
+        const std::optional<kit::rect> area = place_frame_label(mCameraFrameArea, size, gap, taken, picture);
+        if (!area.has_value()) {
+            return;
+        }
+        const kit::layout_guard layout;
+        kit::widget_scope scope(CAMERA_FRAME_KEY, *area, passive_options(kit::widget_kind::LABEL));
+        scope.describe(
+          kit::colour_token::CLEAR,
+          kit::colour_token::FRAME,
+          kit::colour_token::FRAME,
+          kit::type_role::CAPTION
+        );
+        (void) scope.paint().text(kit::type_role::CAPTION, area->min, kit::colour_token::FRAME, label);
+    }
+
+    void viewport_panel::draw_overlays(editor_context &context, const kit::rect &picture, bool hovered) {
+        kit::kit_context &kit = kit::require_kit();
+        const kit::token_set &tokens = kit.tokens();
+        const kit::text_metrics &metrics = kit.metrics();
+        const play_controller &play = context.play();
+
+        // Each overlay's spans and the room it would take (3.16.3 Scene overlays); what does not fit or meets one that
+        // claims the room first is left out this frame.
+        std::array<char, OVERLAY_TEXT_CAPACITY> simulationText = {};
+        std::array<char, OVERLAY_TEXT_CAPACITY> cpuText = {};
+        std::array<char, OVERLAY_TEXT_CAPACITY> gpuText = {};
+        std::array<char, OVERLAY_TEXT_CAPACITY> drawCallsText = {};
+        std::array<char, OVERLAY_TEXT_CAPACITY> spritesText = {};
+        std::array<char, OVERLAY_TEXT_CAPACITY> entitiesText = {};
+        std::array<char, OVERLAY_TEXT_CAPACITY> cursorText = {};
+        std::array<char, OVERLAY_TEXT_CAPACITY> zoomText = {};
+        std::array<char, OVERLAY_TEXT_CAPACITY> pinsText = {};
+        // The mockup's four lines: the session's frame and time; cpu and gpu; draw calls and sprites; entities. A
+        // value that is not known is left out, and a line without any is not drawn. A fifth while the Bounds or Physics
+        // overlay leaves shapes out (more than one frame draws), so a missing box or collider is never silent.
+        std::array<kit::overlay_span, 7> stats = {};
+        usize statsCount = 0;
+        bool lineStarted = false;
+        const auto add_stat = [&stats, &statsCount, &lineStarted](std::string_view text) {
+            stats[statsCount] = kit::overlay_span{.text = text, .lineBreak = statsCount > 0 && !lineStarted};
+            ++statsCount;
+            lineStarted = true;
+        };
+        const auto end_line = [&lineStarted]() {
+            lineStarted = false;
+        };
+        // The play session's frame and time while it runs; outside it they would be the last session's.
+        if (!play.is_editing()) {
+            add_stat(format_simulation(simulationText, play.simulation_frame(), play.simulation_time()));
+            end_line();
+        }
+        const std::optional<f32> cpu = cpu_milliseconds(context.engine().stats(), CPU_FRAMES);
+        if (cpu.has_value()) {
+            add_stat(format_cpu(cpuText, *cpu));
+        }
+        // The renderer's own numbers for this view (02_renderer.md render_stats::views): its passes' GPU time where a
+        // GPU timed them, its draw calls where it drew the picture; none headless.
+        const picture_frame_stats rendered = picture_numbers(context, mPicture->target_id());
+        if (rendered.gpuMilliseconds.has_value()) {
+            add_stat(format_gpu(gpuText, *rendered.gpuMilliseconds));
+        }
+        end_line();
+        if (rendered.drawCalls.has_value()) {
+            add_stat(format_count(drawCallsText, "draw calls", *rendered.drawCalls));
+        }
+        if (context.has_scene()) {
+            const ecs::world &world = context.world();
+            // The renderer registers the sprite component; a build without it has no sprites to count. Looked up by
+            // a name hashed at compile time, so the steady frame allocates nothing.
+            const ecs::component_id sprite = overlay_pick_components(context.scene()).sprite;
+            if (sprite.is_valid()) {
+                add_stat(format_count(spritesText, "sprites", world.instance_count(sprite)));
+            }
+            end_line();
+            // The scene's entities, as the Hierarchy's footer counts them: the raw entities a script makes in play
+            // carry no guid, are in no scene file and are listed nowhere.
+            add_stat(format_count(entitiesText, "entities", context.scene().guids().size()));
+            end_line();
+            const std::string_view partial = partial_overlays_text(mBoundsPartial, mCollidersPartial);
+            if (!partial.empty()) {
+                add_stat(partial);
+            }
+        }
+
+        mCursorPoint = std::nullopt;
+        const std::optional<math::vec2> mouse = kit::mouse_position();
+        const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
+        if (hovered && mouse.has_value()) {
+            const editor_camera &camera = context.camera();
+            const math::ray ray = camera.screen_ray((*mouse - picture.min) / mRectSize, mRectSize.x / mRectSize.y);
+            // The 2D view's plane faces its camera through the target; the 3D view's is the ground.
+            mCursorPoint = twoD ? ray_plane_point(ray, camera.target(), math::vec3(0.0f, 0.0f, 1.0f))
+                                : ray_plane_point(ray, math::vec3(0.0f), math::vec3(0.0f, 1.0f, 0.0f));
+        }
+        // The point, and in 2D the view's zoom after it in muted ("zoom 100 %", the mockup's with the house style's
+        // space); 3D has no zoom level.
+        std::array<kit::overlay_span, 2> cursor = {};
+        usize cursorCount = 0;
+        if (mCursorPoint.has_value()) {
+            cursor[0] = kit::overlay_span{.text = format_cursor(cursorText, *mCursorPoint, twoD)};
+            cursorCount = 1;
+            const std::string_view zoom = twoD ? format_zoom(zoomText, context.camera().orthographic_zoom()) :
+              std::string_view();
+            if (!zoom.empty()) {
+                cursor[1] = kit::overlay_span{.text = zoom, .colour = kit::colour_token::MUTED};
+                cursorCount = 2;
+            }
+        }
+
+        const usize pins = play.persisted().size();
+        std::array<kit::overlay_span, 2> banner = {};
+        usize bannerCount = 0;
+        if (!play.is_editing()) {
+            banner[0] = kit::overlay_span{
+              .text = pins > 0 ? PLAY_TEXT_WITH_PINS : PLAY_TEXT,
+              .role = kit::type_role::CAPTION,
+              .colour = kit::colour_token::PLAY_TEXT,
+            };
+            bannerCount = 1;
+            if (pins > 0) {
+                banner[1] = kit::overlay_span{
+                  .text = format_persisted(pinsText, pins),
+                  .icon = "persist.pin",
+                  .role = kit::type_role::CAPTION,
+                  .colour = kit::colour_token::PERSIST,
+                };
+                bannerCount = 2;
+            }
+        }
+
+        const kit::overlay_anchor statsAnchor = {
+          picture,
+          kit::overlay_corner::TOP_LEFT,
+          math::vec2(SCENE_OVERLAY_INSET, SCENE_OVERLAY_INSET),
+        };
+        const kit::overlay_anchor cursorAnchor = {
+          picture,
+          kit::overlay_corner::BOTTOM_LEFT,
+          math::vec2(SCENE_OVERLAY_INSET, SCENE_OVERLAY_BOTTOM_INSET),
+        };
+        const kit::overlay_anchor bannerAnchor = {
+          picture,
+          kit::overlay_corner::BOTTOM_RIGHT,
+          math::vec2(SCENE_OVERLAY_INSET, SCENE_OVERLAY_BOTTOM_INSET),
+        };
+        std::array<std::optional<kit::rect>, SCENE_OVERLAY_COUNT> wanted = {};
+        if (bannerCount > 0) {
+            const math::vec2 padding = kit::banner_padding(kit::tone::PLAY, tokens);
+            wanted[static_cast<usize>(scene_overlay::PLAY_BANNER)] =
+              overlay_bounds(std::span(banner.data(), bannerCount), padding, 0.0f, bannerAnchor, metrics, tokens);
+        }
+        wanted[static_cast<usize>(scene_overlay::VIEW_AXES)] = arrange_view_axes(
+          context.camera().view_matrix(),
+          picture,
+          tokens
+        ).disc;
+        if (statsCount > 0) {
+            wanted[static_cast<usize>(scene_overlay::STATS)] = overlay_bounds(
+              std::span(stats.data(), statsCount),
+              overlay_px(CARD_PADDING, tokens),
+              std::round(kit::OVERLAY_LINE_GAP * tokens.scale),
+              statsAnchor,
+              metrics,
+              tokens
+            );
+        }
+        if (cursorCount > 0) {
+            wanted[static_cast<usize>(scene_overlay::CURSOR)] = overlay_bounds(
+              std::span(cursor.data(), cursorCount),
+              overlay_px(CHIP_PADDING, tokens),
+              0.0f,
+              cursorAnchor,
+              metrics,
+              tokens
+            );
+        }
+        const std::array<bool, SCENE_OVERLAY_COUNT> shown = choose_overlays(wanted, picture);
+
+        // The camera frame's label keeps clear of every overlay shown (the real window's stats chip, a line wider with
+        // its GPU time, ran over it).
+        std::array<kit::rect, SCENE_OVERLAY_COUNT> taken = {};
+        usize takenCount = 0;
+        for (usize index = 0; index < SCENE_OVERLAY_COUNT; ++index) {
+            if (shown[index] && wanted[index].has_value()) {
+                taken[takenCount] = *wanted[index];
+                ++takenCount;
+            }
+        }
+        draw_camera_label(picture, std::span<const kit::rect>(taken.data(), takenCount));
+
+        if (shown[static_cast<usize>(scene_overlay::STATS)]) {
+            kit::overlay_card card(STATS_KEY, {.anchor = statsAnchor, .look = kit::overlay_look::CARD});
+            for (usize index = 0; index < statsCount; ++index) {
+                card.span(stats[index]);
+            }
+        }
+        if (shown[static_cast<usize>(scene_overlay::VIEW_AXES)]) {
+            draw_view_axes(context, picture);
+        }
+        if (shown[static_cast<usize>(scene_overlay::CURSOR)]) {
+            kit::overlay_card chip(CURSOR_KEY, {.anchor = cursorAnchor, .look = kit::overlay_look::CHIP});
+            for (usize index = 0; index < cursorCount; ++index) {
+                chip.span(cursor[index]);
+            }
+        }
+        if (shown[static_cast<usize>(scene_overlay::PLAY_BANNER)]) {
+            kit::banner notice(PLAY_BANNER_KEY, {.emphasis = kit::tone::PLAY, .anchor = bannerAnchor});
+            for (usize index = 0; index < bannerCount; ++index) {
+                notice.span(banner[index]);
+            }
+        }
+        if (!context.has_scene()) {
+            (void) kit::empty_state(NO_SCENE_KEY, {.icon = "tab.scene", .text = "No scene is open"}, picture);
+        }
+    }
+
+    void viewport_panel::draw_view_axes(editor_context &context, const kit::rect &picture) {
+        kit::kit_context &kit = kit::require_kit();
+        const kit::token_set &tokens = kit.tokens();
+        const editor_camera &camera = context.camera();
+        const view_axes_layout layout = arrange_view_axes(camera.view_matrix(), picture, tokens);
+        // The disc's balls turn the 3D camera to look along their axis; the 2D view's camera only looks down Z.
+        const bool snaps = context.current_view_mode() == editor_context::view_mode::THREE_D;
+        const kit::layout_guard layoutState;
+        {
+            kit::widget_scope disc(VIEW_AXES_KEY, layout.disc, passive_options(kit::widget_kind::OVERLAY));
+            disc.describe(
+              kit::colour_token::OVERLAY,
+              kit::colour_token::LINE,
+              kit::colour_token::AXIS_WIDGET_TEXT,
+              kit::type_role::AXIS
+            );
+            if (disc.visible()) {
+                const kit::painter paint = disc.paint();
+                const f32 diameter = layout.disc.width();
+                paint.dot(layout.centre, diameter, kit::colour_token::OVERLAY);
+                // An edge in line keeps the disc apart from an empty backdrop of its colour (High contrast's black).
+                paint.circle(layout.centre, diameter, kit::colour_token::LINE);
+                // The letters are drawn, not recorded: a ball's accessible name is its action.
+                const kit::painter letters = kit::painter::window();
+                for (const u8 index : layout.drawOrder) {
+                    const view_axis &axis = layout.axes[index];
+                    const kit::colour_token colour = axis_token(axis.axis);
+                    if (axis.endOn) {
+                        paint.dot(layout.centre, layout.endDot, colour);
+                        continue;
+                    }
+                    paint.line(layout.centre, axis.tip, colour, layout.line);
+                    paint.dot(axis.tip, layout.ball, colour);
+                    const kit::rect ball = ball_area(axis, layout);
+                    letters.text_in(
+                      kit::type_role::AXIS,
+                      ball,
+                      kit::colour_token::AXIS_WIDGET_TEXT,
+                      axis_letter(axis.axis),
+                      kit::text_align::CENTRE
+                    );
+                }
+            }
+        }
+        if (!snaps) {
+            return;
+        }
+        // The balls take the pointer nearest first: where two overlap, ImGui hovers the item submitted first, which
+        // must be the ball drawn on top (drawOrder is farthest first).
+        for (auto order = layout.drawOrder.rbegin(); order != layout.drawOrder.rend(); ++order) {
+            const view_axis &axis = layout.axes[*order];
+            if (axis.endOn) {
+                continue;
+            }
+            const kit::rect ball = ball_area(axis, layout);
+            kit::widget_options options = {};
+            options.kind = kit::widget_kind::BUTTON;
+            options.focusable = false;
+            bool pressed = false;
+            {
+                kit::widget_scope scope(axis_key(axis.axis), ball, options);
+                kit.record().append_text(scope.record_index(), axis_name(axis.axis));
+                scope.describe(
+                  axis_token(axis.axis),
+                  scope.held() ? kit::colour_token::STRONG : kit::colour_token::CLEAR,
+                  kit::colour_token::AXIS_WIDGET_TEXT,
+                  kit::type_role::AXIS
+                );
+                // Under the pointer a ring in strong, wider while held: the ball itself keeps its axis's colour.
+                if (scope.visible() && (scope.shows(kit::item_state_flags::HOVERED) || scope.held())) {
+                    const kit::metric width = scope.held() ? kit::metric::OVERLINE : kit::metric::LINE_WIDTH;
+                    const f32 ring = tokens.px(width);
+                    scope.paint().circle(axis.tip, layout.ball, kit::colour_token::STRONG, ring);
+                }
+                pressed = scope.pressed();
+            }
+            (void) kit::tooltip(axis_name(axis.axis));
+            if (pressed) {
+                const math::vec3 position = axis_view_position(camera.position(), camera.target(), axis.axis);
+                support::fire_command(
+                  context,
+                  "view.set_camera",
+                  core::json::object({{"position", vec3_json(position)}, {"target", vec3_json(camera.target())}})
+                );
+            }
+        }
+    }
+
+    void viewport_panel::handle_tool_shortcuts() {
+        // W, E and R pick the gizmo operation while the panel is focused or under the cursor, unless a text field
+        // has the keyboard (typing a name in the inspector must not switch tools). Not during a gizmo drag: the drag
+        // keeps the tool it began with, and the key pressed with the button down is a slip. With a modifier the key is
+        // someone else's shortcut.
+        if (mGizmo.is_dragging()) {
+            return;
+        }
+        if ((!kit::window_focused() && !kit::window_hovered()) || kit::text_input_active()) {
+            return;
+        }
+        if (kit::key_chord_pressed(platform::key::W)) {
             mGizmo.set_operation(gizmo_operation::TRANSLATE);
         }
-        if (ImGui::Shortcut(ImGuiKey_E)) {
+        if (kit::key_chord_pressed(platform::key::E)) {
             mGizmo.set_operation(gizmo_operation::ROTATE);
         }
-        if (ImGui::Shortcut(ImGuiKey_R)) {
+        if (kit::key_chord_pressed(platform::key::R)) {
             mGizmo.set_operation(gizmo_operation::SCALE);
         }
     }
 
-    void viewport_panel::draw_snap_controls() {
-        bool snap = mGizmo.snap_enabled();
-        f32 translate = mGizmo.snap_translate();
-        f32 rotate = mGizmo.snap_rotate_degrees();
-        f32 scale = mGizmo.snap_scale();
-        bool changed = ImGui::Checkbox("Snap", &snap);
-        if (snap) {
-            // One step field, for the operation the gizmo shows (universal snaps with the translate step).
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(SNAP_FIELD_WIDTH);
-            const ImGuiSliderFlags clamp = ImGuiSliderFlags_AlwaysClamp;
-            bool stepChanged = false;
-            if (mGizmo.operation() == gizmo_operation::ROTATE) {
-                stepChanged = ImGui::DragFloat("##snap_step", &rotate, 1.0f, 1.0f, 180.0f, "%.0f deg", clamp);
-            } else if (mGizmo.operation() == gizmo_operation::SCALE) {
-                stepChanged = ImGui::DragFloat("##snap_step", &scale, 0.01f, 0.01f, 10.0f, "%.2f", clamp);
-            } else {
-                stepChanged = ImGui::DragFloat("##snap_step", &translate, 0.05f, 0.01f, 100.0f, "%.2f", clamp);
+    void viewport_panel::handle_camera_input(editor_context &context, bool hovered, bool surfaceActive) {
+        // A camera drag is the panel's from a press over the picture to the release, wherever the cursor goes
+        // meanwhile (F518) and whatever is under it, a gizmo handle included.
+        if (mCameraDrag == camera_drag::RIGHT_BUTTON && !kit::mouse_down(kit::mouse_button::RIGHT)) {
+            mCameraDrag = camera_drag::NONE;
+        }
+        if (mCameraDrag == camera_drag::MIDDLE_BUTTON && !kit::mouse_down(kit::mouse_button::MIDDLE)) {
+            mCameraDrag = camera_drag::NONE;
+        }
+        if (mCameraDrag == camera_drag::NONE && hovered) {
+            if (kit::mouse_clicked(kit::mouse_button::RIGHT)) {
+                mCameraDrag = camera_drag::RIGHT_BUTTON;
+            } else if (kit::mouse_clicked(kit::mouse_button::MIDDLE)) {
+                mCameraDrag = camera_drag::MIDDLE_BUTTON;
             }
-            changed = changed || stepChanged;
         }
-        if (changed) {
-            mGizmo.set_snap(
-              snap,
-              std::max(translate, MIN_SNAP_STEP),
-              std::max(rotate, MIN_SNAP_STEP),
-              std::max(scale, MIN_SNAP_STEP)
-            );
+        if (!hovered && !surfaceActive && mCameraDrag == camera_drag::NONE) {
+            return;
         }
-    }
 
-    void viewport_panel::handle_camera_input(editor_context &context) {
         editor_camera &camera = context.camera();
-        const ImGuiIO &io = ImGui::GetIO();
         // The scene under the cursor follows it at any zoom.
         const f32 unitsPerPixel = camera.world_units_per_pixel(mRectSize.y);
-        if (ImGui::IsMouseDragging(ImGuiMouseButton_Right)) {
-            const ImVec2 delta = io.MouseDelta;
+        const math::vec2 delta = kit::mouse_delta();
+        if (mCameraDrag == camera_drag::RIGHT_BUTTON && kit::mouse_dragging(kit::mouse_button::RIGHT)) {
             if (context.current_view_mode() == editor_context::view_mode::TWO_D) {
                 camera.pan(math::vec2(-delta.x * unitsPerPixel, delta.y * unitsPerPixel));
             } else {
@@ -296,14 +1230,15 @@ namespace conjure::editor::ui {
                 camera.orbit(-delta.x * ORBIT_RADIANS_PER_PIXEL, delta.y * ORBIT_RADIANS_PER_PIXEL);
             }
         }
-        if (ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) {
-            const ImVec2 delta = io.MouseDelta;
+        if (mCameraDrag == camera_drag::MIDDLE_BUTTON && kit::mouse_dragging(kit::mouse_button::MIDDLE)) {
             camera.pan(math::vec2(-delta.x * unitsPerPixel, delta.y * unitsPerPixel));
         }
-        if (std::abs(io.MouseWheel) > 0.0f) {
-            camera.zoom(std::pow(ZOOM_PER_WHEEL_TICK, io.MouseWheel));
+        const f32 wheel = kit::mouse_wheel();
+        if (std::abs(wheel) > 0.0f) {
+            camera.zoom(std::pow(ZOOM_PER_WHEEL_TICK, wheel));
         }
-        if (ImGui::IsKeyPressed(ImGuiKey_F) && context.has_scene()) {
+        // F frames the selection unless a text field has the keyboard (an F typed into the inspector is a letter).
+        if (kit::key_pressed(platform::key::F, true) && !kit::text_input_active() && context.has_scene()) {
             support::fire_command(context, "view.focus", core::json::document::object());
         }
     }

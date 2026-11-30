@@ -241,7 +241,8 @@ namespace conjure::editor::support {
             }
 
             command_outcome outcome = {};
-            outcome.label = std::format("Create {} entities", count);
+            // The History panel shows the label: a count reads as people read it ("Create 1 entity").
+            outcome.label = count == 1 ? std::string("Create 1 entity") : std::format("Create {} entities", count);
             outcome.result = core::json::object({{"guids", guid_array(resultGuids)}, {"count", count}});
             outcome.inverse = command_inverse{"entity.destroy_many", core::json::object(
               {{"entities", guid_array(resultGuids)}}
@@ -356,7 +357,8 @@ namespace conjure::editor::support {
             }
             invocation.context.selection().remove(removed);
             command_outcome outcome = {};
-            outcome.label = std::format("Destroy {} entities", roots.size());
+            outcome.label = roots.size() == 1 ? std::string("Destroy 1 entity") :
+              std::format("Destroy {} entities", roots.size());
             outcome.result = core::json::object({{"destroyed", destroyed}});
             outcome.inverse = command_inverse{"editor.batch", batch_args(inverses, "Restore entities")};
             return outcome;

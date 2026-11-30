@@ -32,13 +32,19 @@ TEST_SUITE("editor/editor_options") {
         CHECK(options.first_port() == DEFAULT_AI_PORT);
         CHECK(options.timeoutSeconds == doctest::Approx(120.0));
         CHECK(options.engineArguments.empty());
+        CHECK(options.userConfigDirectory.empty());
+        // Not a flag: the command line leaves the recording to editor_application::records_recent_projects.
+        CHECK_FALSE(options.recordRecentProjects.has_value());
+        // Nor is the start screen fallback: editor_application::falls_back_to_start_screen decides.
+        CHECK_FALSE(options.fallBackToStartScreen.has_value());
     }
 
     TEST_CASE("editor_options - every flag is parsed") {
-        const std::array<std::string_view, 21> arguments = {
+        const std::array<std::string_view, 23> arguments = {
             "--project", "C:/proj", "--headless", "--offscreen", "--exec", "run.json", "--out", "out.ndjson",
             "--keep-going", "--ai-port", "5000", "--ai-token", "secret", "--timeout-seconds", "7.5", "--dotnet",
-            "--ai-inspect-token", "look", "--trust-project", "--trust-store", "state/trusted.json",
+            "--ai-inspect-token", "look", "--trust-project", "--trust-store", "state/trusted.json", "--user-config",
+            "C:/config",
         };
         const core::result<editor_options> parsed = parse(arguments);
         CONJURE_REQUIRE_OK(parsed);
@@ -59,6 +65,7 @@ TEST_SUITE("editor/editor_options") {
         CHECK(options.trustProject);
         CHECK(options.trustStoreFile.generic_string() == "state/trusted.json");
         CHECK(options.timeoutSeconds == doctest::Approx(7.5));
+        CHECK(options.userConfigDirectory.generic_string() == "C:/config");
         // An explicit port wins over the --exec default of no server.
         CHECK(options.wants_tcp_server());
     }
@@ -162,7 +169,8 @@ TEST_SUITE("editor/editor_options") {
         const std::string text = editor_options_help();
         for (const std::string_view flag : {"--project", "--headless", "--offscreen", "--exec", "--out", "--keep-going",
                "--ai-port", "--ai-stdio", "--ai-token", "--ai-inspect-token", "--timeout-seconds", "--export",
-               "--distribution", "--trust-project", "--trust-store", "--no-scripting", "--scripting", "--dotnet"}) {
+               "--distribution", "--trust-project", "--trust-store", "--no-scripting", "--scripting", "--dotnet",
+               "--user-config"}) {
             CHECK_MESSAGE(text.find(flag) != std::string::npos, flag);
         }
     }
@@ -193,6 +201,34 @@ TEST_SUITE("editor/editor_options") {
         for (const std::string_view name : {"THIRD_PARTY_NOTICES.txt", "nethost.dll", "C++ runtime DLLs"}) {
             CHECK_MESSAGE(text.find(name) != std::string::npos, name);
         }
+    }
+
+    TEST_CASE("editor_options - --user-config is read as UTF-8 and is the editor's own flag") {
+        // "C:/Users/J<u with diaeresis>rgen/Konfig" in UTF-8 bytes: the folder keeps every character whatever the
+        // narrow code page of the process.
+        const std::string_view folder = "C:/Users/J\xC3\xBCrgen/Konfig";
+        const std::array<std::string_view, 3> arguments = {"--headless", "--user-config", folder};
+        const core::result<editor_options> parsed = parse(arguments);
+        CONJURE_REQUIRE_OK(parsed);
+        const std::u8string text = parsed.value().userConfigDirectory.generic_u8string();
+        CHECK(std::string(text.begin(), text.end()) == folder);
+        CHECK(parsed.value().engineArguments.empty());
+        // Nothing else depends on it: the default server and stdout rules are those of the other flags.
+        CHECK(parsed.value().wants_tcp_server());
+        CHECK_FALSE(parsed.value().stdout_carries_protocol());
+    }
+
+    TEST_CASE("editor_options - --user-config without a folder or with an empty one is INVALID_ARGS") {
+        const std::array<std::string_view, 1> missing = {"--user-config"};
+        CONJURE_CHECK_ERROR(parse(missing), protocol_error_code::INVALID_ARGS);
+        const std::array<std::string_view, 2> empty = {"--user-config", ""};
+        CONJURE_CHECK_ERROR(parse(empty), protocol_error_code::INVALID_ARGS);
+        // A relative folder is kept as given; editor_application makes it absolute against the working folder.
+        const std::array<std::string_view, 3> relative = {"--user-config", "portable/config", "--headless"};
+        const core::result<editor_options> parsed = parse(relative);
+        CONJURE_REQUIRE_OK(parsed);
+        CHECK(parsed.value().userConfigDirectory.generic_string() == "portable/config");
+        CHECK(parsed.value().headless);
     }
 
     TEST_CASE("editor_options - --timeout-seconds rejects zero, negative and non-finite values") {

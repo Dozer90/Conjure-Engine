@@ -1,0 +1,1032 @@
+#include "conjure/testing/doctest.h"
+
+#include "conjure/testing/log_capture.h"
+
+#include "editor_test_support.h"
+
+#include "kit/support/kit_test_support.h"
+#include "kit/text/bundled_font_support.h"
+#include "ui/draw_test_support.h"
+
+#include "editor/kit/typography.h"
+
+#include "conjure/core/json/document.h"
+#include "conjure/core/math.h"
+#include "conjure/editor/kit/containers.h"
+#include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/record.h"
+#include "conjure/editor/kit/widget.h"
+#include "conjure/editor/theme_library.h"
+#include "conjure/editor/ui/imgui_frame_scope.h"
+#include "conjure/editor/ui/panels/project_settings_panel.h"
+#include "conjure/editor/undo_stack.h"
+#include "conjure/engine/engine_config.h"
+#include "conjure/engine/project.h"
+
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <array>
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+// project_settings_panel.h (docs/design/04_editor.md 3.14; 04b 3.16.11 phase 4): project.json in a kit property grid,
+// section by section, rows and sections in sentence words with the member's place in the file in the row's tooltip,
+// every edit one project.set_settings request (validated, saved, undoable), the refused edit's error under its row and
+// the apply note, both wrapped, read-only members and lists as text, one wording for every empty section, nothing
+// without a project, and the enforcement sweep.
+
+using namespace conjure;
+using namespace conjure::editor;
+using namespace conjure::editor::ui;
+
+namespace {
+    constexpr std::array<std::string_view, 6> THEMES = {
+        "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
+    };
+
+    /// <summary>
+    /// update() and one kit frame of the panel in a window pinned at the origin, 700 x 4000, so every row shows.
+    /// </summary>
+    void draw_pinned(editor_test::headless_editor &editor, project_settings_panel &panel, imgui_frame_scope &scope) {
+        panel.update(editor.context());
+        scope.begin_frame();
+        {
+            const editor_test::kit_frame kitFrame(editor.context());
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(700.0f, 4000.0f), ImGuiCond_Always);
+            panel.draw(editor.context());
+        }
+        scope.end_frame();
+    }
+
+    void frames(editor_test::headless_editor &editor, project_settings_panel &panel, imgui_frame_scope &scope, int n) {
+        for (int frame = 0; frame < n; ++frame) {
+            draw_pinned(editor, panel, scope);
+        }
+    }
+
+    /// <summary>
+    /// 'count' frames of the panel in a window pinned at the origin, 'width' x 4000.
+    /// </summary>
+    void frames_at(
+      editor_test::headless_editor &editor,
+      project_settings_panel &panel,
+      imgui_frame_scope &scope,
+      f32 width,
+      int count
+    ) {
+        for (int frame = 0; frame < count; ++frame) {
+            panel.update(editor.context());
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame kitFrame(editor.context());
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(width, 4000.0f), ImGuiCond_Always);
+                panel.draw(editor.context());
+            }
+            scope.end_frame();
+        }
+    }
+
+    [[nodiscard]] const kit::frame_record &record() {
+        REQUIRE(kit::current() != nullptr);
+        return kit::current()->record();
+    }
+
+    [[nodiscard]] bool is_field(kit::widget_kind kind) noexcept {
+        return kind == kit::widget_kind::CHECKBOX || kind == kit::widget_kind::DROPDOWN ||
+          kind == kit::widget_kind::TEXT_FIELD || kind == kit::widget_kind::NUMBER_FIELD ||
+          kind == kit::widget_kind::VECTOR_FIELD || kind == kit::widget_kind::SEARCH_FIELD;
+    }
+
+    /// <summary>
+    /// The record index of the property row keyed 'pointer' (field_pointer); REQUIREd to be drawn.
+    /// </summary>
+    [[nodiscard]] usize row_index(std::string_view pointer) {
+        const std::span<const kit::record_item> items = record().items();
+        for (usize index = 0; index < items.size(); ++index) {
+            if (items[index].kind == kit::widget_kind::PROPERTY_ROW && record().key_of(items[index]) == pointer) {
+                return index;
+            }
+        }
+        FAIL("no row " << pointer);
+        return 0;
+    }
+
+    /// <summary>
+    /// The field a row holds (the first field recorded after it and before the next row or section), or with
+    /// 'component' the vector field's component of that key ("x"); nullptr when the row holds none.
+    /// </summary>
+    [[nodiscard]] const kit::record_item *field_in(std::string_view pointer, std::string_view component = {}) {
+        const std::span<const kit::record_item> items = record().items();
+        for (usize index = row_index(pointer) + 1; index < items.size(); ++index) {
+            const kit::record_item &item = items[index];
+            if (item.kind == kit::widget_kind::PROPERTY_ROW || item.kind == kit::widget_kind::SECTION) {
+                return nullptr;
+            }
+            if (!component.empty()) {
+                const bool named = record().key_of(item) == "##" + std::string(component);
+                if (item.kind == kit::widget_kind::NUMBER_FIELD && named) {
+                    return &item;
+                }
+                continue;
+            }
+            if (is_field(item.kind)) {
+                return &item;
+            }
+        }
+        return nullptr;
+    }
+
+    [[nodiscard]] u32 field_id(std::string_view section, std::string_view key) {
+        const kit::record_item *field = field_in(project_settings_panel::field_pointer(section, key));
+        REQUIRE_MESSAGE(field != nullptr, project_settings_panel::field_pointer(section, key));
+        return field->id;
+    }
+
+    [[nodiscard]] bool label_holds(std::string_view text) {
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kit::widget_kind::LABEL && record().text_of(item).find(text) != std::string_view::npos) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// True when the last frame drew the property row keyed 'pointer'.
+    /// </summary>
+    [[nodiscard]] bool has_row(std::string_view pointer) {
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kit::widget_kind::PROPERTY_ROW && record().key_of(item) == pointer) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// The text of the first label a row holds (a read-only value), "" when it holds none.
+    /// </summary>
+    [[nodiscard]] std::string value_text_of(std::string_view pointer) {
+        const std::span<const kit::record_item> items = record().items();
+        for (usize index = row_index(pointer) + 1; index < items.size(); ++index) {
+            const kit::record_item &item = items[index];
+            if (item.kind == kit::widget_kind::PROPERTY_ROW || item.kind == kit::widget_kind::SECTION) {
+                break;
+            }
+            if (item.kind == kit::widget_kind::LABEL) {
+                return std::string(record().text_of(item));
+            }
+        }
+        return {};
+    }
+
+    /// <summary>
+    /// The CAPTION labels in 'colour' recorded after the record item at 'from' and before the next row, section or
+    /// label of another look: a wrapped note's lines, in their order.
+    /// </summary>
+    [[nodiscard]] std::vector<kit::record_item> note_lines(usize from, kit::colour_token colour) {
+        std::vector<kit::record_item> lines = {};
+        const std::span<const kit::record_item> items = record().items();
+        for (usize index = from + 1; index < items.size(); ++index) {
+            const kit::record_item &item = items[index];
+            if (item.kind == kit::widget_kind::PROPERTY_ROW || item.kind == kit::widget_kind::SECTION) {
+                break;
+            }
+            if (item.kind != kit::widget_kind::LABEL) {
+                continue;
+            }
+            if (item.role != kit::type_role::CAPTION || item.text != colour) {
+                if (!lines.empty()) {
+                    break;
+                }
+                continue;
+            }
+            lines.push_back(item);
+        }
+        return lines;
+    }
+
+    /// <summary>
+    /// The lines' texts joined by single spaces, as the note reads whole.
+    /// </summary>
+    [[nodiscard]] std::string joined(const std::vector<kit::record_item> &lines) {
+        std::string text = {};
+        for (const kit::record_item &line : lines) {
+            if (!text.empty()) {
+                text += ' ';
+            }
+            text += record().text_of(line);
+        }
+        return text;
+    }
+
+    /// <summary>
+    /// The record index of the section keyed 'key'; REQUIREd to be drawn.
+    /// </summary>
+    [[nodiscard]] usize section_index(std::string_view key) {
+        const std::span<const kit::record_item> items = record().items();
+        for (usize index = 0; index < items.size(); ++index) {
+            if (items[index].kind == kit::widget_kind::SECTION && record().key_of(items[index]) == key) {
+                return index;
+            }
+        }
+        FAIL("no section " << key);
+        return 0;
+    }
+
+    /// <summary>
+    /// Types 'text' into a text or number field as the keyboard does (Enter starts its text edit with the whole text
+    /// selected), replaces what it held and presses Enter.
+    /// </summary>
+    void type_into(
+      editor_test::headless_editor &editor,
+      project_settings_panel &panel,
+      imgui_frame_scope &scope,
+      u32 field,
+      const char *text
+    ) {
+        ImGuiIO &io = ImGui::GetIO();
+        ImGui::ActivateItemByID(field);
+        ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+        frames(editor, panel, scope, 2);
+        REQUIRE(ImGui::GetActiveID() == field);
+        io.AddKeyEvent(ImGuiMod_Ctrl, true);
+        io.AddKeyEvent(ImGuiKey_A, true);
+        draw_pinned(editor, panel, scope);
+        io.AddKeyEvent(ImGuiKey_A, false);
+        io.AddKeyEvent(ImGuiMod_Ctrl, false);
+        io.AddInputCharactersUTF8(text);
+        draw_pinned(editor, panel, scope);
+        io.AddKeyEvent(ImGuiKey_Enter, true);
+        draw_pinned(editor, panel, scope);
+        io.AddKeyEvent(ImGuiKey_Enter, false);
+        frames(editor, panel, scope, 2);
+    }
+
+    [[nodiscard]] const engine::project_description &description(editor_test::headless_editor &editor) {
+        REQUIRE(editor.context().project() != nullptr);
+        return editor.context().project()->description();
+    }
+}
+
+TEST_SUITE("editor/ui/panels/project_settings_panel") {
+
+    TEST_CASE("project_settings_panel - constructs titled Project settings") {
+        project_settings_panel panel = {};
+        CHECK(panel.title() == "Project settings");
+        CHECK(panel.is_open());
+        CHECK(panel.edits_sent() == 0);
+        CHECK(panel.fields_drawn() == 0);
+        CHECK(panel.last_error().empty());
+        panel.set_registry_name("project_settings");
+        CHECK(panel.window_name() == "Project settings###project_settings");
+        CHECK(project_settings_panel::field_pointer("window", "width") == "/window/width");
+        CHECK(project_settings_panel::field_pointer("", "startup_scene") == "/startup_scene");
+    }
+
+    TEST_CASE("project_settings_panel - without a project it shows only that none is open") {
+        editor_test::headless_editor_options options = {};
+        options.withProject = false;
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        CHECK(panel.fields_drawn() == 0);
+        CHECK(record().find(project_settings_panel::NO_PROJECT_KEY) != nullptr);
+        CHECK(record().find(project_settings_panel::GRID_KEY) == nullptr);
+        const core::json::document width = core::json::init_value(800).to_document();
+        CHECK_FALSE(panel.apply_setting(editor.context(), "window", "width", width));
+        CHECK(panel.edits_sent() == 0);
+        CHECK_FALSE(panel.last_error().empty());
+    }
+
+    TEST_CASE("project_settings_panel - draws every member of project.json, a section per settings object") {
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        // The folder, then one row per member of every section of the file (and one per layer name).
+        usize expected = 1;
+        usize sections = 1;
+        const core::json::document file = editor.context().project()->to_json();
+        for (const auto [key, item] : file.root().members()) {
+            (void) key;
+            expected += item.is_object() ? item.size() : (item.is_array() ? item.size() : 1);
+            sections += item.is_object() || item.is_array() ? 1u : 0u;
+        }
+        CHECK(panel.fields_drawn() == expected);
+        CHECK(record().count(kit::widget_kind::SECTION) == sections);
+        CHECK(panel.edits_sent() == 0);
+        // The Project section first, then one titled after each object's key ("window": "Window").
+        const kit::record_item *project = record().find(project_settings_panel::PROJECT_SECTION_KEY);
+        REQUIRE(project != nullptr);
+        CHECK(record().text_of(*project) == "Project");
+        const kit::record_item *window = record().find("window");
+        REQUIRE(window != nullptr);
+        CHECK(window->kind == kit::widget_kind::SECTION);
+        CHECK(record().text_of(*window) == "Window");
+        // Each row is labelled with its key in sentence words; the folder is the project's.
+        CHECK(record().text_of(record().items()[row_index("/window/width")]) == "Width");
+        CHECK(label_holds(editor.project_directory().filename().generic_string()));
+        CHECK(label_holds("Saved to project.json at once"));
+    }
+
+    TEST_CASE("project_settings_panel - rows and sections read in sentence words, the row's tooltip names the member") {
+        // The v10 images: labels were the file's raw keys, cut at the 78 px label slot ("max_fixed_ste...").
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const auto label_of = [](std::string_view pointer) {
+            return std::string(record().text_of(record().items()[row_index(pointer)]));
+        };
+        CHECK(label_of("/schema_version") == "Schema version");
+        CHECK(label_of("/engine_version") == "Engine version");
+        CHECK(label_of("/startup_scene") == "Startup scene");
+        CHECK(label_of("/folder") == "Folder");
+        CHECK(label_of("/time/max_fixed_steps_per_frame") == "Max fixed steps per frame");
+        CHECK(label_of("/audio/speed_of_sound") == "Speed of sound");
+        CHECK(label_of("/audio/doppler_factor") == "Doppler factor");
+        CHECK(label_of("/modules/engine_plugins") == "Engine plugins");
+        CHECK(label_of("/rendering/gpu_validation") == "GPU validation");
+        CHECK(label_of("/scripting/debug_symbols") == "Debug symbols");
+        // No label is a key: none holds an underscore.
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kit::widget_kind::PROPERTY_ROW) {
+                CHECK(record().text_of(item).find('_') == std::string_view::npos);
+            }
+        }
+        CHECK(record().text_of(record().items()[section_index("window")]) == "Window");
+        CHECK(record().text_of(record().items()[section_index("rendering")]) == "Rendering");
+        // A check box's accessible name is its label too.
+        const kit::record_item *vsync = field_in("/window/vsync");
+        REQUIRE(vsync != nullptr);
+        CHECK(record().text_of(*vsync).find("Vsync") != std::string_view::npos);
+        // Resting on a row names its member in the file.
+        const auto hover = [&](std::string_view pointer) {
+            const kit::rect row = record().items()[row_index(pointer)].bounds;
+            scope.set_mouse(math::vec2(row.min.x + 30.0f, row.centre().y), false);
+            frames(editor, panel, scope, 40);
+        };
+        hover("/window/width");
+        CHECK(label_holds("window.width in project.json"));
+        // At 700 px the slot holds the widest label, so the tooltip only names the member.
+        hover("/time/max_fixed_steps_per_frame");
+        CHECK(label_holds("time.max_fixed_steps_per_frame in project.json"));
+        CHECK_FALSE(label_holds("Max fixed steps per frame: time.max_fixed_steps_per_frame in project.json"));
+        hover("/startup_scene");
+        CHECK(label_holds("startup_scene in project.json"));
+        // In a narrow panel the slot would cut it: the label wraps and reads whole in the row, so the tooltip still
+        // names the member alone.
+        frames_at(editor, panel, scope, 300.0f, 2);
+        CHECK(label_of("/time/max_fixed_steps_per_frame") == "Max fixed steps per frame");
+        const kit::rect wrappedRow = record().items()[row_index("/time/max_fixed_steps_per_frame")].bounds;
+        scope.set_mouse(math::vec2(wrappedRow.min.x + 30.0f, wrappedRow.min.y + 4.0f), false);
+        frames_at(editor, panel, scope, 300.0f, 40);
+        CHECK(label_holds("time.max_fixed_steps_per_frame in project.json"));
+        CHECK_FALSE(label_holds("Max fixed steps per frame: time.max_fixed_steps_per_frame in project.json"));
+    }
+
+    TEST_CASE("regression - real-window v13-5: at the 340 px dock every label reads whole, wrapped where it is long") {
+        // The real window: at the default layout's 340 px the label slot (what leaves the values their 198 px) cut
+        // "Max frame delta seconds", "Forced frame delta seconds" and "Interpolate physics". A label the slot would cut
+        // wraps between words onto lines of its own, the row as tall as they need, its value on the first line.
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        const kit::token_set &tokens = uiKit.kit().tokens();
+        const kit::text_metrics &metrics = uiKit.kit().metrics();
+        frames_at(editor, panel, scope, 340.0f, 2);
+        const f32 line = tokens.px(kit::metric::ROW);
+        const f32 step = line + tokens.px(kit::metric::GAP_SECTION_ROW);
+        constexpr std::array<std::pair<std::string_view, std::string_view>, 3> LONG = {{
+            {"/time/max_frame_delta_seconds", "Max frame delta seconds"},
+            {"/time/forced_frame_delta_seconds", "Forced frame delta seconds"},
+            {"/time/interpolate_physics", "Interpolate physics"},
+        }};
+        for (const auto &[pointer, label] : LONG) {
+            CAPTURE(pointer);
+            const kit::record_item &row = record().items()[row_index(pointer)];
+            // Whole in the row (its lines recorded in order), on two lines or more.
+            CHECK(record().text_of(row) == label);
+            CHECK(row.bounds.height() >= line + step - 0.5f);
+            // The value on the first line.
+            const kit::record_item *field = field_in(pointer);
+            REQUIRE(field != nullptr);
+            CHECK(field->bounds.max.y <= row.bounds.min.y + line + 0.5f);
+        }
+        // A label the slot holds keeps one line; the values keep their 198 px.
+        const kit::record_item &width = record().items()[row_index("/window/width")];
+        CHECK(record().text_of(width) == "Width");
+        CHECK(width.bounds.height() == doctest::Approx(line));
+        const kit::record_item *widthField = field_in("/window/width");
+        REQUIRE(widthField != nullptr);
+        CHECK(widthField->bounds.width() >= kit::PROPERTY_VALUES_WIDTH);
+        // Only a label the slot cannot hold wraps: a row is taller than a line exactly when its label is wider.
+        const f32 slot = widthField->bounds.min.x - tokens.px(kit::metric::GAP_ROW) -
+          (width.bounds.min.x + tokens.px(kit::metric::DOT) + tokens.px(kit::metric::GAP_ROW));
+        CHECK(metrics.measure(kit::type_role::BODY, "Max frame delta seconds").x > slot);
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind != kit::widget_kind::PROPERTY_ROW || record().text_of(item).empty()) {
+                continue;
+            }
+            CAPTURE(record().text_of(item));
+            const bool fits = metrics.measure(kit::type_role::BODY, record().text_of(item)).x <= slot;
+            CHECK((item.bounds.height() > line + 0.5f) == !fits);
+        }
+    }
+
+    TEST_CASE("regression - phase4a images-5 the label slot holds the widest label while the values keep 198 px") {
+        // The v10 images: sentence-word labels were still cut at the fixed 78 px slot ("Max fixed ste...").
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        const kit::token_set &tokens = uiKit.kit().tokens();
+        const kit::text_metrics &metrics = uiKit.kit().metrics();
+        // The label slot of a row: from after the change dot and its gap to the value's field less its gap.
+        const auto label_slot = [&](std::string_view pointer) {
+            const kit::rect row = record().items()[row_index(pointer)].bounds;
+            const kit::record_item *field = field_in(pointer);
+            REQUIRE(field != nullptr);
+            const f32 gap = tokens.px(kit::metric::GAP_ROW);
+            return field->bounds.min.x - gap - (row.min.x + tokens.px(kit::metric::DOT) + gap);
+        };
+        const f32 longest = metrics.measure(kit::type_role::BODY, "Max fixed steps per frame").x;
+        frames_at(editor, panel, scope, 700.0f, 2);
+        const f32 wide = label_slot("/time/max_fixed_steps_per_frame");
+        CHECK(wide >= longest);
+        CHECK(wide > tokens.px(kit::metric::LABEL_WIDTH));
+        // Every row shares the slot: a short label's row starts its value where the longest one's does.
+        CHECK(label_slot("/window/width") == wide);
+        CHECK(field_in("/window/width")->bounds.width() >= kit::PROPERTY_VALUES_WIDTH);
+        // No label of the file is wider than the slot.
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kit::widget_kind::PROPERTY_ROW) {
+                CAPTURE(record().text_of(item));
+                CHECK(metrics.measure(kit::type_role::BODY, record().text_of(item)).x <= wide);
+            }
+        }
+        // A narrower panel holds the slot to what leaves the values 198 px (kit::property_label_room), cutting the
+        // longest label.
+        frames_at(editor, panel, scope, 360.0f, 2);
+        const f32 narrow = label_slot("/time/max_fixed_steps_per_frame");
+        CHECK(narrow < longest);
+        CHECK(narrow > tokens.px(kit::metric::LABEL_WIDTH));
+        CHECK(field_in("/window/width")->bounds.width() >= kit::PROPERTY_VALUES_WIDTH);
+        CHECK(field_in("/window/width")->bounds.width() <= kit::PROPERTY_VALUES_WIDTH + 1.0f);
+        // Narrower still, the slot keeps the kit's 78 px.
+        frames_at(editor, panel, scope, 150.0f, 2);
+        CHECK(label_slot("/time/max_fixed_steps_per_frame") == tokens.px(kit::metric::LABEL_WIDTH));
+    }
+
+    TEST_CASE("regression - phase4b follow-1 at the 340 px dock a vector's components hold -9.81 whole") {
+        // The integration's label slot (the widest label, up to 45 % of the panel) took the values from 224 px to
+        // about 150 at the default dock width: gravity's fields shrank to about 35 px and its Y read "-9...".
+        // The bundled fonts, as the editor draws with them (found by an editor of its own: before this one).
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        REQUIRE(uiKit.kit().applied_theme().has_value());
+        CONJURE_REQUIRE_OK(uiKit.kit().type().try_rebuild(*uiKit.kit().applied_theme(), 1.0f, folders));
+        uiKit.kit().set_metrics(nullptr);
+        const kit::token_set &tokens = uiKit.kit().tokens();
+        const kit::text_metrics &metrics = uiKit.kit().metrics();
+        frames_at(editor, panel, scope, 340.0f, 3);
+        const f32 text = metrics.measure(kit::type_role::MONO, "-9.81").x;
+        for (const std::string_view component : {"x", "y", "z"}) {
+            CAPTURE(component);
+            const kit::record_item *field = field_in("/physics/gravity", component);
+            REQUIRE(field != nullptr);
+            const f32 room = field->bounds.width() - 2.0f * tokens.px(kit::metric::PAD_FIELD);
+            CHECK(text <= room);
+        }
+        CHECK(record().text_of(*field_in("/physics/gravity", "y")) == "-9.81");
+    }
+
+    TEST_CASE("project_settings_panel - the apply note and an error wrap into whole lines in a narrow panel") {
+        // The v10 images: the note was one line cut mid-sentence ("most settings apply when th...").
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        REQUIRE_FALSE(panel.apply_setting(
+          editor.context(),
+          "window",
+          "height",
+          core::json::init_value(-5).to_document()
+        ));
+        for (const f32 width : {700.0f, 300.0f, 180.0f}) {
+            CAPTURE(width);
+            frames_at(editor, panel, scope, width, 2);
+            const kit::kit_context &kit = *kit::current();
+            const usize project = section_index(project_settings_panel::PROJECT_SECTION_KEY);
+            const kit::rect header = record().items()[project].bounds;
+            const f32 padding = kit.tokens().px(kit::metric::PAD_CONTROL);
+            const f32 bodyWidth = header.width() - 2.0f * padding;
+            const std::vector<kit::record_item> note = note_lines(project, kit::colour_token::FAINT);
+            REQUIRE_FALSE(note.empty());
+            CHECK(joined(note) == "Saved to project.json at once; most settings apply when the project opens next.");
+            if (width < 400.0f) {
+                CHECK(note.size() > 1);
+            }
+            // Each line whole inside the body, one under the other.
+            f32 previous = header.max.y;
+            for (const kit::record_item &line : note) {
+                const std::string_view text = record().text_of(line);
+                CHECK(kit.metrics().measure(kit::type_role::CAPTION, text).x <= bodyWidth + 0.5f);
+                CHECK(line.bounds.min.x >= header.min.x + padding - 0.5f);
+                CHECK(line.bounds.min.y >= previous);
+                previous = line.bounds.max.y;
+            }
+            const std::vector<kit::record_item> error =
+              note_lines(row_index("/window/height"), kit::colour_token::ERR);
+            REQUIRE_FALSE(error.empty());
+            CHECK(joined(error) == panel.last_error());
+            if (width < 400.0f) {
+                CHECK(error.size() > 1);
+            }
+        }
+    }
+
+    TEST_CASE("regression - phase4b follow-7 a word of a wrapped error wider than the body reads whole in a tooltip") {
+        // Wrapped, the error lost the tooltip its one cut line had: a first word wider than a narrow panel's body (the
+        // member's pointer) was cut with an ellipsis and could be read nowhere.
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        REQUIRE_FALSE(panel.apply_setting(
+          editor.context(),
+          "time",
+          "max_fixed_steps_per_frame",
+          core::json::init_value(-5).to_document()
+        ));
+        frames_at(editor, panel, scope, 180.0f, 2);
+        const kit::kit_context &kit = *kit::current();
+        const std::vector<kit::record_item> error =
+          note_lines(row_index("/time/max_fixed_steps_per_frame"), kit::colour_token::ERR);
+        REQUIRE_FALSE(error.empty());
+        const kit::record_item &first = error.front();
+        // The pointer is wider than the line it is on: cut.
+        REQUIRE(kit.metrics().measure(kit::type_role::CAPTION, record().text_of(first)).x > first.bounds.width());
+        CHECK_FALSE(label_holds(panel.last_error()));
+        scope.set_mouse(first.bounds.centre(), false);
+        frames_at(editor, panel, scope, 180.0f, 40);
+        bool whole = false;
+        for (const kit::record_item &item : record().items()) {
+            whole = whole || (item.kind == kit::widget_kind::LABEL && record().text_of(item) == panel.last_error());
+        }
+        CHECK(whole);
+    }
+
+    TEST_CASE("project_settings_panel - every empty section says None, a list or an object alike") {
+        // The v10 images: an empty Extensions section showed nothing while an empty Layers said "(none)".
+        editor_test::headless_editor editor = {};
+        REQUIRE(description(editor).layers.empty());
+        REQUIRE(description(editor).extensions.root().size() == 0);
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        // The value None after a row, muted BODY in its values column: an empty list member's and an empty section's
+        // (whose row has no label) look the same (the v11 images: the section's was a faint CAPTION note).
+        const auto none_after = [](usize row) -> const kit::record_item * {
+            for (usize index = row + 1; index < record().items().size(); ++index) {
+                const kit::record_item &item = record().items()[index];
+                if (item.kind == kit::widget_kind::PROPERTY_ROW || item.kind == kit::widget_kind::SECTION) {
+                    break;
+                }
+                if (item.kind == kit::widget_kind::LABEL && record().text_of(item) == "None") {
+                    return &item;
+                }
+            }
+            return nullptr;
+        };
+        CHECK(description(editor).modules.required.empty());
+        const kit::record_item *member = none_after(row_index("/modules/required"));
+        REQUIRE(member != nullptr);
+        for (const std::string_view key : {"layers", "extensions"}) {
+            CAPTURE(key);
+            CHECK(note_lines(section_index(key), kit::colour_token::FAINT).empty());
+            const usize row = row_index(project_settings_panel::field_pointer(key, "#none"));
+            const kit::record_item *none = none_after(row);
+            REQUIRE(none != nullptr);
+            CHECK(none->role == member->role);
+            CHECK(none->text == member->text);
+            CHECK(none->text == kit::colour_token::MUTED);
+            CHECK(none->bounds.min.x == doctest::Approx(member->bounds.min.x));
+            // The row names nothing: its label is empty.
+            CHECK(record().text_of(record().items()[row]).empty());
+        }
+        CHECK_FALSE(label_holds("(none)"));
+        // A section with members has no such row.
+        CHECK_FALSE(has_row(project_settings_panel::field_pointer("window", "#none")));
+    }
+
+    TEST_CASE("regression - phase5 images L a read-only flag reads Yes or No, a choice by its name, not its id") {
+        // The v11 images: "Cooked false" (a raw boolean beside checkboxes and the Profiler's "No") and "Export mode
+        // framework-dependent" (the file's id).
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        REQUIRE_FALSE(description(editor).cooked);
+        CHECK(value_text_of("/cooked") == "No");
+        CHECK_FALSE(label_holds("false"));
+        // The export mode shows its name; choosing the other writes the file's id.
+        const kit::record_item *mode = field_in(project_settings_panel::field_pointer("scripting", "export_mode"));
+        REQUIRE(mode != nullptr);
+        CHECK(record().text_of(*mode) == "Framework-dependent");
+        CHECK_FALSE(label_holds("framework-dependent"));
+        CHECK(panel.apply_setting(
+          editor.context(),
+          "scripting",
+          "export_mode",
+          core::json::init_value("self-contained").to_document()
+        ));
+        frames(editor, panel, scope, 2);
+        mode = field_in(project_settings_panel::field_pointer("scripting", "export_mode"));
+        REQUIRE(mode != nullptr);
+        CHECK(record().text_of(*mode) == "Self-contained");
+    }
+
+    TEST_CASE("project_settings_panel - apply_setting edits through project.set_settings, saved and undoable") {
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        const u32 width = description(editor).window.width;
+        const usize undoBefore = editor.context().undo().size();
+        CHECK(panel.apply_setting(editor.context(), "window", "width", core::json::init_value(1234).to_document()));
+        CHECK(panel.edits_sent() == 1);
+        CHECK(panel.last_error().empty());
+        CHECK(description(editor).window.width == 1234);
+        CHECK(editor.context().undo().size() == undoBefore + 1);
+        // Saved: the file on disk has it.
+        const core::result<engine::project> reloaded = engine::project::load(editor.project_directory());
+        CONJURE_REQUIRE_OK(reloaded);
+        CHECK(reloaded.value().description().window.width == 1234);
+        // The rest of the window section is untouched (a merge patch of the one member).
+        CHECK(description(editor).window.height == reloaded.value().description().window.height);
+
+        // A top-level member, and the value already in place sends nothing.
+        CHECK(panel.apply_setting(
+          editor.context(),
+          "",
+          "startup_scene",
+          core::json::init_value("scenes/test.scene.json").to_document()
+        ));
+        CHECK(description(editor).startupScene.generic_string() == "scenes/test.scene.json");
+        CHECK(panel.apply_setting(
+          editor.context(),
+          "",
+          "startup_scene",
+          core::json::init_value("scenes/test.scene.json").to_document()
+        ));
+        CHECK(panel.apply_setting(editor.context(), "window", "width", core::json::init_value(1234).to_document()));
+        CHECK(panel.edits_sent() == 2);
+
+        (void) editor.ok("history.undo");
+        CHECK(description(editor).startupScene.empty());
+        (void) editor.ok("history.undo");
+        CHECK(description(editor).window.width == width);
+    }
+
+    TEST_CASE("project_settings_panel - a refused edit keeps the stored value and says why") {
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        const std::string backend(engine::to_string(description(editor).rendering.backend));
+        const usize undoBefore = editor.context().undo().size();
+        CHECK_FALSE(panel.apply_setting(
+          editor.context(),
+          "rendering",
+          "backend",
+          core::json::init_value("teapot").to_document()
+        ));
+        CHECK(panel.edits_sent() == 1);
+        CHECK(panel.last_error().find("/rendering/backend") != std::string::npos);
+        CHECK(panel.last_error().find("INVALID_ARGS") != std::string::npos);
+        CHECK(engine::to_string(description(editor).rendering.backend) == backend);
+        CHECK(editor.context().undo().size() == undoBefore);
+        CHECK_FALSE(panel.apply_setting(editor.context(), "", "name", core::json::init_value("").to_document()));
+        CHECK_FALSE(description(editor).name.empty());
+        // The next good edit clears the error.
+        CHECK(panel.apply_setting(editor.context(), "window", "vsync", core::json::init_value(false).to_document()));
+        CHECK(panel.last_error().empty());
+    }
+
+    TEST_CASE("project_settings_panel - a refused edit's error shows under the row it is about, in the error colour") {
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const testing::log_capture logs;
+        REQUIRE_FALSE(panel.apply_setting(
+          editor.context(),
+          "window",
+          "height",
+          core::json::init_value(-5).to_document()
+        ));
+        frames(editor, panel, scope, 2);
+        // The note is the line (or lines) right after the height row, before the next row, reading the error whole.
+        const usize row = row_index("/window/height");
+        const std::vector<kit::record_item> note = note_lines(row, kit::colour_token::ERR);
+        REQUIRE_FALSE(note.empty());
+        CHECK(joined(note) == panel.last_error());
+        CHECK(note.front().bounds.min.y >= record().items()[row].bounds.max.y);
+        // A good edit takes it away.
+        CHECK(panel.apply_setting(editor.context(), "window", "vsync", core::json::init_value(false).to_document()));
+        frames(editor, panel, scope, 2);
+        CHECK_FALSE(label_holds("INVALID_ARGS"));
+    }
+
+    TEST_CASE("project_settings_panel - its fields send one edit when committed") {
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const usize undoBefore = editor.context().undo().size();
+
+        SUBCASE("a check box at once") {
+            const bool vsync = description(editor).window.vsync;
+            const u32 box = field_id("window", "vsync");
+            CHECK(field_in("/window/vsync")->kind == kit::widget_kind::CHECKBOX);
+            ImGui::ActivateItemByID(box);
+            frames(editor, panel, scope, 2);
+            CHECK(description(editor).window.vsync != vsync);
+            CHECK(panel.edits_sent() == 1);
+            CHECK(editor.context().undo().size() == undoBefore + 1);
+        }
+        SUBCASE("a text field when Enter commits it") {
+            CHECK(field_in("/window/title")->kind == kit::widget_kind::TEXT_FIELD);
+            type_into(editor, panel, scope, field_id("window", "title"), "Typed title");
+            CHECK(description(editor).window.title == "Typed title");
+            // One request for the whole edit, not one per character.
+            CHECK(panel.edits_sent() == 1);
+            CHECK(editor.context().undo().size() == undoBefore + 1);
+        }
+        SUBCASE("number fields") {
+            CHECK(field_in("/window/height")->kind == kit::widget_kind::NUMBER_FIELD);
+            type_into(editor, panel, scope, field_id("window", "height"), "1000");
+            CHECK(description(editor).window.height == 1000);
+            CHECK(panel.edits_sent() == 1);
+            type_into(editor, panel, scope, field_id("time", "time_scale"), "0.5");
+            CHECK(description(editor).time.timeScale == doctest::Approx(0.5f));
+            CHECK(panel.edits_sent() == 2);
+        }
+        SUBCASE("a component of a vector field") {
+            CHECK(field_in("/physics/gravity")->kind == kit::widget_kind::VECTOR_FIELD);
+            const kit::record_item *x = field_in("/physics/gravity", "x");
+            REQUIRE(x != nullptr);
+            type_into(editor, panel, scope, x->id, "-3");
+            CHECK(description(editor).physics.gravity.x == doctest::Approx(-3.0f));
+            CHECK(panel.edits_sent() == 1);
+        }
+        SUBCASE("a refused value shows the error and leaves the file") {
+            const u32 height = description(editor).window.height;
+            type_into(editor, panel, scope, field_id("window", "height"), "-5");
+            CHECK(description(editor).window.height == height);
+            CHECK_FALSE(panel.last_error().empty());
+            CHECK(joined(note_lines(row_index("/window/height"), kit::colour_token::ERR)) == panel.last_error());
+            CHECK(editor.context().undo().size() == undoBefore);
+        }
+        SUBCASE("the same value sends nothing") {
+            const std::string title = description(editor).window.title;
+            type_into(editor, panel, scope, field_id("window", "title"), title.c_str());
+            CHECK(panel.edits_sent() == 0);
+            CHECK(editor.context().undo().size() == undoBefore);
+        }
+        SUBCASE("a choice at once, when another option is picked") {
+            const engine::rhi_backend_choice before = description(editor).rendering.backend;
+            const engine::rhi_backend_choice other = before == engine::rhi_backend_choice::NULL_DEVICE
+              ? engine::rhi_backend_choice::AUTO
+              : engine::rhi_backend_choice::NULL_DEVICE;
+            const kit::record_item *choice = field_in("/rendering/backend");
+            REQUIRE(choice != nullptr);
+            CHECK(choice->kind == kit::widget_kind::DROPDOWN);
+            ImGui::ActivateItemByID(choice->id);
+            frames(editor, panel, scope, 2);
+            // Opening the list sends nothing; its rows name the engine's choices (phase 5: by their names, never the
+            // file's spellings), and the choice writes the spelling.
+            CHECK(panel.edits_sent() == 0);
+            const std::string_view otherName = other == engine::rhi_backend_choice::AUTO ? "Auto" : "Null device";
+            const kit::record_item *row = nullptr;
+            usize rows = 0;
+            for (const kit::record_item &item : record().items()) {
+                if (item.kind != kit::widget_kind::LIST_ROW) {
+                    continue;
+                }
+                ++rows;
+                CHECK(record().text_of(item) != engine::to_string(engine::rhi_backend_choice::NULL_DEVICE));
+                if (record().text_of(item) == otherName) {
+                    row = &item;
+                }
+            }
+            CHECK(rows == 4);
+            REQUIRE(row != nullptr);
+            ImGui::ActivateItemByID(row->id);
+            frames(editor, panel, scope, 2);
+            CHECK(description(editor).rendering.backend == other);
+            CHECK(panel.edits_sent() == 1);
+            CHECK(editor.context().undo().size() == undoBefore + 1);
+        }
+    }
+
+    TEST_CASE("project_settings_panel - a number dragged shows its value live and sends one edit when let go") {
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const u32 width = description(editor).window.width;
+        const kit::rect bounds = field_in("/window/width")->bounds;
+        const math::vec2 start(bounds.min.x + 20.0f, bounds.centre().y);
+        scope.set_mouse(start, false);
+        draw_pinned(editor, panel, scope);
+        scope.set_mouse(start, true);
+        draw_pinned(editor, panel, scope);
+        for (int step = 1; step <= 4; ++step) {
+            scope.set_mouse(start + math::vec2(10.0f * static_cast<f32>(step), 0.0f), true);
+            draw_pinned(editor, panel, scope);
+        }
+        // Dragged: the field shows the value moved, and nothing was sent yet.
+        CHECK(panel.edits_sent() == 0);
+        CHECK(description(editor).window.width == width);
+        CHECK(record().text_of(*field_in("/window/width")) != std::to_string(width));
+        scope.set_mouse(start + math::vec2(40.0f, 0.0f), false);
+        frames(editor, panel, scope, 2);
+        CHECK(panel.edits_sent() == 1);
+        CHECK(description(editor).window.width > width);
+    }
+
+    TEST_CASE("project_settings_panel - the extension sections of modules are shown read only") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("extensions": {"flag": true, "count": 3, "my_module": {"level": 1}})";
+        editor_test::headless_editor editor(options);
+        const std::string stored = description(editor).extensions.to_string(false);
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        for (const std::string_view key : {"flag", "count", "my_module"}) {
+            CAPTURE(key);
+            CHECK(field_in(project_settings_panel::field_pointer("extensions", key)) == nullptr);
+        }
+        CHECK(label_holds("{\"level\":1}"));
+        CHECK(panel.edits_sent() == 0);
+        CHECK(description(editor).extensions.to_string(false) == stored);
+    }
+
+    TEST_CASE("project_settings_panel - read-only members and lists have no field to edit") {
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        for (const auto &[section, key] : {
+          std::pair<std::string_view, std::string_view>{"", "assets_root"},
+          std::pair<std::string_view, std::string_view>{"", "engine_version"},
+          std::pair<std::string_view, std::string_view>{"", "folder"},
+          std::pair<std::string_view, std::string_view>{"modules", "search_paths"},
+        }) {
+            CAPTURE(key);
+            CHECK(field_in(project_settings_panel::field_pointer(section, key)) == nullptr);
+        }
+        // The layer names: a row per name, labelled with its number, none a field.
+        for (usize index = 0; index < description(editor).layers.size(); ++index) {
+            CHECK(field_in(project_settings_panel::field_pointer("layers", std::to_string(index))) == nullptr);
+        }
+        CHECK(panel.edits_sent() == 0);
+    }
+
+    TEST_CASE("project_settings_panel - the sections run across the panel from edge to edge") {
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const ImGuiWindow *content = editor_test::find_window_containing("Project settings/##panel_content");
+        REQUIRE(content != nullptr);
+        REQUIRE(content->ParentWindow != nullptr);
+        CHECK(content->Pos.x - content->ParentWindow->InnerRect.Min.x == doctest::Approx(0.0f));
+    }
+
+    TEST_CASE("project_settings_panel - zero canary vertices and zero stock items in all six themes at 100 and 150 % "
+      "[kit_conformance]") {
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        (void) panel.apply_setting(editor.context(), "window", "height", core::json::init_value(-5).to_document());
+        frames(editor, panel, scope, 2);
+        // The backend's list open too.
+        ImGui::ActivateItemByID(field_id("rendering", "backend"));
+        frames(editor, panel, scope, 2);
+        REQUIRE(record().count(kit::widget_kind::LIST_ROW) == 4);
+        kit_test::kit_probe_scope probe;
+        for (const std::string_view name : THEMES) {
+            editor.context().user_settings().activeTheme = std::string(name);
+            editor.context().sync_themes();
+            REQUIRE(editor.context().themes().active().name == name);
+            for (const f32 scale : {1.0f, 1.5f}) {
+                CAPTURE(name);
+                CAPTURE(scale);
+                uiKit.kit().apply_theme(editor.context().themes().active(), scale);
+                draw_pinned(editor, panel, scope);
+                probe.reset();
+                draw_pinned(editor, panel, scope);
+                CHECK(kit_test::canary_vertices() == 0);
+                CHECK(probe.stock_items() == 0);
+                CHECK(probe.stock_labels().empty());
+                CHECK(probe.kit_items() > 0);
+                CHECK(uiKit.kit().canary_warnings() == 0);
+            }
+        }
+    }
+}
+
+TEST_SUITE("editor/ui/panels/project_settings_panel") {
+    TEST_CASE("regression - phase5 images v12-7 a number shows its unit: 343 m/s, 1600 px, the Doppler factor bare") {
+        // The v12 images: "Speed of sound 343" and "Doppler factor 0" showed no unit, against the unit rule (3.16.12):
+        // a number's unit follows it after a space. The speed of sound is in metres per second and the window's size
+        // in pixels; the Doppler factor is a factor, with no unit.
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const auto shown = [](std::string_view section, std::string_view key) {
+            const kit::record_item *field = field_in(project_settings_panel::field_pointer(section, key));
+            REQUIRE_MESSAGE(field != nullptr, key);
+            CHECK(field->kind == kit::widget_kind::NUMBER_FIELD);
+            return std::string(record().text_of(*field));
+        };
+        const std::string speed = shown("audio", "speed_of_sound");
+        CHECK(speed.starts_with("343"));
+        CHECK(speed.ends_with("m/s"));
+        const std::string doppler = shown("audio", "doppler_factor");
+        CHECK(doppler.find_first_not_of("0123456789.-") == std::string::npos);
+        CHECK(shown("window", "width").ends_with("px"));
+        CHECK(shown("window", "height").ends_with("px"));
+        // The unit is never part of the value: typed over, the field edits the number alone.
+        const core::json::document slower = core::json::init_value(340.5).to_document();
+        (void) panel.apply_setting(editor.context(), "audio", "speed_of_sound", slower);
+        frames(editor, panel, scope, 2);
+        CHECK(shown("audio", "speed_of_sound").starts_with("340.5"));
+        CHECK(shown("audio", "speed_of_sound").ends_with("m/s"));
+    }
+
+    TEST_CASE("regression - prelanding kit-3 every number with a unit shows it: the sample rate in Hz, physics' in m") {
+        // The review: the unit rule reached three settings only, so "Sample rate 48000" read bare beside "Speed of
+        // sound 343 m/s". The sample rate is in hertz; the physics section's distances (when the file has them) in
+        // metres and its sleep threshold in metres per second; the unitless and self-naming ones stay bare.
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        const core::json::document distance = core::json::init_value(0.02).to_document();
+        const core::json::document threshold = core::json::init_value(0.03).to_document();
+        REQUIRE(panel.apply_setting(editor.context(), "physics", "speculative_contact_distance", distance));
+        REQUIRE(panel.apply_setting(editor.context(), "physics", "penetration_slop", distance));
+        REQUIRE(panel.apply_setting(editor.context(), "physics", "point_velocity_sleep_threshold", threshold));
+        frames(editor, panel, scope, 2);
+        const auto shown = [](std::string_view section, std::string_view key) {
+            const kit::record_item *field = field_in(project_settings_panel::field_pointer(section, key));
+            REQUIRE_MESSAGE(field != nullptr, key);
+            CHECK(field->kind == kit::widget_kind::NUMBER_FIELD);
+            return std::string(record().text_of(*field));
+        };
+        const std::string rate = shown("audio", "sample_rate");
+        CHECK(rate.starts_with("48000"));
+        CHECK(rate.ends_with(" Hz"));
+        CHECK(shown("physics", "speculative_contact_distance").ends_with(" m"));
+        CHECK(shown("physics", "penetration_slop").ends_with(" m"));
+        CHECK(shown("physics", "point_velocity_sleep_threshold").ends_with(" m/s"));
+        // Bare: a gain, a count, a factor.
+        constexpr std::array<std::pair<std::string_view, std::string_view>, 3> BARE = {{
+            {"audio", "master_gain"},
+            {"physics", "max_bodies"},
+            {"audio", "doppler_factor"},
+        }};
+        for (const auto &[section, key] : BARE) {
+            CAPTURE(key);
+            const std::string bare = shown(section, key);
+            CHECK(bare.find_first_not_of("0123456789.-") == std::string::npos);
+        }
+    }
+}

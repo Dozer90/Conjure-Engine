@@ -1,0 +1,1938 @@
+#pragma once
+
+#include "conjure/editor/kit/layout.h"
+#include "conjure/editor/kit/paint.h"
+#include "conjure/editor/kit/tokens.h"
+#include "conjure/editor/kit/widget.h"
+
+#include "conjure/core/api.h"
+#include "conjure/core/math.h"
+#include "conjure/core/types.h"
+
+#include <array>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+struct ImDrawListSplitter;
+struct ImFont;
+struct ImGuiContext;
+struct ImGuiWindow;
+
+// The kit's containers (docs/design/04b_editor_widget_kit.md 3.16.5): the viewport bars and the screen, the toolbar
+// strip with its groups, the status strip, the panel shell with the dock chrome, the property containers (grid,
+// section, row, group), the overlay cards and banners, and the picture. Containers are scopes that cannot be copied
+// or moved.
+//
+// A toolbar_strip is a bar across the width left on the line (MAIN 40 with the toolbar's chrome fill, SUB 32 and
+// TOOL 30 on the panel), with a 1 px line2 below. While it is open it is the kit's layout_host: the widgets submitted
+// inside it go left to right at their measured sizes, centred vertically, a gap apart, after the padding.
+//
+//   {
+//       kit::toolbar_strip strip("toolbar", kit::strip_size::MAIN);
+//       {
+//           kit::toolbar_group tools(strip, kit::group_look::SEGMENTED);
+//           for (const tool &each : TOOLS) { if (kit::toggle(each.key, {...})) { ... } }
+//       }
+//       (void) kit::button("pivot", {.label = "Pivot", .detail = "Local"});
+//       strip.spacer();
+//       ... the play group, the Persist pill ...
+//       strip.spacer();
+//       (void) kit::button("layout", {.label = "Layout", .detail = "Default", .dropdown = true});
+//   }
+//
+// spacer() takes a share of the free space, and the free space needs the width of everything after it, which an
+// immediate-mode strip learns only at its end: the strip keeps the last frame's total (ImGui's window state storage),
+// so a centred cluster lands exactly and a width change shows one frame late (3.16.1, graft 3: the one previous-frame
+// cache of the kit). In the first frame a strip has no total, what follows its first spacer is hidden.
+//
+// A toolbar_group is a cluster inside a strip: PLAIN, or SEGMENTED on a sunken track (radius RADIUS_GROUP, padding
+// PAD_SEGMENT, gap GAP_SEGMENT, SEGMENT_HEIGHT tall). The strip paints a group's track behind its widgets once the
+// group closes and its width is known, in a draw layer under the strip's widgets (an ImDrawListSplitter of the kit
+// context, reused every frame).
+//
+// A status_strip is declarative: its segments are data, measured and arranged by the pure arrange_status() when it
+// closes, then painted on the theme's status fill (24 tall, padding PAD_CONTROL, gap GAP_STATUS, no separators;
+// trailing segments after a flexible space). Main thread, inside an ImGui frame and window, with a current kit
+// context.
+//
+// A viewport_bar is the window a fixed bar of the editor lives in (the toolbar under the menu bar, the status bar
+// along the bottom): a borderless window without padding across the main viewport, at one edge, that reserves its
+// strip of the viewport's work area from the next frame on, so the dockspace and the other bars keep clear of it. It
+// opens in an ImGui frame (no window needed) and holds a strip:
+//
+//   {
+//       const kit::viewport_bar bar("##conjure_status", kit::bar_edge::BOTTOM, tokens.px(kit::metric::STATUS_BAR));
+//       if (bar.visible()) { kit::status_strip status("status"); ... }
+//   }
+//
+// A screen is the window over the rest of the work area, behind every other window (the start screen), whose content
+// is one column its padding centres:
+//
+//   if (const kit::screen start("Start###start", {.columnWidth = 560.0f}); start.visible()) { kit::label(...); }
+//
+// A panel_shell is the body of every docked panel (3.16.5) and the dock chrome is what its tab looks like (3.16.8,
+// path 1, with the eight corrections of phase 0). ImGui's docking keeps its behaviour (layout, reorder, undock, the
+// docking preview, the layout file) and draws no ink of its own in a tab bar:
+//
+// - a panel's window is begun as "<spacers>###<registry name>" in the chrome font (typography: zero-ink glyphs whose
+//   advances spell the tab's width as the kit measured it), so the tab is exactly as wide as the kit's decoration and
+//   the part from "###" on stays the window's identity, which the layout file keeps;
+// - the chrome font and the chrome metrics (FramePadding (0, (TAB_BAR - chrome size) / 2), ItemInnerSpacing.x 0,
+//   WindowBorderSize 0, so a bar is exactly TAB_BAR tall and tabs touch from the node's edge) are pushed around each
+//   panel's Begin and around the dockspace (dockspace_scope), and made ImGui's own while NewFrame updates the floating
+//   nodes (dock_chrome's context hooks); everything else in the frame keeps its fonts;
+// - every panel window is Begin(name, nullptr) with NoCollapse and a window class that sets NoWindowMenuButton,
+//   NoCloseButton, the tab's NoTooltip and DockingAlwaysTabBar, so ImGui adds no button, no tooltip and no title bar;
+//   closing goes through the Window menu or the tab's context menu, which the workspace opens where a right click on
+//   the tab asked for it (tab_menu_requested(), tab_menu_at()) and which undocks a panel through dock_chrome::undock;
+// - at the end of the workspace draw dock_chrome::paint() draws the decoration into each dock host's draw list: in a
+//   node of several panels each tab's 12 px icon, its label in BODY (muted, strong when selected, ellipsised by the
+//   kit), badge pill, connected dot and unsaved dot, its 1 px line2 divider and the selected tab's crisp 2 px accent
+//   overline; a panel alone in its node shows a header instead (head, its title in HEADING strong) with its header
+//   actions at the bar's trailing edge; under every bar runs a 1 px line2 line; and the one frame a panel spends loose
+//   while it is undocked shows the same header over its title bar.
+//
+// A panel publishes its decoration before its window begins (editor_panel::decorate()): it shows in the same frame and
+// sizes its tab from the next (ImGui lays the tab bar out before the panels begin); a setter called after begin()
+// asserts and is ignored, since the window name, which spells the tab's width, is spelt by then. Header actions are
+// plain kit items in the dock host's tab bar (DockNodeBeginAmendTabBar), submitted after the bar, so they win the
+// hover over it, and each shows its label in a tooltip.
+//
+//   kit::panel_shell shell(chrome);               // editor_panel::draw does this for every panel
+//   shell.set_badge("4", kit::tone::PERSIST);
+//   if (shell.begin()) {
+//       if (shell.header_action("add", "action.add", "Add an entity")) { ... }
+//       {
+//           kit::toolbar_strip tools("tools", kit::strip_size::TOOL);  // the strips first...
+//       }
+//       shell.footer("67 entities", "1 selected");
+//       if (shell.begin_content()) { ... }                              // ...then the content, which scrolls
+//   }                                                                   // the shell ends the window
+
+namespace conjure::editor::kit {
+
+    /*-----------------------------------------------------------------------*/
+    // Viewport bars
+
+    /// <summary>
+    /// The edge of the main viewport a viewport_bar runs along.
+    /// </summary>
+    enum class bar_edge : u8 {
+        TOP = 0,        // under the bars submitted before it this frame (the menu bar)
+        BOTTOM
+    };
+
+    /// <summary>
+    /// "top", "bottom"; "" outside the enumeration.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string_view to_string(bar_edge edge) noexcept;
+
+    /// <summary>
+    /// The longest window name a viewport_bar or a screen takes, in bytes (ImGui needs it NUL-terminated, so it is
+    /// copied).
+    /// </summary>
+    inline constexpr usize MAX_BAR_NAME = 63;
+
+    /// <summary>
+    /// A fixed bar across the main viewport (ImGui's viewport side bar): a window that cannot be moved, resized,
+    /// docked or scrolled, keeps no settings, has no padding and no border, and takes 'height' pixels at 'edge'.
+    /// 'navigable' false keeps keyboard navigation out of it (the status bar). Cannot be copied or moved.
+    /// </summary>
+    class CONJURE_API viewport_bar final {
+        private:
+            std::array<char, MAX_BAR_NAME + 1> mName = {};
+            bool mVisible = false;
+
+        public:
+            /// <summary>
+            /// Opens the bar's window named 'name' (an ImGui window name such as "##conjure_toolbar"). Asserts when it
+            /// is empty or longer than MAX_BAR_NAME; a build without asserts names an empty one "##kit_viewport_bar"
+            /// and cuts a long one. Inside an ImGui frame.
+            /// </summary>
+            viewport_bar(std::string_view name, bar_edge edge, f32 height, bool navigable = true);
+
+            /// <summary>
+            /// Closes the window (whether or not it was visible).
+            /// </summary>
+            ~viewport_bar();
+
+            viewport_bar(const viewport_bar &) = delete;
+            viewport_bar &operator=(const viewport_bar &) = delete;
+            viewport_bar(viewport_bar &&) = delete;
+            viewport_bar &operator=(viewport_bar &&) = delete;
+
+        public:
+            /// <summary>
+            /// False when ImGui skips the window's contents this frame (collapsed or clipped): draw nothing then.
+            /// </summary>
+            [[nodiscard]] bool visible() const noexcept {
+                return mVisible;
+            }
+
+            /// <summary>
+            /// The window's name as ImGui knows it.
+            /// </summary>
+            [[nodiscard]] std::string_view name() const noexcept {
+                return std::string_view(mName.data());
+            }
+    };
+
+    /*-----------------------------------------------------------------------*/
+    // Screens
+
+    /// <summary>
+    /// How a screen lays out its content, in pixels at 100 % (scaled and snapped as the metrics are): one column at
+    /// most 'columnWidth' wide (0: the whole width), centred in the work area, 'margin' below the work area's top and,
+    /// when the work area is narrower than the column and two margins, from its sides. A size that is not finite or
+    /// not positive is none.
+    /// </summary>
+    struct screen_props {
+        f32 columnWidth = 0.0f;
+        f32 margin = 24.0f;
+    };
+
+    /// <summary>
+    /// A window over the main viewport's work area, behind every other window (the start screen): no title bar, no
+    /// border, no move, resize or docking, no saved settings, never brought to the front by a click. Its content is one
+    /// column, centred by the window's padding so every widget in it fills the column's width, its widgets GAP_ROW
+    /// apart. A column taller than the work area scrolls, and the screen's scrollbar (the 6 px PRIMITIVE one) shows
+    /// that it does. Cannot be copied or moved.
+    /// </summary>
+    class CONJURE_API screen final {
+        private:
+            std::array<char, MAX_BAR_NAME + 1> mName = {};
+            bool mVisible = false;
+
+        public:
+            /// <summary>
+            /// Opens the screen's window named 'name' (an ImGui window name such as "Start###conjure_start_screen").
+            /// Asserts when it is empty or longer than MAX_BAR_NAME (a build without asserts names an empty one
+            /// "##kit_screen" and cuts a long one), and without a current kit context (whose tokens size the column).
+            /// Inside an ImGui frame.
+            /// </summary>
+            explicit screen(std::string_view name, const screen_props &props = {});
+
+            /// <summary>
+            /// Closes the window (whether or not it was visible).
+            /// </summary>
+            ~screen();
+
+            screen(const screen &) = delete;
+            screen &operator=(const screen &) = delete;
+            screen(screen &&) = delete;
+            screen &operator=(screen &&) = delete;
+
+        public:
+            /// <summary>
+            /// False when ImGui skips the window's contents this frame: draw nothing then.
+            /// </summary>
+            [[nodiscard]] bool visible() const noexcept {
+                return mVisible;
+            }
+
+            /// <summary>
+            /// The window's name as ImGui knows it.
+            /// </summary>
+            [[nodiscard]] std::string_view name() const noexcept {
+                return std::string_view(mName.data());
+            }
+    };
+
+    /*-----------------------------------------------------------------------*/
+    // Toolbar strips
+
+    /// <summary>
+    /// A strip's size (3.16.5): MAIN 40 (the toolbar: chrome fill, padding PAD_CONTROL, gap GAP_TOOLBAR), SUB 32 (the
+    /// view-options strip: padding PAD_SEARCH, gap GAP_HEADER), TOOL 30 (a panel's tool row: padding PAD_CONTROL, gap
+    /// GAP_HEADER). SUB and TOOL are not filled: they show the panel behind them.
+    /// </summary>
+    enum class strip_size : u8 {
+        MAIN = 0,
+        SUB,
+        TOOL
+    };
+
+    /// <summary>
+    /// "main", "sub", "tool"; "" outside the enumeration.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string_view to_string(strip_size size) noexcept;
+
+    /// <summary>
+    /// A strip's height in pixels at the tokens' scale, without its bottom line.
+    /// </summary>
+    [[nodiscard]] CONJURE_API f32 height_of(strip_size size, const token_set &tokens) noexcept;
+
+    /// <summary>
+    /// A bar of widgets placed left to right. Cannot be copied or moved.
+    /// </summary>
+    class CONJURE_API toolbar_strip final : public layout_host {
+        private:
+            kit_context *mKit = nullptr;
+            layout_host *mPreviousHost = nullptr;
+            ImDrawListSplitter *mSplitter = nullptr;    // the draw layers once a group asked for one (track behind)
+            rect mBounds = {};                  // the strip without its bottom line
+            layout_state mAfter = {};           // the window's layout below the strip
+            u32 mId = 0;
+            u32 mItems = 0;                     // items placed so far (widgets, groups, spacers, separators, slots)
+            f32 mCursor = 0.0f;                 // where the next item's gap begins
+            f32 mGap = 0.0f;
+            f32 mPadding = 0.0f;
+            f32 mFixedWidth = 0.0f;             // this frame: every item but the spacers, with every gap
+            f32 mWeights = 0.0f;                // this frame: the spacers' weights
+            f32 mLastFixedWidth = 0.0f;         // the last frame's, from the window's state storage
+            f32 mLastWeights = 0.0f;
+            bool mKnown = false;                // the last frame's totals exist
+            bool mHidden = false;               // the items after the first spacer are clipped (first frame)
+            bool mInGroup = false;
+
+        public:
+            /// <summary>
+            /// Opens a strip at the layout cursor across the width left on the line, paints its fill (MAIN) and its
+            /// bottom line, and makes it the kit's layout host. 'key' names it in the frame record and keys its state.
+            /// </summary>
+            explicit toolbar_strip(std::string_view key, strip_size size = strip_size::MAIN);
+
+            /// <summary>
+            /// Closes the strip: merges the draw layers, records this frame's totals for the spacers, restores the
+            /// previous host and puts the layout cursor below the strip.
+            /// </summary>
+            ~toolbar_strip() override;
+
+        public:
+            /// <summary>
+            /// The next widget's rectangle: after a gap (from the second item on), its measured width, its height
+            /// centred in the strip.
+            /// </summary>
+            [[nodiscard]] rect place(const math::vec2 &size) override;
+
+            /// <summary>
+            /// A flexible space: its share by 'weight' (at or below 0: 1) of what the last frame's items left free.
+            /// Returns its rectangle (the strip's full height), so a filling widget may be placed in it.
+            /// </summary>
+            rect spacer(f32 weight = 1.0f);
+
+            /// <summary>
+            /// A 1 x 20 separator in controlLine (.sep), centred vertically.
+            /// </summary>
+            void separator();
+
+            /// <summary>
+            /// A fixed-width slot of the strip's full height (a column of a row, a label), placed like a widget.
+            /// </summary>
+            rect slot(f32 width);
+
+            /// <summary>
+            /// The strip without its bottom line.
+            /// </summary>
+            [[nodiscard]] const rect &bounds() const noexcept {
+                return mBounds;
+            }
+
+            /// <summary>
+            /// Where the next item would start, its gap included.
+            /// </summary>
+            [[nodiscard]] f32 next_start() const noexcept;
+
+            /// <summary>
+            /// True in a frame whose items after the first spacer are hidden (the strip has no last frame yet).
+            /// </summary>
+            [[nodiscard]] bool hidden() const noexcept {
+                return mHidden;
+            }
+
+        private:
+            friend class toolbar_group;
+
+            [[nodiscard]] rect take(f32 width, f32 height, bool counts);
+            void open_layers();
+            void paint_behind(const rect &area, colour_token colour, f32 radius);
+    };
+
+    /// <summary>
+    /// How a toolbar group looks: PLAIN only clusters its widgets (the strip's gap between them), SEGMENTED puts them
+    /// on a sunken track 30 tall.
+    /// </summary>
+    enum class group_look : u8 {
+        PLAIN = 0,
+        SEGMENTED
+    };
+
+    /// <summary>
+    /// A cluster of widgets inside a strip, itself one item of the strip. Cannot be copied or moved.
+    /// </summary>
+    class CONJURE_API toolbar_group final : public layout_host {
+        private:
+            toolbar_strip *mStrip = nullptr;
+            layout_host *mPreviousHost = nullptr;
+            group_look mLook = group_look::SEGMENTED;
+            f32 mStart = 0.0f;
+            f32 mCursor = 0.0f;
+            f32 mGap = 0.0f;
+            f32 mPadding = 0.0f;
+            f32 mHeight = 0.0f;
+            u32 mItems = 0;
+
+        public:
+            /// <summary>
+            /// Opens a group at the strip's next position and makes it the layout host. A strip holds one group at a
+            /// time (asserts otherwise).
+            /// </summary>
+            explicit toolbar_group(toolbar_strip &strip, group_look look = group_look::SEGMENTED);
+
+            /// <summary>
+            /// Closes the group: the strip takes its width as one item and, for SEGMENTED, paints its track behind it.
+            /// </summary>
+            ~toolbar_group() override;
+
+        public:
+            /// <summary>
+            /// The next widget's rectangle inside the group, centred vertically on the group's track.
+            /// </summary>
+            [[nodiscard]] rect place(const math::vec2 &size) override;
+
+            /// <summary>
+            /// The group's extent so far (its padding included).
+            /// </summary>
+            [[nodiscard]] rect bounds() const noexcept;
+    };
+
+    /*-----------------------------------------------------------------------*/
+    // Status strip
+
+    /// <summary>
+    /// The most segments a status_strip holds.
+    /// </summary>
+    inline constexpr usize MAX_STATUS_SEGMENTS = 16;
+
+    /// <summary>
+    /// One segment of the status bar: an optional leading dot (STATUS_DOT in online, GAP_CHECK before the text) or
+    /// icon (ICON_STATUS in the text's colour, GAP_ICON_TEXT before the text), then the text in a role and colour.
+    /// Trailing segments come after the flexible space, right-aligned, in their order.
+    /// </summary>
+    struct status_segment {
+        std::string_view text = {};
+        std::string_view icon = {};
+        colour_token colour = colour_token::STATUS_TEXT;   // STATUS_DIM for secondary text
+        type_role role = type_role::CAPTION;               // MONO_SMALL for numbers (fps, ms)
+        bool dot = false;
+        bool trailing = false;
+    };
+
+    /// <summary>
+    /// A segment's size: its parts and their gap, by the status bar's height. Pure.
+    /// </summary>
+    [[nodiscard]] CONJURE_API math::vec2 measure(
+      const status_segment &segment,
+      const text_metrics &metrics,
+      const token_set &tokens
+    );
+
+    /// <summary>
+    /// Where a status strip's segments landed: one box per segment, in order, and how much too narrow the strip was.
+    /// </summary>
+    struct status_arrangement {
+        std::array<slot_box, MAX_STATUS_SEGMENTS> boxes = {};
+        usize count = 0;
+        f32 overflow = 0.0f;
+    };
+
+    /// <summary>
+    /// Where a status strip's segments land (pure): one box per segment in order along the strip from 'origin' over
+    /// 'width' (padding PAD_CONTROL at both ends, GAP_STATUS between segments and around the flexible space that
+    /// separates the leading segments from the trailing ones). Too narrow, the leading segments keep their sizes and
+    /// 'overflow' says by how much.
+    /// </summary>
+    [[nodiscard]] CONJURE_API status_arrangement arrange_status(
+      std::span<const status_segment> segments,
+      f32 origin,
+      f32 width,
+      const text_metrics &metrics,
+      const token_set &tokens
+    );
+
+    /// <summary>
+    /// The status bar's strip: collects segments and, when it closes, arranges and paints them at the layout cursor
+    /// across the width left on the line. The segments' texts must outlive the strip. Cannot be copied or moved.
+    /// </summary>
+    class CONJURE_API status_strip final {
+        private:
+            std::array<status_segment, MAX_STATUS_SEGMENTS> mSegments = {};
+            std::string_view mKey = {};
+            usize mCount = 0;
+
+        public:
+            /// <summary>
+            /// Opens a status strip named 'key' in the frame record.
+            /// </summary>
+            explicit status_strip(std::string_view key);
+
+            /// <summary>
+            /// Arranges and paints the strip and its segments (widget_kind::CONTAINER with one LABEL per segment).
+            /// </summary>
+            ~status_strip();
+
+            status_strip(const status_strip &) = delete;
+            status_strip &operator=(const status_strip &) = delete;
+            status_strip(status_strip &&) = delete;
+            status_strip &operator=(status_strip &&) = delete;
+
+        public:
+            /// <summary>
+            /// Adds a segment. Asserts past MAX_STATUS_SEGMENTS; in a build without asserts the segment is dropped.
+            /// </summary>
+            void segment(const status_segment &segment);
+
+            /// <summary>
+            /// The segments added so far, in the order they were added (at most MAX_STATUS_SEGMENTS). Their texts and
+            /// icons are views the caller keeps alive until the strip closes.
+            /// </summary>
+            [[nodiscard]] std::span<const status_segment> segments() const noexcept {
+                return std::span<const status_segment>(mSegments.data(), mCount);
+            }
+    };
+
+    /*-----------------------------------------------------------------------*/
+    // Panel shells and the dock chrome
+
+    /// <summary>
+    /// What a panel's dock tab shows besides its title (3.16.8): a 12 px icon of the kit's registry before the title,
+    /// then a badge pill in a tone (a count: the Persist panel's pins), the 7 px connected dot in online (an agent is
+    /// connected) and the 6 px unsaved dot in play (unsaved changes). A panel publishes it every frame through its
+    /// panel_shell; what a frame does not set is not shown.
+    /// </summary>
+    struct tab_decoration {
+        std::string icon = {};
+        std::string badge = {};
+        tone badgeTone = tone::PERSIST;
+        bool statusDot = false;
+        bool unsaved = false;
+
+        [[nodiscard]] bool operator==(const tab_decoration &) const = default;
+    };
+
+    /// <summary>
+    /// The width of a dock tab showing 'title' and 'decoration' (3.16.3: 12 + [12 icon + 6] + title + [6 + badge] +
+    /// [6 + dot] + [6 + unsaved dot] + 12 + the 1 px divider), its title in BODY, at the tokens' scale, rounded up to
+    /// whole pixels. Pure.
+    /// </summary>
+    [[nodiscard]] CONJURE_API f32 tab_width(
+      std::string_view title,
+      const tab_decoration &decoration,
+      const text_metrics &metrics,
+      const token_set &tokens
+    );
+
+    /// <summary>
+    /// The window name that gives a dock tab 'width' pixels: chrome spacer glyphs whose advances add up to the label
+    /// width ImGui lays such a tab out for (the width less 1: the chrome's FramePadding.x is 0 and ImGui adds 1),
+    /// followed by "###<registryName>", which is the window's identity. 'width' is taken in whole pixels; below 1 it
+    /// gives no spacers. Written into 'name', whose memory is reused.
+    /// </summary>
+    CONJURE_API void spell_window_name(std::string &name, f32 width, std::string_view registryName);
+
+    /// <summary>
+    /// One header action as the frame that submitted it registered it: its key, icon, place at the bar's trailing edge
+    /// and the state it is drawn in.
+    /// </summary>
+    struct header_action_state {
+        std::string key = {};
+        std::string icon = {};
+        rect bounds = {};
+        item_state_flags look = item_state_flags::NONE;
+        u64 frame = 0;              // the ImGui frame that submitted it (0: never)
+        bool disabled = false;
+    };
+
+    /// <summary>
+    /// What the dock chrome keeps of one panel between frames: its title and registry name, the name its window is
+    /// begun with, the decoration and header actions it published, the footer's texts and the window it was drawn in.
+    /// editor_panel owns one; panel_shell writes it and dock_chrome::paint reads it. Cannot be copied or moved (a
+    /// shell keeps its address while it lives).
+    /// </summary>
+    class CONJURE_API panel_chrome final {
+        private:
+            std::string mTitle = {};
+            std::string mRegistryName = {};
+            std::string mWindowName = {};       // what ImGui::Begin receives
+            tab_decoration mDecoration = {};
+            std::vector<header_action_state> mActions = {};
+            std::string mFooterStart = {};
+            std::string mFooterEnd = {};
+            math::vec2 mTabMenuAt = math::vec2(0.0f);   // where the right button was released for the tab's menu
+            u64 mFrame = 0;                     // the ImGui frame of the last begin (0: never)
+            u32 mWindowId = 0;                  // the window of the last begin
+            u32 mDockNode = 0;                  // the dock node the window was docked in at the last begin (0: none)
+            f32 mTabWidth = 0.0f;               // the width the spacers spell; 0 while the name is the plain one
+            bool mSpacerName = false;           // mWindowName is spacers and "###<registry name>"
+            bool mFooterShown = false;          // the last frame had a footer (begin_content keeps its height free)
+            bool mTabMenuRequested = false;     // the last begin saw a right click on the tab or header
+            bool mCanUndock = false;            // at the last begin, undocking would take the window out of its node
+
+            friend class panel_shell;
+            friend class dock_chrome;
+
+        public:
+            /// <summary>
+            /// The chrome of a panel titled 'title', registered as 'registryName' ("" for a panel drawn on its own).
+            /// </summary>
+            explicit panel_chrome(std::string_view title = {}, std::string_view registryName = {});
+            ~panel_chrome();
+
+            panel_chrome(const panel_chrome &) = delete;
+            panel_chrome &operator=(const panel_chrome &) = delete;
+            panel_chrome(panel_chrome &&) = delete;
+            panel_chrome &operator=(panel_chrome &&) = delete;
+
+        public:
+            /// <summary>
+            /// Sets the title and the registry name; the window name becomes the plain one (window_name()) until the
+            /// next begin with the dock chrome spells it.
+            /// </summary>
+            void set_identity(std::string_view title, std::string_view registryName);
+
+            [[nodiscard]] std::string_view title() const noexcept {
+                return mTitle;
+            }
+
+            [[nodiscard]] std::string_view registry_name() const noexcept {
+                return mRegistryName;
+            }
+
+            /// <summary>
+            /// The ImGui window name: with the dock chrome, spacers and "###<registry name>" (spell_window_name);
+            /// without it, "<title>###<registry name>", or the title while there is no registry name. ImGui identifies
+            /// the window by the part from "###" on, so the layout file never sees the spacers.
+            /// </summary>
+            [[nodiscard]] std::string_view window_name() const noexcept {
+                return mWindowName;
+            }
+
+            /// <summary>
+            /// True while the window name is spelt in the chrome's spacers (the last begin had the dock chrome).
+            /// </summary>
+            [[nodiscard]] bool spacer_name() const noexcept {
+                return mSpacerName;
+            }
+
+            /// <summary>
+            /// The tab width the window name spells (tab_width() of the title and decoration); 0 while the name is
+            /// the plain one.
+            /// </summary>
+            [[nodiscard]] f32 tab_width() const noexcept {
+                return mTabWidth;
+            }
+
+            /// <summary>
+            /// The decoration the current or last frame published.
+            /// </summary>
+            [[nodiscard]] const tab_decoration &decoration() const noexcept {
+                return mDecoration;
+            }
+
+            /// <summary>
+            /// Every header action the panel has submitted; those of the frame that drew them have that frame's
+            /// number in 'frame'.
+            /// </summary>
+            [[nodiscard]] std::span<const header_action_state> header_actions() const noexcept {
+                return mActions;
+            }
+
+            /// <summary>
+            /// The ImGui id of the window of the last begin (0 before the first).
+            /// </summary>
+            [[nodiscard]] u32 window_id() const noexcept {
+                return mWindowId;
+            }
+
+            /// <summary>
+            /// The ImGui frame of the last begin (0 before the first).
+            /// </summary>
+            [[nodiscard]] u64 frame() const noexcept {
+                return mFrame;
+            }
+
+            /// <summary>
+            /// True after a begin that saw the right mouse button released over the panel's tab, its header, or its
+            /// title bar while it is loose, with nothing above them: the tab's context menu (Close, Close others,
+            /// Undock, Reset layout) is asked for, and the workspace opens it. Also without the dock chrome, for a
+            /// panel with a registry name (ImGui's own tab or title bar then). Holds until the next begin.
+            /// </summary>
+            [[nodiscard]] bool tab_menu_requested() const noexcept {
+                return mTabMenuRequested;
+            }
+
+            /// <summary>
+            /// Where the right mouse button was released for the tab's context menu, in screen pixels: where the menu
+            /// opens. Meaningful while tab_menu_requested() is true.
+            /// </summary>
+            [[nodiscard]] const math::vec2 &tab_menu_at() const noexcept {
+                return mTabMenuAt;
+            }
+
+            /// <summary>
+            /// The ImGui id of the dock node the panel's window was docked in at its last begin (its tab, or its header
+            /// when alone, in that node's bar); 0 when it was not docked then (loose: a window of its own, or the one
+            /// frame of an undock) or never began. Panels of one node share it.
+            /// </summary>
+            [[nodiscard]] u32 dock_node() const noexcept {
+                return mDockNode;
+            }
+
+            /// <summary>
+            /// True when, at the panel's last begin, undocking (dock_chrome::undock) would take its window out of its
+            /// node: docked in the dockspace, or in a floating node that holds other windows (as tabs or in a split).
+            /// False for a panel alone in a floating node, a loose one and one that never began.
+            /// </summary>
+            [[nodiscard]] bool can_undock() const noexcept {
+                return mCanUndock;
+            }
+
+        private:
+            void use_plain_name();
+    };
+
+    /// <summary>
+    /// The size a panel first opened floating takes, in pixels at 100 % (the kit's scale applies), unless the panel
+    /// names its own (panel_shell::set_floating_size): a usable window, never the size of its first frame's contents.
+    /// </summary>
+    inline constexpr f32 FLOATING_PANEL_WIDTH = 480.0f;
+    inline constexpr f32 FLOATING_PANEL_HEIGHT = 560.0f;
+
+    /// <summary>
+    /// The soft shadow around a floating panel, in pixels at 100 % (as a popup's, POPUP_SHADOW).
+    /// </summary>
+    inline constexpr f32 FLOATING_PANEL_SHADOW = 8.0f;
+
+    /// <summary>
+    /// The size and place a panel first opened floating takes (no layout file places its window): 'size' (at 100 %)
+    /// at the tokens' scale, held to the work area less a tab bar's height (TAB_BAR) on each side and at least one tab
+    /// bar square, centred in the work area. 'workMin' and 'workSize' are the work area's corner and size. Pure.
+    /// </summary>
+    [[nodiscard]] CONJURE_API rect first_floating_place(
+      const math::vec2 &size,
+      const math::vec2 &workMin,
+      const math::vec2 &workSize,
+      const token_set &tokens
+    ) noexcept;
+
+    /// <summary>
+    /// The body of a panel for one frame (3.16.5): it publishes the tab decoration, begins and ends the panel's window
+    /// with the dock chrome, adds header actions, wraps the content below the panel's strips in a scrolling child and
+    /// shows a footer. A shell without a current kit context, without the chrome font in the atlas or for a panel
+    /// without a registry name begins a plain window ("<title>###<registry name>", NoCollapse, no close button), adds
+    /// header actions as icon buttons at the layout cursor and draws no chrome. Main thread, inside an ImGui frame.
+    /// Cannot be copied or moved.
+    /// </summary>
+    class CONJURE_API panel_shell final {
+        private:
+            panel_chrome *mChrome = nullptr;
+            kit_context *mKit = nullptr;
+            ImGuiWindow *mWindow = nullptr;     // the panel's window, once begun
+            ImGuiWindow *mOverlaid = nullptr;   // a flush body's content child, whose scrollbar lies over it
+            u32 mActions = 0;                   // header actions submitted this frame (their places from the edge)
+            bool mBegun = false;
+            bool mVisible = false;
+            bool mChromeOn = false;
+            bool mContentOpen = false;
+            bool mFooter = false;
+            bool mFlush = false;                // the window begins without padding (set_flush)
+            bool mScrollable = true;            // the window may scroll (set_scrollable)
+            math::vec2 mFloatingSize = math::vec2(FLOATING_PANEL_WIDTH, FLOATING_PANEL_HEIGHT);
+
+        public:
+            /// <summary>
+            /// Starts a frame of the panel: the decoration is cleared (each frame publishes its own) and nothing is
+            /// begun yet. The chrome must outlive the shell.
+            /// </summary>
+            explicit panel_shell(panel_chrome &chrome);
+
+            /// <summary>
+            /// Ends what begin() opened: the content child, the footer under it, then the window (End is due whatever
+            /// begin() returned).
+            /// </summary>
+            ~panel_shell();
+
+            panel_shell(const panel_shell &) = delete;
+            panel_shell &operator=(const panel_shell &) = delete;
+            panel_shell(panel_shell &&) = delete;
+            panel_shell &operator=(panel_shell &&) = delete;
+
+        public:
+            /// <summary>
+            /// The 12 px icon of the kit's registry before the title ("" for none). Before begin() (this and the other
+            /// decoration setters assert after it, and the call is ignored).
+            /// </summary>
+            void set_icon(std::string_view icon);
+
+            /// <summary>
+            /// A badge pill after the title in a tone's soft fill and text ("" for none): a count, such as the Persist
+            /// panel's pins. Before begin().
+            /// </summary>
+            void set_badge(std::string_view text, tone emphasis = tone::PERSIST);
+
+            /// <summary>
+            /// The 7 px connected dot in online after the title (the AI session while an agent is connected). Before
+            /// begin().
+            /// </summary>
+            void set_status_dot(bool shown) noexcept;
+
+            /// <summary>
+            /// The 6 px unsaved dot in play after the title (a panel holding changes not saved yet). Before begin().
+            /// </summary>
+            void set_unsaved(bool unsaved) noexcept;
+
+            /// <summary>
+            /// Begins the window without ImGui's window padding, so the body (begin_content) spans the panel from edge
+            /// to edge: a panel drawn with the kit alone, whose containers keep their own padding (the Inspector's
+            /// sections fill their headers across the panel, 3.16.3). With the dock chrome the body starts under the
+            /// 1 px line the chrome paints below the tab bar or header, as the window's first row. A flush body's
+            /// scrollbar takes no gutter: it lies over the body's right edge, in the padding its containers keep, its
+            /// grab painted over them, as a tree view's does (3.16.12), so the body keeps the panel's whole width while
+            /// it scrolls (a 340 px inspector's rows keep the mockup's 198 px values slot, scrolled or not). The
+            /// padding ImGui would add to unmigrated stock widgets stays for every other panel. Before begin(), as the
+            /// decoration (it asserts after, and is ignored).
+            /// </summary>
+            void set_flush(bool flush) noexcept;
+
+            /// <summary>
+            /// False begins the window with neither a scrollbar nor wheel scrolling: a body that fills the panel to
+            /// its edges and takes the wheel itself (the Scene view's picture zooms its camera with it), where a
+            /// rounding or an overlay past the edge must never scroll the window. Every other panel scrolls. Before
+            /// begin(), as the decoration (it asserts after, and is ignored).
+            /// </summary>
+            void set_scrollable(bool scrollable) noexcept;
+
+            /// <summary>
+            /// The size, in pixels at 100 %, the panel's window takes when it is first opened floating (no layout file
+            /// places it): FLOATING_PANEL_WIDTH by FLOATING_PANEL_HEIGHT unless set, held to the work area and centred
+            /// in it (first_floating_place). A window the caller already sized or placed this frame keeps that, and a
+            /// window the layout knows keeps its place. Before begin(), as the decoration (it asserts after, and is
+            /// ignored).
+            /// </summary>
+            void set_floating_size(const math::vec2 &size) noexcept;
+
+            /// <summary>
+            /// Begins the panel's window: with the dock chrome, under the name that spells the tab's width (rebuilt
+            /// only when the width changes, so a badge of the same width keeps it) in the chrome font and metrics, with
+            /// the panel window class; a node whose tab bar a layout file hid gets it back. True when the window's
+            /// contents are visible: draw the body then, and nothing otherwise. Once per shell (asserts otherwise).
+            /// </summary>
+            [[nodiscard]] bool begin();
+
+            /// <summary>
+            /// True after a begin() whose contents are visible.
+            /// </summary>
+            [[nodiscard]] bool visible() const noexcept {
+                return mVisible;
+            }
+
+            /// <summary>
+            /// True after a begin() with the dock chrome.
+            /// </summary>
+            [[nodiscard]] bool chrome() const noexcept {
+                return mChromeOn;
+            }
+
+            /// <summary>
+            /// A header action: a 22 px icon button at the trailing edge of the panel's bar (from the edge inwards in
+            /// the order they are added, the first one outermost), its icon 12 px, 'label' its accessible name and its
+            /// tooltip (shown while the pointer rests on it, also when it is disabled). It is registered in the dock
+            /// host's tab bar after the bar's own items, so it wins the hover over them, and painted with the
+            /// decoration. Shown while the panel's tab is the one its node shows; a panel without the dock chrome gets
+            /// an icon button at the layout cursor instead (with the same tooltip), and a panel loose for its undock
+            /// frame none. True in the frame it is pressed (never while disabled). After a visible begin(), before
+            /// begin_content(); a key is unique within the panel.
+            /// </summary>
+            [[nodiscard]] bool header_action(std::string_view key, std::string_view icon, std::string_view label);
+
+            /// <summary>
+            /// Opens the scrolling child the rest of the body goes in, below what was submitted so far (the panel's
+            /// strips) and, when the panel shows a footer (footer() this frame or the last), above its height.
+            /// Keyboard navigation crosses into it; a flush panel's scrollbar lies over it (set_flush). True when its
+            /// contents are visible; the shell ends it. Once per frame, after a visible begin().
+            /// </summary>
+            [[nodiscard]] bool begin_content();
+
+            /// <summary>
+            /// The panel's footer (3.16.3): 24 px with a 1 px line2 line above, padding 0 10, 'start' at the left and
+            /// 'end' at the right in CAPTION faint, ellipsised. Drawn when the shell ends, under the content child
+            /// (begin_content), so call it before begin_content() in the frame it first appears; the texts are copied.
+            /// </summary>
+            void footer(std::string_view start, std::string_view end = {});
+
+        private:
+            /// <summary>
+            /// True while the decoration may still be set (before begin()); asserts otherwise.
+            /// </summary>
+            [[nodiscard]] bool decorating() const noexcept;
+
+            [[nodiscard]] bool action_bar(rect &bar) const;
+            void draw_footer();
+    };
+
+    /// <summary>
+    /// The dock chrome of the ImGui context the workspace draws in (3.16.8): while NewFrame updates the floating dock
+    /// nodes (two context hooks), the chrome font is ImGui's default font, the chrome metrics are its style's and the
+    /// tab items count as the kit's (the stock-item counter); Ctrl+Tab window switching, whose list shows window names,
+    /// is off; paint() draws the decoration; and undock() takes a panel out of its node. Main thread. Cannot be copied
+    /// or moved (the hooks hold its address).
+    /// </summary>
+    class CONJURE_API dock_chrome final {
+        private:
+            struct hook_bridge;
+
+            /// <summary>
+            /// A window undock() took out of its node, and where its corner goes once ImGui has undocked it.
+            /// </summary>
+            struct pending_undock {
+                u32 window = 0;
+                math::vec2 corner = math::vec2(0.0f);
+            };
+
+            std::vector<pending_undock> mUndocks = {};  // carried out at the next NewFrame (the memory is reused)
+            ImGuiContext *mContext = nullptr;   // where the hooks are installed
+            ImFont *mSavedFont = nullptr;       // ImGui's default font while NewFrame runs with the chrome's
+            math::vec2 mSavedFramePadding = math::vec2(0.0f);
+            math::vec2 mSavedItemInnerSpacing = math::vec2(0.0f);
+            f32 mSavedWindowBorderSize = 0.0f;
+            f32 mBarHeight = 0.0f;              // TAB_BAR at the last begin_frame's tokens (0: none yet)
+            u32 mPreHook = 0;
+            u32 mPostHook = 0;
+            u32 mShutdownHook = 0;
+            bool mSwapped = false;              // NewFrame runs with the chrome's font and metrics
+
+        public:
+            dock_chrome();
+
+            /// <summary>
+            /// Takes the hooks off the context they are installed on, when it is still alive.
+            /// </summary>
+            ~dock_chrome();
+
+            dock_chrome(const dock_chrome &) = delete;
+            dock_chrome &operator=(const dock_chrome &) = delete;
+            dock_chrome(dock_chrome &&) = delete;
+            dock_chrome &operator=(dock_chrome &&) = delete;
+
+        public:
+            /// <summary>
+            /// Installs the hooks on the current ImGui context (once; a new context moves them there), turns Ctrl+Tab
+            /// window switching off on it, and takes the bar height of the current kit context's tokens for the next
+            /// NewFrame. Each frame, inside it, before the dockspace.
+            /// </summary>
+            void begin_frame();
+
+            /// <summary>
+            /// Paints the decoration of these panels (those begun this frame with the dock chrome) into their dock
+            /// hosts' draw lists and their own: tabs, headers and their actions, the line under each bar, and the
+            /// header of a panel loose for its undock frame. Records each tab or header as a CONTAINER keyed by its
+            /// registry name, with its title and badge as text. At the end of the workspace draw, with a current kit
+            /// context (nothing without one).
+            /// </summary>
+            void paint(std::span<const panel_chrome *const> panels) const;
+
+            /// <summary>
+            /// Takes the panel's window out of its dock node into a floating node of its own (the tab context menu's
+            /// Undock): ImGui undocks it at the next NewFrame, as large as it was (at most 90 % of the work area,
+            /// ImGui's rule), and the chrome then moves its corner one bar height (TAB_BAR) right and down from where
+            /// it was docked, as far as the main viewport's work area holds the window, so the node it left shows
+            /// behind it. False, doing nothing, when the window is gone or undocking would not take it out of a node
+            /// (alone in a floating node, or loose: panel_chrome::can_undock() says so for the last begin). Inside a
+            /// frame, on the context begin_frame() installed the hooks on (elsewhere the window undocks in place).
+            /// </summary>
+            bool undock(const panel_chrome &chrome);
+
+            /// <summary>
+            /// Takes a closed panel's tab out of its dock node's bar at once (ImGui's SetTabItemClosed for a docked
+            /// window): the node lets go of the window at its next update, before it lays its bar out, so no frame
+            /// shows the tab undecorated (ImGui keeps the tab of a window that stops being begun one more frame, and
+            /// the chrome paints only panels begun in the frame). The window keeps its dock id, so the panel opens
+            /// again in its place. Call it once the panel is hidden and its window will not begin again before the
+            /// next frame (editor_workspace does, for every hidden panel, as each frame ends). False, doing nothing,
+            /// when the window is gone, not docked, or its tab is not in its node's bar.
+            /// </summary>
+            bool close(const panel_chrome &chrome);
+
+            /// <summary>
+            /// True while the hooks are installed on the current ImGui context.
+            /// </summary>
+            [[nodiscard]] bool installed() const noexcept;
+
+            /// <summary>
+            /// The bar height NewFrame lays floating nodes out with (TAB_BAR at the last begin_frame's scale).
+            /// </summary>
+            [[nodiscard]] f32 bar_height() const noexcept {
+                return mBarHeight;
+            }
+
+        private:
+            void release() noexcept;
+            void place_undocked();
+    };
+
+    /// <summary>
+    /// Pushes the dock chrome's font and metrics, and counts the items submitted as the kit's, around the dockspace's
+    /// submission (where ImGui lays out and submits the docked nodes' tab bars). Nothing without a current kit context
+    /// or the chrome font. Cannot be copied or moved.
+    /// </summary>
+    class CONJURE_API dockspace_scope final {
+        private:
+            bool mActive = false;
+
+        public:
+            dockspace_scope();
+            ~dockspace_scope();
+
+            dockspace_scope(const dockspace_scope &) = delete;
+            dockspace_scope &operator=(const dockspace_scope &) = delete;
+            dockspace_scope(dockspace_scope &&) = delete;
+            dockspace_scope &operator=(dockspace_scope &&) = delete;
+
+        public:
+            /// <summary>
+            /// True when the chrome's font and metrics are pushed.
+            /// </summary>
+            [[nodiscard]] bool active() const noexcept {
+                return mActive;
+            }
+    };
+
+    /*-----------------------------------------------------------------------*/
+    // Property containers
+    //
+    // The inspector's body (3.16.5): a property_grid holds property_sections (a component each: a 28 px header with a
+    // chevron, an icon, the title and trailing marks, then a body of rows), and a section holds property_rows (a
+    // label and values: [change 6][label 78][values...][pin 20], gap 6) and property_groups (a nested struct or list
+    // that collapses its rows). Sections and groups keep their open state per id in the window's state storage, as
+    // ImGui's tree nodes do. Each container is a scope that cannot be copied or moved, and a section and a row are the
+    // kit's layout_host while they are open: a widget submitted in a section without a rectangle goes on the next line
+    // of its body, one submitted in a row into what is left of the row's values.
+    //
+    //   kit::property_grid grid("inspector", {.reveal = &mReveal, .pinColumn = playing});
+    //   if (kit::property_section transform(grid, "transform", {.title = "Transform", .icon = "component.transform"});
+    //       transform.open()) {
+    //       const kit::property_row row(transform, "position", {.label = "Position", .marks = marks});
+    //       changed |= kit::vector_field("value", position, {.marks = row.field_marks()}).committed;
+    //   }
+    //
+    // A property_reveal sends the inspector to a section or a row (the Persist pill's pinned list, 3.16.11): the grid
+    // that meets the target opens its section (and the groups on the way), scrolls it into view and highlights it in
+    // the persist tone for a moment.
+
+    /// <summary>
+    /// What a pin shows about what the play session keeps of its target (3.13; the inspector's pins): OFF nothing
+    /// (the outline pin in faint; pressing pins it), PINNED a pin names exactly this target (the filled pin in persist
+    /// on persistSoft; pressing unpins it), COVERED a wider pin keeps it (its component's, its entity's: the outline
+    /// pin in persist on persistSoft, never pressed), PARTIAL pins inside keep part of it (the outline pin in persist;
+    /// pressing pins the whole).
+    /// </summary>
+    enum class pin_state : u8 {
+        OFF = 0,
+        PINNED,
+        COVERED,
+        PARTIAL
+    };
+
+    /// <summary>
+    /// "off", "pinned", "covered", "partial"; "" outside the enumeration.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string_view to_string(pin_state state) noexcept;
+
+    /// <summary>
+    /// The marks a property row (or a section's header, or a group's row) shows during play, which replace the field
+    /// hooks the stock inspector drew them with: the 6 px change dot in play when play changed the value, the
+    /// persisted mark on its values (field_mark_flags::PERSISTED through property_row::field_marks()), and its pin,
+    /// shown only where the target can be pinned.
+    /// </summary>
+    struct row_marks {
+        bool changedByPlay = false;
+        bool persisted = false;
+        bool pinnable = false;
+        pin_state pin = pin_state::OFF;
+
+        [[nodiscard]] bool operator==(const row_marks &) const = default;
+    };
+
+    /// <summary>
+    /// How long a revealed row stays highlighted at full strength, in seconds of ImGui's clock.
+    /// </summary>
+    inline constexpr f32 REVEAL_HOLD_SECONDS = 1.0f;
+
+    /// <summary>
+    /// How long the highlight then takes to fade out, in seconds.
+    /// </summary>
+    inline constexpr f32 REVEAL_FADE_SECONDS = 0.6f;
+
+    /// <summary>
+    /// How many frames of a grid a reveal request waits for its target before it is dropped (the target's entity may
+    /// be selected in the frame the request is made and shown from the next).
+    /// </summary>
+    inline constexpr u32 REVEAL_PATIENCE = 3;
+
+    /// <summary>
+    /// The strength of a reveal's highlight 'elapsed' seconds after it started: 1 for REVEAL_HOLD_SECONDS, then down
+    /// to 0 over REVEAL_FADE_SECONDS; 1 before it started (a negative time), 0 for a time that is not a number. Pure.
+    /// </summary>
+    [[nodiscard]] CONJURE_API f32 reveal_strength(f64 elapsed) noexcept;
+
+    /// <summary>
+    /// A request to show a section or a row of a property grid, and the highlight that follows (the pinned list's
+    /// "go to the pin", 3.16.11). The owner of the grid keeps one and hands it to the grid every frame
+    /// (property_grid_props::reveal). A request names a section's key and, optionally, a row's key: the grid that
+    /// meets the section opens it, opens each group on the way (a group whose key the row's key extends, as a path
+    /// does: the group "/material" for the row "/material/colour", or "material" for "material.colour" or
+    /// "material[0]"; a row whose key the request's extends is met for a part of its value: "/position" for
+    /// "/position/0"), scrolls the row (or, without one, the section's header) into view and highlights it in the
+    /// persist tone for REVEAL_HOLD_SECONDS, fading over REVEAL_FADE_SECONDS. A custom block of the grid is revealed
+    /// by its own key through property_grid::reveal(). A request whose target the grid does not meet in
+    /// REVEAL_PATIENCE of its frames is dropped. Main thread.
+    /// </summary>
+    class CONJURE_API property_reveal final {
+        private:
+            std::string mSection = {};
+            std::string mRow = {};
+            f64 mStart = 0.0;               // ImGui's time when the highlight started
+            u32 mHighlight = 0;             // the id of what is highlighted (0: nothing)
+            u32 mMisses = 0;                // grid frames that did not meet the target
+            bool mPending = false;
+
+            friend class property_grid;
+            friend class property_section;
+            friend class property_group;
+            friend class property_row;
+
+        public:
+            property_reveal();
+            ~property_reveal();
+
+            property_reveal(const property_reveal &) = delete;
+            property_reveal &operator=(const property_reveal &) = delete;
+            property_reveal(property_reveal &&) = delete;
+            property_reveal &operator=(property_reveal &&) = delete;
+
+        public:
+            /// <summary>
+            /// Asks the grid to show the section of key 'section' and, when 'row' is not empty, its row of that key.
+            /// Replaces a request still pending (the texts are copied).
+            /// </summary>
+            void request(std::string_view section, std::string_view row = {});
+
+            /// <summary>
+            /// Drops a pending request and the highlight.
+            /// </summary>
+            void cancel() noexcept;
+
+            /// <summary>
+            /// True while a request waits for its target.
+            /// </summary>
+            [[nodiscard]] bool pending() const noexcept {
+                return mPending;
+            }
+
+            /// <summary>
+            /// The section key of the pending (or last) request.
+            /// </summary>
+            [[nodiscard]] std::string_view section() const noexcept {
+                return mSection;
+            }
+
+            /// <summary>
+            /// The row key of the pending (or last) request; empty for a section or a block.
+            /// </summary>
+            [[nodiscard]] std::string_view row() const noexcept {
+                return mRow;
+            }
+
+            /// <summary>
+            /// The ImGui id of the header, row or block highlighted since the request was met (0: none).
+            /// </summary>
+            [[nodiscard]] u32 highlighted() const noexcept {
+                return mHighlight;
+            }
+
+            /// <summary>
+            /// The strength of the highlight of 'id' at ImGui's time 'now' (reveal_strength); 0 for any other id.
+            /// </summary>
+            [[nodiscard]] f32 strength(u32 id, f64 now) const noexcept;
+
+        private:
+            [[nodiscard]] bool wants_section(std::string_view key) const noexcept;
+            [[nodiscard]] bool wants_row(std::string_view key) const noexcept;
+            [[nodiscard]] bool passes_through(std::string_view groupKey) const noexcept;
+            void meet(u32 id) noexcept;
+    };
+
+    /// <summary>
+    /// A property grid's options.
+    /// </summary>
+    struct property_grid_props {
+        property_reveal *reveal = nullptr;  // the request to resolve and the highlight to show (nullptr: none)
+        f32 width = 0.0f;                   // the grid's width in pixels; 0 (or not a finite size) takes the width
+                                            // left on the line (an inspector's panel; the Widget gallery's sample
+                                            // inspector is the mockup's 340 at the kit's scale)
+        bool pinColumn = true;              // the rows keep their pin slot (false while no pin can exist: editing),
+                                            // otherwise the values take its width and gap
+        f32 labelWidth = 0.0f;              // the rows' label slot in pixels at 100 % (the kit's scale applies);
+                                            // 0, under LABEL_WIDTH or not finite keeps LABEL_WIDTH (78): a grid of
+                                            // long labels (Project settings) widens it to its widest
+        bool firstRule = true;              // the first section draws its line2 above its header; false for a grid
+                                            // right under a rule already (a tool row's): one rule, not two
+    };
+
+    /// <summary>
+    /// The space where the slots of a property row land: the change dot, the label, the values and the pin (an empty
+    /// rectangle at the values' end without the pin column).
+    /// </summary>
+    struct property_row_slots {
+        rect change = {};
+        rect label = {};
+        rect values = {};
+        rect pin = {};
+
+        [[nodiscard]] bool operator==(const property_row_slots &) const = default;
+    };
+
+    /// <summary>
+    /// The label slot of a property row in pixels at the tokens' scale: 'labelWidth' (pixels at 100 %) times the
+    /// scale, rounded to whole pixels, where that is wider than LABEL_WIDTH; LABEL_WIDTH otherwise, and for a width
+    /// that is not finite. Pure.
+    /// </summary>
+    [[nodiscard]] CONJURE_API f32 property_label_width(f32 labelWidth, const token_set &tokens) noexcept;
+
+    /// <summary>
+    /// A property row's values slot at 100 % in an inspector 340 px wide (3.16.3): room for a vector's three 48 px
+    /// fields, each after its 15 px tag (3.16.12).
+    /// </summary>
+    inline constexpr f32 PROPERTY_VALUES_WIDTH = 198.0f;
+
+    /// <summary>
+    /// The widest label slot, in pixels at 100 % as property_grid_props::labelWidth takes it, that a grid 'gridWidth'
+    /// pixels wide gives its rows while their values keep PROPERTY_VALUES_WIDTH at the tokens' scale: the rows' width
+    /// (the grid's less PAD_CONTROL at each side) less the change dot, the values, the pin with 'pinColumn' and the
+    /// gaps between them, whole pixels; never under LABEL_WIDTH, and LABEL_WIDTH for a width that is not finite. A grid
+    /// of long labels takes the smaller of its widest label and this, so its values never shrink for them. Pure.
+    /// </summary>
+    [[nodiscard]] CONJURE_API f32 property_label_room(f32 gridWidth, bool pinColumn, const token_set &tokens) noexcept;
+
+    /// <summary>
+    /// The slots of a property row at 'row' (the body's width, 3.16.3): [change DOT][label][values, the rest][pin PIN],
+    /// GAP_ROW apart, the label property_label_width(labelWidth) wide (LABEL_WIDTH by default); without the pin column
+    /// the values take its width and gap. Every slot is the row's height (a dot or pin is centred in it by the row). At
+    /// 320 px (a 340 px inspector less its padding) the slots are 6 | 78 | 198 | 20. Pure.
+    /// </summary>
+    [[nodiscard]] CONJURE_API property_row_slots arrange_property_row(
+      const rect &row,
+      bool pinColumn,
+      const token_set &tokens,
+      f32 labelWidth = 0.0f
+    ) noexcept;
+
+    /// <summary>
+    /// The inspector's body for one frame: the sections and blocks submitted inside stack below the layout cursor
+    /// across the width left on the line, or props.width (no spacing of ImGui's own between them: ItemSpacing is 0
+    /// inside). It scopes the ids of what is inside under its key and resolves its reveal request: a request whose
+    /// target was not met counts a miss when the grid closes. Cannot be copied or moved.
+    /// </summary>
+    class CONJURE_API property_grid final {
+        private:
+            kit_context *mKit = nullptr;
+            property_reveal *mReveal = nullptr;
+            f32 mLeft = 0.0f;
+            f32 mWidth = 0.0f;
+            f32 mLabelWidth = 0.0f;         // property_grid_props::labelWidth, at 100 %
+            bool mPinColumn = true;
+            bool mMet = false;              // the reveal's target was met this frame
+            bool mRuleNext = true;          // the next section draws its line above (property_grid_props::firstRule)
+
+            friend class property_section;
+            friend class property_group;
+            friend class property_row;
+
+        public:
+            /// <summary>
+            /// Opens a grid at the layout cursor; 'key' scopes the ids inside.
+            /// </summary>
+            explicit property_grid(std::string_view key, const property_grid_props &props = {});
+
+            /// <summary>
+            /// Closes the grid: a pending request not met counts a miss (dropped at REVEAL_PATIENCE).
+            /// </summary>
+            ~property_grid();
+
+            property_grid(const property_grid &) = delete;
+            property_grid &operator=(const property_grid &) = delete;
+            property_grid(property_grid &&) = delete;
+            property_grid &operator=(property_grid &&) = delete;
+
+        public:
+            /// <summary>
+            /// The grid's left edge, in screen pixels.
+            /// </summary>
+            [[nodiscard]] f32 left() const noexcept {
+                return mLeft;
+            }
+
+            /// <summary>
+            /// The grid's width, in pixels.
+            /// </summary>
+            [[nodiscard]] f32 width() const noexcept {
+                return mWidth;
+            }
+
+            /// <summary>
+            /// True when the rows keep their pin slot.
+            /// </summary>
+            [[nodiscard]] bool pin_column() const noexcept {
+                return mPinColumn;
+            }
+
+            /// <summary>
+            /// The rows' label slot in pixels at the kit's scale (property_label_width of props.labelWidth): a label
+            /// wider than this is cut with an ellipsis.
+            /// </summary>
+            [[nodiscard]] f32 label_width() const noexcept;
+
+            /// <summary>
+            /// A custom block of the grid (the inspector's entity block) at 'bounds', revealed by its key: when the
+            /// pending request names 'key' as its section with no row, the block is scrolled into view and its
+            /// highlight starts. Paints the block's highlight while it lasts, behind what is drawn after this call
+            /// (call it before the block's contents). True while a highlight is painted.
+            /// </summary>
+            bool reveal(std::string_view key, const rect &bounds);
+
+            /// <summary>
+            /// True when the section 'key' of this grid opens in this frame: its open state as kept ('defaultOpen'
+            /// until it is first toggled) or a pending reveal of it. Read before the section, to skip the work of a
+            /// closed one (the inspector reads a component's value only for an open section).
+            /// </summary>
+            [[nodiscard]] bool section_open(std::string_view key, bool defaultOpen = true) const;
+
+        private:
+            void scroll_to(const rect &bounds) const;
+            void paint_highlight(const rect &bounds, u32 id) const;
+
+            /// <summary>
+            /// True while the reveal's highlight of 'id' shows (its band lies under what the header or row draws).
+            /// </summary>
+            [[nodiscard]] bool lit(u32 id) const;
+    };
+
+    /// <summary>
+    /// The longest change-dot tooltip an open section keeps for its late dot, in bytes (a longer one is cut at a
+    /// character boundary).
+    /// </summary>
+    inline constexpr usize MAX_CHANGE_LABEL = 127;
+
+    /// <summary>
+    /// A property section's header: the title and icon, and what its trailing edge shows from the outside in, each
+    /// only when given: the pin (marks.pinnable, in a grid with the pin column), the change dot (marks.changedByPlay),
+    /// a checkbox (the component's enabled state) and a MONO tag in accent ("Game"). The header repeats what its rows
+    /// show only while they are hidden (3.16.12): the change dot shows on a collapsed section, and on an open one only
+    /// when none of its rows or groups drew a change dot of their own (a section of no rows, a change of a value no row
+    /// shows), drawn as the section ends; its place is kept either way. A PARTIAL pin is drawn plain, as OFF, on an
+    /// open section (its press still pins the whole), where the rows' own pins show. The trailing parts are keyed under
+    /// a scope of their own, so no row of the section shares their ids whatever its key.
+    /// </summary>
+    struct property_section_props {
+        std::string_view title = {};
+        std::string_view icon = {};             // ICON (14) before the title in strong (an icon's own tokens kept)
+        std::string_view tag = {};
+        std::optional<bool> checked = std::nullopt;
+        std::string_view checkLabel = {};       // the checkbox's accessible name and tooltip
+        row_marks marks = {};                   // the change dot and the pin; 'persisted' is unused
+        std::string_view pinLabel = {};         // the pin's accessible name and tooltip
+        std::string_view changeLabel = {};      // the change dot's tooltip
+        bool defaultOpen = true;                // the open state of a section never toggled
+    };
+
+    /// <summary>
+    /// One section of a grid (a component): a 1 px line2 line above, the header (HEADER 28, head, PAD_CONTROL in, gap
+    /// GAP_HEADER: the chevron (ICON_TINY, chevron.down, a quarter turn while collapsed) at 10, the icon at 28, the
+    /// title in HEADING strong at 50, the trailing marks at the trailing edge), then, while open, the body: padding 8
+    /// at the top, PAD_CONTROL at the sides, 10 at the bottom, and its lines (rows, groups, notes, placed widgets)
+    /// GAP_SECTION_ROW apart. A click, Enter or Space on the header toggles it, Left closes it and Right opens it while
+    /// the keyboard is on it; its open state is kept per id in the window's state storage. The right button released
+    /// over the header asks for its context menu (menu_requested()). Recorded as a SECTION (the header, interactive)
+    /// keyed by 'key', its title as text. While it is open it is the kit's layout host. Cannot be copied or moved.
+    /// </summary>
+    class CONJURE_API property_section final : public layout_host {
+        private:
+            property_grid *mGrid = nullptr;
+            kit_context *mKit = nullptr;
+            layout_host *mPreviousHost = nullptr;
+            layout_state mTop = {};             // the layout cursor at the section's top
+            rect mHeader = {};
+            f32 mBodyLeft = 0.0f;               // the body's lines, inside its padding
+            f32 mBodyRight = 0.0f;
+            f32 mCursor = 0.0f;                 // where the next line starts
+            f32 mBottom = 0.0f;                 // where the section ends (its last line, then the bottom padding)
+            math::vec2 mMenuAt = math::vec2(0.0f);
+            u32 mId = 0;
+            u32 mLines = 0;
+            u32 mDepth = 0;                     // groups open around the next line
+            bool mOpen = false;
+            bool mPinPressed = false;
+            bool mCheckPressed = false;
+            bool mMenuRequested = false;
+            bool mRowOpen = false;
+            bool mRevealHere = false;           // the grid's pending reveal names this section
+            // An open section's change dot waits for its rows (drawn at the end when none drew one): its place, its
+            // tooltip (cut at MAX_CHANGE_LABEL bytes, so the section keeps it whatever the caller's text lives in) and
+            // the dots its rows and groups drew.
+            bool mLateDot = false;
+            rect mChange = {};
+            std::array<char, MAX_CHANGE_LABEL> mChangeLabel = {};
+            usize mChangeLabelLength = 0;
+            u32 mChangeDots = 0;
+
+            friend class property_group;
+            friend class property_row;
+
+        public:
+            /// <summary>
+            /// Submits the line above and the header at the layout cursor and, when the section is open, makes it the
+            /// layout host. A pending reveal of this section opens it.
+            /// </summary>
+            property_section(property_grid &grid, std::string_view key, const property_section_props &props);
+
+            /// <summary>
+            /// Ends the body (its bottom padding) and puts the layout cursor below the section.
+            /// </summary>
+            ~property_section() override;
+
+        public:
+            /// <summary>
+            /// True while the section is open: submit its rows then (a row of a closed section asserts).
+            /// </summary>
+            [[nodiscard]] bool open() const noexcept {
+                return mOpen;
+            }
+
+            /// <summary>
+            /// True in the frame the header's pin was pressed (never while covered).
+            /// </summary>
+            [[nodiscard]] bool pin_pressed() const noexcept {
+                return mPinPressed;
+            }
+
+            /// <summary>
+            /// True in the frame the header's checkbox was pressed (the caller turns 'checked' over).
+            /// </summary>
+            [[nodiscard]] bool check_pressed() const noexcept {
+                return mCheckPressed;
+            }
+
+            /// <summary>
+            /// True in the frame the right button was released over the header after going down there, with no item
+            /// active: open the section's context menu (Remove, Copy as JSON) at menu_at().
+            /// </summary>
+            [[nodiscard]] bool menu_requested() const noexcept {
+                return mMenuRequested;
+            }
+
+            /// <summary>
+            /// Where the right button was released for the context menu, in screen pixels.
+            /// </summary>
+            [[nodiscard]] const math::vec2 &menu_at() const noexcept {
+                return mMenuAt;
+            }
+
+            /// <summary>
+            /// The header's rectangle (without the line above).
+            /// </summary>
+            [[nodiscard]] const rect &header() const noexcept {
+                return mHeader;
+            }
+
+            /// <summary>
+            /// The header's ImGui id (its key in the grid's id scope).
+            /// </summary>
+            [[nodiscard]] u32 id() const noexcept {
+                return mId;
+            }
+
+            /// <summary>
+            /// How many groups are open around the next line.
+            /// </summary>
+            [[nodiscard]] u32 depth() const noexcept {
+                return mDepth;
+            }
+
+            /// <summary>
+            /// The next line of the body for a widget of 'size': at the body's left (past the indent of the groups
+            /// around it), 'size.x' wide (0 or more than the body: the body's width), 'size.y' tall; the body advances
+            /// past it and GAP_SECTION_ROW.
+            /// </summary>
+            [[nodiscard]] rect place(const math::vec2 &size) override;
+
+            /// <summary>
+            /// An inline note on a line of its own: CAPTION in 'colour' (faint: "(no editable data)"; error: a read
+            /// that failed), ellipsised at the body's width.
+            /// </summary>
+            void note(std::string_view text, colour_token colour = colour_token::FAINT);
+
+        private:
+            [[nodiscard]] f32 indent() const noexcept;
+            [[nodiscard]] rect take_line(f32 height);
+    };
+
+    /// <summary>
+    /// A property row's label, marks and shape.
+    /// </summary>
+    struct property_row_props {
+        std::string_view label = {};
+        std::string_view hint = {};             // the row's tooltip (a field's tooltip attribute), shown over its
+                                                // label and its values; empty: the label where its slot cuts it
+                                                // (cuts_text), otherwise none
+        row_marks marks = {};
+        std::string_view pinLabel = {};         // the pin's accessible name and tooltip
+        std::string_view changeLabel = {};      // the change dot's tooltip
+        u32 lines = 1;                          // value lines (a matrix's four), ROW each, GAP_SECTION_ROW apart
+        bool readOnly = false;                  // the values take READ_ONLY (field_marks())
+        bool mixed = false;                     // the values take MIXED (field_marks())
+        bool wrapLabel = false;                 // a label its slot cuts wraps between words onto lines of its own
+                                                // instead, as many as it needs (more value lines when it needs
+                                                // more), so it reads whole in the row
+    };
+
+    /// <summary>
+    /// One property of a section: its slots (arrange_property_row) on the body's next line, ROW tall per value line:
+    /// the change dot (DOT in play) when changed by play, the label in BODY muted (indented under the groups around it,
+    /// ellipsised, or wrapped onto lines of its own with wrapLabel, the row as tall as they need), the values (the
+    /// caller's widgets: given values() or line(), or placed by the row, which is the layout host while it lives, left
+    /// to right in what is left of the values, a widget of width 0 taking the rest), and the pin in the pin slot when
+    /// the target is pinnable. The ids of what is submitted inside are scoped under the row's key, so a row's own value
+    /// may be keyed "value". A pending reveal of this row, or of a part of its value (a key that extends the row's as a
+    /// path does: "/position/0" of the row "/position"; a row draws its value whole), scrolls it into view and starts
+    /// its highlight: a persistSoft band behind the row, fading, on which the label takes text and the pin's faint
+    /// outline muted, so both read there. Recorded as a PROPERTY_ROW (passive, hoverable for its tooltip) keyed by
+    /// 'key', its label as text. Cannot be copied or moved.
+    /// </summary>
+    class CONJURE_API property_row final : public layout_host {
+        private:
+            property_section *mSection = nullptr;
+            layout_host *mPreviousHost = nullptr;
+            property_row_slots mSlots = {};
+            rect mBounds = {};
+            f32 mCursor = 0.0f;                 // where the next placed value starts
+            f32 mLineHeight = 0.0f;
+            u32 mPlaced = 0;
+            field_mark_flags mFieldMarks = field_mark_flags::NONE;
+            bool mPinPressed = false;
+
+        public:
+            /// <summary>
+            /// Submits the row on the section's next line (the section must be open; a row inside another asserts) and
+            /// makes it the layout host.
+            /// </summary>
+            property_row(property_section &section, std::string_view key, const property_row_props &props);
+
+            /// <summary>
+            /// Gives the layout host back to the section.
+            /// </summary>
+            ~property_row() override;
+
+        public:
+            /// <summary>
+            /// The whole row (every value line).
+            /// </summary>
+            [[nodiscard]] const rect &bounds() const noexcept {
+                return mBounds;
+            }
+
+            /// <summary>
+            /// The row's slots.
+            /// </summary>
+            [[nodiscard]] const property_row_slots &slots() const noexcept {
+                return mSlots;
+            }
+
+            /// <summary>
+            /// The values' slot across every line.
+            /// </summary>
+            [[nodiscard]] const rect &values() const noexcept {
+                return mSlots.values;
+            }
+
+            /// <summary>
+            /// The values' slot of value line 'index' (ROW tall); the last line for an index past the end.
+            /// </summary>
+            [[nodiscard]] rect line(u32 index) const noexcept;
+
+            /// <summary>
+            /// The marks the row's fields take: PERSISTED when marks.persisted, READ_ONLY for a read-only row, MIXED
+            /// for a mixed one. Pass them in the fields' props (or with others: marks | INVALID).
+            /// </summary>
+            [[nodiscard]] field_mark_flags field_marks() const noexcept {
+                return mFieldMarks;
+            }
+
+            /// <summary>
+            /// True in the frame the row's pin was pressed (never while covered).
+            /// </summary>
+            [[nodiscard]] bool pin_pressed() const noexcept {
+                return mPinPressed;
+            }
+
+            /// <summary>
+            /// The next value's rectangle on the first value line: after GAP_ROW (from the second value on), 'size.x'
+            /// wide (0: the rest of the line), 'size.y' tall centred on the line.
+            /// </summary>
+            [[nodiscard]] rect place(const math::vec2 &size) override;
+
+            /// <summary>
+            /// An inline note after the values placed so far ("changed by play"): CAPTION in 'colour', in the rest of
+            /// the first value line, ellipsised.
+            /// </summary>
+            void note(std::string_view text, colour_token colour = colour_token::FAINT);
+    };
+
+    /// <summary>
+    /// A group's label, marks and summary.
+    /// </summary>
+    struct property_group_props {
+        std::string_view label = {};
+        std::string_view detail = {};           // a summary in the values, BODY muted ("3 items"); empty: none
+        std::string_view hint = {};             // the row's tooltip; empty: the label where its slot (after the
+                                                // chevron) cuts it, otherwise none
+        row_marks marks = {};                   // the change dot and the pin of the struct or list as a whole
+        std::string_view pinLabel = {};
+        std::string_view changeLabel = {};
+        bool defaultOpen = false;
+    };
+
+    /// <summary>
+    /// A nested struct, list or JSON object of a section: a row whose label slot holds a chevron (ICON_TINY, a quarter
+    /// turn while collapsed) and the label after GAP_ICON_TEXT, and while open, the rows submitted after it (until it
+    /// closes) one depth further in, their labels indented by the chevron and its gap so they line up with the group's
+    /// label. A click, Enter or Space toggles it, Left closes and Right opens it; its open state is kept per id. A
+    /// pending reveal of a row inside opens it. Its key scopes the ids of what is inside. Recorded as a PROPERTY_GROUP
+    /// (interactive) keyed by 'key', its label as text. Cannot be copied or moved.
+    /// </summary>
+    class CONJURE_API property_group final {
+        private:
+            property_section *mSection = nullptr;
+            bool mOpen = false;
+            bool mPinPressed = false;
+
+        public:
+            /// <summary>
+            /// Submits the group's row on the section's next line (the section must be open).
+            /// </summary>
+            property_group(property_section &section, std::string_view key, const property_group_props &props);
+
+            /// <summary>
+            /// Ends the group: what follows is one depth out again.
+            /// </summary>
+            ~property_group();
+
+            property_group(const property_group &) = delete;
+            property_group &operator=(const property_group &) = delete;
+            property_group(property_group &&) = delete;
+            property_group &operator=(property_group &&) = delete;
+
+        public:
+            /// <summary>
+            /// True while the group is open: submit its rows then.
+            /// </summary>
+            [[nodiscard]] bool open() const noexcept {
+                return mOpen;
+            }
+
+            /// <summary>
+            /// True in the frame the group's pin was pressed (never while covered).
+            /// </summary>
+            [[nodiscard]] bool pin_pressed() const noexcept {
+                return mPinPressed;
+            }
+    };
+
+    /*-----------------------------------------------------------------------*/
+    // Overlays
+    //
+    // What the Scene view draws over its picture (3.16.3 Scene overlays): overlay cards (the stats chip at the top
+    // left, the cursor chip at the bottom left) and the play banner at the bottom right, anchored to a corner of the
+    // picture; and banners in the flow of a panel (the inspector's prefab banner). Cards and banners are declarative,
+    // as the status strip: their spans are collected, then measured, arranged by the pure arrange_overlay() and
+    // painted when the scope closes (after what the caller drew over the picture in between), one LABEL per span.
+
+    /// <summary>
+    /// The corner of a rectangle an overlay is anchored to.
+    /// </summary>
+    enum class overlay_corner : u8 {
+        TOP_LEFT = 0,
+        TOP_RIGHT,
+        BOTTOM_LEFT,
+        BOTTOM_RIGHT
+    };
+
+    /// <summary>
+    /// "top_left", "top_right", "bottom_left", "bottom_right"; "" outside the enumeration.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string_view to_string(overlay_corner corner) noexcept;
+
+    /// <summary>
+    /// Where an overlay goes: 'offset' (pixels at 100 %, scaled and rounded as the metrics are) in from 'corner' of
+    /// 'area' on both axes (the mockup's stats chip 12, 12 from the top left; its cursor chip 12 across, 10 up from
+    /// the bottom left).
+    /// </summary>
+    struct overlay_anchor {
+        rect area = {};
+        overlay_corner corner = overlay_corner::TOP_LEFT;
+        math::vec2 offset = math::vec2(12.0f, 12.0f);
+    };
+
+    /// <summary>
+    /// The rectangle of 'size' at an anchor, its corner on whole pixels. Pure.
+    /// </summary>
+    [[nodiscard]] CONJURE_API rect place_overlay(
+      const overlay_anchor &anchor,
+      const math::vec2 &size,
+      const token_set &tokens
+    ) noexcept;
+
+    /// <summary>
+    /// One span of an overlay card or a banner: an optional leading icon (ICON_STATUS in the span's colour,
+    /// GAP_ICON_TEXT before the text) and the text in a role and colour. In a card, 'lineBreak' starts a new line with
+    /// the span; 'trailing' spans go right-aligned after a flexible space, in their order.
+    /// </summary>
+    struct overlay_span {
+        std::string_view text = {};
+        std::string_view icon = {};
+        type_role role = type_role::MONO_SMALL;
+        colour_token colour = colour_token::BODY_TEXT;
+        bool lineBreak = false;
+        bool trailing = false;
+    };
+
+    /// <summary>
+    /// The most spans one card or banner holds.
+    /// </summary>
+    inline constexpr usize MAX_OVERLAY_SPANS = 16;
+
+    /// <summary>
+    /// The gap between a card's lines, in pixels at 100 % (the stats chip's gap 3).
+    /// </summary>
+    inline constexpr f32 OVERLAY_LINE_GAP = 3.0f;
+
+    /// <summary>
+    /// Where an overlay's spans landed, relative to its top-left corner: one rectangle per span in order, and the
+    /// overlay's size with its padding.
+    /// </summary>
+    struct overlay_arrangement {
+        std::array<rect, MAX_OVERLAY_SPANS> spans = {};
+        usize count = 0;
+        math::vec2 size = math::vec2(0.0f, 0.0f);
+    };
+
+    /// <summary>
+    /// Arranges spans (at most MAX_OVERLAY_SPANS) from the origin: 'padding' (x, y, at the tokens' scale already)
+    /// inside, a line's spans GAP_ROW apart (an icon and its text counted as one span), lines 'lineGap' apart, each
+    /// line as tall as its tallest role and its spans centred on it. 'width' 0 sizes the overlay to its widest line;
+    /// a larger one keeps that width, each line's trailing spans then right-aligned before the padding (a banner
+    /// across a panel). The size is rounded up to whole pixels. Pure.
+    /// </summary>
+    [[nodiscard]] CONJURE_API overlay_arrangement arrange_overlay(
+      std::span<const overlay_span> spans,
+      const math::vec2 &padding,
+      f32 lineGap,
+      f32 width,
+      const text_metrics &metrics,
+      const token_set &tokens
+    );
+
+    /// <summary>
+    /// How an overlay card is drawn on the picture's overlay fill: CHIP padding 4 8 and RADIUS_CONTROL (the cursor
+    /// chip), CARD padding 8 10, RADIUS_GROUP and OVERLAY_LINE_GAP between lines (the stats chip).
+    /// </summary>
+    enum class overlay_look : u8 {
+        CHIP = 0,
+        CARD
+    };
+
+    /// <summary>
+    /// The longest key an overlay card or a banner takes, in bytes: the key is copied, so it need not outlive the scope
+    /// (a key made with std::format for the view it is drawn in).
+    /// </summary>
+    inline constexpr usize MAX_OVERLAY_KEY = 63;
+
+    /// <summary>
+    /// An overlay card's anchor and look.
+    /// </summary>
+    struct overlay_card_props {
+        overlay_anchor anchor = {};
+        overlay_look look = overlay_look::CARD;
+    };
+
+    /// <summary>
+    /// A card over a picture (widget_kind::OVERLAY, passive, keyed 'key'): the overlay fill inside a 1 px LINE edge at
+    /// its anchor with its spans (the edge keeps it apart from an empty picture: High contrast's overlay is black on a
+    /// black backdrop). The key is copied (at most MAX_OVERLAY_KEY bytes); the span texts must outlive the card. Main
+    /// thread, inside an ImGui frame and window, with a current kit context. Cannot be copied or moved.
+    /// </summary>
+    class CONJURE_API overlay_card final {
+        private:
+            std::array<overlay_span, MAX_OVERLAY_SPANS> mSpans = {};
+            std::array<char, MAX_OVERLAY_KEY> mKey = {};
+            overlay_card_props mProps = {};
+            usize mKeyLength = 0;
+            usize mCount = 0;
+
+        public:
+            /// <summary>
+            /// Starts a card keyed 'key' (copied; a longer one asserts and is cut at MAX_OVERLAY_KEY bytes).
+            /// </summary>
+            overlay_card(std::string_view key, const overlay_card_props &props);
+
+            /// <summary>
+            /// Arranges and paints the card and its spans.
+            /// </summary>
+            ~overlay_card();
+
+            overlay_card(const overlay_card &) = delete;
+            overlay_card &operator=(const overlay_card &) = delete;
+            overlay_card(overlay_card &&) = delete;
+            overlay_card &operator=(overlay_card &&) = delete;
+
+        public:
+            /// <summary>
+            /// Adds a span. Asserts past MAX_OVERLAY_SPANS; in a build without asserts the span is dropped.
+            /// </summary>
+            void span(const overlay_span &span);
+    };
+
+    /// <summary>
+    /// A banner's tone and place: PREFAB (prefabSoft with a prefabLine edge, padding 5 8: the inspector's prefab
+    /// banner) or PLAY (playSoft, no edge, padding 4 10: the Scene view's play banner), RADIUS_CONTROL, spans GAP_ROW
+    /// apart. Without an anchor it goes in the flow across the width left on the line (or where the layout host puts
+    /// it), its trailing spans right-aligned; spans wider than that are cut to lie inside it, the trailing ones kept
+    /// whole first and the last leading ones cut first, with an ellipsis. With an anchor it is as wide as its spans,
+    /// at the anchor. Other tones count as PREFAB.
+    /// </summary>
+    struct banner_props {
+        tone emphasis = tone::PREFAB;
+        std::optional<overlay_anchor> anchor = std::nullopt;
+    };
+
+    /// <summary>
+    /// The padding inside a banner of a tone, at the tokens' scale (x across, y down). Pure.
+    /// </summary>
+    [[nodiscard]] CONJURE_API math::vec2 banner_padding(tone emphasis, const token_set &tokens) noexcept;
+
+    /// <summary>
+    /// The least height of a PREFAB banner in the flow, in pixels at 100 % (the mockup's prefab banner, 3.16.3: its
+    /// CSS line box with the padding and the edge): its spans are centred in it.
+    /// </summary>
+    inline constexpr f32 PREFAB_BANNER_HEIGHT = 28.0f;
+
+    /// <summary>
+    /// The height a banner of a tone takes for its spans: their arranged height with the tone's padding, and for a
+    /// PREFAB banner at least PREFAB_BANNER_HEIGHT at the tokens' scale (rounded). Reserve this for a banner in the
+    /// flow. Pure.
+    /// </summary>
+    [[nodiscard]] CONJURE_API f32 banner_height(
+      tone emphasis,
+      std::span<const overlay_span> spans,
+      const text_metrics &metrics,
+      const token_set &tokens
+    );
+
+    /// <summary>
+    /// A banner (widget_kind::OVERLAY, passive, keyed 'key') of one line of spans. The key is copied (at most
+    /// MAX_OVERLAY_KEY bytes); the span texts must outlive the banner. Main thread, inside an ImGui frame and window,
+    /// with a current kit context. Cannot be copied or moved.
+    /// </summary>
+    class CONJURE_API banner final {
+        private:
+            std::array<overlay_span, MAX_OVERLAY_SPANS> mSpans = {};
+            std::array<char, MAX_OVERLAY_KEY> mKey = {};
+            banner_props mProps = {};
+            usize mKeyLength = 0;
+            usize mCount = 0;
+
+        public:
+            /// <summary>
+            /// Starts a banner keyed 'key' (copied; a longer one asserts and is cut at MAX_OVERLAY_KEY bytes).
+            /// </summary>
+            banner(std::string_view key, const banner_props &props = {});
+
+            /// <summary>
+            /// Arranges and paints the banner and its spans (line breaks are ignored: a banner is one line).
+            /// </summary>
+            ~banner();
+
+            banner(const banner &) = delete;
+            banner &operator=(const banner &) = delete;
+            banner(banner &&) = delete;
+            banner &operator=(banner &&) = delete;
+
+        public:
+            /// <summary>
+            /// Adds a span. Asserts past MAX_OVERLAY_SPANS; in a build without asserts the span is dropped.
+            /// </summary>
+            void span(const overlay_span &span);
+    };
+
+    /*-----------------------------------------------------------------------*/
+    // Pictures
+
+    /// <summary>
+    /// What a picture shows where its texture draws nothing (a render target is transparent where the scene drew
+    /// nothing): NONE nothing (the window shows through), VIEWPORT the theme's viewport backdrop (fill_token::VIEWPORT:
+    /// the Scene view), BLACK opaque black (the Game view: what a shipped game shows behind its picture; data, not a
+    /// theme colour).
+    /// </summary>
+    enum class picture_backdrop : u8 {
+        NONE = 0,
+        VIEWPORT,
+        BLACK
+    };
+
+    /// <summary>
+    /// How a picture takes input: NONE passive and never hovered (the gizmo has the pointer), SURFACE an input surface
+    /// that every mouse button holds and presses, out of keyboard navigation, which a later item may overlap (the
+    /// camera drags, a pick, the game's mouse).
+    /// </summary>
+    enum class picture_input : u8 {
+        NONE = 0,
+        SURFACE
+    };
+
+    /// <summary>
+    /// A picture: a texture of the ImGui renderer over its backdrop, with the play border.
+    /// </summary>
+    struct picture_props {
+        u64 texture = 0;                        // the ImTextureID (0: the backdrop alone)
+        math::vec2 uvMin = math::vec2(0.0f, 0.0f);
+        math::vec2 uvMax = math::vec2(1.0f, 1.0f);
+        picture_backdrop backdrop = picture_backdrop::VIEWPORT;
+        picture_input input = picture_input::NONE;
+        bool playBorder = false;                // OVERLINE (2 px) of play inside its edge: what it shows is play's
+    };
+
+    /// <summary>
+    /// What a picture reported in its frame, and where it went.
+    /// </summary>
+    struct picture_reply {
+        rect bounds = {};
+        bool hovered = false;
+        bool held = false;                      // a button went down on it and is still down (ImGui's active item)
+        bool pressed = false;
+    };
+
+    /// <summary>
+    /// A picture (widget_kind::PICTURE, keyed 'key'; a SURFACE needs a key) in 'bounds', or at the layout cursor across
+    /// the width and height left in the window's content region: its backdrop, the texture stretched over it (only a
+    /// texture the caller knows the ImGui renderer holds: an unknown one draws the font atlas), then the play border.
+    /// Replaces ImGui::Image for the Scene and Game views; overlays go over it after it. Main thread, inside an ImGui
+    /// frame and window, with a current kit context.
+    /// </summary>
+    CONJURE_API picture_reply picture(
+      std::string_view key,
+      const picture_props &props,
+      const std::optional<rect> &bounds = std::nullopt
+    );
+}

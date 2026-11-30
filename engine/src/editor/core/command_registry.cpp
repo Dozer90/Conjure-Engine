@@ -35,6 +35,9 @@ namespace conjure::editor {
             "client.disconnected",
             "events.dropped",
             "warning",
+            "persist.changed",
+            "persist.applied",
+            "theme.changed",
         };
 
         [[nodiscard]] usize levenshtein(std::string_view left, std::string_view right) {

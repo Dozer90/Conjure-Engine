@@ -1,0 +1,41 @@
+---
+kind: struct
+---
+
+[Editor](../../../../editor.md) → [User Interface](../../../user-interface.md) → [popups.h](../popups.md)
+
+# kit::dialog_props
+<!-- doc-template:type -->
+
+|---|---|
+| Type | Struct |
+| Namespace | `conjure::editor::kit` |
+| Include File Path | `engine/include/conjure/editor/kit/popups.h` |
+| Source File Path | `engine/src/editor/kit/popups.cpp` |
+| API ↗ | [The editor](../../../../../api/editor/index.md) |
+
+## Syntax
+
+```cpp
+struct dialog_props
+```
+
+
+
+
+
+
+
+## Variables
+
+<table class="variable-table">
+<thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td>public</td><td><code class="signature">minWidth</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature">DIALOG_MIN_WIDTH</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">title</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>
+</tbody>
+</table>
+
+<!-- doc-content:notes:start -->
+
+<!-- doc-content:notes:end -->

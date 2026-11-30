@@ -3,73 +3,70 @@
 
 #include "conjure/editor/reflection_path.h"
 
+#include "conjure/core/uuid.h"
+
 #include <format>
+#include <optional>
 #include <utility>
 
 // component.* (docs/design/04_editor.md 3.5, 4.4): add, remove, set (one path or the whole component),
-// set_many, get and list. Values move through JSON only (R40).
+// set_many, get and list. Values move through JSON only (R40). component.set and component.add take entityRefs, the
+// guids behind the packed entity ids of a form the component's serializer owns (3.13).
 
 namespace conjure::editor::support {
 
     namespace {
-        struct resolved_path {
-            reflection_path path = {};
-            ecs::component_id component = {};
-            field_ref reference = {};
-            std::string typeName = "";
-        };
-
         /// <summary>
-        /// A type name written in full is several path segments: the longest leading run that names a
-        /// registered component wins ("conjure.renderer.sprite.size"). Null when none does.
+        /// args.value with every pointer args.entityRefs lists ([{pointer, guid}], pointers relative to the value)
+        /// replaced by the packed id of the entity that carries the guid when the command runs, or by the null
+        /// entity for a null guid. A form the component's serializer owns (the script component's fields) names
+        /// entities by packed id, which goes stale when an undo destroys the entity and a redo restores it under a
+        /// new id; resolved on every run, the replay of a redo included, the guid lands on the entity that exists
+        /// then. INVALID_ARGS for a pointer the value does not hold and for a malformed guid, ENTITY_NOT_FOUND for a
+        /// guid no entity carries.
         /// </summary>
-        ecs::component_id qualified_component(const ecs::component_registry &registry, reflection_path &path) {
-            const std::span<const path_segment> segments = path.segments();
-            for (usize count = segments.size(); count >= 2; --count) {
-                std::string candidate = "";
-                bool indexed = false;
-                for (usize index = 0; index < count; ++index) {
-                    indexed = indexed || segments[index].index.has_value();
-                    if (index > 0) {
-                        candidate += '.';
+        core::result<core::json::document> with_entity_refs(
+          command_invocation &invocation,
+          const core::json::value &value
+        ) {
+            core::json::document resolved = core::json::document::from_value(value);
+            const core::json::value refs = invocation.args["entityRefs"];
+            if (!refs.is_valid()) {
+                return resolved;
+            }
+            const scene::scene &scene = invocation.context.scene();
+            usize index = 0;
+            for (const core::json::value ref : refs) {
+                const std::string_view pointer = ref["pointer"].as_string();
+                if (!resolved.at_pointer(pointer).is_valid()) {
+                    return invalid_args(std::format(
+                      "args.entityRefs[{}].pointer: '{}' is not a member of args.value",
+                      index,
+                      pointer
+                    ));
+                }
+                ecs::entity entity = ecs::NULL_ENTITY;
+                const core::json::value guidText = ref["guid"];
+                if (guidText.is_string()) {
+                    const std::optional<core::uuid> guid = core::uuid::parse(guidText.as_string());
+                    if (!guid.has_value() || guid->is_null()) {
+                        return invalid_args(std::format(
+                          "args.entityRefs[{}].guid: '{}' is not a guid",
+                          index,
+                          guidText.as_string()
+                        ));
                     }
-                    candidate += segments[index].name;
+                    entity = scene.find_guid(*guid);
+                    if (entity.is_null()) {
+                        return core::make_error(
+                          protocol_error_code::ENTITY_NOT_FOUND,
+                          std::format("args.entityRefs[{}].guid: no entity has the guid {}", index, *guid)
+                        );
+                    }
                 }
-                if (indexed) {
-                    continue;
-                }
-                const ecs::component_id found = registry.find(core::string_id(candidate));
-                if (found.is_valid() && path.merge_component(count)) {
-                    return found;
-                }
+                resolved.set_pointer(pointer, entity.to_u64());
+                ++index;
             }
-            return ecs::component_id{};
-        }
-
-        core::result<resolved_path> resolve_path(command_invocation &invocation, std::string_view pathText) {
-            editor_context &context = invocation.context;
-            resolved_path resolved = {};
-            CONJURE_TRY_ASSIGN(resolved.path, reflection_path::parse(pathText));
-            // A full registered name wins over an alias, short-name or suffix reading of its first segment, as in
-            // resolve_component_type's exact-first rule: "transform.rig.weight" with a registered "transform.rig"
-            // is that type's field, not a field of the transform alias.
-            const ecs::component_id qualified = qualified_component(context.components(), resolved.path);
-            if (qualified.is_valid()) {
-                resolved.component = qualified;
-            } else {
-                core::json::document details = core::json::document::object();
-                core::result<ecs::component_id> component =
-                  access::resolve_component_type(context.components(), resolved.path.component(), &details);
-                if (!component.has_value()) {
-                    invocation.errorDetails = std::move(details);
-                }
-                CONJURE_TRY_ASSIGN(resolved.component, std::move(component));
-            }
-            CONJURE_TRY_ASSIGN(
-              resolved.reference,
-              resolved.path.resolve(access::reflection_of(context.components(), resolved.component))
-            );
-            resolved.typeName = access::component_name(context.components(), resolved.component);
             return resolved;
         }
 
@@ -130,12 +127,15 @@ namespace conjure::editor::support {
               const ecs::component_id id,
               access::resolve_component_type(context.components(), typeName, &invocation.errorDetails)
             );
-            const core::json::value value = invocation.args["value"];
+            const core::json::value given = invocation.args["value"];
+            const core::json::document empty = core::json::document::object();
+            const core::json::value value = given.is_object() ? given : empty.root();
+            CONJURE_TRY_ASSIGN(const core::json::document written, with_entity_refs(invocation, value));
             CONJURE_TRY(access::add_component(
               scene,
               entity,
               id,
-              value.is_object() ? value : core::json::document::object().root()
+              written.root().is_object() ? written.root() : empty.root()
             ));
             CONJURE_TRY_ASSIGN(const std::string guid, guid_string(scene, entity));
             CONJURE_TRY_ASSIGN(const core::json::document stored, access::read_component(scene, entity, id));
@@ -149,7 +149,14 @@ namespace conjure::editor::support {
             })};
             command_request replay = {};
             replay.name = "component.add";
-            replay.args = core::json::object({{"entity", guid}, {"type", registered}, {"value", stored}});
+            const core::json::value refs = invocation.args["entityRefs"];
+            if (refs.is_valid()) {
+                // The stored value holds the ids of now: the redo resolves the guids again.
+                replay.args = core::json::object({{"entity", guid}, {"type", registered}, {"value", value}});
+                replay.args.set("entityRefs", refs);
+            } else {
+                replay.args = core::json::object({{"entity", guid}, {"type", registered}, {"value", stored}});
+            }
             outcome.replay = std::move(replay);
             return outcome;
         }
@@ -188,7 +195,9 @@ namespace conjure::editor::support {
                 return invalid_args("args.value: a value is required");
             }
             CONJURE_TRY_ASSIGN(const resolved_path resolved, resolve_path(invocation, pathText));
-            CONJURE_TRY_ASSIGN(applied_set applied, apply_set(invocation, entity, resolved, value, false));
+            // The replay is the request itself, entityRefs included: a redo resolves the guids again.
+            CONJURE_TRY_ASSIGN(const core::json::document written, with_entity_refs(invocation, value));
+            CONJURE_TRY_ASSIGN(applied_set applied, apply_set(invocation, entity, resolved, written.root(), false));
             command_outcome outcome = {};
             outcome.label = std::format("Set {}", applied.path);
             outcome.result = core::json::object({
@@ -263,7 +272,9 @@ namespace conjure::editor::support {
                 }));
             }
             command_outcome outcome = {};
-            outcome.label = std::format("Set {} values", applied.size());
+            // The History panel shows the label: a count reads as people read it ("Set 1 value").
+            outcome.label = applied.size() == 1 ? std::string("Set 1 value") :
+              std::format("Set {} values", applied.size());
             outcome.result = core::json::object({{"applied", applied.size()}});
             outcome.inverse = command_inverse{"component.set_many", core::json::object({{"sets", inverseSets}})};
             return outcome;
@@ -305,6 +316,12 @@ namespace conjure::editor::support {
 
     void register_component_commands(command_registry &registry) {
         const std::string entityRef = std::string(ENTITY_REF_SCHEMA);
+        const std::string entityRefs =
+          R"({"type":"array","description":"entity references of a form the component's serializer owns (the )"
+          R"(script component's packed ids): each pointer of value, relative to it, becomes the packed id of the )"
+          R"(entity carrying the guid when the command runs (null: the null entity), its redo included",)"
+          R"("items":{"type":"object","properties":{"pointer":{"type":"string"},"guid":{"type":["string","null"]}},)"
+          R"("required":["pointer","guid"]}})";
         add_command(
           registry,
           make_command(
@@ -312,9 +329,10 @@ namespace conjure::editor::support {
             "Adds a component (by registered name or alias) with an optional initial value.",
             std::format(
               R"({{"type":"object","properties":{{"entity":{},"type":{{"type":"string"}},"value":{{"type":"object",)"
-              R"("additionalProperties":true}}}},)"
+              R"("additionalProperties":true}},"entityRefs":{}}},)"
               R"("required":["entity","type"]}})",
-              entityRef
+              entityRef,
+              entityRefs
             ),
             R"({"type":"object","properties":{"guid":{"type":"string"},"type":{"type":"string"},)"
             R"("value":{"type":"object","additionalProperties":true},"revision":{"type":"integer"}}})",
@@ -342,9 +360,10 @@ namespace conjure::editor::support {
             "Sets a property by reflection path (\"transform.position.x\"); a bare type name replaces the whole "
             "component.",
             std::format(
-              R"({{"type":"object","properties":{{"entity":{},"path":{{"type":"string"}},"value":{{}}}},)"
-              R"("required":["entity","path","value"]}})",
-              entityRef
+              R"({{"type":"object","properties":{{"entity":{},"path":{{"type":"string"}},"value":{{}},)"
+              R"("entityRefs":{}}},"required":["entity","path","value"]}})",
+              entityRef,
+              entityRefs
             ),
             R"({"type":"object","properties":{"guid":{"type":"string"},"path":{"type":"string"},"previous":{},)"
             R"("revision":{"type":"integer"}}})",

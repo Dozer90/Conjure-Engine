@@ -47,6 +47,24 @@ TEST_SUITE("editor/selection_set") {
         CHECK(selection.empty());
     }
 
+    TEST_CASE("selection_set - lookups counts every contains, by guid or by entity, for the per-frame budgets") {
+        selection_set selection = {};
+        CHECK(selection.lookups() == 0);
+        const std::array<core::uuid, 1> guids = {make_guid(7)};
+        selection.set(guids);
+        const u64 before = selection.lookups();
+        (void) selection.contains(make_guid(7));
+        (void) selection.contains(make_guid(8));
+        CHECK(selection.lookups() == before + 2);
+        (void) selection.contains(ecs::entity{});
+        (void) selection.contains(ecs::entity::from_u64(0x0000000100000003ull));
+        CHECK(selection.lookups() == before + 4);
+        // The answers stay what they were.
+        CHECK(selection.contains(make_guid(7)));
+        CHECK_FALSE(selection.contains(make_guid(8)));
+        CHECK(selection.lookups() == before + 6);
+    }
+
     TEST_CASE("selection_set - duplicates and null guids are ignored") {
         selection_set selection = {};
         const std::array<core::uuid, 4> guids = {make_guid(4), make_guid(4), core::uuid::null(), make_guid(5)};

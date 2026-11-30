@@ -818,15 +818,16 @@ TEST_SUITE("editor/commands_scene_project") {
             stream << "stand-in";
         }
         // What --project <dir> --trust-project --export <out> [--distribution <dir>] parse into.
-        const auto exportWith = [&project](const std::filesystem::path &output, const std::filesystem::path &from) {
-            editor_options options = {};
-            options.headless = true;
-            options.aiPort = u16{0};
+        const std::filesystem::path userConfig = directory.path() / "user_config";
+        const auto exportWith = [&project, &userConfig](
+          const std::filesystem::path &output,
+          const std::filesystem::path &from
+        ) {
+            editor_options options = editor_test::scratch_editor_options(userConfig);
             options.projectPath = project;
             options.trustProject = true;
             options.exportDirectory = output;
             options.exportDistribution = from;
-            options.engineArguments = {"--log-level", "warn"};
             editor_application application = {};
             CONJURE_REQUIRE_OK(application.initialise(options, {}));
             const int code = application.run();

@@ -2,23 +2,145 @@
 
 #include "editor_test_support.h"
 
+#include "kit/support/kit_test_support.h"
+#include "ui/draw_test_support.h"
+
+#include "conjure/core/log.h"
+#include "conjure/editor/event_broadcaster.h"
+#include "conjure/editor/kit/containers.h"
+#include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/record.h"
+#include "conjure/editor/kit/widget.h"
+#include "conjure/editor/protocol/loopback_transport.h"
 #include "conjure/editor/protocol/protocol_server.h"
+#include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/ai_session_panel.h"
+#include "editor/core/protocol/stdio_transport.h"
 
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <array>
+#include <memory>
+#include <sstream>
 #include <string>
+#include <string_view>
+#include <vector>
 
-// ai_session_panel.h: an in-process agent session through the loopback transport.
+// ai_session_panel.h: an in-process agent session through the loopback transport, drawn with the widget kit (04b
+// 3.16.11 phase 4): the request field and Send, the transcript in the console's LOG look with each line's level and
+// kind, the footer's server state, the tab's connected dot and the enforcement sweep.
 
 using namespace conjure;
 using namespace conjure::editor;
 using namespace conjure::editor::ui;
 
+namespace {
+    constexpr std::array<std::string_view, 6> THEMES = {
+        "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
+    };
+
+    /// <summary>
+    /// update() and one kit frame of the panel in a window pinned at the origin, 900 x 400.
+    /// </summary>
+    void draw(editor_test::headless_editor &editor, ai_session_panel &panel, imgui_frame_scope &scope) {
+        panel.update(editor.context());
+        scope.begin_frame();
+        {
+            const editor_test::kit_frame kitFrame(editor.context());
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(900.0f, 400.0f), ImGuiCond_Always);
+            panel.draw(editor.context());
+        }
+        scope.end_frame();
+    }
+
+    void frames(editor_test::headless_editor &editor, ai_session_panel &panel, imgui_frame_scope &scope, int count) {
+        for (int frame = 0; frame < count; ++frame) {
+            draw(editor, panel, scope);
+        }
+    }
+
+    /// <summary>
+    /// The text ImGui's clipboard hooks hold in this test's context (capture_clipboard installs them).
+    /// </summary>
+    std::string sClipboard = {};
+
+    void capture_clipboard() {
+        sClipboard.clear();
+        ImGuiPlatformIO &platform = ImGui::GetPlatformIO();
+        platform.Platform_SetClipboardTextFn = [](ImGuiContext *, const char *text) {
+            sClipboard = text != nullptr ? text : "";
+        };
+        platform.Platform_GetClipboardTextFn = [](ImGuiContext *) {
+            return sClipboard.c_str();
+        };
+    }
+
+    [[nodiscard]] const kit::frame_record &record() {
+        REQUIRE(kit::current() != nullptr);
+        return kit::current()->record();
+    }
+
+    [[nodiscard]] std::vector<kit::record_item> items_of(kit::widget_kind kind) {
+        std::vector<kit::record_item> found = {};
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kind) {
+                found.push_back(item);
+            }
+        }
+        return found;
+    }
+
+    [[nodiscard]] bool label_holds(std::string_view text) {
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kit::widget_kind::LABEL && record().text_of(item).find(text) != std::string_view::npos) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    [[nodiscard]] bool transcript_holds(const ai_session_panel &panel, std::string_view text) {
+        for (const transcript_line &line : panel.transcript()) {
+            if (line.text.find(text) != std::string::npos) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Types a text into the request field: activated, then the characters, its edit left open.
+    /// </summary>
+    void type_request(
+      editor_test::headless_editor &editor,
+      ai_session_panel &panel,
+      imgui_frame_scope &scope,
+      std::string_view text
+    ) {
+        const kit::record_item *field = record().find("##" + std::string(ai_session_panel::REQUEST_KEY));
+        REQUIRE(field != nullptr);
+        ImGui::ActivateItemByID(field->id);
+        frames(editor, panel, scope, 2);
+        ImGui::GetIO().AddInputCharactersUTF8(std::string(text).c_str());
+        frames(editor, panel, scope, 2);
+    }
+
+    void press(editor_test::headless_editor &editor, ai_session_panel &panel, imgui_frame_scope &scope, ImGuiKey key) {
+        ImGui::GetIO().AddKeyEvent(key, true);
+        draw(editor, panel, scope);
+        ImGui::GetIO().AddKeyEvent(key, false);
+        draw(editor, panel, scope);
+    }
+}
+
 TEST_SUITE("editor/ui/panels/ai_session_panel") {
 
     TEST_CASE("ai_session_panel - constructs closed and disconnected") {
         ai_session_panel panel = {};
-        CHECK(panel.title() == "AI Session");
+        CHECK(panel.title() == "AI session");
         CHECK_FALSE(panel.is_open());
         CHECK_FALSE(panel.is_connected());
         CHECK(panel.sent_count() == 0);
@@ -34,25 +156,32 @@ TEST_SUITE("editor/ui/panels/ai_session_panel") {
         editor.pump(2);
         panel.update(editor.context());
         bool sawResponse = false;
-        for (const std::string &line : panel.transcript()) {
-            sawResponse = sawResponse || (
-              line.find("\"ok\":true") != std::string::npos && line.find("playState") != std::string::npos
-            );
+        for (const transcript_line &line : panel.transcript()) {
+            const bool state = line.text.find("\"ok\":true") != std::string::npos &&
+              line.text.find("playState") != std::string::npos;
+            if (state) {
+                sawResponse = true;
+                CHECK(line.kind == ai_session_panel::RESPONSE_KIND);
+                CHECK(line.level == core::log_level::INFO);
+            }
         }
         CHECK(sawResponse);
+        // The request itself, built from the shorthand, is a sent line.
+        CHECK(panel.transcript().front().kind == ai_session_panel::PANEL_KIND);
+        bool sawRequest = false;
+        for (const transcript_line &line : panel.transcript()) {
+            sawRequest = sawRequest || (line.kind == ai_session_panel::SENT_KIND &&
+              line.text == R"({"id":1,"cmd":"editor.state","args":{}})");
+        }
+        CHECK(sawRequest);
         panel.send(editor.context(), R"({"id":"raw","cmd":"session.ping"})");
         editor.pump(2);
         panel.update(editor.context());
-        bool sawPing = false;
-        for (const std::string &line : panel.transcript()) {
-            sawPing = sawPing || line.find("\"id\":\"raw\"") != std::string::npos;
-        }
-        CHECK(sawPing);
+        CHECK(transcript_holds(panel, "\"id\":\"raw\""));
         panel.set_open(true);
-        imgui_frame_scope scope{};
-        scope.begin_frame();
-        panel.draw(editor.context());
-        scope.end_frame();
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
         CHECK(panel.transcript().size() <= ai_session_panel::MAX_TRANSCRIPT_LINES);
     }
 
@@ -95,14 +224,15 @@ TEST_SUITE("editor/ui/panels/ai_session_panel") {
         CHECK(panel.is_connected());
         bool sawState = false;
         bool sawHello = false;
-        for (const std::string &line : panel.transcript()) {
-            CAPTURE(line);
+        for (const transcript_line &line : panel.transcript()) {
+            CAPTURE(line.text);
             sawState = sawState || (
-              line.find("\"ok\":true") != std::string::npos && line.find("playState") != std::string::npos
+              line.text.find("\"ok\":true") != std::string::npos && line.text.find("playState") != std::string::npos
             );
-            sawHello = sawHello || line.find("ai_session_panel.hello") != std::string::npos;
-            CHECK(line.find("UNAUTHORISED") == std::string::npos);
-            CHECK(line.find("secret") == std::string::npos);
+            sawHello = sawHello || line.text.find("ai_session_panel.hello") != std::string::npos;
+            CHECK(line.text.find("UNAUTHORISED") == std::string::npos);
+            CHECK(line.text.find("secret") == std::string::npos);
+            CHECK(line.level != core::log_level::ERR);
         }
         CHECK(sawState);
         CHECK(sawHello);
@@ -122,15 +252,59 @@ TEST_SUITE("editor/ui/panels/ai_session_panel") {
         panel.update(editor.context());
         CHECK(panel.is_connected());
         bool sawFullControl = false;
-        for (const std::string &line : panel.transcript()) {
-            CAPTURE(line);
-            sawFullControl = sawFullControl || line.find(R"("access":"full_control")") != std::string::npos;
-            CHECK(line.find("UNAUTHORISED") == std::string::npos);
-            CHECK(line.find(generated) == std::string::npos);
-            CHECK(line.find("look-51d0e2") == std::string::npos);
+        for (const transcript_line &line : panel.transcript()) {
+            CAPTURE(line.text);
+            sawFullControl = sawFullControl || line.text.find(R"("access":"full_control")") != std::string::npos;
+            CHECK(line.text.find("UNAUTHORISED") == std::string::npos);
+            CHECK(line.text.find(generated) == std::string::npos);
+            CHECK(line.text.find("look-51d0e2") == std::string::npos);
         }
         CHECK(sawFullControl);
         CHECK(editor.scene().world().entity_count() == 1);
+    }
+
+    TEST_CASE("ai_session_panel - names the agents the status bar counts apart from every connection") {
+        // One stdio agent and the panel's own loopback connection: the status bar says "1 client", and the panel says
+        // so too instead of counting itself in.
+        editor_test::headless_editor editor = {};
+        protocol_server *original = editor.context().server();
+        event_broadcaster events = {};
+        protocol_server server(events);
+        editor.context().set_server(&server);
+        loopback_client own = server.local_loopback().connect();
+        std::istringstream input = {};
+        std::ostringstream output = {};
+        CONJURE_REQUIRE_OK(server.add_transport(std::make_unique<stdio_transport>(input, output, false)));
+        std::vector<protocol_request> requests = {};
+        server.poll(requests);
+        REQUIRE(server.agent_count() == 1);
+        REQUIRE(server.client_count() == 2);
+        ai_session_panel panel = {};
+        panel.set_open(true);
+        {
+            imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+            editor_test::ui_kit uiKit;
+            frames(editor, panel, scope, 2);
+            // Each count with its noun as people read it (the v10 images: "1 agent(s), 2 connection(s)").
+            CHECK(label_holds("1 agent, 2 connections, no token"));
+            CHECK_FALSE(label_holds("(s)"));
+            CHECK_FALSE(label_holds("client"));
+            // The agent goes: none of them, one connection left.
+            for (u32 id = 1; id < 64; ++id) {
+                if (const client_state *client = server.client(id);
+                    client != nullptr && client->kind == transport_kind::STDIO) {
+                    server.disconnect(id);
+                }
+            }
+            server.poll(requests);
+            REQUIRE(server.agent_count() == 0);
+            REQUIRE(server.client_count() == 1);
+            frames(editor, panel, scope, 2);
+            CHECK(label_holds("0 agents, 1 connection, no token"));
+            CHECK_FALSE(label_holds("(s)"));
+        }
+        own.disconnect();
+        editor.context().set_server(original);
     }
 
     TEST_CASE("ai_session_panel - the transcript is capped") {
@@ -156,14 +330,13 @@ TEST_SUITE("editor/ui/panels/ai_session_panel") {
         CHECK(panel.is_connected());
         bool sawHelloAnswer = false;
         bool sawParseError = false;
-        for (const std::string &line : panel.transcript()) {
-            CAPTURE(line);
-            sawHelloAnswer = sawHelloAnswer || (
-              line.find("ai_session_panel.hello") != std::string::npos && line.find("\"ok\":true") != std::string::npos
-            );
-            sawParseError = sawParseError || line.find("PARSE_ERROR") != std::string::npos;
+        for (const transcript_line &line : panel.transcript()) {
+            CAPTURE(line.text);
+            const bool hello = line.text.find("ai_session_panel.hello") != std::string::npos;
+            sawHelloAnswer = sawHelloAnswer || (hello && line.text.find("\"ok\":true") != std::string::npos);
+            sawParseError = sawParseError || line.text.find("PARSE_ERROR") != std::string::npos;
             // Without a token to present, the hello is not announced as carrying one.
-            CHECK(line.find("token hidden") == std::string::npos);
+            CHECK(line.text.find("token hidden") == std::string::npos);
         }
         CHECK(sawHelloAnswer);
         CHECK(sawParseError);
@@ -173,10 +346,305 @@ TEST_SUITE("editor/ui/panels/ai_session_panel") {
         panel.update(editor.context());
         CHECK(panel.is_connected());
         bool sawPing = false;
-        for (const std::string &line : panel.transcript()) {
-            const bool answered = line.find("\"ok\":true") != std::string::npos;
-            sawPing = sawPing || (answered && line.find("\"frame\"") != std::string::npos);
+        for (const transcript_line &line : panel.transcript()) {
+            const bool answered = line.text.find("\"ok\":true") != std::string::npos;
+            sawPing = sawPing || (answered && line.text.find("\"frame\"") != std::string::npos);
         }
         CHECK(sawPing);
+    }
+
+    TEST_CASE("ai_session_panel - its tab's connected dot shows while an agent is connected, not for a loopback") {
+        editor_test::headless_editor editor = {};
+        ai_session_panel panel = {};
+        const auto dot = [&]() {
+            kit::panel_chrome chrome("AI session", "ai_session");
+            kit::panel_shell shell(chrome);
+            panel.decorate(editor.context(), shell);
+            return chrome.decoration().statusDot;
+        };
+        protocol_server *original = editor.context().server();
+        editor.context().set_server(nullptr);
+        CHECK_FALSE(dot());
+        event_broadcaster events = {};
+        protocol_server server(events);
+        editor.context().set_server(&server);
+        // The panel's own in-process connection is no agent.
+        loopback_client own = server.local_loopback().connect();
+        std::vector<protocol_request> requests = {};
+        server.poll(requests);
+        REQUIRE(server.agent_count() == 0);
+        CHECK_FALSE(dot());
+        std::istringstream input = {};
+        std::ostringstream output = {};
+        CONJURE_REQUIRE_OK(server.add_transport(std::make_unique<stdio_transport>(input, output, false)));
+        server.poll(requests);
+        REQUIRE(server.agent_count() == 1);
+        CHECK(dot());
+        own.disconnect();
+        editor.context().set_server(original);
+    }
+
+    TEST_CASE("ai_session_panel - classify_received reads a line's kind and level") {
+        // A response: INFO, or ERR when it failed.
+        transcript_line line = ai_session_panel::classify_received(R"({"id":1,"ok":true,"result":{}})");
+        CHECK(line.kind == ai_session_panel::RESPONSE_KIND);
+        CHECK(line.level == core::log_level::INFO);
+        CHECK(line.text == R"({"id":1,"ok":true,"result":{}})");
+        line = ai_session_panel::classify_received(
+          R"({"id":2,"ok":false,"error":{"code":"INVALID_ARGS","message":"m","details":{}}})"
+        );
+        CHECK(line.kind == ai_session_panel::RESPONSE_KIND);
+        CHECK(line.level == core::log_level::ERR);
+        // An event: a warning is WARN, a log event takes its record's level, any other INFO.
+        line = ai_session_panel::classify_received(R"({"event":"warning","seq":1,"frame":2,"data":{}})");
+        CHECK(line.kind == ai_session_panel::EVENT_KIND);
+        CHECK(line.level == core::log_level::WARN);
+        line = ai_session_panel::classify_received(R"({"event":"log","seq":1,"frame":2,"data":{"level":"ERROR"}})");
+        CHECK(line.kind == ai_session_panel::EVENT_KIND);
+        CHECK(line.level == core::log_level::ERR);
+        line = ai_session_panel::classify_received(R"({"event":"log","seq":1,"frame":2,"data":{"level":"debug"}})");
+        CHECK(line.level == core::log_level::DEBUG);
+        // A level that names no record's (OFF) or none at all: INFO.
+        line = ai_session_panel::classify_received(R"({"event":"log","data":{"level":"OFF"}})");
+        CHECK(line.level == core::log_level::INFO);
+        line = ai_session_panel::classify_received(R"({"event":"log","data":{"level":7}})");
+        CHECK(line.level == core::log_level::INFO);
+        line = ai_session_panel::classify_received(R"({"event":"selection.changed","data":{}})");
+        CHECK(line.kind == ai_session_panel::EVENT_KIND);
+        CHECK(line.level == core::log_level::INFO);
+        // A line that is no JSON object: a response, as it came.
+        line = ai_session_panel::classify_received("not json at all");
+        CHECK(line.kind == ai_session_panel::RESPONSE_KIND);
+        CHECK(line.level == core::log_level::INFO);
+        CHECK(line.text == "not json at all");
+        line = ai_session_panel::classify_received("[1,2]");
+        CHECK(line.kind == ai_session_panel::RESPONSE_KIND);
+    }
+
+    TEST_CASE("ai_session_panel - a failed request's response is an ERROR line of the transcript, drawn in error") {
+        editor_test::headless_editor editor = {};
+        ai_session_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        panel.send(editor.context(), "entity.get {\"entity\":\"Nobody\"}");
+        editor.pump(2);
+        frames(editor, panel, scope, 2);
+        const std::vector<kit::record_item> lines = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE(lines.size() == panel.transcript().size());
+        bool sawFailure = false;
+        for (usize index = 0; index < lines.size(); ++index) {
+            const transcript_line &line = panel.transcript()[index];
+            // The row records its level, its kind and the line.
+            CHECK(record().text_of(lines[index]).ends_with(line.text));
+            CHECK(record().text_of(lines[index]).find(line.kind) != std::string_view::npos);
+            if (line.text.find("\"ok\":false") != std::string::npos) {
+                sawFailure = true;
+                CHECK(line.level == core::log_level::ERR);
+                CHECK(lines[index].text == kit::colour_token::ERR);
+            }
+        }
+        CHECK(sawFailure);
+    }
+
+    TEST_CASE("ai_session_panel - Enter in the request field sends it, clears it and keeps the keyboard there") {
+        editor_test::headless_editor editor = {};
+        ai_session_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        type_request(editor, panel, scope, "session.ping");
+        CHECK(panel.sent_count() == 0);
+        press(editor, panel, scope, ImGuiKey_Enter);
+        CHECK(panel.sent_count() == 1);
+        CHECK(transcript_holds(panel, R"("cmd":"session.ping")"));
+        // The field is empty and edited again: the next request is typed at once.
+        frames(editor, panel, scope, 2);
+        const kit::record_item *item = record().find("##" + std::string(ai_session_panel::REQUEST_KEY));
+        REQUIRE(item != nullptr);
+        CHECK(ImGui::GetActiveID() == item->id);
+        ImGui::GetIO().AddInputCharactersUTF8("editor.state");
+        frames(editor, panel, scope, 2);
+        press(editor, panel, scope, ImGuiKey_Enter);
+        CHECK(panel.sent_count() == 2);
+    }
+
+    TEST_CASE("regression - phase4a panels-2 a request past 1 KiB is typed and pasted whole, and sent whole") {
+        editor_test::headless_editor editor = {};
+        ai_session_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        capture_clipboard();
+        frames(editor, panel, scope, 2);
+        // Typed: 1500 bytes, past the 1 KiB a kit field otherwise holds.
+        const std::string typed = R"({"id":7,"cmd":"session.ping","args":{"pad":")" + std::string(1440, 'x') + R"("}})";
+        REQUIRE(typed.size() > 1024);
+        type_request(editor, panel, scope, typed);
+        press(editor, panel, scope, ImGuiKey_Enter);
+        REQUIRE(panel.sent_count() == 1);
+        CHECK(panel.transcript().back().text == typed);
+        // Pasted: 2 KiB at once with Ctrl+V.
+        const std::string pasted =
+          R"({"id":8,"cmd":"session.ping","args":{"pad":")" + std::string(2000, 'y') + R"("}})";
+        sClipboard = pasted;
+        frames(editor, panel, scope, 2);
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_V, true);
+        draw(editor, panel, scope);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_V, false);
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
+        frames(editor, panel, scope, 2);
+        press(editor, panel, scope, ImGuiKey_Enter);
+        REQUIRE(panel.sent_count() == 2);
+        CHECK(panel.transcript().back().text == pasted);
+    }
+
+    TEST_CASE("regression - phase4a panels-3 a response taller than a tooltip is copied whole from its line's menu") {
+        editor_test::headless_editor editor = {};
+        ai_session_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        capture_clipboard();
+        frames(editor, panel, scope, 2);
+        // A request whose id is 10 KB: the response carries it back, a line of over 10 KB.
+        const std::string id(10240, 'z');
+        panel.send(editor.context(), R"({"id":")" + id + R"(","cmd":"session.ping"})");
+        editor.pump(2);
+        frames(editor, panel, scope, 3);
+        const transcript_line &response = panel.transcript().back();
+        REQUIRE(response.kind == ai_session_panel::RESPONSE_KIND);
+        REQUIRE(response.text.size() > 10240);
+        // Its line is the last row: the right button there opens its menu, whose Copy line copies it whole.
+        const std::vector<kit::record_item> rows = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE_FALSE(rows.empty());
+        const math::vec2 point = rows.back().bounds.centre();
+        scope.set_mouse(point, false);
+        draw(editor, panel, scope);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw(editor, panel, scope);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        frames(editor, panel, scope, 2);
+        const kit::record_item *copy = record().find(ai_session_panel::COPY_LINE_ITEM);
+        REQUIRE(copy != nullptr);
+        CHECK(record().text_of(*copy) == "Copy line");
+        ImGui::ActivateItemByID(copy->id);
+        frames(editor, panel, scope, 2);
+        CHECK(sClipboard == response.text);
+        CHECK(record().find(ai_session_panel::COPY_LINE_ITEM) == nullptr);
+    }
+
+    TEST_CASE("ai_session_panel - Send sends the typed request, and with nothing typed it sends nothing") {
+        editor_test::headless_editor editor = {};
+        ai_session_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const kit::record_item *send = record().find(ai_session_panel::SEND_KEY);
+        REQUIRE(send != nullptr);
+        ImGui::ActivateItemByID(send->id);
+        frames(editor, panel, scope, 2);
+        CHECK(panel.sent_count() == 0);
+        type_request(editor, panel, scope, "session.ping");
+        // A click elsewhere ends the edit (committing the text), as the pointer going to Send does.
+        ImGui::ClearActiveID();
+        frames(editor, panel, scope, 2);
+        ImGui::ActivateItemByID(record().find(ai_session_panel::SEND_KEY)->id);
+        frames(editor, panel, scope, 2);
+        CHECK(panel.sent_count() == 1);
+        editor.pump(2);
+        frames(editor, panel, scope, 2);
+        CHECK(transcript_holds(panel, R"("ok":true)"));
+    }
+
+    TEST_CASE("ai_session_panel - without a protocol server it says so and its strip is disabled") {
+        editor_test::headless_editor editor = {};
+        protocol_server *original = editor.context().server();
+        editor.context().set_server(nullptr);
+        ai_session_panel panel = {};
+        panel.set_open(true);
+        {
+            imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+            editor_test::ui_kit uiKit;
+            frames(editor, panel, scope, 2);
+            CHECK(record().find(ai_session_panel::NO_SERVER_KEY) != nullptr);
+            CHECK(record().find(ai_session_panel::TRANSCRIPT_KEY) == nullptr);
+            const kit::record_item *send = record().find(ai_session_panel::SEND_KEY);
+            REQUIRE(send != nullptr);
+            CHECK(has_flag(send->state, kit::item_state_flags::DISABLED));
+            CHECK(label_holds("No protocol server"));
+        }
+        // send() says why nothing went.
+        panel.send(editor.context(), "session.ping");
+        CHECK(panel.sent_count() == 0);
+        REQUIRE_FALSE(panel.transcript().empty());
+        CHECK(panel.transcript().back().kind == ai_session_panel::PANEL_KIND);
+        CHECK(panel.transcript().back().level == core::log_level::WARN);
+        editor.context().set_server(original);
+    }
+
+    TEST_CASE("ai_session_panel - the transcript follows its newest line while it is at the bottom") {
+        editor_test::headless_editor editor = {};
+        ai_session_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        for (int index = 0; index < 60; ++index) {
+            panel.send(editor.context(), "session.ping");
+        }
+        frames(editor, panel, scope, 3);
+        const kit::record_item *list = record().find(ai_session_panel::TRANSCRIPT_KEY);
+        REQUIRE(list != nullptr);
+        const ImGuiWindow *lines = nullptr;
+        for (ImGuiWindow *window : ImGui::GetCurrentContext()->Windows) {
+            if (window->ChildId == list->id && (window->Flags & ImGuiWindowFlags_ChildWindow) != 0) {
+                lines = window;
+            }
+        }
+        REQUIRE(lines != nullptr);
+        REQUIRE(lines->ScrollMax.y > 0.0f);
+        CHECK(lines->Scroll.y == doctest::Approx(lines->ScrollMax.y));
+        // The responses arrive below and the list keeps to its newest line.
+        editor.pump(2);
+        frames(editor, panel, scope, 3);
+        CHECK(lines->Scroll.y == doctest::Approx(lines->ScrollMax.y));
+        const std::vector<kit::record_item> rows = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE_FALSE(rows.empty());
+        CHECK(record().text_of(rows.back()).ends_with(panel.transcript().back().text));
+    }
+
+    TEST_CASE("ai_session_panel - zero canary vertices and zero stock items in all six themes at 100 and 150 % "
+      "[kit_conformance]") {
+        editor_test::headless_editor editor = {};
+        ai_session_panel panel = {};
+        panel.set_open(true);
+        panel.send(editor.context(), "session.ping");
+        panel.send(editor.context(), "entity.get {\"entity\":\"Nobody\"}");
+        editor.pump(2);
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        kit_test::kit_probe_scope probe;
+        for (const std::string_view name : THEMES) {
+            editor.context().user_settings().activeTheme = std::string(name);
+            editor.context().sync_themes();
+            REQUIRE(editor.context().themes().active().name == name);
+            for (const f32 scale : {1.0f, 1.5f}) {
+                CAPTURE(name);
+                CAPTURE(scale);
+                uiKit.kit().apply_theme(editor.context().themes().active(), scale);
+                draw(editor, panel, scope);
+                probe.reset();
+                draw(editor, panel, scope);
+                CHECK(kit_test::canary_vertices() == 0);
+                CHECK(probe.stock_items() == 0);
+                CHECK(probe.stock_labels().empty());
+                CHECK(probe.kit_items() > 0);
+                CHECK(uiKit.kit().canary_warnings() == 0);
+            }
+        }
     }
 }

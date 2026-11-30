@@ -7,6 +7,7 @@
 #include "conjure/core/types.h"
 
 #include <deque>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -21,6 +22,17 @@
 
 namespace conjure::editor {
 
+    /// <summary>
+    /// Who made an undo entry, told when the entry is pushed (a client that disconnects later keeps its kind): the
+    /// editor's own UI (client 0), an agent (a TCP or stdio client of the AI protocol), or another client (an
+    /// in-process one: the AI session panel, a test, a command file).
+    /// </summary>
+    enum class undo_source : u8 {
+        EDITOR = 0,
+        AGENT,
+        CLIENT
+    };
+
     struct CONJURE_API undo_entry {
         std::string label = "";
         std::vector<command_inverse> undo = {};             // applied in reverse order
@@ -28,6 +40,7 @@ namespace conjure::editor {
         u64 coalesceKey = 0;
         u32 clientId = 0;
         usize byteSize = 0;                                 // serialised size of undo + redo arguments
+        undo_source source = undo_source::EDITOR;           // set by the stack as the entry is pushed
 
         /// <summary>
         /// The name of the only redo command, or "" when the entry holds several (coalescing needs one).
@@ -43,10 +56,12 @@ namespace conjure::editor {
         private:
             std::deque<undo_entry> mEntries = {};
             std::vector<std::pair<u32, undo_entry>> mTransactions = {};    // one open transaction per client
+            std::function<undo_source(u32)> mSourceOf = {};                 // a client's kind (set_source_resolver)
             usize mCursor = 0;                              // entries below the cursor can be undone
             usize mMaxDepth = DEFAULT_MAX_DEPTH;
             usize mByteBudget = DEFAULT_BYTE_BUDGET;
             usize mBytes = 0;
+            u64 mRevision = 0;                              // counts the changes of the entries and the cursor
             bool mFrozen = false;
 
         public:
@@ -76,6 +91,12 @@ namespace conjure::editor {
             /// Pushes a complete entry (a batch). Empty entries are ignored.
             /// </summary>
             void push(undo_entry entry);
+
+            /// <summary>
+            /// How the stack tells who made an entry from its client id as the entry is pushed (undo_entry::source):
+            /// the editor context asks its protocol server. Without one, client 0 is EDITOR and any other CLIENT.
+            /// </summary>
+            void set_source_resolver(std::function<undo_source(u32)> resolver);
 
             /// <summary>
             /// Opens a transaction for the client. INVALID_REQUEST when one is already open.
@@ -169,6 +190,15 @@ namespace conjure::editor {
 
             [[nodiscard]] usize size() const noexcept {
                 return mEntries.size();
+            }
+
+            /// <summary>
+            /// Counts every change of the entries or the cursor: a push, a record coalesced into the top entry, an
+            /// undo, a redo, a discard, an eviction and clear(). A view that follows the stack compares it, as the
+            /// cursor and the size alone stay the same when an edit at the depth cap evicts the oldest entry.
+            /// </summary>
+            [[nodiscard]] u64 revision() const noexcept {
+                return mRevision;
             }
 
             /// <summary>

@@ -177,6 +177,67 @@ namespace conjure::editor {
             return (meshId.is_valid() && world.has_raw(candidate.entity, meshId)) ||
               (spriteId.is_valid() && world.has_raw(candidate.entity, spriteId));
         }
+
+        [[nodiscard]] bool has_component(const ecs::world &world, ecs::entity entity, ecs::component_id id) {
+            return id.is_valid() && world.has_raw(entity, id);
+        }
+
+        /// <summary>
+        /// One entity's pick bounds (pick_bounds): scene::world_bounds for a mesh renderer or a sprite, else the mesh
+        /// asset's or the sprite quad's own bounds placed by the world transform, else (a camera, a light, or a
+        /// renderable whose geometry is unknown) the fixed box around its position; nullopt for an inactive entity,
+        /// one without a world transform, or one with nothing drawn or framed.
+        /// </summary>
+        [[nodiscard]] std::optional<math::aabb> bounds_of(
+          const scene::scene &scene,
+          const pick_components &ids,
+          ecs::entity entity
+        ) {
+            // A disabled entity, or one under a disabled ancestor, is not drawn, so it cannot be clicked either.
+            if (!scene.is_active(entity)) {
+                return std::nullopt;
+            }
+            const std::optional<math::transform> worldTransform = scene.world_transform_of(entity);
+            if (!worldTransform.has_value()) {
+                return std::nullopt;
+            }
+            const ecs::world &world = scene.world();
+            const bool renderable = has_component(world, entity, ids.mesh) || has_component(world, entity, ids.sprite);
+            const bool framed = has_component(world, entity, ids.camera) || has_component(world, entity, ids.light);
+            if (!renderable && !framed) {
+                return std::nullopt;
+            }
+            std::optional<math::aabb> bounds = renderable ? scene.world_bounds(entity) : std::nullopt;
+            if (!bounds.has_value() || !bounds->is_valid()) {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+                if (has_component(world, entity, ids.mesh)) {
+                    const void *raw = world.get_raw(entity, ids.mesh);
+                    const renderer::mesh_renderer_component *component =
+                      static_cast<const renderer::mesh_renderer_component *>(raw);
+                    const renderer::mesh_asset *mesh = component == nullptr ? nullptr : component->mesh.get();
+                    if (mesh != nullptr && mesh->bounds().is_valid()) {
+                        bounds = mesh->bounds().transformed(worldTransform->to_matrix());
+                    }
+                } else if (has_component(world, entity, ids.sprite)) {
+                    const void *raw = world.get_raw(entity, ids.sprite);
+                    if (raw != nullptr) {
+                        const renderer::sprite_component &sprite = *static_cast<const renderer::sprite_component *>(
+                          raw
+                        );
+                        const math::aabb local = math::aabb::from_center_extents(
+                          math::vec3(0.0f),
+                          math::vec3(sprite.size.x * 0.5f, sprite.size.y * 0.5f, 0.001f)
+                        );
+                        bounds = local.transformed(worldTransform->to_matrix());
+                    }
+                }
+#endif
+            }
+            if (!bounds.has_value() || !bounds->is_valid()) {
+                bounds = fixed_box(worldTransform->position);
+            }
+            return bounds;
+        }
     }
 
     std::string_view to_string(pick_mode mode) noexcept {
@@ -222,69 +283,44 @@ namespace conjure::editor {
         return document;
     }
 
+    pick_components pick_component_ids(const scene::scene &scene) {
+        const ecs::component_registry &registry = scene.world().registry();
+        pick_components ids = {};
+        ids.mesh = registry.find(core::string_id(MESH_RENDERER_NAME));
+        ids.sprite = registry.find(core::string_id(SPRITE_NAME));
+        ids.camera = registry.find(core::string_id(CAMERA_NAME));
+        ids.light = registry.find(core::string_id(LIGHT_NAME));
+        return ids;
+    }
+
+    std::optional<math::aabb> pick_bounds(const scene::scene &scene, ecs::entity entity) {
+        return bounds_of(scene, pick_component_ids(scene), entity);
+    }
+
+    std::optional<math::aabb> pick_bounds(
+      const scene::scene &scene,
+      const pick_components &components,
+      ecs::entity entity
+    ) {
+        return bounds_of(scene, components, entity);
+    }
+
     std::vector<pick_candidate> gather_pick_candidates(const scene::scene &scene) {
         std::vector<pick_candidate> candidates = {};
-        const ecs::world &world = scene.world();
-        const ecs::component_registry &registry = world.registry();
-        const ecs::component_id meshId = registry.find(core::string_id(MESH_RENDERER_NAME));
-        const ecs::component_id spriteId = registry.find(core::string_id(SPRITE_NAME));
-        const ecs::component_id cameraId = registry.find(core::string_id(CAMERA_NAME));
-        const ecs::component_id lightId = registry.find(core::string_id(LIGHT_NAME));
-
+        const pick_components ids = pick_component_ids(scene);
         std::vector<ecs::entity> entities = {};
         for (const scene::root_entry &root : scene.roots()) {
             scene.tree().collect_subtree(root.entity, entities);
         }
         candidates.reserve(entities.size());
         for (const ecs::entity entity : entities) {
-            // A disabled entity, or one under a disabled ancestor, is not drawn, so it cannot be clicked either.
-            if (!scene.is_active(entity)) {
-                continue;
-            }
-            const std::optional<math::transform> worldTransform = scene.world_transform_of(entity);
-            if (!worldTransform.has_value()) {
-                continue;
-            }
-            const bool renderable = (meshId.is_valid() && world.has_raw(entity, meshId)) ||
-              (spriteId.is_valid() && world.has_raw(entity, spriteId));
-            const bool framed = (cameraId.is_valid() && world.has_raw(entity, cameraId)) ||
-              (lightId.is_valid() && world.has_raw(entity, lightId));
-            if (!renderable && !framed) {
+            const std::optional<math::aabb> bounds = bounds_of(scene, ids, entity);
+            if (!bounds.has_value()) {
                 continue;
             }
             pick_candidate candidate = {};
             candidate.entity = entity;
             candidate.guid = scene.guid_of(entity).value_or(core::uuid::null());
-            std::optional<math::aabb> bounds = renderable ? scene.world_bounds(entity) : std::nullopt;
-            if (!bounds.has_value() || !bounds->is_valid()) {
-#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-                if (meshId.is_valid() && world.has_raw(entity, meshId)) {
-                    const void *raw = world.get_raw(entity, meshId);
-                    const renderer::mesh_asset *mesh =
-                      raw == nullptr ? nullptr : static_cast<const renderer::mesh_renderer_component *>(
-                        raw
-                      )->mesh.get();
-                    if (mesh != nullptr && mesh->bounds().is_valid()) {
-                        bounds = mesh->bounds().transformed(worldTransform->to_matrix());
-                    }
-                } else if (spriteId.is_valid() && world.has_raw(entity, spriteId)) {
-                    const void *raw = world.get_raw(entity, spriteId);
-                    if (raw != nullptr) {
-                        const renderer::sprite_component &sprite = *static_cast<const renderer::sprite_component *>(
-                          raw
-                        );
-                        const math::aabb local = math::aabb::from_center_extents(
-                          math::vec3(0.0f),
-                          math::vec3(sprite.size.x * 0.5f, sprite.size.y * 0.5f, 0.001f)
-                        );
-                        bounds = local.transformed(worldTransform->to_matrix());
-                    }
-                }
-#endif
-            }
-            if (!bounds.has_value() || !bounds->is_valid()) {
-                bounds = fixed_box(worldTransform->position);
-            }
             candidate.worldBounds = *bounds;
             candidates.push_back(candidate);
         }

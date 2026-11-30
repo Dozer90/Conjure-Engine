@@ -23,6 +23,7 @@ kind: header
 
 | File | Description |
 |---|---|
+| [`edit_origin_scope`](play-controller/edit-origin-scope.md) | The origin of the commands the <code>UI</code> sends while the scope lives (the Inspector&#x27;s edits, a gizmo drag&#x27;s), so the play edit log tells them apart; the origin before it is put back when it ends. Main thread, around the drawing that sends the commands. Cannot be copied or moved: it restores the controller it was given. |
 | [`play_controller`](play-controller/play-controller.md) |  |
 
 ## Enumerations
@@ -36,6 +37,17 @@ enum class play_state : u8 {
     PAUSED
 };
 ```
+
+### `play_stop_mode` {#symbol-play-stop-mode}
+
+```cpp
+enum class play_stop_mode : u8 {
+    DISCARD_PINS = 0,       // the scene is thrown away next (shutdown, the restart of project.open)
+    APPLY_PINS              // the scene is kept (play.stop, editor.quit {saveChanges}, a module detach)
+};
+```
+
+What <code>play_controller::stop()</code> does with the pins of the play session.
 
 ## Forward Declarations
 

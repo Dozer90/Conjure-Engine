@@ -1,0 +1,34 @@
+{
+  "setup": [],
+  "request": {
+    "cmd": "editor.theme.get",
+    "args": {
+      "name": "deep ocean"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "result": {
+      "name": "Deep Ocean",
+      "builtIn": true,
+      "valid": true,
+      "problems": [],
+      "theme": {
+        "schema_version": 1,
+        "name": "Deep Ocean",
+        "base": "dark",
+        "colours": {
+          "accent": "#2fd0e0",
+          "play": "#f08d5e",
+          "persist": "#a6f06a"
+        },
+        "chrome": {
+          "grid": "#78dcff10",
+          "status": {
+            "text": "#eafcff"
+          }
+        }
+      }
+    }
+  }
+}

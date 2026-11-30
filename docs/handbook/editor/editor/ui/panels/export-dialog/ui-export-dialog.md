@@ -48,8 +48,11 @@ class CONJURE_API export_dialog final : public editor_panel
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">DIRECTORY_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"directory"</span></code></td><td>The kit keys of the directory field (its id is <code>kit::field_id</code> of it) and of the Export button.</td></tr>
+<tr><td>public</td><td><code class="signature">EXPORT_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"export"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mContext</code></td><td><code class="signature"><a href="../../../editor-context/editor-context.html">editor_context</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDirectory</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mFailed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mProgress</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRunning</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mState</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="../export-dialog.html">export_<wbr>state</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
@@ -64,7 +67,16 @@ class CONJURE_API export_dialog final : public editor_panel
 #### `draw_contents` {#function-draw-contents}
 
 <div class="function-declaration" id="function-draw-contents-1"><pre><code><span class="k">void</span> draw_contents(
-    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context) <span class="k">override</span>;</code></pre></div>
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../kit/containers/kit-panel-shell.html">kit::panel_shell</a> &amp;shell) <span class="k">override</span>;</code></pre></div>
+
+<p>The directory field (<code>DIRECTORY_KEY</code>), Export (<code>EXPORT_KEY</code>, disabled while an export runs), the progress of the running export and the status of the last one; without a project, a hint alone. Drawn with the kit alone: nothing without a current kit context.</p>
+
+#### `failed` {#function-failed}
+
+<div class="function-declaration" id="function-failed-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> failed() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when the last export ended in an error (<code><a href="#function-status-1">status</a>()</code> says which; it is drawn as a problem, in the error colour), until the next export starts.</p>
 
 #### `is_running` {#function-is-running}
 

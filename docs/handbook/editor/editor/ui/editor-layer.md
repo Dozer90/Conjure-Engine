@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/editor_layer.h` |
 | API ↗ | [The editor](../../../../api/editor/index.md), [The workspace UI](../../../../api/editor/workspace-ui.md) |
 
-<p>The engine layer that draws the editor: <code>on_update</code> refreshes the panels&#x27; caches, <code>on_imgui</code> draws the workspace inside the frame the engine&#x27;s <code><a href="../../../engine/engine/imgui-layer/imgui-layer.html">imgui_layer</a></code> opened. It is pushed after <code><a href="../../../engine/engine/imgui-layer/imgui-layer.html">imgui_layer</a></code> by the executable through <code><a href="../editor-application/editor-application.html">editor_application</a></code>&#x27;s layer factory.</p>
+<p>The engine layer that draws the editor: <code>on_update</code> refreshes the panels&#x27; caches, <code>on_imgui</code> draws the workspace inside the frame the engine&#x27;s <code><a href="../../../engine/engine/imgui-layer/imgui-layer.html">imgui_layer</a></code> opened. It is pushed after <code><a href="../../../engine/engine/imgui-layer/imgui-layer.html">imgui_layer</a></code> by the executable through <code><a href="../editor-application/editor-application.html">editor_application</a></code>&#x27;s layer factory, and a <code>project.open</code> restart brings a new one over a new ImGui context.</p>
 
 
 

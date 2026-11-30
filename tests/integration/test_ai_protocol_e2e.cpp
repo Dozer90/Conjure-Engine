@@ -41,16 +41,19 @@ namespace {
     constexpr usize GRID_SIZE = 8;
 
     /// <summary>
-    /// A headless editor over a scratch project (null platform, rhi and audio; scripting on the null host).
+    /// A headless editor over a scratch project (null platform, rhi and audio; scripting on the null host) with a
+    /// scratch user configuration folder.
     /// </summary>
     class scratch_editor {
         private:
             temp_directory mDirectory;
+            temp_directory mUserConfig;
             editor::editor_application mApplication = {};
 
         public:
             scratch_editor() :
-                mDirectory("integration_ai_protocol") {
+                mDirectory("integration_ai_protocol"),
+                mUserConfig("integration_user_config") {
                 integration_test::write_file(
                   mDirectory.path() / "project.json",
                   integration_test::project_json("grid_sweeper")
@@ -64,6 +67,8 @@ namespace {
                 // no trust store named, so nothing is remembered (04_editor.md D27).
                 options.trustProject = true;
                 options.engineArguments = {"--log-level", "warn"};
+                // Never the user's real settings folder.
+                options.userConfigDirectory = mUserConfig.path();
                 CONJURE_REQUIRE_OK(mApplication.initialise(options, {}));
                 // script.compile is not part of the file; a missing dotnet keeps any build attempt a clean failure.
                 mApplication.context().set_dotnet_executable("conjure-integration-tests-no-dotnet-here");

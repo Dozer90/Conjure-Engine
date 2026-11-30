@@ -1,0 +1,20 @@
+{
+  "setup": [],
+  "request": {
+    "cmd": "editor.theme.get",
+    "args": {}
+  },
+  "expect": {
+    "ok": true,
+    "result": {
+      "name": "Midnight",
+      "builtIn": true,
+      "valid": true,
+      "theme": {
+        "colours": {
+          "accent": "#4c8dff"
+        }
+      }
+    }
+  }
+}

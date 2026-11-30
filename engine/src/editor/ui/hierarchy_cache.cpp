@@ -1,11 +1,17 @@
 #include "conjure/editor/ui/hierarchy_cache.h"
 
+#include "conjure/editor/persist_list.h"
+#include "conjure/editor/play_controller.h"
+
 #include "conjure/core/string_utils.h"
 #include "conjure/scene/hierarchy.h"
 
 #include <algorithm>
+#include <limits>
 #include <optional>
+#include <span>
 #include <utility>
+#include <vector>
 
 namespace conjure::editor::ui {
 
@@ -28,25 +34,92 @@ namespace conjure::editor::ui {
             }
             return false;
         }
+
+        /// <summary>
+        /// A pin of a live entity as the rows read it: the entity's packed id, whether it keeps the entity whole and
+        /// whether its children too.
+        /// </summary>
+        struct live_pin {
+            u64 entity = 0;
+            bool whole = false;
+            bool children = false;
+
+            [[nodiscard]] bool operator<(const live_pin &other) const noexcept {
+                return entity < other.entity;
+            }
+        };
+
+        /// <summary>
+        /// The pins of live entities, sorted by entity: one guid lookup per pin, not per row.
+        /// </summary>
+        void collect_pins(
+          const scene::scene &target,
+          std::span<const persist_entry> entries,
+          std::vector<live_pin> &out
+        ) {
+            out.reserve(entries.size());
+            for (const persist_entry &entry : entries) {
+                const ecs::entity entity = target.find_guid(entry.entity);
+                if (entity.is_null()) {
+                    continue;
+                }
+                const bool whole = entry.scope == persist_scope::ENTITY;
+                out.push_back(live_pin{entity.to_u64(), whole, whole && entry.children});
+            }
+            std::stable_sort(out.begin(), out.end());
+        }
+
+        /// <summary>
+        /// The packed ids of the live entities the guids name, sorted and unique.
+        /// </summary>
+        void collect_live(const scene::scene &target, std::span<const core::uuid> guids, std::vector<u64> &out) {
+            out.reserve(guids.size());
+            for (const core::uuid &guid : guids) {
+                const ecs::entity entity = target.find_guid(guid);
+                if (!entity.is_null()) {
+                    out.push_back(entity.to_u64());
+                }
+            }
+            std::sort(out.begin(), out.end());
+            out.erase(std::unique(out.begin(), out.end()), out.end());
+        }
+
+        [[nodiscard]] u32 clamp_to_u32(usize value) noexcept {
+            return value > std::numeric_limits<u32>::max() ? std::numeric_limits<u32>::max() : static_cast<u32>(value);
+        }
+
+        void set_flag(hierarchy_row &row, hierarchy_row_flags flag, bool on) noexcept {
+            if (on) {
+                row.flags |= flag;
+            } else {
+                row.flags &= ~flag;
+            }
+        }
     }
 
     hierarchy_cache::hierarchy_cache() = default;
     hierarchy_cache::~hierarchy_cache() = default;
 
-    bool hierarchy_cache::refresh_if_dirty(const scene::scene &target, const selection_set &selection) {
-        if (!mDirty && mStructureVersion == target.structure_version()) {
+    bool hierarchy_cache::refresh_if_dirty(
+      const scene::scene &target,
+      const selection_set &selection,
+      const play_controller *play
+    ) {
+        const u64 markerVersion = play != nullptr ? play->marker_version() : 0;
+        if (!mDirty && mStructureVersion == target.structure_version() && mMarkerVersion == markerVersion) {
             return false;
         }
-        rebuild(target, selection);
+        rebuild(target, selection, play);
         return true;
     }
 
     void hierarchy_cache::set_filter(std::string_view filter) {
-        const std::string trimmed = std::string(core::str::trim(filter));
+        // Compared before anything is copied: the panel hands its field's text over every frame.
+        const std::string_view trimmed = core::str::trim(filter);
         if (trimmed == mFilter) {
             return;
         }
-        mFilter = trimmed;
+        mFilter.assign(trimmed);
         mDirty = true;
     }
 
@@ -85,25 +158,47 @@ namespace conjure::editor::ui {
         }
     }
 
-    void hierarchy_cache::refresh_labels(const scene::scene &target, usize first, usize last) noexcept {
+    void hierarchy_cache::refresh_labels(
+      const scene::scene &target,
+      const selection_set &selection,
+      usize first,
+      usize last
+    ) noexcept {
         const usize end = std::min(last, mRows.size());
+        const ecs::component_id prefabInstance = target.ids().prefabInstance;
         for (usize index = first; index < end; ++index) {
             hierarchy_row &row = mRows[index];
             if (!target.contains(row.entity)) {
                 continue;
             }
             row.nameId = target.name_of(row.entity);
-            if (target.is_enabled(row.entity)) {
-                row.flags &= ~hierarchy_row_flags::DISABLED;
-            } else {
-                row.flags |= hierarchy_row_flags::DISABLED;
-            }
+            set_flag(row, hierarchy_row_flags::DISABLED, !target.is_enabled(row.entity));
+            // prefab.create and prefab.unpack change what an entity is without a structural change.
+            set_flag(row, hierarchy_row_flags::PREFAB_INSTANCE, target.world().has_raw(row.entity, prefabInstance));
+            set_flag(row, hierarchy_row_flags::SELECTED, selection.contains(row.entity));
         }
     }
 
-    void hierarchy_cache::rebuild(const scene::scene &target, const selection_set &selection) {
+    std::optional<usize> hierarchy_cache::find_row(ecs::entity entity) const noexcept {
+        if (entity.is_null()) {
+            return std::nullopt;
+        }
+        for (usize index = 0; index < mRows.size(); ++index) {
+            if (mRows[index].entity == entity) {
+                return index;
+            }
+        }
+        return std::nullopt;
+    }
+
+    void hierarchy_cache::rebuild(
+      const scene::scene &target,
+      const selection_set &selection,
+      const play_controller *play
+    ) {
         mRows.clear();
         mStructureVersion = target.structure_version();
+        mMarkerVersion = play != nullptr ? play->marker_version() : 0;
         mDirty = false;
         ++mRebuilds;
         const bool filtering = !mFilter.empty();
@@ -112,17 +207,24 @@ namespace conjure::editor::ui {
         }
         const scene::hierarchy &tree = target.tree();
         const ecs::component_id prefabInstance = target.ids().prefabInstance;
+        std::vector<live_pin> pins = {};
+        std::vector<u64> touched = {};
+        if (play != nullptr && !play->is_editing()) {
+            collect_pins(target, play->persisted().entries(), pins);
+            collect_live(target, play->touched_entities(), touched);
+        }
 
-        // Explicit stack of (entity, depth): a pre-order walk without recursion, children in sibling order.
+        // Explicit stack of (entity, depth, parent row): a pre-order walk without recursion, children in sibling order.
         struct pending {
             ecs::entity entity = {};
+            u32 parent = NO_HIERARCHY_PARENT;
             u16 depth = 0;
         };
         std::vector<pending> stack = {};
         stack.reserve(64);
         const std::span<const scene::root_entry> roots = target.roots();
         for (usize index = roots.size(); index > 0; --index) {
-            stack.push_back(pending{roots[index - 1].entity, 0});
+            stack.push_back(pending{roots[index - 1].entity, NO_HIERARCHY_PARENT, 0});
         }
         while (!stack.empty()) {
             const pending current = stack.back();
@@ -130,7 +232,7 @@ namespace conjure::editor::ui {
             if (!target.contains(current.entity)) {
                 continue;
             }
-            if (filtering && !subtree_matches(target, current.entity)) {
+            if (filtering && !subtree_matches(current.entity)) {
                 continue;
             }
             const std::span<const ecs::entity> children = tree.children_of(current.entity);
@@ -138,6 +240,8 @@ namespace conjure::editor::ui {
             row.entity = current.entity;
             row.nameId = target.name_of(current.entity);
             row.depth = current.depth;
+            row.parent = current.parent;
+            row.children = clamp_to_u32(children.size());
             row.flags = hierarchy_row_flags::NONE;
             if (!children.empty()) {
                 row.flags |= hierarchy_row_flags::HAS_CHILDREN;
@@ -148,20 +252,31 @@ namespace conjure::editor::ui {
             if (expanded && !children.empty()) {
                 row.flags |= hierarchy_row_flags::EXPANDED;
             }
-            if (selection.contains(current.entity)) {
-                row.flags |= hierarchy_row_flags::SELECTED;
+            set_flag(row, hierarchy_row_flags::SELECTED, selection.contains(current.entity));
+            set_flag(row, hierarchy_row_flags::PREFAB_INSTANCE, target.world().has_raw(current.entity, prefabInstance));
+            set_flag(row, hierarchy_row_flags::DISABLED, !target.is_enabled(current.entity));
+            const u64 packed = current.entity.to_u64();
+            const auto [firstPin, lastPin] = std::equal_range(pins.begin(), pins.end(), live_pin{packed});
+            for (auto pin = firstPin; pin != lastPin; ++pin) {
+                row.flags |= hierarchy_row_flags::PINNED;
+                if (pin->whole) {
+                    row.flags |= hierarchy_row_flags::PINNED_WHOLE;
+                    if (pin->children) {
+                        row.flags |= hierarchy_row_flags::PINNED_WITH_CHILDREN;
+                    }
+                } else {
+                    ++row.pins;
+                }
             }
-            if (target.world().has_raw(current.entity, prefabInstance)) {
-                row.flags |= hierarchy_row_flags::PREFAB_INSTANCE;
+            if (std::binary_search(touched.begin(), touched.end(), packed)) {
+                row.flags |= hierarchy_row_flags::TOUCHED;
             }
-            if (!target.is_enabled(current.entity)) {
-                row.flags |= hierarchy_row_flags::DISABLED;
-            }
+            const u32 rowIndex = clamp_to_u32(mRows.size());
             mRows.push_back(row);
             if (expanded) {
                 const u16 childDepth = static_cast<u16>(std::min<u32>(current.depth + 1u, 0xFFFFu));
                 for (usize index = children.size(); index > 0; --index) {
-                    stack.push_back(pending{children[index - 1], childDepth});
+                    stack.push_back(pending{children[index - 1], rowIndex, childDepth});
                 }
             }
         }
@@ -209,8 +324,7 @@ namespace conjure::editor::ui {
         }
     }
 
-    bool hierarchy_cache::subtree_matches(const scene::scene &target, ecs::entity entity) const {
-        (void) target;
+    bool hierarchy_cache::subtree_matches(ecs::entity entity) const {
         return entity.index < mMatches.size() && mMatches.test(entity.index);
     }
 }

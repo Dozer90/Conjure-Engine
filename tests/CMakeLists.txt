@@ -57,19 +57,20 @@ add_subdirectory(third_party)
 # Style check (docs/design/08_testing.md 7.3 style-and-headers job): tools/check_style.py over every
 # C++ file of the repository plus the test-mirrors-header rule, registered as the CTest entry
 # "style.check" with label "style", and the checker's own self-test as "style.check_tool". Skipped with a
-# notice when no Python interpreter is available.
+# notice when no Python interpreter is available. Both are also part of the widget kit's conformance suite
+# (label kit_conformance, 04b 3.16.10): the checker holds the editor's sources to the kit-only include rule.
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
     add_test(NAME style.check
         COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/tools/check_style.py" --tests-mirror-headers
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
     )
-    set_tests_properties(style.check PROPERTIES LABELS "style" TIMEOUT 120)
+    set_tests_properties(style.check PROPERTIES LABELS "style;kit_conformance" TIMEOUT 120)
     add_test(NAME style.check_tool
         COMMAND Python3::Interpreter -I "${PROJECT_SOURCE_DIR}/tools/tests/test_check_style.py"
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
     )
-    set_tests_properties(style.check_tool PROPERTIES LABELS "style" TIMEOUT 120)
+    set_tests_properties(style.check_tool PROPERTIES LABELS "style;kit_conformance" TIMEOUT 120)
 
     # Documentation checks (docs/design/16_documentation.md D9): links and anchors, wiki boundaries, alert syntax,
     # include paths and coverage of the wiki and handbook, the self-tests of the documentation tools (standard

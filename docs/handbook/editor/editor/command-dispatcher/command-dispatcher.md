@@ -99,7 +99,7 @@ class CONJURE_API command_dispatcher
     <a href="../../../engine/core/types.html#symbol-u64">u64</a> ticket,
     <a href="../protocol/protocol-message/protocol-response.html">protocol_response</a> response);</code></pre></div>
 
-<p>Completes a parked request (called by <code><a href="../editor-command/async-reply.html">async_reply</a></code>). <code>A</code> failure of client 0 (the UI, which does not wait for its answers) is logged as a <code>WARN</code> naming the command.</p>
+<p>Completes a parked request (called by <code><a href="../editor-command/async-reply.html">async_reply</a></code>). <code>A</code> failure of client 0 (the <code>UI</code>, which does not wait for its answers) is logged as a <code>WARN</code> naming the command.</p>
 
 #### `complete_mutation` {#function-complete-mutation}
 
@@ -142,7 +142,7 @@ class CONJURE_API command_dispatcher
 <div class="function-declaration" id="function-execute-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<a href="../../../engine/core/json/document/json-document.html">core::json::document</a>&gt; execute(
     <span class="k">const</span> <a href="../editor-command/command-request.html">command_request</a> &amp;request);</code></pre></div>
 
-<p>UI convenience: dispatches from client 0 and returns the result object or the error (the error&#x27;s code is the protocol code). An asynchronous command answers through <code>on_local_response</code>; when such a reply of client 0 fails, <code><a href="#function-complete-1">complete</a>()</code> also logs a <code>WARN</code> &quot;ui: &lt;command&gt; failed: &lt;message&gt;&quot;.</p>
+<p><code>UI</code> convenience: dispatches from client 0 and returns the result object or the error (the error&#x27;s code is the protocol code). An asynchronous command answers through <code>on_local_response</code>; when such a reply of client 0 fails, <code><a href="#function-complete-1">complete</a>()</code> also logs a <code>WARN</code> &quot;ui: &lt;command&gt; failed: &lt;message&gt;&quot;.</p>
 
 #### `in_batch` {#function-in-batch}
 
@@ -165,7 +165,7 @@ class CONJURE_API command_dispatcher
 
 <div class="function-declaration" id="function-on-local-response-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/event/event.html">core::event</a>&lt;<span class="k">const</span> <a href="../protocol/protocol-message/protocol-response.html">protocol_response</a> &amp;&gt; &amp;on_local_response() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Responses of asynchronous commands issued by client 0 (the UI).</p>
+<p>Responses of asynchronous commands issued by client 0 (the <code>UI</code>).</p>
 
 #### `pending_count` {#function-pending-count}
 
@@ -193,6 +193,14 @@ class CONJURE_API command_dispatcher
 
 <p>Moves the responses of completed and timed-out asynchronous requests into <code>outResponses</code>.</p>
 
+#### `rollback_steps` {#function-rollback-steps}
+
+<div class="function-declaration" id="function-rollback-steps-1"><pre><code><span class="k">void</span> rollback_steps(
+    <a href="../undo-stack/undo-entry.html">undo_entry</a> &amp;entry,
+    <a href="../../../engine/core/types.html#symbol-usize">usize</a> first);</code></pre></div>
+
+<p>Takes back the steps of <code>entry</code> from index <code>first</code> on, newest first: their inverses run without being recorded (a failure is logged), and the pairs leave the entry. The rollback of a <code><a href="#function-run-step-1">run_step</a>()</code> sequence.</p>
+
 #### `run_batch` {#function-run-batch}
 
 <div class="function-declaration" id="function-run-batch-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;std::vector&lt;<a href="../protocol/protocol-message/protocol-response.html">protocol_response</a>&gt;&gt; run_batch(
@@ -203,6 +211,14 @@ class CONJURE_API command_dispatcher
     <a href="../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;outDetails);</code></pre></div>
 
 <p>Runs the children of <code>editor.batch</code> (docs 3.4): one undo entry, atomic rollback through the recorded inverses on a failure. Returns the children&#x27;s responses; the error of the failing child with <code>details.failedIndex</code> when atomic.</p>
+
+#### `run_step` {#function-run-step}
+
+<div class="function-declaration" id="function-run-step-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<a href="../../../engine/core/json/document/json-document.html">core::json::document</a>&gt; run_step(
+    <span class="k">const</span> <a href="../editor-command/command-request.html">command_request</a> &amp;request,
+    <a href="../undo-stack/undo-entry.html">undo_entry</a> &amp;entry);</code></pre></div>
+
+<p>Runs one request as a step of an undo entry the caller assembles (play-mode persist at <code>play.stop</code>): it runs like an <code>editor.batch</code> child (validation, preconditions, revision and <code>scene.changed</code>), and its undo pair is appended to <code>entry</code> instead of reaching the undo stack or a transaction. Returns the result, or the request&#x27;s error with nothing appended. <code>INVALID_ARGS</code> inside a running batch and for a command that may not run inside one (<code>NOT_IN_BATCH</code>, <code>ASYNC</code>).</p>
 
 #### `set_async_timeout_seconds` {#function-set-async-timeout-seconds}
 
@@ -259,6 +275,12 @@ class CONJURE_API command_dispatcher
 
 <div class="function-declaration" id="function-keep-play-edits-1"><pre><code><span class="k">void</span> keep_play_edits(
     <a href="command-dispatcher-batch-state.html">batch_state</a> &amp;batch);</code></pre></div>
+
+#### `note_touched` {#function-note-touched}
+
+<div class="function-declaration" id="function-note-touched-1"><pre><code><span class="k">void</span> note_touched(
+    <span class="k">const</span> <a href="../editor-command/command-outcome.html">command_outcome</a> &amp;outcome,
+    std::vector&lt;<a href="../../../engine/core/uuid/uuid.html">core::uuid</a>&gt; &amp;outTouched) <span class="k">const</span>;</code></pre></div>
 
 #### `now_seconds` {#function-now-seconds}
 

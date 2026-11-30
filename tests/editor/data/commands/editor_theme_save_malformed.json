@@ -1,0 +1,20 @@
+{
+  "setup": [],
+  "request": {
+    "cmd": "editor.theme.save",
+    "args": {
+      "theme": {
+        "name": "Bad",
+        "colours": {
+          "text": "red"
+        }
+      }
+    }
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "INVALID_ARGS"
+    }
+  }
+}

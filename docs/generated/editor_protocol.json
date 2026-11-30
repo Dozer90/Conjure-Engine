@@ -355,6 +355,28 @@
                     "value": {
                         "type": "object",
                         "additionalProperties": true
+                    },
+                    "entityRefs": {
+                        "type": "array",
+                        "description": "entity references of a form the component's serializer owns (the script component's packed ids): each pointer of value, relative to it, becomes the packed id of the entity carrying the guid when the command runs (null: the null entity), its redo included",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "pointer": {
+                                    "type": "string"
+                                },
+                                "guid": {
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ]
+                                }
+                            },
+                            "required": [
+                                "pointer",
+                                "guid"
+                            ]
+                        }
                     }
                 },
                 "required": [
@@ -510,7 +532,29 @@
                     "path": {
                         "type": "string"
                     },
-                    "value": {}
+                    "value": {},
+                    "entityRefs": {
+                        "type": "array",
+                        "description": "entity references of a form the component's serializer owns (the script component's packed ids): each pointer of value, relative to it, becomes the packed id of the entity carrying the guid when the command runs (null: the null entity), its redo included",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "pointer": {
+                                    "type": "string"
+                                },
+                                "guid": {
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ]
+                                }
+                            },
+                            "required": [
+                                "pointer",
+                                "guid"
+                            ]
+                        }
+                    }
                 },
                 "required": [
                     "entity",
@@ -602,7 +646,7 @@
         },
         {
             "name": "console.read",
-            "summary": "Log lines after a sequence number, filtered by level and category.",
+            "summary": "Log lines after a sequence number, filtered by level and category: {seq, frame, timeMs, level, category, message} each, timeMs the moment the line was logged in milliseconds since the Unix epoch (UTC).",
             "flags": [
                 "read_only"
             ],
@@ -789,6 +833,86 @@
             }
         },
         {
+            "name": "editor.layout.reset",
+            "summary": "Rebuilds the default docked workspace layout, replacing the project's saved one (PROJECT_NOT_OPEN on the start screen, NOT_AVAILABLE without a workspace UI, e.g. headless).",
+            "flags": [
+                "requires_project"
+            ],
+            "owner": "editor",
+            "args": {
+                "type": "object"
+            },
+            "result": {
+                "type": "object"
+            }
+        },
+        {
+            "name": "editor.preferences.get",
+            "summary": "The user's editor preferences as this editor holds them: the chosen theme, the UI scale and the code ligatures switch.",
+            "flags": [],
+            "owner": "editor",
+            "args": {
+                "type": "object",
+                "additionalProperties": false
+            },
+            "result": {
+                "type": "object",
+                "properties": {
+                    "activeTheme": {
+                        "type": "string",
+                        "description": "the theme the user chose with editor.theme.set"
+                    },
+                    "uiScale": {
+                        "type": "integer",
+                        "description": "the UI scale in percent, 50 to 300"
+                    },
+                    "codeLigatures": {
+                        "type": "boolean",
+                        "description": "the code font's ligatures are drawn"
+                    }
+                }
+            }
+        },
+        {
+            "name": "editor.preferences.set",
+            "summary": "Switches the code font's ligatures (Edit > Preferences > Code ligatures) and saves the choice in the user settings: in memory only without a user configuration folder, or when the file cannot be written (one warning). Works headless too. Per-user UI state, not undoable.",
+            "flags": [],
+            "owner": "editor",
+            "args": {
+                "type": "object",
+                "properties": {
+                    "codeLigatures": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "codeLigatures"
+                ],
+                "additionalProperties": false
+            },
+            "result": {
+                "type": "object",
+                "properties": {
+                    "activeTheme": {
+                        "type": "string",
+                        "description": "the theme the user chose with editor.theme.set"
+                    },
+                    "uiScale": {
+                        "type": "integer",
+                        "description": "the UI scale in percent, 50 to 300"
+                    },
+                    "codeLigatures": {
+                        "type": "boolean",
+                        "description": "the code font's ligatures are drawn"
+                    },
+                    "persisted": {
+                        "type": "boolean",
+                        "description": "false: kept for this session only"
+                    }
+                }
+            }
+        },
+        {
             "name": "editor.quit",
             "summary": "Stops the editor process after the current frame, saving the scene first when asked (a play session is stopped before the save, so the edited scene is written, not the playing one).",
             "flags": [
@@ -849,6 +973,249 @@
             "result": {
                 "type": "object",
                 "additionalProperties": true
+            }
+        },
+        {
+            "name": "editor.theme.delete",
+            "summary": "Deletes a user theme's file (built-in themes are read-only); deleting the chosen theme chooses Midnight and theme.changed follows.",
+            "flags": [],
+            "owner": "editor",
+            "args": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "name"
+                ],
+                "additionalProperties": false
+            },
+            "result": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string"
+                    },
+                    "file": {
+                        "type": "string"
+                    },
+                    "active": {
+                        "type": "string",
+                        "description": "the active theme afterwards"
+                    }
+                }
+            }
+        },
+        {
+            "name": "editor.theme.get",
+            "summary": "One theme as a theme document with its problems, or without a name the active theme as the editor shows it. theme is null for a user file that is not a theme document.",
+            "flags": [],
+            "owner": "editor",
+            "args": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "a theme name (any letter case); default: the active theme"
+                    }
+                },
+                "additionalProperties": false
+            },
+            "result": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string"
+                    },
+                    "builtIn": {
+                        "type": "boolean"
+                    },
+                    "valid": {
+                        "type": "boolean",
+                        "description": "false: listed with its problems, never applied"
+                    },
+                    "file": {
+                        "type": "string",
+                        "description": "user themes: the file in <user config>/themes"
+                    },
+                    "theme": {
+                        "type": [
+                            "object",
+                            "null"
+                        ],
+                        "description": "the theme document (04_editor.md 3.15), every member written"
+                    },
+                    "problems": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "rule": {
+                                    "type": "string",
+                                    "enum": [
+                                        "document",
+                                        "name",
+                                        "fonts",
+                                        "metrics",
+                                        "gradient",
+                                        "alpha",
+                                        "contrast",
+                                        "distinction"
+                                    ]
+                                },
+                                "path": {
+                                    "type": "string"
+                                },
+                                "message": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "editor.theme.list",
+            "summary": "Every theme: the built-ins (read-only) and the user themes of <user config>/themes, each valid or listed with its problems, and the active and requested theme names.",
+            "flags": [],
+            "owner": "editor",
+            "args": {
+                "type": "object",
+                "additionalProperties": false
+            },
+            "result": {
+                "type": "object",
+                "properties": {
+                    "active": {
+                        "type": "string",
+                        "description": "the theme the editor shows"
+                    },
+                    "requested": {
+                        "type": "string",
+                        "description": "the theme the user chose; differs from active while it cannot be applied"
+                    },
+                    "themes": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {
+                                    "type": "string"
+                                },
+                                "builtIn": {
+                                    "type": "boolean"
+                                },
+                                "valid": {
+                                    "type": "boolean",
+                                    "description": "false: listed with its problems, never applied"
+                                },
+                                "file": {
+                                    "type": "string",
+                                    "description": "user themes: the file in <user config>/themes"
+                                },
+                                "problems": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "rule": {
+                                                "type": "string",
+                                                "enum": [
+                                                    "document",
+                                                    "name",
+                                                    "fonts",
+                                                    "metrics",
+                                                    "gradient",
+                                                    "alpha",
+                                                    "contrast",
+                                                    "distinction"
+                                                ]
+                                            },
+                                            "path": {
+                                                "type": "string"
+                                            },
+                                            "message": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "editor.theme.save",
+            "summary": "Validates a theme document and writes it as a user theme to <user config>/themes (atomically; a theme of the same name keeps its file, a file that names no theme is never replaced); theme.changed follows when it is the active theme. Built-in names are refused (read-only: save a copy under another name); NOT_AVAILABLE without a user configuration folder.",
+            "flags": [],
+            "owner": "editor",
+            "args": {
+                "type": "object",
+                "properties": {
+                    "theme": {
+                        "type": "object",
+                        "description": "a theme document (04_editor.md 3.15); missing members take its base's values"
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "saves the theme under this name instead of its own"
+                    }
+                },
+                "required": [
+                    "theme"
+                ],
+                "additionalProperties": false
+            },
+            "result": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string"
+                    },
+                    "file": {
+                        "type": "string",
+                        "description": "the file in <user config>/themes"
+                    },
+                    "active": {
+                        "type": "string",
+                        "description": "the active theme afterwards: the saved theme's name when it is the one the editor shows"
+                    }
+                }
+            }
+        },
+        {
+            "name": "editor.theme.set",
+            "summary": "Chooses the active theme and saves the choice in the user settings (in memory only without a user configuration folder); theme.changed follows when the active theme changes. An invalid theme cannot be chosen. NOT_AVAILABLE without a workspace UI (headless). Per-user UI state, not undoable.",
+            "flags": [],
+            "owner": "editor",
+            "args": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "name"
+                ],
+                "additionalProperties": false
+            },
+            "result": {
+                "type": "object",
+                "properties": {
+                    "active": {
+                        "type": "string"
+                    },
+                    "persisted": {
+                        "type": "boolean",
+                        "description": "false: kept for this session only"
+                    }
+                }
             }
         },
         {
@@ -1452,7 +1819,7 @@
         },
         {
             "name": "history.clear",
-            "summary": "Forgets every undo entry.",
+            "summary": "Forgets every undo entry; refused while play freezes the stack.",
             "flags": [],
             "owner": "editor",
             "args": {
@@ -1715,7 +2082,7 @@
         },
         {
             "name": "module.list",
-            "summary": "Every registered module with its state, version, last error, dependencies and command count.",
+            "summary": "Every registered module with its state, version, last error, dependencies, command count and editor UI records (panels with their record and stock ImGui items, icon and drawer counts).",
             "flags": [
                 "read_only"
             ],
@@ -1993,6 +2360,204 @@
             }
         },
         {
+            "name": "play.persist",
+            "summary": "Pins a value so play.stop keeps it (PLAYING or PAUSED): no component and no path pins the entity (children: its subtree too), a component pins it whole, a path pins one field. The value is read at play.stop, not now. A pin on an entity created during play is promoted to the entity, one inside a component added during play to the component (promoted); a pin a wider one covers changes nothing (added false). Pins are not undoable and end with the play session.",
+            "flags": [
+                "requires_scene",
+                "playing_only"
+            ],
+            "owner": "editor",
+            "args": {
+                "type": "object",
+                "properties": {
+                    "entity": {
+                        "type": "string",
+                        "description": "guid or hierarchy path"
+                    },
+                    "component": {
+                        "type": "string",
+                        "description": "a component type name: pins the whole component"
+                    },
+                    "path": {
+                        "type": "string",
+                        "description": "a property path as component.set takes it: pins one field"
+                    },
+                    "children": {
+                        "type": "boolean",
+                        "description": "entity pins only: the subtree as well"
+                    }
+                },
+                "required": [
+                    "entity"
+                ]
+            },
+            "result": {
+                "type": "object",
+                "properties": {
+                    "entries": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "entity": {
+                                    "type": "string"
+                                },
+                                "scope": {
+                                    "type": "string",
+                                    "enum": [
+                                        "field",
+                                        "component",
+                                        "entity"
+                                    ]
+                                },
+                                "component": {
+                                    "type": "string",
+                                    "description": "registered name; empty for an entity pin"
+                                },
+                                "path": {
+                                    "type": "string",
+                                    "description": "field pins: the path, the registered name first"
+                                },
+                                "children": {
+                                    "type": "boolean"
+                                },
+                                "clientId": {
+                                    "type": "integer",
+                                    "description": "who pinned it, 0 = the UI"
+                                },
+                                "pinnedAtFrame": {
+                                    "type": "integer"
+                                }
+                            }
+                        }
+                    },
+                    "entry": {
+                        "type": "object",
+                        "properties": {
+                            "entity": {
+                                "type": "string"
+                            },
+                            "scope": {
+                                "type": "string",
+                                "enum": [
+                                    "field",
+                                    "component",
+                                    "entity"
+                                ]
+                            },
+                            "component": {
+                                "type": "string",
+                                "description": "registered name; empty for an entity pin"
+                            },
+                            "path": {
+                                "type": "string",
+                                "description": "field pins: the path, the registered name first"
+                            },
+                            "children": {
+                                "type": "boolean"
+                            },
+                            "clientId": {
+                                "type": "integer",
+                                "description": "who pinned it, 0 = the UI"
+                            },
+                            "pinnedAtFrame": {
+                                "type": "integer"
+                            }
+                        }
+                    },
+                    "added": {
+                        "type": "boolean"
+                    },
+                    "promoted": {
+                        "type": "boolean"
+                    },
+                    "subsumed": {
+                        "type": "integer",
+                        "description": "narrower pins the new one replaced"
+                    }
+                }
+            }
+        },
+        {
+            "name": "play.persisted",
+            "summary": "The pins of the play session (PLAYING or PAUSED) with the entity's name, whether it is alive and existed before play, who changed what it keeps last in play (changedBy), and for field and component pins the value now (current) and when play started (before).",
+            "flags": [
+                "requires_scene",
+                "playing_only"
+            ],
+            "owner": "editor",
+            "args": {
+                "type": "object"
+            },
+            "result": {
+                "type": "object",
+                "properties": {
+                    "entries": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "entity": {
+                                    "type": "string"
+                                },
+                                "name": {
+                                    "type": "string"
+                                },
+                                "scope": {
+                                    "type": "string",
+                                    "enum": [
+                                        "field",
+                                        "component",
+                                        "entity"
+                                    ]
+                                },
+                                "component": {
+                                    "type": "string"
+                                },
+                                "path": {
+                                    "type": "string"
+                                },
+                                "children": {
+                                    "type": "boolean"
+                                },
+                                "clientId": {
+                                    "type": "integer"
+                                },
+                                "pinnedAtFrame": {
+                                    "type": "integer"
+                                },
+                                "alive": {
+                                    "type": "boolean"
+                                },
+                                "inSnapshot": {
+                                    "type": "boolean",
+                                    "description": "false: created during play"
+                                },
+                                "changedBy": {
+                                    "type": "string",
+                                    "enum": [
+                                        "none",
+                                        "editor",
+                                        "inspector",
+                                        "gizmo",
+                                        "client",
+                                        "game"
+                                    ],
+                                    "description": "who changed what the pin keeps last in play: the origin of the latest command (the editor's UI, its Inspector or a gizmo drag, a protocol client) while the value still holds what it left, else the running game; none while nothing changed it"
+                                },
+                                "current": {
+                                    "description": "the pinned value now; null for entity pins"
+                                },
+                                "before": {
+                                    "description": "the pinned value when play started; null for entity pins and entities created during play"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        {
             "name": "play.resume",
             "summary": "PAUSED -> PLAYING.",
             "flags": [
@@ -2170,7 +2735,7 @@
         },
         {
             "name": "play.stop",
-            "summary": "Stops the simulation and restores the scene snapshot taken by play.start (guids preserved), which discards the scene edits made while playing. The file changes made while playing (on_disk commands) stay on disk and become one undo entry, 'File changes during play'; fileChanges counts them.",
+            "summary": "Stops the simulation and restores the scene snapshot taken by play.start (guids preserved), which discards the scene edits made while playing. The file changes made while playing (on_disk commands) stay on disk and become one undo entry, 'File changes during play'; fileChanges counts them. The values pinned with play.persist are read before the restore and applied after it as one more undo entry, undoLabel; applied counts them and skipped says why the others were not.",
             "flags": [
                 "requires_scene",
                 "playing_only",
@@ -2210,9 +2775,114 @@
                     "fileChanges": {
                         "type": "integer",
                         "description": "on_disk commands that ran in the ended play session; when not 0 they are now the undo entry 'File changes during play'"
+                    },
+                    "applied": {
+                        "type": "integer",
+                        "description": "pins whose value play.stop applied"
+                    },
+                    "skipped": {
+                        "type": "array",
+                        "description": "pins whose value was not applied",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "entity": {
+                                    "type": "string"
+                                },
+                                "component": {
+                                    "type": "string"
+                                },
+                                "path": {
+                                    "type": "string"
+                                },
+                                "reason": {
+                                    "type": "string",
+                                    "description": "ENTITY_DESTROYED, COMPONENT_REMOVED, PATH_NOT_FOUND, REFERENCE_NOT_PERSISTED, RESTORE_FAILED or the error code of the command that failed"
+                                },
+                                "message": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "undoLabel": {
+                        "type": "string",
+                        "description": "the undo entry of the applied pins, 'Persist from play (N)'; empty when nothing changed"
                     }
                 },
                 "description": "play.start sets the session clocks to 0; while editing they keep the values of the session that ended last"
+            }
+        },
+        {
+            "name": "play.unpersist",
+            "summary": "Removes pins (PLAYING or PAUSED): the entity's entity pin, its pin of a component or of a path, every pin of the entity with all, or every pin with all alone. Narrower pins a removed one replaced do not come back.",
+            "flags": [
+                "requires_scene",
+                "playing_only"
+            ],
+            "owner": "editor",
+            "args": {
+                "type": "object",
+                "properties": {
+                    "entity": {
+                        "type": "string",
+                        "description": "guid or hierarchy path"
+                    },
+                    "component": {
+                        "type": "string"
+                    },
+                    "path": {
+                        "type": "string"
+                    },
+                    "all": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "result": {
+                "type": "object",
+                "properties": {
+                    "entries": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "entity": {
+                                    "type": "string"
+                                },
+                                "scope": {
+                                    "type": "string",
+                                    "enum": [
+                                        "field",
+                                        "component",
+                                        "entity"
+                                    ]
+                                },
+                                "component": {
+                                    "type": "string",
+                                    "description": "registered name; empty for an entity pin"
+                                },
+                                "path": {
+                                    "type": "string",
+                                    "description": "field pins: the path, the registered name first"
+                                },
+                                "children": {
+                                    "type": "boolean"
+                                },
+                                "clientId": {
+                                    "type": "integer",
+                                    "description": "who pinned it, 0 = the UI"
+                                },
+                                "pinnedAtFrame": {
+                                    "type": "integer"
+                                }
+                            }
+                        }
+                    },
+                    "removed": {
+                        "type": "integer"
+                    }
+                }
             }
         },
         {
@@ -2358,6 +3028,50 @@
                     },
                     "prefab": {
                         "type": "string"
+                    },
+                    "revision": {
+                        "type": "integer"
+                    }
+                }
+            }
+        },
+        {
+            "name": "prefab.revert",
+            "summary": "Replaces a prefab instance (any entity of it names it) with a fresh one from its asset at the same place, keeping the root's guid, name and local transform: the instance's overrides (overrides counts them: each entity added or removed and each component changed, the root's name, transform and parent left out) are dropped and every other entity gets a fresh guid. Undo puts the instance back as it was. Asynchronous: it answers once the prefab is loaded (at once when it is resident or inside editor.batch) and reverts the instance as it is then, with STALE_STATE when the scene or the play state changed or the entity left the instance.",
+            "flags": [
+                "mutates",
+                "requires_project",
+                "requires_scene",
+                "async",
+                "sync_in_batch"
+            ],
+            "owner": "editor",
+            "args": {
+                "type": "object",
+                "properties": {
+                    "entity": {
+                        "type": "string",
+                        "description": "guid or hierarchy path"
+                    }
+                },
+                "required": [
+                    "entity"
+                ]
+            },
+            "result": {
+                "type": "object",
+                "properties": {
+                    "guid": {
+                        "type": "string",
+                        "description": "the instance root"
+                    },
+                    "entities": {
+                        "type": "integer",
+                        "description": "the reverted instance's entities"
+                    },
+                    "overrides": {
+                        "type": "integer",
+                        "description": "the overrides the revert dropped"
                     },
                     "revision": {
                         "type": "integer"
@@ -3669,7 +4383,7 @@
         },
         {
             "name": "view.debug_draw",
-            "summary": "Toggles the viewport's physics shapes, bounds and grid overlays (NOT_AVAILABLE headless).",
+            "summary": "Toggles the Scene view's own overlays, drawn in the Scene panel alone, never in the Game view, a game or any screenshot (the editor camera's included): the collision shapes (physics), each entity's bounds, the grid, and the gizmos (the transform gizmo and the game camera's frame; the selection outline stays) (NOT_AVAILABLE headless).",
             "flags": [],
             "owner": "editor",
             "args": {
@@ -3682,6 +4396,9 @@
                         "type": "boolean"
                     },
                     "grid": {
+                        "type": "boolean"
+                    },
+                    "gizmos": {
                         "type": "boolean"
                     }
                 }
@@ -3696,6 +4413,9 @@
                         "type": "boolean"
                     },
                     "grid": {
+                        "type": "boolean"
+                    },
+                    "gizmos": {
                         "type": "boolean"
                     }
                 }
@@ -3731,7 +4451,7 @@
         },
         {
             "name": "view.get_camera",
-            "summary": "The editor camera (fov in degrees).",
+            "summary": "The editor camera (fov in degrees), the view's mode, and in 2d its zoom in percent (100 at the orthographic height view.set_mode 2d sets; null in 3d).",
             "flags": [
                 "read_only"
             ],
@@ -3772,13 +4492,22 @@
                     },
                     "far": {
                         "type": "number"
+                    },
+                    "mode": {
+                        "type": "string"
+                    },
+                    "zoom": {
+                        "type": [
+                            "number",
+                            "null"
+                        ]
                     }
                 }
             }
         },
         {
             "name": "view.mode",
-            "summary": "The viewport projection mode (3d or 2d).",
+            "summary": "The viewport projection mode (3d or 2d), and in 2d its zoom in percent (null in 3d).",
             "flags": [
                 "read_only"
             ],
@@ -3794,6 +4523,12 @@
                     },
                     "orthographic": {
                         "type": "boolean"
+                    },
+                    "zoom": {
+                        "type": [
+                            "number",
+                            "null"
+                        ]
                     }
                 }
             }
@@ -4015,7 +4750,7 @@
         },
         {
             "name": "view.set_mode",
-            "summary": "Switches the viewport between the 3d orbit camera and the 2d orthographic camera.",
+            "summary": "Switches the viewport between the 3d orbit camera and the 2d orthographic camera, which looks down the z axis at the target at a zoom of 100 % (an orthographic height of 10).",
             "flags": [],
             "owner": "editor",
             "args": {
@@ -4041,6 +4776,12 @@
                     },
                     "orthographic": {
                         "type": "boolean"
+                    },
+                    "zoom": {
+                        "type": [
+                            "number",
+                            "null"
+                        ]
                     }
                 }
             }
@@ -4061,7 +4802,10 @@
         "client.connected",
         "client.disconnected",
         "events.dropped",
-        "warning"
+        "warning",
+        "persist.changed",
+        "persist.applied",
+        "theme.changed"
     ],
     "errorCodes": [
         "PARSE_ERROR",
@@ -4088,5 +4832,5 @@
         "STALE_STATE",
         "INTERNAL"
     ],
-    "schemaHash": "cb5a92a09251b431"
+    "schemaHash": "354947b6489aadff"
 }

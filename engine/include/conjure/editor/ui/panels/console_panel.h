@@ -1,5 +1,6 @@
 #pragma once
 
+#include "conjure/editor/console_buffer.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/ui/editor_panel.h"
 
@@ -7,35 +8,83 @@
 #include "conjure/core/log.h"
 #include "conjure/core/types.h"
 
+#include <array>
 #include <string>
+#include <string_view>
+#include <vector>
 
-// The console: the newest records of the console_buffer ring with a level filter, a category filter, auto-scroll
-// and clear.
+// The console (docs/design/04b_editor_widget_kit.md 3.16.3), drawn with the widget kit alone: a tool strip (the least
+// level shown, a category filter, Auto-scroll, Clear and the ring's entry count) over a kit::list_view of the
+// console_buffer's lines in the LOG look (the local time each was logged at, "12:02:41.118", its level, category and
+// message). The panel keeps the sequence numbers of the lines its filter matches, adds those of the lines
+// pushed since the last frame and drops those the ring let go, and reads only the lines it shows, by number, into one
+// reused record: a frame's work follows the new lines and the visible ones, never the ring, and steady frames allocate
+// nothing (3.16.10). Every matching line the ring holds is listed. Its tab's badge counts the warnings and errors since
+// the last clear, in the play tone.
 
 namespace conjure::editor::ui {
 
     class CONJURE_API console_panel final : public editor_panel {
+        public:
+            /// <summary>
+            /// The keys of the panel's kit widgets (tests and automation find them in the frame record): the level
+            /// dropdown and its list, the category field (its edit's id is kit::field_id(CATEGORY_KEY)), the
+            /// Auto-scroll checkbox, the Clear button and the lines.
+            /// </summary>
+            static constexpr std::string_view LEVEL_KEY = "level";
+            static constexpr std::string_view LEVEL_LIST_KEY = "level_list";
+            static constexpr std::string_view CATEGORY_KEY = "category";
+            static constexpr std::string_view FOLLOW_KEY = "follow";
+            static constexpr std::string_view CLEAR_KEY = "clear";
+            static constexpr std::string_view LINES_KEY = "lines";
+
         private:
             core::log_level mMinLevel = core::log_level::INFO;
             std::string mCategoryFilter = "";
+            console_query mMatched = {};                // the filter mMatches was made with (category, level)
+            std::vector<u64> mMatches = {};             // the matching lines' numbers, oldest first, from mMatchStart
+            console_record mLine = {};                  // the line being drawn, its strings reused frame to frame
+            std::array<char, 32> mCountText = {};       // "1234 entries"
+            std::array<char, core::LOG_TIME_LENGTH> mTimeText = {};     // the drawn line's time, "12:02:41.118"
+            usize mMatchStart = 0;
+            u64 mMatchedThrough = 0;                    // the newest line number the matches looked at
             u64 mNewestSeqShown = 0;
             u32 mLinesDrawn = 0;
             bool mAutoScroll = true;
+            bool mMatchesKnown = false;                 // mMatches holds the matches of mMatched's filter
 
         public:
             console_panel();
             ~console_panel() override;
 
         public:
-            void draw_contents(editor_context &context) override;
+            /// <summary>
+            /// The tab's badge: the console's warnings and errors since the last clear (console_buffer::warning_count),
+            /// in the play tone; none while there are none. The body begins at the window's edges
+            /// (kit::panel_shell::set_flush): the filter strip and the lines run across the panel.
+            /// </summary>
+            void decorate(editor_context &context, kit::panel_shell &shell) override;
 
+            void draw_contents(editor_context &context, kit::panel_shell &shell) override;
+
+            /// <summary>
+            /// The lines the last draw drew (the list's visible rows).
+            /// </summary>
             [[nodiscard]] u32 lines_drawn() const noexcept {
                 return mLinesDrawn;
             }
 
             /// <summary>
+            /// The lines the last draw listed: every line the ring holds that the filter matches.
+            /// </summary>
+            [[nodiscard]] usize lines_listed() const noexcept {
+                return mMatches.size() - mMatchStart;
+            }
+
+            /// <summary>
             /// The sequence number of the newest record the last draw listed (0 when it listed none). The panel
-            /// lists the newest matching records, so this follows console_buffer::last_seq() for unfiltered logs.
+            /// lists every matching record the ring holds, so this follows console_buffer::last_seq() for unfiltered
+            /// logs.
             /// </summary>
             [[nodiscard]] u64 newest_seq_shown() const noexcept {
                 return mNewestSeqShown;
@@ -48,5 +97,31 @@ namespace conjure::editor::ui {
             void set_min_level(core::log_level level) noexcept {
                 mMinLevel = level;
             }
+
+            /// <summary>
+            /// The category the lines are filtered by ("" for every category): a line is listed when its category is
+            /// exactly this.
+            /// </summary>
+            [[nodiscard]] const std::string &category_filter() const noexcept {
+                return mCategoryFilter;
+            }
+
+            /// <summary>
+            /// Sets the exact category the lines are filtered by; "" lists every category.
+            /// </summary>
+            void set_category_filter(std::string_view category) {
+                mCategoryFilter.assign(category);
+            }
+
+            /// <summary>
+            /// True while the list keeps to its newest line (Auto-scroll).
+            /// </summary>
+            [[nodiscard]] bool auto_scroll() const noexcept {
+                return mAutoScroll;
+            }
+
+        private:
+            void draw_strip(editor_context &context);
+            void refresh_matches(const console_buffer &console);
     };
 }

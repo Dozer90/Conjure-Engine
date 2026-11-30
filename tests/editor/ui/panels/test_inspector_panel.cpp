@@ -1,19 +1,403 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/log_capture.h"
+#include "conjure/testing/temp_directory.h"
+
 #include "editor_test_support.h"
 
+#include "kit/support/kit_test_support.h"
+#include "ui/draw_test_support.h"
+
 #include "conjure/core/json/document.h"
+#include "conjure/core/reflect/reflect.h"
+#include "conjure/core/uuid.h"
+#include "conjure/ecs/component.h"
+#include "conjure/ecs/component_registry.h"
+#include "conjure/editor/kit/kit.h"
+#include "conjure/editor/persist_list.h"
+#include "conjure/editor/play_controller.h"
+#include "conjure/editor/play_edit_log.h"
+#include "conjure/editor/selection_set.h"
+#include "conjure/editor/theme.h"
+#include "conjure/editor/theme_library.h"
+#include "conjure/editor/undo_stack.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/inspector_panel.h"
 #include "conjure/editor/ui/property_drawer.h"
+#include "conjure/engine/engine_context.h"
+#include "conjure/scene/components.h"
+#include "conjure/scene/scene_manager.h"
+#include "conjure/scripting/native_api.h"
+#include "conjure/scripting/script_class_registry.h"
+#include "conjure/scripting/script_runtime.h"
 
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <array>
+#include <filesystem>
+#include <fstream>
+#include <initializer_list>
+#include <iterator>
+#include <span>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
-// inspector_panel.h: the components of the primary selection through the property drawers.
+// inspector_panel.h: the components of the primary selection through the property drawers in the kit's property grid
+// (04b_editor_widget_kit.md 3.16.3, 3.16.5), and during play the pins and "changed in play" dots of play-mode persist
+// (04_editor.md 3.13), and the pinned list's reveal (04b 3.16.11).
+
+namespace inspector_test {
+
+    struct band {
+        conjure::f32 low = 0.0f;
+        conjure::f32 high = 1.0f;
+    };
+
+    /// <summary>
+    /// A component with a nested struct, a list of structs and a list of numbers, for the field paths of the pins.
+    /// </summary>
+    struct mixer {
+        conjure::f32 volume = 1.0f;
+        band tone = {};
+        std::array<band, 2> stages = {};
+        std::array<conjure::f32, 3> weights = {};
+    };
+}
+
+CONJURE_REFLECT_STRUCT(inspector_test::band, "test.inspector_band", CONJURE_FIELD(low), CONJURE_FIELD(high));
+CONJURE_REFLECT_STRUCT(inspector_test::mixer, "test.inspector_mixer",
+    CONJURE_FIELD(volume),
+    CONJURE_FIELD(tone),
+    CONJURE_FIELD(stages),
+    CONJURE_FIELD(weights));
+CONJURE_COMPONENT(inspector_test::mixer, "test.inspector_mixer");
 
 using namespace conjure;
 using namespace conjure::editor;
 using namespace conjure::editor::ui;
+
+namespace {
+    constexpr std::string_view TRANSFORM = "conjure.scene.local_transform";
+    constexpr std::string_view NAME = "conjure.scene.name";
+    constexpr std::string_view SPRITE = "conjure.renderer.sprite";
+    constexpr std::string_view LAYER = "conjure.scene.layer";
+    constexpr std::string_view MIXER = "test.inspector_mixer";
+    constexpr std::string_view SCRIPT = "conjure.scripting.script_component";
+    constexpr std::string_view SCRIPT_SECTION = "conjure.scripting.script_component[0]";
+    constexpr std::string_view POSITION_PATH = "conjure.scene.local_transform.position";
+
+    /// <summary>
+    /// The window the panel is drawn in: the mockup's inspector column, tall enough for every component the tests
+    /// add.
+    /// </summary>
+    constexpr ImVec2 PANEL_SIZE = ImVec2(340.0f, 1800.0f);
+
+    /// <summary>
+    /// update() and one frame of the panel in a window pinned at the origin, in a kit frame of the test's ui_kit, as
+    /// editor_layer brackets the workspace.
+    /// </summary>
+    void draw(
+      editor_test::headless_editor &editor,
+      inspector_panel &panel,
+      imgui_frame_scope &scope,
+      ImVec2 size = PANEL_SIZE
+    ) {
+        panel.update(editor.context());
+        scope.begin_frame();
+        {
+            const editor_test::kit_frame frame(editor.context());
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(size, ImGuiCond_Always);
+            panel.draw(editor.context());
+        }
+        scope.end_frame();
+    }
+
+    [[nodiscard]] math::vec2 display() noexcept {
+        return math::vec2(PANEL_SIZE.x + 400.0f, PANEL_SIZE.y + 200.0f);
+    }
+
+    [[nodiscard]] const kit::frame_record &record() {
+        REQUIRE(kit::current() != nullptr);
+        return kit::current()->record();
+    }
+
+    [[nodiscard]] std::string_view text_of(const kit::record_item &item) {
+        return record().text_of(item);
+    }
+
+    /// <summary>
+    /// The last frame's section of a key (its header), or nullptr.
+    /// </summary>
+    [[nodiscard]] const kit::record_item *section_of(std::string_view key) {
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kit::widget_kind::SECTION && record().key_of(item) == key) {
+                return &item;
+            }
+        }
+        return nullptr;
+    }
+
+    /// <summary>
+    /// The first item of a kind keyed 'key' in the section 'section' (after its header, before the next section's),
+    /// or nullptr.
+    /// </summary>
+    [[nodiscard]] const kit::record_item *in_section(
+      std::string_view section,
+      kit::widget_kind kind,
+      std::string_view key
+    ) {
+        bool inside = false;
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kit::widget_kind::SECTION) {
+                if (inside) {
+                    return nullptr;
+                }
+                inside = record().key_of(item) == section;
+                continue;
+            }
+            if (inside && item.kind == kind && record().key_of(item) == key) {
+                return &item;
+            }
+        }
+        return nullptr;
+    }
+
+    /// <summary>
+    /// The last frame's menu item of a key, or nullptr.
+    /// </summary>
+    [[nodiscard]] const kit::record_item *menu_item(std::string_view key) {
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kit::widget_kind::MENU_ITEM && record().key_of(item) == key) {
+                return &item;
+            }
+        }
+        return nullptr;
+    }
+
+    [[nodiscard]] const kit::record_item *row_in(std::string_view section, std::string_view row) {
+        return in_section(section, kit::widget_kind::PROPERTY_ROW, row);
+    }
+
+    /// <summary>
+    /// The nth item of a kind the last frame recorded inside 'area', or nullptr.
+    /// </summary>
+    [[nodiscard]] const kit::record_item *inside(kit::widget_kind kind, const kit::rect &area, usize nth = 0) {
+        for (const kit::record_item &item : record().items()) {
+            const bool within = item.bounds.min.x >= area.min.x - 0.5f && item.bounds.max.x <= area.max.x + 0.5f &&
+              item.bounds.min.y >= area.min.y - 0.5f && item.bounds.max.y <= area.max.y + 0.5f;
+            if (item.kind != kind || !within) {
+                continue;
+            }
+            if (nth == 0) {
+                return &item;
+            }
+            --nth;
+        }
+        return nullptr;
+    }
+
+    /// <summary>
+    /// The pin of a field's row, of a section's header, and the Entity pin button; 0 when not drawn.
+    /// </summary>
+    [[nodiscard]] u32 row_pin(std::string_view section, std::string_view row) {
+        const kit::record_item *found = row_in(section, row);
+        const kit::record_item *pin = found != nullptr ? inside(kit::widget_kind::PIN_TOGGLE, found->bounds) : nullptr;
+        return pin != nullptr ? pin->id : 0;
+    }
+
+    [[nodiscard]] u32 header_pin(std::string_view section) {
+        const kit::record_item *header = section_of(section);
+        if (header == nullptr) {
+            return 0;
+        }
+        const kit::record_item *pin = inside(kit::widget_kind::PIN_TOGGLE, header->bounds);
+        return pin != nullptr ? pin->id : 0;
+    }
+
+    [[nodiscard]] u32 entity_pin() {
+        const kit::record_item *button = record().find(inspector_panel::ENTITY_PIN_KEY);
+        return button != nullptr ? button->id : 0;
+    }
+
+    /// <summary>
+    /// The line token the fields of a row were drawn with (PERSIST for a persisted value).
+    /// </summary>
+    [[nodiscard]] kit::colour_token field_line(std::string_view section, std::string_view row) {
+        const kit::record_item *found = row_in(section, row);
+        REQUIRE(found != nullptr);
+        const kit::record_item *field = inside(kit::widget_kind::NUMBER_FIELD, found->bounds);
+        REQUIRE(field != nullptr);
+        return field->line;
+    }
+
+    /// <summary>
+    /// Clicks a widget by id (ImGui::ActivateItemByID) on the next frame, then draws one more so the activation ends.
+    /// Nothing for id 0 (a widget that is not drawn) but the two frames.
+    /// </summary>
+    void activate(editor_test::headless_editor &editor, inspector_panel &panel, imgui_frame_scope &scope, u32 id) {
+        if (id != 0) {
+            ImGui::ActivateItemByID(id);
+        }
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+    }
+
+    /// <summary>
+    /// A right click at a point: the pointer there for a frame, the right button down for one and up for one, then a
+    /// frame for the menu it opens to appear.
+    /// </summary>
+    void right_click(
+      editor_test::headless_editor &editor,
+      inspector_panel &panel,
+      imgui_frame_scope &scope,
+      const math::vec2 &at
+    ) {
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddMousePosEvent(at.x, at.y);
+        draw(editor, panel, scope);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw(editor, panel, scope);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        // The pointer leaves, so nothing stays hovered.
+        io.AddMousePosEvent(-1000.0f, -1000.0f);
+    }
+
+    [[nodiscard]] math::vec2 centre_of(const kit::record_item &item) {
+        return (item.bounds.min + item.bounds.max) * 0.5f;
+    }
+
+    /// <summary>
+    /// Clicks the menu item of a label in the open menu, the way keyboard navigation does.
+    /// </summary>
+    void click_menu_item(
+      editor_test::headless_editor &editor,
+      inspector_panel &panel,
+      imgui_frame_scope &scope,
+      std::string_view label
+    ) {
+        const kit::record_item *item = record().find(label);
+        REQUIRE(item != nullptr);
+        REQUIRE(item->kind == kit::widget_kind::MENU_ITEM);
+        activate(editor, panel, scope, item->id);
+    }
+
+    void select(editor_test::headless_editor &editor, const std::string &guid) {
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+    }
+
+    [[nodiscard]] core::uuid uuid_of(const std::string &guid) {
+        return core::uuid::parse(guid).value_or(core::uuid::null());
+    }
+
+    [[nodiscard]] std::span<const persist_entry> pins(editor_test::headless_editor &editor) {
+        return editor.context().play().persisted().entries();
+    }
+
+    void register_mixer(editor_test::headless_editor &editor) {
+        ecs::component_registry *components = editor.context().engine_context().components;
+        REQUIRE(components != nullptr);
+        CONJURE_REQUIRE_OK(components->register_component<inspector_test::mixer>());
+    }
+
+    /// <summary>
+    /// Makes a script class with integer fields known to the runtime, so play mode runs live instances of it.
+    /// </summary>
+    void register_script_class(
+      editor_test::headless_editor &editor,
+      std::string_view name,
+      std::initializer_list<std::string_view> fields
+    ) {
+        scripting::script_runtime *runtime = editor.context().scripting();
+        REQUIRE(runtime != nullptr);
+        scripting::script_class_info type = {};
+        type.fullName = std::string(name);
+        type.hash = scripting::script_name_hash(name);
+        for (const std::string_view field : fields) {
+            scripting::script_field_info info = {};
+            info.name = std::string(field);
+            info.hash = scripting::script_name_hash(field);
+            info.kind = scripting::script_field_kind::INT32;
+            info.defaultValue = core::json::document::parse("0").value();
+            type.fields.push_back(std::move(info));
+        }
+        type.sort_fields();
+        scripting::script_class_registry &classes = runtime->classes_mutable();
+        classes.begin_staging();
+        CONJURE_REQUIRE_OK(classes.stage_class(std::move(type)));
+        classes.commit_staging();
+    }
+
+    void move_to(editor_test::headless_editor &editor, const std::string &guid, f32 x, f32 y, f32 z) {
+        (void) editor.ok(
+          "entity.set_transform",
+          core::json::object({{"entity", guid}, {"position", core::json::array({x, y, z})}})
+        );
+    }
+
+    [[nodiscard]] core::json::document position_of(editor_test::headless_editor &editor, const std::string &guid) {
+        const core::json::document got =
+          editor.ok("component.get", core::json::object({{"entity", guid}, {"path", "transform.position"}}));
+        return core::json::document::from_value(got.root()["value"]);
+    }
+
+    [[nodiscard]] bool has_component(
+      editor_test::headless_editor &editor,
+      const std::string &guid,
+      std::string_view component
+    ) {
+        const core::json::document info = editor.ok("entity.get", core::json::object({{"entity", guid}}));
+        return info.root()["components"].contains(component);
+    }
+
+    /// <summary>
+    /// Types text into a field by id: activated for text input, the characters, then Enter; a frame each.
+    /// </summary>
+    void type_into(
+      editor_test::headless_editor &editor,
+      inspector_panel &panel,
+      imgui_frame_scope &scope,
+      u32 id,
+      const char *text
+    ) {
+        ImGui::ActivateItemByID(id);
+        ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        kit_test::type_text(text);
+        draw(editor, panel, scope);
+        kit_test::key(ImGuiKey_Enter, true);
+        draw(editor, panel, scope);
+        kit_test::key(ImGuiKey_Enter, false);
+        draw(editor, panel, scope);
+    }
+
+    /// <summary>
+    /// The text ImGui's clipboard hook last received in this context (installed per test).
+    /// </summary>
+    std::string gClipboard = {};
+
+    void capture_clipboard() {
+        gClipboard.clear();
+        ImGui::GetPlatformIO().Platform_SetClipboardTextFn = [](ImGuiContext *, const char *text) {
+            gClipboard = text != nullptr ? text : "";
+        };
+    }
+
+    /// <summary>
+    /// The content window the panel's body scrolls in.
+    /// </summary>
+    [[nodiscard]] const ImGuiWindow *content_window() {
+        const ImGuiWindow *found = editor_test::find_window_containing("Inspector/##panel_content");
+        REQUIRE(found != nullptr);
+        return found;
+    }
+}
 
 TEST_SUITE("editor/ui/panels/inspector_panel") {
 
@@ -23,17 +407,25 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(panel.title() == "Inspector");
         CHECK(panel.is_open());
         CHECK(panel.components_drawn() == 0);
+        CHECK(panel.fields_marked() == 0);
+        CHECK(panel.marker_reads() == 0);
+        CHECK_FALSE(panel.changed_in_play(TRANSFORM));
+        CHECK_FALSE(panel.reveal().pending());
+        CHECK(panel.reveal().highlighted() == 0);
     }
 
     TEST_CASE("inspector_panel - draws every component of the selected entity and nothing without a selection") {
         editor_test::headless_editor editor = {};
         property_drawer_registry drawers = {};
         inspector_panel panel(drawers);
-        imgui_frame_scope scope{};
-        scope.begin_frame();
-        panel.draw(editor.context());
-        scope.end_frame();
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
         CHECK(panel.components_drawn() == 0);
+        const kit::record_item *empty = record().find("empty");
+        REQUIRE(empty != nullptr);
+        CHECK(empty->kind == kit::widget_kind::EMPTY_STATE);
+        CHECK(text_of(*empty) == "Nothing selected.");
         const std::string guid = editor.create_entity("Inspected");
         (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "sprite"}}));
         (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "camera"}}));
@@ -45,18 +437,1901 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             {"fields", core::json::object({{"speed", 2.0f}})},
           })
         );
-        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        register_script_class(editor, "Game.Tuned", {"speed"});
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Tuned"}}));
+        select(editor, guid);
         const u64 revision = editor.context().revision();
-        scope.begin_frame();
-        panel.draw(editor.context());
-        scope.end_frame();
+        draw(editor, panel, scope);
         CHECK(panel.components_drawn() >= 4);
+        // A section per component, titled as people read it, the script's by its class with its namespace as tag.
+        REQUIRE(section_of(TRANSFORM) != nullptr);
+        CHECK(text_of(*section_of(TRANSFORM)) == "Transform");
+        REQUIRE(section_of(SPRITE) != nullptr);
+        CHECK(text_of(*section_of(SPRITE)) == "Sprite");
+        // A class the runtime does not know has no name in the component (its hash alone): the component's title.
+        REQUIRE(section_of(SCRIPT_SECTION) != nullptr);
+        CHECK(text_of(*section_of(SCRIPT_SECTION)) == "Script");
+        CHECK(inside(kit::widget_kind::LABEL, section_of(SCRIPT_SECTION)->bounds) == nullptr);
+        // A known one is titled by its class's own name, its namespace the tag.
+        const kit::record_item *tuned = section_of("conjure.scripting.script_component[1]");
+        REQUIRE(tuned != nullptr);
+        CHECK(text_of(*tuned) == "Tuned");
+        const kit::record_item *tag = inside(kit::widget_kind::LABEL, tuned->bounds);
+        REQUIRE(tag != nullptr);
+        CHECK(text_of(*tag) == "Game");
+        CHECK(tag->role == kit::type_role::MONO);
+        CHECK(tag->text == kit::colour_token::ACCENT);
         // Drawing never edits: the revision stays.
         CHECK(editor.context().revision() == revision);
         (void) editor.ok("entity.destroy", core::json::object({{"entity", guid}}));
-        scope.begin_frame();
-        panel.draw(editor.context());
-        scope.end_frame();
+        draw(editor, panel, scope);
         CHECK(panel.components_drawn() == 0);
+        // A selection that names an entity no longer there (set before the selection drops it): the panel says so.
+        editor.context().selection().set(std::vector<core::uuid>{uuid_of(guid)});
+        draw(editor, panel, scope);
+        CHECK(panel.components_drawn() == 0);
+        const kit::record_item *gone = record().find("empty");
+        REQUIRE(gone != nullptr);
+        CHECK(text_of(*gone) == "The selected entity no longer exists.");
+    }
+
+    TEST_CASE("inspector_panel - section headers draw their title in strong on head, in High contrast and Midnight") {
+        std::string_view name = "";
+        SUBCASE("High contrast") {
+            name = "High contrast";
+        }
+        SUBCASE("Midnight") {
+            name = "Midnight";
+        }
+        CAPTURE(name);
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        editor.context().themes().request(name);
+        REQUIRE(editor.context().themes().active().name == name);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const kit::record_item *header = section_of(TRANSFORM);
+        REQUIRE(header != nullptr);
+        CHECK(header->fill == kit::colour_token::HEAD);
+        CHECK(header->text == kit::colour_token::STRONG);
+        CHECK(header->role == kit::type_role::HEADING);
+        // The rows' labels are muted, beneath.
+        const kit::record_item *position = row_in(TRANSFORM, "/position");
+        REQUIRE(position != nullptr);
+        CHECK(position->text == kit::colour_token::MUTED);
+        CHECK(text_of(*position) == "Position");
+        // Collapsed, a header keeps its look and its rows go.
+        activate(editor, panel, scope, header->id);
+        REQUIRE(section_of(TRANSFORM) != nullptr);
+        CHECK(section_of(TRANSFORM)->fill == kit::colour_token::HEAD);
+        CHECK(row_in(TRANSFORM, "/position") == nullptr);
+    }
+
+    TEST_CASE("inspector_panel - the body spans the panel from edge to edge, its sections the mockup's geometry") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const ImGuiWindow *content = content_window();
+        const ImGuiWindow *window = content->ParentWindow;
+        REQUIRE(window != nullptr);
+        // No window padding (kit::panel_shell::set_flush): the content child begins at the window's inner edge.
+        CHECK(content->Pos.x == doctest::Approx(window->InnerRect.Min.x));
+        CHECK(content->Size.x == doctest::Approx(window->InnerRect.GetWidth()));
+        const kit::record_item *header = section_of(TRANSFORM);
+        REQUIRE(header != nullptr);
+        CHECK(header->bounds.min.x == doctest::Approx(content->Pos.x));
+        CHECK(header->bounds.height() == doctest::Approx(28.0f));
+        // A row's slots at 340 px less the scrollbar it may show: the label from 22, the pin column only in play.
+        const kit::record_item *position = row_in(TRANSFORM, "/position");
+        REQUIRE(position != nullptr);
+        CHECK(position->bounds.height() == doctest::Approx(22.0f));
+        CHECK(inside(kit::widget_kind::PIN_TOGGLE, position->bounds) == nullptr);
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // The entity block
+
+    TEST_CASE("inspector_panel - the entity block renames, switches the entity off and on, and shows its guid") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const kit::record_item *name = record().find("##name");
+        REQUIRE(name != nullptr);
+        CHECK(name->kind == kit::widget_kind::TEXT_FIELD);
+        CHECK(name->role == kit::type_role::TITLE);
+        CHECK(name->bounds.height() == doctest::Approx(26.0f));
+        CHECK(text_of(*name) == "Thing");
+        // The guid, in MONO_SMALL, after its word.
+        bool guidShown = false;
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kit::widget_kind::LABEL && text_of(item) == "guid " + guid) {
+                guidShown = item.role == kit::type_role::MONO_SMALL;
+            }
+        }
+        CHECK(guidShown);
+        // No Entity pin while editing: pins exist only in play.
+        CHECK(entity_pin() == 0);
+
+        type_into(editor, panel, scope, name->id, "Renamed");
+        const core::json::document info = editor.ok("entity.get", core::json::object({{"entity", guid}}));
+        CHECK(info.root()["name"].as_string() == "Renamed");
+        // The same name again is no rename (no entry in the history).
+        const usize entries = editor.context().undo().entries().size();
+        type_into(editor, panel, scope, record().find("##name")->id, "Renamed");
+        CHECK(editor.context().undo().entries().size() == entries);
+
+        const kit::record_item *enabled = record().find(inspector_panel::ENABLED_KEY);
+        REQUIRE(enabled != nullptr);
+        CHECK(enabled->kind == kit::widget_kind::CHECKBOX);
+        activate(editor, panel, scope, enabled->id);
+        CHECK_FALSE(editor.context().scene().is_enabled(editor.context().scene().find_guid(uuid_of(guid))));
+        activate(editor, panel, scope, record().find(inspector_panel::ENABLED_KEY)->id);
+        CHECK(editor.context().scene().is_enabled(editor.context().scene().find_guid(uuid_of(guid))));
+    }
+
+    TEST_CASE("inspector_panel - in play Tab goes from the checkbox to the name, then to the Entity pin at its right") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        (void) editor.ok("play.start");
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        // The keyboard in the panel's content: as a click on it would leave it.
+        panel.update(editor.context());
+        scope.begin_frame();
+        {
+            const editor_test::kit_frame frame(editor.context());
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(PANEL_SIZE, ImGuiCond_Always);
+            panel.draw(editor.context());
+            ImGui::FocusWindow(const_cast<ImGuiWindow *>(content_window()));
+        }
+        scope.end_frame();
+        draw(editor, panel, scope);
+        const u32 checkbox = record().find(inspector_panel::ENABLED_KEY)->id;
+        const u32 name = record().find("##name")->id;
+        const u32 pin = entity_pin();
+        REQUIRE(pin != 0);
+        const auto tab = [&] {
+            kit_test::key(ImGuiKey_Tab, true);
+            draw(editor, panel, scope);
+            kit_test::key(ImGuiKey_Tab, false);
+            draw(editor, panel, scope);
+        };
+        ImGuiContext &imgui = *ImGui::GetCurrentContext();
+        // Tab until the keyboard's cursor shows on the checkbox (the first Tab only shows the cursor where it is).
+        for (int press = 0; press < 12 && !(imgui.NavId == checkbox && imgui.NavCursorVisible); ++press) {
+            tab();
+        }
+        REQUIRE(imgui.NavId == checkbox);
+        REQUIRE(imgui.NavCursorVisible);
+        // Left to right as drawn: the name field, then the Entity pin at the row's right edge.
+        tab();
+        CHECK(imgui.NavId == name);
+        tab();
+        CHECK(imgui.NavId == pin);
+        // Focus alone, never an edit or a press: nothing was renamed or pinned.
+        CHECK(editor.context().play().persisted().empty());
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("regression - code sweep F525 an unfinished name edit never lands on the entity selected next") {
+        // The name field is one widget whatever the entity: an edit left open while another entity was selected (an
+        // agent's selection.set) committed its text into the next entity's name. It renames the entity it began on.
+        editor_test::headless_editor editor = {};
+        const std::string first = editor.create_entity("First");
+        const std::string second = editor.create_entity("Second");
+        select(editor, first);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        ImGui::ActivateItemByID(record().find("##name")->id);
+        ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        kit_test::type_text("Typed");
+        draw(editor, panel, scope);
+        // Another entity is selected while the edit is open, then the edit ends (Enter).
+        select(editor, second);
+        draw(editor, panel, scope);
+        kit_test::key(ImGuiKey_Enter, true);
+        draw(editor, panel, scope);
+        kit_test::key(ImGuiKey_Enter, false);
+        draw(editor, panel, scope);
+        const auto name_of = [&](const std::string &guid) {
+            const core::json::document info = editor.ok("entity.get", core::json::object({{"entity", guid}}));
+            return std::string(info.root()["name"].as_string());
+        };
+        CHECK(name_of(second) == "Second");
+        CHECK(name_of(first) == "Typed");
+        CHECK(text_of(*record().find("##name")) == "Second");
+        // Shown again, the first is as renamed, and nothing more is written to either.
+        select(editor, first);
+        const usize entries = editor.context().undo().entries().size();
+        for (int frame = 0; frame < 3; ++frame) {
+            draw(editor, panel, scope);
+        }
+        CHECK(text_of(*record().find("##name")) == "Typed");
+        CHECK(name_of(second) == "Second");
+        CHECK(editor.context().undo().entries().size() == entries);
+        // An edit cancelled with Escape renames nothing, and leaves no target for the next one.
+        ImGui::ActivateItemByID(record().find("##name")->id);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        kit_test::type_text("Dropped");
+        draw(editor, panel, scope);
+        kit_test::key(ImGuiKey_Escape, true);
+        draw(editor, panel, scope);
+        kit_test::key(ImGuiKey_Escape, false);
+        draw(editor, panel, scope);
+        CHECK(name_of(first) == "Typed");
+        select(editor, second);
+        draw(editor, panel, scope);
+        type_into(editor, panel, scope, record().find("##name")->id, "Renamed");
+        CHECK(name_of(second) == "Renamed");
+        CHECK(name_of(first) == "Typed");
+    }
+
+    TEST_CASE("inspector_panel - several selected show the one selected last and say so") {
+        editor_test::headless_editor editor = {};
+        const std::string first = editor.create_entity("First");
+        const std::string second = editor.create_entity("Second");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({first, second})}}));
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        bool noted = false;
+        for (const kit::record_item &item : record().items()) {
+            noted = noted || text_of(item) == "2 entities selected; showing the one selected last.";
+        }
+        CHECK(noted);
+        // The primary: the last of the selection's order.
+        REQUIRE(record().find("##name") != nullptr);
+        CHECK(text_of(*record().find("##name")) == "Second");
+        CHECK(editor.context().selection().primary() == uuid_of(second));
+        // One selected: no note.
+        select(editor, first);
+        draw(editor, panel, scope);
+        for (const kit::record_item &item : record().items()) {
+            CHECK(text_of(item).find("entities selected") == std::string_view::npos);
+        }
+    }
+
+    TEST_CASE("inspector_panel - a prefab instance's root shows its banner with Revert and Apply") {
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("Cell");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/cell"}}));
+        const std::string plain = editor.create_entity("Plain");
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        select(editor, plain);
+        draw(editor, panel, scope);
+        CHECK(record().find("prefab") == nullptr);
+        CHECK(record().find(inspector_panel::APPLY_PREFAB_KEY) == nullptr);
+
+        select(editor, root);
+        draw(editor, panel, scope);
+        const kit::record_item *banner = record().find("prefab");
+        REQUIRE(banner != nullptr);
+        CHECK(banner->kind == kit::widget_kind::OVERLAY);
+        CHECK(banner->fill == kit::colour_token::PREFAB_SOFT);
+        // Its spans: the word and the prefab's path, its folder and name without the extension, in the prefab's own
+        // colour (one hue in the banner, 3.16.12); no override count while the instance is as its prefab has it.
+        const kit::record_item *word = inside(kit::widget_kind::LABEL, banner->bounds, 0);
+        const kit::record_item *path = inside(kit::widget_kind::LABEL, banner->bounds, 1);
+        REQUIRE(word != nullptr);
+        REQUIRE(path != nullptr);
+        CHECK(text_of(*word) == "Prefab");
+        CHECK(text_of(*path) == "prefabs/cell");
+        CHECK(path->text == kit::colour_token::PREFAB);
+        CHECK(path->role == kit::type_role::MONO);
+        CHECK(inside(kit::widget_kind::LABEL, banner->bounds, 2) == nullptr);
+        // Open is left out: the editor cannot open a prefab for editing. Revert and Apply share the row, Revert first.
+        CHECK(record().find("prefab_open") == nullptr);
+        const kit::record_item *revert = record().find(inspector_panel::REVERT_PREFAB_KEY);
+        const kit::record_item *apply = record().find(inspector_panel::APPLY_PREFAB_KEY);
+        REQUIRE(revert != nullptr);
+        REQUIRE(apply != nullptr);
+        CHECK(text_of(*revert) == "Revert");
+        CHECK(text_of(*apply) == "Apply");
+        CHECK(apply->bounds.min.y >= banner->bounds.max.y);
+        CHECK(revert->bounds.min.y == doctest::Approx(apply->bounds.min.y));
+        CHECK(revert->bounds.max.x < apply->bounds.min.x);
+        CHECK(revert->bounds.width() == doctest::Approx(apply->bounds.width()));
+        CHECK(revert->bounds.min.x == doctest::Approx(banner->bounds.min.x));
+        CHECK(apply->bounds.max.x == doctest::Approx(banner->bounds.max.x));
+        // Nothing to revert: disabled.
+        CHECK(revert->has(kit::item_state_flags::DISABLED));
+        CHECK_FALSE(apply->has(kit::item_state_flags::DISABLED));
+
+        (void) editor.ok("entity.rename", core::json::object({{"entity", root}, {"name", "Renamed cell"}}));
+        const std::filesystem::path file = editor.project_directory() / "assets" / "prefabs" / "cell.prefab.json";
+        const std::string before = editor_test::read_text_file(file);
+        CHECK(before.find("Renamed cell") == std::string::npos);
+        activate(editor, panel, scope, apply->id);
+        CHECK(editor_test::read_text_file(file).find("Renamed cell") != std::string::npos);
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // Pins (D16)
+
+    TEST_CASE("inspector_panel - shows no pin and no change dot while editing") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(panel.fields_marked() == 0);
+        CHECK_FALSE(panel.changed_in_play(TRANSFORM));
+        CHECK(record().count(kit::widget_kind::PIN_TOGGLE) == 0);
+        CHECK(record().count(kit::widget_kind::DOT) == 0);
+        CHECK(entity_pin() == 0);
+        CHECK(pins(editor).empty());
+    }
+
+    TEST_CASE("inspector_panel - the entity, component and field pins pin and unpin through the play controller") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        (void) editor.ok("play.start");
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(panel.fields_marked() > 0);
+        REQUIRE(entity_pin() != 0);
+        REQUIRE(header_pin(TRANSFORM) != 0);
+        REQUIRE(row_pin(TRANSFORM, "/position") != 0);
+        const u64 revision = editor.context().revision();
+        editor.clear_events();
+
+        SUBCASE("the entity") {
+            activate(editor, panel, scope, entity_pin());
+            REQUIRE(pins(editor).size() == 1);
+            CHECK(pins(editor)[0].entity == uuid_of(guid));
+            CHECK(pins(editor)[0].scope == persist_scope::ENTITY);
+            CHECK_FALSE(pins(editor)[0].children);
+            CHECK(pins(editor)[0].clientId == 0);
+            // The Entity button is lit in the persist tone, its pin filled.
+            const kit::record_item *button = record().find(inspector_panel::ENTITY_PIN_KEY);
+            REQUIRE(button != nullptr);
+            CHECK(button->line == kit::colour_token::PERSIST);
+            // What the entity pin keeps, the component pin cannot pin or unpin on its own.
+            activate(editor, panel, scope, header_pin(TRANSFORM));
+            REQUIRE(pins(editor).size() == 1);
+            CHECK(pins(editor)[0].scope == persist_scope::ENTITY);
+            activate(editor, panel, scope, entity_pin());
+            CHECK(pins(editor).empty());
+        }
+        SUBCASE("a component") {
+            activate(editor, panel, scope, header_pin(TRANSFORM));
+            REQUIRE(pins(editor).size() == 1);
+            CHECK(pins(editor)[0].scope == persist_scope::COMPONENT);
+            CHECK(pins(editor)[0].component == TRANSFORM);
+            CHECK(pins(editor)[0].path.empty());
+            activate(editor, panel, scope, header_pin(TRANSFORM));
+            CHECK(pins(editor).empty());
+        }
+        SUBCASE("a field") {
+            activate(editor, panel, scope, row_pin(TRANSFORM, "/position"));
+            REQUIRE(pins(editor).size() == 1);
+            CHECK(pins(editor)[0].scope == persist_scope::FIELD);
+            CHECK(pins(editor)[0].component == TRANSFORM);
+            CHECK(pins(editor)[0].path == POSITION_PATH);
+            CHECK(pins(editor)[0].pointer == "/position");
+            // A component pin replaces the field pin inside it.
+            activate(editor, panel, scope, header_pin(TRANSFORM));
+            REQUIRE(pins(editor).size() == 1);
+            CHECK(pins(editor)[0].scope == persist_scope::COMPONENT);
+            activate(editor, panel, scope, header_pin(TRANSFORM));
+            activate(editor, panel, scope, row_pin(TRANSFORM, "/position"));
+            REQUIRE(pins(editor).size() == 1);
+            activate(editor, panel, scope, row_pin(TRANSFORM, "/position"));
+            CHECK(pins(editor).empty());
+        }
+        // Pins are UI state: announced, never a scene edit.
+        CHECK(editor.context().revision() == revision);
+        CHECK(editor.saw_event("persist.changed"));
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("inspector_panel - field pins pin nested members and list elements by their property path") {
+        editor_test::headless_editor editor = {};
+        register_mixer(editor);
+        const std::string guid = editor.create_entity("Mixer");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", std::string(MIXER)}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        (void) editor.ok("play.start");
+        draw(editor, panel, scope);
+        // Lists draw closed: open both, so their elements and their pins are drawn.
+        activate(editor, panel, scope, in_section(MIXER, kit::widget_kind::PROPERTY_GROUP, "/stages")->id);
+        activate(editor, panel, scope, in_section(MIXER, kit::widget_kind::PROPERTY_GROUP, "/weights")->id);
+
+        const std::string toneLow = "test.inspector_mixer.tone.low";
+        const std::string stage = "test.inspector_mixer.stages[1]";
+        const std::string stageHigh = "test.inspector_mixer.stages[1].high";
+        const std::string weight = "test.inspector_mixer.weights[2]";
+        activate(editor, panel, scope, row_pin(MIXER, "/tone/low"));
+        activate(editor, panel, scope, row_pin(MIXER, "/stages/1/high"));
+        activate(editor, panel, scope, row_pin(MIXER, "/weights/2"));
+        REQUIRE(pins(editor).size() == 3);
+        CHECK(pins(editor)[0].path == toneLow);
+        CHECK(pins(editor)[0].pointer == "/tone/low");
+        CHECK(pins(editor)[1].path == stageHigh);
+        CHECK(pins(editor)[1].pointer == "/stages/1/high");
+        CHECK(pins(editor)[2].path == weight);
+        CHECK(pins(editor)[2].pointer == "/weights/2");
+        for (const persist_entry &entry : pins(editor)) {
+            CHECK(entry.scope == persist_scope::FIELD);
+            CHECK(entry.component == MIXER);
+        }
+        // The element's own pin (a struct in a list, on its group's row) pins the element, which covers the member.
+        const kit::record_item *element = in_section(MIXER, kit::widget_kind::PROPERTY_GROUP, "/stages/1");
+        REQUIRE(element != nullptr);
+        const kit::record_item *elementPin = inside(kit::widget_kind::PIN_TOGGLE, element->bounds);
+        REQUIRE(elementPin != nullptr);
+        activate(editor, panel, scope, elementPin->id);
+        REQUIRE(pins(editor).size() == 3);
+        CHECK(pins(editor)[2].path == stage);
+        CHECK(pins(editor)[2].pointer == "/stages/1");
+        // A pin covered by the element's waits: it neither pins nor unpins.
+        activate(editor, panel, scope, row_pin(MIXER, "/stages/1/high"));
+        CHECK(pins(editor).size() == 3);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("inspector_panel - a pin on an entity created during play pins the whole entity and says so") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("play.start");
+        const std::string spawned = editor.create_entity("Spawned");
+        select(editor, spawned);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        bool noted = false;
+        for (const kit::record_item &item : record().items()) {
+            noted = noted || text_of(item) == "Created during play: a pin keeps the whole entity.";
+        }
+        CHECK(noted);
+        activate(editor, panel, scope, row_pin(TRANSFORM, "/position"));
+        REQUIRE(pins(editor).size() == 1);
+        CHECK(pins(editor)[0].scope == persist_scope::ENTITY);
+        CHECK(pins(editor)[0].entity == uuid_of(spawned));
+        // The entity pin keeps every field: they show the persisted mark.
+        draw(editor, panel, scope);
+        CHECK(field_line(TRANSFORM, "/position") == kit::colour_token::PERSIST);
+        CHECK(field_line(TRANSFORM, "/scale") == kit::colour_token::PERSIST);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("inspector_panel - the Entity pin's menu pins with children, unpins the entity or all on it") {
+        editor_test::headless_editor editor = {};
+        const std::string parent = editor.create_entity("Parent");
+        const std::string child = editor.create_entity("Child", parent);
+        (void) editor.ok("component.add", core::json::object({{"entity", parent}, {"type", "sprite"}}));
+        select(editor, parent);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        (void) editor.ok("play.start");
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto open_menu = [&]() {
+            const kit::record_item *button = record().find(inspector_panel::ENTITY_PIN_KEY);
+            REQUIRE(button != nullptr);
+            right_click(editor, panel, scope, centre_of(*button));
+            REQUIRE(record().find(inspector_panel::PIN_WITH_CHILDREN_ITEM) != nullptr);
+        };
+
+        SUBCASE("pin with children, which covers the child's pins") {
+            open_menu();
+            click_menu_item(editor, panel, scope, inspector_panel::PIN_WITH_CHILDREN_ITEM);
+            REQUIRE(pins(editor).size() == 1);
+            CHECK(pins(editor)[0].entity == uuid_of(parent));
+            CHECK(pins(editor)[0].scope == persist_scope::ENTITY);
+            CHECK(pins(editor)[0].children);
+            CHECK(pins(editor)[0].clientId == 0);
+            // The parent's pin keeps the child: the child's pins neither pin nor unpin.
+            select(editor, child);
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+            activate(editor, panel, scope, entity_pin());
+            activate(editor, panel, scope, header_pin(TRANSFORM));
+            activate(editor, panel, scope, row_pin(TRANSFORM, "/position"));
+            REQUIRE(pins(editor).size() == 1);
+            CHECK(pins(editor)[0].entity == uuid_of(parent));
+            // Its menu cannot pin it with children either.
+            open_menu();
+            click_menu_item(editor, panel, scope, inspector_panel::PIN_WITH_CHILDREN_ITEM);
+            REQUIRE(pins(editor).size() == 1);
+            CHECK(pins(editor)[0].entity == uuid_of(parent));
+        }
+        SUBCASE("unpin entity removes the entity pin") {
+            activate(editor, panel, scope, entity_pin());
+            REQUIRE(pins(editor).size() == 1);
+            open_menu();
+            click_menu_item(editor, panel, scope, inspector_panel::UNPIN_ENTITY_ITEM);
+            CHECK(pins(editor).empty());
+        }
+        SUBCASE("unpin entity does nothing without an entity pin") {
+            activate(editor, panel, scope, row_pin(TRANSFORM, "/position"));
+            REQUIRE(pins(editor).size() == 1);
+            open_menu();
+            click_menu_item(editor, panel, scope, inspector_panel::UNPIN_ENTITY_ITEM);
+            REQUIRE(pins(editor).size() == 1);
+            CHECK(pins(editor)[0].scope == persist_scope::FIELD);
+        }
+        SUBCASE("unpin everything on it removes field and component pins too") {
+            activate(editor, panel, scope, row_pin(TRANSFORM, "/position"));
+            activate(editor, panel, scope, header_pin(SPRITE));
+            REQUIRE(pins(editor).size() == 2);
+            open_menu();
+            click_menu_item(editor, panel, scope, inspector_panel::UNPIN_ALL_ITEM);
+            CHECK(pins(editor).empty());
+        }
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("regression - a disabled item of the Inspector's menus never acts, even when activated by id") {
+        // ImGui presses a disabled menu item on an activation by id (a navigation cursor left on it when it became
+        // disabled). The transform's Remove is disabled for good: pressed, it sent component.remove, which refuses the
+        // transform with a WARN.
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Kept");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "sprite"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        // A right click on a section's header opens its menu: Remove reaches an enabled item, and the sprite goes.
+        REQUIRE(has_component(editor, guid, SPRITE));
+        right_click(editor, panel, scope, centre_of(*section_of(SPRITE)));
+        const kit::record_item *remove = record().find(inspector_panel::REMOVE_ITEM);
+        REQUIRE(remove != nullptr);
+        activate(editor, panel, scope, remove->id);
+        CHECK_FALSE(has_component(editor, guid, SPRITE));
+        const u64 revision = editor.context().revision();
+        {
+            const testing::log_capture logs;
+            right_click(editor, panel, scope, centre_of(*section_of(TRANSFORM)));
+            const kit::record_item *disabled = record().find(inspector_panel::REMOVE_ITEM);
+            REQUIRE(disabled != nullptr);
+            CHECK(disabled->has(kit::item_state_flags::DISABLED));
+            activate(editor, panel, scope, disabled->id);
+            CHECK(logs.count(core::log_level::WARN) == 0);
+        }
+        CHECK(editor.context().revision() == revision);
+        CHECK(has_component(editor, guid, TRANSFORM));
+    }
+
+    TEST_CASE("inspector_panel - a section's menu copies its component as JSON") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Copied");
+        select(editor, guid);
+        move_to(editor, guid, 3.0f, 0.0f, 0.0f);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        capture_clipboard();
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        // Collapsed too: the menu reads the component for the copy.
+        activate(editor, panel, scope, section_of(TRANSFORM)->id);
+        REQUIRE(row_in(TRANSFORM, "/position") == nullptr);
+        right_click(editor, panel, scope, centre_of(*section_of(TRANSFORM)));
+        click_menu_item(editor, panel, scope, inspector_panel::COPY_JSON_ITEM);
+        const core::result<core::json::document> copied = core::json::document::parse(gClipboard);
+        REQUIRE(copied.has_value());
+        CHECK(copied.value().root()["position"][0].as_f32() == doctest::Approx(3.0f));
+    }
+
+    TEST_CASE("inspector_panel - a pinned value and what a wider pin keeps show the persisted mark") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        (void) editor.ok("play.start");
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(field_line(TRANSFORM, "/position") != kit::colour_token::PERSIST);
+        CHECK(field_line(TRANSFORM, "/scale") != kit::colour_token::PERSIST);
+
+        activate(editor, panel, scope, row_pin(TRANSFORM, "/position"));
+        CHECK(field_line(TRANSFORM, "/position") == kit::colour_token::PERSIST);
+        CHECK(field_line(TRANSFORM, "/scale") != kit::colour_token::PERSIST);
+        // The pinned row's pin shows it is pinned; the header's that pins inside keep part of the component.
+        CHECK(text_of(*record().find_id(row_pin(TRANSFORM, "/position"))).starts_with("Pinned"));
+        CHECK(text_of(*record().find_id(header_pin(TRANSFORM))).starts_with("Pins inside"));
+
+        activate(editor, panel, scope, header_pin(TRANSFORM));
+        CHECK(field_line(TRANSFORM, "/position") == kit::colour_token::PERSIST);
+        CHECK(field_line(TRANSFORM, "/scale") == kit::colour_token::PERSIST);
+        CHECK(text_of(*record().find_id(row_pin(TRANSFORM, "/scale"))).starts_with("Kept when play stops"));
+        activate(editor, panel, scope, header_pin(TRANSFORM));
+        CHECK(field_line(TRANSFORM, "/position") != kit::colour_token::PERSIST);
+
+        activate(editor, panel, scope, entity_pin());
+        CHECK(field_line(TRANSFORM, "/position") == kit::colour_token::PERSIST);
+        CHECK(field_line(TRANSFORM, "/scale") == kit::colour_token::PERSIST);
+        activate(editor, panel, scope, entity_pin());
+        CHECK(field_line(TRANSFORM, "/scale") != kit::colour_token::PERSIST);
+        (void) editor.ok("play.stop");
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // Changed in play
+
+    TEST_CASE("inspector_panel - the changed-in-play dot appears after a change during play, never while editing") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        const auto header_dot = [&]() {
+            const kit::record_item *header = section_of(TRANSFORM);
+            REQUIRE(header != nullptr);
+            return inside(kit::widget_kind::DOT, header->bounds) != nullptr;
+        };
+        const auto row_dot = [&](std::string_view row) {
+            const kit::record_item *found = row_in(TRANSFORM, row);
+            REQUIRE(found != nullptr);
+            return inside(kit::widget_kind::DOT, found->bounds) != nullptr;
+        };
+        move_to(editor, guid, 1.0f, 0.0f, 0.0f);
+        draw(editor, panel, scope);
+        CHECK_FALSE(panel.changed_in_play(TRANSFORM));
+        CHECK(record().count(kit::widget_kind::DOT) == 0);
+
+        (void) editor.ok("play.start");
+        draw(editor, panel, scope);
+        CHECK(panel.components_drawn() > 0);
+        CHECK_FALSE(panel.changed_in_play(TRANSFORM));
+        CHECK(record().count(kit::widget_kind::DOT) == 0);
+
+        const u64 revision = editor.context().revision();
+        move_to(editor, guid, 4.0f, 0.0f, 0.0f);
+        CHECK(editor.context().revision() != revision);
+        draw(editor, panel, scope);
+        CHECK(panel.changed_in_play(TRANSFORM));
+        // The open section's rows say what changed; its header repeats it only while they are hidden (3.16.12).
+        CHECK_FALSE(header_dot());
+        // Only what changed: the position's row, not the scale's, nor the name.
+        CHECK(row_dot("/position"));
+        CHECK_FALSE(row_dot("/scale"));
+        CHECK_FALSE(panel.changed_in_play(NAME));
+        const kit::record_item *dot = inside(kit::widget_kind::DOT, row_in(TRANSFORM, "/position")->bounds);
+        REQUIRE(dot != nullptr);
+        CHECK(dot->fill == kit::colour_token::PLAY);
+        activate(editor, panel, scope, section_of(TRANSFORM)->id);
+        draw(editor, panel, scope);
+        CHECK(header_dot());
+        activate(editor, panel, scope, section_of(TRANSFORM)->id);
+        draw(editor, panel, scope);
+        CHECK_FALSE(header_dot());
+
+        // Back to the value of before play: no dot.
+        move_to(editor, guid, 1.0f, 0.0f, 0.0f);
+        draw(editor, panel, scope);
+        CHECK_FALSE(panel.changed_in_play(TRANSFORM));
+        CHECK_FALSE(row_dot("/position"));
+
+        move_to(editor, guid, 5.0f, 0.0f, 0.0f);
+        (void) editor.ok("play.stop");
+        draw(editor, panel, scope);
+        CHECK_FALSE(panel.changed_in_play(TRANSFORM));
+        CHECK(record().count(kit::widget_kind::DOT) == 0);
+    }
+
+    TEST_CASE("inspector_panel - a component or an entity new in play counts as changed") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        (void) editor.ok("play.start");
+        draw(editor, panel, scope);
+        REQUIRE(record().count(kit::widget_kind::DOT) == 0);
+
+        SUBCASE("a component added during play") {
+            (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "sprite"}}));
+            draw(editor, panel, scope);
+            CHECK(panel.changed_in_play(SPRITE));
+            CHECK_FALSE(panel.changed_in_play(TRANSFORM));
+            REQUIRE(section_of(SPRITE) != nullptr);
+            // Open, every value of the new component is new in play: each row carries the dot, not the header.
+            CHECK(inside(kit::widget_kind::DOT, section_of(SPRITE)->bounds) == nullptr);
+            REQUIRE(row_in(SPRITE, "/size") != nullptr);
+            CHECK(inside(kit::widget_kind::DOT, row_in(SPRITE, "/size")->bounds) != nullptr);
+            // Collapsed, it is read for the marker alone, which still finds nothing of it in the snapshot, and the
+            // header shows the dot its hidden rows would.
+            activate(editor, panel, scope, section_of(SPRITE)->id);
+            move_to(editor, guid, 0.0f, 0.0f, 0.0f);
+            draw(editor, panel, scope);
+            CHECK(panel.marker_reads() > 0);
+            CHECK(panel.changed_in_play(SPRITE));
+            CHECK(inside(kit::widget_kind::DOT, section_of(SPRITE)->bounds) != nullptr);
+        }
+        SUBCASE("an entity created during play") {
+            const std::string spawned = editor.create_entity("Spawned");
+            select(editor, spawned);
+            draw(editor, panel, scope);
+            CHECK(panel.changed_in_play(TRANSFORM));
+            CHECK(panel.changed_in_play(NAME));
+            CHECK(record().count(kit::widget_kind::DOT) > 0);
+        }
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("inspector_panel - a draw that shows no entity leaves no change marker behind") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        (void) editor.ok("play.start");
+        move_to(editor, guid, 4.0f, 0.0f, 0.0f);
+        draw(editor, panel, scope);
+        REQUIRE(panel.changed_in_play(TRANSFORM));
+
+        SUBCASE("nothing selected, then stopped") {
+            (void) editor.ok("selection.clear");
+            draw(editor, panel, scope);
+            CHECK_FALSE(panel.changed_in_play(TRANSFORM));
+            (void) editor.ok("play.stop");
+            draw(editor, panel, scope);
+            CHECK_FALSE(panel.changed_in_play(TRANSFORM));
+        }
+        SUBCASE("the selected entity is gone") {
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", guid}}));
+            draw(editor, panel, scope);
+            CHECK_FALSE(panel.changed_in_play(TRANSFORM));
+            (void) editor.ok("play.stop");
+        }
+        // Selected again, the entity is marked anew.
+        select(editor, guid);
+        (void) editor.ok("play.start");
+        move_to(editor, guid, 6.0f, 0.0f, 0.0f);
+        draw(editor, panel, scope);
+        CHECK(panel.changed_in_play(TRANSFORM));
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("inspector_panel - a collapsed component shows its dot without drawing its fields, read once per key") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        (void) editor.ok("play.start");
+        draw(editor, panel, scope);
+        const u32 openFields = panel.fields_marked();
+        // The entity's own sections (its name, its guid) are collapsed until opened: read for their markers alone.
+        const u32 collapsedByDefault = panel.marker_reads();
+        CHECK(collapsedByDefault > 0);
+        activate(editor, panel, scope, section_of(TRANSFORM)->id);
+        CHECK(panel.fields_marked() < openFields);
+        CHECK_FALSE(panel.changed_in_play(TRANSFORM));
+        // The marker of the open section still holds: nothing moved the key, so collapsing reads nothing.
+        CHECK(panel.marker_reads() == collapsedByDefault);
+
+        move_to(editor, guid, 2.0f, 0.0f, 0.0f);
+        draw(editor, panel, scope);
+        CHECK(panel.changed_in_play(TRANSFORM));
+        CHECK(inside(kit::widget_kind::DOT, section_of(TRANSFORM)->bounds) != nullptr);
+        CHECK(panel.fields_marked() < openFields);
+        // The command moved the key: each collapsed section is read once for it.
+        const u32 reads = panel.marker_reads();
+        CHECK(reads == collapsedByDefault * 2 + 1);
+        // Nothing moved the key (no command, no pin, no simulated frame): no read.
+        draw(editor, panel, scope);
+        CHECK(panel.marker_reads() == reads);
+        // Paused frames do not simulate: still none.
+        (void) editor.ok("play.pause");
+        draw(editor, panel, scope);
+        const u32 paused = panel.marker_reads();
+        editor.pump(2);
+        draw(editor, panel, scope);
+        CHECK(panel.marker_reads() == paused);
+        // A simulated frame may have changed any value: read again.
+        (void) editor.ok("play.resume");
+        editor.pump(1);
+        draw(editor, panel, scope);
+        CHECK(panel.marker_reads() == paused + collapsedByDefault + 1);
+        CHECK(panel.changed_in_play(TRANSFORM));
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("inspector_panel - a running script shows no dot until play changes one of its fields") {
+        editor_test::headless_editor editor = {};
+        register_script_class(editor, "Game.Tuned", {"speed", "count"});
+        const std::string guid = editor.create_entity("Scripted");
+        // count is set while editing, speed keeps its class default: the snapshot's script holds count only.
+        (void) editor.ok(
+          "script.attach",
+          core::json::object({
+            {"entity", guid},
+            {"className", "Game.Tuned"},
+            {"fields", core::json::object({{"count", 2}})},
+          })
+        );
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        const core::json::document live =
+          editor.ok("component.get", core::json::object({{"entity", guid}, {"path", "script"}}));
+        // Running: started, and every field of the class.
+        REQUIRE(live.root()["value"]["scripts"][0]["started"].as_bool());
+        REQUIRE(live.root()["value"]["scripts"][0]["fields"].contains("speed"));
+        draw(editor, panel, scope);
+        CHECK_FALSE(panel.changed_in_play(SCRIPT));
+        REQUIRE(section_of(SCRIPT_SECTION) != nullptr);
+        CHECK(inside(kit::widget_kind::DOT, section_of(SCRIPT_SECTION)->bounds) == nullptr);
+        std::string_view changedRow = {};
+
+        SUBCASE("a field left at its class default") {
+            (void) editor.ok(
+              "component.set",
+              core::json::object({{"entity", guid}, {"path", "script.scripts[0].fields.speed"}, {"value", 7}})
+            );
+            changedRow = "/scripts/0/fields/speed";
+        }
+        SUBCASE("a field set while editing") {
+            (void) editor.ok(
+              "component.set",
+              core::json::object({{"entity", guid}, {"path", "script.scripts[0].fields.count"}, {"value", 3}})
+            );
+            changedRow = "/scripts/0/fields/count";
+        }
+        draw(editor, panel, scope);
+        CHECK(panel.changed_in_play(SCRIPT));
+        // Open, the section's header leaves the dot to its rows (3.16.12).
+        CHECK(inside(kit::widget_kind::DOT, section_of(SCRIPT_SECTION)->bounds) == nullptr);
+        // The field's own row shows it; its neighbour does not.
+        const kit::record_item *row = row_in(SCRIPT_SECTION, changedRow);
+        REQUIRE(row != nullptr);
+        CHECK(inside(kit::widget_kind::DOT, row->bounds) != nullptr);
+        const std::string_view other =
+          changedRow == "/scripts/0/fields/speed" ? "/scripts/0/fields/count" : "/scripts/0/fields/speed";
+        REQUIRE(row_in(SCRIPT_SECTION, other) != nullptr);
+        CHECK(inside(kit::widget_kind::DOT, row_in(SCRIPT_SECTION, other)->bounds) == nullptr);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("inspector_panel - a script's section shows its fields alone, each with its pin, and pins its values") {
+        editor_test::headless_editor editor = {};
+        register_script_class(editor, "Game.Tuned", {"speed"});
+        const std::string guid = editor.create_entity("Scripted");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Tuned"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        // The entry's class, hash and started flag are not values: no row, so no pin; its fields are.
+        const core::json::document live =
+          editor.ok("component.get", core::json::object({{"entity", guid}, {"path", "script"}}));
+        for (const std::string_view member : {"class", "hash", "started"}) {
+            CAPTURE(member);
+            REQUIRE(live.root()["value"]["scripts"][0].contains(member));
+            CHECK(row_in(SCRIPT_SECTION, std::string("/scripts/0/") + std::string(member)) == nullptr);
+        }
+        const std::string speed = std::string(SCRIPT) + ".scripts[0].fields.speed";
+        REQUIRE(row_pin(SCRIPT_SECTION, "/scripts/0/fields/speed") != 0);
+        activate(editor, panel, scope, row_pin(SCRIPT_SECTION, "/scripts/0/fields/speed"));
+        REQUIRE(pins(editor).size() == 1);
+        CHECK(pins(editor)[0].path == speed);
+        CHECK(pins(editor)[0].pointer == "/scripts/0/fields/speed");
+        // The section's pin keeps all of the script's values, which covers the field's.
+        activate(editor, panel, scope, header_pin(SCRIPT_SECTION));
+        REQUIRE(pins(editor).size() == 1);
+        CHECK(pins(editor)[0].path == std::string(SCRIPT) + ".scripts[0].fields");
+        CHECK(pins(editor)[0].pointer == "/scripts/0/fields");
+        CHECK(text_of(*record().find_id(row_pin(SCRIPT_SECTION, "/scripts/0/fields/speed"))).starts_with("Kept"));
+        activate(editor, panel, scope, header_pin(SCRIPT_SECTION));
+        CHECK(pins(editor).empty());
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("inspector_panel - a script's Remove removes that script alone, and the component with the last") {
+        editor_test::headless_editor editor = {};
+        register_script_class(editor, "Game.First", {"speed"});
+        register_script_class(editor, "Game.Second", {"count"});
+        const std::string guid = editor.create_entity("Scripted");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.First"}}));
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Second"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        REQUIRE(section_of("conjure.scripting.script_component[1]") != nullptr);
+        CHECK(text_of(*section_of("conjure.scripting.script_component[1]")) == "Second");
+        right_click(editor, panel, scope, centre_of(*section_of(SCRIPT_SECTION)));
+        click_menu_item(editor, panel, scope, inspector_panel::REMOVE_ITEM);
+        const core::json::document left =
+          editor.ok("component.get", core::json::object({{"entity", guid}, {"path", "script"}}));
+        REQUIRE(left.root()["value"]["scripts"].size() == 1);
+        CHECK(left.root()["value"]["scripts"][0]["class"].as_string() == "Game.Second");
+        draw(editor, panel, scope);
+        REQUIRE(section_of(SCRIPT_SECTION) != nullptr);
+        CHECK(section_of("conjure.scripting.script_component[1]") == nullptr);
+        right_click(editor, panel, scope, centre_of(*section_of(SCRIPT_SECTION)));
+        click_menu_item(editor, panel, scope, inspector_panel::REMOVE_ITEM);
+        CHECK_FALSE(has_component(editor, guid, SCRIPT));
+    }
+
+    TEST_CASE("inspector_panel - a script section's Copy as JSON copies that script alone, as a one-script component") {
+        editor_test::headless_editor editor = {};
+        register_script_class(editor, "Game.Mover", {"speed"});
+        register_script_class(editor, "Game.Tuned", {"count"});
+        const std::string guid = editor.create_entity("Scripted");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Mover"}}));
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Tuned"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        capture_clipboard();
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        constexpr std::string_view SECOND = "conjure.scripting.script_component[1]";
+        REQUIRE(section_of(SECOND) != nullptr);
+        right_click(editor, panel, scope, centre_of(*section_of(SECOND)));
+        click_menu_item(editor, panel, scope, inspector_panel::COPY_JSON_ITEM);
+        const core::result<core::json::document> copied = core::json::document::parse(gClipboard);
+        REQUIRE(copied.has_value());
+        REQUIRE(copied.value().root()["scripts"].size() == 1);
+        CHECK(copied.value().root()["scripts"][0]["class"].as_string() == "Game.Tuned");
+        // Still a value of the component: set back on the entity, it leaves that one script.
+        (void) editor.ok(
+          "component.set",
+          core::json::object({{"entity", guid}, {"path", "script"}, {"value", copied.value()}})
+        );
+        const core::json::document left =
+          editor.ok("component.get", core::json::object({{"entity", guid}, {"path", "script"}}));
+        REQUIRE(left.root()["value"]["scripts"].size() == 1);
+        CHECK(left.root()["value"]["scripts"][0]["class"].as_string() == "Game.Tuned");
+        // The first script's section copies the first alone.
+        draw(editor, panel, scope);
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Mover"}}));
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        right_click(editor, panel, scope, centre_of(*section_of(SCRIPT_SECTION)));
+        click_menu_item(editor, panel, scope, inspector_panel::COPY_JSON_ITEM);
+        const core::result<core::json::document> first = core::json::document::parse(gClipboard);
+        REQUIRE(first.has_value());
+        REQUIRE(first.value().root()["scripts"].size() == 1);
+        CHECK(first.value().root()["scripts"][0]["class"].as_string() == "Game.Tuned");
+    }
+
+    TEST_CASE("inspector_panel - the guid, parent and disabled components have no pins") {
+        editor_test::headless_editor editor = {};
+        const std::string parent = editor.create_entity("Parent");
+        const std::string guid = editor.create_entity("Child", parent);
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", guid}, {"enabled", false}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        (void) editor.ok("play.start");
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        // They belong to the entity, which its own pin pins: neither a header pin nor field pins.
+        constexpr std::string_view GUID = "conjure.scene.guid";
+        constexpr std::string_view PARENT = "conjure.scene.parent";
+        constexpr std::string_view DISABLED = "conjure.scene.disabled";
+        for (const std::string_view component : {GUID, PARENT, DISABLED}) {
+            CAPTURE(component);
+            // And they are drawn.
+            REQUIRE(section_of(component) != nullptr);
+            CHECK(header_pin(component) == 0);
+        }
+        // Collapsed until opened: open the ones whose rows the checks read.
+        for (const std::string_view component : {GUID, PARENT, NAME}) {
+            CHECK(row_in(component, "/value") == nullptr);
+            activate(editor, panel, scope, section_of(component)->id);
+        }
+        REQUIRE(row_in(GUID, "/value") != nullptr);
+        CHECK(row_pin(GUID, "/value") == 0);
+        REQUIRE(row_in(PARENT, "/value") != nullptr);
+        CHECK(row_pin(PARENT, "/value") == 0);
+        CHECK(row_pin(PARENT, "/siblingIndex") == 0);
+        CHECK(pins(editor).empty());
+        // The pins of the name component and its field are there.
+        CHECK(header_pin(NAME) != 0);
+        activate(editor, panel, scope, row_pin(NAME, "/value"));
+        CHECK(pins(editor).size() == 1);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("inspector_panel - the entity's own components follow the ones it was given, still drawn as sections") {
+        // 3.16.3: the panel opens on what the mockup shows under the entity block (Transform, Sprite, the script);
+        // the name, guid, parent link, disabled tag and prefab markers, which the entity block, the banner and the
+        // Hierarchy show, come after them and keep their sections (their edits and pins are the stock panel's).
+        editor_test::headless_editor editor = {};
+        const std::string parent = editor.create_entity("Parent");
+        const std::string guid = editor.create_entity("Child", parent);
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "sprite"}}));
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", guid}, {"enabled", false}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const kit::record_item *transform = section_of(TRANSFORM);
+        const kit::record_item *sprite = section_of(SPRITE);
+        REQUIRE(transform != nullptr);
+        REQUIRE(sprite != nullptr);
+        const kit::record_item *block = kit::current()->record().find(inspector_panel::ENTITY_BLOCK_KEY);
+        REQUIRE(block != nullptr);
+        // The first section right under the entity block and its line.
+        const f32 first = std::min(transform->bounds.min.y, sprite->bounds.min.y);
+        CHECK(first == doctest::Approx(block->bounds.max.y + 1.0f));
+        constexpr std::array<std::string_view, 4> OWN = {
+          NAME, "conjure.scene.guid", "conjure.scene.parent", "conjure.scene.disabled",
+        };
+        for (const std::string_view component : OWN) {
+            CAPTURE(component);
+            const kit::record_item *section = section_of(component);
+            REQUIRE(section != nullptr);
+            CHECK(section->bounds.min.y > transform->bounds.min.y);
+            CHECK(section->bounds.min.y > sprite->bounds.min.y);
+        }
+        CHECK(panel.components_drawn() == 6);
+    }
+
+    TEST_CASE("inspector_panel - the entity's own sections are collapsed until opened, and stay as they are left") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "layer"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        // The transform the entity was given is open; its own name, guid and layer are collapsed (the mockup shows
+        // none of them: the entity block does).
+        CHECK(row_in(TRANSFORM, "/position") != nullptr);
+        for (const std::string_view own : {NAME, std::string_view("conjure.scene.guid"), LAYER}) {
+            CAPTURE(own);
+            REQUIRE(section_of(own) != nullptr);
+            CHECK(row_in(own, "/value") == nullptr);
+            CHECK(row_in(own, "/index") == nullptr);
+        }
+        CHECK(section_of(LAYER)->bounds.min.y > section_of(TRANSFORM)->bounds.min.y);
+        // Opened, a section stays open, and another entity's opens the same.
+        activate(editor, panel, scope, section_of(NAME)->id);
+        REQUIRE(row_in(NAME, "/value") != nullptr);
+        draw(editor, panel, scope);
+        CHECK(row_in(NAME, "/value") != nullptr);
+        const std::string other = editor.create_entity("Other");
+        select(editor, other);
+        draw(editor, panel, scope);
+        CHECK(row_in(NAME, "/value") != nullptr);
+    }
+
+    TEST_CASE("inspector_panel - the Layer slot names the entity's layer and sets another through its component") {
+        editor_test::headless_editor editor = {};
+        editor.context().scene_manager().layers().set_name(0, core::string_id::intern("Default"));
+        editor.context().scene_manager().layers().set_name(3, core::string_id::intern("Water"));
+        const std::string guid = editor.create_entity("Thing");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        CHECK(inspector_panel::layer_text(editor.context(), 0) == "Layer: Default");
+        CHECK(inspector_panel::layer_text(editor.context(), 3) == "Layer: Water");
+        CHECK(inspector_panel::layer_text(editor.context(), 7) == "Layer: 7");
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        // On the guid's line, at its end: a ghost dropdown.
+        const kit::record_item *layer = record().find(inspector_panel::LAYER_KEY);
+        REQUIRE(layer != nullptr);
+        CHECK(text_of(*layer) == "Layer: Default");
+        CHECK(layer->kind == kit::widget_kind::BUTTON);
+        const kit::record_item *block = record().find(inspector_panel::ENTITY_BLOCK_KEY);
+        REQUIRE(block != nullptr);
+        CHECK(layer->bounds.max.x == doctest::Approx(block->bounds.max.x - 10.0f));
+        CHECK(layer->bounds.height() == doctest::Approx(22.0f));
+
+        // Its list names every layer; Water (3) adds the layer component, as the entity had none.
+        CHECK_FALSE(has_component(editor, guid, "conjure.scene.layer"));
+        const usize undoBefore = editor.context().undo().size();
+        activate(editor, panel, scope, layer->id);
+        const kit::record_item *water = nullptr;
+        usize rows = 0;
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind != kit::widget_kind::LIST_ROW) {
+                continue;
+            }
+            ++rows;
+            if (text_of(item).find("Water") != std::string_view::npos) {
+                water = &item;
+            }
+        }
+        CHECK(rows > 0);
+        REQUIRE(water != nullptr);
+        activate(editor, panel, scope, water->id);
+        CHECK(has_component(editor, guid, "conjure.scene.layer"));
+        CHECK(editor.scene().layer_of(editor.scene().find_guid(uuid_of(guid))) == 3);
+        CHECK(editor.context().undo().size() == undoBefore + 1);
+        draw(editor, panel, scope);
+        CHECK(text_of(*record().find(inspector_panel::LAYER_KEY)) == "Layer: Water");
+        // Undo takes the component away again, as the entity was.
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(has_component(editor, guid, "conjure.scene.layer"));
+        CHECK(editor.scene().layer_of(editor.scene().find_guid(uuid_of(guid))) == 0);
+    }
+
+    TEST_CASE("inspector_panel - the banner counts the overrides Revert drops, and Revert drops them as one undo") {
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("Cell");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/cell"}}));
+        select(editor, root);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        // Counted once for the revision, whatever the frames drawn.
+        const u32 counted = panel.override_counts();
+        draw(editor, panel, scope);
+        CHECK(panel.override_counts() == counted);
+        // An added component is an override; a new name is not (Revert keeps the root's name).
+        (void) editor.ok("component.add", core::json::object({{"entity", root}, {"type", "sprite"}}));
+        (void) editor.ok("entity.rename", core::json::object({{"entity", root}, {"name", "Renamed"}}));
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(panel.override_counts() > counted);
+        const kit::record_item *banner = record().find("prefab");
+        REQUIRE(banner != nullptr);
+        const kit::record_item *count = inside(kit::widget_kind::LABEL, banner->bounds, 2);
+        REQUIRE(count != nullptr);
+        CHECK(text_of(*count) == "1 override");
+        CHECK(count->text == kit::colour_token::MUTED);
+        CHECK(count->bounds.max.x <= banner->bounds.max.x);
+        const kit::record_item *revert = record().find(inspector_panel::REVERT_PREFAB_KEY);
+        REQUIRE(revert != nullptr);
+        CHECK_FALSE(revert->has(kit::item_state_flags::DISABLED));
+        const usize undoBefore = editor.context().undo().size();
+        activate(editor, panel, scope, revert->id);
+        CHECK_FALSE(has_component(editor, root, SPRITE));
+        CHECK(editor.scene().name_of(editor.scene().find_guid(uuid_of(root))).view() == "Renamed");
+        CHECK(editor.context().undo().size() == undoBefore + 1);
+        draw(editor, panel, scope);
+        CHECK(record().find(inspector_panel::REVERT_PREFAB_KEY)->has(kit::item_state_flags::DISABLED));
+        (void) editor.ok("history.undo");
+        CHECK(has_component(editor, root, SPRITE));
+    }
+
+    TEST_CASE("regression - phase4a data-4 the banner does not count its overrides every frame of play or of a drag") {
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("Cell");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/cell"}}));
+        (void) editor.ok("component.add", core::json::object({{"entity", root}, {"type", "sprite"}}));
+        select(editor, root);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto overrides_shown = [&] {
+            const kit::record_item *banner = record().find("prefab");
+            REQUIRE(banner != nullptr);
+            const kit::record_item *count = inside(kit::widget_kind::LABEL, banner->bounds, 2);
+            return count != nullptr ? std::string(text_of(*count)) : std::string();
+        };
+        CHECK(overrides_shown() == "1 override");
+        // A drag of 12 frames, a command each frame: no count while the revision moves, one once it held a frame.
+        const u32 beforeDrag = panel.override_counts();
+        for (int frame = 0; frame < 12; ++frame) {
+            (void) editor.ok("component.set", core::json::object({
+              {"entity", root},
+              {"path", "transform.position"},
+              {"value", core::json::array({static_cast<f32>(frame), 0.0f, 0.0f})},
+            }));
+            draw(editor, panel, scope);
+        }
+        CHECK(panel.override_counts() == beforeDrag);
+        draw(editor, panel, scope);
+        CHECK(panel.override_counts() == beforeDrag + 1);
+        draw(editor, panel, scope);
+        CHECK(panel.override_counts() == beforeDrag + 1);
+        // Playing: 60 simulated frames are counted at most every OVERRIDE_RECOUNT_FRAMES of them.
+        (void) editor.ok("play.start");
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const u32 beforePlay = panel.override_counts();
+        for (int frame = 0; frame < 60; ++frame) {
+            editor.context().play().tick();
+            draw(editor, panel, scope);
+        }
+        const u32 counted = panel.override_counts() - beforePlay;
+        CHECK(counted >= 60 / inspector_panel::OVERRIDE_RECOUNT_FRAMES - 1);
+        CHECK(counted <= 60 / inspector_panel::OVERRIDE_RECOUNT_FRAMES + 1);
+        CHECK(overrides_shown() == "1 override");
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("regression - phase4a data-5 a new version of the prefab asset is counted again without a command") {
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("Cell");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/cell"}}));
+        select(editor, root);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const u32 counted = panel.override_counts();
+        const scene::scene &scene = editor.scene();
+        const scene::prefab_instance *instance =
+          scene.world().get<scene::prefab_instance>(scene.find_guid(uuid_of(root)));
+        REQUIRE(instance != nullptr);
+        const u32 version = instance->prefab.version();
+        const u64 revision = editor.context().revision();
+        // The asset reloads (another tool wrote the file, a hot reload): its version moves, no command runs.
+        REQUIRE(editor.context().assets() != nullptr);
+        editor.context().assets()->reload(instance->prefab.id());
+        for (int frame = 0; frame < 50 && instance->prefab.version() == version; ++frame) {
+            editor.pump(1);
+        }
+        REQUIRE(instance->prefab.version() != version);
+        REQUIRE(editor.context().revision() == revision);
+        draw(editor, panel, scope);
+        CHECK(panel.override_counts() == counted + 1);
+        draw(editor, panel, scope);
+        CHECK(panel.override_counts() == counted + 1);
+    }
+
+    TEST_CASE("regression - phase4a data-8 the Layer slot sets the layer an entity already has, one undo step") {
+        editor_test::headless_editor editor = {};
+        editor.context().scene_manager().layers().set_name(3, core::string_id::intern("Water"));
+        const std::string guid = editor.create_entity("Thing");
+        (void) editor.ok(
+          "component.add",
+          core::json::object({{"entity", guid}, {"type", "layer"}, {"value", core::json::object({{"index", 2}})}})
+        );
+        REQUIRE(editor.scene().layer_of(editor.scene().find_guid(uuid_of(guid))) == 2);
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const kit::record_item *layer = record().find(inspector_panel::LAYER_KEY);
+        REQUIRE(layer != nullptr);
+        CHECK(text_of(*layer) == "Layer: 2");
+        const usize undoBefore = editor.context().undo().size();
+        const testing::log_capture logs;
+        activate(editor, panel, scope, layer->id);
+        const kit::record_item *water = nullptr;
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kit::widget_kind::LIST_ROW && text_of(item).find("Water") != std::string_view::npos) {
+                water = &item;
+            }
+        }
+        REQUIRE(water != nullptr);
+        activate(editor, panel, scope, water->id);
+        // Set on the component it has (component.add would refuse an existing one with a WARN): index 3, one step.
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        CHECK(editor.scene().layer_of(editor.scene().find_guid(uuid_of(guid))) == 3);
+        CHECK(editor.context().undo().size() == undoBefore + 1);
+        draw(editor, panel, scope);
+        CHECK(text_of(*record().find(inspector_panel::LAYER_KEY)) == "Layer: Water");
+        // Undo puts index 2 back and keeps the component.
+        (void) editor.ok("history.undo");
+        CHECK(has_component(editor, guid, LAYER));
+        CHECK(editor.scene().layer_of(editor.scene().find_guid(uuid_of(guid))) == 2);
+    }
+
+    TEST_CASE("regression - phase4a data-3 a script attached in play dots its rows, a field-less one its open header") {
+        editor_test::headless_editor editor = {};
+        register_script_class(editor, "Game.Mover", {"speed"});
+        register_script_class(editor, "Game.Counter", {"count"});
+        register_script_class(editor, "Game.Empty", {});
+        const std::string guid = editor.create_entity("Scripted");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Mover"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        // Attached in play (a field set): the second entry has no counterpart at play.start.
+        (void) editor.ok(
+          "script.attach",
+          core::json::object({
+            {"entity", guid},
+            {"className", "Game.Counter"},
+            {"fields", core::json::object({{"count", 5}})},
+          })
+        );
+        editor.pump(1);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        constexpr std::string_view SECOND = "conjure.scripting.script_component[1]";
+        constexpr std::string_view THIRD = "conjure.scripting.script_component[2]";
+        REQUIRE(section_of(SECOND) != nullptr);
+        // Its rows say it, so its open header does not; the first script, unchanged, says nothing.
+        const kit::record_item *count = row_in(SECOND, "/scripts/1/fields/count");
+        REQUIRE(count != nullptr);
+        CHECK(inside(kit::widget_kind::DOT, count->bounds) != nullptr);
+        CHECK(inside(kit::widget_kind::DOT, section_of(SECOND)->bounds) == nullptr);
+        REQUIRE(section_of(SCRIPT_SECTION) != nullptr);
+        CHECK(inside(kit::widget_kind::DOT, section_of(SCRIPT_SECTION)->bounds) == nullptr);
+        // A script of no fields attached in play: no row can say it, so the open header does.
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Empty"}}));
+        editor.pump(1);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        REQUIRE(section_of(THIRD) != nullptr);
+        CHECK(inside(kit::widget_kind::DOT, section_of(THIRD)->bounds) != nullptr);
+        (void) editor.ok("play.stop");
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // Editing
+
+    TEST_CASE("inspector_panel - a value typed in play is logged as the Inspector's, the UI's origin put back after") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Edited");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        (void) editor.ok("play.start");
+        (void) editor.ok("play.persist", core::json::object({{"entity", guid}, {"path", "transform.position"}}));
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const kit::record_item *position = row_in(TRANSFORM, "/position");
+        REQUIRE(position != nullptr);
+        const kit::record_item *x = inside(kit::widget_kind::NUMBER_FIELD, position->bounds);
+        REQUIRE(x != nullptr);
+        type_into(editor, panel, scope, x->id, "2.5");
+        CHECK(position_of(editor, guid).root()[0].as_f32() == doctest::Approx(2.5f));
+        REQUIRE(pins(editor).size() == 1);
+        CHECK(editor.context().play().changed_by(pins(editor)[0]) == edit_origin::INSPECTOR);
+        CHECK(editor.context().play().ui_origin() == edit_origin::EDITOR);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("inspector_panel - a typed value goes through component.set as one undo entry") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Edited");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const usize entries = editor.context().undo().entries().size();
+        const kit::record_item *position = row_in(TRANSFORM, "/position");
+        REQUIRE(position != nullptr);
+        const kit::record_item *x = inside(kit::widget_kind::NUMBER_FIELD, position->bounds);
+        REQUIRE(x != nullptr);
+        type_into(editor, panel, scope, x->id, "4.5");
+        CHECK(position_of(editor, guid).root()[0].as_f32() == doctest::Approx(4.5f));
+        CHECK(editor.context().undo().entries().size() == entries + 1);
+        (void) editor.ok("history.undo");
+        CHECK(position_of(editor, guid).root()[0].as_f32() == doctest::Approx(0.0f));
+    }
+
+    TEST_CASE("inspector_panel - a value's unfinished edit never writes into the entity selected next") {
+        // The fields of one component are the same rows for every entity: their ids are the entity's own, so an edit
+        // left open while another entity is selected does not end in the next one's component.
+        editor_test::headless_editor editor = {};
+        const std::string first = editor.create_entity("First");
+        const std::string second = editor.create_entity("Second");
+        select(editor, first);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const kit::record_item *x = inside(kit::widget_kind::NUMBER_FIELD, row_in(TRANSFORM, "/position")->bounds);
+        REQUIRE(x != nullptr);
+        const u32 firstField = x->id;
+        ImGui::ActivateItemByID(firstField);
+        ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        kit_test::type_text("9");
+        draw(editor, panel, scope);
+        select(editor, second);
+        draw(editor, panel, scope);
+        // The second's field is another widget: Enter there is no end of the first's edit.
+        const kit::rect secondRow = row_in(TRANSFORM, "/position")->bounds;
+        const kit::record_item *secondX = inside(kit::widget_kind::NUMBER_FIELD, secondRow);
+        REQUIRE(secondX != nullptr);
+        CHECK(secondX->id != firstField);
+        kit_test::key(ImGuiKey_Enter, true);
+        draw(editor, panel, scope);
+        kit_test::key(ImGuiKey_Enter, false);
+        draw(editor, panel, scope);
+        CHECK(position_of(editor, second).root()[0].as_f32() == doctest::Approx(0.0f));
+        // The rows' open state is shared all the same: collapsed for one entity, collapsed for the next.
+        activate(editor, panel, scope, section_of(TRANSFORM)->id);
+        select(editor, first);
+        draw(editor, panel, scope);
+        CHECK(row_in(TRANSFORM, "/position") == nullptr);
+        CHECK(position_of(editor, second).root()[0].as_f32() == doctest::Approx(0.0f));
+    }
+
+    TEST_CASE("inspector_panel - Add component lists the types the entity lacks, narrows them as typed, adds one") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const kit::record_item *button = record().find(inspector_panel::ADD_COMPONENT_KEY);
+        REQUIRE(button != nullptr);
+        CHECK(text_of(*button) == "Add component");
+        CHECK(button->bounds.height() == doctest::Approx(28.0f));
+        activate(editor, panel, scope, button->id);
+        // Every editable type the entity has not, by title, the transform it has not among them.
+        REQUIRE(menu_item(SPRITE) != nullptr);
+        CHECK(text_of(*menu_item(SPRITE)).starts_with("Sprite"));
+        CHECK(menu_item(TRANSFORM) == nullptr);
+        // The filter has the keyboard: what is typed narrows the list at once, by title or registered name.
+        const kit::record_item *filter = record().find("##filter");
+        REQUIRE(filter != nullptr);
+        CHECK(filter->kind == kit::widget_kind::SEARCH_FIELD);
+        kit_test::type_text("spri");
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        REQUIRE(menu_item(SPRITE) != nullptr);
+        CHECK(menu_item("conjure.renderer.camera") == nullptr);
+        activate(editor, panel, scope, menu_item(SPRITE)->id);
+        CHECK(has_component(editor, guid, SPRITE));
+        // A filter nothing matches says so.
+        activate(editor, panel, scope, record().find(inspector_panel::ADD_COMPONENT_KEY)->id);
+        kit_test::type_text("nothing-has-this-name");
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        bool said = false;
+        for (const kit::record_item &item : record().items()) {
+            said = said || text_of(item) == "No component matches.";
+        }
+        CHECK(said);
+    }
+
+    TEST_CASE("inspector_panel - Add component's rows run in the order of their titles, each type's name muted") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        // The bundled fonts: the rows' glyphs are drawn in their inks.
+        testing::temp_directory fonts = {};
+        uiKit.load_fonts(fonts.path());
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        activate(editor, panel, scope, record().find(inspector_panel::ADD_COMPONENT_KEY)->id);
+        draw(editor, panel, scope);
+        std::vector<kit::record_item> rows = {};
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kit::widget_kind::MENU_ITEM) {
+                rows.push_back(item);
+            }
+        }
+        REQUIRE(rows.size() > 3);
+        // Each row's text is its title, then its registered name (its key); the rows run in the order of the titles,
+        // the registered name breaking a tie.
+        const auto title_of = [&](const kit::record_item &row) {
+            const std::string text(text_of(row));
+            const std::string suffix = " " + std::string(record().key_of(row));
+            REQUIRE(text.size() > suffix.size());
+            REQUIRE(text.ends_with(suffix));
+            return text.substr(0, text.size() - suffix.size());
+        };
+        CHECK(title_of(*menu_item(SPRITE)) == "Sprite");
+        for (usize index = 1; index < rows.size(); ++index) {
+            const std::string registered(record().key_of(rows[index]));
+            const std::string before(record().key_of(rows[index - 1]));
+            CAPTURE(registered);
+            CAPTURE(before);
+            const std::string title = title_of(rows[index]);
+            const std::string titleBefore = title_of(rows[index - 1]);
+            CHECK((titleBefore < title || (titleBefore == title && before < registered)));
+        }
+        // The registered name, what tells two types of one title apart, is muted, never a faint hint (3.27 to 3.81:1
+        // on the popup's fill): no faint ink on any row.
+        REQUIRE(!ImGui::GetCurrentContext()->OpenPopupStack.empty());
+        const ImGuiWindow *popup = ImGui::GetCurrentContext()->OpenPopupStack.back().Window;
+        REQUIRE(popup != nullptr);
+        const kit::token_set &tokens = uiKit.kit().tokens();
+        const theme_colour faint = tokens.colour(kit::colour_token::FAINT);
+        const theme_colour muted = tokens.colour(kit::colour_token::MUTED);
+        REQUIRE(faint != muted);
+        const ImVec2 white = ImGui::GetIO().Fonts->TexUvWhitePixel;
+        const auto glyphs_in = [&](const theme_colour &colour, const kit::rect &area) {
+            usize count = 0;
+            for (const ImDrawVert &vertex : popup->DrawList->VtxBuffer) {
+                const bool inside = vertex.pos.x >= area.min.x && vertex.pos.x <= area.max.x &&
+                  vertex.pos.y >= area.min.y && vertex.pos.y <= area.max.y;
+                const bool glyph = vertex.uv.x != white.x || vertex.uv.y != white.y;
+                if (inside && glyph && vertex.col == IM_COL32(colour.r, colour.g, colour.b, colour.a)) {
+                    ++count;
+                }
+            }
+            return count;
+        };
+        for (const kit::record_item &row : rows) {
+            CAPTURE(record().key_of(row));
+            CHECK(glyphs_in(muted, row.bounds) > 0);
+            CHECK(glyphs_in(faint, row.bounds) == 0);
+        }
+        kit::close_current_popup();
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // The pinned list's reveal (04b 3.16.11, phase 3)
+
+    TEST_CASE("inspector_panel - reveal_pin opens a collapsed section, scrolls to the field and lights its row") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        for (const char *type : {"sprite", "camera"}) {
+            (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", type}}));
+        }
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        (void) editor.ok("play.start");
+        (void) editor.ok("play.persist", core::json::object({{"entity", guid}, {"path", "transform.position"}}));
+        const ImVec2 shortPanel = ImVec2(340.0f, 260.0f);
+        draw(editor, panel, scope, shortPanel);
+        // The transform collapsed, and the view scrolled to its end.
+        activate(editor, panel, scope, section_of(TRANSFORM)->id);
+        ImGui::SetScrollY(const_cast<ImGuiWindow *>(content_window()), 100000.0f);
+        draw(editor, panel, scope, shortPanel);
+        draw(editor, panel, scope, shortPanel);
+        REQUIRE(row_in(TRANSFORM, "/position") == nullptr);
+
+        panel.reveal_pin(pins(editor)[0]);
+        CHECK(panel.reveal().pending());
+        CHECK(panel.reveal().section() == TRANSFORM);
+        CHECK(panel.reveal().row() == "/position");
+        draw(editor, panel, scope, shortPanel);
+        draw(editor, panel, scope, shortPanel);
+        const kit::record_item *position = row_in(TRANSFORM, "/position");
+        REQUIRE(position != nullptr);
+        CHECK_FALSE(panel.reveal().pending());
+        CHECK(panel.reveal().highlighted() == position->id);
+        // In view, inside the scrolled content.
+        const ImGuiWindow *content = content_window();
+        CHECK(position->bounds.min.y >= content->InnerClipRect.Min.y - 0.5f);
+        CHECK(position->bounds.max.y <= content->InnerClipRect.Max.y + 0.5f);
+        // Lit in the persist tone, behind the row: a persistSoft band reaching past it.
+        const theme_colour band = uiKit.kit().tokens().colour(kit::colour_token::PERSIST_SOFT);
+        CHECK(kit_test::count_vertices(*content->DrawList, band) > 0);
+        // And the section stays open after.
+        for (int frame = 0; frame < 120; ++frame) {
+            draw(editor, panel, scope, shortPanel);
+        }
+        CHECK(row_in(TRANSFORM, "/position") != nullptr);
+        CHECK(panel.reveal().strength(position->id, ImGui::GetTime()) == 0.0f);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("inspector_panel - reveal_pin of a part of a value, an agent's position.x, lights the value's row") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        (void) editor.ok("play.start");
+        for (const char *path : {"transform.position.x", "transform.position[2]"}) {
+            CAPTURE(path);
+            (void) editor.ok("play.persist", core::json::object({{"entity", guid}, {"path", path}}));
+        }
+        const ImVec2 shortPanel = ImVec2(340.0f, 260.0f);
+        draw(editor, panel, scope, shortPanel);
+        // The transform collapsed: the reveal opens it on its way.
+        activate(editor, panel, scope, section_of(TRANSFORM)->id);
+        draw(editor, panel, scope, shortPanel);
+        REQUIRE(row_in(TRANSFORM, "/position") == nullptr);
+        REQUIRE(pins(editor).size() == 2);
+        for (const persist_entry &entry : pins(editor)) {
+            CAPTURE(entry.pointer);
+            REQUIRE(entry.pointer.starts_with("/position/"));
+            panel.reveal_pin(entry);
+            REQUIRE(panel.reveal().pending());
+            draw(editor, panel, scope, shortPanel);
+            draw(editor, panel, scope, shortPanel);
+            const kit::record_item *position = row_in(TRANSFORM, "/position");
+            REQUIRE(position != nullptr);
+            CHECK_FALSE(panel.reveal().pending());
+            CHECK(panel.reveal().highlighted() == position->id);
+            const theme_colour band = uiKit.kit().tokens().colour(kit::colour_token::PERSIST_SOFT);
+            CHECK(kit_test::count_vertices(*content_window()->DrawList, band) > 0);
+        }
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("inspector_panel - reveal_pin opens the groups on the way to a nested field") {
+        editor_test::headless_editor editor = {};
+        register_mixer(editor);
+        const std::string guid = editor.create_entity("Mixer");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", std::string(MIXER)}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        (void) editor.ok("play.start");
+        (void) editor.ok(
+          "play.persist",
+          core::json::object({{"entity", guid}, {"path", "test.inspector_mixer.stages[1].high"}})
+        );
+        draw(editor, panel, scope);
+        // The list draws closed.
+        REQUIRE(in_section(MIXER, kit::widget_kind::PROPERTY_GROUP, "/stages") != nullptr);
+        REQUIRE(row_in(MIXER, "/stages/1/high") == nullptr);
+        panel.reveal_pin(pins(editor)[0]);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const kit::record_item *high = row_in(MIXER, "/stages/1/high");
+        REQUIRE(high != nullptr);
+        CHECK(panel.reveal().highlighted() == high->id);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("inspector_panel - reveal_pin lights a component pin's header, an entity pin's block, a script's row") {
+        editor_test::headless_editor editor = {};
+        register_script_class(editor, "Game.Tuned", {"speed"});
+        const std::string guid = editor.create_entity("Thing");
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Tuned"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        (void) editor.ok("play.start");
+        editor.pump(1);
+        draw(editor, panel, scope);
+
+        SUBCASE("a component pin: its section's header") {
+            (void) editor.ok("play.persist", core::json::object({{"entity", guid}, {"component", "transform"}}));
+            panel.reveal_pin(pins(editor)[0]);
+            draw(editor, panel, scope);
+            REQUIRE(section_of(TRANSFORM) != nullptr);
+            CHECK(panel.reveal().highlighted() == section_of(TRANSFORM)->id);
+        }
+        SUBCASE("an entity pin: the entity block") {
+            (void) editor.ok("play.persist", core::json::object({{"entity", guid}}));
+            panel.reveal_pin(pins(editor)[0]);
+            draw(editor, panel, scope);
+            const kit::record_item *block = record().find(inspector_panel::ENTITY_BLOCK_KEY);
+            REQUIRE(block != nullptr);
+            CHECK(panel.reveal().highlighted() == block->id);
+            const theme_colour band = uiKit.kit().tokens().colour(kit::colour_token::PERSIST_SOFT);
+            CHECK(kit_test::count_vertices(*content_window()->DrawList, band) > 0);
+        }
+        SUBCASE("a script's field: its row in the script's section") {
+            (void) editor.ok(
+              "play.persist",
+              core::json::object({{"entity", guid}, {"path", "script.scripts[0].fields.speed"}})
+            );
+            panel.reveal_pin(pins(editor)[0]);
+            CHECK(panel.reveal().section() == SCRIPT_SECTION);
+            draw(editor, panel, scope);
+            const kit::record_item *speed = row_in(SCRIPT_SECTION, "/scripts/0/fields/speed");
+            REQUIRE(speed != nullptr);
+            CHECK(panel.reveal().highlighted() == speed->id);
+        }
+        SUBCASE("a script's values: its section's header") {
+            (void) editor.ok(
+              "play.persist",
+              core::json::object({{"entity", guid}, {"path", "script.scripts[0].fields"}})
+            );
+            panel.reveal_pin(pins(editor)[0]);
+            CHECK(panel.reveal().row().empty());
+            draw(editor, panel, scope);
+            CHECK(panel.reveal().highlighted() == section_of(SCRIPT_SECTION)->id);
+        }
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("inspector_panel - a reveal its draw does not meet is dropped, lighting nothing") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        persist_entry missing = {};
+        missing.entity = uuid_of(guid);
+        missing.scope = persist_scope::FIELD;
+        missing.component = std::string(SPRITE);
+        missing.path = "conjure.renderer.sprite.colour";
+        missing.pointer = "/colour";
+        panel.reveal_pin(missing);
+        for (u32 frame = 0; frame < kit::REVEAL_PATIENCE; ++frame) {
+            CHECK(panel.reveal().pending());
+            draw(editor, panel, scope);
+        }
+        CHECK_FALSE(panel.reveal().pending());
+        CHECK(panel.reveal().highlighted() == 0);
+    }
+
+    TEST_CASE("inspector_panel - section_key is the registered name, a script entry's its index") {
+        CHECK(inspector_panel::section_key(TRANSFORM, "/position") == TRANSFORM);
+        CHECK(inspector_panel::section_key(TRANSFORM, "") == TRANSFORM);
+        CHECK(inspector_panel::section_key(SCRIPT, "/scripts/2/fields/speed") == std::string(SCRIPT) + "[2]");
+        CHECK(inspector_panel::section_key(SCRIPT, "/scripts/12") == std::string(SCRIPT) + "[12]");
+        // Outside every entry (the component, a malformed pointer): the first.
+        CHECK(inspector_panel::section_key(SCRIPT, "") == SCRIPT_SECTION);
+        CHECK(inspector_panel::section_key(SCRIPT, "/scripts/x/fields") == SCRIPT_SECTION);
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // Enforcement (04b 3.16.7)
+
+    TEST_CASE("inspector_panel - zero canary and zero stock items in six themes at 100 and 150 %, during play "
+      "[kit_conformance]") {
+        editor_test::headless_editor editor = {};
+        register_mixer(editor);
+        register_script_class(editor, "Game.Tuned", {"speed"});
+        const std::string root = editor.create_entity("Cell");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/sweep"}}));
+        for (const std::string_view type : {"sprite", "camera", "test.inspector_mixer"}) {
+            (void) editor.ok("component.add", core::json::object({{"entity", root}, {"type", std::string(type)}}));
+        }
+        (void) editor.ok("script.attach", core::json::object({{"entity", root}, {"className", "Game.Tuned"}}));
+        const std::string other = editor.create_entity("Other");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({root, other})}}));
+        (void) editor.ok("play.start");
+        (void) editor.ok("play.persist", core::json::object({{"entity", root}, {"path", "transform.position"}}));
+        move_to(editor, root, 2.0f, 0.0f, 0.0f);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(math::vec2(1200.0f, 2400.0f));
+        editor_test::ui_kit uiKit;
+        kit_test::kit_probe_scope probe;
+        constexpr std::array<std::string_view, 6> THEMES = {
+            "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
+        };
+        for (const std::string_view theme : THEMES) {
+            for (const f32 uiScale : {1.0f, 1.5f}) {
+                CAPTURE(theme);
+                CAPTURE(uiScale);
+                editor.context().themes().request(theme);
+                uiKit.kit().apply_theme(editor.context().themes().active(), uiScale);
+                draw(editor, panel, scope, ImVec2(510.0f, 2200.0f));
+                probe.reset();
+                draw(editor, panel, scope, ImVec2(510.0f, 2200.0f));
+                CHECK(probe.stock_items() == 0);
+                CHECK(probe.kit_items() > 0);
+                CHECK(kit_test::canary_vertices() == 0);
+                CHECK(uiKit.kit().canary_warnings() == 0);
+            }
+        }
+        (void) editor.ok("play.stop");
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // The whole flow
+
+    TEST_CASE("inspector_panel - a field pinned in the inspector during play is kept at stop as one undo entry") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        const usize entries = editor.context().undo().entries().size();
+        (void) editor.ok("play.start");
+        draw(editor, panel, scope);
+        activate(editor, panel, scope, row_pin(TRANSFORM, "/position"));
+        REQUIRE(pins(editor).size() == 1);
+        move_to(editor, guid, 3.0f, 2.0f, 1.0f);
+        const core::json::document stopped = editor.ok("play.stop");
+        CHECK(stopped.root()["applied"].as_u64() == 1);
+        CHECK(position_of(editor, guid).root()[0].as_f32() == doctest::Approx(3.0f));
+        CHECK(position_of(editor, guid).root()[1].as_f32() == doctest::Approx(2.0f));
+        const std::vector<const undo_entry *> history = editor.context().undo().entries();
+        REQUIRE(history.size() == entries + 1);
+        CHECK(history.back()->label == "Persist from play (1)");
+        (void) editor.ok("history.undo");
+        CHECK(position_of(editor, guid).root()[0].as_f32() == doctest::Approx(0.0f));
+        draw(editor, panel, scope);
+        CHECK(panel.fields_marked() == 0);
     }
 }

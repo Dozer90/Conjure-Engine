@@ -1,0 +1,103 @@
+#include "conjure/testing/doctest.h"
+
+#include "ui/panel_test_support.h"
+
+#include <imgui_internal.h>
+
+namespace editor_ui_test {
+
+    conjure::math::vec2 display_size() noexcept {
+        return conjure::math::vec2(PANEL_SIZE.x + 200.0f, PANEL_SIZE.y + 200.0f);
+    }
+
+    void draw_panel(
+      editor_test::headless_editor &editor,
+      conjure::editor::ui::editor_panel &panel,
+      conjure::editor::ui::imgui_frame_scope &scope
+    ) {
+        panel.update(editor.context());
+        scope.begin_frame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(PANEL_SIZE, ImGuiCond_Always);
+        panel.draw(editor.context());
+        scope.end_frame();
+    }
+
+    ImGuiID item_id(std::string_view window, std::initializer_list<id_part> parts, const char *label) {
+        const ImGuiWindow *found = ImGui::FindWindowByName(std::string(window).c_str());
+        REQUIRE(found != nullptr);
+        ImGuiID seed = found->ID;
+        for (const id_part &part : parts) {
+            if (const std::string_view *text = std::get_if<std::string_view>(&part); text != nullptr) {
+                seed = ImHashStr(text->data(), text->size(), seed);
+            } else {
+                const int number = std::get<int>(part);
+                seed = ImHashData(&number, sizeof(number), seed);
+            }
+        }
+        return ImHashStr(label, 0, seed);
+    }
+
+    void activate(
+      editor_test::headless_editor &editor,
+      conjure::editor::ui::editor_panel &panel,
+      conjure::editor::ui::imgui_frame_scope &scope,
+      ImGuiID id
+    ) {
+        ImGui::ActivateItemByID(id);
+        draw_panel(editor, panel, scope);
+        draw_panel(editor, panel, scope);
+    }
+
+    void set_tree_open(std::string_view window, ImGuiID id, bool open) {
+        ImGuiWindow *found = ImGui::FindWindowByName(std::string(window).c_str());
+        REQUIRE(found != nullptr);
+        found->StateStorage.SetInt(id, open ? 1 : 0);
+    }
+
+    conjure::usize vertices_coloured(std::string_view window, ImU32 colour) {
+        conjure::usize count = 0;
+        for (const ImGuiWindow *candidate : ImGui::GetCurrentContext()->Windows) {
+            const std::string_view name = candidate->Name;
+            const bool inside = name == window || (name.starts_with(window) && name.size() > window.size() &&
+              name[window.size()] == '/');
+            if (!inside || candidate->DrawList == nullptr) {
+                continue;
+            }
+            for (const ImDrawVert &vertex : candidate->DrawList->VtxBuffer) {
+                if (vertex.col == colour) {
+                    ++count;
+                }
+            }
+        }
+        return count;
+    }
+
+    ImU32 packed(const conjure::editor::theme_colour &colour) noexcept {
+        return IM_COL32(colour.r, colour.g, colour.b, colour.a);
+    }
+
+    std::string shown_text(
+      editor_test::headless_editor &editor,
+      conjure::editor::ui::editor_panel &panel,
+      conjure::editor::ui::imgui_frame_scope &scope
+    ) {
+        // A frame first, so the capture sees a settled layout.
+        draw_panel(editor, panel, scope);
+        panel.update(editor.context());
+        scope.begin_frame();
+        ImGui::Begin("##log");
+        ImGui::LogToBuffer();
+        // End() finishes (and clears) a log begun in its window; detached from it, the log runs on through the
+        // panel's window until LogFinish below.
+        ImGui::GetCurrentContext()->LogWindow = nullptr;
+        ImGui::End();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(PANEL_SIZE, ImGuiCond_Always);
+        panel.draw(editor.context());
+        const std::string text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+        ImGui::LogFinish();
+        scope.end_frame();
+        return text;
+    }
+}

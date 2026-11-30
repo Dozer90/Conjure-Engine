@@ -258,4 +258,54 @@ TEST_SUITE("editor/undo_stack") {
         CHECK(stack.size() == 1);
         CHECK_FALSE(stack.has_transaction(4));
     }
+
+    TEST_CASE("undo_stack - revision counts every change of the entries or the cursor, an eviction at the cap too") {
+        undo_stack stack = {};
+        u64 last = stack.revision();
+        const auto changed = [&]() {
+            const bool moved = stack.revision() != last;
+            last = stack.revision();
+            return moved;
+        };
+        record_simple(stack, "first");
+        CHECK(changed());
+        // A record coalesced into the top entry changes it.
+        record_simple(stack, "drag", 1, 7);
+        CHECK(changed());
+        record_simple(stack, "drag", 1, 7);
+        CHECK(stack.size() == 2);
+        CHECK(changed());
+        CHECK(stack.pop_for_undo().has_value());
+        CHECK(changed());
+        CHECK(stack.pop_for_redo().has_value());
+        CHECK(changed());
+        // Nothing to redo, a record while frozen, an open transaction's record: no change.
+        CHECK_FALSE(stack.pop_for_redo().has_value());
+        stack.set_frozen(true);
+        record_simple(stack, "frozen");
+        stack.set_frozen(false);
+        CONJURE_REQUIRE_OK(stack.begin_transaction("batch", 2));
+        record_simple(stack, "inside", 2);
+        CHECK_FALSE(changed());
+        CONJURE_REQUIRE_OK(stack.end_transaction(2));
+        CHECK(changed());
+        // At the depth cap an edit evicts the oldest entry: the size and the cursor stay, the revision moves.
+        stack.set_max_depth(stack.size());
+        CHECK_FALSE(changed());
+        const usize size = stack.size();
+        const usize cursor = stack.cursor();
+        record_simple(stack, "at the cap");
+        CHECK(stack.size() == size);
+        CHECK(stack.cursor() == cursor);
+        CHECK(changed());
+        CHECK(stack.discard_at_cursor(false));
+        CHECK(changed());
+        // A lower cap evicts the oldest entries with no push.
+        REQUIRE(stack.size() > 1);
+        stack.set_max_depth(1);
+        CHECK(stack.size() == 1);
+        CHECK(changed());
+        stack.clear();
+        CHECK(changed());
+    }
 }

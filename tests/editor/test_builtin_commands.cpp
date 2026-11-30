@@ -22,6 +22,7 @@
 #include "conjure/engine/engine_context.h"
 
 #include <array>
+#include <chrono>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,7 +36,9 @@ namespace {
     constexpr std::string_view EXPECTED_COMMANDS[] = {
         "session.hello", "session.subscribe", "session.ping",
         "editor.schema", "editor.state", "editor.batch", "editor.begin_transaction", "editor.end_transaction",
-        "editor.wait_frames", "editor.exec_file", "editor.quit",
+        "editor.wait_frames", "editor.exec_file", "editor.quit", "editor.layout.reset",
+        "editor.theme.list", "editor.theme.get", "editor.theme.set", "editor.theme.save", "editor.theme.delete",
+        "editor.preferences.get", "editor.preferences.set",
         "history.undo", "history.redo", "history.list", "history.clear",
         "console.read", "console.clear",
         "project.create", "project.open", "project.save", "project.info", "project.list_scenes", "project.set_settings",
@@ -48,10 +51,11 @@ namespace {
         "component.add", "component.remove", "component.set", "component.set_many", "component.get", "component.list",
         "asset.import", "asset.list", "asset.info", "asset.create_folder", "asset.delete", "asset.reimport",
         "asset.create_material", "asset.set", "asset.restore",
-        "prefab.create", "prefab.instantiate", "prefab.apply", "prefab.unpack",
+        "prefab.create", "prefab.instantiate", "prefab.apply", "prefab.revert", "prefab.unpack",
         "script.create", "script.read", "script.write", "script.delete", "script.list", "script.compile",
         "script.reload", "script.gc", "script.attach",
         "play.start", "play.stop", "play.pause", "play.resume", "play.step", "play.state",
+        "play.persist", "play.unpersist", "play.persisted",
         "input.inject", "input.clear",
         "view.screenshot", "view.set_camera", "view.get_camera", "view.focus", "view.pick", "view.mode",
         "view.set_mode", "view.debug_draw",
@@ -115,11 +119,11 @@ TEST_SUITE("editor/builtin_commands") {
     TEST_CASE("register_builtin_commands - the asynchronous commands are exactly the ones the design lists") {
         command_registry registry = {};
         register_builtin_commands(registry);
-        const std::array<std::string_view, 10> asynchronous = {
+        const std::array<std::string_view, 11> asynchronous = {
             "editor.wait_frames", "editor.exec_file", "project.export", "script.compile", "play.step",
             "view.screenshot",
             "module.build",
-            "prefab.create", "prefab.instantiate", "prefab.apply",
+            "prefab.create", "prefab.instantiate", "prefab.apply", "prefab.revert",
         };
         for (const command_descriptor *descriptor : registry.descriptors()) {
             bool expected = false;
@@ -134,7 +138,9 @@ TEST_SUITE("editor/builtin_commands") {
               "batchable") {
         command_registry registry = {};
         register_builtin_commands(registry);
-        const std::array<std::string_view, 3> batchable = {"prefab.create", "prefab.instantiate", "prefab.apply"};
+        const std::array<std::string_view, 4> batchable = {
+            "prefab.create", "prefab.instantiate", "prefab.apply", "prefab.revert",
+        };
         for (const command_descriptor *descriptor : registry.descriptors()) {
             bool expected = false;
             for (const std::string_view name : batchable) {
@@ -192,6 +198,19 @@ TEST_SUITE("editor/builtin_commands") {
         command_registry registry = {};
         register_builtin_commands(registry);
         CHECK(registry.size() == builtin_command_count());
+    }
+
+    TEST_CASE("console.read - every entry carries the moment its line was logged, in milliseconds since the epoch") {
+        editor_test::headless_editor editor = {};
+        console_buffer &console = editor.context().console();
+        const std::chrono::system_clock::time_point logged(std::chrono::milliseconds(1'700'000'000'118));
+        console.push(core::log_level::WARN, "timed", "a timed line", logged);
+        const core::json::document read =
+          editor.ok("console.read", core::json::object({{"minLevel", "trace"}, {"category", "timed"}}));
+        REQUIRE(read.root()["entries"].size() == 1);
+        const core::json::value entry = read.root()["entries"][0];
+        CHECK(entry["timeMs"].as_i64() == 1'700'000'000'118);
+        CHECK(entry["message"].as_string() == "a timed line");
     }
 
     TEST_CASE("console.read - minLevel filters by level, and off or an unknown name is INVALID_ARGS") {

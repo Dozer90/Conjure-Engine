@@ -1,14 +1,55 @@
-# conjure_editor_core and conjure_editor_ui (docs/design/04_editor.md 1.1, D1, D13). Both are ordinary
-# conjure_add_module() static libraries. editor_core holds everything the AI protocol and the headless mode
-# need (commands, undo, protocol, dispatcher, play, picking, screenshots, headless runner, the editor
-# application) and never includes ImGui or sockets in a public header; editor_ui holds the Dear ImGui
-# workspace, the panels, the property drawers and the ImGuizmo gizmos. Nothing here is built in
+# conjure_editor_core, conjure_editor_kit and conjure_editor_ui (docs/design/04_editor.md 1.1, D1, D13, D28). All
+# three are ordinary conjure_add_module() static libraries. editor_core holds everything the AI protocol and the
+# headless mode need (commands, undo, protocol, dispatcher, play, picking, screenshots, headless runner, the editor
+# application) and never includes ImGui or sockets in a public header; editor_kit is the widget kit every panel and
+# module draws with (docs/design/04b_editor_widget_kit.md); editor_ui holds the Dear ImGui workspace, the panels, the
+# property drawers and the ImGuizmo gizmos. Nothing here is built in
 # Distribution: the root CMakeLists.txt forces CONJURE_BUILD_EDITOR off there and editor/CMakeLists.txt
 # only reaches this directory when the option is on.
 
 if(NOT CONJURE_BUILD_EDITOR)
     return()
 endif()
+
+#------------------------------------------------------------------------------
+# conjure_editor_kit_hooks (docs/design/04b_editor_widget_kit.md 3.16.7, stock-item counter)
+#------------------------------------------------------------------------------
+# ImGui is built with IMGUI_ENABLE_TEST_ENGINE (third_party/CMakeLists.txt), so every link that holds ImGui's objects
+# must define its four test-engine hooks: the editor, but also the engine and renderer tests, which link ImGui without
+# the editor. The kit defines them in this small archive, which the ImGui target links as an interface dependency, so
+# each of those links resolves them; they forward to the probe a test installs (kit/item_probe.h) and cost nothing
+# otherwise. It needs only ImGui's headers, so it does not link ImGui back.
+if(TARGET conjure_thirdparty_imgui)
+    add_library(conjure_editor_kit_hooks STATIC kit/imgui_test_hooks.cpp kit/item_probe.h)
+    add_library(conjure::editor_kit_hooks ALIAS conjure_editor_kit_hooks)
+    target_include_directories(conjure_editor_kit_hooks
+        PUBLIC
+            "${PROJECT_SOURCE_DIR}/engine/include"
+        PRIVATE
+            "${PROJECT_SOURCE_DIR}/engine/src"
+    )
+    target_include_directories(conjure_editor_kit_hooks SYSTEM PRIVATE
+        "$<TARGET_PROPERTY:conjure_thirdparty_imgui,INTERFACE_INCLUDE_DIRECTORIES>"
+    )
+    target_compile_definitions(conjure_editor_kit_hooks PRIVATE
+        "$<TARGET_PROPERTY:conjure_thirdparty_imgui,INTERFACE_COMPILE_DEFINITIONS>"
+    )
+    target_link_libraries(conjure_editor_kit_hooks
+        PUBLIC
+            conjure::platform_defines
+        PRIVATE
+            conjure::warnings
+            conjure::sanitizers
+    )
+    set_target_properties(conjure_editor_kit_hooks PROPERTIES
+        FOLDER "Engine"
+        CXX_VISIBILITY_PRESET hidden
+        VISIBILITY_INLINES_HIDDEN ON
+    )
+    target_link_libraries(conjure_thirdparty_imgui INTERFACE conjure_editor_kit_hooks)
+    source_group(TREE "${PROJECT_SOURCE_DIR}/engine" FILES kit/imgui_test_hooks.cpp kit/item_probe.h)
+endif()
+
 if(NOT TARGET conjure::engine)
     message(STATUS "editor: conjure::engine is not available, editor libraries skipped")
     return()
@@ -32,19 +73,26 @@ set(CONJURE_EDITOR_CORE_PUBLIC_HEADERS
     ${CONJURE_EDITOR_INCLUDE}/editor_error.h
     ${CONJURE_EDITOR_INCLUDE}/editor_module_consumer.h
     ${CONJURE_EDITOR_INCLUDE}/editor_options.h
+    ${CONJURE_EDITOR_INCLUDE}/editor_ui_host.h
     ${CONJURE_EDITOR_INCLUDE}/entity_ref.h
     ${CONJURE_EDITOR_INCLUDE}/event_broadcaster.h
     ${CONJURE_EDITOR_INCLUDE}/headless_runner.h
+    ${CONJURE_EDITOR_INCLUDE}/kit_panel_desc.h
     ${CONJURE_EDITOR_INCLUDE}/log_category.h
     ${CONJURE_EDITOR_INCLUDE}/panel_desc.h
+    ${CONJURE_EDITOR_INCLUDE}/persist_list.h
     ${CONJURE_EDITOR_INCLUDE}/picker.h
     ${CONJURE_EDITOR_INCLUDE}/play_controller.h
+    ${CONJURE_EDITOR_INCLUDE}/play_edit_log.h
     ${CONJURE_EDITOR_INCLUDE}/project_trust.h
     ${CONJURE_EDITOR_INCLUDE}/reflection_path.h
     ${CONJURE_EDITOR_INCLUDE}/schema_validator.h
     ${CONJURE_EDITOR_INCLUDE}/screenshot_service.h
     ${CONJURE_EDITOR_INCLUDE}/selection_set.h
+    ${CONJURE_EDITOR_INCLUDE}/theme.h
+    ${CONJURE_EDITOR_INCLUDE}/theme_library.h
     ${CONJURE_EDITOR_INCLUDE}/undo_stack.h
+    ${CONJURE_EDITOR_INCLUDE}/user_settings.h
     ${CONJURE_EDITOR_INCLUDE}/protocol/access_token.h
     ${CONJURE_EDITOR_INCLUDE}/protocol/audit_log.h
     ${CONJURE_EDITOR_INCLUDE}/protocol/line_splitter.h
@@ -56,6 +104,7 @@ set(CONJURE_EDITOR_CORE_PUBLIC_HEADERS
 
 set(CONJURE_EDITOR_CORE_SOURCES
     core/builtin_commands.cpp
+    core/builtin_theme_data.h
     core/command_dispatcher.cpp
     core/command_registry.cpp
     core/component_access.cpp
@@ -68,12 +117,17 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/editor_error.cpp
     core/editor_module_consumer.cpp
     core/editor_options.cpp
+    core/editor_ui_host.cpp
     core/entity_ref.cpp
     core/event_broadcaster.cpp
     core/headless_runner.cpp
     core/log_category.cpp
+    core/overlay_shapes.cpp
+    core/overlay_shapes.h
+    core/persist_list.cpp
     core/picker.cpp
     core/play_controller.cpp
+    core/play_edit_log.cpp
     core/project_trust.cpp
     core/reflection_path.cpp
     core/scene_view.cpp
@@ -81,9 +135,14 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/schema_validator.cpp
     core/screenshot_service.cpp
     core/selection_set.cpp
+    core/theme.cpp
+    core/theme_colour_math.cpp
+    core/theme_colour_math.h
+    core/theme_library.cpp
     core/undo_stack.cpp
     core/user_paths.cpp
     core/user_paths.h
+    core/user_settings.cpp
     core/commands/command_support.cpp
     core/commands/command_support.h
     core/commands/commands_asset.cpp
@@ -104,6 +163,7 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/commands/commands_script.cpp
     core/commands/commands_selection.cpp
     core/commands/commands_session.cpp
+    core/commands/commands_theme.cpp
     core/commands/commands_view.cpp
     core/net/socket.h
     core/protocol/access_token.cpp
@@ -182,6 +242,183 @@ if(CONJURE_WITH_SCRIPTING AND TARGET conjure::scripting)
     )
 endif()
 
+# The built-in themes (docs/design/04_editor.md 3.15) are data files in core/themes/, the one copy of their values.
+# At build time core/themes/embed_builtin_themes.cmake turns them into builtin_theme_data.cpp in the build tree
+# (core/builtin_theme_data.h), so editing a theme file rebuilds the embedded copy and nothing can go stale. Midnight
+# comes first: the other built-ins fall back to it. The generated file joins the target outside conjure_add_module,
+# whose source_group(TREE) takes only files below engine/.
+set(CONJURE_EDITOR_THEME_DIR "${CMAKE_CURRENT_SOURCE_DIR}/core/themes")
+set(CONJURE_EDITOR_THEME_FILES
+    ${CONJURE_EDITOR_THEME_DIR}/midnight.conjure-theme.json
+    ${CONJURE_EDITOR_THEME_DIR}/autumn.conjure-theme.json
+    ${CONJURE_EDITOR_THEME_DIR}/deep-ocean.conjure-theme.json
+    ${CONJURE_EDITOR_THEME_DIR}/aurora.conjure-theme.json
+    ${CONJURE_EDITOR_THEME_DIR}/synthwave.conjure-theme.json
+    ${CONJURE_EDITOR_THEME_DIR}/high-contrast.conjure-theme.json
+)
+set(CONJURE_EDITOR_THEME_SCRIPT "${CONJURE_EDITOR_THEME_DIR}/embed_builtin_themes.cmake")
+set(CONJURE_EDITOR_THEME_DATA "${CMAKE_CURRENT_BINARY_DIR}/generated/builtin_theme_data.cpp")
+string(REPLACE ";" "|" editorThemeFileArgument "${CONJURE_EDITOR_THEME_FILES}")
+add_custom_command(
+    OUTPUT "${CONJURE_EDITOR_THEME_DATA}"
+    COMMAND "${CMAKE_COMMAND}"
+        -D "CONJURE_THEME_FILES=${editorThemeFileArgument}"
+        -D "CONJURE_THEME_OUTPUT=${CONJURE_EDITOR_THEME_DATA}"
+        -P "${CONJURE_EDITOR_THEME_SCRIPT}"
+    DEPENDS ${CONJURE_EDITOR_THEME_FILES} "${CONJURE_EDITOR_THEME_SCRIPT}"
+    COMMENT "editor: embedding the built-in themes"
+    VERBATIM
+)
+target_sources(conjure_editor_core PRIVATE "${CONJURE_EDITOR_THEME_DATA}" ${CONJURE_EDITOR_THEME_FILES})
+source_group("Generated" FILES "${CONJURE_EDITOR_THEME_DATA}")
+source_group("Source Files/editor/core/themes" FILES ${CONJURE_EDITOR_THEME_FILES})
+
+#------------------------------------------------------------------------------
+# conjure_editor_kit (docs/design/04b_editor_widget_kit.md, 04_editor.md D28)
+#------------------------------------------------------------------------------
+# The widget kit: tokens, typography, icons, the painter, widget_scope, the pure layout core, the frame record and the
+# stock style. It depends on conjure_editor_core for the theme and privately on ImGui, never on editor_context; it is
+# whole-archived into conjure_shared like every engine library, so the editor and every module share one kit.
+set(CONJURE_EDITOR_KIT_PUBLIC_HEADERS
+    ${CONJURE_EDITOR_INCLUDE}/kit/catalogue.h
+    ${CONJURE_EDITOR_INCLUDE}/kit/colour_picker.h
+    ${CONJURE_EDITOR_INCLUDE}/kit/containers.h
+    ${CONJURE_EDITOR_INCLUDE}/kit/controls.h
+    ${CONJURE_EDITOR_INCLUDE}/kit/fields.h
+    ${CONJURE_EDITOR_INCLUDE}/kit/icons.h
+    ${CONJURE_EDITOR_INCLUDE}/kit/input.h
+    ${CONJURE_EDITOR_INCLUDE}/kit/kit.h
+    ${CONJURE_EDITOR_INCLUDE}/kit/kit_context.h
+    ${CONJURE_EDITOR_INCLUDE}/kit/layout.h
+    ${CONJURE_EDITOR_INCLUDE}/kit/paint.h
+    ${CONJURE_EDITOR_INCLUDE}/kit/popups.h
+    ${CONJURE_EDITOR_INCLUDE}/kit/record.h
+    ${CONJURE_EDITOR_INCLUDE}/kit/tokens.h
+    ${CONJURE_EDITOR_INCLUDE}/kit/views.h
+    ${CONJURE_EDITOR_INCLUDE}/kit/widget.h
+)
+
+set(CONJURE_EDITOR_KIT_SOURCES
+    kit/builtin_icon_data.h
+    kit/catalogue.cpp
+    kit/colour_picker.cpp
+    kit/containers.cpp
+    kit/controls.cpp
+    kit/edit_session.cpp
+    kit/edit_session.h
+    kit/fields.cpp
+    kit/gradient_stops.cpp
+    kit/grid_view.cpp
+    kit/icon_svg.cpp
+    kit/icons.cpp
+    kit/input.cpp
+    kit/kit_context.cpp
+    kit/layout.cpp
+    kit/list_view.cpp
+    kit/paint.cpp
+    kit/popups.cpp
+    kit/record.cpp
+    kit/shaded_line.cpp
+    kit/shaded_line.h
+    kit/stock_style.cpp
+    kit/table_view.cpp
+    kit/tokens.cpp
+    kit/tree_view.cpp
+    kit/typography.h
+    kit/view_frame.cpp
+    kit/view_frame.h
+    kit/views.cpp
+    kit/widget.cpp
+    kit/widget_look.cpp
+    kit/widget_look.h
+)
+
+# The typography of the ten type roles and the code ligatures (3.16.2); typography.h is its contract with the core.
+set(CONJURE_EDITOR_KIT_TEXT_SOURCES
+    kit/text/baked_characters.h
+    kit/text/byte_reader.h
+    kit/text/code_ligatures.cpp
+    kit/text/code_ligatures.h
+    kit/text/font_loader.cpp
+    kit/text/font_loader.h
+    kit/text/glyph_substitution.cpp
+    kit/text/glyph_substitution.h
+    kit/text/ligature_atlas.cpp
+    kit/text/ligature_atlas.h
+    kit/text/opentype_font.cpp
+    kit/text/opentype_font.h
+    kit/text/shaped_run_cache.cpp
+    kit/text/shaped_run_cache.h
+    kit/typography.cpp
+)
+
+conjure_add_module(editor_kit
+    PUBLIC_HEADERS
+        ${CONJURE_EDITOR_KIT_PUBLIC_HEADERS}
+    SOURCES
+        ${CONJURE_EDITOR_KIT_SOURCES}
+        ${CONJURE_EDITOR_KIT_TEXT_SOURCES}
+    PUBLIC_DEPS
+        conjure::editor_core
+    PRIVATE_DEPS
+        conjure::thirdparty::imgui
+        conjure::editor_kit_hooks
+)
+
+# The built-in icons (3.16.6) are SVG files in kit/icons/, the one copy of them: kit/icons/embed_builtin_icons.cmake
+# embeds them at build time into builtin_icon_data.cpp (kit/builtin_icon_data.h), as the built-in themes are embedded.
+set(CONJURE_EDITOR_ICON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/kit/icons")
+set(CONJURE_EDITOR_ICON_FILES
+    ${CONJURE_EDITOR_ICON_DIR}/action.add.svg
+    ${CONJURE_EDITOR_ICON_DIR}/action.remove.svg
+    ${CONJURE_EDITOR_ICON_DIR}/check.tick.svg
+    ${CONJURE_EDITOR_ICON_DIR}/chevron.down.svg
+    ${CONJURE_EDITOR_ICON_DIR}/component.script.svg
+    ${CONJURE_EDITOR_ICON_DIR}/component.sprite.svg
+    ${CONJURE_EDITOR_ICON_DIR}/component.transform.svg
+    ${CONJURE_EDITOR_ICON_DIR}/entity.camera.svg
+    ${CONJURE_EDITOR_ICON_DIR}/entity.group.svg
+    ${CONJURE_EDITOR_ICON_DIR}/entity.prefab.svg
+    ${CONJURE_EDITOR_ICON_DIR}/entity.scene.svg
+    ${CONJURE_EDITOR_ICON_DIR}/entity.script.svg
+    ${CONJURE_EDITOR_ICON_DIR}/history.redo.svg
+    ${CONJURE_EDITOR_ICON_DIR}/history.undo.svg
+    ${CONJURE_EDITOR_ICON_DIR}/persist.pin.outline.svg
+    ${CONJURE_EDITOR_ICON_DIR}/persist.pin.svg
+    ${CONJURE_EDITOR_ICON_DIR}/play.pause.svg
+    ${CONJURE_EDITOR_ICON_DIR}/play.play.svg
+    ${CONJURE_EDITOR_ICON_DIR}/play.step.svg
+    ${CONJURE_EDITOR_ICON_DIR}/play.stop.svg
+    ${CONJURE_EDITOR_ICON_DIR}/search.svg
+    ${CONJURE_EDITOR_ICON_DIR}/snap.grid.svg
+    ${CONJURE_EDITOR_ICON_DIR}/tab.game.svg
+    ${CONJURE_EDITOR_ICON_DIR}/tab.scene.svg
+    ${CONJURE_EDITOR_ICON_DIR}/tool.move.svg
+    ${CONJURE_EDITOR_ICON_DIR}/tool.rect.svg
+    ${CONJURE_EDITOR_ICON_DIR}/tool.rotate.svg
+    ${CONJURE_EDITOR_ICON_DIR}/tool.scale.svg
+    ${CONJURE_EDITOR_ICON_DIR}/tool.select.svg
+    ${CONJURE_EDITOR_ICON_DIR}/window.close.svg
+    ${CONJURE_EDITOR_ICON_DIR}/window.maximise.svg
+    ${CONJURE_EDITOR_ICON_DIR}/window.minimise.svg
+)
+set(CONJURE_EDITOR_ICON_SCRIPT "${CONJURE_EDITOR_ICON_DIR}/embed_builtin_icons.cmake")
+set(CONJURE_EDITOR_ICON_DATA "${CMAKE_CURRENT_BINARY_DIR}/generated/builtin_icon_data.cpp")
+string(REPLACE ";" "|" editorIconFileArgument "${CONJURE_EDITOR_ICON_FILES}")
+add_custom_command(
+    OUTPUT "${CONJURE_EDITOR_ICON_DATA}"
+    COMMAND "${CMAKE_COMMAND}"
+        -D "CONJURE_ICON_FILES=${editorIconFileArgument}"
+        -D "CONJURE_ICON_OUTPUT=${CONJURE_EDITOR_ICON_DATA}"
+        -P "${CONJURE_EDITOR_ICON_SCRIPT}"
+    DEPENDS ${CONJURE_EDITOR_ICON_FILES} "${CONJURE_EDITOR_ICON_SCRIPT}"
+    COMMENT "editor: embedding the widget kit's built-in icons"
+    VERBATIM
+)
+target_sources(conjure_editor_kit PRIVATE "${CONJURE_EDITOR_ICON_DATA}" ${CONJURE_EDITOR_ICON_FILES})
+source_group("Generated" FILES "${CONJURE_EDITOR_ICON_DATA}")
+source_group("Source Files/editor/kit/icons" FILES ${CONJURE_EDITOR_ICON_FILES})
+
 #------------------------------------------------------------------------------
 # conjure_editor_ui
 #------------------------------------------------------------------------------
@@ -199,46 +436,81 @@ set(CONJURE_EDITOR_UI_PUBLIC_HEADERS
     ${CONJURE_EDITOR_INCLUDE}/ui/hierarchy_cache.h
     ${CONJURE_EDITOR_INCLUDE}/ui/imgui_frame_scope.h
     ${CONJURE_EDITOR_INCLUDE}/ui/property_drawer.h
+    ${CONJURE_EDITOR_INCLUDE}/ui/start_screen.h
+    ${CONJURE_EDITOR_INCLUDE}/ui/status_bar.h
+    ${CONJURE_EDITOR_INCLUDE}/ui/theme_applier.h
     ${CONJURE_EDITOR_INCLUDE}/ui/panels/ai_session_panel.h
     ${CONJURE_EDITOR_INCLUDE}/ui/panels/asset_browser_panel.h
     ${CONJURE_EDITOR_INCLUDE}/ui/panels/console_panel.h
     ${CONJURE_EDITOR_INCLUDE}/ui/panels/export_dialog.h
+    ${CONJURE_EDITOR_INCLUDE}/ui/panels/game_panel.h
     ${CONJURE_EDITOR_INCLUDE}/ui/panels/hierarchy_panel.h
     ${CONJURE_EDITOR_INCLUDE}/ui/panels/history_panel.h
     ${CONJURE_EDITOR_INCLUDE}/ui/panels/inspector_panel.h
+    ${CONJURE_EDITOR_INCLUDE}/ui/panels/persist_panel.h
     ${CONJURE_EDITOR_INCLUDE}/ui/panels/profiler_panel.h
+    ${CONJURE_EDITOR_INCLUDE}/ui/panels/project_settings_panel.h
+    ${CONJURE_EDITOR_INCLUDE}/ui/panels/theme_editor_panel.h
     ${CONJURE_EDITOR_INCLUDE}/ui/panels/toolbar_panel.h
     ${CONJURE_EDITOR_INCLUDE}/ui/panels/viewport_panel.h
+    ${CONJURE_EDITOR_INCLUDE}/ui/panels/widget_gallery_panel.h
 )
 
 set(CONJURE_EDITOR_UI_SOURCES
+    ui/display_text.h
     ui/editor_icon.cpp
     ui/editor_icon_data.cpp     # generated by tools/generate_brand_icons.py
     ui/editor_icon_data.h
     ui/editor_layer.cpp
     ui/editor_panel.cpp
     ui/editor_workspace.cpp
+    ui/editor_workspace_layout.cpp
+    ui/editor_workspace_menus.cpp
     ui/gizmo_controller.cpp
     ui/hierarchy_cache.cpp
     ui/imgui_frame_scope.cpp
+    ui/module_compat.cpp
+    ui/module_compat.h
+    ui/project_flow.cpp
+    ui/project_flow.h
     ui/property_drawer.cpp
-    ui/ui_support.cpp
-    ui/ui_support.h
+    ui/scene_overlays.cpp
+    ui/scene_overlays.h
+    ui/scene_picture.cpp
+    ui/scene_picture.h
+    ui/start_screen.cpp
+    ui/status_bar.cpp
+    ui/theme_applier.cpp
+    ui/ui_common.cpp
+    ui/ui_common.h
+    ui/ui_forms.cpp
+    ui/ui_forms.h
     ui/panels/ai_session_panel.cpp
     ui/panels/asset_browser_panel.cpp
     ui/panels/console_panel.cpp
     ui/panels/export_dialog.cpp
+    ui/panels/game_panel.cpp
     ui/panels/hierarchy_panel.cpp
     ui/panels/history_panel.cpp
     ui/panels/inspector_panel.cpp
+    ui/panels/persist_panel.cpp
     ui/panels/profiler_panel.cpp
+    ui/panels/project_settings_panel.cpp
+    ui/panels/theme_editor_panel.cpp
     ui/panels/toolbar_panel.cpp
     ui/panels/viewport_panel.cpp
+    ui/panels/widget_gallery_panel.cpp
 )
 
-set(CONJURE_EDITOR_UI_PRIVATE_DEPS conjure::thirdparty::imgui)
+# The bundled fonts (third_party/CMakeLists.txt) are data the font loader reads from <executable>/fonts; linking
+# their interface target installs them before anything that links the editor's UI.
+set(CONJURE_EDITOR_UI_PRIVATE_DEPS conjure::thirdparty::imgui conjure::thirdparty::editor_fonts)
 if(CONJURE_WITH_RENDERER AND TARGET conjure::renderer)
     list(APPEND CONJURE_EDITOR_UI_PRIVATE_DEPS conjure::renderer)
+endif()
+# The inspector's "changed in play" marker reads the script classes' field defaults (04_editor.md 3.13).
+if(CONJURE_WITH_SCRIPTING AND TARGET conjure::scripting)
+    list(APPEND CONJURE_EDITOR_UI_PRIVATE_DEPS conjure::scripting)
 endif()
 
 conjure_add_module(editor_ui
@@ -248,6 +520,7 @@ conjure_add_module(editor_ui
         ${CONJURE_EDITOR_UI_SOURCES}
     PUBLIC_DEPS
         conjure::editor_core
+        conjure::editor_kit
     PRIVATE_DEPS
         ${CONJURE_EDITOR_UI_PRIVATE_DEPS}
 )

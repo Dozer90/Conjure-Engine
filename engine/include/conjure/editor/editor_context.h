@@ -6,13 +6,16 @@
 #include "conjure/editor/editor_camera.h"
 #include "conjure/editor/editor_module_consumer.h"
 #include "conjure/editor/editor_options.h"
+#include "conjure/editor/editor_ui_host.h"
 #include "conjure/editor/event_broadcaster.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/project_trust.h"
 #include "conjure/editor/protocol/protocol_server.h"
 #include "conjure/editor/screenshot_service.h"
 #include "conjure/editor/selection_set.h"
+#include "conjure/editor/theme_library.h"
 #include "conjure/editor/undo_stack.h"
+#include "conjure/editor/user_settings.h"
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_manager.h"
@@ -93,6 +96,12 @@ namespace conjure::editor {
             /// True after request_open_project until the restart happened.
             /// </summary>
             [[nodiscard]] virtual bool has_pending_project_open() const noexcept = 0;
+
+            /// <summary>
+            /// Why the project the editor was started with could not be opened, when the editor started without one
+            /// instead (the start screen shows it); empty otherwise.
+            /// </summary>
+            [[nodiscard]] virtual const std::string &startup_problem() const noexcept = 0;
     };
 
     /// <summary>
@@ -151,6 +160,12 @@ namespace conjure::editor {
             static constexpr f32 DEFAULT_VIEWPORT_ASPECT = 16.0f / 9.0f;
 
             /// <summary>
+            /// How often tick() looks at the user themes folder (theme_library::rescan): every this many ticks, about
+            /// twice a second at 60 frames per second, so a theme saved from an external text editor is applied.
+            /// </summary>
+            static constexpr u32 THEME_WATCH_INTERVAL_TICKS = 30;
+
+            /// <summary>
             /// Receives the responses of one in-process client (the headless runner, tests).
             /// </summary>
             using response_sink = std::function<void(const protocol_response &response)>;
@@ -163,10 +178,17 @@ namespace conjure::editor {
                 TWO_D
             };
 
+            /// <summary>
+            /// What the Scene view draws besides the scene (view.debug_draw, the options strip's checkboxes): the
+            /// colliders' shapes, each entity's bounds, the grid (on by default), and its gizmos (the transform gizmo
+            /// and the game camera's frame; the selection outline shows either way). The editor's own overlays: the
+            /// Scene panel paints them, never the renderer's debug draw, so no game view shows them (04b 3.16.12).
+            /// </summary>
             struct debug_draw_flags {
                 bool physics = false;
                 bool bounds = false;
                 bool grid = true;
+                bool gizmos = true;
             };
 
         private:
@@ -174,8 +196,14 @@ namespace conjure::editor {
             editor_host *mHost = nullptr;
             protocol_server *mServer = nullptr;
             project_trust *mTrust = nullptr;
+            editor_ui_host *mUiHost = nullptr;                      // the attached UI layer's, cleared by rebind()
             std::optional<engine::project> mProject = std::nullopt;
             std::optional<std::filesystem::path> mTrustPrompt = std::nullopt;   // the project the window asks about
+            std::filesystem::path mUserConfigDirectory = {};        // empty when none could be resolved
+            editor_user_settings mUserSettings = {};
+            theme_library mThemes = {};                             // survives rebind(), like the settings
+            u64 mNotifiedThemeRevision = 0;                         // the library revision theme.changed last named
+            u32 mTicksSinceThemeScan = 0;
             command_registry mRegistry = {};
             undo_stack mUndo = {};
             event_broadcaster mEvents = {};
@@ -265,7 +293,9 @@ namespace conjure::editor {
             /// <summary>
             /// Points the context at another initialised application (after project.open restarted the
             /// engine): scene state, undo stack and selection are cleared, every pending asynchronous request
-            /// answers CANCELLED, the frame tasks are dropped and the module consumer re-installed.
+            /// answers CANCELLED, the frame tasks are dropped, the UI host is forgotten (its layer belonged to the
+            /// old engine) and the module consumer re-installed. The user configuration folder and the user
+            /// settings are kept: they belong to the user, not to the engine.
             /// </summary>
             void rebind(engine::application &engine);
 
@@ -350,6 +380,92 @@ namespace conjure::editor {
             void set_server(protocol_server *server) noexcept {
                 mServer = server;
             }
+
+            /// <summary>
+            /// The UI that serves commands such as editor.layout.reset, or nullptr: headless, or no UI layer is
+            /// attached. Commands that need it answer NOT_AVAILABLE without one (docs/design/04_editor.md 3.14).
+            /// </summary>
+            [[nodiscard]] editor_ui_host *ui_host() noexcept {
+                return mUiHost;
+            }
+
+            [[nodiscard]] const editor_ui_host *ui_host() const noexcept {
+                return mUiHost;
+            }
+
+            /// <summary>
+            /// Registers the UI (the UI layer when it attaches) or, with nullptr, forgets it (when it detaches). The
+            /// host must stay alive while registered; rebind() forgets it.
+            /// </summary>
+            void set_ui_host(editor_ui_host *host) noexcept {
+                mUiHost = host;
+            }
+
+            /*---------------------------------------------------------------*/
+            // User configuration (docs/design/04_editor.md D12, 3.15)
+
+            /// <summary>
+            /// The per-user configuration folder (--user-config or platform::user_config_directory()), empty when
+            /// none could be resolved: the user settings then live in memory only.
+            /// </summary>
+            [[nodiscard]] const std::filesystem::path &user_config_directory() const noexcept {
+                return mUserConfigDirectory;
+            }
+
+            /// <summary>
+            /// Replaces the folder; the theme library reads its user themes from <directory>/themes (none for an empty
+            /// directory) and the active theme is resolved again (sync_themes()).
+            /// </summary>
+            void set_user_config_directory(std::filesystem::path directory);
+
+            /// <summary>
+            /// The user settings this editor uses (active theme, recent projects), as loaded at startup and changed
+            /// since. Changing them here does not save them: a change that must last goes through
+            /// update_user_settings() on user_config_directory(), which re-reads the file other editors share. A theme
+            /// chosen here takes effect at the next sync_themes() (the folder watch calls it twice a second).
+            /// </summary>
+            [[nodiscard]] editor_user_settings &user_settings() noexcept {
+                return mUserSettings;
+            }
+
+            [[nodiscard]] const editor_user_settings &user_settings() const noexcept {
+                return mUserSettings;
+            }
+
+            /// <summary>
+            /// Replaces the settings and applies their activeTheme (sync_themes()). Nothing is written.
+            /// </summary>
+            void set_user_settings(editor_user_settings settings);
+
+            /*---------------------------------------------------------------*/
+            // Themes (docs/design/04_editor.md D18, 3.15)
+
+            /// <summary>
+            /// The built-in and user themes and the active one. Its folder is <user config>/themes, set with
+            /// set_user_config_directory(); the requested theme is user_settings().activeTheme.
+            /// </summary>
+            [[nodiscard]] theme_library &themes() noexcept {
+                return mThemes;
+            }
+
+            [[nodiscard]] const theme_library &themes() const noexcept {
+                return mThemes;
+            }
+
+            /// <summary>
+            /// Requests user_settings().activeTheme from the library and, when the active theme changed since the last
+            /// call (another theme, or new values of the same one), emits theme.changed {active} and asks the UI host,
+            /// when one is registered, to refresh. Every change the context or a command makes to the themes ends with
+            /// it; code that changes the library directly calls it too.
+            /// </summary>
+            void sync_themes();
+
+            /// <summary>
+            /// The folder watch tick() runs every THEME_WATCH_INTERVAL_TICKS ticks, callable at any time: reads the
+            /// themes folder again when a theme file appeared, vanished or changed (theme_library::rescan), then
+            /// sync_themes(). True when the folder had changed.
+            /// </summary>
+            bool rescan_themes();
 
             /*---------------------------------------------------------------*/
             // Project trust (decision D27 of 04_editor.md)
@@ -672,8 +788,11 @@ namespace conjure::editor {
             void release_engine_work();
 
             /// <summary>
-            /// Writes {project, scene, playState, revision, selection, headless, offscreen, port, clients, frame,
-            /// trustPrompt}; trustPrompt is the path of the project the window asks about, or null.
+            /// Writes {project, scene, playState, revision, selection, headless, offscreen, port, clients, agents,
+            /// frame, trustPrompt}: 'clients' counts every connection of the protocol server
+            /// (protocol_server::client_count, in-process loopback clients such as the AI session panel included),
+            /// 'agents' only the TCP and stdio clients the status bar counts (protocol_server::agent_count);
+            /// trustPrompt is the path of the project the window asks about, or null.
             /// </summary>
             [[nodiscard]] core::json::document describe_state() const;
 

@@ -2,7 +2,10 @@
 
 #include "conjure/core/log.h"
 
-// console.* (docs/design/04_editor.md 2.6): reads and clears the console ring.
+#include <chrono>
+
+// console.* (docs/design/04_editor.md 2.6): reads and clears the console ring. A line's time is the moment it was
+// logged, in milliseconds since the Unix epoch (UTC; the console panel shows it in local time).
 
 namespace conjure::editor::support {
 
@@ -29,6 +32,7 @@ namespace conjure::editor::support {
                 entries.push_back(core::json::object({
                   {"seq", record.seq},
                   {"frame", record.frame},
+                  {"timeMs", console_time_ms(record)},
                   {"level", core::to_string(record.level)},
                   {"category", std::string_view(record.category)},
                   {"message", std::string_view(record.text)},
@@ -55,7 +59,8 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "console.read",
-            "Log lines after a sequence number, filtered by level and category.",
+            "Log lines after a sequence number, filtered by level and category: {seq, frame, timeMs, level, category, "
+            "message} each, timeMs the moment the line was logged in milliseconds since the Unix epoch (UTC).",
             R"({"type":"object","properties":{"sinceSeq":{"type":"integer","minimum":0},)"
             R"("minLevel":{"type":"string","enum":["trace","debug","info","warn","error","fatal"]},)"
             R"("category":{"type":"string"},"limit":{"type":"integer","minimum":1}}})",

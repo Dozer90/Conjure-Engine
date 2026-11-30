@@ -1,0 +1,19 @@
+{
+  "setup": [],
+  "request": {
+    "cmd": "editor.theme.save",
+    "args": {
+      "theme": {
+        "name": "Midnight"
+      },
+      "name": "My Midnight"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "result": {
+      "name": "My Midnight",
+      "file": "my-midnight.conjure-theme.json"
+    }
+  }
+}

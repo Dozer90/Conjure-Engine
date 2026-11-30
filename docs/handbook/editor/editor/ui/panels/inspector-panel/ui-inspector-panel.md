@@ -49,10 +49,47 @@ class CONJURE_API inspector_panel final : public editor_panel
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">ADD_<wbr>COMPONENT_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"add_component"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">ADD_<wbr>COMPONENT_<wbr>MENU_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"add_<wbr>component_<wbr>menu"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">ADD_<wbr>FILTER_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"filter"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">APPLY_<wbr>PREFAB_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"prefab_apply"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">COMPONENT_<wbr>MENU_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"component_menu"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">COPY_<wbr>JSON_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"Copy as JSON"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">ENABLED_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"enabled"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">ENTITY_<wbr>BLOCK_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"#entity"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">ENTITY_<wbr>PIN_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"entity_pin"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">ENTITY_<wbr>PIN_<wbr>MENU_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"entity_<wbr>pin_<wbr>menu"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">GRID_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"inspector"</span></code></td><td>The kit keys of the panel&#x27;s parts, as the frame record lists them: the grid (its id scope holds every section, keyed by its component&#x27;s registered name, a script entry by <code>section_key()</code>), the entity block and its controls, a section&#x27;s context menu (in the section&#x27;s id scope) and Add component with its menu and filter. <code>A</code> field&#x27;s row is keyed by its JSON pointer in its component (&quot;/position&quot;).</td></tr>
+<tr><td>public</td><td><code class="signature">LAYER_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"layer"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">LAYER_<wbr>LIST_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"layer_list"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Add<wbr>Component<wbr>Filter</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Components<wbr>Drawn</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDrawers</code></td><td><code class="signature"><span class="k">const</span> <a href="../../property-drawer/ui-property-drawer-registry.html">property_<wbr>drawer_<wbr>registry</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mNameBuffer</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Fields<wbr>Marked</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mFilterFocus</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Marker<wbr>Entity</code></td><td><code class="signature"><a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mMarkerFrame</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mMarkerReads</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Marker<wbr>Revision</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mMarkers</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="ui-inspector-panel-component-marker.html">component_<wbr>marker</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Marker<wbr>Version</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mMenuAnchor</code></td><td><code class="signature"><a href="../../../kit/layout/kit-rect.html">kit::rect</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Name<wbr>Edit<wbr>Entity</code></td><td><code class="signature"><a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Override<wbr>Counts</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mOverrides</code></td><td><code class="signature">std::optional&lt;<a href="../../../../../engine/core/types.html#symbol-u32">u32</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Overrides<wbr>Asset<wbr>Version</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Overrides<wbr>Entity</code></td><td><code class="signature"><a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Overrides<wbr>Frame</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Overrides<wbr>Revision</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Overrides<wbr>Seen<wbr>Revision</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mReveal</code></td><td><code class="signature"><a href="../../../kit/containers/kit-property-reveal.html">kit::property_reveal</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">NAME_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"name"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">OVERRIDE_<wbr>RECOUNT_<wbr>FRAMES</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">15</span></code></td><td>While playing, the prefab banner counts its instance&#x27;s overrides at most once per this many simulated frames (about a quarter of a second at 60 fixed updates a second): the game moves values without a command, and the count&#x27;s diff reads every entity of the instance and its asset.</td></tr>
+<tr><td>public</td><td><code class="signature">PIN_<wbr>WITH_<wbr>CHILDREN_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"Pin with children"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">REMOVE_ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"Remove"</span></code></td><td>The items of a section&#x27;s context menu and of the Entity pin button&#x27;s, keyed by their labels.</td></tr>
+<tr><td>public</td><td><code class="signature">REVERT_<wbr>PREFAB_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"prefab_revert"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">UNPIN_<wbr>ALL_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"Unpin everything on it"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">UNPIN_<wbr>ENTITY_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"Unpin entity"</span></code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -60,14 +97,81 @@ class CONJURE_API inspector_panel final : public editor_panel
 
 ### Public
 
+#### `changed_in_play` {#function-changed-in-play}
+
+<div class="function-declaration" id="function-changed-in-play-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> changed_in_play(
+    std::string_view component) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when the last draw marked the component (registered name) of the selected entity as changed in play. False while editing and for a component the last draw did not show.</p>
+
 #### `components_drawn` {#function-components-drawn}
 
 <div class="function-declaration" id="function-components-drawn-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-u32">u32</a> components_drawn() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+<p>The components the last draw showed (a script component once, whatever its entries).</p>
+
+#### `decorate` {#function-decorate}
+
+<div class="function-declaration" id="function-decorate-1"><pre><code><span class="k">void</span> decorate(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../kit/containers/kit-panel-shell.html">kit::panel_shell</a> &amp;shell) <span class="k">override</span>;</code></pre></div>
+
+<p>The body begins at the window&#x27;s edges (<code>kit::panel_shell::set_flush</code>): the sections fill across the panel.</p>
+
 #### `draw_contents` {#function-draw-contents}
 
 <div class="function-declaration" id="function-draw-contents-1"><pre><code><span class="k">void</span> draw_contents(
-    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context) <span class="k">override</span>;</code></pre></div>
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../kit/containers/kit-panel-shell.html">kit::panel_shell</a> &amp;shell) <span class="k">override</span>;</code></pre></div>
+
+<p>The body for the primary selection, in the shell&#x27;s content (an empty state without a scene or a live selected entity). Nothing without a current kit context.</p>
+
+#### `fields_marked` {#function-fields-marked}
+
+<div class="function-declaration" id="function-fields-marked-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-u32">u32</a> fields_marked() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The fields the last draw asked marks for (0 while editing, when rows carry none): what open sections show.</p>
+
+#### `layer_text` {#function-layer-text}
+
+<div class="function-declaration" id="function-layer-text-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> std::string layer_text(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../../../engine/core/types.html#symbol-u8">u8</a> layer);</code></pre></div>
+
+<p>The text of the Layer slot for a layer index: &quot;Layer: &quot; and the layer&#x27;s name in the project&#x27;s layer table, or its index where the table names none (&quot;Layer: 3&quot;).</p>
+
+#### `marker_reads` {#function-marker-reads}
+
+<div class="function-declaration" id="function-marker-reads-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-u32">u32</a> marker_reads() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Components read only for their change marker since the panel was made (collapsed ones, once per cache key): a test of the cache.</p>
+
+#### `override_counts` {#function-override-counts}
+
+<div class="function-declaration" id="function-override-counts-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-u32">u32</a> override_counts() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>How many times the prefab banner counted its instance&#x27;s overrides since the panel was made: a test of the cache, which counts again for another instance or asset version, for a scene revision once it held for a frame, and while playing at most every <code>OVERRIDE_RECOUNT_FRAMES</code> simulated frames.</p>
+
+#### `reveal` {#function-reveal}
+
+<div class="function-declaration" id="function-reveal-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../../../kit/containers/kit-property-reveal.html">kit::property_reveal</a> &amp;reveal() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The reveal request <code>reveal_pin</code> made and the highlight it shows.</p>
+
+#### `reveal_pin` {#function-reveal-pin}
+
+<div class="function-declaration" id="function-reveal-pin-1"><pre><code><span class="k">void</span> reveal_pin(
+    <span class="k">const</span> <a href="../../../persist-list/persist-entry.html">persist_entry</a> &amp;entry);</code></pre></div>
+
+<p>Sends the inspector to what a pin keeps (the Persist pill&#x27;s pinned list, 04b 3.16.11): an entity pin to the entity block, a component pin to its section&#x27;s header, a field pin to its field&#x27;s row (a script&#x27;s fields pin to its section&#x27;s header), opening the section and the groups on the way, scrolling it into view and lighting it in the persist tone (<code><a href="../../../kit/containers/kit-property-reveal.html">kit::property_reveal</a></code>). The pin&#x27;s entity must be the one selected by the next draw; a target that draw does not meet within <code>kit::REVEAL_PATIENCE</code> frames of the grid is dropped.</p>
+
+#### `section_key` {#function-section-key}
+
+<div class="function-declaration" id="function-section-key-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> std::string section_key(
+    std::string_view component,
+    std::string_view pointer);</code></pre></div>
+
+<p>The key of the section that shows a component&#x27;s value at <code>pointer</code>: the registered name, or for a script component the entry the pointer is in (&quot;<code>conjure.scripting.<a href="../../../../../engine/scripting/script-component/script-component.html">script_component</a></code>[1]&quot; for &quot;/scripts/1/fields/speed&quot;; the first entry for a pointer outside every entry).</p>
 
 ### Private
 
@@ -75,21 +179,83 @@ class CONJURE_API inspector_panel final : public editor_panel
 
 <div class="function-declaration" id="function-draw-add-component-1"><pre><code><span class="k">void</span> draw_add_component(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../../kit/containers/kit-property-grid.html">kit::property_grid</a> &amp;grid,
     <span class="k">const</span> <a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a> &amp;guid);</code></pre></div>
 
 #### `draw_component` {#function-draw-component}
 
 <div class="function-declaration" id="function-draw-component-1"><pre><code><span class="k">void</span> draw_component(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../kit/containers/kit-property-grid.html">kit::property_grid</a> &amp;grid,
     <span class="k">const</span> <a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a> &amp;guid,
-    std::string_view typeName);</code></pre></div>
+    std::string_view typeName,
+    <span class="k">bool</span> openByDefault);</code></pre></div>
 
-#### `draw_entity_header` {#function-draw-entity-header}
+#### `draw_component_menu` {#function-draw-component-menu}
 
-<div class="function-declaration" id="function-draw-entity-header-1"><pre><code><span class="k">void</span> draw_entity_header(
+<div class="function-declaration" id="function-draw-component-menu-1"><pre><code><span class="k">void</span> draw_component_menu(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../../kit/containers/kit-property-section.html">kit::property_section</a> &amp;section,
+    <span class="k">const</span> <a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a> &amp;guid,
+    std::string_view typeName,
+    <span class="k">const</span> <a href="../../../../../engine/core/json/document/json-document.html">core::json::document</a> *value,
+    std::optional&lt;<a href="../../../../../engine/core/types.html#symbol-usize">usize</a>&gt; scriptEntry);</code></pre></div>
+
+#### `draw_entity_block` {#function-draw-entity-block}
+
+<div class="function-declaration" id="function-draw-entity-block-1"><pre><code><span class="k">void</span> draw_entity_block(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../kit/containers/kit-property-grid.html">kit::property_grid</a> &amp;grid,
+    <span class="k">const</span> <a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a> &amp;guid);</code></pre></div>
+
+#### `draw_entity_pin` {#function-draw-entity-pin}
+
+<div class="function-declaration" id="function-draw-entity-pin-1"><pre><code><span class="k">void</span> draw_entity_pin(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a> &amp;guid,
+    <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;bounds);</code></pre></div>
+
+#### `draw_layer` {#function-draw-layer}
+
+<div class="function-declaration" id="function-draw-layer-1"><pre><code><span class="k">void</span> draw_layer(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a> &amp;guid,
+    <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;bounds);</code></pre></div>
+
+#### `draw_scripts` {#function-draw-scripts}
+
+<div class="function-declaration" id="function-draw-scripts-1"><pre><code><span class="k">void</span> draw_scripts(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../kit/containers/kit-property-grid.html">kit::property_grid</a> &amp;grid,
+    <span class="k">const</span> <a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a> &amp;guid,
+    std::string_view typeName,
+    <a href="../../../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;value);</code></pre></div>
+
+#### `marker_of` {#function-marker-of}
+
+<div class="function-declaration" id="function-marker-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="ui-inspector-panel-component-marker.html">component_marker</a> &amp;marker_of(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a> &amp;guid,
+    std::string_view typeName,
+    <span class="k">const</span> <a href="../../../../../engine/core/json/document/json-document.html">core::json::document</a> *value);</code></pre></div>
+
+#### `override_count` {#function-override-count}
+
+<div class="function-declaration" id="function-override-count-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../../../../../engine/core/types.html#symbol-u32">u32</a>&gt; override_count(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a> &amp;guid);</code></pre></div>
+
+#### `refresh_marker_key` {#function-refresh-marker-key}
+
+<div class="function-declaration" id="function-refresh-marker-key-1"><pre><code><span class="k">void</span> refresh_marker_key(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">const</span> <a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a> &amp;guid);</code></pre></div>
 
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
+
+<!-- doc-legacy-anchors:start -->
+<a id="function-draw-entity-header"></a>
+<a id="function-draw-entity-header-1"></a>
+<!-- doc-legacy-anchors:end -->

@@ -1,36 +1,155 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/log_capture.h"
+#include "conjure/testing/temp_directory.h"
+
 #include "editor_test_support.h"
 
+#include "ui/module_test_support.h"
+
+#include "conjure/core/log.h"
+#include "conjure/core/vfs/native_file_system.h"
+#include "conjure/editor/editor_application.h"
+#include "conjure/editor/editor_error.h"
+#include "conjure/editor/editor_module_consumer.h"
+#include "conjure/editor/editor_options.h"
+#include "conjure/editor/editor_ui_host.h"
+#include "conjure/editor/kit/icons.h"
+#include "conjure/editor/theme.h"
+#include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/editor_layer.h"
+#include "conjure/editor/ui/editor_workspace.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
+#include "conjure/editor/ui/start_screen.h"
+#include "conjure/engine/application.h"
 #include "conjure/engine/engine_context.h"
+#include "conjure/engine/exit_code.h"
 #include "conjure/engine/layer.h"
+#include "conjure/engine/layer_stack.h"
+#include "conjure/modules/module_manager.h"
+#include "conjure/modules/module_registry.h"
+#include "conjure/modules/module_types.h"
 #include "conjure/platform/event.h"
 #include "conjure/platform/null_backend.h"
 #include "conjure/platform/window.h"
 
-#include <memory>
+#include <imgui.h>
+#include <imgui_internal.h>
 
-// editor_layer.h: the engine layer that owns the workspace.
+#include <chrono>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+
+// editor_layer.h: the engine layer that owns the workspace and is the context's UI host while attached.
 
 using namespace conjure;
 using namespace conjure::editor;
 using namespace conjure::editor::ui;
 
+namespace {
+    void draw_frame(editor_test::headless_editor &editor, editor_layer &layer, imgui_frame_scope &scope) {
+        scope.begin_frame();
+        layer.on_update(editor.context().engine_context());
+        layer.on_imgui(editor.context().engine_context());
+        scope.end_frame();
+        layer.on_frame_end(editor.context().engine_context());
+    }
+
+    [[nodiscard]] bool same_colour(const ImVec4 &left, const ImVec4 &right) noexcept {
+        return left.x == right.x && left.y == right.y && left.z == right.z && left.w == right.w;
+    }
+
+    /// <summary>
+    /// A theme colour as ImGui's style holds it.
+    /// </summary>
+    [[nodiscard]] ImVec4 style_colour(const theme_colour &colour) noexcept {
+        return ImVec4(
+          static_cast<f32>(colour.r) / 255.0f,
+          static_cast<f32>(colour.g) / 255.0f,
+          static_cast<f32>(colour.b) / 255.0f,
+          static_cast<f32>(colour.a) / 255.0f
+        );
+    }
+
+    [[nodiscard]] ImVec4 panel_colour(std::string_view themeName) {
+        const theme *value = find_builtin_theme(themeName);
+        REQUIRE(value != nullptr);
+        return style_colour(value->colours.panel);
+    }
+
+    /// <summary>
+    /// The stock items the module consumer last noted for a module panel; nullopt when no loaded module has it.
+    /// </summary>
+    [[nodiscard]] std::optional<u32> noted_stock_items(editor_test::headless_editor &editor, std::string_view name) {
+        for (const module_panel_entry &entry : editor.context().module_consumer().panels()) {
+            if (entry.name == name) {
+                return entry.stockItems;
+            }
+        }
+        return std::nullopt;
+    }
+
+    /// <summary>
+    /// True when a WARN logged so far says the module icon of that name was left out.
+    /// </summary>
+    [[nodiscard]] bool icon_left_out(editor_test::headless_editor &editor, std::string_view name) {
+        const std::string text = "icon '" + std::string(name) + "' left out";
+        return editor.log().contains(core::log_level::WARN, text);
+    }
+
+    /// <summary>
+    /// Writes a user theme file into the editor's themes folder; returns the file.
+    /// </summary>
+    std::filesystem::path write_user_theme(editor_test::headless_editor &editor, const theme &value) {
+        const std::filesystem::path folder = editor.user_config_directory() / THEME_FOLDER_NAME;
+        core::vfs::native_file_system files(folder);
+        CONJURE_REQUIRE_OK(files.write_text_file("on-disk.conjure-theme.json", serialise_theme(value)));
+        return folder / "on-disk.conjure-theme.json";
+    }
+
+    [[nodiscard]] std::filesystem::path layout_path(const editor_test::headless_editor &editor) {
+        return editor.project_directory() / ".conjure" / "editor_layout.ini";
+    }
+
+    /// <summary>
+    /// A UI host of another layer, to check that a layer only ever unregisters itself.
+    /// </summary>
+    class other_host final : public editor_ui_host {
+        public:
+            other_host() = default;
+            ~other_host() override = default;
+
+        public:
+            void request_layout_reset() override {}
+            void request_theme_refresh() override {}
+    };
+}
+
 TEST_SUITE("editor/ui/editor_layer") {
 
-    TEST_CASE("editor_layer - attaches a workspace with the default panels and detaches it") {
+    TEST_CASE("editor_layer - attaches a workspace over the project's layout file and detaches it") {
         editor_test::headless_editor editor = {};
         editor_layer layer(editor.context());
         CHECK(layer.name() == "editor-ui");
         CHECK(layer.workspace() == nullptr);
+        CHECK(editor.context().ui_host() == nullptr);
         CONJURE_REQUIRE_OK(layer.on_attach(editor.context().engine_context()));
         REQUIRE(layer.workspace() != nullptr);
-        CHECK(layer.workspace()->open_panel_count() == 6);
-        CHECK(layer.workspace()->layout_file() == editor.project_directory() / ".conjure" / "editor_layout.ini");
+        usize defaults = 0;
+        for (const panel_descriptor &descriptor : layer.workspace()->panels().descriptors()) {
+            defaults += descriptor.openByDefault ? 1 : 0;
+        }
+        CHECK(layer.workspace()->open_panel_count() == defaults);
+        CHECK(layer.workspace()->layout_file() == LAYOUT_FILE);
+        CHECK(editor.context().ui_host() == &layer);
         layer.on_detach(editor.context().engine_context());
         CHECK(layer.workspace() == nullptr);
+        CHECK(editor.context().ui_host() == nullptr);
+        // Without an ImGui context there was no layout to save.
+        CHECK_FALSE(std::filesystem::exists(layout_path(editor)));
     }
 
     TEST_CASE("editor_layer - attaching gives the window the editor icon") {
@@ -56,15 +175,490 @@ TEST_SUITE("editor/ui/editor_layer") {
         layer.on_imgui(editor.context().engine_context());
         CHECK(layer.frames_drawn() == 0);
         imgui_frame_scope scope{};
-        scope.begin_frame();
-        layer.on_update(editor.context().engine_context());
-        layer.on_imgui(editor.context().engine_context());
-        scope.end_frame();
+        draw_frame(editor, layer, scope);
         CHECK(layer.frames_drawn() == 1);
         platform::key_event key = {};
         key.keyCode = platform::key::A;
         key.action = platform::button_action::PRESS;
         CHECK_FALSE(layer.on_event(editor.context().engine_context(), platform::event(key)));
+        layer.on_detach(editor.context().engine_context());
+    }
+
+    TEST_CASE("regression - editor.layout.reset reaches the workspace of an attached layer") {
+        // Phase A review: the command answered NOT_AVAILABLE in every real editor, because no UI layer registered
+        // an editor_ui_host.
+        editor_test::headless_editor editor = {};
+        CHECK(editor.fail("editor.layout.reset") == protocol_error_code::NOT_AVAILABLE);
+        imgui_frame_scope scope{};
+        editor_layer layer(editor.context());
+        CONJURE_REQUIRE_OK(layer.on_attach(editor.context().engine_context()));
+        // The context existed at attach: the layout was decided then (no file yet: the default is due).
+        REQUIRE(layer.workspace() != nullptr);
+        CHECK(layer.workspace()->default_layout_pending());
+        draw_frame(editor, layer, scope);
+        draw_frame(editor, layer, scope);
+        REQUIRE(layer.workspace()->default_layouts_built() == 1);
+        // The user moves the Hierarchy out of its column.
+        ImGui::DockBuilderDockWindow("###hierarchy", 0);
+        draw_frame(editor, layer, scope);
+        const ImGuiWindow *hierarchy = ImGui::FindWindowByName("###hierarchy");
+        REQUIRE(hierarchy != nullptr);
+        // With the dock chrome every panel window has a dock node of its own (DockingAlwaysTabBar, 04b 3.16.8): out
+        // of its column, the Hierarchy floats in one.
+        CHECK((hierarchy->DockNode == nullptr || hierarchy->DockNode->IsFloatingNode()));
+
+        const core::json::document answer = editor.ok("editor.layout.reset");
+        CHECK(answer.root().is_object());
+        CHECK(answer.root().size() == 0);
+        CHECK(layer.workspace()->layout_reset_pending());
+        draw_frame(editor, layer, scope);
+        draw_frame(editor, layer, scope);
+        CHECK(layer.workspace()->default_layouts_built() == 2);
+        REQUIRE(hierarchy->DockNode != nullptr);
+        CHECK_FALSE(hierarchy->DockNode->IsFloatingNode());
+        CHECK(hierarchy->DockNode->Pos.x == doctest::Approx(0.0f));
+        CHECK(std::filesystem::is_regular_file(layout_path(editor)));
+
+        layer.on_detach(editor.context().engine_context());
+        CHECK(editor.fail("editor.layout.reset") == protocol_error_code::NOT_AVAILABLE);
+    }
+
+    TEST_CASE("editor_layer - the layout is loaded at attach and saved at detach") {
+        editor_test::headless_editor editor = {};
+        imgui_frame_scope scope{};
+        {
+            editor_layer layer(editor.context());
+            CONJURE_REQUIRE_OK(layer.on_attach(editor.context().engine_context()));
+            draw_frame(editor, layer, scope);
+            REQUIRE(layer.workspace()->open_panel("history"));
+            draw_frame(editor, layer, scope);
+            layer.on_detach(editor.context().engine_context());
+        }
+        const std::string saved = editor_test::read_text_file(layout_path(editor));
+        CHECK(saved.find("history=1") != std::string::npos);
+        // The next layer finds the file before its first frame: no default layout, the History open again.
+        editor_layer next(editor.context());
+        CONJURE_REQUIRE_OK(next.on_attach(editor.context().engine_context()));
+        CHECK_FALSE(next.workspace()->default_layout_pending());
+        REQUIRE(next.workspace()->find_panel("history") != nullptr);
+        CHECK(next.workspace()->find_panel("history")->is_open());
+        draw_frame(editor, next, scope);
+        CHECK(next.workspace()->default_layouts_built() == 0);
+        next.on_detach(editor.context().engine_context());
+    }
+
+    TEST_CASE("regression - a layer detached while the default layout waits for a display writes no layout") {
+        editor_test::headless_editor editor = {};
+        {
+            // A project opened, then quit, while the window was minimised: the display was 1x1 the whole time.
+            imgui_frame_scope scope(math::vec2(1.0f, 1.0f));
+            editor_layer layer(editor.context());
+            CONJURE_REQUIRE_OK(layer.on_attach(editor.context().engine_context()));
+            draw_frame(editor, layer, scope);
+            draw_frame(editor, layer, scope);
+            REQUIRE(layer.workspace()->default_layout_pending());
+            layer.on_detach(editor.context().engine_context());
+        }
+        CHECK_FALSE(std::filesystem::exists(layout_path(editor)));
+        // The next session (a new ImGui context, as after a restart) gets the default layout: its window has a size.
+        imgui_frame_scope scope{};
+        editor_layer next(editor.context());
+        CONJURE_REQUIRE_OK(next.on_attach(editor.context().engine_context()));
+        CHECK(next.workspace()->default_layout_pending());
+        draw_frame(editor, next, scope);
+        CHECK(next.workspace()->default_layouts_built() == 1);
+        next.on_detach(editor.context().engine_context());
+        CHECK(std::filesystem::is_regular_file(layout_path(editor)));
+    }
+
+    TEST_CASE("editor_layer - without a project the workspace keeps no layout file") {
+        editor_test::headless_editor_options options = {};
+        options.withProject = false;
+        editor_test::headless_editor editor(options);
+        editor_layer layer(editor.context());
+        CONJURE_REQUIRE_OK(layer.on_attach(editor.context().engine_context()));
+        CHECK(layer.workspace()->layout_file().empty());
+        CHECK(editor.context().ui_host() == &layer);
+        imgui_frame_scope scope{};
+        draw_frame(editor, layer, scope);
+        CHECK(layer.frames_drawn() == 1);
+        layer.on_detach(editor.context().engine_context());
+    }
+
+    TEST_CASE("regression - a layer detached after the context moved to another project writes no layout there") {
+        // Code audit: on_detach skips the save when the context's project is no longer the one the layer attached
+        // over, so this project's layout is not written into the next project's .conjure folder.
+        editor_test::headless_editor editor = {};
+        imgui_frame_scope scope{};
+        editor_layer layer(editor.context());
+        CONJURE_REQUIRE_OK(layer.on_attach(editor.context().engine_context()));
+        draw_frame(editor, layer, scope);
+        draw_frame(editor, layer, scope);
+        REQUIRE(layer.workspace()->default_layouts_built() == 1);
+        const std::string kept = editor_test::read_text_file(layout_path(editor));
+        // A change that only the detach would write: one frame is far below ImGui's saving delay.
+        REQUIRE(layer.workspace()->open_panel("history"));
+        draw_frame(editor, layer, scope);
+        REQUIRE(editor_test::read_text_file(layout_path(editor)) == kept);
+
+        // The layer is not on the engine's stack, so it outlives the restart that rebinds the context.
+        const testing::temp_directory other = {};
+        CONJURE_REQUIRE_OK(other.write_text(
+          "project.json",
+          R"({"schema_version": 1, "name": "other", "assets_root": "assets"})"
+        ));
+        editor.trust_project(other.path());
+        CONJURE_REQUIRE_OK(editor.application().request_open_project(other.path()));
+        editor.pump(1);
+        REQUIRE(editor.context().project() != nullptr);
+        REQUIRE(editor.context().project()->description().name == "other");
+        layer.on_detach(editor.context().engine_context());
+        CHECK_FALSE(std::filesystem::exists(other.path() / ".conjure" / "editor_layout.ini"));
+        CHECK(editor_test::read_text_file(layout_path(editor)) == kept);
+    }
+
+    TEST_CASE("editor_layer - a session whose --project could not be opened boots on the start screen, which says "
+      "why") {
+        // The start-screen boot of a windowed editor (editor_application::falls_back_to_start_screen), headless
+        // through editor_options::fallBackToStartScreen.
+        testing::log_capture logs = {};
+        testing::temp_directory directory = {};
+        editor_options options = editor_test::scratch_editor_options(directory.path() / "user_config");
+        options.projectPath = directory.path() / "nowhere";
+        options.fallBackToStartScreen = true;
+        editor_application application = {};
+        CONJURE_REQUIRE_OK(application.initialise(options, {}));
+        logs.allow_errors();
+        REQUIRE(application.context().project() == nullptr);
+        REQUIRE(application.startup_problem().find("could not be opened") != std::string::npos);
+        engine::engine_context &engineContext = application.context().engine_context();
+        {
+            editor_layer layer(application.context());
+            CONJURE_REQUIRE_OK(layer.on_attach(engineContext));
+            CHECK(layer.workspace()->layout_file().empty());
+            imgui_frame_scope scope{};
+            scope.begin_frame();
+            layer.on_update(engineContext);
+            layer.on_imgui(engineContext);
+            scope.end_frame();
+            layer.on_frame_end(engineContext);
+            CHECK(ImGui::FindWindowByName(start_screen::WINDOW_NAME) != nullptr);
+            CHECK(layer.workspace()->start().open_problem() == application.startup_problem());
+            layer.on_detach(engineContext);
+        }
+        application.shutdown();
+    }
+
+    TEST_CASE("regression - editor.layout.reset is refused on the start screen, where no layout exists") {
+        // The command used to answer {} there while nothing was ever reset: the start screen has no layout, and the
+        // workspace that held the request was replaced when a project opened.
+        editor_test::headless_editor_options options = {};
+        options.withProject = false;
+        editor_test::headless_editor editor(options);
+        editor_layer layer(editor.context());
+        CONJURE_REQUIRE_OK(layer.on_attach(editor.context().engine_context()));
+        REQUIRE(editor.context().ui_host() == &layer);
+        CHECK(editor.fail("editor.layout.reset") == protocol_error_code::PROJECT_NOT_OPEN);
+        CHECK_FALSE(layer.workspace()->layout_reset_pending());
+        layer.on_detach(editor.context().engine_context());
+    }
+
+    TEST_CASE("editor_layer - a theme refresh is recorded and the next frame applies it") {
+        editor_test::headless_editor editor = {};
+        editor_layer layer(editor.context());
+        CHECK_FALSE(layer.theme_refresh_pending());
+        CONJURE_REQUIRE_OK(layer.on_attach(editor.context().engine_context()));
+        REQUIRE(editor.context().ui_host() != nullptr);
+        editor.context().ui_host()->request_theme_refresh();
+        CHECK(layer.theme_refresh_pending());
+        imgui_frame_scope scope{};
+        draw_frame(editor, layer, scope);
+        CHECK_FALSE(layer.theme_refresh_pending());
+        const u32 applied = layer.themes().style_applications();
+        CHECK(applied >= 1);
+        // A refresh applies again even when nothing seems to have changed.
+        editor.context().ui_host()->request_theme_refresh();
+        draw_frame(editor, layer, scope);
+        CHECK(layer.themes().style_applications() == applied + 1);
+        draw_frame(editor, layer, scope);
+        CHECK(layer.themes().style_applications() == applied + 1);
+        layer.on_detach(editor.context().engine_context());
+    }
+
+    TEST_CASE("editor_layer - attaching with an ImGui context applies the theme and loads its fonts") {
+        editor_test::headless_editor editor = {};
+        testing::temp_directory directory = {};
+        imgui_frame_scope scope{};
+        editor_layer layer(editor.context());
+        // An empty font folder of the test's own: the fonts next to the test executable must not decide the case.
+        layer.themes().set_font_folders({directory.path() / "fonts"});
+        CONJURE_REQUIRE_OK(layer.on_attach(editor.context().engine_context()));
+        CHECK(layer.themes().style_applications() == 1);
+        CHECK(layer.themes().font_loads() == 1);
+        CHECK(same_colour(ImGui::GetStyle().Colors[ImGuiCol_WindowBg], panel_colour("Midnight")));
+        CHECK(ImGui::GetIO().Fonts->IsBuilt());
+        // No font file is installed: ImGui's own font at the theme's size, one warning, never an error.
+        CHECK(layer.themes().loaded_fonts().ui.empty());
+        CHECK(editor.log().contains(core::log_level::WARN, "Inter"));
+        draw_frame(editor, layer, scope);
+        CHECK(layer.frames_drawn() == 1);
+        CHECK(layer.themes().font_loads() == 1);
+        layer.on_detach(editor.context().engine_context());
+    }
+
+    TEST_CASE("editor_layer - the fonts load at the end of a frame, never inside one") {
+        editor_test::headless_editor editor = {};
+        editor_layer layer(editor.context());
+        CONJURE_REQUIRE_OK(layer.on_attach(editor.context().engine_context()));
+        // Attached without an ImGui context (as here): the first frame applies the colours, its end the fonts.
+        CHECK(layer.themes().font_loads() == 0);
+        imgui_frame_scope scope{};
+        scope.begin_frame();
+        layer.on_update(editor.context().engine_context());
+        layer.on_imgui(editor.context().engine_context());
+        CHECK(same_colour(ImGui::GetStyle().Colors[ImGuiCol_WindowBg], panel_colour("Midnight")));
+        layer.on_frame_end(editor.context().engine_context());
+        CHECK(layer.themes().font_loads() == 0);
+        scope.end_frame();
+        layer.on_frame_end(editor.context().engine_context());
+        CHECK(layer.themes().font_loads() == 1);
+        layer.on_detach(editor.context().engine_context());
+    }
+
+    TEST_CASE("regression - editor.theme.set through the protocol re-applies the theme of an attached layer") {
+        // Phase B review: the docs said the editor re-applies the theme on a change, and nothing did.
+        editor_test::headless_editor editor = {};
+        imgui_frame_scope scope{};
+        editor_layer layer(editor.context());
+        CONJURE_REQUIRE_OK(layer.on_attach(editor.context().engine_context()));
+        draw_frame(editor, layer, scope);
+        CHECK(same_colour(ImGui::GetStyle().Colors[ImGuiCol_WindowBg], panel_colour("Midnight")));
+        const core::json::document answer = editor.ok("editor.theme.set", core::json::object({{"name", "Autumn"}}));
+        CHECK(answer.root()["active"].as_string() == "Autumn");
+        CHECK(layer.theme_refresh_pending());
+        draw_frame(editor, layer, scope);
+        CHECK(same_colour(ImGui::GetStyle().Colors[ImGuiCol_WindowBg], panel_colour("Autumn")));
+        CHECK_FALSE(layer.theme_refresh_pending());
+        layer.on_detach(editor.context().engine_context());
+    }
+
+    TEST_CASE("editor_layer - a theme file edited on disk is applied again") {
+        editor_test::headless_editor editor = {};
+        imgui_frame_scope scope{};
+        editor_layer layer(editor.context());
+        CONJURE_REQUIRE_OK(layer.on_attach(editor.context().engine_context()));
+        theme mine = *find_builtin_theme("Deep Ocean");
+        mine.name = "On Disk";
+        const std::filesystem::path file = write_user_theme(editor, mine);
+        (void) editor.context().rescan_themes();
+        (void) editor.ok("editor.theme.set", core::json::object({{"name", "On Disk"}}));
+        draw_frame(editor, layer, scope);
+        CHECK(same_colour(ImGui::GetStyle().Colors[ImGuiCol_WindowBg], style_colour(mine.colours.panel)));
+        // Saved again from a text editor, with a darker panel: the watch reads it and the next frame shows it.
+        mine.colours.panel = *parse_theme_colour("#06121a");
+        (void) write_user_theme(editor, mine);
+        std::error_code error = {};
+        const std::filesystem::file_time_type stamp = std::filesystem::last_write_time(file, error);
+        REQUIRE_FALSE(error);
+        std::filesystem::last_write_time(file, stamp + std::chrono::hours(1), error);
+        REQUIRE_FALSE(error);
+        REQUIRE(editor.context().rescan_themes());
+        CHECK(editor.context().themes().active().colours.panel == mine.colours.panel);
+        draw_frame(editor, layer, scope);
+        CHECK(same_colour(ImGui::GetStyle().Colors[ImGuiCol_WindowBg], style_colour(mine.colours.panel)));
+        layer.on_detach(editor.context().engine_context());
+    }
+
+    TEST_CASE("editor_layer - a layer only ever unregisters itself as the UI host") {
+        editor_test::headless_editor editor = {};
+        other_host other = {};
+        {
+            editor_layer layer(editor.context());
+            CONJURE_REQUIRE_OK(layer.on_attach(editor.context().engine_context()));
+            // A newer layer registered meanwhile (a restart's): detaching the old one leaves it registered.
+            editor.context().set_ui_host(&other);
+            layer.on_detach(editor.context().engine_context());
+            CHECK(editor.context().ui_host() == &other);
+        }
+        editor.context().set_ui_host(nullptr);
+        // A layer destroyed while still registered (attached, never detached) unregisters in its destructor.
+        {
+            editor_layer layer(editor.context());
+            CONJURE_REQUIRE_OK(layer.on_attach(editor.context().engine_context()));
+            CHECK(editor.context().ui_host() == &layer);
+        }
+        CHECK(editor.context().ui_host() == nullptr);
+        CHECK(editor.fail("editor.layout.reset") == protocol_error_code::NOT_AVAILABLE);
+    }
+
+    TEST_CASE("editor_layer - a layout reset before attach or after detach is ignored") {
+        editor_test::headless_editor editor = {};
+        editor_layer layer(editor.context());
+        layer.request_layout_reset();
+        CHECK(layer.workspace() == nullptr);
+        CONJURE_REQUIRE_OK(layer.on_attach(editor.context().engine_context()));
+        layer.request_layout_reset();
+        CHECK(layer.workspace()->layout_reset_pending());
+        layer.on_detach(editor.context().engine_context());
+        layer.request_layout_reset();
+        CHECK(layer.workspace() == nullptr);
+    }
+
+    TEST_CASE("editor_layer - closing the window with unsaved changes asks first and quits after Discard") {
+        editor_test::headless_editor editor = {};
+        engine::application &engine = editor.application().engine();
+        // Pushed while the engine runs, the layer attaches at the end of the next frame.
+        editor_layer *layer = static_cast<editor_layer *>(
+          engine.layers().push_layer(create_editor_layer(editor.context()))
+        );
+        editor.pump();
+        REQUIRE(layer->workspace() != nullptr);
+        platform::null_backend *window = editor.context().engine_context().window->as_null();
+        REQUIRE(window != nullptr);
+        (void) editor.create_entity("Unsaved");
+
+        window->simulate_close();
+        editor.pump();
+        CHECK_FALSE(engine.is_quit_requested());
+        CHECK_FALSE(window->should_close());
+        CHECK(layer->workspace()->unsaved_prompt_pending());
+        // Cancel keeps the editor running; closing again asks again.
+        CONJURE_REQUIRE_OK(layer->workspace()->resolve_unsaved_prompt(editor.context(), unsaved_choice::CANCEL));
+        editor.pump();
+        CHECK_FALSE(engine.is_quit_requested());
+        window->simulate_close();
+        editor.pump();
+        CHECK_FALSE(engine.is_quit_requested());
+        REQUIRE(layer->workspace()->unsaved_prompt_pending());
+        CONJURE_REQUIRE_OK(layer->workspace()->resolve_unsaved_prompt(editor.context(), unsaved_choice::DISCARD));
+        CHECK(editor.application().is_quit_requested());
+        CHECK(engine.is_quit_requested());
+    }
+
+    TEST_CASE("editor_layer - closing the window without unsaved changes quits at once") {
+        editor_test::headless_editor editor = {};
+        engine::application &engine = editor.application().engine();
+        (void) engine.layers().push_layer(create_editor_layer(editor.context()));
+        editor.pump();
+        (void) editor.ok("scene.save");
+        REQUIRE_FALSE(editor.context().scene_dirty());
+        platform::null_backend *window = editor.context().engine_context().window->as_null();
+        REQUIRE(window != nullptr);
+        window->simulate_close();
+        editor.pump();
+        CHECK(engine.is_quit_requested());
+        CHECK(engine.current_exit_code() == engine::exit_code::OK);
+    }
+
+    TEST_CASE("editor_layer - a loaded module's icons are in the kit's registry and its panels in the workspace") {
+        editor_test::headless_editor editor = {};
+        editor_layer layer(editor.context());
+        imgui_frame_scope scope{};
+        CONJURE_REQUIRE_OK(layer.on_attach(editor.context().engine_context()));
+        draw_frame(editor, layer, scope);
+        CHECK(layer.module_icons().empty());
+        const usize builtinIcons = layer.kit().icons().size();
+        modules::module_manager &manager = *editor.context().modules();
+        CONJURE_REQUIRE_OK(manager.load(editor_test::add_ui_plugin(editor)));
+        draw_frame(editor, layer, scope);
+        draw_frame(editor, layer, scope);
+
+        // The icon is the kit's while the module is loaded, its panels are the workspace's, open as they ask.
+        CHECK(layer.kit().icons().contains(editor_test::UI_PLUGIN_ICON));
+        CHECK(layer.kit().icons().size() == builtinIcons + 1);
+        REQUIRE(layer.module_icons().size() == 1);
+        CHECK(layer.module_icons()[0] == editor_test::UI_PLUGIN_ICON);
+        CHECK_FALSE(icon_left_out(editor, editor_test::UI_PLUGIN_ICON));
+        editor_workspace &workspace = *layer.workspace();
+        const editor_panel *kitPanel = workspace.find_panel(editor_test::UI_PLUGIN_KIT_PANEL);
+        REQUIRE(kitPanel != nullptr);
+        CHECK(kitPanel->is_open());
+        CHECK(kitPanel->title() == "Tool");
+        CHECK(kitPanel->window_name().ends_with("###test.ui_plugin.tool"));
+        CHECK(kitPanel->chrome().decoration().icon == editor_test::UI_PLUGIN_ICON);
+        const editor_panel *legacyPanel = workspace.find_panel(editor_test::UI_PLUGIN_LEGACY_PANEL);
+        REQUIRE(legacyPanel != nullptr);
+        CHECK(legacyPanel->is_open());
+        CHECK(editor_test::ui_plugin().kitDraws > 0);
+        CHECK(editor_test::ui_plugin().legacyDraws > 0);
+        // Each draw noted the stock items it submitted: none for the kit panel, the legacy panel's button.
+        CHECK(noted_stock_items(editor, editor_test::UI_PLUGIN_KIT_PANEL) == 0u);
+        CHECK(noted_stock_items(editor, editor_test::UI_PLUGIN_LEGACY_PANEL) == 1u);
+        const usize missing = layer.kit().icons().missing_warnings();
+
+        // A FULL reload attaches a new binary in the same call: the icon is made again, still one.
+        const modules::module_id loaded = editor_test::ui_plugin_id(editor);
+        CONJURE_REQUIRE_OK(manager.reload(loaded, modules::reload_scope::FULL));
+        REQUIRE(editor_test::ui_plugin().loads == 2);
+        draw_frame(editor, layer, scope);
+        CHECK(layer.kit().icons().contains(editor_test::UI_PLUGIN_ICON));
+        CHECK(layer.module_icons().size() == 1);
+        CHECK(layer.kit().icons().size() == builtinIcons + 1);
+
+        // The module leaves: its icon and its panels go with it, and no draw asked for the icon meanwhile.
+        CONJURE_REQUIRE_OK(manager.unload(editor_test::ui_plugin_id(editor)));
+        draw_frame(editor, layer, scope);
+        CHECK_FALSE(layer.kit().icons().contains(editor_test::UI_PLUGIN_ICON));
+        CHECK(layer.kit().icons().size() == builtinIcons);
+        CHECK(layer.module_icons().empty());
+        CHECK(workspace.find_panel(editor_test::UI_PLUGIN_KIT_PANEL) == nullptr);
+        CHECK(workspace.find_panel(editor_test::UI_PLUGIN_LEGACY_PANEL) == nullptr);
+        CHECK(layer.kit().icons().missing_warnings() == missing);
+        layer.on_detach(editor.context().engine_context());
+    }
+
+    TEST_CASE("editor_layer - a module icon the registry refuses is left out with a WARN, a built-in it hit stays") {
+        editor_test::headless_editor editor = {};
+        editor_layer layer(editor.context());
+        imgui_frame_scope scope{};
+        CONJURE_REQUIRE_OK(layer.on_attach(editor.context().engine_context()));
+        modules::module_manager &manager = *editor.context().modules();
+        const usize builtinIcons = layer.kit().icons().size();
+
+        SUBCASE("a file outside the kit's SVG subset") {
+            const modules::module_id plugin = editor_test::add_ui_plugin(editor);
+            editor_test::ui_plugin().brokenIcon = true;
+            CONJURE_REQUIRE_OK(manager.load(plugin));
+            draw_frame(editor, layer, scope);
+            CHECK(icon_left_out(editor, editor_test::UI_PLUGIN_ICON));
+            CHECK_FALSE(layer.kit().icons().contains(editor_test::UI_PLUGIN_ICON));
+            CHECK(layer.module_icons().empty());
+            // The module's panels still load; the tab asks for the missing icon, which draws the crossed box.
+            CHECK(layer.workspace()->find_panel(editor_test::UI_PLUGIN_KIT_PANEL) != nullptr);
+        }
+        SUBCASE("a name a built-in icon has") {
+            const modules::module_id plugin = editor_test::add_ui_plugin(editor);
+            editor_test::ui_plugin().iconName = "action.add";
+            CONJURE_REQUIRE_OK(manager.load(plugin));
+            draw_frame(editor, layer, scope);
+            CHECK(icon_left_out(editor, "action.add"));
+            CHECK(layer.module_icons().empty());
+            CHECK(layer.kit().icons().contains("action.add"));
+            // The module leaves and the built-in it could not replace is still there.
+            CONJURE_REQUIRE_OK(manager.unload(editor_test::ui_plugin_id(editor)));
+            draw_frame(editor, layer, scope);
+            CHECK(layer.kit().icons().contains("action.add"));
+            CHECK(layer.kit().icons().size() == builtinIcons);
+        }
+        layer.on_detach(editor.context().engine_context());
+    }
+
+    TEST_CASE("editor_layer - detaching takes the module icons out of the kit's registry and stops listening") {
+        editor_test::headless_editor editor = {};
+        editor_layer layer(editor.context());
+        imgui_frame_scope scope{};
+        CONJURE_REQUIRE_OK(layer.on_attach(editor.context().engine_context()));
+        modules::module_manager &manager = *editor.context().modules();
+        CONJURE_REQUIRE_OK(manager.load(editor_test::add_ui_plugin(editor)));
+        draw_frame(editor, layer, scope);
+        REQUIRE(layer.kit().icons().contains(editor_test::UI_PLUGIN_ICON));
+        layer.on_detach(editor.context().engine_context());
+        CHECK_FALSE(layer.kit().icons().contains(editor_test::UI_PLUGIN_ICON));
+        CHECK(layer.module_icons().empty());
+        // Attached again, it listens again and adds the loaded module's icon back.
+        CONJURE_REQUIRE_OK(layer.on_attach(editor.context().engine_context()));
+        draw_frame(editor, layer, scope);
+        CHECK(layer.kit().icons().contains(editor_test::UI_PLUGIN_ICON));
         layer.on_detach(editor.context().engine_context());
     }
 

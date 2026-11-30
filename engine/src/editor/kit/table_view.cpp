@@ -1,0 +1,474 @@
+#include "conjure/editor/kit/views.h"
+
+#include "editor/kit/view_frame.h"
+#include "editor/kit/widget_look.h"
+
+#include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/popups.h"
+
+#include "conjure/core/assert.h"
+
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+// The table view (views.h, docs/design/04b_editor_widget_kit.md 3.16.5): a header of kit-drawn cells that sort and
+// resize, over virtualised rows with line rules.
+
+namespace conjure::editor::kit {
+
+    namespace {
+        constexpr std::string_view ROW_KEY = "row";
+        constexpr std::string_view HEADER_KEY = "header";
+        constexpr std::string_view RESIZE_KEY = "resize";
+        constexpr std::string_view HINT_KEY = "hint";
+        constexpr std::string_view CHEVRON_ICON = "chevron.down";
+
+        // The table's state in the window it is drawn in, under the view's id: the order, whether the last frame's
+        // header changed it, and each column's dragged width (pixels at 100 %) and the width a drag started from.
+        constexpr std::string_view SORT_COLUMN_STATE = "sort.column";
+        constexpr std::string_view SORT_DIRECTION_STATE = "sort.direction";
+        constexpr std::string_view SORT_CHANGED_STATE = "sort.changed";
+        constexpr std::string_view WIDTH_STATE = "width";
+        constexpr std::string_view DRAG_STATE = "drag";
+
+        // The column an order names before the header was ever clicked (no state yet).
+        constexpr int NEVER_SORTED = -2;
+
+        // The start width a grip's drag takes after a double click gave the column its track back: no drag until the
+        // button comes up, so the frames the second press stays down cannot write the first click's width again.
+        constexpr f32 DRAG_RESET = -1.0f;
+
+        // A text is cut when it is wider than its room by more than this (painter::text_in's own tolerance).
+        constexpr f32 CUT_TOLERANCE = 1.0f / 16.0f;
+
+        [[nodiscard]] ImGuiID state_key(u32 view, std::string_view name) {
+            return ImHashStr(name.data(), name.size(), view);
+        }
+
+        [[nodiscard]] ImGuiID state_key(u32 view, std::string_view name, usize column) {
+            const u64 value = static_cast<u64>(column);
+            return ImHashData(&value, sizeof(value), state_key(view, name));
+        }
+
+        /// <summary>
+        /// chevron.down turned a half turn about its square's centre: an ascending order's chevron.
+        /// </summary>
+        void paint_chevron_up(const painter &paint, const math::vec2 &corner, f32 size, colour_token colour) {
+            ImDrawList *list = paint.draw_list();
+            if (list == nullptr) {
+                return;
+            }
+            const int first = list->VtxBuffer.Size;
+            paint.icon(CHEVRON_ICON, corner, size, colour);
+            const f32 centreX = std::round(corner.x) + size * 0.5f;
+            const f32 centreY = std::round(corner.y) + size * 0.5f;
+            for (int index = first; index < list->VtxBuffer.Size; ++index) {
+                ImDrawVert &vertex = list->VtxBuffer[index];
+                vertex.pos = ImVec2(centreX * 2.0f - vertex.pos.x, centreY * 2.0f - vertex.pos.y);
+            }
+        }
+
+        /// <summary>
+        /// True in the frame Enter (or the keypad's) went down.
+        /// </summary>
+        [[nodiscard]] bool enter_pressed() {
+            return ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false);
+        }
+
+        /// <summary>
+        /// True when the row 'item' (the item submitted last, in the rows' window) is activated this frame: its second
+        /// click went down on it, ImGui's own activation of it came from Enter (navigation with PreferInput, while
+        /// ImGui's keyboard cursor shows; Space presses only), or Enter went down unclaimed by ImGui while the row has
+        /// the keyboard focus in the focused window (a click gives a row the focus and hides ImGui's cursor, and ImGui
+        /// activates nothing then), no text field holding the keyboard.
+        /// </summary>
+        [[nodiscard]] bool row_activated(const widget_scope &item) {
+            const ImGuiContext &context = *ImGui::GetCurrentContext();
+            if (item.hovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                return true;
+            }
+            if (item.pressed() && context.NavActivatePressedId == item.id() &&
+                (context.NavActivateFlags & ImGuiActivateFlags_PreferInput) != 0) {
+                return true;
+            }
+            const bool textInput = context.ActiveId != 0 && context.InputTextState.ID == context.ActiveId;
+            return enter_pressed() && context.NavActivatePressedId == 0 && context.NavId == item.id() && !textInput &&
+              ImGui::IsWindowFocused();
+        }
+
+        /// <summary>
+        /// Makes the row 'item' (the item submitted last) a drag source of 'payload' and true while it is carried: once
+        /// the pointer moves past ImGui's drag threshold with the button held on it, the drag carries GRID_DRAG_PAYLOAD
+        /// (copied once as it begins) and the kit's tooltip shows 'label' at the pointer; ImGui draws no preview.
+        /// </summary>
+        [[nodiscard]] bool carry_row(std::string_view payload, std::string_view label) {
+            if (payload.empty() || !ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
+                return false;
+            }
+            (void) ImGui::SetDragDropPayload(GRID_DRAG_PAYLOAD.data(), payload.data(), payload.size(), ImGuiCond_Once);
+            show_tooltip(label.empty() ? payload : label);
+            ImGui::EndDragDropSource();
+            return true;
+        }
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // table_view
+
+    table_view::table_view(std::string_view key, const table_view_props &props) :
+        mProps(props) {
+        CONJURE_ASSERT(!key.empty(), "a table_view needs a key");
+        CONJURE_ASSERT(props.columns.size() <= MAX_ROW_SLOTS, "a table_view has at most MAX_ROW_SLOTS columns");
+        if (mProps.columns.size() > MAX_ROW_SLOTS) {
+            mProps.columns = mProps.columns.first(MAX_ROW_SLOTS);
+        }
+        mFrame = detail::acquire_view_frame();
+        if (mFrame == nullptr || key.empty()) {
+            return;
+        }
+        const token_set &tokens = require_kit().tokens();
+        mId = widget_id(key);
+
+        // What the header left in the last frame, in the window the table is drawn in.
+        ImGuiStorage &state = *ImGui::GetStateStorage();
+        const int column = state.GetInt(state_key(mId, SORT_COLUMN_STATE), NEVER_SORTED);
+        if (column == NEVER_SORTED) {
+            mSort = props.sort;
+        } else {
+            mSort.column = column < 0 ? NO_VIEW_ROW : static_cast<usize>(column);
+            mSort.direction = static_cast<sort_direction>(state.GetInt(state_key(mId, SORT_DIRECTION_STATE), 0));
+        }
+        mSortChanged = state.GetBool(state_key(mId, SORT_CHANGED_STATE), false);
+        if (mSortChanged) {
+            state.SetBool(state_key(mId, SORT_CHANGED_STATE), false);
+        }
+        std::array<f32, MAX_ROW_SLOTS> widths = {};
+        for (usize index = 0; index < mProps.columns.size(); ++index) {
+            widths[index] = state.GetFloat(state_key(mId, WIDTH_STATE, index), 0.0f);
+        }
+
+        // The header's row is taken now, above the rows' window, and drawn once the rows are, over their columns.
+        const ImVec2 available = ImGui::GetContentRegionAvail();
+        const ImVec2 extent = ImGui::CalcItemSize(ImVec2(props.size.x, props.size.y), available.x, available.y);
+        const f32 headerHeight = tokens.px(metric::TABLE_HEADER);
+        mHeader = rect::at(layout_cursor(), math::vec2(std::max(1.0f, extent.x), headerHeight));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
+        ImGui::ItemSize(ImVec2(mHeader.width(), headerHeight));
+        ImGui::PopStyleVar();
+
+        const math::vec2 rows(mHeader.width(), std::max(1.0f, extent.y - headerHeight));
+        const std::span<const f32> dragged(widths.data(), mProps.columns.size());
+        // The rows keep the table's whole width under an overlay scrollbar, as the tree's (the v12 images: ImGui's own
+        // took the pointer only in its middle 2 px, inside a dock splitter's hover padding at a panel's edge), so the
+        // columns never move as the rows come to scroll, and the header's cells lie over them.
+        if (!detail::open_view(*mFrame, key, rows, colour_token::CLEAR, tokens.px(metric::TABLE_ROW), props.rows)) {
+            // The rows' window shows nothing this frame (ImGui skips a child its parent clips away), while the header
+            // above it may still show: its cells go over the columns the rows have.
+            mColumns = arrange_columns(mProps.columns, mHeader.min.x, mHeader.width(), tokens, dragged);
+            return;
+        }
+        const ImGuiWindow &window = *mFrame->window;
+        const f32 left = window.WorkRect.Min.x;
+        const f32 width = std::max(0.0f, window.WorkRect.Max.x - left);
+        mColumns = arrange_columns(mProps.columns, left, width, tokens, dragged);
+    }
+
+    table_view::~table_view() {
+        if (mFrame == nullptr) {
+            return;
+        }
+        finish();
+        const bool opened = mFrame->open;
+        detail::close_view(*mFrame);
+        if (opened) {
+            draw_header();
+        }
+        detail::release_view_frame(mFrame);
+    }
+
+    bool table_view::step() {
+        if (mFrame == nullptr || mFinished) {
+            return false;
+        }
+        if (detail::step_rows(*mFrame)) {
+            return true;
+        }
+        finish();
+        return false;
+    }
+
+    usize table_view::first() const noexcept {
+        return mFrame != nullptr ? detail::run_first(*mFrame) : 0;
+    }
+
+    usize table_view::last() const noexcept {
+        return mFrame != nullptr ? detail::run_last(*mFrame) : 0;
+    }
+
+    void table_view::finish() {
+        if (mFinished) {
+            return;
+        }
+        mFinished = true;
+        if (mFrame != nullptr && mFrame->clipping) {
+            mFrame->clipper.End();
+            mFrame->clipping = false;
+        }
+    }
+
+    void table_view::draw_header() {
+        // In the window the table is drawn in, at the row taken above the rows; the layout stays below the rows.
+        const layout_guard layout;
+        kit_context &kit = require_kit();
+        const token_set &tokens = kit.tokens();
+        const text_metrics &metrics = kit.metrics();
+        ImGuiContext &context = *ImGui::GetCurrentContext();
+        ImGuiStorage &state = *ImGui::GetStateStorage();
+        const f32 line = tokens.px(metric::LINE_WIDTH);
+        const f32 gap = tokens.px(metric::GAP_LOG);
+        const f32 chevron = tokens.px(metric::ICON_TINY);
+        const f32 radius = tokens.px(metric::RADIUS_FIELD);
+        const painter rule = painter::window();
+        rule.fill(rect{math::vec2(mHeader.min.x, mHeader.max.y - line), mHeader.max}, colour_token::LINE);
+
+        // The header's cells and grips are items of the window the table is drawn in, keyed under the table's own id
+        // (its rows are scoped by their window), so two tables there never share an id.
+        const id_scope table(static_cast<u64>(mId));
+        for (usize index = 0; index < mProps.columns.size() && index < mColumns.count; ++index) {
+            const table_column &column = mProps.columns[index];
+            const slot_box box = mColumns.box(index);
+            const rect cell{
+              math::vec2(box.start, mHeader.min.y),
+              math::vec2(std::max(box.start, box.end()), mHeader.max.y - line),
+            };
+            const id_scope scope(static_cast<u64>(index));
+
+            // The cell: a ghost that sorts by its column when it is sortable.
+            widget_options options = {};
+            options.kind = widget_kind::TABLE_HEADER;
+            options.interactive = column.sortable;
+            options.hoverable = column.sortable;
+            options.focusable = column.sortable;
+            {
+                widget_scope item(HEADER_KEY, cell, options);
+                if (item.pressed()) {
+                    if (mSort.column == index && mSort.direction == sort_direction::ASCENDING) {
+                        mSort.direction = sort_direction::DESCENDING;
+                    } else {
+                        mSort = table_sort{index, sort_direction::ASCENDING};
+                    }
+                    state.SetInt(state_key(mId, SORT_COLUMN_STATE), static_cast<int>(index));
+                    state.SetInt(state_key(mId, SORT_DIRECTION_STATE), static_cast<int>(mSort.direction));
+                    state.SetBool(state_key(mId, SORT_CHANGED_STATE), true);
+                }
+                const bool sorted = mSort.column == index && mSort.direction != sort_direction::NONE;
+                const detail::row_look look = column.sortable ?
+                  detail::look_of_row(false, item.look(), item.disabled()) :
+                  detail::row_look{.disabled = item.disabled()};
+                const colour_token text = look.ink(sorted ? colour_token::MUTED : colour_token::FAINT);
+                item.describe(look.fill, colour_token::CLEAR, text, type_role::CAPTION);
+                if (item.visible()) {
+                    const painter paint = item.paint();
+                    paint.fill(cell, look.fill, radius);
+                    rect label = cell;
+                    if (sorted) {
+                        label.max.x = std::max(label.min.x, label.max.x - chevron - tokens.px(metric::GAP_ICON_TEXT));
+                    }
+                    paint.text_in(type_role::CAPTION, label, text, column.header, column.align);
+                    if (sorted) {
+                        const f32 natural = metrics.measure(type_role::CAPTION, column.header).x;
+                        const f32 textWidth = std::min(natural, label.width());
+                        f32 at = label.max.x + tokens.px(metric::GAP_ICON_TEXT);
+                        if (column.align == text_align::LEFT) {
+                            at = label.min.x + textWidth + tokens.px(metric::GAP_ICON_TEXT);
+                        }
+                        const math::vec2 corner(at, centre_in(cell.min.y, cell.height(), chevron));
+                        if (mSort.direction == sort_direction::DESCENDING) {
+                            paint.icon(CHEVRON_ICON, corner, chevron, text);
+                        } else {
+                            paint_chevron_up(paint, corner, chevron, text);
+                        }
+                    }
+                    detail::focus_ring(paint, item.look(), cell, radius);
+                }
+            }
+
+            // The grip: the gap after the column, which drags its width; a double click gives it back its track.
+            if (!column.resizable || column.track.kind == slot_kind::FILL) {
+                continue;
+            }
+            const rect grip{
+              math::vec2(box.end(), mHeader.min.y),
+              math::vec2(box.end() + std::max(line, gap), mHeader.max.y),
+            };
+            widget_options handle = {};
+            handle.kind = widget_kind::TABLE_HEADER;
+            handle.focusable = false;
+            widget_scope item(RESIZE_KEY, grip, handle);
+            if (item.hovered() || item.held()) {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+            }
+            const f32 scale = std::max(tokens.scale, MIN_KIT_SCALE);
+            if (item.hovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                state.SetFloat(state_key(mId, WIDTH_STATE, index), 0.0f);
+                state.SetFloat(state_key(mId, DRAG_STATE, index), DRAG_RESET);
+            } else if (item.held()) {
+                if (context.ActiveIdIsJustActivated && context.ActiveId == item.id()) {
+                    state.SetFloat(state_key(mId, DRAG_STATE, index), box.extent / scale);
+                }
+                const f32 start = state.GetFloat(state_key(mId, DRAG_STATE, index), box.extent / scale);
+                if (start >= 0.0f) {
+                    const f32 moved = (context.IO.MousePos.x - context.IO.MouseClickedPos[ImGuiMouseButton_Left].x) /
+                      scale;
+                    state.SetFloat(state_key(mId, WIDTH_STATE, index), std::max(TABLE_MIN_COLUMN, start + moved));
+                }
+            }
+            const bool lit = item.hovered() || item.held();
+            const colour_token edge = lit ? colour_token::ACCENT : colour_token::CLEAR;
+            item.describe(colour_token::CLEAR, edge, colour_token::CLEAR, type_role::CAPTION);
+            if (lit && item.visible()) {
+                // A 1 px accent line down the middle of the gap, as a dock splitter lights under the pointer.
+                const f32 middle = std::floor(grip.centre().x);
+                const rect splitter{math::vec2(middle, grip.min.y), math::vec2(middle + line, grip.max.y)};
+                item.paint().fill(splitter, colour_token::ACCENT);
+            }
+        }
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // table_row
+
+    table_row::table_row(table_view &table, usize index, const table_row_props &props) :
+        mTable(&table),
+        mSelected(props.selected) {
+        CONJURE_ASSERT(table.mFrame == nullptr || table.mFrame->clipping, "a table_row draws a row of a step()");
+        if (table.mFrame == nullptr || !table.mFrame->clipping || index >= table.mProps.rows) {
+            return;
+        }
+        const detail::view_frame &frame = *table.mFrame;
+        const token_set &tokens = frame.kit->tokens();
+        mScope.emplace(static_cast<u64>(index));
+        mOpen = true;
+        mBounds = detail::next_row(frame);
+
+        // The row lets the widgets in its cells take the pointer over it.
+        widget_options options = {};
+        options.kind = widget_kind::TABLE_ROW;
+        options.interactive = table.mProps.selectable;
+        options.hoverable = table.mProps.selectable;
+        options.focusable = table.mProps.selectable;
+        options.allowOverlap = true;
+        widget_scope item(ROW_KEY, mBounds, options);
+        mAfter = save_layout_state();
+        mLook = item.look();
+        mDisabled = item.disabled();
+        mPressed = item.pressed();
+        mRecordItem = item.record_index();
+        if (table.mProps.selectable && !mDisabled && item.id() != 0) {
+            // The row is the item submitted last for both: the activation reads its hover and press, the drag source
+            // takes it as its source.
+            mActivated = row_activated(item);
+            if (table.mProps.dragSource && carry_row(props.payload, props.dragLabel)) {
+                // A row being carried keeps its look at rest: the held fill it would keep for the whole drag reads as
+                // a dark hole in the table (as a tree row's and a grid tile's).
+                mLook = mLook & ~(item_state_flags::HOVERED | item_state_flags::HELD);
+            }
+        }
+
+        const detail::row_look look = detail::look_of_row(mSelected, mLook, mDisabled);
+        item.describe(look.fill, colour_token::LINE, look.ink(colour_token::BODY_TEXT), type_role::BODY);
+        if (!item.visible()) {
+            return;
+        }
+        const painter paint = item.paint();
+        const f32 line = tokens.px(metric::LINE_WIDTH);
+        const rect fill = detail::fill_of_row(rect{mBounds.min, mBounds.max - math::vec2(0.0f, line)}, tokens);
+        const f32 radius = tokens.px(metric::RADIUS_FIELD);
+        paint.fill(fill, look.fill, radius);
+        if (look.line != colour_token::CLEAR) {
+            paint.stroke(fill, look.line, radius);
+        }
+        paint.fill(rect{math::vec2(mBounds.min.x, mBounds.max.y - line), mBounds.max}, colour_token::LINE);
+        detail::focus_ring(paint, mLook, fill, radius);
+    }
+
+    table_row::~table_row() {
+        if (!mOpen) {
+            return;
+        }
+        // Whatever the cells submitted, the next row goes where the clipper expects it.
+        restore_layout_state(mAfter);
+    }
+
+    rect table_row::cell(usize column) const noexcept {
+        if (mTable == nullptr || column >= mTable->mColumns.count || column >= mTable->mProps.columns.size()) {
+            return {};
+        }
+        const f32 line = mTable->mFrame != nullptr ? mTable->mFrame->kit->tokens().px(metric::LINE_WIDTH) : 0.0f;
+        const slot_box box = mTable->mColumns.box(column);
+        return rect{
+          math::vec2(box.start, mBounds.min.y),
+          math::vec2(std::max(box.start, box.end()), std::max(mBounds.min.y, mBounds.max.y - line)),
+        };
+    }
+
+    void table_row::text(usize column, std::string_view text, type_role role, colour_token colour) const {
+        const rect area = cell(column);
+        if (!mOpen || area.empty()) {
+            return;
+        }
+        const painter paint = painter::window(mRecordItem);
+        paint.text_in(role, area, ink(colour), text, mTable->mProps.columns[column].align);
+    }
+
+    void table_row::runs(usize column, std::span<const text_run> runs, type_role role) const {
+        const rect area = cell(column);
+        if (!mOpen || area.empty()) {
+            return;
+        }
+        const painter paint = painter::window(mRecordItem);
+        const text_metrics &metrics = require_kit().metrics();
+        f32 left = area.min.x;
+        for (const text_run &run : runs) {
+            if (left >= area.max.x) {
+                break;
+            }
+            const rect room{math::vec2(left, area.min.y), area.max};
+            paint.text_in(role, room, ink(run.colour), run.text);
+            const f32 width = run.text.empty() ? 0.0f : metrics.measure(role, run.text).x;
+            if (width > room.width() + CUT_TOLERANCE) {
+                break;
+            }
+            left += width;
+        }
+    }
+
+    void table_row::hint(usize column, std::string_view text) const {
+        const rect area = cell(column);
+        if (!mOpen || area.empty() || text.empty()) {
+            return;
+        }
+        // A passive item over the cell, so ImGui's tooltip delay and stationary rule apply to it as to any widget; the
+        // row puts the layout back below itself whatever its cells submitted.
+        const id_scope scope(static_cast<u64>(column));
+        widget_options options = {};
+        options.kind = widget_kind::CUSTOM;
+        options.interactive = false;
+        options.focusable = false;
+        options.allowOverlap = true;
+        {
+            const widget_scope item(HINT_KEY, area, options);
+        }
+        (void) tooltip(text);
+    }
+
+    colour_token table_row::ink(colour_token colour) const noexcept {
+        return detail::look_of_row(mSelected, mLook, mDisabled).ink(colour);
+    }
+}

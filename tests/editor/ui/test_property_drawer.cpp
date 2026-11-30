@@ -2,26 +2,38 @@
 
 #include "editor_test_support.h"
 
+#include "kit/support/kit_test_support.h"
+#include "ui/module_test_support.h"
+
 #include "conjure/core/json/document.h"
 #include "conjure/core/math.h"
 #include "conjure/core/reflect/field_info.h"
 #include "conjure/core/reflect/type_info.h"
-#include "conjure/editor/ui/imgui_frame_scope.h"
+#include "conjure/core/result.h"
+#include "conjure/editor/kit/kit.h"
+#include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/property_drawer.h"
+#include "conjure/modules/module_manager.h"
 #include "conjure/renderer/camera.h"
 #include "conjure/renderer/components.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <array>
 #include <cmath>
+#include <format>
 #include <functional>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
-// property_drawer.h: one widget per field kind, drawn without a renderer backend.
+// property_drawer.h: one kit field per field kind (04b_editor_widget_kit.md 3.16.4), in the property rows the registry
+// opens for them (3.16.5), drawn without a renderer backend.
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -30,100 +42,128 @@ using conjure::core::reflect::field_kind;
 using conjure::core::reflect::field_unit;
 
 namespace {
+    constexpr f32 GRID_WIDTH = 400.0f;
+
+    using section_body = std::function<void(kit::property_section &section)>;
+
     /// <summary>
-    /// One frame of a window pinned at the origin (400x300) whose contents 'draw' submits.
+    /// One frame of a 400 px property grid holding one open section, keyed "section", whose body 'body' draws.
     /// </summary>
-    void draw_window(imgui_frame_scope &scope, const std::function<void()> &draw) {
-        scope.begin_frame();
-        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
-        ImGui::SetNextWindowSize(ImVec2(400.0f, 300.0f), ImGuiCond_Always);
-        ImGui::Begin("drawers");
-        draw();
-        ImGui::End();
-        scope.end_frame();
+    ImGuiWindow *frame_of(kit_test::kit_test_frame &frame, const section_body &body) {
+        return frame.frame([&]() {
+            kit::property_grid grid("grid", {.width = GRID_WIDTH});
+            kit::property_section section(grid, "section", {.title = "Section"});
+            if (section.open()) {
+                body(section);
+            }
+        });
+    }
+
+    [[nodiscard]] const kit::frame_record &record(kit_test::kit_test_frame &frame) {
+        return frame.kit().record();
     }
 
     /// <summary>
-    /// Types text into a widget and presses Enter, the way a user does: 'focus' (called inside the window right
-    /// before the widgets) moves the keyboard focus, which turns a drag into a text field on the next frame; the
-    /// characters arrive on the frame after and Enter commits.
+    /// The last frame's items of a kind, in submission order.
     /// </summary>
-    void type_into(
-      imgui_frame_scope &scope,
-      const std::function<void()> &focus,
-      const std::function<void()> &draw,
-      const char *text
+    [[nodiscard]] std::vector<const kit::record_item *> items_of(
+      kit_test::kit_test_frame &frame,
+      kit::widget_kind kind
     ) {
-        draw_window(scope, [&]() {
-            focus();
-            draw();
-        });
-        draw_window(scope, draw);
-        ImGui::GetIO().AddInputCharactersUTF8(text);
-        draw_window(scope, draw);
-        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true);
-        draw_window(scope, draw);
-        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
-        draw_window(scope, draw);
-    }
-
-    /// <summary>
-    /// The text the widgets of one frame of the window show, through ImGui's log capture: a value arrives as
-    /// "{ text }" (a drag showing an infinity is "{ inf }"), a label as it is.
-    /// </summary>
-    [[nodiscard]] std::string shown_text(imgui_frame_scope &scope, const std::function<void()> &draw) {
-        std::string text = {};
-        // The capture runs on a frame after the window's first one, when its layout is settled.
-        draw_window(scope, draw);
-        draw_window(scope, [&]() {
-            ImGui::LogToBuffer();
-            draw();
-            text = ImGui::GetCurrentContext()->LogBuffer.c_str();
-            ImGui::LogFinish();
-        });
-        return text;
-    }
-
-    /// <summary>
-    /// Drags the widget that 'draw' submits with the left mouse button: presses at the centre of its rectangle
-    /// (which 'draw' stores in 'centre' after drawing it), moves 'pixels' to the right in two steps, each past
-    /// ImGui's drag threshold, and releases.
-    /// </summary>
-    void drag_by(imgui_frame_scope &scope, const std::function<void()> &draw, const ImVec2 &centre, f32 pixels) {
-        draw_window(scope, draw);
-        draw_window(scope, draw);
-        ImGuiIO &io = ImGui::GetIO();
-        io.AddMousePosEvent(centre.x, centre.y);
-        draw_window(scope, draw);
-        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-        draw_window(scope, draw);
-        io.AddMousePosEvent(centre.x + pixels * 0.5f, centre.y);
-        draw_window(scope, draw);
-        io.AddMousePosEvent(centre.x + pixels, centre.y);
-        draw_window(scope, draw);
-        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-        draw_window(scope, draw);
-    }
-
-    /// <summary>
-    /// The centre of the last item ImGui submitted.
-    /// </summary>
-    [[nodiscard]] ImVec2 last_item_centre() {
-        const ImVec2 low = ImGui::GetItemRectMin();
-        const ImVec2 high = ImGui::GetItemRectMax();
-        return ImVec2((low.x + high.x) * 0.5f, (low.y + high.y) * 0.5f);
-    }
-
-    [[nodiscard]] core::json::document float_value(f64 value) {
-        return core::json::document::from_value(core::json::object({{"v", value}}).root()["v"]);
-    }
-
-    [[nodiscard]] usize count_of(std::string_view text, std::string_view part) {
-        usize found = 0;
-        for (usize at = text.find(part); at != std::string_view::npos; at = text.find(part, at + part.size())) {
-            ++found;
+        std::vector<const kit::record_item *> found = {};
+        for (const kit::record_item &item : record(frame).items()) {
+            if (item.kind == kind) {
+                found.push_back(&item);
+            }
         }
         return found;
+    }
+
+    /// <summary>
+    /// The texts the last frame's number fields showed, in order ("inf", "0.25", "nan").
+    /// </summary>
+    [[nodiscard]] std::vector<std::string> number_texts(kit_test::kit_test_frame &frame) {
+        std::vector<std::string> texts = {};
+        for (const kit::record_item *item : items_of(frame, kit::widget_kind::NUMBER_FIELD)) {
+            texts.emplace_back(record(frame).text_of(*item));
+        }
+        return texts;
+    }
+
+    [[nodiscard]] usize count_text(const std::vector<std::string> &texts, std::string_view text) {
+        return static_cast<usize>(std::count(texts.begin(), texts.end(), text));
+    }
+
+    /// <summary>
+    /// The last frame's property row of a key.
+    /// </summary>
+    [[nodiscard]] const kit::record_item &row_of(kit_test::kit_test_frame &frame, std::string_view key) {
+        for (const kit::record_item &item : record(frame).items()) {
+            if (item.kind == kit::widget_kind::PROPERTY_ROW && record(frame).key_of(item) == key) {
+                return item;
+            }
+        }
+        FAIL("no property row " << key);
+        return record(frame).items().front();
+    }
+
+    /// <summary>
+    /// The nth item of a kind the last frame recorded inside 'area' (a row's), or nullptr.
+    /// </summary>
+    [[nodiscard]] const kit::record_item *inside(
+      kit_test::kit_test_frame &frame,
+      kit::widget_kind kind,
+      const kit::rect &area,
+      usize nth = 0
+    ) {
+        for (const kit::record_item &item : record(frame).items()) {
+            const bool within = item.bounds.min.x >= area.min.x - 0.5f && item.bounds.max.x <= area.max.x + 0.5f &&
+              item.bounds.min.y >= area.min.y - 0.5f && item.bounds.max.y <= area.max.y + 0.5f;
+            if (item.kind != kind || !within) {
+                continue;
+            }
+            if (nth == 0) {
+                return &item;
+            }
+            --nth;
+        }
+        return nullptr;
+    }
+
+    /// <summary>
+    /// The id of the nth number field of a row.
+    /// </summary>
+    [[nodiscard]] u32 number_in(kit_test::kit_test_frame &frame, std::string_view rowKey, usize nth = 0) {
+        const kit::rect &row = row_of(frame, rowKey).bounds;
+        const kit::record_item *field = inside(frame, kit::widget_kind::NUMBER_FIELD, row, nth);
+        REQUIRE(field != nullptr);
+        return field->id;
+    }
+
+    /// <summary>
+    /// Types text into a field and presses Enter, as a user does: the field is activated for text input (a number
+    /// field's text edit), the characters arrive on the next frame and Enter commits; each step one frame.
+    /// </summary>
+    void type_into(kit_test::kit_test_frame &frame, const section_body &body, u32 id, const char *text) {
+        ImGui::ActivateItemByID(id);
+        ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+        (void) frame_of(frame, body);
+        (void) frame_of(frame, body);
+        kit_test::type_text(text);
+        (void) frame_of(frame, body);
+        kit_test::key(ImGuiKey_Enter, true);
+        (void) frame_of(frame, body);
+        kit_test::key(ImGuiKey_Enter, false);
+        (void) frame_of(frame, body);
+    }
+
+    /// <summary>
+    /// Clicks a widget by id (ImGui::ActivateItemByID), pressed in the next frame, then one frame more.
+    /// </summary>
+    void click(kit_test::kit_test_frame &frame, const section_body &body, u32 id) {
+        ImGui::ActivateItemByID(id);
+        (void) frame_of(frame, body);
+        (void) frame_of(frame, body);
     }
 
     [[nodiscard]] core::reflect::field_info float_field(const char *name, core::reflect::field_kind kind) {
@@ -147,6 +187,17 @@ namespace {
         return core::json::document::from_value(core::json::object({{"v", value}}).root()["v"]);
     }
 
+    [[nodiscard]] core::json::document float_value(f64 value) {
+        return core::json::document::from_value(core::json::object({{"v", value}}).root()["v"]);
+    }
+
+    /// <summary>
+    /// A number field's recorded text for an angle: the value and the degree sign, which the record joins with a space.
+    /// </summary>
+    [[nodiscard]] std::string angle_text(std::string_view number) {
+        return std::format("{} {}", number, kit::ANGLE_UNIT);
+    }
+
     /// <summary>
     /// The JSON form of a flags enum with no bit set.
     /// </summary>
@@ -160,6 +211,39 @@ namespace {
           {"rotation", core::json::array({0.0f, 0.0f, 0.0f, 1.0f})},
           {"scale", core::json::array({1.0f, 1.0f, 1.0f})},
         });
+    }
+
+    /// <summary>
+    /// One property of a kind in a row keyed 'key', as the inspector draws a field.
+    /// </summary>
+    [[nodiscard]] bool draw_value(
+      const property_drawer_registry &registry,
+      kit::property_section &section,
+      std::string_view key,
+      core::reflect::field_kind kind,
+      const property_draw_context &context,
+      core::json::document &value
+    ) {
+        return registry.draw_row(section, key, kind, context, value).changed;
+    }
+
+    [[nodiscard]] property_draw_context labelled(
+      std::string_view label,
+      const core::reflect::field_info *field = nullptr
+    ) {
+        property_draw_context context = {};
+        context.label = std::string(label);
+        context.field = field;
+        return context;
+    }
+
+    /// <summary>
+    /// The JSON text the UI plugin's drawer last received, parsed (REQUIREd to parse).
+    /// </summary>
+    [[nodiscard]] core::json::document drawn_value() {
+        core::result<core::json::document> parsed = core::json::document::parse(editor_test::ui_plugin().drawerValue);
+        CONJURE_REQUIRE_OK(parsed);
+        return std::move(parsed.value());
     }
 }
 
@@ -185,48 +269,93 @@ TEST_SUITE("editor/ui/property_drawer") {
         core::json::document value = core::json::object({{"v", true}});
         CHECK(registry.draw(core::reflect::field_kind::BOOL, context, value));
         CHECK(calls == 1);
+        // An empty drawer restores the built-in one; COUNT is no kind and changes nothing.
+        registry.set(core::reflect::field_kind::BOOL, {});
+        CHECK(static_cast<bool>(registry.drawer(core::reflect::field_kind::BOOL)));
         registry.set(core::reflect::field_kind::COUNT, {});
+        CHECK(static_cast<bool>(registry.drawer(core::reflect::field_kind::COUNT)));
     }
 
-    TEST_CASE("property_drawer_registry - draw_object renders every component type without edits") {
+    TEST_CASE("value_lines - four for a matrix, three for a transform, a flag each for a flags enum, else one") {
+        using core::reflect::field_kind;
+        CHECK(value_lines(field_kind::MAT4, nullptr) == 4);
+        CHECK(value_lines(field_kind::TRANSFORM, nullptr) == 3);
+        CHECK(value_lines(field_kind::VEC3, nullptr) == 1);
+        CHECK(value_lines(field_kind::ENUM, nullptr) == 1);
+        core::reflect::enum_info flags = {};
+        flags.isFlags = true;
+        flags.values = {{"NONE", 0}, {"A", 1}, {"B", 2}, {"C", 4}};
+        core::reflect::field_info field = {};
+        field.kind = field_kind::ENUM;
+        field.enumType = &flags;
+        CHECK(value_lines(field_kind::ENUM, &field) == 3);
+        // An enumeration that is not flags, and flags with no bit but zero, are one line.
+        flags.isFlags = false;
+        CHECK(value_lines(field_kind::ENUM, &field) == 1);
+        flags.isFlags = true;
+        flags.values = {{"NONE", 0}};
+        CHECK(value_lines(field_kind::ENUM, &field) == 1);
+    }
+
+    TEST_CASE("property_drawer_registry - draw_object renders every component type without edits, with the kit alone") {
         editor_test::headless_editor editor = {};
         property_drawer_registry registry = {};
-        imgui_frame_scope scope{};
+        kit_test::kit_test_frame frame(math::vec2(800.0f, 4000.0f));
+        kit_test::kit_probe_scope probe;
         for (const ecs::component_info &info : editor.context().components().types()) {
             if (info.reflection == nullptr) {
                 continue;
             }
+            CAPTURE(info.name.view());
             core::json::document object = core::json::document::object();
-            scope.begin_frame();
-            ImGui::Begin("inspector");
-            const bool changed = registry.draw_object(*info.reflection, object, false);
-            ImGui::End();
-            scope.end_frame();
-            CHECK_MESSAGE(!changed, info.name.view());
+            bool changed = false;
+            probe.reset();
+            (void) frame_of(frame, [&](kit::property_section &section) {
+                changed = registry.draw_object(*info.reflection, object, false, section) || changed;
+            });
+            CHECK_FALSE(changed);
+            CHECK(probe.stock_items() == 0);
+            CHECK(frame.last_canary().vertices == 0);
         }
     }
 
     TEST_CASE("property_drawer_registry - draw_json handles scalars, vectors, arrays and objects") {
         property_drawer_registry registry = {};
-        imgui_frame_scope scope{};
+        kit_test::kit_test_frame frame;
         core::json::document number = core::json::document::from_value(core::json::object({{"v", 1.5}}).root()["v"]);
         core::json::document text = core::json::document::from_value(core::json::object({{"v", "words"}}).root()["v"]);
         core::json::document flag = core::json::document::from_value(core::json::object({{"v", true}}).root()["v"]);
         core::json::document vector = core::json::array({1.0f, 2.0f, 3.0f});
         core::json::document list = core::json::array({"a", "b"});
         core::json::document object = core::json::object({{"inner", core::json::object({{"x", 1}})}, {"n", nullptr}});
-        scope.begin_frame();
-        ImGui::Begin("json");
-        CHECK_FALSE(registry.draw_json("number", number, false));
-        CHECK_FALSE(registry.draw_json("text", text, true));
-        CHECK_FALSE(registry.draw_json("flag", flag, false));
-        CHECK_FALSE(registry.draw_json("vector", vector, false));
-        CHECK_FALSE(registry.draw_json("list", list, false));
-        CHECK_FALSE(registry.draw_json("object", object, false));
-        ImGui::End();
-        scope.end_frame();
+        bool changed = false;
+        (void) frame_of(frame, [&](kit::property_section &section) {
+            changed = registry.draw_json("number", number, false, section, {.basePointer = "/number"}) || changed;
+            changed = registry.draw_json("text", text, true, section, {.basePointer = "/text"}) || changed;
+            changed = registry.draw_json("flag", flag, false, section, {.basePointer = "/flag"}) || changed;
+            changed = registry.draw_json("vector", vector, false, section, {.basePointer = "/vector"}) || changed;
+            changed = registry.draw_json("list", list, false, section, {.basePointer = "/list"}) || changed;
+            changed = registry.draw_json("object", object, false, section, {.basePointer = "/object"}) || changed;
+        });
+        CHECK_FALSE(changed);
         CHECK(number.root().as_f64() == doctest::Approx(1.5));
         CHECK(object.root()["inner"]["x"].as_i64() == 1);
+        // A leaf is one row labelled as given; a list's elements and an object's members are rows of their own, and
+        // a nested object a group, each keyed by its pointer; null shows as "none".
+        CHECK(record(frame).text_of(row_of(frame, "/number")) == "number");
+        CHECK(record(frame).text_of(row_of(frame, "/vector")) == "vector");
+        CHECK(record(frame).text_of(row_of(frame, "/list/0")) == "[0]");
+        CHECK(record(frame).text_of(row_of(frame, "/object/inner/x")) == "X");
+        const kit::record_item *group = record(frame).find("/object/inner");
+        REQUIRE(group != nullptr);
+        CHECK(group->kind == kit::widget_kind::PROPERTY_GROUP);
+        const kit::record_item *none = inside(frame, kit::widget_kind::LABEL, row_of(frame, "/object/n").bounds);
+        REQUIRE(none != nullptr);
+        CHECK(record(frame).text_of(*none) == "none");
+        // The read-only text keeps its value as it shows it.
+        const kit::record_item *words = inside(frame, kit::widget_kind::TEXT_FIELD, row_of(frame, "/text").bounds);
+        REQUIRE(words != nullptr);
+        CHECK(record(frame).text_of(*words) == "words");
     }
 
     TEST_CASE("property_drawer_registry - the transform and enum drawers accept the component JSON forms") {
@@ -243,48 +372,60 @@ TEST_SUITE("editor/ui/property_drawer") {
           {"priority", 3},
           {"isMain", true},
         });
-        imgui_frame_scope scope{};
-        scope.begin_frame();
-        ImGui::Begin("camera");
-        CHECK_FALSE(registry.draw_object(*camera, value, false));
-        ImGui::End();
-        scope.end_frame();
+        kit_test::kit_test_frame frame(math::vec2(800.0f, 1200.0f));
+        bool changed = false;
+        (void) frame_of(frame, [&](kit::property_section &section) {
+            changed = registry.draw_object(*camera, value, false, section) || changed;
+        });
+        CHECK_FALSE(changed);
         CHECK(value.root()["cameraData"]["projection"].as_string() == "ORTHOGRAPHIC");
-        property_draw_context context = {};
-        context.label = "transform";
+        // The enumeration shows its enumerator in sentence words; the struct is a group of its fields.
+        const kit::record_item &projection = row_of(frame, "/cameraData/projection");
+        const kit::record_item *dropdown = inside(frame, kit::widget_kind::DROPDOWN, projection.bounds);
+        REQUIRE(dropdown != nullptr);
+        CHECK(record(frame).text_of(*dropdown).find("Orthographic") != std::string_view::npos);
+
         core::json::document transform = core::json::object({
           {"position", core::json::array({1.0f, 2.0f, 3.0f})},
           {"rotation", core::json::array({0.0f, 0.0f, 0.0f, 1.0f})},
           {"scale", core::json::array({1.0f, 1.0f, 1.0f})},
         });
-        scope.begin_frame();
-        ImGui::Begin("transform");
-        CHECK_FALSE(registry.draw(core::reflect::field_kind::TRANSFORM, context, transform));
         core::json::document quaternion = core::json::array({0.0f, 0.0f, 0.0f, 1.0f});
-        CHECK_FALSE(registry.draw(core::reflect::field_kind::QUAT, context, quaternion));
         core::json::document matrix = core::json::document::array();
         for (int index = 0; index < 16; ++index) {
             matrix.push_back(index % 5 == 0 ? 1.0f : 0.0f);
         }
-        CHECK_FALSE(registry.draw(core::reflect::field_kind::MAT4, context, matrix));
-        ImGui::End();
-        scope.end_frame();
+        using core::reflect::field_kind;
+        (void) frame_of(frame, [&](kit::property_section &section) {
+            const property_draw_context pose = labelled("Transform");
+            changed = draw_value(registry, section, "/transform", field_kind::TRANSFORM, pose, transform) || changed;
+            changed = draw_value(registry, section, "/rotation", field_kind::QUAT, labelled("Rotation"), quaternion) ||
+              changed;
+            changed = draw_value(registry, section, "/matrix", field_kind::MAT4, labelled("Matrix"), matrix) || changed;
+        });
+        CHECK_FALSE(changed);
         CHECK(transform.root()["position"][2].as_f32() == doctest::Approx(3.0f));
+        // A transform's row holds three lines (position, rotation, scale: nine fields), a matrix's four of four.
+        CHECK(row_of(frame, "/transform").bounds.height() > row_of(frame, "/rotation").bounds.height() * 2.5f);
+        const std::vector<std::string> shown = number_texts(frame);
+        CHECK(shown.size() == 9 + 3 + 16);
+        CHECK(inside(frame, kit::widget_kind::NUMBER_FIELD, row_of(frame, "/matrix").bounds, 15) != nullptr);
+        CHECK(inside(frame, kit::widget_kind::NUMBER_FIELD, row_of(frame, "/matrix").bounds, 16) == nullptr);
     }
 
     TEST_CASE("property_drawer_registry - a rotation typed past 90 degrees keeps its Euler angles for the next edit") {
         property_drawer_registry registry = {};
-        imgui_frame_scope scope{};
-        property_draw_context context = {};
-        context.label = "rotation";
+        kit_test::kit_test_frame frame;
         core::json::document rotation = core::json::array({0.0f, 0.0f, 0.0f, 1.0f});
-        const std::function<void()> draw = [&]() {
-            (void) registry.draw(core::reflect::field_kind::QUAT, context, rotation);
+        const section_body body = [&](kit::property_section &section) {
+            const property_draw_context context = labelled("Rotation");
+            (void) draw_value(registry, section, "/rotation", core::reflect::field_kind::QUAT, context, rotation);
         };
+        (void) frame_of(frame, body);
         // Yaw to 100 degrees, then set pitch to 0: the second edit must start from (0, 100, 0), not from the
         // decomposition (180, 80, 180) of the stored quaternion.
-        type_into(scope, []() { ImGui::SetKeyboardFocusHere(1); }, draw, "100");
-        type_into(scope, []() { ImGui::SetKeyboardFocusHere(0); }, draw, "0");
+        type_into(frame, body, number_in(frame, "/rotation", 1), "100");
+        type_into(frame, body, number_in(frame, "/rotation", 0), "0");
         const math::quat result = math::quat(
           rotation.root()[3].as_f32(),
           rotation.root()[0].as_f32(),
@@ -293,21 +434,24 @@ TEST_SUITE("editor/ui/property_drawer") {
         );
         const math::quat expected = math::quat(glm::radians(math::vec3(0.0f, 100.0f, 0.0f)));
         CHECK(std::abs(glm::dot(result, expected)) > 0.9999f);
+        // The angles show with their unit (the record joins the value and the unit with a space).
+        CHECK(number_texts(frame)[1] == "100 " + std::string(kit::ANGLE_UNIT));
     }
 
     TEST_CASE("regression - code sweep F213 property_drawer_registry cached Euler angles follow a rotation changed "
               "from outside by a hundredth of a degree") {
         property_drawer_registry registry = {};
-        imgui_frame_scope scope{};
-        property_draw_context context = {};
-        context.label = "rotation";
+        kit_test::kit_test_frame frame;
         core::json::document rotation = core::json::array({0.0f, 0.0f, 0.0f, 1.0f});
-        const std::function<void()> draw = [&]() {
-            (void) registry.draw(core::reflect::field_kind::QUAT, context, rotation);
+        const section_body body = [&](kit::property_section &section) {
+            const property_draw_context context = labelled("Rotation");
+            (void) draw_value(registry, section, "/rotation", core::reflect::field_kind::QUAT, context, rotation);
         };
+        (void) frame_of(frame, body);
         // Yaw 100 degrees is cached as typed; its decomposition would show (180, 80, 180).
-        type_into(scope, []() { ImGui::SetKeyboardFocusHere(1); }, draw, "100");
-        REQUIRE(count_of(shown_text(scope, draw), "100.0 deg") == 1);
+        type_into(frame, body, number_in(frame, "/rotation", 1), "100");
+        const std::string typedYaw = angle_text("100");
+        REQUIRE(count_text(number_texts(frame), typedYaw) == 1);
         const math::quat typed = math::quat(
           rotation.root()[3].as_f32(),
           rotation.root()[0].as_f32(),
@@ -320,43 +464,41 @@ TEST_SUITE("editor/ui/property_drawer") {
         SUBCASE("a change of 0.01 degrees is a new rotation: the angles are decomposed again") {
             // Inside the cosine tolerance the check used before (0.16 degrees), which kept the stale angles.
             store(typed * glm::angleAxis(glm::radians(0.01f), math::vec3(1.0f, 0.0f, 0.0f)));
-            CHECK(count_of(shown_text(scope, draw), "100.0 deg") == 0);
+            (void) frame_of(frame, body);
+            CHECK(count_text(number_texts(frame), typedYaw) == 0);
         }
         SUBCASE("float rounding of the stored value keeps the angles as typed") {
             store(math::quat(typed.w, typed.x + 2.0e-6f, typed.y - 2.0e-6f, typed.z));
-            CHECK(count_of(shown_text(scope, draw), "100.0 deg") == 1);
+            (void) frame_of(frame, body);
+            CHECK(count_text(number_texts(frame), typedYaw) == 1);
         }
         SUBCASE("the same rotation as -q keeps the angles as typed") {
             store(-typed);
-            CHECK(count_of(shown_text(scope, draw), "100.0 deg") == 1);
+            (void) frame_of(frame, body);
+            CHECK(count_text(number_texts(frame), typedYaw) == 1);
         }
     }
 
     TEST_CASE("property_drawer_registry - typing into an unranged u64 field writes the typed value") {
         property_drawer_registry registry = {};
-        imgui_frame_scope scope{};
-        property_draw_context context = {};
-        context.label = "big";
+        kit_test::kit_test_frame frame;
         core::json::document value = scalar(5);
-        type_into(
-          scope,
-          []() { ImGui::SetKeyboardFocusHere(); },
-          [&]() { (void) registry.draw(core::reflect::field_kind::U64, context, value); },
-          "12345678901234567890"
-        );
+        core::json::document small = scalar(5);
+        const section_body body = [&](kit::property_section &section) {
+            (void) draw_value(registry, section, "/big", core::reflect::field_kind::U64, labelled("Big"), value);
+            (void) draw_value(registry, section, "/small", core::reflect::field_kind::I8, labelled("Small"), small);
+        };
+        (void) frame_of(frame, body);
+        type_into(frame, body, number_in(frame, "/big"), "12345678901234567890");
         CHECK(value.root().as_u64() == 12345678901234567890ull);
         // A narrower kind clamps a typed value to its own range.
-        core::json::document small = scalar(5);
-        type_into(
-          scope,
-          []() { ImGui::SetKeyboardFocusHere(); },
-          [&]() { (void) registry.draw(core::reflect::field_kind::I8, context, small); },
-          "300"
-        );
+        type_into(frame, body, number_in(frame, "/small"), "300");
         CHECK(small.root().as_i64() == 127);
+        type_into(frame, body, number_in(frame, "/small"), "-300");
+        CHECK(small.root().as_i64() == -128);
     }
 
-    TEST_CASE("property_drawer_registry - a field with only a minimum draws a clamped drag") {
+    TEST_CASE("property_drawer_registry - a field with only a minimum draws a field clamped to it") {
         core::reflect::field_info count = {};
         count.name = "count";
         count.kind = core::reflect::field_kind::I32;
@@ -369,22 +511,24 @@ TEST_SUITE("editor/ui/property_drawer") {
         type.name = "test.bounded";
         type.fields = {count, speed};
         property_drawer_registry registry = {};
-        imgui_frame_scope scope{};
+        kit_test::kit_test_frame frame;
         core::json::document object = core::json::object({{"count", 5}, {"speed", 1.0f}});
-        const std::function<void()> draw = [&]() {
-            (void) registry.draw_object(type, object, false);
+        const section_body body = [&](kit::property_section &section) {
+            (void) registry.draw_object(type, object, false, section);
         };
-        type_into(scope, []() { ImGui::SetKeyboardFocusHere(0); }, draw, "-5");
+        (void) frame_of(frame, body);
+        type_into(frame, body, number_in(frame, "/count"), "-5");
         CHECK(object.root()["count"].as_i64() == 0);
-        type_into(scope, []() { ImGui::SetKeyboardFocusHere(1); }, draw, "-5");
+        type_into(frame, body, number_in(frame, "/speed"), "-5");
         CHECK(object.root()["speed"].as_f64() == doctest::Approx(0.0));
         // Typing above the open end is kept.
-        type_into(scope, []() { ImGui::SetKeyboardFocusHere(0); }, draw, "123456");
+        type_into(frame, body, number_in(frame, "/count"), "123456");
         CHECK(object.root()["count"].as_i64() == 123456);
     }
 
-    TEST_CASE("property_drawer_registry - an f32 field bounded beyond the slider range draws a clamped drag") {
-        // ImGui's float slider asserts on a bound beyond half the float range, so this field must be a drag.
+    TEST_CASE("property_drawer_registry - an f32 field bounded beyond the float range's half is clamped, not refused") {
+        // ImGui's float slider asserted on a bound beyond half the float range: the kit's field has no slider, and
+        // keeps to the bounds whatever their size.
         core::reflect::field_info wide = {};
         wide.name = "wide";
         wide.kind = core::reflect::field_kind::F32;
@@ -394,36 +538,35 @@ TEST_SUITE("editor/ui/property_drawer") {
         type.name = "test.wide";
         type.fields = {wide};
         property_drawer_registry registry = {};
-        imgui_frame_scope scope{};
+        kit_test::kit_test_frame frame;
         core::json::document object = core::json::object({{"wide", 1.0f}});
-        const std::function<void()> draw = [&]() {
-            (void) registry.draw_object(type, object, false);
+        const section_body body = [&](kit::property_section &section) {
+            (void) registry.draw_object(type, object, false, section);
         };
-        type_into(scope, []() { ImGui::SetKeyboardFocusHere(0); }, draw, "5");
+        (void) frame_of(frame, body);
+        type_into(frame, body, number_in(frame, "/wide"), "5");
         CHECK(object.root()["wide"].as_f64() == doctest::Approx(5.0));
-        type_into(scope, []() { ImGui::SetKeyboardFocusHere(0); }, draw, "-5");
+        type_into(frame, body, number_in(frame, "/wide"), "-5");
         CHECK(object.root()["wide"].as_f64() == doctest::Approx(0.0));
     }
 
     TEST_CASE("property_drawer_registry - editing one of two transform fields leaves the other unchanged") {
         property_drawer_registry registry = {};
-        imgui_frame_scope scope{};
-        property_draw_context start = {};
-        start.label = "start";
-        property_draw_context end = {};
-        end.label = "end";
+        kit_test::kit_test_frame frame;
         core::json::document startValue = transform_json(1.0f);
         core::json::document endValue = transform_json(1.0f);
-        type_into(
-          scope,
-          []() { ImGui::SetKeyboardFocusHere(); },
-          [&]() {
-              (void) registry.draw(core::reflect::field_kind::TRANSFORM, start, startValue);
-              (void) registry.draw(core::reflect::field_kind::TRANSFORM, end, endValue);
-          },
-          "7"
-        );
+        using core::reflect::field_kind;
+        const section_body body = [&](kit::property_section &section) {
+            (void) draw_value(registry, section, "/start", field_kind::TRANSFORM, labelled("Start"), startValue);
+            (void) draw_value(registry, section, "/end", field_kind::TRANSFORM, labelled("End"), endValue);
+        };
+        (void) frame_of(frame, body);
+        type_into(frame, body, number_in(frame, "/start"), "7");
         CHECK(startValue.root()["position"][0].as_f32() == doctest::Approx(7.0f));
+        CHECK(endValue.root()["position"][0].as_f32() == doctest::Approx(1.0f));
+        // The scale, the third line's first field, is its own.
+        type_into(frame, body, number_in(frame, "/end", 6), "2");
+        CHECK(endValue.root()["scale"][0].as_f32() == doctest::Approx(2.0f));
         CHECK(endValue.root()["position"][0].as_f32() == doctest::Approx(1.0f));
     }
 
@@ -438,36 +581,175 @@ TEST_SUITE("editor/ui/property_drawer") {
         firstField.enumType = &flags;
         core::reflect::field_info secondField = firstField;
         secondField.name = "second";
-        property_draw_context first = {};
-        first.field = &firstField;
-        first.label = "first";
-        property_draw_context second = {};
-        second.field = &secondField;
-        second.label = "second";
         core::json::document firstValue = no_flags();
         core::json::document secondValue = no_flags();
         property_drawer_registry registry = {};
-        imgui_frame_scope scope{};
-        // The last item "second" submits is its B checkbox.
-        ImVec2 secondB = ImVec2(0.0f, 0.0f);
-        const std::function<void()> draw = [&]() {
-            (void) registry.draw(core::reflect::field_kind::ENUM, first, firstValue);
-            (void) registry.draw(core::reflect::field_kind::ENUM, second, secondValue);
-            secondB = ImVec2(
-              (ImGui::GetItemRectMin().x + ImGui::GetItemRectMax().x) * 0.5f,
-              (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f
-            );
+        kit_test::kit_test_frame frame;
+        using core::reflect::field_kind;
+        const section_body body = [&](kit::property_section &section) {
+            const property_draw_context first = labelled("First", &firstField);
+            const property_draw_context second = labelled("Second", &secondField);
+            (void) draw_value(registry, section, "/first", field_kind::ENUM, first, firstValue);
+            (void) draw_value(registry, section, "/second", field_kind::ENUM, second, secondValue);
         };
-        draw_window(scope, draw);
-        const math::vec2 target = math::vec2(secondB.x, secondB.y);
-        scope.set_mouse(target, false);
-        draw_window(scope, draw);
-        scope.set_mouse(target, true);
-        draw_window(scope, draw);
-        scope.set_mouse(target, false);
-        draw_window(scope, draw);
+        (void) frame_of(frame, body);
+        // A checkbox per flag, one a line, labelled in sentence words; NONE has none.
+        const kit::record_item &second = row_of(frame, "/second");
+        const kit::record_item *b = inside(frame, kit::widget_kind::CHECKBOX, second.bounds, 1);
+        REQUIRE(b != nullptr);
+        CHECK(record(frame).text_of(*b) == "B");
+        CHECK(inside(frame, kit::widget_kind::CHECKBOX, second.bounds, 2) == nullptr);
+        click(frame, body, b->id);
         CHECK(flags.parse_value(secondValue.root().as_string()).value_or(-1) == 2);
         CHECK(flags.parse_value(firstValue.root().as_string()).value_or(-1) == 0);
+        // And off again.
+        click(frame, body, inside(frame, kit::widget_kind::CHECKBOX, row_of(frame, "/second").bounds, 1)->id);
+        CHECK(flags.parse_value(secondValue.root().as_string()).value_or(-1) == 0);
+    }
+
+    TEST_CASE("property_drawer_registry - an enum field opens on its value and writes the enumerator chosen") {
+        core::reflect::enum_info space = {};
+        space.name = "test.space";
+        space.values = {{"WORLD", 0}, {"SCREEN", 1}};
+        core::reflect::field_info field = {};
+        field.name = "space";
+        field.kind = core::reflect::field_kind::ENUM;
+        field.enumType = &space;
+        core::json::document value = core::json::document::from_value(core::json::object({{"v", "WORLD"}}).root()["v"]);
+        property_drawer_registry registry = {};
+        kit_test::kit_test_frame frame;
+        bool changed = false;
+        const section_body body = [&](kit::property_section &section) {
+            const property_draw_context context = labelled("Space", &field);
+            const bool drawn = draw_value(registry, section, "/space", core::reflect::field_kind::ENUM, context, value);
+            changed = drawn || changed;
+        };
+        (void) frame_of(frame, body);
+        const kit::record_item *dropdown = inside(frame, kit::widget_kind::DROPDOWN, row_of(frame, "/space").bounds);
+        REQUIRE(dropdown != nullptr);
+        CHECK(record(frame).text_of(*dropdown).find("World") != std::string_view::npos);
+        click(frame, body, dropdown->id);
+        // The list's rows, the current one first in the keyboard's hands: Down then Enter chooses Screen.
+        std::vector<const kit::record_item *> rows = items_of(frame, kit::widget_kind::LIST_ROW);
+        REQUIRE(rows.size() == 2);
+        CHECK(record(frame).text_of(*rows[1]) == "Screen");
+        CHECK_FALSE(changed);
+        click(frame, body, rows[1]->id);
+        CHECK(changed);
+        CHECK(value.root().as_string() == "SCREEN");
+        // A value no enumerator has shows as it is.
+        value = core::json::document::from_value(core::json::object({{"v", "ELSEWHERE"}}).root()["v"]);
+        (void) frame_of(frame, body);
+        dropdown = inside(frame, kit::widget_kind::DROPDOWN, row_of(frame, "/space").bounds);
+        REQUIRE(dropdown != nullptr);
+        CHECK(record(frame).text_of(*dropdown).find("ELSEWHERE") != std::string_view::npos);
+    }
+
+    TEST_CASE("property_drawer_registry - a bool is a checkbox the row's read-only mark keeps from changing") {
+        property_drawer_registry registry = {};
+        kit_test::kit_test_frame frame;
+        core::json::document visible = core::json::document::from_value(core::json::object({{"v", false}}).root()["v"]);
+        core::json::document locked = core::json::document::from_value(core::json::object({{"v", false}}).root()["v"]);
+        const section_body body = [&](kit::property_section &section) {
+            const property_draw_context context = labelled("Visible");
+            (void) draw_value(registry, section, "/visible", core::reflect::field_kind::BOOL, context, visible);
+            property_draw_context readOnly = labelled("Locked");
+            readOnly.readOnly = true;
+            (void) draw_value(registry, section, "/locked", core::reflect::field_kind::BOOL, readOnly, locked);
+        };
+        (void) frame_of(frame, body);
+        const kit::record_item *box = inside(frame, kit::widget_kind::CHECKBOX, row_of(frame, "/visible").bounds);
+        REQUIRE(box != nullptr);
+        // Its accessible name is the row's label.
+        CHECK(record(frame).text_of(*box) == "Visible");
+        click(frame, body, box->id);
+        CHECK(visible.root().as_bool());
+        const kit::record_item *lockedBox = inside(frame, kit::widget_kind::CHECKBOX, row_of(frame, "/locked").bounds);
+        REQUIRE(lockedBox != nullptr);
+        click(frame, body, lockedBox->id);
+        CHECK_FALSE(locked.root().as_bool());
+    }
+
+    TEST_CASE("property_drawer_registry - a text writes on a commit only, and a guid that does not parse never") {
+        property_drawer_registry registry = {};
+        kit_test::kit_test_frame frame;
+        core::json::document name = core::json::document::from_value(core::json::object({{"v", "old"}}).root()["v"]);
+        core::json::document guid = core::json::document::from_value(core::json::object({{"v", ""}}).root()["v"]);
+        using core::reflect::field_kind;
+        const section_body body = [&](kit::property_section &section) {
+            (void) draw_value(registry, section, "/name", field_kind::STRING, labelled("Name"), name);
+            (void) draw_value(registry, section, "/guid", field_kind::UUID, labelled("Guid"), guid);
+        };
+        (void) frame_of(frame, body);
+        const auto field_of = [&](std::string_view row) {
+            const kit::record_item *field = inside(frame, kit::widget_kind::TEXT_FIELD, row_of(frame, row).bounds);
+            REQUIRE(field != nullptr);
+            return field->id;
+        };
+        // Typing alone writes nothing; Enter commits (the field's text replaced as it was selected on activation).
+        ImGui::ActivateItemByID(field_of("/name"));
+        (void) frame_of(frame, body);
+        kit_test::type_text("new");
+        (void) frame_of(frame, body);
+        CHECK(name.root().as_string() == "old");
+        kit_test::key(ImGuiKey_Enter, true);
+        (void) frame_of(frame, body);
+        kit_test::key(ImGuiKey_Enter, false);
+        (void) frame_of(frame, body);
+        CHECK(name.root().as_string() == "new");
+
+        type_into(frame, body, field_of("/guid"), "not a guid");
+        CHECK(guid.root().as_string().empty());
+        type_into(frame, body, field_of("/guid"), "00000000-0000-0000-0000-00000000002a");
+        CHECK(guid.root().as_string() == "00000000-0000-0000-0000-00000000002a");
+        // A stored text that is no guid is marked invalid.
+        guid = core::json::document::from_value(core::json::object({{"v", "broken"}}).root()["v"]);
+        (void) frame_of(frame, body);
+        const kit::record_item *field = inside(frame, kit::widget_kind::TEXT_FIELD, row_of(frame, "/guid").bounds);
+        REQUIRE(field != nullptr);
+        CHECK(field->line == kit::colour_token::ERR);
+    }
+
+    TEST_CASE("property_drawer_registry - an entity reference shows its entity's name, invalid when it names none") {
+        property_drawer_registry registry = {};
+        kit_test::kit_test_frame frame;
+        const std::string known = "00000000-0000-0000-0000-000000000001";
+        const std::string gone = "00000000-0000-0000-0000-000000000002";
+        const entity_name_fn names = [&](std::string_view guid) -> std::optional<std::string> {
+            if (guid == known) {
+                return std::string("Board");
+            }
+            return std::nullopt;
+        };
+        core::json::document target = core::json::document::from_value(core::json::object({{"v", known}}).root()["v"]);
+        const section_body body = [&](kit::property_section &section) {
+            property_draw_context context = labelled("Target");
+            context.entityName = &names;
+            (void) draw_value(registry, section, "/target", core::reflect::field_kind::ENTITY, context, target);
+        };
+        (void) frame_of(frame, body);
+        const auto field = [&]() {
+            const kit::rect &row = row_of(frame, "/target").bounds;
+            const kit::record_item *found = inside(frame, kit::widget_kind::TEXT_FIELD, row);
+            REQUIRE(found != nullptr);
+            return found;
+        };
+        CHECK(record(frame).text_of(*field()).find("Board") != std::string_view::npos);
+        CHECK(field()->line != kit::colour_token::ERR);
+        target = core::json::document::from_value(core::json::object({{"v", gone}}).root()["v"]);
+        (void) frame_of(frame, body);
+        CHECK(field()->line == kit::colour_token::ERR);
+        // An empty text clears the reference to null.
+        ImGui::ActivateItemByID(field()->id);
+        (void) frame_of(frame, body);
+        kit_test::key(ImGuiKey_Backspace, true);
+        (void) frame_of(frame, body);
+        kit_test::key(ImGuiKey_Backspace, false);
+        kit_test::key(ImGuiKey_Enter, true);
+        (void) frame_of(frame, body);
+        kit_test::key(ImGuiKey_Enter, false);
+        (void) frame_of(frame, body);
+        CHECK(target.root().is_null());
     }
 
     TEST_CASE("regression - code sweep F250 property_drawer_registry shows an infinite or NaN float as inf, -inf or "
@@ -486,7 +768,7 @@ TEST_SUITE("editor/ui/property_drawer") {
             float_field("offset", core::reflect::field_kind::VEC3),
         };
         property_drawer_registry registry = {};
-        imgui_frame_scope scope{};
+        kit_test::kit_test_frame frame;
         core::json::document object = core::json::object({
           {"limit", "inf"},
           {"range", "-inf"},
@@ -496,16 +778,19 @@ TEST_SUITE("editor/ui/property_drawer") {
         });
         const std::string before = object.to_string();
         bool changed = false;
-        const std::string shown = shown_text(scope, [&]() {
-            changed = registry.draw_object(type, object, false) || changed;
-        });
-        CAPTURE(shown);
-        // limit, bounded (a drag instead of its slider) / range, offset.y / ratio, offset.z.
-        CHECK(count_of(shown, "{ inf }") == 2);
-        CHECK(count_of(shown, "{ -inf }") == 2);
-        CHECK(count_of(shown, "{ nan }") == 2);
-        CHECK(shown.find("{ 1.500 }") != std::string::npos);
-        CHECK(shown.find("{ 0.000 }") == std::string::npos);
+        const section_body body = [&](kit::property_section &section) {
+            changed = registry.draw_object(type, object, false, section) || changed;
+        };
+        (void) frame_of(frame, body);
+        (void) frame_of(frame, body);
+        const std::vector<std::string> shown = number_texts(frame);
+        CAPTURE(shown.size());
+        // limit, bounded / range, offset.y / ratio, offset.z.
+        CHECK(count_text(shown, "inf") == 2);
+        CHECK(count_text(shown, "-inf") == 2);
+        CHECK(count_text(shown, "nan") == 2);
+        CHECK(count_text(shown, "1.5") == 1);
+        CHECK(count_text(shown, "0") == 0);
         // Showing a value is not an edit.
         CHECK_FALSE(changed);
         CHECK(object.to_string() == before);
@@ -514,36 +799,8 @@ TEST_SUITE("editor/ui/property_drawer") {
     TEST_CASE("regression - code sweep F250 property_drawer_registry an infinite or NaN component survives an edit "
       "of its neighbour") {
         property_drawer_registry registry = {};
-        imgui_frame_scope scope{};
-        property_draw_context context = {};
-        context.label = "offset";
+        kit_test::kit_test_frame frame;
         core::json::document vector = core::json::array({1.0f, "inf", nullptr, "-inf"});
-        type_into(
-          scope,
-          []() { ImGui::SetKeyboardFocusHere(0); },
-          [&]() { (void) registry.draw(core::reflect::field_kind::VEC4, context, vector); },
-          "7"
-        );
-        CHECK(vector.to_string() == R"([7.0,"inf",null,"-inf"])");
-
-        // A number typed over an infinity or a NaN replaces it; the rest stays.
-        type_into(
-          scope,
-          []() { ImGui::SetKeyboardFocusHere(1); },
-          [&]() { (void) registry.draw(core::reflect::field_kind::VEC4, context, vector); },
-          "2"
-        );
-        CHECK(vector.to_string() == R"([7.0,2.0,null,"-inf"])");
-        type_into(
-          scope,
-          []() { ImGui::SetKeyboardFocusHere(2); },
-          [&]() { (void) registry.draw(core::reflect::field_kind::VEC4, context, vector); },
-          "3"
-        );
-        CHECK(vector.to_string() == R"([7.0,2.0,3.0,"-inf"])");
-
-        // The same for the cells of a matrix.
-        context.label = "matrix";
         core::json::document matrix = core::json::document::array();
         for (int index = 0; index < 16; ++index) {
             if (index == 5) {
@@ -554,58 +811,118 @@ TEST_SUITE("editor/ui/property_drawer") {
                 matrix.push_back(0.0f);
             }
         }
-        type_into(
-          scope,
-          []() { ImGui::SetKeyboardFocusHere(0); },
-          [&]() { (void) registry.draw(core::reflect::field_kind::MAT4, context, matrix); },
-          "4"
-        );
+        using core::reflect::field_kind;
+        const section_body body = [&](kit::property_section &section) {
+            (void) draw_value(registry, section, "/offset", field_kind::VEC4, labelled("Offset"), vector);
+            (void) draw_value(registry, section, "/matrix", field_kind::MAT4, labelled("Matrix"), matrix);
+        };
+        (void) frame_of(frame, body);
+        type_into(frame, body, number_in(frame, "/offset", 0), "7");
+        CHECK(vector.to_string() == R"([7.0,"inf",null,"-inf"])");
+
+        // A number typed over an infinity or a NaN replaces it; the rest stays.
+        type_into(frame, body, number_in(frame, "/offset", 1), "2");
+        CHECK(vector.to_string() == R"([7.0,2.0,null,"-inf"])");
+        type_into(frame, body, number_in(frame, "/offset", 2), "3");
+        CHECK(vector.to_string() == R"([7.0,2.0,3.0,"-inf"])");
+
+        // The same for the cells of a matrix.
+        type_into(frame, body, number_in(frame, "/matrix", 0), "4");
         CHECK(matrix.root()[0].as_f32() == doctest::Approx(4.0f));
         CHECK(matrix.root()[5].as_string() == "inf");
         CHECK(matrix.root()[10].is_null());
         CHECK(matrix.root()[15].as_f32(1.0f) == doctest::Approx(0.0f));
     }
 
+    TEST_CASE("regression - phase3b images-9 a UV rect shows its corner and size, X Y W H, and writes its corners") {
+        property_drawer_registry registry = {};
+        kit_test::kit_test_frame frame;
+        using core::reflect::field_kind;
+        const core::reflect::field_info uvRect = float_field("uvRect", field_kind::VEC4);
+        const core::reflect::field_info shadowUvRect = float_field("shadowUvRect", field_kind::VEC4);
+        const core::reflect::field_info offset = float_field("offset", field_kind::VEC4);
+        core::json::document uv = core::json::array({0.25f, 0.5f, 0.75f, 1.0f});
+        core::json::document shadow = core::json::array({0.0f, 0.0f, 0.5f, 0.5f});
+        core::json::document plain = core::json::array({0.25f, 0.5f, 0.75f, 1.0f});
+        core::json::document endless = core::json::array({0.0f, 0.0f, "inf", 1.0f});
+        const section_body body = [&](kit::property_section &section) {
+            (void) draw_value(registry, section, "/uvRect", field_kind::VEC4, labelled("UV rect", &uvRect), uv);
+            const property_draw_context shadowContext = labelled("Shadow", &shadowUvRect);
+            (void) draw_value(registry, section, "/shadow", field_kind::VEC4, shadowContext, shadow);
+            (void) draw_value(registry, section, "/offset", field_kind::VEC4, labelled("Offset", &offset), plain);
+            (void) draw_value(registry, section, "/endless", field_kind::VEC4, labelled("Endless", &uvRect), endless);
+        };
+        (void) frame_of(frame, body);
+        const auto tags_of = [&](std::string_view rowKey) {
+            const kit::record_item *field = inside(frame, kit::widget_kind::VECTOR_FIELD, row_of(frame, rowKey).bounds);
+            REQUIRE(field != nullptr);
+            return std::string(record(frame).text_of(*field));
+        };
+        const auto numbers_of = [&](std::string_view rowKey) {
+            std::vector<std::string> texts = {};
+            for (usize index = 0; index < 4; ++index) {
+                const kit::rect &row = row_of(frame, rowKey).bounds;
+                const kit::record_item *number = inside(frame, kit::widget_kind::NUMBER_FIELD, row, index);
+                REQUIRE(number != nullptr);
+                texts.emplace_back(record(frame).text_of(*number));
+            }
+            return texts;
+        };
+        // The corners (0.25, 0.5) and (0.75, 1) read as the corner (0.25, 0.5) and the size 0.5 by 0.5.
+        CHECK(tags_of("/uvRect") == "X Y W H");
+        CHECK(numbers_of("/uvRect") == std::vector<std::string>{"0.25", "0.5", "0.5", "0.5"});
+        CHECK(tags_of("/shadow") == "X Y W H");
+        // Any other vec4 keeps its axis tags and its four numbers; so does a rect with an infinite corner.
+        CHECK(tags_of("/offset") == "X Y Z W");
+        CHECK(numbers_of("/offset") == std::vector<std::string>{"0.25", "0.5", "0.75", "1"});
+        CHECK(tags_of("/endless") == "X Y Z W");
+
+        // W resizes: the second corner is the first plus the new width.
+        type_into(frame, body, number_in(frame, "/uvRect", 2), "0.25");
+        CHECK(uv.root()[0].as_f32() == doctest::Approx(0.25f));
+        CHECK(uv.root()[1].as_f32() == doctest::Approx(0.5f));
+        CHECK(uv.root()[2].as_f32() == doctest::Approx(0.5f));
+        CHECK(uv.root()[3].as_f32() == doctest::Approx(1.0f));
+        // X moves: both corners, the size kept.
+        type_into(frame, body, number_in(frame, "/uvRect", 0), "0");
+        CHECK(uv.root()[0].as_f32() == doctest::Approx(0.0f));
+        CHECK(uv.root()[2].as_f32() == doctest::Approx(0.25f));
+        CHECK(numbers_of("/uvRect") == std::vector<std::string>{"0", "0.5", "0.25", "0.5"});
+        // The plain vec4 writes its components as they are.
+        type_into(frame, body, number_in(frame, "/offset", 2), "2");
+        CHECK(plain.root()[2].as_f32() == doctest::Approx(2.0f));
+        CHECK(plain.root()[3].as_f32() == doctest::Approx(1.0f));
+    }
+
     TEST_CASE("regression - code sweep F250 property_drawer_registry a typed inf or nan is not written") {
         property_drawer_registry registry = {};
-        imgui_frame_scope scope{};
-        property_draw_context context = {};
-        context.label = "offset";
+        kit_test::kit_test_frame frame;
         // No draw may report an edit either: the inspector would send a component.set that changes nothing.
         bool changed = false;
         core::json::document vector = core::json::array({1.0f, 2.0f, "inf"});
+        core::json::document range = core::json::document::from_value(core::json::object({{"v", 1.5}}).root()["v"]);
+        core::json::document rotation = core::json::array({0.0f, 0.0f, 0.0f, 1.0f});
+        using core::reflect::field_kind;
+        const section_body body = [&](kit::property_section &section) {
+            changed = draw_value(registry, section, "/offset", field_kind::VEC3, labelled("Offset"), vector) || changed;
+            changed = draw_value(registry, section, "/range", field_kind::F64, labelled("Range"), range) || changed;
+            changed = draw_value(registry, section, "/rotation", field_kind::QUAT, labelled("Rotation"), rotation) ||
+              changed;
+        };
+        (void) frame_of(frame, body);
         const std::string before = vector.to_string();
         for (const char *typed : {"inf", "-inf", "nan"}) {
             CAPTURE(typed);
-            type_into(
-              scope,
-              []() { ImGui::SetKeyboardFocusHere(0); },
-              [&]() { changed = registry.draw(core::reflect::field_kind::VEC3, context, vector) || changed; },
-              typed
-            );
+            type_into(frame, body, number_in(frame, "/offset", 0), typed);
             CHECK(vector.to_string() == before);
             CHECK_FALSE(changed);
         }
-        // A scalar has always refused it; an f64 input box has no clamp to turn the infinity into a number.
-        context.label = "range";
-        core::json::document range = core::json::document::from_value(core::json::object({{"v", 1.5}}).root()["v"]);
-        type_into(
-          scope,
-          []() { ImGui::SetKeyboardFocusHere(0); },
-          [&]() { changed = registry.draw(core::reflect::field_kind::F64, context, range) || changed; },
-          "inf"
-        );
+        // A scalar refuses it as well.
+        type_into(frame, body, number_in(frame, "/range"), "inf");
         CHECK(range.root().as_f64() == doctest::Approx(1.5));
         CHECK_FALSE(changed);
         // A rotation angle typed as inf would make every component NaN.
-        context.label = "rotation";
-        core::json::document rotation = core::json::array({0.0f, 0.0f, 0.0f, 1.0f});
-        type_into(
-          scope,
-          []() { ImGui::SetKeyboardFocusHere(1); },
-          [&]() { changed = registry.draw(core::reflect::field_kind::QUAT, context, rotation) || changed; },
-          "inf"
-        );
+        type_into(frame, body, number_in(frame, "/rotation", 1), "inf");
         CHECK(rotation.to_string() == R"([0.0,0.0,0.0,1.0])");
         CHECK_FALSE(changed);
     }
@@ -619,41 +936,106 @@ TEST_SUITE("editor/ui/property_drawer") {
             float_field("range", core::reflect::field_kind::F64),
         };
         property_drawer_registry registry = {};
-        imgui_frame_scope scope{};
+        kit_test::kit_test_frame frame;
         core::json::document object = core::json::object({{"limit", "inf"}, {"range", "-inf"}});
-        const std::function<void()> draw = [&]() {
-            (void) registry.draw_object(type, object, false);
+        const section_body body = [&](kit::property_section &section) {
+            (void) registry.draw_object(type, object, false, section);
         };
-        type_into(scope, []() { ImGui::SetKeyboardFocusHere(0); }, draw, "5");
+        (void) frame_of(frame, body);
+        type_into(frame, body, number_in(frame, "/limit"), "5");
         CHECK(object.root()["limit"].as_f64() == doctest::Approx(5.0));
         CHECK(object.root()["range"].as_string() == "-inf");
-        type_into(scope, []() { ImGui::SetKeyboardFocusHere(1); }, draw, "8");
+        type_into(frame, body, number_in(frame, "/range"), "8");
         CHECK(object.root()["range"].as_f64() == doctest::Approx(8.0));
     }
 
     TEST_CASE("regression - code sweep F250 property_drawer_registry a colour with an infinite channel is edited as "
       "numbers") {
-        // The picker turns channels into bytes, which an infinity has no value for.
+        // A swatch's colour is 8-bit, which an infinity has no value for: such a colour is a vector of its channels.
         const core::reflect::field_info tint = float_field("tint", core::reflect::field_kind::VEC4);
-        property_draw_context context = {};
-        context.field = &tint;
-        context.label = "tint";
         property_drawer_registry registry = {};
-        imgui_frame_scope scope{};
+        kit_test::kit_test_frame frame;
         core::json::document colour = core::json::array({0.25f, "inf", 0.0f, 1.0f});
-        const std::function<void()> draw = [&]() {
-            (void) registry.draw(core::reflect::field_kind::VEC4, context, colour);
+        const section_body body = [&](kit::property_section &section) {
+            const property_draw_context context = labelled("Tint", &tint);
+            (void) draw_value(registry, section, "/tint", core::reflect::field_kind::VEC4, context, colour);
         };
-        const std::string shown = shown_text(scope, draw);
-        CAPTURE(shown);
-        CHECK(shown.find("{ inf }") != std::string::npos);
-        CHECK(shown.find("{ 0.250 }") != std::string::npos);
-        type_into(scope, []() { ImGui::SetKeyboardFocusHere(0); }, draw, "0.5");
+        (void) frame_of(frame, body);
+        const std::vector<std::string> shown = number_texts(frame);
+        CHECK(count_text(shown, "inf") == 1);
+        CHECK(count_text(shown, "0.25") == 1);
+        CHECK(items_of(frame, kit::widget_kind::COLOUR_SWATCH).empty());
+        type_into(frame, body, number_in(frame, "/tint", 0), "0.5");
         CHECK(colour.to_string() == R"([0.5,"inf",0.0,1.0])");
-        // Finite again, it is a colour picker again: its fields carry the channel letters.
-        type_into(scope, []() { ImGui::SetKeyboardFocusHere(1); }, draw, "0.75");
+        // Finite again, it is a colour swatch again.
+        type_into(frame, body, number_in(frame, "/tint", 1), "0.75");
         CHECK(colour.to_string() == R"([0.5,0.75,0.0,1.0])");
-        CHECK(shown_text(scope, draw).find("R:") != std::string::npos);
+        (void) frame_of(frame, body);
+        CHECK(items_of(frame, kit::widget_kind::COLOUR_SWATCH).size() == 1);
+        CHECK(number_texts(frame).empty());
+    }
+
+    TEST_CASE("regression - phase4a images-2 a colour's swatch is HDR only where its field or its value allows it") {
+        // The v10 images: every float colour opened the HDR picker (no hex, unclamped channels), the sprite's 0 to 1
+        // tint included. A colour is held to 0 to 1, with its hex, unless its field's limits reach past them or its
+        // value already does (which a picker held to 0 to 1 would clamp at its first edit).
+        core::reflect::field_info plain = float_field("colour", core::reflect::field_kind::VEC4);
+        core::reflect::field_info bright = float_field("emissiveColour", core::reflect::field_kind::VEC3);
+        bright.attributes.max = 16.0;
+        core::reflect::field_info signedTint = float_field("tint", core::reflect::field_kind::VEC3);
+        signedTint.attributes.min = -1.0;
+        core::reflect::field_info bounded = float_field("tint", core::reflect::field_kind::VEC3);
+        bounded.attributes.min = 0.0;
+        bounded.attributes.max = 1.0;
+        struct sample {
+            const core::reflect::field_info *field = nullptr;
+            core::reflect::field_kind kind = core::reflect::field_kind::VEC4;
+            core::json::document value = core::json::document::array();
+            bool hdr = false;
+        };
+        const std::array<sample, 6> samples = {{
+            {&plain, core::reflect::field_kind::VEC4, core::json::array({1.0f, 0.5f, 0.25f, 1.0f}), false},
+            {&bounded, core::reflect::field_kind::VEC3, core::json::array({0.0f, 0.5f, 1.0f}), false},
+            {&bright, core::reflect::field_kind::VEC3, core::json::array({1.0f, 0.5f, 0.25f}), true},
+            {&signedTint, core::reflect::field_kind::VEC3, core::json::array({0.5f, 0.5f, 0.5f}), true},
+            {&plain, core::reflect::field_kind::VEC4, core::json::array({2.4f, 1.2f, 0.36f, 1.0f}), true},
+            {nullptr, core::reflect::field_kind::VEC3, core::json::array({0.25f, 0.5f, 0.75f}), false},
+        }};
+        for (usize index = 0; index < samples.size(); ++index) {
+            CAPTURE(index);
+            const sample &shown = samples[index];
+            property_drawer_registry registry = {};
+            kit_test::kit_test_frame frame;
+            // A popup of labels without text metrics has no size: the picker needs metrics.
+            const kit::fixed_text_metrics metrics;
+            frame.kit().set_metrics(&metrics);
+            core::json::document value = core::json::document::from_value(shown.value.root());
+            const section_body body = [&](kit::property_section &section) {
+                property_draw_context context = labelled("Colour", shown.field);
+                if (shown.field == nullptr) {
+                    // An unreflected value (a script's JSON field) is a colour by its name alone.
+                    context.field = nullptr;
+                }
+                (void) draw_value(registry, section, "/colour", shown.kind, context, value);
+            };
+            (void) frame_of(frame, body);
+            const std::vector<const kit::record_item *> swatches = items_of(frame, kit::widget_kind::COLOUR_SWATCH);
+            if (shown.field == nullptr) {
+                // Without a field nothing names the value a colour: it is a vector of numbers, never HDR either.
+                CHECK(swatches.empty());
+                continue;
+            }
+            REQUIRE(swatches.size() == 1);
+            // Its picker: a hex field exactly when the colour is held to 0 to 1.
+            click(frame, body, swatches.front()->id);
+            (void) frame_of(frame, body);
+            (void) frame_of(frame, body);
+            REQUIRE_FALSE(items_of(frame, kit::widget_kind::COLOUR_PICKER).empty());
+            REQUIRE(record(frame).find("channels") != nullptr);
+            CHECK((record(frame).find("##hex") != nullptr) == !shown.hdr);
+            // Opening it changes nothing.
+            CHECK(value.root() == shown.value.root());
+        }
     }
 
     TEST_CASE("regression - code sweep F250 property_drawer_registry a rotation with an infinite or NaN component "
@@ -673,9 +1055,7 @@ TEST_SUITE("editor/ui/property_drawer") {
             CAPTURE(broken.index);
             CAPTURE(broken.text);
             property_drawer_registry registry = {};
-            imgui_frame_scope scope{};
-            property_draw_context context = {};
-            context.label = "rotation";
+            kit_test::kit_test_frame frame;
             core::json::document rotation = core::json::document::array();
             for (usize index = 0; index < 4; ++index) {
                 if (index != broken.index) {
@@ -688,18 +1068,20 @@ TEST_SUITE("editor/ui/property_drawer") {
             }
             const std::string before = rotation.to_string();
             bool changed = false;
-            const std::function<void()> draw = [&]() {
-                changed = registry.draw(core::reflect::field_kind::QUAT, context, rotation) || changed;
+            const section_body body = [&](kit::property_section &section) {
+                changed = draw_value(registry, section, "/rotation", core::reflect::field_kind::QUAT,
+                  labelled("Rotation"), rotation) || changed;
             };
-            const std::string shown = shown_text(scope, draw);
-            CAPTURE(shown);
-            CHECK(count_of(shown, "{ nan deg }") == 3);
-            CHECK(shown.find("-nan") == std::string::npos);
-            CHECK(shown.find("{ 0.0 deg }") == std::string::npos);
+            (void) frame_of(frame, body);
+            const std::vector<std::string> shown = number_texts(frame);
+            const std::string degrees = " " + std::string(kit::ANGLE_UNIT);
+            CHECK(count_text(shown, "nan" + degrees) == 3);
+            CHECK(count_text(shown, "-nan" + degrees) == 0);
+            CHECK(count_text(shown, "0" + degrees) == 0);
             CHECK_FALSE(changed);
             CHECK(rotation.to_string() == before);
             // Yaw typed: the two angles that are still not numbers count as zero.
-            type_into(scope, []() { ImGui::SetKeyboardFocusHere(1); }, draw, "90");
+            type_into(frame, body, number_in(frame, "/rotation", 1), "90");
             REQUIRE(rotation.root().size() == 4);
             for (usize index = 0; index < 4; ++index) {
                 CAPTURE(index);
@@ -739,60 +1121,451 @@ TEST_SUITE("editor/ui/property_drawer") {
         property_drawer_registry registry = {};
         // 'nested' missing, then present but not an object: its floats are missing members either way.
         for (core::json::document object : {core::json::document::object(), core::json::object({{"nested", 5}})}) {
-            imgui_frame_scope scope{};
+            kit_test::kit_test_frame frame;
             const std::string before = object.to_string();
             CAPTURE(before);
             bool changed = false;
-            const std::string shown = shown_text(scope, [&]() {
-                changed = registry.draw_object(type, object, false) || changed;
+            (void) frame_of(frame, [&](kit::property_section &section) {
+                changed = registry.draw_object(type, object, false, section) || changed;
             });
-            CAPTURE(shown);
-            // speed, nested.ratio / range, nested.span.
-            CHECK(count_of(shown, "{ 0.000 }") == 2);
-            CHECK(count_of(shown, "{ 0.000000 }") == 2);
-            CHECK(shown.find("nan") == std::string::npos);
+            const std::vector<std::string> shown = number_texts(frame);
+            // speed, range, nested.ratio, nested.span.
+            CHECK(count_text(shown, "0") == 4);
+            CHECK(count_text(shown, "nan") == 0);
             CHECK_FALSE(changed);
             CHECK(object.to_string() == before);
         }
         // A member the object holds as null is still a NaN.
-        imgui_frame_scope scope{};
+        kit_test::kit_test_frame frame;
         core::json::document held = core::json::object({{"speed", nullptr}, {"range", 2.0}});
-        const std::string shown = shown_text(scope, [&]() { (void) registry.draw_object(type, held, false); });
-        CAPTURE(shown);
-        CHECK(count_of(shown, "{ nan }") == 1);
+        (void) frame_of(frame, [&](kit::property_section &section) {
+            (void) registry.draw_object(type, held, false, section);
+        });
+        CHECK(count_text(number_texts(frame), "nan") == 1);
         CHECK(held.root()["speed"].is_null());
     }
 
-    TEST_CASE("property_drawer_registry - a typed inf is clamped by an f32 drag and ignored by an f32 slider") {
+    TEST_CASE("property_drawer_registry - a typed inf is never written: unbounded it changes nothing, bounded it is "
+      "the bound") {
         property_drawer_registry registry = {};
-        imgui_frame_scope scope{};
-        // No bound: a drag over the whole float range, which clamps what is typed into it.
-        property_draw_context context = {};
-        context.label = "speed";
-        core::json::document speed = core::json::document::from_value(core::json::object({{"v", 1.5}}).root()["v"]);
-        type_into(
-          scope,
-          []() { ImGui::SetKeyboardFocusHere(0); },
-          [&]() { (void) registry.draw(core::reflect::field_kind::F32, context, speed); },
-          "inf"
-        );
-        CHECK(speed.root().as_f64() == static_cast<f64>(std::numeric_limits<f32>::max()));
-        // Both bounds: a slider, which does not clamp typed text, so the infinity is dropped.
+        kit_test::kit_test_frame frame;
         core::reflect::field_info bounded = float_field("bounded", core::reflect::field_kind::F32);
         bounded.attributes.min = 0.0;
         bounded.attributes.max = 10.0;
-        context.field = &bounded;
-        context.label = "bounded";
+        core::json::document speed = core::json::document::from_value(core::json::object({{"v", 1.5}}).root()["v"]);
         core::json::document value = core::json::document::from_value(core::json::object({{"v", 2.5}}).root()["v"]);
+        bool speedChanged = false;
+        using core::reflect::field_kind;
+        const section_body body = [&](kit::property_section &section) {
+            speedChanged = draw_value(registry, section, "/speed", field_kind::F32, labelled("Speed"), speed) ||
+              speedChanged;
+            (void) draw_value(registry, section, "/bounded", field_kind::F32, labelled("Bounded", &bounded), value);
+        };
+        (void) frame_of(frame, body);
+        type_into(frame, body, number_in(frame, "/speed"), "inf");
+        CHECK(speed.root().as_f64() == doctest::Approx(1.5));
+        CHECK_FALSE(speedChanged);
+        // The field holds a typed value within its limits: an infinity is the maximum, a finite value.
+        type_into(frame, body, number_in(frame, "/bounded"), "inf");
+        CHECK(value.root().as_f64() == doctest::Approx(10.0));
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // Row marks (the inspector's pins and change dots, 04_editor.md 3.13; 04b 3.16.5)
+
+    TEST_CASE("property_drawer_registry - the marks get the path and pointer of members, structs and elements") {
+        core::reflect::type_info inner = {};
+        inner.name = "test.band";
+        inner.fields = {float_field("low", core::reflect::field_kind::F32)};
+        core::reflect::field_info band = {};
+        band.name = "band";
+        band.kind = core::reflect::field_kind::STRUCT;
+        band.structType = &inner;
+        core::reflect::field_info stages = {};
+        stages.name = "stages";
+        stages.kind = core::reflect::field_kind::ARRAY;
+        stages.elementKind = core::reflect::field_kind::STRUCT;
+        stages.structType = &inner;
+        core::reflect::field_info weights = {};
+        weights.name = "weights";
+        weights.kind = core::reflect::field_kind::ARRAY;
+        weights.elementKind = core::reflect::field_kind::F32;
+        core::reflect::field_info secret = float_field("secret", core::reflect::field_kind::F32);
+        secret.attributes.hidden = true;
+        core::reflect::type_info type = {};
+        type.name = "test.mixer";
+        type.fields = {float_field("volume", core::reflect::field_kind::F32), band, stages, weights, secret};
+        core::json::document object = core::json::object({
+          {"volume", 1.0f},
+          {"band", core::json::object({{"low", 0.5f}})},
+          {"stages", core::json::array({core::json::object({{"low", 1.0f}}), core::json::object({{"low", 2.0f}})})},
+          {"weights", core::json::array({0.25f, 0.75f})},
+          {"secret", 3.0f},
+        });
+        const std::string before = object.to_string();
+
+        std::vector<std::string> events = {};
+        property_marks marks = {};
+        marks.marks = [&](const property_field &field) {
+            const std::string_view name = field.field != nullptr ? std::string_view(field.field->name) : "-";
+            events.push_back(std::format("{} {} {} {}", field.path, field.pointer, field.container, name));
+            return property_field_marks{};
+        };
+        property_drawer_registry registry = {};
+        kit_test::kit_test_frame frame(math::vec2(800.0f, 1200.0f));
         bool changed = false;
-        type_into(
-          scope,
-          []() { ImGui::SetKeyboardFocusHere(0); },
-          [&]() { changed = registry.draw(core::reflect::field_kind::F32, context, value) || changed; },
-          "inf"
-        );
-        CHECK(value.root().as_f64() == doctest::Approx(2.5));
+        const section_body body = [&](kit::property_section &section) {
+            changed = registry.draw_object(type, object, false, section, {.basePath = "test.mixer", .marks = &marks}) ||
+              changed;
+        };
+        (void) frame_of(frame, body);
+        // Lists draw closed: open both, so their elements are walked too.
+        click(frame, body, record(frame).find("/stages")->id);
+        click(frame, body, record(frame).find("/weights")->id);
+        events.clear();
+        (void) frame_of(frame, body);
         CHECK_FALSE(changed);
+        CHECK(object.to_string() == before);
+
+        const std::vector<std::string> expected = {
+            "test.mixer.volume /volume false volume",
+            "test.mixer.band /band true band",
+            "test.mixer.band.low /band/low false low",
+            "test.mixer.stages /stages true stages",
+            "test.mixer.stages[0] /stages/0 true stages",
+            "test.mixer.stages[0].low /stages/0/low false low",
+            "test.mixer.stages[1] /stages/1 true stages",
+            "test.mixer.stages[1].low /stages/1/low false low",
+            "test.mixer.weights /weights true weights",
+            "test.mixer.weights[0] /weights/0 false weights",
+            "test.mixer.weights[1] /weights/1 false weights",
+        };
+        // Every field once, in the order it is drawn; the hidden field is not there.
+        CHECK(events == expected);
+        // Each row and group is keyed by its pointer, labelled in sentence words or by its index.
+        CHECK(record(frame).text_of(row_of(frame, "/stages/1/low")) == "Low");
+        CHECK(record(frame).text_of(row_of(frame, "/weights/1")) == "[1]");
+        const kit::record_item *list = record(frame).find("/weights");
+        REQUIRE(list != nullptr);
+        CHECK(record(frame).text_of(*list).find("2 items") != std::string_view::npos);
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // A module's drawer (kit_drawer_desc, 04b 3.16.9)
+
+    TEST_CASE("property_drawer_registry - a module's drawer draws its type in one row, its changes written back") {
+        editor_test::headless_editor editor = {};
+        modules::module_manager &manager = *editor.context().modules();
+        CONJURE_REQUIRE_OK(manager.load(editor_test::add_ui_plugin(editor)));
+        editor_test::ui_plugin_probe &probe = editor_test::ui_plugin();
+        // A track with a spline member and a list of splines: the plugin draws test::spline_settings.
+        core::reflect::type_info spline = {};
+        spline.name = std::string(editor_test::UI_PLUGIN_DRAWER_TYPE);
+        spline.fields = {float_field("tension", core::reflect::field_kind::F32)};
+        core::reflect::field_info path = {};
+        path.name = "path";
+        path.kind = core::reflect::field_kind::STRUCT;
+        path.structType = &spline;
+        core::reflect::field_info keys = {};
+        keys.name = "keys";
+        keys.kind = core::reflect::field_kind::ARRAY;
+        keys.elementKind = core::reflect::field_kind::STRUCT;
+        keys.structType = &spline;
+        core::reflect::type_info track = {};
+        track.name = "test.track";
+        track.fields = {path, keys};
+        const auto fresh = []() {
+            return core::json::object({
+              {"path", core::json::object({{"tension", 0.5}})},
+              {"keys", core::json::array({core::json::object({{"tension", 0.25}})})},
+            });
+        };
+        core::json::document object = fresh();
+
+        property_drawer_registry registry = {};
+        registry.set_module_drawers(&editor.context().module_consumer());
+        CHECK(registry.module_drawers() == &editor.context().module_consumer());
+        kit_test::kit_test_frame frame(math::vec2(800.0f, 600.0f));
+        bool changed = false;
+        bool readOnly = false;
+        const section_body body = [&](kit::property_section &section) {
+            changed = registry.draw_object(track, object, readOnly, section, {.basePath = "test.track"}) || changed;
+        };
+        (void) frame_of(frame, body);
+        // One row, keyed by the member's pointer and labelled as any row, whose values the plugin drew: no group and
+        // no row of the struct's own fields.
+        const kit::record_item &row = row_of(frame, "/path");
+        CHECK(record(frame).text_of(row) == "Path");
+        for (const kit::record_item &item : record(frame).items()) {
+            CHECK_FALSE((item.kind == kit::widget_kind::PROPERTY_GROUP && record(frame).key_of(item) == "/path"));
+            CHECK_FALSE((item.kind == kit::widget_kind::PROPERTY_ROW && record(frame).key_of(item) == "/path/tension"));
+        }
+        // The callback got the row and the value; the list is closed, so one call.
+        CHECK(probe.drawerDraws == 1);
+        CHECK(probe.drawerRow != nullptr);
+        CHECK_FALSE(probe.drawerRowReadOnly);
+        CHECK(drawn_value() == core::json::object({{"tension", 0.5}}));
+        CHECK_FALSE(changed);
+        CHECK(object == fresh());
+
+        // Opened, the list's elements are rows the plugin draws too, labelled by their index.
+        click(frame, body, record(frame).find("/keys")->id);
+        probe.drawerDraws = 0;
+        (void) frame_of(frame, body);
+        CHECK(probe.drawerDraws == 2);
+        CHECK(record(frame).text_of(row_of(frame, "/keys/0")) == "[0]");
+        CHECK(drawn_value() == core::json::object({{"tension", 0.25}}));
+        CHECK_FALSE(changed);
+
+        // The plugin's changes are written back, the member's and the element's.
+        probe.drawerEdits = true;
+        (void) frame_of(frame, body);
+        CHECK(changed);
+        CHECK(object.root()["path"]["tension"].as_f64() == editor_test::UI_PLUGIN_DRAWER_TENSION);
+        CHECK(object.root()["keys"][0]["tension"].as_f64() == editor_test::UI_PLUGIN_DRAWER_TENSION);
+
+        // A read-only object: the plugin draws a READ_ONLY row and nothing it does is kept.
+        object = fresh();
+        changed = false;
+        readOnly = true;
+        (void) frame_of(frame, body);
+        CHECK(probe.drawerRowReadOnly);
+        CHECK_FALSE(changed);
+        CHECK(object == fresh());
+        probe.drawerEdits = false;
+        readOnly = false;
+
+        // Once the module unloads, the struct is a group of its fields again, and the callback is not called.
+        CONJURE_REQUIRE_OK(manager.unload(editor_test::ui_plugin_id(editor)));
+        probe.drawerDraws = 0;
+        (void) frame_of(frame, body);
+        CHECK(probe.drawerDraws == 0);
+        CHECK(record(frame).find("/path") != nullptr);
+        CHECK(record(frame).find("/path")->kind == kit::widget_kind::PROPERTY_GROUP);
+        CHECK(record(frame).text_of(row_of(frame, "/path/tension")) == "Tension");
+    }
+
+    TEST_CASE("property_drawer_registry - without the module consumer a struct of a drawn type stays a group") {
+        editor_test::headless_editor editor = {};
+        CONJURE_REQUIRE_OK(editor.context().modules()->load(editor_test::add_ui_plugin(editor)));
+        core::reflect::type_info spline = {};
+        spline.name = std::string(editor_test::UI_PLUGIN_DRAWER_TYPE);
+        spline.fields = {float_field("tension", core::reflect::field_kind::F32)};
+        core::reflect::field_info path = {};
+        path.name = "path";
+        path.kind = core::reflect::field_kind::STRUCT;
+        path.structType = &spline;
+        core::reflect::type_info track = {};
+        track.name = "test.track";
+        track.fields = {path};
+        core::json::document object = core::json::object({{"path", core::json::object({{"tension", 0.5}})}});
+        const property_drawer_registry registry = {};
+        CHECK(registry.module_drawers() == nullptr);
+        kit_test::kit_test_frame frame;
+        (void) frame_of(frame, [&](kit::property_section &section) {
+            (void) registry.draw_object(track, object, false, section);
+        });
+        CHECK(editor_test::ui_plugin().drawerDraws == 0);
+        REQUIRE(record(frame).find("/path") != nullptr);
+        CHECK(record(frame).find("/path")->kind == kit::widget_kind::PROPERTY_GROUP);
+        CHECK(record(frame).text_of(row_of(frame, "/path/tension")) == "Tension");
+    }
+
+    TEST_CASE("property_drawer_registry - the marks of draw_json get every member below the base, not the base") {
+        core::json::document value = core::json::object({
+          {"scripts", core::json::array({core::json::object({
+            {"class", "Game.Mover"},
+            {"fields", core::json::object({
+              {"speed", 1.5},
+              {"dir", core::json::array({1.0, 2.0})},
+              {"a/b~c", true},
+            })},
+          })})},
+        });
+        const std::string before = value.to_string();
+        std::vector<std::string> events = {};
+        property_marks marks = {};
+        marks.marks = [&](const property_field &field) {
+            CHECK(field.field == nullptr);
+            events.push_back(std::format("{} {} {}", field.path, field.pointer, field.container));
+            return property_field_marks{};
+        };
+        property_drawer_registry registry = {};
+        kit_test::kit_test_frame frame;
+        bool changed = false;
+        (void) frame_of(frame, [&](kit::property_section &section) {
+            const property_walk walk = {.basePath = "conjure.scripting.script_component", .marks = &marks};
+            changed = registry.draw_json("script", value, false, section, walk);
+        });
+        CHECK_FALSE(changed);
+        CHECK(value.to_string() == before);
+        const std::vector<std::string> expected = {
+            "conjure.scripting.script_component.scripts /scripts true",
+            "conjure.scripting.script_component.scripts[0] /scripts/0 true",
+            "conjure.scripting.script_component.scripts[0].class /scripts/0/class false",
+            "conjure.scripting.script_component.scripts[0].fields /scripts/0/fields true",
+            "conjure.scripting.script_component.scripts[0].fields.speed /scripts/0/fields/speed false",
+            // Two numbers draw as one vector field: a leaf.
+            "conjure.scripting.script_component.scripts[0].fields.dir /scripts/0/fields/dir false",
+            // RFC 6901 escapes a slash and a tilde inside a key.
+            "conjure.scripting.script_component.scripts[0].fields.a/b~c /scripts/0/fields/a~1b~0c false",
+        };
+        CHECK(events == expected);
+    }
+
+    TEST_CASE("property_drawer_registry - a field's marks show on its row alone, and its pin reports its path") {
+        core::reflect::type_info type = {};
+        type.name = "test.pair";
+        type.fields = {
+            float_field("first", core::reflect::field_kind::F32),
+            float_field("second", core::reflect::field_kind::F32),
+        };
+        core::json::document object = core::json::object({{"first", 1.0f}, {"second", 2.0f}});
+        std::vector<std::string> pressed = {};
+        property_marks marks = {};
+        marks.marks = [&](const property_field &field) {
+            property_field_marks out = {};
+            out.marks.pinnable = true;
+            if (field.path == "test.pair.first") {
+                out.marks.persisted = true;
+                out.marks.changedByPlay = true;
+                out.marks.pin = kit::pin_state::PINNED;
+                out.pinLabel = "Pinned first";
+            }
+            return out;
+        };
+        marks.pinPressed = [&](const property_field &field) {
+            pressed.emplace_back(field.path);
+        };
+        property_drawer_registry registry = {};
+        kit_test::kit_test_frame frame;
+        const section_body body = [&](kit::property_section &section) {
+            (void) registry.draw_object(type, object, false, section, {.basePath = "test.pair", .marks = &marks});
+        };
+        (void) frame_of(frame, body);
+        const kit::record_item &first = row_of(frame, "/first");
+        const kit::record_item &second = row_of(frame, "/second");
+        // The persisted mark: the first's field in persist, the second's in its own edge.
+        const kit::record_item *firstField = inside(frame, kit::widget_kind::NUMBER_FIELD, first.bounds);
+        const kit::record_item *secondField = inside(frame, kit::widget_kind::NUMBER_FIELD, second.bounds);
+        REQUIRE(firstField != nullptr);
+        REQUIRE(secondField != nullptr);
+        CHECK(firstField->line == kit::colour_token::PERSIST);
+        CHECK(secondField->line != kit::colour_token::PERSIST);
+        // The change dot on the first alone.
+        CHECK(inside(frame, kit::widget_kind::DOT, first.bounds) != nullptr);
+        CHECK(inside(frame, kit::widget_kind::DOT, second.bounds) == nullptr);
+        // Each pin, named by its label (or after its row without one), reports its field's path when pressed.
+        const kit::record_item *firstPin = inside(frame, kit::widget_kind::PIN_TOGGLE, first.bounds);
+        const kit::record_item *secondPin = inside(frame, kit::widget_kind::PIN_TOGGLE, second.bounds);
+        REQUIRE(firstPin != nullptr);
+        REQUIRE(secondPin != nullptr);
+        CHECK(record(frame).text_of(*firstPin) == "Pinned first");
+        CHECK(record(frame).text_of(*secondPin) == "Persist Second");
+        click(frame, body, secondPin->id);
+        CHECK(pressed == std::vector<std::string>{"test.pair.second"});
+        // Without marks, rows carry none.
+        (void) frame_of(frame, [&](kit::property_section &section) {
+            (void) registry.draw_object(type, object, false, section, {.basePath = "test.pair"});
+        });
+        CHECK(items_of(frame, kit::widget_kind::PIN_TOGGLE).empty());
+        CHECK(items_of(frame, kit::widget_kind::DOT).empty());
+    }
+
+    TEST_CASE("property_drawer_registry - a read-only row's fields take READ_ONLY, its hint the field's tooltip") {
+        core::reflect::field_info locked = float_field("locked", core::reflect::field_kind::F32);
+        locked.attributes.readOnly = true;
+        locked.attributes.tooltip = "Set by the engine";
+        core::reflect::type_info type = {};
+        type.name = "test.locked";
+        type.fields = {locked};
+        core::json::document object = core::json::object({{"locked", 1.0f}});
+        property_drawer_registry registry = {};
+        kit_test::kit_test_frame frame;
+        bool changed = false;
+        const section_body body = [&](kit::property_section &section) {
+            changed = registry.draw_object(type, object, false, section) || changed;
+        };
+        (void) frame_of(frame, body);
+        const kit::record_item *field = inside(frame, kit::widget_kind::NUMBER_FIELD, row_of(frame, "/locked").bounds);
+        REQUIRE(field != nullptr);
+        // A read-only field has no sunken well and never changes its value.
+        CHECK(field->fill == kit::colour_token::CLEAR);
+        type_into(frame, body, field->id, "5");
+        CHECK(object.root()["locked"].as_f32() == doctest::Approx(1.0f));
+        CHECK_FALSE(changed);
+        // The hint shows over the row.
+        const kit::record_item &row = row_of(frame, "/locked");
+        const math::vec2 over = row.bounds.min + math::vec2(30.0f, row.bounds.height() * 0.5f);
+        frame.set_mouse(over, false);
+        for (int index = 0; index < 60; ++index) {
+            (void) frame_of(frame, body);
+        }
+        bool hinted = false;
+        for (const kit::record_item &item : record(frame).items()) {
+            hinted = hinted || record(frame).text_of(item) == "Set by the engine";
+        }
+        CHECK(hinted);
+    }
+
+    TEST_CASE("property_drawer_registry - every kind in its rows: zero canary and zero stock items, six themes "
+      "[kit_conformance]") {
+        core::reflect::enum_info space = {};
+        space.name = "test.space";
+        space.values = {{"WORLD", 0}, {"SCREEN", 1}};
+        core::reflect::enum_info flags = {};
+        flags.name = "test.flags";
+        flags.isFlags = true;
+        flags.values = {{"NONE", 0}, {"A", 1}, {"B", 2}};
+        using core::reflect::field_kind;
+        std::vector<core::reflect::field_info> fields = {};
+        const auto add = [&](const char *name, field_kind kind, const core::reflect::enum_info *info = nullptr) {
+            core::reflect::field_info field = float_field(name, kind);
+            field.enumType = info;
+            fields.push_back(field);
+        };
+        add("flag", field_kind::BOOL);
+        add("count", field_kind::I32);
+        add("big", field_kind::U64);
+        add("speed", field_kind::F32);
+        add("range", field_kind::F64);
+        add("title", field_kind::STRING);
+        add("id", field_kind::UUID);
+        add("size", field_kind::VEC2);
+        add("offset", field_kind::VEC3);
+        add("colour", field_kind::VEC4);
+        add("rotation", field_kind::QUAT);
+        add("matrix", field_kind::MAT4);
+        add("pose", field_kind::TRANSFORM);
+        add("space", field_kind::ENUM, &space);
+        add("mask", field_kind::ENUM, &flags);
+        add("target", field_kind::ENTITY);
+        add("texture", field_kind::ASSET_REF);
+        core::reflect::type_info type = {};
+        type.name = "test.everything";
+        type.fields = fields;
+        property_drawer_registry registry = {};
+        constexpr std::array<std::string_view, 6> THEMES = {
+            "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
+        };
+        for (const std::string_view theme : THEMES) {
+            CAPTURE(theme);
+            kit_test::kit_test_frame frame(math::vec2(800.0f, 1600.0f));
+            frame.kit().apply_theme(kit_test::builtin(theme), 1.0f);
+            kit_test::kit_probe_scope probe;
+            core::json::document object = core::json::document::object();
+            (void) frame_of(frame, [&](kit::property_section &section) {
+                (void) registry.draw_object(type, object, false, section);
+            });
+            probe.reset();
+            (void) frame_of(frame, [&](kit::property_section &section) {
+                (void) registry.draw_object(type, object, false, section);
+            });
+            CHECK(probe.stock_items() == 0);
+            CHECK(probe.kit_items() > 0);
+            CHECK(frame.last_canary().vertices == 0);
+            CHECK(kit_test::canary_vertices() == 0);
+        }
     }
 
     TEST_CASE("regression - code sweep F628 property_drawer_registry shows a radian angle in degrees and writes what "
@@ -805,20 +1578,20 @@ TEST_SUITE("editor/ui/property_drawer") {
         type.name = "test.fov";
         type.fields = {*fov};
         property_drawer_registry registry = {};
-        imgui_frame_scope scope{};
+        kit_test::kit_test_frame frame;
         core::json::document object = core::json::object({{"verticalFovRadians", std::numbers::pi / 3.0}});
-        const std::function<void()> draw = [&]() {
-            (void) registry.draw_object(type, object, false);
+        const section_body body = [&](kit::property_section &section) {
+            (void) registry.draw_object(type, object, false, section);
         };
-        const std::string shown = shown_text(scope, draw);
-        CAPTURE(shown);
-        CHECK(count_of(shown, "{ 60.000 deg }") == 1);
-        type_into(scope, []() { ImGui::SetKeyboardFocusHere(0); }, draw, "90");
+        (void) frame_of(frame, body);
+        (void) frame_of(frame, body);
+        CHECK(number_texts(frame) == std::vector<std::string>{angle_text("60")});
+        type_into(frame, body, number_in(frame, "/verticalFovRadians"), "90");
         CHECK(object.root()["verticalFovRadians"].as_f64() == doctest::Approx(std::numbers::pi / 2.0).epsilon(1.0e-6));
         // The limits apply in radians whatever the unit typed in: 200 degrees is past 3.1 radians, 0 below 0.01.
-        type_into(scope, []() { ImGui::SetKeyboardFocusHere(0); }, draw, "200");
+        type_into(frame, body, number_in(frame, "/verticalFovRadians"), "200");
         CHECK(object.root()["verticalFovRadians"].as_f64() == doctest::Approx(3.1));
-        type_into(scope, []() { ImGui::SetKeyboardFocusHere(0); }, draw, "0");
+        type_into(frame, body, number_in(frame, "/verticalFovRadians"), "0");
         CHECK(object.root()["verticalFovRadians"].as_f64() == doctest::Approx(0.01));
     }
 
@@ -831,17 +1604,25 @@ TEST_SUITE("editor/ui/property_drawer") {
         type.name = "test.angles";
         type.fields = {loose, wide, endless};
         property_drawer_registry registry = {};
-        imgui_frame_scope scope{};
+        kit_test::kit_test_frame frame;
         core::json::document object = core::json::object({{"loose", 1.0}, {"wide", -1.0}, {"endless", "inf"}});
         const std::string before = object.to_string();
         bool changed = false;
-        const std::string shown = shown_text(scope, [&]() {
-            changed = registry.draw_object(type, object, false) || changed;
-        });
-        CAPTURE(shown);
-        CHECK(count_of(shown, "{ 57.296 deg }") == 1);
-        CHECK(count_of(shown, "{ -57.295780 deg }") == 1);
-        CHECK(count_of(shown, "{ inf deg }") == 1);
+        const section_body body = [&](kit::property_section &section) {
+            changed = registry.draw_object(type, object, false, section) || changed;
+        };
+        (void) frame_of(frame, body);
+        (void) frame_of(frame, body);
+        const std::vector<std::string> shown = number_texts(frame);
+        REQUIRE(shown.size() == 3);
+        CAPTURE(shown[0]);
+        CAPTURE(shown[1]);
+        // 1 radian is 57.2957795... degrees: the f32 field shows its float's shortest text, the f64 field its double's.
+        CHECK(shown[0].starts_with("57.2957"));
+        CHECK(shown[0].ends_with(kit::ANGLE_UNIT));
+        CHECK(shown[1].starts_with("-57.2957795"));
+        CHECK(shown[1].ends_with(kit::ANGLE_UNIT));
+        CHECK(shown[2] == angle_text("inf"));
         CHECK_FALSE(changed);
         CHECK(object.to_string() == before);
     }
@@ -855,35 +1636,31 @@ TEST_SUITE("editor/ui/property_drawer") {
         limits.elementKind = field_kind::F32;
         limits.arrayCount = 2;
         property_drawer_registry registry = {};
-        imgui_frame_scope scope{};
+        kit_test::kit_test_frame frame;
         SUBCASE("degrees") {
-            property_draw_context context = {};
-            context.field = &slope;
-            context.label = "slope";
             core::json::document value = float_value(45.0);
-            const std::function<void()> draw = [&]() {
-                (void) registry.draw(field_kind::F32, context, value);
+            const section_body body = [&](kit::property_section &section) {
+                (void) draw_value(registry, section, "/slope", field_kind::F32, labelled("Slope", &slope), value);
             };
-            const std::string shown = shown_text(scope, draw);
-            CAPTURE(shown);
-            CHECK(count_of(shown, "{ 45.000 deg }") == 1);
-            type_into(scope, []() { ImGui::SetKeyboardFocusHere(0); }, draw, "30");
+            (void) frame_of(frame, body);
+            CHECK(number_texts(frame) == std::vector<std::string>{angle_text("45")});
+            type_into(frame, body, number_in(frame, "/slope"), "30");
             CHECK(value.root().as_f64() == doctest::Approx(30.0));
-            type_into(scope, []() { ImGui::SetKeyboardFocusHere(0); }, draw, "120");
+            type_into(frame, body, number_in(frame, "/slope"), "120");
             CHECK(value.root().as_f64() == doctest::Approx(90.0));
         }
         SUBCASE("an f64 radian field") {
-            property_draw_context context = {};
-            context.field = &heading;
-            context.label = "heading";
             core::json::document value = float_value(1.0);
-            const std::function<void()> draw = [&]() {
-                (void) registry.draw(field_kind::F64, context, value);
+            const section_body body = [&](kit::property_section &section) {
+                (void) draw_value(registry, section, "/heading", field_kind::F64, labelled("Heading", &heading), value);
             };
-            const std::string shown = shown_text(scope, draw);
-            CAPTURE(shown);
-            CHECK(count_of(shown, "{ 57.295780 deg }") == 1);
-            type_into(scope, []() { ImGui::SetKeyboardFocusHere(0); }, draw, "180");
+            (void) frame_of(frame, body);
+            const std::vector<std::string> shown = number_texts(frame);
+            REQUIRE(shown.size() == 1);
+            CAPTURE(shown[0]);
+            CHECK(shown[0].starts_with("57.2957795"));
+            CHECK(shown[0].ends_with(kit::ANGLE_UNIT));
+            type_into(frame, body, number_in(frame, "/heading"), "180");
             CHECK(value.root().as_f64() == doctest::Approx(std::numbers::pi).epsilon(1.0e-9));
         }
         SUBCASE("the elements of a radian array") {
@@ -891,24 +1668,28 @@ TEST_SUITE("editor/ui/property_drawer") {
             type.name = "test.limits_array";
             type.fields = {limits};
             core::json::document object = core::json::object({{"limits", core::json::array({0.5f, 1.0f})}});
-            const std::function<void()> draw = [&]() {
-                ImGui::SetNextItemOpen(true);
-                (void) registry.draw_object(type, object, false);
+            const section_body body = [&](kit::property_section &section) {
+                (void) registry.draw_object(type, object, false, section);
             };
-            const std::string shown = shown_text(scope, draw);
-            CAPTURE(shown);
-            CHECK(count_of(shown, "{ 28.648 deg }") == 1);
-            CHECK(count_of(shown, "{ 57.296 deg }") == 1);
-            // Focus 0 is the array's tree node, 1 its first element.
-            type_into(scope, []() { ImGui::SetKeyboardFocusHere(1); }, draw, "45");
+            (void) frame_of(frame, body);
+            // Lists draw closed: open it, so its elements are drawn.
+            click(frame, body, record(frame).find("/limits")->id);
+            (void) frame_of(frame, body);
+            const std::vector<std::string> shown = number_texts(frame);
+            REQUIRE(shown.size() == 2);
+            CAPTURE(shown[0]);
+            CAPTURE(shown[1]);
+            CHECK(shown[0].starts_with("28.6478"));
+            CHECK(shown[0].ends_with(kit::ANGLE_UNIT));
+            CHECK(shown[1].starts_with("57.2957"));
+            CHECK(shown[1].ends_with(kit::ANGLE_UNIT));
+            type_into(frame, body, number_in(frame, "/limits/0"), "45");
             CHECK(object.root()["limits"][0].as_f64() == doctest::Approx(std::numbers::pi / 4.0).epsilon(1.0e-6));
             CHECK(object.root()["limits"][1].as_f64() == doctest::Approx(1.0));
         }
     }
 
     TEST_CASE("property_drawer_registry - a drag over an angle moves in degrees and takes its step in stored units") {
-        property_drawer_registry registry = {};
-        ImVec2 centre = {};
         struct drag_case {
             std::string_view name = {};
             field_unit unit = field_unit::NONE;
@@ -926,20 +1707,32 @@ TEST_SUITE("editor/ui/property_drawer") {
         };
         for (const drag_case &dragged : cases) {
             CAPTURE(dragged.name);
-            // A context of its own: a press where the last case pressed would be a double click, which types.
-            imgui_frame_scope scope{};
+            // A context of its own: a press where the last case pressed would be a double click, which edits the text.
+            kit_test::kit_test_frame frame;
+            property_drawer_registry registry = {};
             core::reflect::field_info field = angle_field("turn", field_kind::F32, dragged.unit);
             field.attributes.step = dragged.step;
-            property_draw_context context = {};
-            context.field = &field;
-            context.label = "turn";
             core::json::document value = float_value(0.0);
-            const std::function<void()> draw = [&]() {
-                (void) registry.draw(field_kind::F32, context, value);
-                centre = last_item_centre();
+            const section_body body = [&](kit::property_section &section) {
+                (void) draw_value(registry, section, "/turn", field_kind::F32, labelled("Turn", &field), value);
             };
-            drag_by(scope, draw, centre, 10.0f);
-            // The shown value is rounded to the format's three decimals as it is dragged.
+            (void) frame_of(frame, body);
+            (void) frame_of(frame, body);
+            const kit::rect row = row_of(frame, "/turn").bounds;
+            const kit::record_item *number = inside(frame, kit::widget_kind::NUMBER_FIELD, row);
+            REQUIRE(number != nullptr);
+            // A press at the field's centre, a move 10 pixels to the right in two steps, and the release.
+            const math::vec2 centre = (number->bounds.min + number->bounds.max) * 0.5f;
+            frame.set_mouse(centre, false);
+            (void) frame_of(frame, body);
+            frame.set_mouse(centre, true);
+            (void) frame_of(frame, body);
+            frame.set_mouse(centre + math::vec2(5.0f, 0.0f), true);
+            (void) frame_of(frame, body);
+            frame.set_mouse(centre + math::vec2(10.0f, 0.0f), true);
+            (void) frame_of(frame, body);
+            frame.set_mouse(centre + math::vec2(10.0f, 0.0f), false);
+            (void) frame_of(frame, body);
             CHECK(value.root().as_f64() == doctest::Approx(dragged.expected).epsilon(1.0e-3));
         }
     }
@@ -953,15 +1746,23 @@ TEST_SUITE("editor/ui/property_drawer") {
         type.name = "test.no_float";
         type.fields = {offset, count};
         property_drawer_registry registry = {};
-        imgui_frame_scope scope{};
+        kit_test::kit_test_frame frame;
         core::json::document object = core::json::object({
           {"offset", core::json::array({1.0f, 2.0f, 3.0f})},
           {"count", 7},
         });
-        const std::string shown = shown_text(scope, [&]() { (void) registry.draw_object(type, object, false); });
-        CAPTURE(shown);
-        CHECK(shown.find("deg") == std::string::npos);
-        CHECK(shown.find("{ 1.000 }") != std::string::npos);
-        CHECK(shown.find("{ 7 }") != std::string::npos);
+        const section_body body = [&](kit::property_section &section) {
+            (void) registry.draw_object(type, object, false, section);
+        };
+        (void) frame_of(frame, body);
+        (void) frame_of(frame, body);
+        const std::vector<std::string> shown = number_texts(frame);
+        CAPTURE(shown.size());
+        for (const std::string &number : shown) {
+            CAPTURE(number);
+            CHECK(number.find(kit::ANGLE_UNIT) == std::string::npos);
+        }
+        CHECK(count_text(shown, "1") == 1);
+        CHECK(count_text(shown, "7") == 1);
     }
 }

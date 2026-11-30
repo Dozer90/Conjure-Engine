@@ -67,6 +67,7 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">mLastLogSeq</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Last<wbr>Script<wbr>Configuration</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">"Debug"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Module<wbr>Consumer</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-module-consumer/editor-module-consumer.html">editor_<wbr>module_<wbr>consumer</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Notified<wbr>Theme<wbr>Revision</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPlay</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../play-controller/play-controller.html">play_<wbr>controller</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Prebuilt<wbr>Managed<wbr>Directory</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mProject</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../../../engine/engine/project/project.html">engine::<wbr>project</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
@@ -84,12 +85,18 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">mSelection</code></td><td><code class="signature"><a href="../selection-set/selection-set.html">selection_set</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Selection<wbr>Subscription</code></td><td><code class="signature"><a href="../../../engine/core/event/event-subscription.html">core::event_subscription</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mServer</code></td><td><code class="signature"><a href="../protocol/protocol-server/protocol-server.html">protocol_server</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mThemes</code></td><td><code class="signature"><a href="../theme-library/theme-library.html">theme_library</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Ticks<wbr>Since<wbr>Theme<wbr>Scan</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTrust</code></td><td><code class="signature"><a href="../project-trust/project-trust.html">project_trust</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTrustPrompt</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr>std::<wbr>filesystem::<wbr>path&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Trust<wbr>Prompt<wbr>Enabled</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mUiHost</code></td><td><code class="signature"><a href="../editor-ui-host/editor-ui-host.html">editor_ui_host</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mUndo</code></td><td><code class="signature"><a href="../undo-stack/undo-stack.html">undo_stack</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>User<wbr>Config<wbr>Directory</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>User<wbr>Settings</code></td><td><code class="signature"><a href="../user-settings/editor-user-settings.html">editor_user_settings</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mViewMode</code></td><td><code class="signature"><a href="../editor-context.html#symbol-editor-context-view-mode">view_mode</a></code></td><td><code class="signature">view_<wbr>mode::<wbr>THREE_<wbr>D</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Viewport<wbr>Aspect</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature">DEFAULT_<wbr>VIEWPORT_<wbr>ASPECT</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">THEME_<wbr>WATCH_<wbr>INTERVAL_<wbr>TICKS</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">30</span></code></td><td>How often <code>tick()</code> looks at the user themes folder (<code>theme_library::rescan</code>): every this many ticks, about twice a second at 60 frames per second, so a theme saved from an external text editor is applied.</td></tr>
 </tbody>
 </table>
 
@@ -116,7 +123,7 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-bootstrap-project-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::filesystem::path &amp;bootstrap_project() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The <code>Conjure.Bootstrap</code> project of the engine source this editor was built from, which <code>project.export</code> publishes while the file exists and <code><a href="#function-prebuilt-managed-directory-1">prebuilt_managed_directory</a>()</code> holds no prebuilt SDK manifest (an editor run from its build tree); empty for an editor built without scripting. An installed editor keeps the path of the machine that built it and exports with <code><a href="#function-prebuilt-managed-directory-1">prebuilt_managed_directory</a>()</code>, which wins even where that path still exists (owner decision OWN-INSTALL).</p>
+<p>The <code>Conjure.Bootstrap</code> project of the engine source this editor was built from, which <code>project.export</code> publishes while the file exists and <code><a href="#function-prebuilt-managed-directory-1">prebuilt_managed_directory</a>()</code> holds no prebuilt SDK manifest (an editor run from its build tree); empty for an editor built without scripting. An installed editor keeps the path of the machine that built it and exports with <code><a href="#function-prebuilt-managed-directory-1">prebuilt_managed_directory</a>()</code>, which wins even where that path still exists (owner decision <code>OWN</code>-INSTALL).</p>
 
 #### `bump_revision` {#function-bump-revision}
 
@@ -162,7 +169,7 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-describe-state-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/json/document/json-document.html">core::json::document</a> describe_state() <span class="k">const</span>;</code></pre></div>
 
-<p>Writes {project, scene, playState, revision, selection, headless, offscreen, port, clients, frame, trustPrompt}; trustPrompt is the path of the project the window asks about, or <code>null</code>.</p>
+<p>Writes {project, scene, playState, revision, selection, headless, offscreen, port, clients, agents, frame, trustPrompt}: <code>clients</code> counts every connection of the protocol server (<code>protocol_server::client_count</code>, in-process loopback clients such as the AI session panel included), <code>agents</code> only the <code>TCP</code> and stdio clients the status bar counts (<code>protocol_server::agent_count</code>); trustPrompt is the path of the project the window asks about, or <code>null</code>.</p>
 
 #### `dismiss_trust_prompt` {#function-dismiss-trust-prompt}
 
@@ -310,7 +317,7 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-prebuilt-managed-directory-1"><pre><code>[[<span class="na">nodiscard</span>]] std::filesystem::path prebuilt_managed_directory() <span class="k">const</span>;</code></pre></div>
 
-<p>The folder <code>project.export</code> copies the prebuilt SDK from whenever it holds the manifest <code>export_pipeline::MANAGED_SDK_MANIFEST_NAME</code>, before it considers <code><a href="#function-bootstrap-project-1">bootstrap_project</a>()</code>: the one <code><a href="#function-set-prebuilt-managed-directory-1">set_prebuilt_managed_directory</a>()</code> named, otherwise <code><a href="#function-engine-1">engine</a>()</code>.<code>managed_directory()</code>, the managed/ folder beside the editor that an installed editor also runs its scripts from (owner decision OWN-INSTALL). <code>A</code> build tree&#x27;s development SDK (bin/managed) never holds the manifest.</p>
+<p>The folder <code>project.export</code> copies the prebuilt SDK from whenever it holds the manifest <code>export_pipeline::MANAGED_SDK_MANIFEST_NAME</code>, before it considers <code><a href="#function-bootstrap-project-1">bootstrap_project</a>()</code>: the one <code><a href="#function-set-prebuilt-managed-directory-1">set_prebuilt_managed_directory</a>()</code> named, otherwise <code><a href="#function-engine-1">engine</a>()</code>.<code>managed_directory()</code>, the managed/ folder beside the editor that an installed editor also runs its scripts from (owner decision <code>OWN</code>-INSTALL). <code>A</code> build tree&#x27;s development SDK (bin/managed) never holds the manifest.</p>
 
 #### `project` {#function-project}
 
@@ -332,7 +339,7 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-rebind-1"><pre><code><span class="k">void</span> rebind(
     <a href="../../../engine/engine/application/application.html">engine::application</a> &amp;engine);</code></pre></div>
 
-<p>Points the context at another initialised application (after <code>project.open</code> restarted the engine): scene state, undo stack and selection are cleared, every pending asynchronous request answers <code>CANCELLED</code>, the frame tasks are dropped and the module consumer re-installed.</p>
+<p>Points the context at another initialised application (after <code>project.open</code> restarted the engine): scene state, undo stack and selection are cleared, every pending asynchronous request answers <code>CANCELLED</code>, the frame tasks are dropped, the <code>UI</code> host is forgotten (its layer belonged to the old engine) and the module consumer re-installed. The user configuration folder and the user settings are kept: they belong to the user, not to the engine.</p>
 
 #### `register_response_sink` {#function-register-response-sink}
 
@@ -355,6 +362,12 @@ class CONJURE_API editor_context
 #### `renderer` {#function-renderer}
 
 <div class="function-declaration" id="function-renderer-1"><pre><code>[[<span class="na">nodiscard</span>]] renderer::renderer *renderer() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `rescan_themes` {#function-rescan-themes}
+
+<div class="function-declaration" id="function-rescan-themes-1"><pre><code><span class="k">bool</span> rescan_themes();</code></pre></div>
+
+<p>The folder watch <code><a href="#function-tick-1">tick</a>()</code> runs every <code>THEME_WATCH_INTERVAL_TICKS</code> ticks, callable at any time: reads the themes folder again when a theme file appeared, vanished or changed (<code>theme_library::rescan</code>), then <code><a href="#function-sync-themes-1">sync_themes</a>()</code>. True when the folder had changed.</p>
 
 #### `revision` {#function-revision}
 
@@ -493,6 +506,27 @@ class CONJURE_API editor_context
 
 <p>Whether a refused project is asked about in the editor window. The application turns it on for a windowed session that runs neither --exec nor --export; everywhere else nobody could answer.</p>
 
+#### `set_ui_host` {#function-set-ui-host}
+
+<div class="function-declaration" id="function-set-ui-host-1"><pre><code><span class="k">void</span> set_ui_host(
+    <a href="../editor-ui-host/editor-ui-host.html">editor_ui_host</a> *host) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Registers the <code>UI</code> (the <code>UI</code> layer when it attaches) or, with <code>nullptr</code>, forgets it (when it detaches). The host must stay alive while registered; <code><a href="#function-rebind-1">rebind</a>()</code> forgets it.</p>
+
+#### `set_user_config_directory` {#function-set-user-config-directory}
+
+<div class="function-declaration" id="function-set-user-config-directory-1"><pre><code><span class="k">void</span> set_user_config_directory(
+    std::filesystem::path directory);</code></pre></div>
+
+<p>Replaces the folder; the theme library reads its user themes from &lt;directory&gt;/themes (none for an empty directory) and the active theme is resolved again (<code><a href="#function-sync-themes-1">sync_themes</a>()</code>).</p>
+
+#### `set_user_settings` {#function-set-user-settings}
+
+<div class="function-declaration" id="function-set-user-settings-1"><pre><code><span class="k">void</span> set_user_settings(
+    <a href="../user-settings/editor-user-settings.html">editor_user_settings</a> settings);</code></pre></div>
+
+<p>Replaces the settings and applies their activeTheme (<code><a href="#function-sync-themes-1">sync_themes</a>()</code>). Nothing is written.</p>
+
 #### `set_view_mode` {#function-set-view-mode}
 
 <div class="function-declaration" id="function-set-view-mode-1"><pre><code><span class="k">void</span> set_view_mode(
@@ -504,6 +538,20 @@ class CONJURE_API editor_context
     <a href="../../../engine/core/types.html#symbol-f32">f32</a> aspect) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Records the viewport&#x27;s width / height; a value that is not finite or not positive is ignored.</p>
+
+#### `sync_themes` {#function-sync-themes}
+
+<div class="function-declaration" id="function-sync-themes-1"><pre><code><span class="k">void</span> sync_themes();</code></pre></div>
+
+<p>Requests <code><a href="#function-user-settings-1">user_settings</a>()</code>.activeTheme from the library and, when the active theme changed since the last call (another theme, or new values of the same one), emits <code>theme.changed</code> {active} and asks the <code>UI</code> host, when one is registered, to refresh. Every change the context or a command makes to the themes ends with it; code that changes the library directly calls it too.</p>
+
+#### `themes` {#function-themes}
+
+<div class="function-declaration" id="function-themes-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../theme-library/theme-library.html">theme_library</a> &amp;themes() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The built-in and user themes and the active one. Its folder is &lt;user config&gt;/themes, set with <code><a href="#function-set-user-config-directory-1">set_user_config_directory</a>()</code>; the requested theme is <code><a href="#function-user-settings-1">user_settings</a>()</code>.activeTheme.</p>
+
+<div class="function-declaration" id="function-themes-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../theme-library/theme-library.html">theme_library</a> &amp;themes() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 #### `tick` {#function-tick}
 
@@ -527,6 +575,14 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-trust-prompt-enabled-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> trust_prompt_enabled() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+#### `ui_host` {#function-ui-host}
+
+<div class="function-declaration" id="function-ui-host-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../editor-ui-host/editor-ui-host.html">editor_ui_host</a> *ui_host() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The <code>UI</code> that serves commands such as <code>editor.layout.reset</code>, or <code>nullptr</code>: headless, or no <code>UI</code> layer is attached. Commands that need it answer <code>NOT_AVAILABLE</code> without one.</p>
+
+<div class="function-declaration" id="function-ui-host-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../editor-ui-host/editor-ui-host.html">editor_ui_host</a> *ui_host() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
 #### `undo` {#function-undo}
 
 <div class="function-declaration" id="function-undo-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../undo-stack/undo-stack.html">undo_stack</a> &amp;undo() <span class="k">noexcept</span>;</code></pre></div>
@@ -536,11 +592,25 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-unregister-response-sink-1"><pre><code><span class="k">void</span> unregister_response_sink(
     <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId);</code></pre></div>
 
+#### `user_config_directory` {#function-user-config-directory}
+
+<div class="function-declaration" id="function-user-config-directory-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::filesystem::path &amp;user_config_directory() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The per-user configuration folder (--user-config or <code>platform::user_config_directory()</code>), empty when none could be resolved: the user settings then live in memory only.</p>
+
+#### `user_settings` {#function-user-settings}
+
+<div class="function-declaration" id="function-user-settings-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../user-settings/editor-user-settings.html">editor_user_settings</a> &amp;user_settings() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The user settings this editor uses (active theme, recent projects), as loaded at startup and changed since. Changing them here does not save them: a change that must last goes through <code>update_user_settings()</code> on <code><a href="#function-user-config-directory-1">user_config_directory</a>()</code>, which re-reads the file other editors share. <code>A</code> theme chosen here takes effect at the next <code><a href="#function-sync-themes-1">sync_themes</a>()</code> (the folder watch calls it twice a second).</p>
+
+<div class="function-declaration" id="function-user-settings-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../user-settings/editor-user-settings.html">editor_user_settings</a> &amp;user_settings() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
 #### `viewport_aspect` {#function-viewport-aspect}
 
 <div class="function-declaration" id="function-viewport-aspect-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-f32">f32</a> viewport_aspect() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The width / height of the viewport the UI draws (<code>DEFAULT_VIEWPORT_ASPECT</code> until a viewport panel reports one): <code>view.pick</code> builds its ray with it when the request names no aspect.</p>
+<p>The width / height of the viewport the <code>UI</code> draws (<code>DEFAULT_VIEWPORT_ASPECT</code> until a viewport panel reports one): <code>view.pick</code> builds its ray with it when the request names no aspect.</p>
 
 #### `world` {#function-world}
 

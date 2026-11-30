@@ -66,11 +66,35 @@ namespace conjure::editor::support {
             // Only a loaded module owns commands: one that failed validation or is unloaded registered none, and
             // counting by name would credit it with another owner's (the built-ins belong to "editor").
             usize commands = 0;
+            core::json::document panels = core::json::document::array();
+            usize icons = 0;
+            usize drawers = 0;
             if (registry.state(id) == modules::module_state::LOADED) {
                 for (const command_descriptor *descriptor : context.registry().descriptors()) {
                     if (descriptor->owner == manifest.name) {
                         ++commands;
                     }
+                }
+                // The editor UI records it applied (04b_editor_widget_kit.md 3.16.9): each panel with its record and
+                // the stock ImGui items its last drawn frame submitted, which a COMPAT panel shows and a kit one should
+                // not.
+                const editor_module_consumer &consumer = context.module_consumer();
+                for (const module_panel_entry &entry : consumer.panels()) {
+                    if (entry.module != id) {
+                        continue;
+                    }
+                    panels.push_back(core::json::object({
+                      {"name", std::string_view(entry.name)},
+                      {"title", std::string_view(entry.title)},
+                      {"record", to_string(entry.record)},
+                      {"stockItems", entry.stockItems},
+                    }));
+                }
+                for (const module_icon_entry &entry : consumer.icons()) {
+                    icons += entry.module == id ? 1u : 0u;
+                }
+                for (const module_drawer_entry &entry : consumer.drawers()) {
+                    drawers += entry.module == id ? 1u : 0u;
                 }
             }
             const core::error &lastError = registry.last_error(id);
@@ -88,6 +112,9 @@ namespace conjure::editor::support {
               {"loadCount", registry.load_count(id)},
               {"dependencies", dependencies},
               {"commands", commands},
+              {"panels", panels},
+              {"icons", icons},
+              {"drawers", drawers},
             });
         }
 
@@ -160,11 +187,12 @@ namespace conjure::editor::support {
         };
 
         /// <summary>
-        /// Stops play and saves a dirty scene before a module leaves (R14).
+        /// Stops play, keeping the values pinned during play (D16), and saves a dirty scene before a module leaves
+        /// (R14).
         /// </summary>
         core::result<void> prepare_for_detach(editor_context &context) {
             if (!context.play().is_editing()) {
-                CONJURE_TRY(context.play().stop());
+                CONJURE_TRY(context.play().stop(play_stop_mode::APPLY_PINS));
             }
             if (context.has_scene() && context.scene_dirty() && !context.scene_path().empty()) {
                 command_request save = {};
@@ -579,7 +607,8 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "module.list",
-            "Every registered module with its state, version, last error, dependencies and command count.",
+            "Every registered module with its state, version, last error, dependencies, command count and editor UI "
+            "records (panels with their record and stock ImGui items, icon and drawer counts).",
             std::string(EMPTY_SCHEMA),
             R"({"type":"object","properties":{"modules":{"type":"array"},"loadOrder":{"type":"array"},)"
             R"("pending":{"type":"integer"},"count":{"type":"integer"}}})",

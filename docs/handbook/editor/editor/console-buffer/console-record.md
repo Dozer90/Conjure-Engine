@@ -36,6 +36,7 @@ struct console_record
 <tr><td>public</td><td><code class="signature">level</code></td><td><code class="signature"><a href="../../../engine/core/log.html#symbol-log-level">core::log_level</a></code></td><td><code class="signature">core::<wbr>log_<wbr>level::<wbr>INFO</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">seq</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">text</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">time</code></td><td><code class="signature">std::<wbr>chrono::<wbr>system_<wbr>clock::<wbr>time_<wbr>point</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
 

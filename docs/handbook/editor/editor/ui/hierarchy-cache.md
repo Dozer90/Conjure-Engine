@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/hierarchy_cache.h` |
 | API ↗ | [The workspace UI](../../../../api/editor/workspace-ui.md) |
 
-<p>The hierarchy panel&#x27;s flat row list: one pre-order walk per structural change, expansion state (by scene guid) and name filter, drawn with a list clipper so 10,000 entities cost <code>O(visible rows)</code>. Names and enabled state, which change without a structural change, are refreshed for the visible rows only (<code>refresh_labels</code>).</p>
+<p>The hierarchy panel&#x27;s flat row list: one pre-order walk per structural change, expansion state (by scene guid) and name filter, drawn with a list clipper so 10,000 entities cost <code>O(visible rows)</code>. Each row knows its parent&#x27;s row (where the tree&#x27;s Left key goes) and its entity&#x27;s child count. Names, enabled state, prefab-instance state and the selection, which change without a structural change, are refreshed for the visible rows only (<code>refresh_labels</code>), so no frame&#x27;s work grows with the rows outside the view (04b 3.16.10: the hierarchy under 0.15 ms at any entity count). During play the rows also carry the play-mode markers: <code>PINNED</code> for an entity a pin names (with how many <code>FIELD</code> and <code>COMPONENT</code> pins, and whether an <code>ENTITY</code> pin keeps it whole), <code>TOUCHED</code> for one an editor command changed; the rows are rebuilt when <code>play_controller::marker_version()</code> moves, and the hierarchy never diffs the scene for them.</p>
 
 ## Structs
 
@@ -30,15 +30,33 @@ kind: header
 ### `ui::hierarchy_row_flags` {#symbol-ui-hierarchy-row-flags}
 
 ```cpp
-enum class hierarchy_row_flags : u8 {
+enum class hierarchy_row_flags : u16 {
     NONE = 0,
     HAS_CHILDREN = 1 << 0,
     EXPANDED = 1 << 1,
     SELECTED = 1 << 2,
     PREFAB_INSTANCE = 1 << 3,
-    DISABLED = 1 << 4
+    DISABLED = 1 << 4,
+    PINNED = 1 << 5,                // a pin of the play session names the entity
+    TOUCHED = 1 << 6,               // an editor command changed the entity during the play session
+    PINNED_WHOLE = 1 << 7,          // an ENTITY pin names the entity: it is kept whole
+    PINNED_WITH_CHILDREN = 1 << 8   // an ENTITY pin keeps its children too
 };
 ```
+
+## Forward Declarations
+
+### `play_controller` {#symbol-play-controller}
+
+```cpp
+class play_controller;
+```
+
+## Constants
+
+| Name | Type | Value | Description |
+|---|---|---|---|
+| <a id="variable-ui::NO_HIERARCHY_PARENT"></a><code>ui::NO_HIERARCHY_PARENT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-u32">u32</a></code> | <code class="signature">~static_cast&lt;<a href="../../../engine/core/types.html#symbol-u32">u32</a>&gt;(<span class="mi">0</span>)</code> | The parent row of a row at the top of the tree: none. |
 
 ## Macros
 

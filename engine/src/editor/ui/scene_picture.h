@@ -1,0 +1,142 @@
+#pragma once
+
+#include "conjure/core/math.h"
+#include "conjure/core/types.h"
+
+#include <memory>
+#include <string>
+#include <string_view>
+
+// A picture of the scene inside a panel (docs/design/04_editor.md 3.10, 3.14; code sweep F104): the render target
+// a scene_view owns, kept at the panel's size in framebuffer pixels, the view drawn into it and the target's colour
+// texture registered with the ImGui renderer, which the owner draws (the Scene panel through kit::picture, 04b
+// 3.16.5). The Scene panel shows the editor camera through one, the Game panel the game camera.
+//
+// The three steps run at different points of a frame, so an owner can submit its view before any panel draws:
+// set_rectangle() while the panel draws (its rectangle on screen), render() to keep the target at that size and
+// queue the view for this frame, shown_texture() for the texture to draw. The rules every owner gets from here:
+// - the target keeps its size while the left mouse button is down: a resize waits for the GPU, and dragging a
+//   splitter would otherwise stall every frame (the picture is stretched meanwhile);
+// - no texture is handed out for a target that does not exist or a texture that was never registered, because the
+//   ImGui renderer draws an unknown or stale texture with its font atlas;
+// - the registration follows the colour texture: a target made again (destroyed behind the picture's back, or
+//   after a failed resize) has a new colour texture, so the old handle is let go and the new one registered;
+// - the destructor unregisters the texture only while the renderer that owns the target still has the ImGui
+//   renderer it was registered with (an engine restart replaces both).
+//
+// Private to conjure_editor_ui: the renderer is a private dependency of the editor libraries. Without the renderer
+// compiled in, render() queues nothing and shown_texture() is 0. Nothing here draws or includes ImGui: the pointer and
+// the framebuffer scale come through the kit (kit/input.h).
+
+namespace conjure::renderer {
+    class renderer;
+    struct render_view;
+}
+
+namespace conjure::editor {
+    class scene_view;
+}
+
+namespace conjure::editor::ui {
+
+    class scene_picture {
+        private:
+            std::unique_ptr<scene_view> mView{};
+            std::string mName = "";                         // in the warning when no target can be made
+            const void *mTextureOwner = nullptr;            // the ImGui renderer mTexture was registered with
+            u64 mTexture = 0;                               // ImGui texture id of the picture; 0 = none
+            u64 mRegisteredColour = 0;                      // the colour texture mTexture names (packed id)
+            u64 mViewsSubmitted = 0;
+            math::vec2 mOrigin = math::vec2(0.0f);
+            math::vec2 mSize = math::vec2(0.0f);
+            math::uvec2 mPixels = math::uvec2(0, 0);
+            bool mHasRectangle = false;
+            bool mFailureLogged = false;                    // one WARN per run of failures to make the target
+
+        public:
+            explicit scene_picture(std::string_view name);
+            ~scene_picture();
+
+            scene_picture(const scene_picture &) = delete;
+            scene_picture &operator=(const scene_picture &) = delete;
+            scene_picture(scene_picture &&) = delete;
+            scene_picture &operator=(scene_picture &&) = delete;
+
+        public:
+            /// <summary>
+            /// Where the picture goes, in ImGui's logical units (screen position and size). The target follows the
+            /// size times ImGui's framebuffer scale (kit::framebuffer_scale), at least one pixel a side.
+            /// </summary>
+            void set_rectangle(const math::vec2 &origin, const math::vec2 &size);
+
+            /// <summary>
+            /// Keeps the target at the rectangle's pixel size (not while the left mouse button is down, unless
+            /// there is no target yet or it belongs to another renderer), registers its colour texture with the
+            /// renderer's ImGui renderer when there is one, and queues 'view' into it for this frame. False, with
+            /// nothing queued, without a renderer, before the first set_rectangle() or when the target cannot be
+            /// made (one WARN per run of failures).
+            /// </summary>
+            bool render(renderer::renderer *instance, const renderer::render_view &view);
+
+            /// <summary>
+            /// The ImGui texture id to draw the picture with in this frame (an ImTextureID): texture_id() while a
+            /// rectangle is known, a target exists and its colour texture is the one registered with the ImGui
+            /// renderer of the renderer that holds the target; 0 otherwise, when nothing may be drawn (an unknown
+            /// texture would draw the font atlas). The target is opaque, unless the owner's view keeps the coverage as
+            /// alpha (renderer::view_flags::KEEP_COVERAGE_ALPHA, as the Scene panel's does): then it is transparent
+            /// where the scene drew nothing, over the backdrop the owner draws first.
+            /// </summary>
+            [[nodiscard]] u64 shown_texture() const noexcept;
+
+            /// <summary>
+            /// True while a render target exists.
+            /// </summary>
+            [[nodiscard]] bool has_target() const noexcept;
+
+            /// <summary>
+            /// The target's size in pixels; (0, 0) without a target.
+            /// </summary>
+            [[nodiscard]] math::uvec2 target_size() const noexcept;
+
+            /// <summary>
+            /// The target's id packed into an integer (renderer::render_target_id::to_u64); 0 without a target.
+            /// </summary>
+            [[nodiscard]] u64 target_id() const noexcept;
+
+            /// <summary>
+            /// The ImGui texture id the picture is drawn with; 0 while none is registered.
+            /// </summary>
+            [[nodiscard]] u64 texture_id() const noexcept {
+                return mTexture;
+            }
+
+            /// <summary>
+            /// Views render() queued since construction.
+            /// </summary>
+            [[nodiscard]] u64 views_submitted() const noexcept {
+                return mViewsSubmitted;
+            }
+
+            /// <summary>
+            /// True once set_rectangle() was called.
+            /// </summary>
+            [[nodiscard]] bool has_rectangle() const noexcept {
+                return mHasRectangle;
+            }
+
+            /// <summary>
+            /// The rectangle of the last set_rectangle(), in ImGui's logical units (screen position and size, at
+            /// least one unit a side).
+            /// </summary>
+            [[nodiscard]] const math::vec2 &origin() const noexcept {
+                return mOrigin;
+            }
+
+            [[nodiscard]] const math::vec2 &size() const noexcept {
+                return mSize;
+            }
+
+        private:
+            void unregister_texture() noexcept;
+    };
+}

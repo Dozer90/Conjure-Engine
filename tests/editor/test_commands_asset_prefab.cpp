@@ -991,6 +991,145 @@ TEST_SUITE("editor/commands_asset_prefab") {
         editor.context().dispatcher().cancel_client(client.client_id());
     }
 
+    TEST_CASE("prefab.revert - drops the overrides, keeps the root's guid, name and place, and undo puts them back") {
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("Cell");
+        (void) editor.create_entity("Marker", root);
+        (void) editor.ok(
+          "component.add",
+          core::json::object({
+            {"entity", root},
+            {"type", "sprite"},
+            {"value", core::json::object({{"size", core::json::array({0.9f, 0.9f})}})},
+          })
+        );
+        const core::json::document created =
+          editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/cell"}}));
+        const core::json::document instantiated = editor.ok(
+          "prefab.instantiate",
+          core::json::object({
+            {"prefab", created.root()["uuid"].as_string()},
+            {"name", "Copy"},
+            {"transform", core::json::object({{"position", core::json::array({5.0f, 0.0f, 0.0f})}})},
+          })
+        );
+        const std::string copy = std::string(instantiated.root()["guids"][0].as_string());
+        const std::string marker = std::string(
+          editor.ok("entity.get", core::json::object({{"entity", copy}})).root()["children"][0].as_string()
+        );
+        // Two overrides: the root's sprite and an entity added to the instance. The root's own name and place are
+        // where the instance is, not how it differs: no override.
+        (void) editor.ok(
+          "component.set",
+          core::json::object({{"entity", copy}, {"path", "sprite.size"}, {"value", core::json::array({2.0f, 2.0f})}})
+        );
+        const std::string extra = editor.create_entity("Extra", copy);
+        const editor_test::editor_snapshot overridden = editor_test::capture_snapshot(editor);
+        const usize undoBefore = editor.context().undo().size();
+
+        // Any entity of the instance names it.
+        const core::json::document reverted = editor.ok("prefab.revert", core::json::object({{"entity", marker}}));
+        CHECK(reverted.root()["guid"].as_string() == copy);
+        CHECK(reverted.root()["overrides"].as_i64() == 2);
+        CHECK(reverted.root()["entities"].as_i64() == 2);
+        CHECK(editor.context().undo().size() == undoBefore + 1);
+        const core::json::document info = editor.ok("entity.get", core::json::object({{"entity", copy}}));
+        CHECK(info.root()["name"].as_string() == "Copy");
+        CHECK(info.root()["children"].size() == 1);
+        CHECK(info.root()["components"]["conjure.scene.local_transform"]["position"][0].as_f32() ==
+          doctest::Approx(5.0f));
+        CHECK(info.root()["components"]["conjure.renderer.sprite"]["size"][0].as_f32() == doctest::Approx(0.9f));
+        CHECK(editor.fail("entity.get", core::json::object({{"entity", extra}})) ==
+          protocol_error_code::ENTITY_NOT_FOUND);
+        const editor_test::editor_snapshot fresh = editor_test::capture_snapshot(editor);
+
+        // Undo puts the instance back exactly, every guid included; redo lands on the guids the revert gave.
+        (void) editor.ok("history.undo");
+        const editor_test::editor_snapshot undone = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(overridden == undone, editor_test::describe_difference(overridden, undone));
+        (void) editor.ok("entity.get", core::json::object({{"entity", extra}}));
+        (void) editor.ok("history.redo");
+        const editor_test::editor_snapshot redone = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(fresh == redone, editor_test::describe_difference(fresh, redone));
+
+        // Nothing left to revert: no override.
+        CHECK(editor.ok("prefab.revert", core::json::object({{"entity", copy}})).root()["overrides"].as_i64() == 0);
+    }
+
+    TEST_CASE("prefab.revert - an entity of no instance is INVALID_ARGS and changes nothing") {
+        editor_test::headless_editor editor = {};
+        const std::string loose = editor.create_entity("Loose");
+        const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
+        const usize undoBefore = editor.context().undo().size();
+        const core::json::document plain = core::json::object({{"entity", loose}});
+        CHECK(editor.fail("prefab.revert", plain) == protocol_error_code::INVALID_ARGS);
+        const core::json::document missing = core::json::object({{"entity", "00000000-0000-0000-0000-000000000009"}});
+        CHECK(editor.fail("prefab.revert", missing) == protocol_error_code::ENTITY_NOT_FOUND);
+        const editor_test::editor_snapshot after = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(before == after, editor_test::describe_difference(before, after));
+        CHECK(editor.context().undo().size() == undoBefore);
+    }
+
+    TEST_CASE("prefab.revert - waits for a prefab that is not resident and reverts the instance as it is then") {
+        // Asynchronous like the other prefab commands that need the payload (code sweep F736).
+        editor_test::headless_editor editor = {};
+        std::string uuid = "";
+        const std::string root = unloaded_prefab(editor, "prefabs/cell", uuid);
+        const std::optional<core::uuid> id = core::uuid::parse(uuid);
+        REQUIRE(id.has_value());
+        assets::asset_manager *manager = editor.context().assets();
+        editor_test::parked_client client(editor);
+        const testing::log_capture logs = {};
+        std::optional<protocol_response> immediate = std::nullopt;
+        {
+            // Dispatched inside a frame, where a blocking load would log its hitch WARN.
+            const asset_frame_scope frame(*manager);
+            immediate = client.dispatch("prefab.revert", core::json::object({{"entity", root}}));
+        }
+        CHECK_FALSE(immediate.has_value());
+        CHECK(manager->state_of(*id) != assets::asset_state::LOADED);
+        // Edited after the dispatch, before the prefab has loaded: the override the revert counts and drops.
+        (void) editor.ok("component.set", sprite_size_args(root, 3.5f));
+        const protocol_response answered = client.wait();
+        REQUIRE_MESSAGE(answered.ok, answered.errorMessage);
+        CHECK(answered.result.root()["guid"].as_string() == root);
+        CHECK(answered.result.root()["overrides"].as_i64() == 1);
+        CHECK(sprite_width(editor, root) == doctest::Approx(0.9f));
+        REQUIRE_FALSE(editor.context().undo().entries().empty());
+        CHECK(editor.context().undo().entries().back()->label == "Revert prefab 'Cell'");
+        CHECK(manager->state_of(*id) == assets::asset_state::LOADED);
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "load_blocking"));
+    }
+
+    TEST_CASE("prefab.revert - an instance that changed before its prefab loaded answers STALE_STATE and changes "
+              "nothing") {
+        editor_test::headless_editor editor = {};
+        std::string uuid = "";
+        const std::string root = unloaded_prefab(editor, "prefabs/cell", uuid);
+        editor_test::parked_client client(editor);
+        CHECK_FALSE(client.dispatch("prefab.revert", core::json::object({{"entity", root}})).has_value());
+        SUBCASE("the entity left the instance") {
+            (void) editor.ok("prefab.unpack", core::json::object({{"entity", root}}));
+        }
+        SUBCASE("the entity was destroyed") {
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", root}}));
+        }
+        SUBCASE("the scene was closed") {
+            (void) editor.ok("scene.close", core::json::object({{"discard", true}}));
+        }
+        const usize entities = editor.context().has_scene() ? editor.scene().world().entity_count() : 0;
+        const usize entries = editor.context().undo().size();
+        const u64 revision = editor.context().revision();
+        const protocol_response answered = client.wait();
+        CHECK_FALSE(answered.ok);
+        CHECK(answered.errorCode == protocol_error_code::STALE_STATE);
+        if (editor.context().has_scene()) {
+            CHECK(editor.scene().world().entity_count() == entities);
+        }
+        CHECK(editor.context().undo().size() == entries);
+        CHECK(editor.context().revision() == revision);
+    }
+
     TEST_CASE("regression - prefab.instantiate with a guid listed twice fails up front and leaves nothing behind") {
         editor_test::headless_editor editor = {};
         const std::string root = editor.create_entity("Cell");

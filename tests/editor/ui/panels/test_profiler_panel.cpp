@@ -2,14 +2,99 @@
 
 #include "editor_test_support.h"
 
+#include "kit/support/kit_test_support.h"
+#include "ui/draw_test_support.h"
+
+#include "conjure/ecs/system_phase.h"
+#include "conjure/ecs/world.h"
+#include "conjure/editor/kit/containers.h"
+#include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/record.h"
+#include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/profiler_panel.h"
+#include "conjure/engine/application.h"
+#include "conjure/engine/frame_stats.h"
 
-// profiler_panel.h: frame timings from engine::frame_stats.
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <array>
+#include <format>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+
+// profiler_panel.h: the engine's frame timings drawn with the widget kit (04b 3.16.11, phase 4): the frame-time
+// sparkline, Pause holding it, every number the stock panel showed as a row of its property grid, and the enforcement
+// sweep.
 
 using namespace conjure;
 using namespace conjure::editor;
 using namespace conjure::editor::ui;
+
+namespace {
+    constexpr std::array<std::string_view, 6> THEMES = {
+        "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
+    };
+
+    /// <summary>
+    /// update() and one kit frame of the panel in a window pinned at the origin, 600 x 900 (every row shows).
+    /// </summary>
+    void draw(editor_test::headless_editor &editor, profiler_panel &panel, imgui_frame_scope &scope) {
+        panel.update(editor.context());
+        scope.begin_frame();
+        {
+            const editor_test::kit_frame kitFrame(editor.context());
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(600.0f, 900.0f), ImGuiCond_Always);
+            panel.draw(editor.context());
+        }
+        scope.end_frame();
+    }
+
+    void frames(editor_test::headless_editor &editor, profiler_panel &panel, imgui_frame_scope &scope, int count) {
+        for (int frame = 0; frame < count; ++frame) {
+            draw(editor, panel, scope);
+        }
+    }
+
+    [[nodiscard]] const kit::frame_record &record() {
+        REQUIRE(kit::current() != nullptr);
+        return kit::current()->record();
+    }
+
+    /// <summary>
+    /// The text the row keyed 'key' shows as its value: the first label recorded after the row.
+    /// </summary>
+    [[nodiscard]] std::string value_of(std::string_view key) {
+        const std::span<const kit::record_item> items = record().items();
+        for (usize index = 0; index < items.size(); ++index) {
+            if (items[index].kind != kit::widget_kind::PROPERTY_ROW || record().key_of(items[index]) != key) {
+                continue;
+            }
+            for (usize next = index + 1; next < items.size(); ++next) {
+                if (items[next].kind == kit::widget_kind::LABEL) {
+                    return std::string(record().text_of(items[next]));
+                }
+            }
+        }
+        return {};
+    }
+
+    /// <summary>
+    /// The label of the row keyed 'key' (nullopt when no such row was drawn).
+    /// </summary>
+    [[nodiscard]] std::optional<std::string> label_of(std::string_view key) {
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kit::widget_kind::PROPERTY_ROW && record().key_of(item) == key) {
+                return std::string(record().text_of(item));
+            }
+        }
+        return std::nullopt;
+    }
+}
 
 TEST_SUITE("editor/ui/panels/profiler_panel") {
 
@@ -18,6 +103,7 @@ TEST_SUITE("editor/ui/panels/profiler_panel") {
         CHECK(panel.title() == "Profiler");
         CHECK_FALSE(panel.is_open());
         CHECK(panel.samples_plotted() == 0);
+        CHECK_FALSE(panel.paused());
     }
 
     TEST_CASE("profiler_panel - plots the frames the engine ran") {
@@ -25,11 +111,273 @@ TEST_SUITE("editor/ui/panels/profiler_panel") {
         editor.pump(5);
         profiler_panel panel = {};
         panel.set_open(true);
-        imgui_frame_scope scope{};
-        scope.begin_frame();
-        panel.draw(editor.context());
-        scope.end_frame();
+        imgui_frame_scope scope(math::vec2(1280.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
         CHECK(panel.samples_plotted() >= 5);
         CHECK(panel.samples_plotted() == editor.context().engine().stats().sample_count());
+    }
+
+    TEST_CASE("profiler_panel - the frame times are the kit's sparkline, 80 px tall across the panel") {
+        editor_test::headless_editor editor = {};
+        editor.pump(5);
+        profiler_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const kit::record_item *plot = record().find(profiler_panel::FRAME_PLOT_KEY);
+        REQUIRE(plot != nullptr);
+        CHECK(plot->kind == kit::widget_kind::SPARKLINE);
+        CHECK(record().text_of(*plot) == "frame ms");
+        CHECK(plot->bounds.height() == doctest::Approx(80.0f));
+        // Across the Frame section's body: the panel's width less the body's padding on either side.
+        CHECK(plot->bounds.width() > 560.0f);
+        CHECK(panel.samples_plotted() >= 5);
+    }
+
+    TEST_CASE("profiler_panel - Pause holds the plot on its frames while the numbers stay live") {
+        editor_test::headless_editor editor = {};
+        editor.pump(5);
+        profiler_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const kit::record_item *pause = record().find(profiler_panel::PAUSE_KEY);
+        REQUIRE(pause != nullptr);
+        CHECK(pause->kind == kit::widget_kind::CHECKBOX);
+        CHECK(record().text_of(*pause) == "Pause");
+        const u32 before = panel.samples_plotted();
+
+        ImGui::ActivateItemByID(pause->id);
+        frames(editor, panel, scope, 2);
+        REQUIRE(panel.paused());
+        editor.pump(7);
+        frames(editor, panel, scope, 2);
+        CHECK(panel.samples_plotted() == before);
+        CHECK(editor.context().engine().stats().sample_count() > before);
+        // The numbers keep up while the plot holds.
+        const engine::frame_sample &latest = editor.context().engine().stats().latest();
+        CHECK(value_of("time") == std::format("{:.2f} ms", latest.frameMilliseconds));
+
+        // Pressed again: the plot follows the engine again.
+        ImGui::ActivateItemByID(record().find(profiler_panel::PAUSE_KEY)->id);
+        frames(editor, panel, scope, 2);
+        CHECK_FALSE(panel.paused());
+        CHECK(panel.samples_plotted() == editor.context().engine().stats().sample_count());
+    }
+
+    TEST_CASE("profiler_panel - every number the stock panel showed is a row: the frame, each phase and the world") {
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("a");
+        (void) editor.create_entity("b");
+        editor.pump(70);
+        profiler_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const engine::frame_stats &stats = editor.context().engine().stats();
+        const engine::frame_sample &latest = stats.latest();
+
+        // Frame: its time, the average over the last 60 frames, its fixed steps and jobs, whether it dropped time.
+        CHECK(label_of("time") == "Time");
+        CHECK(value_of("time") == std::format("{:.2f} ms", latest.frameMilliseconds));
+        CHECK(value_of("average") ==
+          std::format("{:.2f} ms over 60 frames", stats.average_frame_milliseconds(profiler_panel::AVERAGE_FRAMES)));
+        CHECK(value_of("fixed_steps") == std::to_string(latest.fixedSteps));
+        CHECK(value_of("jobs") == std::to_string(latest.jobsExecuted));
+        CHECK(value_of("dropped") == (latest.droppedFixedTime ? "Yes" : "No"));
+
+        // Phases: one row per system phase in order, then the submit and the pacer's sleep, in milliseconds.
+        for (u32 phase = 0; phase < ecs::SYSTEM_PHASE_COUNT; ++phase) {
+            CAPTURE(phase);
+            const std::string_view key = ecs::to_string(static_cast<ecs::system_phase>(phase));
+            CHECK(label_of(key) == std::string(profiler_panel::phase_label(phase)));
+            CHECK(value_of(key) == std::format("{:.3f} ms", latest.phaseMilliseconds[phase]));
+        }
+        CHECK(value_of("submit") == std::format("{:.3f} ms", latest.submitMilliseconds));
+        CHECK(value_of("pacer_sleep") == std::format("{:.3f} ms", latest.pacerSleepMilliseconds));
+
+        // World: the entities and the frame memory's high water.
+        CHECK(value_of("entities") == std::to_string(editor.context().world().entity_count()));
+        CHECK(value_of("memory") == std::format("{} KiB high water", latest.frameMemoryHighWater / 1024));
+        CHECK(record().count(kit::widget_kind::SECTION) == 3);
+    }
+
+    TEST_CASE("profiler_panel - the average names the frames it ran over, fewer than 60 at first") {
+        editor_test::headless_editor editor = {};
+        editor.pump(3);
+        profiler_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const engine::frame_stats &stats = editor.context().engine().stats();
+        REQUIRE(stats.sample_count() < profiler_panel::AVERAGE_FRAMES);
+        CHECK(value_of("average").ends_with(std::format("over {} frames", stats.sample_count())));
+    }
+
+    TEST_CASE("regression - phase4b tools-7 every row's label shows whole, at the inspector's width too") {
+        // The rows kept the kit's 78 px label slot: "Frame memory" read "Frame mem..." with nothing to read it whole.
+        editor_test::headless_editor editor = {};
+        editor.pump(2);
+        profiler_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        const kit::token_set &tokens = uiKit.kit().tokens();
+        const kit::text_metrics &metrics = uiKit.kit().metrics();
+        REQUIRE(metrics.measure(kit::type_role::BODY, "Frame memory").x > tokens.px(kit::metric::LABEL_WIDTH));
+        for (const f32 width : {600.0f, 340.0f}) {
+            CAPTURE(width);
+            for (int frame = 0; frame < 2; ++frame) {
+                panel.update(editor.context());
+                scope.begin_frame();
+                {
+                    const editor_test::kit_frame kitFrame(editor.context());
+                    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                    ImGui::SetNextWindowSize(ImVec2(width, 900.0f), ImGuiCond_Always);
+                    panel.draw(editor.context());
+                }
+                scope.end_frame();
+            }
+            // Each row's label slot: from after the change dot and its gap to its value less its gap.
+            const std::span<const kit::record_item> items = record().items();
+            usize rows = 0;
+            for (usize index = 0; index + 1 < items.size(); ++index) {
+                if (items[index].kind != kit::widget_kind::PROPERTY_ROW) {
+                    continue;
+                }
+                const kit::record_item &row = items[index];
+                usize next = index + 1;
+                while (next < items.size() && items[next].kind != kit::widget_kind::LABEL) {
+                    ++next;
+                }
+                REQUIRE(next < items.size());
+                const kit::record_item &value = items[next];
+                const f32 gap = tokens.px(kit::metric::GAP_ROW);
+                const f32 slot = value.bounds.min.x - gap - (row.bounds.min.x + tokens.px(kit::metric::DOT) + gap);
+                CAPTURE(record().text_of(row));
+                CHECK(metrics.measure(kit::type_role::BODY, record().text_of(row)).x <= slot);
+                // The values keep 3.16.3's 198 px.
+                CHECK(value.bounds.width() >= kit::PROPERTY_VALUES_WIDTH);
+                ++rows;
+            }
+            CHECK(rows == 5 + ecs::SYSTEM_PHASE_COUNT + 2 + 2);
+        }
+    }
+
+    TEST_CASE("regression - phase4b follow-6 the average over one frame reads 1 frame") {
+        // The Average row read "x.xx ms over 1 frames" while the engine had run one frame.
+        editor_test::headless_editor editor = {};
+        const engine::frame_stats &stats = editor.context().engine().stats();
+        for (int frame = 0; frame < 4 && stats.sample_count() == 0; ++frame) {
+            editor.pump(1);
+        }
+        REQUIRE(stats.sample_count() == 1);
+        profiler_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        CHECK(value_of("average").ends_with("over 1 frame"));
+        editor.pump(1);
+        frames(editor, panel, scope, 2);
+        CHECK(value_of("average").ends_with("over 2 frames"));
+    }
+
+    TEST_CASE("regression - phase5 images J one rule between the tool row and the Frame section, not two") {
+        // The v11 images: the tool row's line2 (y 666) and the Frame section's own line2 above its header (y 671) lay
+        // 4 px apart in every theme. The tool row's line is the first section's rule now; the sections after it keep
+        // theirs.
+        editor_test::headless_editor editor = {};
+        profiler_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 3);
+        const kit::record_item *strip = record().find("tools");
+        const kit::record_item *frame = record().find("frame");
+        const kit::record_item *phases = record().find("phases");
+        REQUIRE(strip != nullptr);
+        REQUIRE(frame != nullptr);
+        REQUIRE(phases != nullptr);
+        REQUIRE(frame->kind == kit::widget_kind::SECTION);
+        const theme_colour line2 = uiKit.kit().tokens().colour(kit::colour_token::LINE2);
+        const ImU32 packed = editor_test::packed_colour(line2);
+        // The line2 vertices of every window between two heights, across the panel.
+        const auto rules_between = [packed](f32 top, f32 bottom) {
+            usize count = 0;
+            for (const ImGuiWindow *window : ImGui::GetCurrentContext()->Windows) {
+                if (window->DrawList == nullptr || !window->Active) {
+                    continue;
+                }
+                for (const ImDrawVert &vertex : window->DrawList->VtxBuffer) {
+                    const bool inside = vertex.pos.y > top && vertex.pos.y < bottom && vertex.pos.x < 600.0f;
+                    count += vertex.col == packed && inside ? 1 : 0;
+                }
+            }
+            return count;
+        };
+        // The strip's own line is its last pixel row; from below it to the Frame header's top, no second rule.
+        CHECK(rules_between(strip->bounds.max.y + 0.5f, frame->bounds.min.y - 0.5f) == 0);
+        CHECK(frame->bounds.min.y > strip->bounds.max.y);
+        CHECK(frame->bounds.min.y - strip->bounds.max.y < 6.0f);
+        // The Phases section keeps the rule above its header.
+        CHECK(rules_between(phases->bounds.min.y - 1.5f, phases->bounds.min.y + 0.5f) > 0);
+        // A grid of the default keeps its first section's rule too.
+        CHECK(kit::property_grid_props{}.firstRule);
+    }
+
+    TEST_CASE("profiler_panel - every system phase has a sentence-case label") {
+        for (u32 phase = 0; phase < ecs::SYSTEM_PHASE_COUNT; ++phase) {
+            CAPTURE(phase);
+            const std::string_view label = profiler_panel::phase_label(phase);
+            REQUIRE_FALSE(label.empty());
+            CHECK(label.front() >= 'A');
+            CHECK(label.front() <= 'Z');
+            CHECK(label.find('_') == std::string_view::npos);
+        }
+        CHECK(profiler_panel::phase_label(static_cast<u32>(ecs::system_phase::FIXED_UPDATE)) == "Fixed update");
+        CHECK(profiler_panel::phase_label(ecs::SYSTEM_PHASE_COUNT).empty());
+    }
+
+    TEST_CASE("profiler_panel - zero canary vertices and zero stock items in all six themes at 100 and 150 % "
+      "[kit_conformance]") {
+        editor_test::headless_editor editor = {};
+        editor.pump(5);
+        profiler_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        kit_test::kit_probe_scope probe;
+        for (const std::string_view name : THEMES) {
+            editor.context().user_settings().activeTheme = std::string(name);
+            editor.context().sync_themes();
+            REQUIRE(editor.context().themes().active().name == name);
+            for (const f32 scale : {1.0f, 1.5f}) {
+                CAPTURE(name);
+                CAPTURE(scale);
+                uiKit.kit().apply_theme(editor.context().themes().active(), scale);
+                draw(editor, panel, scope);
+                probe.reset();
+                draw(editor, panel, scope);
+                CHECK(kit_test::canary_vertices() == 0);
+                CHECK(probe.stock_items() == 0);
+                CHECK(probe.stock_labels().empty());
+                CHECK(probe.kit_items() > 0);
+                CHECK(uiKit.kit().canary_warnings() == 0);
+            }
+        }
+        // Paused, the held plot too.
+        ImGui::ActivateItemByID(record().find(profiler_panel::PAUSE_KEY)->id);
+        probe.reset();
+        frames(editor, panel, scope, 2);
+        CHECK(panel.paused());
+        CHECK(kit_test::canary_vertices() == 0);
+        CHECK(probe.stock_items() == 0);
     }
 }

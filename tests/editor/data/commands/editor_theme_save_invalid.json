@@ -1,0 +1,21 @@
+{
+  "_comment": "Text below 4.5:1 on the panel breaks the contrast rule (04_editor.md 3.15).",
+  "setup": [],
+  "request": {
+    "cmd": "editor.theme.save",
+    "args": {
+      "theme": {
+        "name": "Dim",
+        "colours": {
+          "text": "#5a5f68"
+        }
+      }
+    }
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "INVALID_ARGS"
+    }
+  }
+}

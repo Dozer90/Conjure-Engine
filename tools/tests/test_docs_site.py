@@ -95,14 +95,14 @@ class AssetTests(unittest.TestCase):
     def test_vendored_assets_are_the_licensed_ones(self):
         root = TOOLS.parent
         assets = root / "docs/assets"
-        # Every file under docs/assets is Conjure's own (brand/, diagrams/ and the names below) or a vendored file
-        # with its notice in third_party/CMakeLists.txt.
+        # Every file under docs/assets is Conjure's own (brand/, diagrams/, the owner's editor mockup renders in
+        # editor_mockup/ and the names below) or a vendored file with its notice in third_party/CMakeLists.txt.
         own = {"README.txt", docs_assets.VERSION_STAMP, "stylesheets/conjure-docs.css", "javascripts/conjure-docs.js",
                "javascripts/handbook-redirects.js"}
         icons = {"callout-caution.svg", "callout-note.svg", "callout-tip.svg", "callout-warning.svg"}
         licences = {"licenses/" + path.name for path in (assets / "licenses").iterdir()}
         present = {path.relative_to(assets).as_posix() for path in assets.rglob("*") if path.is_file()}
-        present = {name for name in present if not name.startswith(("brand/", "diagrams/"))}
+        present = {name for name in present if not name.startswith(("brand/", "diagrams/", "editor_mockup/"))}
         self.assertEqual(present, own | licences | {"icons/" + name for name in icons}
                          | set(docs_assets.EDITABLE_NAMES.values()))
         version = (assets / docs_assets.VERSION_STAMP).read_text(encoding="utf-8").strip()

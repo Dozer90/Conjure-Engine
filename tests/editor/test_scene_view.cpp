@@ -2,6 +2,7 @@
 
 #include "editor_test_support.h"
 
+#include "conjure/testing/allocation_scope.h"
 #include "conjure/testing/approx.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
@@ -125,7 +126,9 @@ TEST_SUITE("editor/scene_view") {
 
     TEST_CASE("regression - real-window RW2: the Scene view asks for the panel grey, a scene camera keeps black") {
         // The Scene view's picture became opaque, which hid the grey the panel drew behind it; the grey is now the
-        // view's background, so empty space in the Scene view stays grey while a game view stays black.
+        // view's background, so empty space in an "editor" screenshot stays grey while a game view stays black. The
+        // Scene panel adds KEEP_COVERAGE_ALPHA to its own view (its themed backdrop and grid show there); the view
+        // made here, which screenshots take, never has it.
         CHECK(SCENE_VIEW_BACKGROUND == core::rgba8{30, 31, 36, 255});
         editor_test::headless_editor editor = {};
         editor_context &context = editor.context();
@@ -137,6 +140,7 @@ TEST_SUITE("editor/scene_view") {
             const core::result<renderer::render_view> shot = resolve_camera_view(context, "editor", target);
             CONJURE_REQUIRE_OK(shot);
             CHECK(shot.value().background == SCENE_VIEW_BACKGROUND);
+            CHECK_FALSE(has_flag(shot.value().flags, renderer::view_flags::KEEP_COVERAGE_ALPHA));
         }
         const std::string camera = add_camera(
           editor,
@@ -208,12 +212,17 @@ TEST_SUITE("editor/scene_view") {
         CONJURE_REQUIRE_OK(game);
         CONJURE_CHECK_APPROX(game.value().cameraPosition, math::vec3(0.0f, 0.0f, 4.0f));
         CHECK(game.value().target == target);
+        // A scene camera is drawn as the runtime presents it: with the debug lines the game draws (what the Game
+        // panel shows and what renderer_subsystem gives every camera it presents).
+        CHECK(has_flag(game.value().flags, renderer::view_flags::DRAW_DEBUG));
+        CHECK_FALSE(has_flag(game.value().flags, renderer::view_flags::NO_POST_PROCESS));
 
         // An entity by guid is that entity's camera, with its own settings.
         const core::result<renderer::render_view> named = resolve_camera_view(context, low, target);
         CONJURE_REQUIRE_OK(named);
         CONJURE_CHECK_APPROX(named.value().cameraPosition, math::vec3(0.0f, 3.0f, 0.0f));
         CHECK(has_flag(named.value().flags, renderer::view_flags::NO_POST_PROCESS));
+        CHECK(has_flag(named.value().flags, renderer::view_flags::DRAW_DEBUG));
         const core::result<renderer::render_view> sideView = resolve_camera_view(context, side, target);
         CONJURE_REQUIRE_OK(sideView);
         CONJURE_CHECK_APPROX(sideView.value().cameraPosition, math::vec3(-7.0f, 0.0f, 0.0f));
@@ -225,6 +234,124 @@ TEST_SUITE("editor/scene_view") {
           resolve_camera_view(context, core::uuid::generate().to_string(), target),
           protocol_error_code::ENTITY_NOT_FOUND
         );
+    }
+
+    TEST_CASE("resolve_camera - the view with the entity it chose, none for the editor camera, errors as the view's") {
+        // The Scene view's camera frame names the game camera by its entity (the mockup's "Camera, orthographic 10
+        // units"), so resolve_camera tells which entity "game" chose; resolve_camera_view is its view alone.
+        editor_test::headless_editor editor = {};
+        editor_context &context = editor.context();
+        const renderer::render_target_id target = renderer::render_target_id::from_u64(0x0000000100000001ull);
+        const core::result<resolved_camera> editorCamera = resolve_camera(context, "editor", target);
+        CONJURE_REQUIRE_OK(editorCamera);
+        CHECK(editorCamera.value().entity == ecs::entity{});
+        CONJURE_CHECK_ERROR(resolve_camera(context, "game", target), protocol_error_code::COMPONENT_NOT_FOUND);
+
+        const std::string side = add_camera(
+          editor,
+          "Side",
+          core::json::object({{"isMain", false}, {"priority", 9}}),
+          math::vec3(-7.0f, 0.0f, 0.0f)
+        );
+        const std::string main = add_camera(editor, "Main", core::json::object({{"priority", 1}}), math::vec3(0.0f));
+        editor.pump(2);
+        const auto entity_of = [&](const std::string &guid) {
+            const std::optional<core::uuid> parsed = core::uuid::parse(guid);
+            REQUIRE(parsed.has_value());
+            return editor.scene().find_guid(*parsed);
+        };
+        // "game": the main camera, its view as resolve_camera_view gives it.
+        const core::result<resolved_camera> game = resolve_camera(context, "game", target);
+        CONJURE_REQUIRE_OK(game);
+        CHECK(game.value().entity == entity_of(main));
+        const core::result<renderer::render_view> gameView = resolve_camera_view(context, "game", target);
+        CONJURE_REQUIRE_OK(gameView);
+        CONJURE_CHECK_APPROX(game.value().view.cameraPosition, gameView.value().cameraPosition);
+        // A guid: that entity.
+        const core::result<resolved_camera> named = resolve_camera(context, side, target);
+        CONJURE_REQUIRE_OK(named);
+        CHECK(named.value().entity == entity_of(side));
+        CONJURE_CHECK_APPROX(named.value().view.cameraPosition, math::vec3(-7.0f, 0.0f, 0.0f));
+        CONJURE_CHECK_ERROR(
+          resolve_camera(context, core::uuid::generate().to_string(), target),
+          protocol_error_code::ENTITY_NOT_FOUND
+        );
+    }
+
+    TEST_CASE("resolve_camera - game looks at the entities carrying a camera alone, whatever the scene's size") {
+        // The Scene view resolves "game" every frame for its camera frame (3.16.10's budget): the choice visits the
+        // cameras, never every entity, and still skips a disabled one.
+        editor_test::headless_editor editor = {};
+        editor_context &context = editor.context();
+        const renderer::render_target_id target = renderer::render_target_id::from_u64(0x0000000100000001ull);
+        (void) editor.ok("entity.create_many", core::json::object({{"count", 300}}));
+        const std::string side = add_camera(
+          editor,
+          "Side",
+          core::json::object({{"isMain", false}, {"priority", 9}}),
+          math::vec3(-7.0f, 0.0f, 0.0f)
+        );
+        const std::string main = add_camera(editor, "Main", core::json::object({{"priority", 1}}), math::vec3(0.0f));
+        const std::string off = add_camera(editor, "Off", core::json::object({{"priority", 50}}), math::vec3(3.0f));
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", off}, {"enabled", false}}));
+        editor.pump(2);
+        const core::result<resolved_camera> game = resolve_camera(context, "game", target);
+        CONJURE_REQUIRE_OK(game);
+        CHECK(game.value().entity == editor.scene().find_guid(core::uuid::parse(main).value()));
+        CHECK(game.value().examined == 2);
+        // As many with ten times the entities.
+        (void) editor.ok("entity.create_many", core::json::object({{"count", 3000}}));
+        editor.pump(1);
+        const core::result<resolved_camera> again = resolve_camera(context, "game", target);
+        CONJURE_REQUIRE_OK(again);
+        CHECK(again.value().examined == 2);
+        // The disabled camera turned on, the highest priority among the main ones: chosen.
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", off}, {"enabled", true}}));
+        editor.pump(2);
+        const core::result<resolved_camera> on = resolve_camera(context, "game", target);
+        CONJURE_REQUIRE_OK(on);
+        CHECK(on.value().entity == editor.scene().find_guid(core::uuid::parse(off).value()));
+        CHECK(on.value().examined == 3);
+        (void) side;
+    }
+
+    TEST_CASE("game_camera - resolve_camera's game without an error, nothing allocated with a camera or without one") {
+        // The Scene view asks for the game camera every frame (its camera frame): a scene without a camera is no
+        // failure there, and resolve_camera's error for it built a message each frame.
+        editor_test::headless_editor editor = {};
+        editor_context &context = editor.context();
+        const renderer::render_target_id target = renderer::render_target_id::from_u64(0x0000000100000001ull);
+        // A first call may set up the world's query for cameras once, as the Scene view's first frame does.
+        std::optional<resolved_camera> none = game_camera(context, target);
+        CONJURE_CHECK_NO_ALLOCATIONS(none = game_camera(context, target));
+        CHECK_FALSE(none.has_value());
+
+        const std::string side = add_camera(
+          editor,
+          "Side",
+          core::json::object({{"isMain", false}, {"priority", 9}}),
+          math::vec3(-7.0f, 0.0f, 0.0f)
+        );
+        const std::string main = add_camera(editor, "Main", core::json::object({{"priority", 1}}), math::vec3(0.0f));
+        editor.pump(2);
+        std::optional<resolved_camera> chosen = game_camera(context, target);
+        CONJURE_CHECK_NO_ALLOCATIONS(chosen = game_camera(context, target));
+        REQUIRE(chosen.has_value());
+        const core::result<resolved_camera> resolved = resolve_camera(context, "game", target);
+        CONJURE_REQUIRE_OK(resolved);
+        CHECK(chosen->entity == resolved.value().entity);
+        CHECK(chosen->entity == editor.scene().find_guid(core::uuid::parse(main).value()));
+        CHECK(chosen->view.target == target);
+        CONJURE_CHECK_APPROX(chosen->view.cameraPosition, resolved.value().view.cameraPosition);
+        CHECK(chosen->examined == 2);
+        (void) side;
+    }
+
+    TEST_CASE("game_camera - none without a scene") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        CHECK_FALSE(game_camera(editor.context(), renderer::render_target_id{}).has_value());
     }
 
     TEST_CASE("resolve_camera_view - without a scene only the editor camera resolves") {
@@ -414,7 +541,7 @@ TEST_SUITE("editor/scene_view") {
             editor_context context(application, nullptr, editor_display_mode::HEADLESS_OFFSCREEN);
             context.screenshots().set_backend(make_renderer_screenshot_backend(context, *gpu));
             // The 3D editor camera is post-processed (automatic exposure, bloom, the tonemap curve); the 2D one
-            // draws with NO_POST_PROCESS. Either way the PNG must be what the panel shows: opaque.
+            // draws with NO_POST_PROCESS. Either way the PNG must be opaque.
             SUBCASE("the 3D view, post-processed") {
                 context.set_view_mode(editor_context::view_mode::THREE_D);
             }
@@ -458,8 +585,8 @@ TEST_SUITE("editor/scene_view") {
             const core::image &image = written.value();
             REQUIRE(image.width() == 48);
             REQUIRE(image.height() == 32);
-            // The scene is empty, so every pixel is "where nothing drew": the Scene view's grey, exactly as the
-            // panel shows it, and opaque.
+            // The scene is empty, so every pixel is "where nothing drew": the Scene view's grey, opaque. A screenshot
+            // never keeps the coverage as alpha, as the Scene panel's own picture does.
             u32 otherPixels = 0;
             for (u32 y = 0; y < image.height(); ++y) {
                 for (u32 x = 0; x < image.width(); ++x) {

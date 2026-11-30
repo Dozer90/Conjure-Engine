@@ -533,10 +533,16 @@ if(CONJURE_BUILD_EDITOR)
         "${imgui_SOURCE_DIR}/misc/cpp"
         "${imguizmo_SOURCE_DIR}/src"
     )
+    # IMGUI_ENABLE_TEST_ENGINE (docs/design/04b_editor_widget_kit.md 3.16.7) turns on ImGui's item hooks, which the
+    # widget kit's stock-item counter reads; it changes no struct layout and costs nothing measurable while no probe is
+    # installed (phase 0 memo). It is PUBLIC because every user of ImGui's headers must agree on it, and every link that
+    # holds ImGui must define the four hooks: engine/src/editor/CMakeLists.txt adds the kit's conjure_editor_kit_hooks
+    # archive to this target's interface for that.
     target_compile_definitions(conjure_thirdparty_imgui PUBLIC
         IMGUI_DEFINE_MATH_OPERATORS
         IMGUI_DISABLE_OBSOLETE_FUNCTIONS
         IMGUI_DISABLE_OBSOLETE_KEYIO
+        IMGUI_ENABLE_TEST_ENGINE
     )
     target_link_libraries(conjure_thirdparty_imgui PUBLIC glfw)
     set_target_properties(conjure_thirdparty_imgui PROPERTIES FOLDER "ThirdParty")

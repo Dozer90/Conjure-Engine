@@ -3,9 +3,11 @@
 #include "editor_test_support.h"
 
 #include "conjure/core/json/document.h"
+#include "conjure/core/log.h"
 #include "conjure/editor/command_desc.h"
 #include "conjure/editor/command_registry.h"
 #include "conjure/editor/editor_module_consumer.h"
+#include "conjure/editor/kit_panel_desc.h"
 #include "conjure/editor/panel_desc.h"
 #include "conjure/engine/project.h"
 #include "conjure/modules/module_context.h"
@@ -18,11 +20,15 @@
 
 #include <cstring>
 #include <filesystem>
+#include <memory>
 #include <string>
+#include <string_view>
 #include <system_error>
+#include <vector>
 
-// editor_module_consumer.h (docs/design/04_editor.md R14, 07_modules.md): modules contribute commands and
-// panels through the editor.command and editor.panel extension points.
+// editor_module_consumer.h (docs/design/04_editor.md R14, 07_modules.md, 04b_editor_widget_kit.md 3.16.9): modules
+// contribute commands through the editor.command extension point and editor UI through editor.panel (legacy, COMPAT),
+// editor.kit_panel, editor.kit_icon and editor.kit_drawer.
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -36,6 +42,40 @@ namespace {
     void module_draw(void *imguiContext, void *userData) {
         (void) imguiContext;
         (void) userData;
+    }
+
+    void kit_draw(kit::panel_shell *shell, void *userData) {
+        (void) shell;
+        (void) userData;
+    }
+
+    bool drawer_draw(kit::property_row *row, core::json::document *value, void *userData) {
+        (void) row;
+        (void) value;
+        (void) userData;
+        return false;
+    }
+
+    kit_panel_desc make_kit_panel(const char *name, const char *title) {
+        kit_panel_desc desc = {};
+        desc.name = name;
+        desc.title = title;
+        desc.draw = &kit_draw;
+        return desc;
+    }
+
+    kit_icon_desc make_icon(const char *name, const char *svg) {
+        kit_icon_desc desc = {};
+        desc.name = name;
+        desc.svg = svg;
+        return desc;
+    }
+
+    kit_drawer_desc make_drawer(const char *typeName) {
+        kit_drawer_desc desc = {};
+        desc.typeName = typeName;
+        desc.draw = &drawer_draw;
+        return desc;
     }
 
     template <typename DescType>
@@ -72,6 +112,93 @@ namespace {
         REQUIRE_FALSE(all.empty());
         return all.front();
     }
+
+    modules::module_entry_status empty_entry(modules::module_context &context) {
+        (void) context;
+        return modules::module_entry_status::OK;
+    }
+
+    // Two modules whose names meet in a panel's registry name: "studio" + "terrain.brushes" and "studio.terrain" +
+    // "brushes" are both "studio.terrain.brushes".
+    CONJURE_DECLARE_STATIC_MODULE(
+      studio,
+      R"({"schema": 1, "name": "studio", "version": "1.0.0", "kind": "plugin", "engine": "*"})",
+      &empty_entry
+    )
+
+    CONJURE_DECLARE_STATIC_MODULE(
+      studio_terrain,
+      R"({"schema": 1, "name": "studio.terrain", "version": "1.0.0", "kind": "plugin", "engine": "*"})",
+      &empty_entry
+    )
+
+    /// <summary>
+    /// A static module added to the editor's module manager (registered, not loaded): its id.
+    /// </summary>
+    modules::module_id added_module(editor_test::headless_editor &editor, const modules::static_module_desc &desc) {
+        const core::result<modules::module_id> added = editor.context().modules()->add_static_module(desc);
+        CONJURE_REQUIRE_OK(added);
+        return added.value();
+    }
+
+    /// <summary>
+    /// A second registered module, a name apart from any_module()'s.
+    /// </summary>
+    modules::module_id other_module(editor_test::headless_editor &editor) {
+        const std::span<const modules::module_id> all = editor.context().modules()->registry().all();
+        REQUIRE(all.size() >= 2);
+        return all[1];
+    }
+
+    /// <summary>
+    /// The context the module manager would give a module at attach.
+    /// </summary>
+    std::unique_ptr<modules::module_context> context_of(editor_test::headless_editor &editor, modules::module_id id) {
+        const modules::module_registry &registry = editor.context().modules()->registry();
+        return std::make_unique<modules::module_context>(
+          id,
+          modules::module_host_kind::EDITOR,
+          modules::host_engine_version(),
+          registry.manifest(id),
+          registry.root_directory(id),
+          editor.context().modules()->services()
+        );
+    }
+
+    /// <summary>
+    /// The module.list entry of a module; a null value when the list has none of that name.
+    /// </summary>
+    core::json::document listed_module(editor_test::headless_editor &editor, std::string_view name) {
+        const core::json::document list = editor.ok("module.list");
+        for (const core::json::value entry : list.root()["modules"]) {
+            if (entry["name"].as_string() == name) {
+                return core::json::document::from_value(entry);
+            }
+        }
+        return core::json::document();
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // A plugin with every editor UI record, as a static module of the editor's module manager.
+
+    constexpr std::string_view RECORDS_PLUGIN = "test.records_plugin";
+
+    modules::module_entry_status records_plugin_entry(modules::module_context &context) {
+        context.registrar().register_extension(make_kit_panel("tool", "Tool"));
+        panel_desc legacy = {};
+        legacy.title = "Old tool";
+        legacy.draw = &module_draw;
+        context.registrar().register_extension(legacy);
+        context.registrar().register_extension(make_icon("records.icon", "<svg/>"));
+        context.registrar().register_extension(make_drawer("records::settings"));
+        return modules::module_entry_status::OK;
+    }
+
+    CONJURE_DECLARE_STATIC_MODULE(
+      records_plugin,
+      R"({"schema": 1, "name": "test.records_plugin", "version": "1.0.0", "kind": "plugin", "engine": "*"})",
+      &records_plugin_entry
+    )
 }
 
 TEST_SUITE("editor/editor_module_consumer") {
@@ -125,7 +252,7 @@ TEST_SUITE("editor/editor_module_consumer") {
         command_registry registry = {};
         editor_module_consumer consumer(registry, &editor.context().play());
         int panelChanges = 0;
-        core::event_subscription token = consumer.on_panels_changed().subscribe([&panelChanges]() {
+        core::event_subscription token = consumer.on_records_changed().subscribe([&panelChanges]() {
             ++panelChanges;
         });
         const modules::module_id id = any_module(editor);
@@ -150,6 +277,9 @@ TEST_SUITE("editor/editor_module_consumer") {
         REQUIRE(consumer.panels().size() == 1);
         CHECK(consumer.panels()[0].title == "Plugin Panel");
         CHECK(consumer.panels()[0].owner == moduleRegistry.manifest(id).name);
+        CHECK(consumer.panels()[0].name == moduleRegistry.manifest(id).name + ".Plugin Panel");
+        CHECK(consumer.panels()[0].record == module_panel_record::LEGACY);
+        CHECK(consumer.panels()[0].legacy.draw == &module_draw);
         CHECK(consumer.attached().size() == 1);
         CHECK(panelChanges == 1);
 
@@ -170,6 +300,367 @@ TEST_SUITE("editor/editor_module_consumer") {
         CHECK(consumer.attached().empty());
         CHECK(panelChanges == 2);
         token.release();
+    }
+
+    TEST_CASE("editor_module_consumer - attach copies a module's kit panels, icons and drawers, detach removes them") {
+        editor_test::headless_editor editor = {};
+        command_registry registry = {};
+        editor_module_consumer consumer(registry, &editor.context().play());
+        int changes = 0;
+        core::event_subscription token = consumer.on_records_changed().subscribe([&changes]() {
+            ++changes;
+        });
+        const modules::module_id id = any_module(editor);
+        const std::string owner = editor.context().modules()->registry().manifest(id).name;
+        const std::unique_ptr<modules::module_context> context = context_of(editor, id);
+
+        // The module's texts live in its own memory, which it may reuse or unload: the entries hold copies.
+        char name[] = "tool";
+        char title[] = "Tool";
+        char icon[] = "plugin.tool";
+        char svg[] = "<svg viewBox='0 0 12 12'/>";
+        char typeName[] = "plugin::settings";
+        char legacyTitle[] = "Legacy";
+        int marker = 0;
+        modules::module_registration_set set = {};
+        kit_panel_desc panel = make_kit_panel(name, title);
+        panel.icon = icon;
+        panel.userData = &marker;
+        panel.openByDefault = false;
+        add_extension(set, panel);
+        add_extension(set, make_icon(icon, svg));
+        kit_drawer_desc drawer = make_drawer(typeName);
+        drawer.userData = &marker;
+        add_extension(set, drawer);
+        panel_desc legacy = {};
+        legacy.title = legacyTitle;
+        legacy.draw = &module_draw;
+        add_extension(set, legacy);
+        CONJURE_REQUIRE_OK(consumer.validate(id, set, editor.context().modules()->registry()));
+        consumer.attach(id, *context, set);
+        CHECK(changes == 1);
+        for (char *text : {&name[0], &title[0], &icon[0], &svg[0], &typeName[0], &legacyTitle[0]}) {
+            text[0] = '#';
+        }
+
+        // Legacy panels first, then kit panels, each set in its registration order.
+        REQUIRE(consumer.panels().size() == 2);
+        const module_panel_entry &old = consumer.panels()[0];
+        CHECK(old.record == module_panel_record::LEGACY);
+        CHECK(old.name == owner + ".Legacy");
+        CHECK(old.title == "Legacy");
+        CHECK(old.icon.empty());
+        CHECK(old.legacy.title == nullptr);
+        CHECK(old.legacy.draw == &module_draw);
+        CHECK(old.open_by_default());
+        CHECK(old.module == id);
+        const module_panel_entry &kitPanel = consumer.panels()[1];
+        CHECK(kitPanel.record == module_panel_record::KIT);
+        CHECK(kitPanel.owner == owner);
+        CHECK(kitPanel.name == owner + ".tool");
+        CHECK(kitPanel.title == "Tool");
+        CHECK(kitPanel.icon == "plugin.tool");
+        CHECK(kitPanel.kit.name == nullptr);
+        CHECK(kitPanel.kit.title == nullptr);
+        CHECK(kitPanel.kit.icon == nullptr);
+        CHECK(kitPanel.kit.draw == &kit_draw);
+        CHECK(kitPanel.kit.userData == &marker);
+        CHECK_FALSE(kitPanel.open_by_default());
+        CHECK(kitPanel.stockItems == 0);
+        REQUIRE(consumer.icons().size() == 1);
+        CHECK(consumer.icons()[0].owner == owner);
+        CHECK(consumer.icons()[0].name == "plugin.tool");
+        CHECK(consumer.icons()[0].svg == "<svg viewBox='0 0 12 12'/>");
+        REQUIRE(consumer.drawers().size() == 1);
+        CHECK(consumer.drawers()[0].typeName == "plugin::settings");
+        CHECK(consumer.drawers()[0].draw == &drawer_draw);
+        CHECK(consumer.drawers()[0].userData == &marker);
+        CHECK(consumer.find_drawer("plugin::settings") == &consumer.drawers()[0]);
+        CHECK(consumer.find_drawer("plugin::other") == nullptr);
+        CHECK(to_string(module_panel_record::KIT) == "kit");
+        CHECK(to_string(module_panel_record::LEGACY) == "legacy");
+
+        // The UI notes each panel's stock items under its registry name; an unknown name changes nothing.
+        consumer.note_stock_items(owner + ".tool", 3);
+        consumer.note_stock_items("plugin.none", 9);
+        CHECK(consumer.panels()[1].stockItems == 3);
+        CHECK(consumer.panels()[0].stockItems == 0);
+
+        consumer.detach(id, nullptr);
+        CHECK(consumer.panels().empty());
+        CHECK(consumer.icons().empty());
+        CHECK(consumer.drawers().empty());
+        CHECK(consumer.find_drawer("plugin::settings") == nullptr);
+        CHECK(changes == 2);
+
+        // A module that brings commands only changes no UI record.
+        modules::module_registration_set commandsOnly = {};
+        add_extension(commandsOnly, make_command("plugin.only"));
+        consumer.attach(id, *context, commandsOnly);
+        consumer.detach(id, nullptr);
+        CHECK(changes == 2);
+        token.release();
+    }
+
+    TEST_CASE("editor_module_consumer - validate refuses a malformed or clashing kit panel, icon or drawer") {
+        editor_test::headless_editor editor = {};
+        command_registry registry = {};
+        editor_module_consumer consumer(registry, &editor.context().play());
+        const modules::module_registry &moduleRegistry = editor.context().modules()->registry();
+        const modules::module_id id = any_module(editor);
+        const auto refuses = [&](const modules::module_registration_set &set, modules::module_id module) {
+            const core::result<void> checked = consumer.validate(module, set, moduleRegistry);
+            REQUIRE_FALSE(checked.has_value());
+            CHECK(checked.get_error().is(modules::module_error::REGISTRATION_CONFLICT));
+            return checked.get_error().message();
+        };
+
+        SUBCASE("a kit panel without a name, a title or a draw function") {
+            kit_panel_desc noDraw = make_kit_panel("tool", "Tool");
+            noDraw.draw = nullptr;
+            for (const kit_panel_desc &desc : {make_kit_panel(nullptr, "Tool"), make_kit_panel("", "Tool"),
+              make_kit_panel("tool", nullptr), make_kit_panel("tool", ""), noDraw}) {
+                modules::module_registration_set set = {};
+                add_extension(set, desc);
+                const std::string message = refuses(set, id);
+                CHECK(message.find("kit panel without a name, a title or a draw function") != std::string::npos);
+            }
+        }
+        SUBCASE("two panels under one registry name, a legacy one's title included") {
+            modules::module_registration_set twice = {};
+            add_extension(twice, make_kit_panel("tool", "Tool"));
+            add_extension(twice, make_kit_panel("tool", "Another"));
+            CHECK(refuses(twice, id).find("two panels named") != std::string::npos);
+            modules::module_registration_set legacyToo = {};
+            panel_desc legacy = {};
+            legacy.title = "tool";
+            legacy.draw = &module_draw;
+            add_extension(legacyToo, legacy);
+            add_extension(legacyToo, make_kit_panel("tool", "Tool"));
+            CHECK(refuses(legacyToo, id).find("two panels named") != std::string::npos);
+        }
+        SUBCASE("an icon without a name or an SVG, or named twice") {
+            for (const kit_icon_desc &desc : {make_icon(nullptr, "<svg/>"), make_icon("", "<svg/>"),
+              make_icon("plugin.icon", nullptr), make_icon("plugin.icon", "")}) {
+                modules::module_registration_set set = {};
+                add_extension(set, desc);
+                CHECK(refuses(set, id).find("kit icon without a name or an SVG") != std::string::npos);
+            }
+            modules::module_registration_set twice = {};
+            add_extension(twice, make_icon("plugin.icon", "<svg/>"));
+            add_extension(twice, make_icon("plugin.icon", "<svg/>"));
+            CHECK(refuses(twice, id).find("the kit icon 'plugin.icon' twice") != std::string::npos);
+        }
+        SUBCASE("a drawer without a type name or a draw function, or two for one type") {
+            kit_drawer_desc noDraw = make_drawer("plugin::settings");
+            noDraw.draw = nullptr;
+            for (const kit_drawer_desc &desc : {make_drawer(nullptr), make_drawer(""), noDraw}) {
+                modules::module_registration_set set = {};
+                add_extension(set, desc);
+                const std::string message = refuses(set, id);
+                CHECK(message.find("kit drawer without a type name or a draw function") != std::string::npos);
+            }
+            modules::module_registration_set twice = {};
+            add_extension(twice, make_drawer("plugin::settings"));
+            add_extension(twice, make_drawer("plugin::settings"));
+            CHECK(refuses(twice, id).find("two kit drawers for 'plugin::settings'") != std::string::npos);
+        }
+        SUBCASE("a drawer for a type another attached module draws, but not for the module's own reload") {
+            const std::unique_ptr<modules::module_context> context = context_of(editor, id);
+            modules::module_registration_set first = {};
+            add_extension(first, make_drawer("plugin::settings"));
+            consumer.attach(id, *context, first);
+            const modules::module_id other = other_module(editor);
+            modules::module_registration_set second = {};
+            add_extension(second, make_drawer("plugin::settings"));
+            const std::string message = refuses(second, other);
+            CHECK(message.find("which module '" + moduleRegistry.manifest(id).name + "' draws") != std::string::npos);
+            // A reload validates the new binary while the old one is attached: the module's own drawer is no clash.
+            CONJURE_CHECK_OK(consumer.validate(id, second, moduleRegistry));
+            consumer.detach(id, nullptr);
+            CONJURE_CHECK_OK(consumer.validate(other, second, moduleRegistry));
+        }
+        SUBCASE("well-formed records of every kind pass") {
+            modules::module_registration_set set = {};
+            add_extension(set, make_kit_panel("tool", "Tool"));
+            add_extension(set, make_kit_panel("other", "Tool"));
+            panel_desc legacy = {};
+            legacy.title = "Legacy";
+            legacy.draw = &module_draw;
+            add_extension(set, legacy);
+            add_extension(set, make_icon("plugin.a", "<svg/>"));
+            add_extension(set, make_icon("plugin.b", "<svg/>"));
+            add_extension(set, make_drawer("plugin::a"));
+            add_extension(set, make_drawer("plugin::b"));
+            CONJURE_CHECK_OK(consumer.validate(id, set, moduleRegistry));
+        }
+    }
+
+    TEST_CASE("regression - phase4b rules-2 two modules never share a panel's registry name, and a name is fit") {
+        // "<module>.<name>" of two modules met when a module name held '.': the second panel replaced the first in the
+        // Window menu with no WARN and both shared one open state; a name with a line break broke the layout file.
+        editor_test::headless_editor editor = {};
+        command_registry registry = {};
+        editor_module_consumer consumer(registry, &editor.context().play());
+        const modules::module_registry &moduleRegistry = editor.context().modules()->registry();
+        const modules::module_id studio = added_module(editor, conjure_static_module_studio());
+        const modules::module_id terrain = added_module(editor, conjure_static_module_studio_terrain());
+        const auto refuses = [&](const modules::module_registration_set &set, modules::module_id module) {
+            const core::result<void> checked = consumer.validate(module, set, moduleRegistry);
+            REQUIRE_FALSE(checked.has_value());
+            CHECK(checked.get_error().is(modules::module_error::REGISTRATION_CONFLICT));
+            return checked.get_error().message();
+        };
+
+        // studio's kit panel "terrain.brushes" attached; studio.terrain's "brushes" would be the same name.
+        modules::module_registration_set first = {};
+        add_extension(first, make_kit_panel("terrain.brushes", "Brushes"));
+        CONJURE_REQUIRE_OK(consumer.validate(studio, first, moduleRegistry));
+        const std::unique_ptr<modules::module_context> context = context_of(editor, studio);
+        consumer.attach(studio, *context, first);
+        REQUIRE(consumer.panels().size() == 1);
+        REQUIRE(consumer.panels()[0].name == "studio.terrain.brushes");
+        modules::module_registration_set second = {};
+        add_extension(second, make_kit_panel("brushes", "Brushes"));
+        CHECK(refuses(second, terrain).find("'studio.terrain.brushes', which module 'studio' registers") !=
+          std::string::npos);
+        // A legacy panel's "<module>.<title>" meets it too.
+        modules::module_registration_set legacy = {};
+        panel_desc brushes = {};
+        brushes.title = "brushes";
+        brushes.draw = &module_draw;
+        add_extension(legacy, brushes);
+        CHECK(refuses(legacy, terrain).find("which module 'studio' registers") != std::string::npos);
+        // The module's own reload is no clash, and once it is gone the name is free.
+        CONJURE_CHECK_OK(consumer.validate(studio, first, moduleRegistry));
+        consumer.detach(studio, nullptr);
+        CONJURE_CHECK_OK(consumer.validate(terrain, second, moduleRegistry));
+
+        // A kit panel name with what the layout file or ImGui's window id would read: a line break, '=', "##".
+        for (const char *name : {"tool\nx", "tool\rx", "tool=1", "tool##x", "tool###x"}) {
+            CAPTURE(name);
+            modules::module_registration_set set = {};
+            add_extension(set, make_kit_panel(name, "Tool"));
+            CHECK(refuses(set, studio).find("whose name holds a line break, '=' or '##'") != std::string::npos);
+        }
+        // A single '#' is fine.
+        modules::module_registration_set hash = {};
+        add_extension(hash, make_kit_panel("tool#1", "Tool"));
+        CONJURE_CHECK_OK(consumer.validate(studio, hash, moduleRegistry));
+    }
+
+    TEST_CASE("regression - phase4b rules-6 an icon another attached module registers is refused at load") {
+        // Two modules' icons of one name: which one the kit's registry kept depended on the order they attached in,
+        // and a FULL reload of the first turned it over.
+        editor_test::headless_editor editor = {};
+        command_registry registry = {};
+        editor_module_consumer consumer(registry, &editor.context().play());
+        const modules::module_registry &moduleRegistry = editor.context().modules()->registry();
+        const modules::module_id first = any_module(editor);
+        const modules::module_id second = other_module(editor);
+        modules::module_registration_set icons = {};
+        add_extension(icons, make_icon("shared.spark", "<svg/>"));
+        CONJURE_REQUIRE_OK(consumer.validate(first, icons, moduleRegistry));
+        const std::unique_ptr<modules::module_context> context = context_of(editor, first);
+        consumer.attach(first, *context, icons);
+        const core::result<void> checked = consumer.validate(second, icons, moduleRegistry);
+        REQUIRE_FALSE(checked.has_value());
+        CHECK(checked.get_error().is(modules::module_error::REGISTRATION_CONFLICT));
+        const std::string expected = "the kit icon 'shared.spark', which module '" +
+          std::string(moduleRegistry.manifest(first).name) + "' registers";
+        CHECK(checked.get_error().message().find(expected) != std::string::npos);
+        // The module's own reload keeps its icon; gone, its name is free.
+        CONJURE_CHECK_OK(consumer.validate(first, icons, moduleRegistry));
+        consumer.detach(first, nullptr);
+        CONJURE_CHECK_OK(consumer.validate(second, icons, moduleRegistry));
+    }
+
+    TEST_CASE("editor_module_consumer - a module with legacy panels is told once at attach that they draw in COMPAT") {
+        editor_test::headless_editor editor = {};
+        command_registry registry = {};
+        editor_module_consumer consumer(registry, &editor.context().play());
+        const modules::module_id id = any_module(editor);
+        const std::string owner = editor.context().modules()->registry().manifest(id).name;
+        const std::unique_ptr<modules::module_context> context = context_of(editor, id);
+        modules::module_registration_set set = {};
+        panel_desc first = {};
+        first.title = "First";
+        first.draw = &module_draw;
+        add_extension(set, first);
+        panel_desc second = first;
+        second.title = "Second";
+        add_extension(set, second);
+        add_extension(set, make_kit_panel("tool", "Tool"));
+        // The headless editor runs at --log-level warn; the INFO needs the global level lowered for the case.
+        const core::log_level levelBefore = core::log::global_level();
+        core::log::set_global_level(core::log_level::INFO);
+        editor.log().clear();
+        consumer.attach(id, *context, set);
+        const std::vector<std::string> told = editor.log().messages(core::log_level::INFO);
+        usize compat = 0;
+        for (const std::string &message : told) {
+            if (message.find("deprecated editor.panel record") != std::string::npos) {
+                ++compat;
+                CHECK(message.find("module '" + owner + "': 2 panel(s)") != std::string::npos);
+                CHECK(message.find("COMPAT") != std::string::npos);
+            }
+        }
+        CHECK(compat == 1);
+        consumer.detach(id, nullptr);
+
+        // Kit panels alone are not deprecated: nothing to tell.
+        modules::module_registration_set kitOnly = {};
+        add_extension(kitOnly, make_kit_panel("tool", "Tool"));
+        editor.log().clear();
+        consumer.attach(id, *context, kitOnly);
+        CHECK_FALSE(editor.log().contains("deprecated editor.panel record"));
+        consumer.detach(id, nullptr);
+        core::log::set_global_level(levelBefore);
+    }
+
+    TEST_CASE("module.list - a loaded module lists its panels with their record and stock items, icons and drawers") {
+        editor_test::headless_editor editor = {};
+        modules::module_manager &manager = *editor.context().modules();
+        const core::result<modules::module_id> added = manager.add_static_module(
+          conjure_static_module_records_plugin()
+        );
+        CONJURE_REQUIRE_OK(added);
+        // Registered, not loaded: no record is applied, so none is listed.
+        core::json::document listed = listed_module(editor, RECORDS_PLUGIN);
+        REQUIRE(listed.root().is_object());
+        CHECK(listed.root()["panels"].size() == 0);
+        CHECK(listed.root()["icons"].as_u64() == 0);
+        CHECK(listed.root()["drawers"].as_u64() == 0);
+
+        CONJURE_REQUIRE_OK(manager.load(added.value()));
+        const std::string kitName = std::string(RECORDS_PLUGIN) + ".tool";
+        editor.context().module_consumer().note_stock_items(kitName, 2);
+        listed = listed_module(editor, RECORDS_PLUGIN);
+        REQUIRE(listed.root()["panels"].size() == 2);
+        const core::json::value legacy = listed.root()["panels"][0];
+        CHECK(legacy["name"].as_string() == std::string(RECORDS_PLUGIN) + ".Old tool");
+        CHECK(legacy["title"].as_string() == "Old tool");
+        CHECK(legacy["record"].as_string() == "legacy");
+        CHECK(legacy["stockItems"].as_u64() == 0);
+        const core::json::value kitPanel = listed.root()["panels"][1];
+        CHECK(kitPanel["name"].as_string() == kitName);
+        CHECK(kitPanel["title"].as_string() == "Tool");
+        CHECK(kitPanel["record"].as_string() == "kit");
+        CHECK(kitPanel["stockItems"].as_u64() == 2);
+        CHECK(listed.root()["icons"].as_u64() == 1);
+        CHECK(listed.root()["drawers"].as_u64() == 1);
+        // Another module's records are not credited to the built-in ones.
+        const core::json::document core = listed_module(editor, "conjure.core");
+        CHECK(core.root()["panels"].size() == 0);
+        CHECK(core.root()["icons"].as_u64() == 0);
+        CHECK(core.root()["drawers"].as_u64() == 0);
+
+        const modules::module_id id = manager.registry().find(core::string_id(RECORDS_PLUGIN));
+        CONJURE_REQUIRE_OK(manager.unload(id));
+        listed = listed_module(editor, RECORDS_PLUGIN);
+        REQUIRE(listed.root().is_object());
+        CHECK(listed.root()["panels"].size() == 0);
+        CHECK(listed.root()["icons"].as_u64() == 0);
     }
 
     TEST_CASE("regression - a module MUTATES command runs through the dispatcher as NO_UNDO without asserting") {

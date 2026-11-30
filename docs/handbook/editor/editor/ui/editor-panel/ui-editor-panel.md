@@ -49,8 +49,8 @@ class CONJURE_API editor_panel
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>private</td><td><code class="signature">mChrome</code></td><td><code class="signature"><a href="../../kit/containers/kit-panel-chrome.html">kit::panel_chrome</a></code></td><td>—</td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mOpen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mTitle</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -58,28 +58,62 @@ class CONJURE_API editor_panel
 
 ### Public
 
+#### `chrome` {#function-chrome}
+
+<div class="function-declaration" id="function-chrome-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../../kit/containers/kit-panel-chrome.html">kit::panel_chrome</a> &amp;chrome() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>What the dock chrome keeps of the panel: its window name, the decoration and header actions of the last frame, the window it was drawn in, and whether its tab asked for its context menu.</p>
+
+#### `decorate` {#function-decorate}
+
+<div class="function-declaration" id="function-decorate-1"><pre><code><span class="k">virtual</span> <span class="k">void</span> decorate(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../kit/containers/kit-panel-shell.html">kit::panel_shell</a> &amp;shell);</code></pre></div>
+
+<p>Publishes the rest of the tab&#x27;s decoration through <code>shell</code> (<code>set_badge</code>, <code>set_status_dot</code>, <code>set_unsaved</code>). Called every frame while open, before the window begins and whether or not its tab is the one its node shows, so a tab behind another stays current and the tab&#x27;s width follows from the next frame. The default publishes nothing.</p>
+
 #### `draw` {#function-draw}
 
 <div class="function-declaration" id="function-draw-1"><pre><code><span class="k">void</span> draw(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>Begins the ImGui window (with the close button bound to the open flag), draws the body and ends it. Does nothing while closed.</p>
+<p>Draws one frame of the panel through a <code><a href="../../kit/containers/kit-panel-shell.html">kit::panel_shell</a></code>: the icon and <code><a href="#function-decorate-1">decorate</a>()</code> publish the tab&#x27;s decoration, the shell begins the window (no close button: the Window menu and the tab&#x27;s context menu close panels), <code><a href="#function-draw-contents-1">draw_contents</a>()</code> runs while the contents are visible, and the shell ends the window. Does nothing while closed or outside an ImGui frame.</p>
 
 #### `draw_contents` {#function-draw-contents}
 
 <div class="function-declaration" id="function-draw-contents-1"><pre><code><span class="k">virtual</span> <span class="k">void</span> draw_contents(
-    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context) = <span class="mi">0</span>;</code></pre></div>
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../kit/containers/kit-panel-shell.html">kit::panel_shell</a> &amp;shell) = <span class="mi">0</span>;</code></pre></div>
 
-<p>The body between <code>ImGui::Begin</code> and <code>ImGui::End</code>.</p>
+<p>The body between the window&#x27;s begin and end, while its contents are visible. <code>shell</code> adds header actions, the scrolling content child and the footer. Every panel draws its body here.</p>
+
+#### `icon` {#function-icon}
+
+<div class="function-declaration" id="function-icon-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> std::string_view icon() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The 12 px icon of the kit&#x27;s registry the panel&#x27;s tab shows before its title (&quot;<code>tab.scene</code>&quot;); &quot;&quot; for none, the default.</p>
 
 #### `is_open` {#function-is-open}
 
 <div class="function-declaration" id="function-is-open-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_open() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+#### `registry_name` {#function-registry-name}
+
+<div class="function-declaration" id="function-registry-name-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string_view registry_name() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The name the panel is registered under (&quot;viewport&quot;), &quot;&quot; until the workspace sets it.</p>
+
 #### `set_open` {#function-set-open}
 
 <div class="function-declaration" id="function-set-open-1"><pre><code><span class="k">void</span> set_open(
     <span class="k">bool</span> open) <span class="k">noexcept</span>;</code></pre></div>
+
+#### `set_registry_name` {#function-set-registry-name}
+
+<div class="function-declaration" id="function-set-registry-name-1"><pre><code><span class="k">void</span> set_registry_name(
+    std::string_view name);</code></pre></div>
+
+<p>Gives the panel its registry name, which becomes the identity of its window (the workspace calls it when it instantiates the panel). An empty name makes the window the title again.</p>
 
 #### `title` {#function-title}
 
@@ -91,6 +125,20 @@ class CONJURE_API editor_panel
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
 <p>Called once per frame before drawing, open or not (caches, polling).</p>
+
+#### `window_name` {#function-window-name}
+
+<div class="function-declaration" id="function-window-name-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string_view window_name() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The ImGui window name: &quot;&lt;spacers&gt;###&lt;registry name&gt;&quot; once drawn with the dock chrome, before that (and without it) &quot;&lt;title&gt;###&lt;registry name&gt;&quot;, or the title while the panel has no registry name.</p>
+
+#### `window_name_for` {#function-window-name-for}
+
+<div class="function-declaration" id="function-window-name-for-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> std::string window_name_for(
+    std::string_view title,
+    std::string_view registryName);</code></pre></div>
+
+<p>The ImGui window name of a panel without the dock chrome: &quot;&lt;title&gt;###&lt;<code>registryName</code>&gt;&quot; (&quot;Scene###viewport&quot;), or the title alone when <code>registryName</code> is empty. ImGui identifies the window by the part from &quot;###&quot; on, so &quot;###viewport&quot; finds it whatever the name.</p>
 
 <!-- doc-content:notes:start -->
 

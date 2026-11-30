@@ -1,20 +1,33 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/log_capture.h"
+
 #include "editor_test_support.h"
+
+#include "kit/support/kit_test_support.h"
+#include "ui/draw_test_support.h"
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/result.h"
 #include "conjure/editor/command_registry.h"
 #include "conjure/editor/editor_command.h"
+#include "conjure/editor/editor_error.h"
+#include "conjure/editor/kit/kit.h"
+#include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/export_dialog.h"
 
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <array>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 
-// export_dialog.h: project.export from the UI with progress.
+// export_dialog.h: project.export from the UI with progress, drawn with the widget kit alone.
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -30,6 +43,60 @@ namespace {
         editor_test::headless_editor_options options = {};
         options.extraProjectJson = R"("scripting": {"enabled": false})";
         return options;
+    }
+
+    constexpr std::array<std::string_view, 6> THEMES = {
+        "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
+    };
+
+    /// <summary>
+    /// One frame of the dialog in a kit frame of the test's ui_kit, as the workspace draws it.
+    /// </summary>
+    void draw_dialog(editor_test::headless_editor &editor, export_dialog &dialog, imgui_frame_scope &scope) {
+        dialog.update(editor.context());
+        scope.begin_frame();
+        {
+            const editor_test::kit_frame frame(editor.context());
+            dialog.draw(editor.context());
+        }
+        scope.end_frame();
+    }
+
+    [[nodiscard]] const kit::frame_record &record() {
+        REQUIRE(kit::current() != nullptr);
+        return kit::current()->record();
+    }
+
+    [[nodiscard]] const kit::record_item &recorded(std::string_view key) {
+        const kit::record_item *item = record().find(key);
+        REQUIRE(item != nullptr);
+        return *item;
+    }
+
+    /// <summary>
+    /// The last frame's first record item of a kind with this text; nullptr when none.
+    /// </summary>
+    [[nodiscard]] const kit::record_item *find_text(kit::widget_kind kind, std::string_view text) {
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kind && record().text_of(item) == text) {
+                return &item;
+            }
+        }
+        return nullptr;
+    }
+
+    [[nodiscard]] std::string field_key(std::string_view key) {
+        return "##" + std::string(key);
+    }
+
+    /// <summary>
+    /// Runs the dialog's export to its end, pumping the editor and updating the dialog.
+    /// </summary>
+    void finish_export(editor_test::headless_editor &editor, export_dialog &dialog) {
+        for (u32 frame = 0; frame < 2000 && dialog.is_running(); ++frame) {
+            editor.pump(1);
+            dialog.update(editor.context());
+        }
     }
 }
 
@@ -60,9 +127,17 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK(std::filesystem::is_regular_file(output / "project.json"));
         dialog.set_open(true);
         imgui_frame_scope scope{};
-        scope.begin_frame();
-        dialog.draw(editor.context());
-        scope.end_frame();
+        editor_test::ui_kit uiKit;
+        // A window's first frame is measured, not shown: the second shows the body.
+        draw_dialog(editor, dialog, scope);
+        draw_dialog(editor, dialog, scope);
+        // The status says what was exported, under the field and the button.
+        CHECK(record().text_of(recorded(field_key(export_dialog::DIRECTORY_KEY))) == output.generic_string());
+        const kit::record_item *status = find_text(kit::widget_kind::LABEL, dialog.status());
+        REQUIRE(status != nullptr);
+        CHECK(status->text == kit::colour_token::MUTED);
+        CHECK(status->bounds.min.y > recorded(export_dialog::EXPORT_KEY).bounds.max.y);
+        CHECK_FALSE(dialog.failed());
     }
 
     TEST_CASE("regression - an export dialog destroyed before its update releases its event client and response sink") {
@@ -123,11 +198,180 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         export_dialog dialog = {};
         dialog.set_open(true);
         imgui_frame_scope scope{};
-        scope.begin_frame();
-        dialog.draw(editor.context());
-        scope.end_frame();
+        editor_test::ui_kit uiKit;
+        draw_dialog(editor, dialog, scope);
+        draw_dialog(editor, dialog, scope);
+        CHECK(find_text(kit::widget_kind::LABEL, "Open a project to export it.") != nullptr);
+        CHECK(record().find(export_dialog::EXPORT_KEY) == nullptr);
+        CHECK(record().find(field_key(export_dialog::DIRECTORY_KEY)) == nullptr);
         dialog.start_export(editor.context());
         CHECK_FALSE(dialog.is_running());
+    }
+
+    TEST_CASE("export_dialog - draws no body without a kit context, and nothing outside a frame") {
+        editor_test::headless_editor editor = {};
+        export_dialog dialog = {};
+        dialog.set_open(true);
+        dialog.draw(editor.context());
+        imgui_frame_scope scope{};
+        scope.begin_frame();
+        dialog.draw(editor.context());
+        const ImGuiWindow *window = ImGui::FindWindowByName("Export");
+        REQUIRE(window != nullptr);
+        // The shell began the window; the body, which needs the kit, submitted nothing into it.
+        CHECK(window->DC.CursorMaxPos.y == doctest::Approx(window->DC.CursorStartPos.y));
+        scope.end_frame();
+        CHECK_FALSE(dialog.is_running());
+    }
+
+    TEST_CASE("export_dialog - the directory field and Export start the export of the typed folder") {
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("exported");
+        (void) editor.ok("scene.save");
+        // An asynchronous stand-in that answers when the test says so: the export stays running in between.
+        const std::shared_ptr<async_reply> parked = std::make_shared<async_reply>();
+        const std::shared_ptr<std::string> sent = std::make_shared<std::string>();
+        command_registry &registry = editor.context().registry();
+        REQUIRE(registry.remove("project.export"));
+        command_descriptor waiting = {};
+        waiting.name = "project.export";
+        waiting.summary = "A stand-in that records its arguments and answers later.";
+        waiting.argsSchema = R"({"type":"object","additionalProperties":true})";
+        waiting.resultSchema = R"({"type":"object"})";
+        waiting.flags = command_flags::ASYNC;
+        waiting.owner = "test";
+        waiting.handler = [parked, sent](command_invocation &invocation) -> core::result<command_outcome> {
+            *sent = std::string(invocation.args["directory"].as_string(""));
+            *parked = invocation.reply;
+            return command_outcome{};
+        };
+        CONJURE_REQUIRE_OK(registry.add(std::move(waiting)));
+        export_dialog dialog = {};
+        dialog.set_open(true);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_dialog(editor, dialog, scope);
+        draw_dialog(editor, dialog, scope);
+        // The field starts at the project's export folder, in MONO under its label.
+        const std::filesystem::path suggested = editor.project_directory() / "export";
+        const kit::record_item &field = recorded(field_key(export_dialog::DIRECTORY_KEY));
+        CHECK(field.kind == kit::widget_kind::TEXT_FIELD);
+        CHECK(field.role == kit::type_role::MONO);
+        CHECK(record().text_of(field) == suggested.generic_string());
+        CHECK(find_text(kit::widget_kind::LABEL, "Output directory") != nullptr);
+        CHECK(recorded(export_dialog::EXPORT_KEY).kind == kit::widget_kind::BUTTON);
+        CHECK(recorded(export_dialog::EXPORT_KEY).fill == kit::colour_token::ACCENT_FILL);
+
+        // Typed, then Export: the export goes to the folder typed.
+        const std::filesystem::path typed = editor.project_directory() / "typed_export";
+        ImGui::ActivateItemByID(field.id);
+        draw_dialog(editor, dialog, scope);
+        draw_dialog(editor, dialog, scope);
+        kit_test::type_text(typed.generic_string().c_str());
+        draw_dialog(editor, dialog, scope);
+        kit_test::key(ImGuiKey_Enter, true);
+        draw_dialog(editor, dialog, scope);
+        kit_test::key(ImGuiKey_Enter, false);
+        draw_dialog(editor, dialog, scope);
+        CHECK(record().text_of(recorded(field_key(export_dialog::DIRECTORY_KEY))) == typed.generic_string());
+        ImGui::ActivateItemByID(recorded(export_dialog::EXPORT_KEY).id);
+        draw_dialog(editor, dialog, scope);
+        REQUIRE(dialog.is_running());
+        CHECK(*sent == typed.generic_string());
+        REQUIRE(parked->is_valid());
+
+        // While it runs, the field and Export are disabled, and the progress shows under them.
+        draw_dialog(editor, dialog, scope);
+        CHECK(recorded(export_dialog::EXPORT_KEY).has(kit::item_state_flags::DISABLED));
+        CHECK(recorded(field_key(export_dialog::DIRECTORY_KEY)).has(kit::item_state_flags::DISABLED));
+        const kit::record_item *progress = nullptr;
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kit::widget_kind::PROGRESS) {
+                progress = &item;
+            }
+        }
+        REQUIRE(progress != nullptr);
+        CHECK(progress->fill == kit::colour_token::SUNKEN);
+        CHECK(progress->line == kit::colour_token::CONTROL_LINE);
+        CHECK(progress->bounds.min.y > recorded(export_dialog::EXPORT_KEY).bounds.max.y);
+        // A press while it runs starts nothing more: the button is disabled.
+        sent->clear();
+        ImGui::ActivateItemByID(recorded(export_dialog::EXPORT_KEY).id);
+        draw_dialog(editor, dialog, scope);
+        CHECK(sent->empty());
+        // Answered, it ends: the status says so and the controls come back.
+        parked->succeed(core::json::object({{"assetCount", 2}, {"bytes", 64}, {"directory", typed.generic_string()}}));
+        finish_export(editor, dialog);
+        CHECK_FALSE(dialog.is_running());
+        CHECK(dialog.status().find("exported 2 assets") != std::string::npos);
+        draw_dialog(editor, dialog, scope);
+        CHECK_FALSE(recorded(export_dialog::EXPORT_KEY).has(kit::item_state_flags::DISABLED));
+        CHECK(find_text(kit::widget_kind::LABEL, dialog.status()) != nullptr);
+    }
+
+    TEST_CASE("regression - phase4b follow-6 the status counts an export as people read it, never with (s)") {
+        // The status read "exported 1 asset(s), 64 byte(s) to ...".
+        editor_test::headless_editor editor = {};
+        const std::shared_ptr<async_reply> parked = std::make_shared<async_reply>();
+        command_registry &registry = editor.context().registry();
+        REQUIRE(registry.remove("project.export"));
+        command_descriptor waiting = {};
+        waiting.name = "project.export";
+        waiting.summary = "A stand-in that answers later.";
+        waiting.argsSchema = R"({"type":"object","additionalProperties":true})";
+        waiting.resultSchema = R"({"type":"object"})";
+        waiting.flags = command_flags::ASYNC;
+        waiting.owner = "test";
+        waiting.handler = [parked](command_invocation &invocation) -> core::result<command_outcome> {
+            *parked = invocation.reply;
+            return command_outcome{};
+        };
+        CONJURE_REQUIRE_OK(registry.add(std::move(waiting)));
+        const auto exported = [&](u64 assets, u64 bytes) {
+            export_dialog dialog = {};
+            dialog.set_open(true);
+            dialog.set_directory("out");
+            dialog.start_export(editor.context());
+            REQUIRE(dialog.is_running());
+            REQUIRE(parked->is_valid());
+            parked->succeed(core::json::object({{"assetCount", assets}, {"bytes", bytes}, {"directory", "out"}}));
+            finish_export(editor, dialog);
+            REQUIRE_FALSE(dialog.is_running());
+            return std::string(dialog.status());
+        };
+        CHECK(exported(1, 1) == "exported 1 asset, 1 byte to out");
+        CHECK(exported(2, 64) == "exported 2 assets, 64 bytes to out");
+        CHECK(exported(0, 0) == "exported 0 assets, 0 bytes to out");
+    }
+
+    TEST_CASE("export_dialog - zero canary vertices and zero stock items in all six themes at 100 and 150 % "
+      "[kit_conformance]") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        export_dialog dialog = {};
+        dialog.set_open(true);
+        dialog.set_directory((editor.project_directory() / "swept").generic_string());
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_dialog(editor, dialog, scope);
+        kit_test::kit_probe_scope probe;
+        for (const std::string_view name : THEMES) {
+            editor.context().user_settings().activeTheme = std::string(name);
+            editor.context().sync_themes();
+            REQUIRE(editor.context().themes().active().name == name);
+            for (const f32 scale : {1.0f, 1.5f}) {
+                CAPTURE(name);
+                CAPTURE(scale);
+                uiKit.kit().apply_theme(editor.context().themes().active(), scale);
+                draw_dialog(editor, dialog, scope);
+                probe.reset();
+                draw_dialog(editor, dialog, scope);
+                CHECK(kit_test::canary_vertices() == 0);
+                CHECK(probe.stock_items() == 0);
+                CHECK(probe.kit_items() > 0);
+                CHECK(uiKit.kit().canary_warnings() == 0);
+            }
+        }
     }
 
     TEST_CASE("regression - code sweep F650 the export dialog sends project.export without a configuration") {
@@ -167,5 +411,46 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK(args.value().root()["directory"].as_string() == output.generic_string());
         CHECK_FALSE(args.value().root().contains("config"));
         CHECK(args.value().root().size() == 1);
+    }
+
+    TEST_CASE("export_dialog - a failed export says so as a problem, in the error colour, until the next one starts") {
+        editor_test::headless_editor editor = {};
+        // A stand-in that refuses the export, as project.export does for a folder inside the project's assets.
+        command_registry &registry = editor.context().registry();
+        REQUIRE(registry.remove("project.export"));
+        command_descriptor refusing = {};
+        refusing.name = "project.export";
+        refusing.summary = "A stand-in that refuses every export.";
+        refusing.argsSchema = R"({"type":"object","additionalProperties":true})";
+        refusing.resultSchema = R"({"type":"object"})";
+        refusing.owner = "test";
+        refusing.handler = [](command_invocation &) -> core::result<command_outcome> {
+            return core::make_error(protocol_error_code::INVALID_ARGS, "the folder lies inside the project's assets");
+        };
+        CONJURE_REQUIRE_OK(registry.add(std::move(refusing)));
+        export_dialog dialog = {};
+        dialog.set_open(true);
+        dialog.set_directory((editor.project_directory() / "assets" / "out").generic_string());
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        const testing::log_capture logs;
+        dialog.start_export(editor.context());
+        finish_export(editor, dialog);
+        REQUIRE_FALSE(dialog.is_running());
+        CHECK(dialog.failed());
+        CHECK(dialog.status().starts_with("export failed: INVALID_ARGS"));
+        draw_dialog(editor, dialog, scope);
+        draw_dialog(editor, dialog, scope);
+        const kit::record_item *status = find_text(kit::widget_kind::LABEL, dialog.status());
+        REQUIRE(status != nullptr);
+        CHECK(status->text == kit::colour_token::ERR);
+        CHECK(status->role == kit::type_role::BODY);
+
+        // The next export starts as a hint again, whatever the last one said.
+        dialog.start_export(editor.context());
+        CHECK_FALSE(dialog.failed());
+        draw_dialog(editor, dialog, scope);
+        finish_export(editor, dialog);
+        CHECK(dialog.failed());
     }
 }

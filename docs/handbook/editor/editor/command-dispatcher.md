@@ -17,7 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`command_dispatcher::batch_state`](command-dispatcher/command-dispatcher-batch-state.md) | What a running <code>editor.batch</code> collects instead of the undo stack. <code>fileCommands</code> runs parallel to <code>entry.undo</code>: the name of the <code>ON_DISK</code> child that recorded the pair, &quot;&quot; for a scene edit, so a batch that ran while playing can hand its file edits to the play controller. |
+| [`command_dispatcher::batch_state`](command-dispatcher/command-dispatcher-batch-state.md) | What a running <code>editor.batch</code> collects instead of the undo stack. <code>fileCommands</code> runs parallel to <code>entry.undo</code>: the name of the <code>ON_DISK</code> child that recorded the pair, &quot;&quot; for a scene edit, so a batch that ran while playing can hand its file edits to the play controller. touched holds the guids of the entities its scene edits named, for the play controller&#x27;s markers. |
 | [`command_dispatcher::pending_request`](command-dispatcher/command-dispatcher-pending-request.md) |  |
 
 ## Classes

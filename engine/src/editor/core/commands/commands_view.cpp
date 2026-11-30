@@ -14,7 +14,8 @@
 
 // view.* (docs/design/04_editor.md 3.8, 3.10, 4.4, 7): the editor camera lives in core, so set_camera, focus
 // and pick work headless; screenshots need a device (NOT_AVAILABLE on the null rhi) and are PNG or lossless JPEG
-// XL files; debug_draw flags are stored for the viewport panel.
+// XL files; debug_draw's flags are the editor context's, which the Scene panel draws (its grid, bounds and
+// colliders: 04b 3.16.12, code sweep F519).
 
 namespace conjure::editor::support {
 
@@ -57,6 +58,18 @@ namespace conjure::editor::support {
             return outcome;
         }
 
+        /// <summary>
+        /// Sets "zoom": the 2D view's zoom in percent (100 at the orthographic height view.set_mode 2d sets, the cursor
+        /// chip's figure), null in 3D, which has no such zoom.
+        /// </summary>
+        void set_zoom(core::json::document &result, editor_context &context) {
+            if (context.current_view_mode() != editor_context::view_mode::TWO_D) {
+                result.set_null("zoom");
+                return;
+            }
+            result.set("zoom", static_cast<f64>(context.camera().orthographic_zoom()) * 100.0);
+        }
+
         core::result<command_outcome> view_get_camera(command_invocation &invocation) {
             command_outcome outcome = {};
             outcome.result = invocation.context.camera().to_json();
@@ -64,6 +77,7 @@ namespace conjure::editor::support {
               "mode",
               invocation.context.current_view_mode() == editor_context::view_mode::TWO_D ? "2d" : "3d"
             );
+            set_zoom(outcome.result, invocation.context);
             return outcome;
         }
 
@@ -185,10 +199,12 @@ namespace conjure::editor::support {
         }
 
         core::json::document mode_json(editor_context &context) {
-            return core::json::object({
+            core::json::document result = core::json::object({
               {"mode", context.current_view_mode() == editor_context::view_mode::TWO_D ? "2d" : "3d"},
               {"orthographic", context.camera().is_orthographic()},
             });
+            set_zoom(result, context);
+            return result;
         }
 
         core::result<command_outcome> view_mode(command_invocation &invocation) {
@@ -204,8 +220,10 @@ namespace conjure::editor::support {
                 context.set_view_mode(editor_context::view_mode::THREE_D);
                 context.camera().set_orthographic(false);
             } else if (mode == "2d") {
+                // Down the Z axis at the target, orthographic, at the 2D view's zoom of 100 %.
                 context.set_view_mode(editor_context::view_mode::TWO_D);
                 context.camera().set_orthographic(true);
+                context.camera().set_orthographic_height(editor_camera::DEFAULT_ORTHOGRAPHIC_HEIGHT);
                 const math::vec3 target = context.camera().target();
                 context.camera().set_look_at(math::vec3(target.x, target.y, target.z + 10.0f), target);
             } else {
@@ -217,7 +235,12 @@ namespace conjure::editor::support {
         }
 
         core::json::document debug_json(const editor_context::debug_draw_flags &flags) {
-            return core::json::object({{"physics", flags.physics}, {"bounds", flags.bounds}, {"grid", flags.grid}});
+            return core::json::object({
+              {"physics", flags.physics},
+              {"bounds", flags.bounds},
+              {"grid", flags.grid},
+              {"gizmos", flags.gizmos},
+            });
         }
 
         core::result<command_outcome> view_debug_draw(command_invocation &invocation) {
@@ -236,6 +259,9 @@ namespace conjure::editor::support {
             if (args.contains("grid")) {
                 flags.grid = bool_or(args, "grid", flags.grid);
             }
+            if (args.contains("gizmos")) {
+                flags.gizmos = bool_or(args, "gizmos", flags.gizmos);
+            }
             command_outcome outcome = {};
             outcome.result = debug_json(flags);
             return outcome;
@@ -244,12 +270,18 @@ namespace conjure::editor::support {
 
     void register_view_commands(command_registry &registry) {
         const std::string entityRef = std::string(ENTITY_REF_SCHEMA);
-        const std::string cameraSchema =
-          R"({"type":"object","properties":{"position":{"type":"array","items":{"type":"number"},"minItems":3,)"
-          R"("maxItems":3},)"
+        // The camera's members (view.set_camera's arguments and result); view.get_camera adds the view's mode and zoom.
+        const std::string cameraProperties =
+          R"("position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},)"
           R"("target":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"fov":{"type":"number"},)"
           R"("orthographic":{"type":"boolean"},"orthographicHeight":{"type":"number"},"near":{"type":"number"},)"
-          R"("far":{"type":"number"}}})";
+          R"("far":{"type":"number"})";
+        const std::string cameraSchema = R"({"type":"object","properties":{)" + cameraProperties + "}}";
+        const std::string getCameraSchema = R"({"type":"object","properties":{)" + cameraProperties +
+          R"(,"mode":{"type":"string"},"zoom":{"type":["number","null"]}}})";
+        const std::string modeSchema =
+          R"({"type":"object","properties":{"mode":{"type":"string"},"orthographic":{"type":"boolean"},)"
+          R"("zoom":{"type":["number","null"]}}})";
         add_command(
           registry,
           make_command(
@@ -284,9 +316,10 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "view.get_camera",
-            "The editor camera (fov in degrees).",
+            "The editor camera (fov in degrees), the view's mode, and in 2d its zoom in percent (100 at the "
+            "orthographic height view.set_mode 2d sets; null in 3d).",
             std::string(EMPTY_SCHEMA),
-            cameraSchema,
+            getCameraSchema,
             command_flags::READ_ONLY,
             &view_get_camera
           )
@@ -327,9 +360,9 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "view.mode",
-            "The viewport projection mode (3d or 2d).",
+            "The viewport projection mode (3d or 2d), and in 2d its zoom in percent (null in 3d).",
             std::string(EMPTY_SCHEMA),
-            R"({"type":"object","properties":{"mode":{"type":"string"},"orthographic":{"type":"boolean"}}})",
+            modeSchema,
             command_flags::READ_ONLY,
             &view_mode
           )
@@ -338,9 +371,10 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "view.set_mode",
-            "Switches the viewport between the 3d orbit camera and the 2d orthographic camera.",
+            "Switches the viewport between the 3d orbit camera and the 2d orthographic camera, which looks down the "
+            "z axis at the target at a zoom of 100 % (an orthographic height of 10).",
             R"({"type":"object","properties":{"mode":{"type":"string","enum":["3d","2d"]}},"required":["mode"]})",
-            R"({"type":"object","properties":{"mode":{"type":"string"},"orthographic":{"type":"boolean"}}})",
+            modeSchema,
             command_flags::NONE,
             &view_set_mode
           )
@@ -349,11 +383,14 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "view.debug_draw",
-            "Toggles the viewport's physics shapes, bounds and grid overlays (NOT_AVAILABLE headless).",
+            "Toggles the Scene view's own overlays, drawn in the Scene panel alone, never in the Game view, a game "
+            "or any screenshot (the editor camera's included): the collision shapes (physics), each entity's bounds, "
+            "the grid, and the gizmos (the transform gizmo and the game camera's frame; the selection outline stays) "
+            "(NOT_AVAILABLE headless).",
             R"({"type":"object","properties":{"physics":{"type":"boolean"},"bounds":{"type":"boolean"},)"
-            R"("grid":{"type":"boolean"}}})",
+            R"("grid":{"type":"boolean"},"gizmos":{"type":"boolean"}}})",
             R"({"type":"object","properties":{"physics":{"type":"boolean"},"bounds":{"type":"boolean"},)"
-            R"("grid":{"type":"boolean"}}})",
+            R"("grid":{"type":"boolean"},"gizmos":{"type":"boolean"}}})",
             command_flags::NONE,
             &view_debug_draw
           )

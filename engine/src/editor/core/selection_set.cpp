@@ -103,10 +103,12 @@ namespace conjure::editor {
     }
 
     bool selection_set::contains(const core::uuid &guid) const noexcept {
+        mLookups.fetch_add(1, std::memory_order_relaxed);
         return std::binary_search(mGuids.begin(), mGuids.end(), guid);
     }
 
     bool selection_set::contains(ecs::entity entity) const noexcept {
+        mLookups.fetch_add(1, std::memory_order_relaxed);
         if (entity.is_null() || entity.index >= mByEntity.size()) {
             return false;
         }

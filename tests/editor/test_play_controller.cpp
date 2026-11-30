@@ -2,13 +2,20 @@
 
 #include "editor_test_support.h"
 
+#include "editor/core/commands/command_support.h"
+
 #include "conjure/core/json/document.h"
 #include "conjure/core/uuid.h"
+#include "conjure/editor/persist_list.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/project.h"
+#include "conjure/scene/scene.h"
+#include "conjure/scripting/native_api.h"
+#include "conjure/scripting/script_class_registry.h"
+#include "conjure/scripting/script_runtime.h"
 
 #include <filesystem>
 #include <format>
@@ -23,6 +30,125 @@ using namespace conjure;
 using namespace conjure::editor;
 
 TEST_SUITE("editor/play_controller") {
+
+    TEST_CASE("play_controller - snapshot_component_json reads an unchanged component equal to its live JSON") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "sprite"}}));
+        play_controller &play = editor.context().play();
+        CONJURE_CHECK_ERROR(play.snapshot_component_json(core::uuid::parse(guid).value(), "sprite"),
+          protocol_error_code::WRONG_PLAY_STATE);
+        CHECK(play.snapshot() == nullptr);
+        (void) editor.ok("play.start");
+        REQUIRE(play.snapshot() != nullptr);
+        const core::uuid id = core::uuid::parse(guid).value();
+        const auto live = [&editor, &guid](std::string_view path) {
+            const core::json::document got = editor.ok("component.get", core::json::object({
+              {"entity", guid},
+              {"path", path},
+            }));
+            return core::json::document::from_value(got.root()["value"]);
+        };
+        for (const std::string_view component : {"sprite", "transform", "name", "guid"}) {
+            CAPTURE(component);
+            const core::result<core::json::document> before = play.snapshot_component_json(id, component);
+            CONJURE_REQUIRE_OK(before);
+            CHECK(before.value() == live(component));
+        }
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", guid},
+          {"position", core::json::array({4, 0, 0})},
+        }));
+        const core::result<core::json::document> transform = play.snapshot_component_json(id, "transform");
+        CONJURE_REQUIRE_OK(transform);
+        CHECK_FALSE(transform.value() == live("transform"));
+        CHECK(transform.value().root()["position"][0].as_f32() == doctest::Approx(0.0f));
+        // Cached for the session: the same document again.
+        CHECK(play.snapshot_component_json(id, "conjure.scene.local_transform").value() == transform.value());
+
+        const std::string spawned = editor.create_entity("Spawned");
+        CONJURE_CHECK_ERROR(play.snapshot_component_json(core::uuid::parse(spawned).value(), "transform"),
+          protocol_error_code::ENTITY_NOT_FOUND);
+        CONJURE_CHECK_ERROR(play.snapshot_component_json(id, "camera"), protocol_error_code::COMPONENT_NOT_FOUND);
+        CONJURE_CHECK_ERROR(play.snapshot_component_json(id, "no_such_type"), protocol_error_code::TYPE_NOT_FOUND);
+        (void) editor.ok("play.stop");
+        CHECK(play.snapshot() == nullptr);
+    }
+
+    TEST_CASE("play_controller - snapshot_component_json reads a script with an entity field as the live one") {
+        editor_test::headless_editor editor = {};
+        scripting::script_runtime *runtime = editor.context().scripting();
+        REQUIRE(runtime != nullptr);
+        scripting::script_field_info field = {};
+        field.name = "target";
+        field.hash = scripting::script_name_hash("target");
+        field.kind = scripting::script_field_kind::ENTITY;
+        field.defaultValue = core::json::document::parse("0").value();
+        scripting::script_class_info type = {};
+        type.fullName = "Game.Follower";
+        type.hash = scripting::script_name_hash(type.fullName);
+        type.fields.push_back(std::move(field));
+        type.sort_fields();
+        runtime->classes_mutable().begin_staging();
+        CONJURE_REQUIRE_OK(runtime->classes_mutable().stage_class(std::move(type)));
+        runtime->classes_mutable().commit_staging();
+        const std::string follower = editor.create_entity("Follower");
+        const std::string anchor = editor.create_entity("Anchor");
+        const u64 anchorId = editor.scene().find_guid(core::uuid::parse(anchor).value()).to_u64();
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", follower},
+          {"className", "Game.Follower"},
+          {"fields", core::json::object({{"target", anchorId}})},
+        }));
+        (void) editor.ok("play.start");
+        const core::json::document got = editor.ok("component.get", core::json::object({
+          {"entity", follower},
+          {"path", "script"},
+        }));
+        const core::result<core::json::document> before =
+          editor.context().play().snapshot_component_json(core::uuid::parse(follower).value(), "script");
+        CONJURE_REQUIRE_OK(before);
+        // The snapshot's archive holds its own local index; the read names the live entity, as the live JSON does.
+        CHECK(before.value().root()["scripts"][0]["fields"]["target"].as_u64() == anchorId);
+        // Past the running script's own state (OnCreate ran at play.start), which the snapshot never holds, the two
+        // forms are the same.
+        core::json::document live = core::json::document::from_value(got.root()["value"]);
+        support::strip_script_runtime_state("conjure.scripting.script_component", live);
+        CHECK(before.value() == live);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("play_controller - stop applies the pins only when asked to") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        play_controller &play = editor.context().play();
+        for (const play_stop_mode mode : {play_stop_mode::APPLY_PINS, play_stop_mode::DISCARD_PINS}) {
+            CAPTURE(static_cast<u32>(mode));
+            (void) editor.ok("play.start");
+            persist_request request = {};
+            request.entity = editor.scene().find_guid(core::uuid::parse(guid).value());
+            request.path = "transform.position";
+            CONJURE_REQUIRE_OK(play.pin(request));
+            CHECK(play.persisted().size() == 1);
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", guid},
+              {"position", core::json::array({2, 0, 0})},
+            }));
+            CONJURE_REQUIRE_OK(play.stop(mode));
+            CHECK(play.persisted().empty());
+            const core::json::document got = editor.ok("component.get", core::json::object({
+              {"entity", guid},
+              {"path", "transform.position.x"},
+            }));
+            const f32 kept = mode == play_stop_mode::APPLY_PINS ? 2.0f : 0.0f;
+            CHECK(got.root()["value"].as_f32() == doctest::Approx(kept));
+            CHECK(play.last_persist_report().applied == (mode == play_stop_mode::APPLY_PINS ? 1u : 0u));
+            if (mode == play_stop_mode::APPLY_PINS) {
+                // Back to the edited value for the discarding round.
+                (void) editor.ok("history.undo");
+            }
+        }
+    }
 
     TEST_CASE("play_state - names") {
         CHECK(to_string(play_state::EDITING) == "editing");
@@ -427,7 +553,7 @@ TEST_SUITE("editor/play_controller") {
         CHECK(std::filesystem::is_regular_file(editor.project_directory() / "scripts" / "One.cs"));
     }
 
-    TEST_CASE("play_controller - history.clear while playing keeps the session's file edits for play.stop") {
+    TEST_CASE("play_controller - history.clear is refused while playing, as undo and redo, keeping stack and edits") {
         editor_test::headless_editor editor = {};
         (void) editor.create_entity("Before play");
         REQUIRE(editor.context().undo().size() == 1);
@@ -436,16 +562,22 @@ TEST_SUITE("editor/play_controller") {
         const std::filesystem::path script = editor.project_directory() / "scripts" / "Kept.cs";
         REQUIRE(std::filesystem::is_regular_file(script));
 
-        // The stack is cleared; what the session kept is not history yet, so it is not cleared with it.
-        (void) editor.ok("history.clear");
-        CHECK(editor.context().undo().size() == 0);
+        // Play freezes the stack (04b 3.16.12): neither it nor what the session kept is touched, playing or paused.
+        CHECK(editor.fail("history.clear") == protocol_error_code::WRONG_PLAY_STATE);
+        CHECK(editor.context().undo().size() == 1);
         CHECK(editor.context().play().kept_file_edits() == 1);
+        (void) editor.ok("play.pause");
+        CHECK(editor.fail("history.clear") == protocol_error_code::WRONG_PLAY_STATE);
+        CHECK(editor.context().undo().size() == 1);
 
         CHECK(editor.ok("play.stop").root()["fileChanges"].as_u64() == 1);
-        REQUIRE(editor.context().undo().size() == 1);
+        REQUIRE(editor.context().undo().size() == 2);
         CHECK(editor.context().undo().entries().back()->label == play_controller::FILE_EDITS_LABEL);
         (void) editor.ok("history.undo");
         CHECK_FALSE(std::filesystem::exists(script));
+        // Stopped, it clears again.
+        CHECK(editor.ok("history.clear").root()["cleared"].as_u64() == 2);
+        CHECK(editor.context().undo().size() == 0);
     }
 
     TEST_CASE("play_controller - a file edit kept at play.stop drops the redo tail like any new edit") {

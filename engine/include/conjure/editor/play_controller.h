@@ -1,16 +1,22 @@
 #pragma once
 
 #include "conjure/editor/editor_command.h"
+#include "conjure/editor/persist_list.h"
+#include "conjure/editor/play_edit_log.h"
 #include "conjure/editor/undo_stack.h"
 
 #include "conjure/core/api.h"
+#include "conjure/core/json/document.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 #include "conjure/core/uuid.h"
 #include "conjure/scene/scene_snapshot.h"
 
+#include <map>
 #include <optional>
+#include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // Play mode in the editing world (docs/design/04_editor.md D9, 3.7). EDITING keeps the engine PAUSED and the
@@ -22,6 +28,12 @@
 // belong to the play session: play.start records the engine's fixedTime and fixedStepIndex, the session's time
 // and fixed steps count from there (they stop while paused), and the ended session's values stay until the next
 // play.start.
+//
+// The controller also owns the play-mode persist list (D16, 3.13, persist_list.h): pins made while playing are read
+// before the restore and applied after it as one undo entry, by the stop paths that keep the scene. It remembers the
+// entities editor commands touched during play and decodes snapshot components on demand, for the "changed in play"
+// markers of the UI, and logs who made each scene edit during play (play_edit_log.h): the editor's panels say which
+// one they are with an edit_origin_scope around the commands they send, a protocol client is a client.
 
 namespace conjure::editor {
 
@@ -37,6 +49,14 @@ namespace conjure::editor {
     /// The wire name of a state ("editing").
     /// </summary>
     [[nodiscard]] CONJURE_API std::string_view to_string(play_state state) noexcept;
+
+    /// <summary>
+    /// What play_controller::stop() does with the pins of the play session.
+    /// </summary>
+    enum class play_stop_mode : u8 {
+        DISCARD_PINS = 0,       // the scene is thrown away next (shutdown, the restart of project.open)
+        APPLY_PINS              // the scene is kept (play.stop, editor.quit {saveChanges}, a module detach)
+    };
 
     class CONJURE_API play_controller {
         public:
@@ -57,6 +77,14 @@ namespace conjure::editor {
             std::vector<core::uuid> mSelectionBackup = {};
             std::optional<pending_step> mPendingStep = std::nullopt;
             undo_entry mFileEdits = {};                 // the ON_DISK commands of this session, pushed by stop()
+            persist_list mPersist = {};                 // the pins of this session (D16)
+            play_edit_log mEdits = {};                  // who changed what in this session (the "Changed by" column)
+            edit_origin mUiOrigin = edit_origin::EDITOR;   // what the UI's commands (client 0) are now
+            persist_report mLastPersist = {};           // what the last stop() did with them
+            std::vector<core::uuid> mTouched = {};      // sorted: entities editor commands changed during play
+            // Snapshot components decoded for this play session, by guid and component id.
+            std::map<std::pair<core::uuid, u16>, core::json::document> mSnapshotJson = {};
+            u64 mMarkerVersion = 0;
             play_state mState = play_state::EDITING;
             u64 mSessionStartFrame = 0;
             u64 mSimulationFrames = 0;
@@ -83,13 +111,17 @@ namespace conjure::editor {
             [[nodiscard]] core::result<void> start();
 
             /// <summary>
-            /// PLAYING or PAUSED -> EDITING: PAUSED engine, EDIT scripts, snapshot restored (a failed restore
-            /// logs an ERROR and leaves the scene empty), selection remapped, undo thawed, the file edits kept by
-            /// keep_file_edit() pushed as one undo entry labelled FILE_EDITS_LABEL (also after a failed restore:
-            /// the files do not depend on the scene), play.state emitted with the ended session's clocks, which
-            /// stay until the next start().
+            /// PLAYING or PAUSED -> EDITING: PAUSED engine; with APPLY_PINS the pinned values read (before the script
+            /// runtime leaves play mode, since OnDestroy may change the scene); EDIT scripts; snapshot restored (a
+            /// failed restore logs an ERROR, leaves the scene empty and drops the read values); selection remapped;
+            /// undo thawed; the file edits kept by keep_file_edit() pushed as one undo entry labelled FILE_EDITS_LABEL
+            /// (also after a failed restore: the files do not depend on the scene); the read values applied as one
+            /// more entry (persist_list::apply) and the selection of before play put back once more, since the apply
+            /// may destroy entities; the pins cleared. Emits persist.applied (APPLY_PINS with pins), persist.changed
+            /// (when there were pins), play.state with the ended session's clocks, which stay until the next start(),
+            /// and selection.changed. The default discards the pins: only the paths that keep the scene apply them.
             /// </summary>
-            [[nodiscard]] core::result<void> stop();
+            [[nodiscard]] core::result<void> stop(play_stop_mode mode = play_stop_mode::DISCARD_PINS);
 
             /// <summary>
             /// PLAYING -> PAUSED.
@@ -122,9 +154,45 @@ namespace conjure::editor {
             /// <summary>
             /// A scene edit ran while not EDITING: it is not recorded for undo and stop() discards it with the
             /// snapshot restore. Emits warning UNRECORDED_PLAY_EDIT once per session; its message names the
-            /// ON_DISK commands, whose file changes are kept instead.
+            /// ON_DISK commands, whose file changes are kept instead. 'touched' are the guids the edit named, kept for
+            /// touched_in_play() until the session ends.
             /// </summary>
-            void note_unrecorded_edit();
+            void note_unrecorded_edit(std::span<const core::uuid> touched = {});
+
+            /// <summary>
+            /// Logs what a scene edit that ran while not EDITING changed (play_edit_log::note), as the edit of the UI
+            /// origin of now (edit_origin_scope) for the UI's client 0, of a protocol client otherwise. Ignored while
+            /// EDITING.
+            /// </summary>
+            void note_play_edit(const command_inverse &inverse, const core::json::value &result, u32 clientId);
+
+            /// <summary>
+            /// Who changed what this session's scene edits reached (empty while EDITING; start() and stop() clear it).
+            /// </summary>
+            [[nodiscard]] const play_edit_log &edits() const noexcept {
+                return mEdits;
+            }
+
+            /// <summary>
+            /// What last changed what a pin keeps during this play session (play_edit_log::changed_by): the Persist
+            /// panel's "Changed by" and play.persisted's changedBy. NONE while EDITING.
+            /// </summary>
+            [[nodiscard]] edit_origin changed_by(const persist_entry &entry);
+
+            /// <summary>
+            /// The origin the UI's commands (client 0) are logged with: EDITOR unless a panel's edit_origin_scope says
+            /// otherwise.
+            /// </summary>
+            [[nodiscard]] edit_origin ui_origin() const noexcept {
+                return mUiOrigin;
+            }
+
+            /// <summary>
+            /// Sets the UI's origin; edit_origin_scope sets it for a scope and puts the one before back.
+            /// </summary>
+            void set_ui_origin(edit_origin origin) noexcept {
+                mUiOrigin = origin;
+            }
 
             /// <summary>
             /// Keeps the replay and the inverse of an ON_DISK command that ran while not EDITING (code sweep
@@ -186,6 +254,73 @@ namespace conjure::editor {
             }
 
             /// <summary>
+            /// Pins a field, a component or an entity (persist_list::pin) and emits persist.changed when the list
+            /// changed. WRONG_PLAY_STATE while EDITING.
+            /// </summary>
+            [[nodiscard]] core::result<persist_pin_result> pin(const persist_request &request);
+
+            /// <summary>
+            /// Removes pins (persist_list::unpin) and emits persist.changed when any went.
+            /// </summary>
+            [[nodiscard]] core::result<usize> unpin(const persist_unpin_request &request);
+
+            /// <summary>
+            /// The pins of this play session (empty while EDITING).
+            /// </summary>
+            [[nodiscard]] const persist_list &persisted() const noexcept {
+                return mPersist;
+            }
+
+            /// <summary>
+            /// What the last stop() did with the pins (empty before the first stop with pins).
+            /// </summary>
+            [[nodiscard]] const persist_report &last_persist_report() const noexcept {
+                return mLastPersist;
+            }
+
+            /// <summary>
+            /// The snapshot of the running play session; nullptr while EDITING.
+            /// </summary>
+            [[nodiscard]] const scene::scene_snapshot *snapshot() const noexcept {
+                return mSnapshot.has_value() ? &*mSnapshot : nullptr;
+            }
+
+            /// <summary>
+            /// The component as the entity held it when play started, in the form component.get reads the live one
+            /// (scene_snapshot::component_json): an unchanged component compares equal, except a running script (its
+            /// live JSON adds "started" and "created" and the class's default fields) and a reflected reference to an
+            /// entity destroyed during play (a guid here, null live). Decoded on demand and cached for the play
+            /// session. WRONG_PLAY_STATE while EDITING, ENTITY_NOT_FOUND for a guid the snapshot does not hold (an
+            /// entity created during play), COMPONENT_NOT_FOUND when the entity had no such component, the
+            /// errors of the type name otherwise.
+            /// </summary>
+            [[nodiscard]] core::result<core::json::document> snapshot_component_json(
+              const core::uuid &guid,
+              std::string_view component
+            );
+
+            /// <summary>
+            /// True when an editor command changed the entity during this play session (the hierarchy marker; it
+            /// never diffs the scene). False while EDITING.
+            /// </summary>
+            [[nodiscard]] bool touched_in_play(const core::uuid &guid) const noexcept;
+
+            /// <summary>
+            /// The entities editor commands changed during this play session, sorted.
+            /// </summary>
+            [[nodiscard]] std::span<const core::uuid> touched_entities() const noexcept {
+                return mTouched;
+            }
+
+            /// <summary>
+            /// Moves whenever a play-mode marker can change: a pin, an unpin, an entity touched for the first time,
+            /// play.start and play.stop. UI caches compare it instead of the lists.
+            /// </summary>
+            [[nodiscard]] u64 marker_version() const noexcept {
+                return mMarkerVersion + mPersist.version();
+            }
+
+            /// <summary>
             /// The play.state event and the play.* results: {state, frame (the engine frame), simulationFrame,
             /// simulationTime, fixedStepIndex}, the last three from this play session (simulation_frame(),
             /// simulation_time(), simulation_fixed_steps()).
@@ -194,6 +329,27 @@ namespace conjure::editor {
 
         private:
             void emit_state();
+            void emit_persist_changed();
             void set_script_mode(bool playing);
+    };
+
+    /// <summary>
+    /// The origin of the commands the UI sends while the scope lives (the Inspector's edits, a gizmo drag's), so the
+    /// play edit log tells them apart; the origin before it is put back when it ends. Main thread, around the drawing
+    /// that sends the commands. Cannot be copied or moved: it restores the controller it was given.
+    /// </summary>
+    class CONJURE_API edit_origin_scope {
+        private:
+            play_controller *mPlay = nullptr;
+            edit_origin mPrevious = edit_origin::EDITOR;
+
+        public:
+            edit_origin_scope(play_controller &play, edit_origin origin) noexcept;
+            ~edit_origin_scope();
+
+            edit_origin_scope(const edit_origin_scope &) = delete;
+            edit_origin_scope &operator=(const edit_origin_scope &) = delete;
+            edit_origin_scope(edit_origin_scope &&) = delete;
+            edit_origin_scope &operator=(edit_origin_scope &&) = delete;
     };
 }

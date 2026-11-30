@@ -28,7 +28,7 @@ namespace conjure::editor {
             void write(const core::log_message &message) override {
                 const std::lock_guard<std::mutex> lock(mMutex);
                 if (mOwner != nullptr) {
-                    mOwner->push(message.level, message.category, message.text);
+                    mOwner->push(message.level, message.category, message.text, message.timestamp);
                 }
             }
 
@@ -51,8 +51,17 @@ namespace conjure::editor {
     }
 
     void console_buffer::push(core::log_level level, std::string_view category, std::string_view text) {
+        push(level, category, text, std::chrono::system_clock::now());
+    }
+
+    void console_buffer::push(
+      core::log_level level,
+      std::string_view category,
+      std::string_view text,
+      std::chrono::system_clock::time_point time
+    ) {
         const std::lock_guard<std::mutex> lock(mMutex);
-        push_locked(level, category, text);
+        push_locked(level, category, text, time);
     }
 
     void console_buffer::install_sink() {
@@ -97,6 +106,7 @@ namespace conjure::editor {
             console_record record = {};
             record.seq = item.seq;
             record.frame = item.frame;
+            record.time = item.time;
             record.level = item.level;
             record.category = std::string(category);
             record.text = std::string(text_at(item.textOffset + item.categoryLength, item.textLength));
@@ -116,6 +126,52 @@ namespace conjure::editor {
         return records;
     }
 
+    u64 console_buffer::match(const console_query &query, std::vector<u64> &out) const {
+        const std::lock_guard<std::mutex> lock(mMutex);
+        const usize capacity = mEntries.size();
+        const usize first = (mEntryHead + capacity - mEntryCount) % capacity;
+        // Contiguous sequence numbers (read()'s note): the entries up to sinceSeq are skipped without a walk.
+        const u64 firstSeq = mNextSeq - mEntryCount;
+        usize skip = 0;
+        if (query.sinceSeq >= firstSeq) {
+            skip = static_cast<usize>(std::min<u64>(query.sinceSeq - firstSeq + 1, mEntryCount));
+        }
+        for (usize index = skip; index < mEntryCount; ++index) {
+            const entry &item = mEntries[(first + index) % capacity];
+            if (item.level < query.minLevel) {
+                continue;
+            }
+            if (!query.category.empty() && text_at(item.textOffset, item.categoryLength) != query.category) {
+                continue;
+            }
+            out.push_back(item.seq);
+        }
+        return std::max(query.sinceSeq, mNextSeq - 1);
+    }
+
+    bool console_buffer::read_one(u64 seq, console_record &out) const {
+        const std::lock_guard<std::mutex> lock(mMutex);
+        const u64 firstSeq = mNextSeq - mEntryCount;
+        if (seq < firstSeq || seq >= mNextSeq) {
+            return false;
+        }
+        const usize capacity = mEntries.size();
+        const usize first = (mEntryHead + capacity - mEntryCount) % capacity;
+        const entry &item = mEntries[(first + static_cast<usize>(seq - firstSeq)) % capacity];
+        out.seq = item.seq;
+        out.frame = item.frame;
+        out.time = item.time;
+        out.level = item.level;
+        out.category.assign(text_at(item.textOffset, item.categoryLength));
+        out.text.assign(text_at(item.textOffset + item.categoryLength, item.textLength));
+        return true;
+    }
+
+    u64 console_buffer::first_seq() const {
+        const std::lock_guard<std::mutex> lock(mMutex);
+        return mNextSeq - mEntryCount;
+    }
+
     u64 console_buffer::last_seq() const {
         const std::lock_guard<std::mutex> lock(mMutex);
         return mNextSeq - 1;
@@ -126,14 +182,28 @@ namespace conjure::editor {
         return mEntryCount;
     }
 
+    u64 console_buffer::warning_count() const {
+        const std::lock_guard<std::mutex> lock(mMutex);
+        return mWarnings;
+    }
+
     void console_buffer::clear() {
         const std::lock_guard<std::mutex> lock(mMutex);
         mEntryCount = 0;
         mEntryHead = 0;
         mTextHead = 0;
+        mWarnings = 0;
     }
 
-    void console_buffer::push_locked(core::log_level level, std::string_view category, std::string_view text) {
+    void console_buffer::push_locked(
+      core::log_level level,
+      std::string_view category,
+      std::string_view text,
+      std::chrono::system_clock::time_point time
+    ) {
+        if (level == core::log_level::WARN || level == core::log_level::ERR || level == core::log_level::FATAL) {
+            ++mWarnings;
+        }
         const usize capacity = mText.size();
         // Each record is category + text stored contiguously; a record never exceeds half the ring so
         // overwriting the oldest records (whose entries are dropped below) always frees enough room.
@@ -188,6 +258,7 @@ namespace conjure::editor {
         added.seq = mNextSeq;
         ++mNextSeq;
         added.frame = mFrame.load(std::memory_order_relaxed);
+        added.time = time;
         added.textOffset = offset;
         added.textLength = static_cast<u32>(text.size());
         added.categoryLength = static_cast<u32>(category.size());

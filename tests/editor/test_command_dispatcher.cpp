@@ -18,6 +18,7 @@
 #include "conjure/editor/protocol/protocol_server.h"
 #include "conjure/editor/undo_stack.h"
 
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <format>
@@ -213,6 +214,89 @@ namespace {
 }
 
 TEST_SUITE("editor/command_dispatcher") {
+
+    TEST_CASE("command_dispatcher - run_step collects the undo pair in the caller's entry") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Stepped");
+        const usize entries = editor.context().undo().size();
+        const u64 revision = editor.context().revision();
+        undo_entry collected = {};
+        command_request request = {};
+        request.name = "entity.rename";
+        request.args = core::json::object({{"entity", guid}, {"name", "Renamed"}});
+        const core::result<core::json::document> renamed = editor.context().dispatcher().run_step(request, collected);
+        CONJURE_REQUIRE_OK(renamed);
+        CHECK(renamed.value().root()["guid"].as_string() == guid);
+        REQUIRE(collected.undo.size() == 1);
+        REQUIRE(collected.redo.size() == 1);
+        CHECK(collected.undo[0].name == "entity.rename");
+        // Nothing reached the stack; the step is a real edit otherwise.
+        CHECK(editor.context().undo().size() == entries);
+        CHECK(editor.context().revision() > revision);
+
+        request.args = core::json::object({{"entity", guid}, {"name", "Again"}});
+        CONJURE_REQUIRE_OK(editor.context().dispatcher().run_step(request, collected));
+        CHECK(collected.undo.size() == 2);
+        // A failed step appends nothing.
+        command_request failing = {};
+        failing.name = "entity.rename";
+        failing.args = core::json::object({{"entity", "Nobody"}, {"name", "X"}});
+        CONJURE_CHECK_ERROR(
+          editor.context().dispatcher().run_step(failing, collected),
+          protocol_error_code::ENTITY_NOT_FOUND
+        );
+        CHECK(collected.undo.size() == 2);
+        // Commands that may not run inside a batch may not run as a step either.
+        command_request playing = {};
+        playing.name = "play.start";
+        CONJURE_CHECK_ERROR(
+          editor.context().dispatcher().run_step(playing, collected),
+          protocol_error_code::INVALID_ARGS
+        );
+        CHECK(editor.context().play().is_editing());
+
+        // Rolling back from the second step takes it back alone and trims the entry.
+        editor.context().dispatcher().rollback_steps(collected, 1);
+        CHECK(collected.undo.size() == 1);
+        CHECK(collected.redo.size() == 1);
+        CHECK(editor.ok("entity.get", core::json::object({{"entity", guid}})).root()["name"].as_string() == "Renamed");
+        editor.context().dispatcher().rollback_steps(collected, 5);
+        CHECK(collected.undo.size() == 1);
+        editor.context().dispatcher().rollback_steps(collected, 0);
+        CHECK(collected.undo.empty());
+        CHECK(editor.ok("entity.get", core::json::object({{"entity", guid}})).root()["name"].as_string() == "Stepped");
+        CHECK(editor.context().undo().size() == entries);
+    }
+
+    TEST_CASE("command_dispatcher - a scene edit while playing names the entities it touched") {
+        editor_test::headless_editor editor = {};
+        const std::string moved = editor.create_entity("Moved");
+        const std::string still = editor.create_entity("Still");
+        (void) editor.ok("play.start");
+        const u64 version = editor.context().play().marker_version();
+        (void) editor.ok(
+          "entity.set_transform",
+          core::json::object({{"entity", moved}, {"position", core::json::array({1, 2, 3})}})
+        );
+        const core::json::document created = editor.ok("entity.create", core::json::object({{"name", "Spawned"}}));
+        const std::string spawned = std::string(created.root()["guid"].as_string());
+        // Batch children count too.
+        const std::string batched = editor.create_entity("Batched");
+        (void) editor.ok("editor.batch", core::json::object({{"commands", core::json::array({core::json::object({
+          {"cmd", "entity.rename"},
+          {"args", core::json::object({{"entity", batched}, {"name", "Renamed"}})},
+        })})}}));
+        const play_controller &play = editor.context().play();
+        CHECK(play.touched_in_play(core::uuid::parse(moved).value()));
+        CHECK(play.touched_in_play(core::uuid::parse(spawned).value()));
+        CHECK(play.touched_in_play(core::uuid::parse(batched).value()));
+        CHECK_FALSE(play.touched_in_play(core::uuid::parse(still).value()));
+        CHECK(play.marker_version() > version);
+        CHECK(std::is_sorted(play.touched_entities().begin(), play.touched_entities().end()));
+        (void) editor.ok("play.stop");
+        CHECK(play.touched_entities().empty());
+        CHECK_FALSE(play.touched_in_play(core::uuid::parse(moved).value()));
+    }
 
     TEST_CASE("command_dispatcher - an unknown command answers UNKNOWN_COMMAND with suggestions") {
         editor_test::headless_editor editor = {};

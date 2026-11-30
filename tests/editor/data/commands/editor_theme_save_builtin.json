@@ -1,0 +1,17 @@
+{
+  "setup": [],
+  "request": {
+    "cmd": "editor.theme.save",
+    "args": {
+      "theme": {
+        "name": "Aurora"
+      }
+    }
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "INVALID_ARGS"
+    }
+  }
+}

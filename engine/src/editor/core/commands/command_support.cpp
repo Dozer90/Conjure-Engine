@@ -1,4 +1,5 @@
 #include "editor/core/commands/command_support.h"
+#include "editor/core/component_access.h"
 
 #include "conjure/editor/entity_ref.h"
 #include "conjure/editor/log_category.h"
@@ -10,8 +11,10 @@
 #include "conjure/engine/project.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/hierarchy.h"
+#include "conjure/scene/prefab.h"
 #include "conjure/scene/scene_serializer.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <format>
@@ -295,6 +298,19 @@ namespace conjure::editor::support {
         return parsed;
     }
 
+    core::result<core::json::document> capture_entity(const scene::scene &scene, ecs::entity entity) {
+        core::json::writer out = {};
+        const core::result<void> saved = scene::scene_serializer::save_entity(scene, entity, out);
+        if (!saved.has_value()) {
+            return wrap(saved.get_error());
+        }
+        core::result<core::json::document> parsed = core::json::document::parse(out.finish());
+        if (!parsed.has_value()) {
+            return internal(std::format("entity capture produced invalid JSON: {}", parsed.get_error().message()));
+        }
+        return parsed;
+    }
+
     core::result<ecs::entity> restore_subtree(
       scene::scene &scene,
       const core::json::value &archive,
@@ -408,6 +424,33 @@ namespace conjure::editor::support {
         return args;
     }
 
+    core::result<u32> prefab_override_count(const scene::scene &scene, ecs::entity root) {
+        CONJURE_TRY_ASSIGN(const scene::prefab_diff changes, scene::prefab::diff(scene, root));
+        const ecs::component_registry &registry = scene.world().registry();
+        const scene::scene_component_ids &ids = scene.ids();
+        // The registered names of what revert keeps on the root.
+        const std::array<core::string_id, 3> kept = {
+            registry.info(ids.name).name,
+            registry.info(ids.localTransform).name,
+            registry.info(ids.parent).name,
+        };
+        u32 count = 0;
+        for (const scene::entity_diff &entry : changes.entries) {
+            if (entry.kind != scene::entity_diff_kind::MODIFIED) {
+                ++count;
+                continue;
+            }
+            for (const core::string_id component : entry.components) {
+                const bool keptOnRoot = entry.instanceEntity == root &&
+                  std::find(kept.begin(), kept.end(), component) != kept.end();
+                if (!keptOnRoot) {
+                    ++count;
+                }
+            }
+        }
+        return count;
+    }
+
     core::result<ecs::entity> apply_restore_inverse(scene::scene &scene, const command_inverse &inverse) {
         const core::json::value args = inverse.args.root();
         ecs::entity parent = ecs::NULL_ENTITY;
@@ -425,6 +468,99 @@ namespace conjure::editor::support {
         const core::json::value indexValue = args["index"];
         const u32 index = indexValue.is_integer() ? static_cast<u32>(indexValue.as_u64()) : scene::APPEND_CHILD;
         return restore_subtree(scene, args["archive"], parent, index);
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Component paths
+
+    ecs::component_id qualified_component(const ecs::component_registry &registry, reflection_path &path) {
+        const std::span<const path_segment> segments = path.segments();
+        for (usize count = segments.size(); count >= 2; --count) {
+            std::string candidate = "";
+            bool indexed = false;
+            for (usize index = 0; index < count; ++index) {
+                indexed = indexed || segments[index].index.has_value();
+                if (index > 0) {
+                    candidate += '.';
+                }
+                candidate += segments[index].name;
+            }
+            if (indexed) {
+                continue;
+            }
+            const ecs::component_id found = registry.find(core::string_id(candidate));
+            if (found.is_valid() && path.merge_component(count)) {
+                return found;
+            }
+        }
+        return ecs::component_id{};
+    }
+
+    core::result<resolved_path> resolve_path(
+      editor_context &context,
+      std::string_view pathText,
+      core::json::document *outDetails
+    ) {
+        resolved_path resolved = {};
+        CONJURE_TRY_ASSIGN(resolved.path, reflection_path::parse(pathText));
+        // A full registered name wins over an alias, short-name or suffix reading of its first segment, as in
+        // resolve_component_type's exact-first rule: "transform.rig.weight" with a registered "transform.rig" is
+        // that type's field, not a field of the transform alias.
+        const ecs::component_id qualified = qualified_component(context.components(), resolved.path);
+        if (qualified.is_valid()) {
+            resolved.component = qualified;
+        } else {
+            core::json::document details = core::json::document::object();
+            core::result<ecs::component_id> component =
+              access::resolve_component_type(context.components(), resolved.path.component(), &details);
+            if (!component.has_value() && outDetails != nullptr) {
+                *outDetails = std::move(details);
+            }
+            CONJURE_TRY_ASSIGN(resolved.component, std::move(component));
+        }
+        CONJURE_TRY_ASSIGN(
+          resolved.reference,
+          resolved.path.resolve(access::reflection_of(context.components(), resolved.component))
+        );
+        resolved.typeName = access::component_name(context.components(), resolved.component);
+        return resolved;
+    }
+
+    core::result<resolved_path> resolve_path(command_invocation &invocation, std::string_view pathText) {
+        return resolve_path(invocation.context, pathText, &invocation.errorDetails);
+    }
+
+    namespace {
+        // The members of a script entry that hold the state of a running script (is_script_runtime_state).
+        constexpr std::array<std::string_view, 2> SCRIPT_RUNTIME_STATE = {"started", "created"};
+    }
+
+    bool is_script_runtime_state(std::string_view key) noexcept {
+        return std::ranges::find(SCRIPT_RUNTIME_STATE, key) != SCRIPT_RUNTIME_STATE.end();
+    }
+
+    void strip_script_runtime_state(std::string_view component, core::json::document &value) {
+        // Spelled here: the editor builds without the scripting module as well.
+        constexpr std::string_view SCRIPT_COMPONENT_NAME = "conjure.scripting.script_component";
+        if (component != SCRIPT_COMPONENT_NAME) {
+            return;
+        }
+        const core::json::value scripts = value.root()["scripts"];
+        if (!scripts.is_array()) {
+            return;
+        }
+        core::json::document cleaned = core::json::document::array();
+        for (const core::json::value item : scripts) {
+            core::json::document copy = core::json::document::from_value(item);
+            if (copy.root().is_object()) {
+                for (const std::string_view key : SCRIPT_RUNTIME_STATE) {
+                    copy.erase(key);
+                }
+            }
+            cleaned.push_back(copy);
+        }
+        value.set("scripts", cleaned);
     }
 
     /*===========================================================================*/

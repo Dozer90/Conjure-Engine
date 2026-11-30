@@ -55,7 +55,8 @@ namespace {
     /// Runs conjure_editor. The executable remembers trusted projects in the per-user trust store unless
     /// --trust-store names another file, so every run that names none gets a store of its own in a scratch folder:
     /// no case reads or writes the store of whoever runs the tests. A case that opens a project passes
-    /// --trust-project itself (04_editor.md D27).
+    /// --trust-project itself (04_editor.md D27). Every run also gets a --user-config folder of its own, so it never
+    /// reads the user's real settings.
     /// </summary>
     core::process_result run_editor(
       const std::vector<std::string> &arguments,
@@ -63,6 +64,7 @@ namespace {
       const std::filesystem::path &workingDirectory = {}
     ) {
         const testing::temp_directory trustStore = {};
+        const testing::temp_directory userConfig = {};
         core::process_desc desc = {};
         desc.executable = CONJURE_EDITOR_EXECUTABLE;
         desc.arguments = arguments;
@@ -70,6 +72,8 @@ namespace {
             desc.arguments.emplace_back(TRUST_STORE_FLAG);
             desc.arguments.push_back(path_argument(trustStore.file("trusted_projects.json")));
         }
+        desc.arguments.emplace_back("--user-config");
+        desc.arguments.push_back(path_argument(userConfig.path()));
         desc.timeoutSeconds = timeoutSeconds;
         desc.workingDirectory = workingDirectory;
         core::result<core::process_result> result = core::process::run(desc);

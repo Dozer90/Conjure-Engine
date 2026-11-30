@@ -1,0 +1,87 @@
+#pragma once
+
+#include "editor_test_support.h"
+
+#include "conjure/core/math.h"
+#include "conjure/core/types.h"
+#include "conjure/editor/theme.h"
+#include "conjure/editor/ui/editor_panel.h"
+#include "conjure/editor/ui/imgui_frame_scope.h"
+
+#include <imgui.h>
+
+#include <initializer_list>
+#include <string>
+#include <string_view>
+#include <variant>
+
+// Helpers of the panel tests that work a panel without a mouse: one frame of a panel in a window pinned at the
+// origin, the ImGui id of a widget computed from the ID scopes the panel pushes, a click through
+// ImGui::ActivateItemByID, the vertices a window drew in one colour, and the text a frame showed.
+
+namespace editor_ui_test {
+
+    /// <summary>
+    /// One ID scope on the way to a widget: a string (PushID of text, a tree node's label) or an int (PushID(int)).
+    /// </summary>
+    using id_part = std::variant<std::string_view, int>;
+
+    /// <summary>
+    /// The size of the window draw_panel pins at the origin; the scope's display must hold it.
+    /// </summary>
+    inline constexpr ImVec2 PANEL_SIZE = ImVec2(560.0f, 1400.0f);
+
+    /// <summary>
+    /// The display size of a scope that holds PANEL_SIZE.
+    /// </summary>
+    [[nodiscard]] conjure::math::vec2 display_size() noexcept;
+
+    /// <summary>
+    /// update() and one frame of the panel in a window pinned at the origin with PANEL_SIZE.
+    /// </summary>
+    void draw_panel(
+      editor_test::headless_editor &editor,
+      conjure::editor::ui::editor_panel &panel,
+      conjure::editor::ui::imgui_frame_scope &scope
+    );
+
+    /// <summary>
+    /// The id of the widget 'label' inside the window 'window' after the ID scopes 'parts'.
+    /// </summary>
+    [[nodiscard]] ImGuiID item_id(std::string_view window, std::initializer_list<id_part> parts, const char *label);
+
+    /// <summary>
+    /// Clicks a widget by id (ImGui::ActivateItemByID) on the next frame of the panel, then draws one more frame so
+    /// the activation ends.
+    /// </summary>
+    void activate(
+      editor_test::headless_editor &editor,
+      conjure::editor::ui::editor_panel &panel,
+      conjure::editor::ui::imgui_frame_scope &scope,
+      ImGuiID id
+    );
+
+    /// <summary>
+    /// Opens or closes a tree node of a window for the next frame (its stored state).
+    /// </summary>
+    void set_tree_open(std::string_view window, ImGuiID id, bool open);
+
+    /// <summary>
+    /// Vertices of the last frame in exactly this colour, over the window and its child windows.
+    /// </summary>
+    [[nodiscard]] conjure::usize vertices_coloured(std::string_view window, ImU32 colour);
+
+    /// <summary>
+    /// A theme colour as ImGui packs it.
+    /// </summary>
+    [[nodiscard]] ImU32 packed(const conjure::editor::theme_colour &colour) noexcept;
+
+    /// <summary>
+    /// The text one frame of the panel shows (ImGui's log capture), as draw_panel draws it.
+    /// </summary>
+    [[nodiscard]] std::string shown_text(
+      editor_test::headless_editor &editor,
+      conjure::editor::ui::editor_panel &panel,
+      conjure::editor::ui::imgui_frame_scope &scope
+    );
+}

@@ -1,32 +1,474 @@
 #include "conjure/editor/ui/panels/inspector_panel.h"
 
+#include "editor/core/commands/command_support.h"
 #include "editor/core/component_access.h"
-#include "editor/ui/ui_support.h"
+#include "editor/ui/display_text.h"
+#include "editor/ui/ui_common.h"
 
-#include "conjure/editor/entity_ref.h"
+#include "conjure/editor/kit/kit.h"
+#include "conjure/editor/log_category.h"
+#include "conjure/editor/persist_list.h"
+#include "conjure/editor/play_controller.h"
+#include "conjure/editor/play_edit_log.h"
 #include "conjure/editor/selection_set.h"
 
+#include "conjure/assets/asset_database.h"
+#include "conjure/scene/components.h"
 #include "conjure/scene/hierarchy.h"
+#include "conjure/scene/scene_manager.h"
+#include "conjure/scene/scene_snapshot.h"
 
-#include <imgui.h>
-#include <misc/cpp/imgui_stdlib.h>
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/scripting/script_component.h"
+#endif
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <format>
+#include <initializer_list>
+#include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
 
+// The inspector, drawn with the widget kit alone (docs/design/04b_editor_widget_kit.md 3.16.3, 3.16.5, 3.16.11).
+
 namespace conjure::editor::ui {
 
     namespace {
+        using kit::pin_state;
+
+        /*-------------------------------------------------------------------*/
+        // Geometry and texts
+
+        // The entity block's padding above and below its lines (3.16.3: 10 10 8), in pixels at 100 %; its sides are
+        // metric::PAD_CONTROL and the gap between its lines metric::GAP_ROW.
+        constexpr f32 ENTITY_BLOCK_TOP = 10.0f;
+        constexpr f32 ENTITY_BLOCK_BOTTOM = 8.0f;
+
+        // Add component's wrapper padding, above and below its button (3.16.3: 12 10).
+        constexpr f32 ADD_COMPONENT_PADDING = 12.0f;
+
+        // How wide the Add component menu's filter is, in pixels at 100 % (the menu's rows follow it).
+        constexpr f32 ADD_FILTER_WIDTH = 240.0f;
+
+        // The key Add component's reserved space is recorded under (the entity block's is the header's
+        // inspector_panel::ENTITY_BLOCK_KEY, which reveals and tests name).
+        constexpr std::string_view ADD_COMPONENT_BLOCK_KEY = "#add_component";
+
+        constexpr std::string_view CHANGED_TEXT =
+          "Changed during play: Stop puts back the value of before play unless it is pinned.";
+        constexpr std::string_view CREATED_IN_PLAY_TEXT = "Created during play: a pin keeps the whole entity.";
+
         /// <summary>
-        /// The short name of a registered component ("local_transform" of "conjure.scene.local_transform"), for the
-        /// header only: the commands get the registered name, which an alias or another type's suffix cannot shadow.
+        /// A pin's tooltip (and accessible name) for each pin_state of one kind of target, indexed by the state.
         /// </summary>
-        [[nodiscard]] std::string short_name(std::string_view registered) {
-            const usize dot = registered.rfind('.');
-            return std::string(dot == std::string_view::npos ? registered : registered.substr(dot + 1));
+        using pin_texts = std::array<std::string_view, 4>;
+
+        constexpr pin_texts VALUE_PIN_TEXTS = {
+            "Pin: keep this value as it is when play stops.",
+            "Pinned: this value is kept when play stops. Click to unpin.",
+            "Kept when play stops by a wider pin; unpin that one to change it.",
+            "Pins inside keep part of this value. Click to keep all of it.",
+        };
+        constexpr pin_texts COMPONENT_PIN_TEXTS = {
+            "Pin: keep the whole component as it is when play stops.",
+            "Pinned: the whole component is kept when play stops. Click to unpin.",
+            "Kept when play stops by a wider pin; unpin that one to change it.",
+            "Pins inside keep part of the whole component. Click to keep all of it.",
+        };
+        constexpr pin_texts SCRIPT_PIN_TEXTS = {
+            "Pin: keep this script's values as they are when play stops.",
+            "Pinned: this script's values are kept when play stops. Click to unpin.",
+            "Kept when play stops by a wider pin; unpin that one to change it.",
+            "Pins inside keep part of this script's values. Click to keep all of them.",
+        };
+        constexpr pin_texts ENTITY_PIN_TEXTS = {
+            "Pin: keep the whole entity as it is when play stops.",
+            "Pinned: the whole entity is kept when play stops. Click to unpin.",
+            "Kept when play stops by a wider pin; unpin that one to change it.",
+            "Pins inside keep part of the whole entity. Click to keep all of it.",
+        };
+
+        [[nodiscard]] std::string_view pin_text(const pin_texts &texts, pin_state state) noexcept {
+            const usize index = static_cast<usize>(state);
+            return index < texts.size() ? texts[index] : texts[0];
+        }
+
+        /// <summary>
+        /// A constant given at 100 % in pixels at the tokens' scale, rounded to whole pixels as the metrics are.
+        /// </summary>
+        [[nodiscard]] f32 scaled_px(f32 base, const kit::token_set &tokens) noexcept {
+            return std::round(base * tokens.scale);
+        }
+
+        /// <summary>
+        /// The kit icon of a component's section: the transform's, the sprite's, a script's and the camera's; none for
+        /// the others (no glyph exists for them yet, 3.16.6).
+        /// </summary>
+        [[nodiscard]] std::string_view icon_of(std::string_view registered) noexcept {
+            const std::string_view name = display::component_name(registered);
+            if (name == "local_transform") {
+                return "component.transform";
+            }
+            if (name == "sprite") {
+                return "component.sprite";
+            }
+            if (name == "script_component") {
+                return "component.script";
+            }
+            if (name == "camera") {
+                return "entity.camera";
+            }
+            return {};
+        }
+
+        /// <summary>
+        /// A script class's namespace, the tag of its section ("Game" of "Game.CellBehaviour"); "" without one.
+        /// </summary>
+        [[nodiscard]] std::string_view class_namespace(std::string_view className) noexcept {
+            const usize dot = className.rfind('.');
+            return dot == std::string_view::npos ? std::string_view() : className.substr(0, dot);
+        }
+
+        /// <summary>
+        /// Lines stacked down a block at explicit rectangles (take), and the kit's layout host for a widget measured
+        /// in it (place: a banner across the block).
+        /// </summary>
+        class block_lines final : public kit::layout_host {
+            private:
+                f32 mLeft = 0.0f;
+                f32 mRight = 0.0f;
+                f32 mCursor = 0.0f;
+                f32 mGap = 0.0f;
+
+            public:
+                block_lines(f32 left, f32 right, f32 top, f32 gap) :
+                    mLeft(left),
+                    mRight(std::max(left, right)),
+                    mCursor(top),
+                    mGap(gap) {}
+
+                ~block_lines() override = default;
+
+            public:
+                /// <summary>
+                /// The next line, 'height' tall across the block; the next one starts the gap below it.
+                /// </summary>
+                [[nodiscard]] kit::rect take(f32 height) {
+                    const kit::rect line{math::vec2(mLeft, mCursor), math::vec2(mRight, mCursor + height)};
+                    mCursor += height + mGap;
+                    return line;
+                }
+
+                [[nodiscard]] kit::rect place(const math::vec2 &size) override {
+                    kit::rect line = take(std::max(0.0f, size.y));
+                    if (size.x > 0.0f && size.x < line.width()) {
+                        line.max.x = line.min.x + size.x;
+                    }
+                    return line;
+                }
+        };
+
+        /// <summary>
+        /// A passive widget of the kit at 'bounds' that takes no hover and no focus: it reserves the space of a block
+        /// drawn at explicit rectangles (the layout cursor ends below it) and records it under its key.
+        /// </summary>
+        void reserve_block(std::string_view key, const kit::rect &bounds) {
+            kit::widget_options options = {};
+            options.kind = kit::widget_kind::CONTAINER;
+            options.interactive = false;
+            options.hoverable = false;
+            options.focusable = false;
+            kit::widget_scope scope(key, bounds, options);
+            scope.describe(
+              kit::colour_token::CLEAR,
+              kit::colour_token::CLEAR,
+              kit::colour_token::CLEAR,
+              kit::type_role::BODY
+            );
+        }
+
+        /// <summary>
+        /// The Entity pin button (the mockup's Entity button, a compact value button with its pin): plain with the
+        /// outline pin while nothing keeps the whole entity (pins inside it included, as the mockup draws it), in the
+        /// persist tone while its own pin or an ancestor's with children keeps it, its pin filled for its own.
+        /// </summary>
+        [[nodiscard]] kit::button_props entity_pin_props(pin_state state) noexcept {
+            const bool lit = state == pin_state::PINNED || state == pin_state::COVERED;
+            return kit::button_props{
+              .label = "Entity",
+              .icon = state == pin_state::PINNED ? "persist.pin" : "persist.pin.outline",
+              .emphasis = lit ? kit::tone::PERSIST : kit::tone::NONE,
+              .iconSize = kit::metric::PIN_ICON,
+              .compact = true,
+            };
+        }
+
+        /// <summary>
+        /// The Layer slot: a compact ghost dropdown on the guid's line ("Layer: Default"), open while its list is.
+        /// </summary>
+        [[nodiscard]] kit::button_props layer_props(std::string_view label, bool open) noexcept {
+            return kit::button_props{
+              .label = label,
+              .look = kit::button_look::GHOST,
+              .height = kit::control_height::TINY,
+              .dropdown = true,
+              .compact = true,
+              .open = open,
+            };
+        }
+
+        /*-------------------------------------------------------------------*/
+        // Pins
+
+        /// <summary>
+        /// True when 'pointer' is 'prefix' or lies below it ("/position/0" below "/position").
+        /// </summary>
+        [[nodiscard]] bool pointer_within(std::string_view pointer, std::string_view prefix) noexcept {
+            if (!pointer.starts_with(prefix)) {
+                return false;
+            }
+            return pointer.size() == prefix.size() || pointer[prefix.size()] == '/';
+        }
+
+        /// <summary>
+        /// True when 'ancestor' is a strict ancestor of 'entity'.
+        /// </summary>
+        [[nodiscard]] bool is_below(const scene::scene &scene, ecs::entity entity, ecs::entity ancestor) noexcept {
+            ecs::entity current = scene.tree().parent_of(entity);
+            for (u32 depth = 0; !current.is_null() && depth < scene::MAX_HIERARCHY_DEPTH; ++depth) {
+                if (current == ancestor) {
+                    return true;
+                }
+                current = scene.tree().parent_of(current);
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// What the play session keeps of an entity: PINNED by an entity pin of its own, COVERED by an ancestor's pin
+        /// with children, PARTIAL by pins on its components or fields, OFF otherwise.
+        /// </summary>
+        [[nodiscard]] pin_state entity_pin_state(editor_context &context, const core::uuid &guid) {
+            const std::span<const persist_entry> entries = context.play().persisted().entries();
+            const scene::scene &scene = context.scene();
+            const ecs::entity entity = scene.find_guid(guid);
+            bool partial = false;
+            for (const persist_entry &entry : entries) {
+                if (entry.entity == guid) {
+                    if (entry.scope == persist_scope::ENTITY) {
+                        return pin_state::PINNED;
+                    }
+                    partial = true;
+                }
+            }
+            for (const persist_entry &entry : entries) {
+                if (entry.scope != persist_scope::ENTITY || !entry.children || entry.entity == guid) {
+                    continue;
+                }
+                const ecs::entity root = scene.find_guid(entry.entity);
+                if (!root.is_null() && !entity.is_null() && is_below(scene, entity, root)) {
+                    return pin_state::COVERED;
+                }
+            }
+            return partial ? pin_state::PARTIAL : pin_state::OFF;
+        }
+
+        [[nodiscard]] pin_state component_pin_state(
+          editor_context &context,
+          const core::uuid &guid,
+          pin_state entityState,
+          std::string_view component
+        ) {
+            if (entityState == pin_state::PINNED || entityState == pin_state::COVERED) {
+                return pin_state::COVERED;
+            }
+            bool partial = false;
+            for (const persist_entry &entry : context.play().persisted().entries()) {
+                if (entry.entity != guid || entry.component != component) {
+                    continue;
+                }
+                if (entry.scope == persist_scope::COMPONENT) {
+                    return pin_state::PINNED;
+                }
+                partial = true;
+            }
+            return partial ? pin_state::PARTIAL : pin_state::OFF;
+        }
+
+        [[nodiscard]] pin_state field_pin_state(
+          editor_context &context,
+          const core::uuid &guid,
+          pin_state componentState,
+          std::string_view component,
+          std::string_view pointer
+        ) {
+            if (componentState == pin_state::PINNED || componentState == pin_state::COVERED) {
+                return pin_state::COVERED;
+            }
+            pin_state state = pin_state::OFF;
+            for (const persist_entry &entry : context.play().persisted().entries()) {
+                if (entry.entity != guid || entry.scope != persist_scope::FIELD || entry.component != component) {
+                    continue;
+                }
+                if (entry.pointer == pointer) {
+                    return pin_state::PINNED;
+                }
+                if (pointer_within(pointer, entry.pointer)) {
+                    state = pin_state::COVERED;
+                } else if (state == pin_state::OFF && pointer_within(entry.pointer, pointer)) {
+                    state = pin_state::PARTIAL;
+                }
+            }
+            return state;
+        }
+
+        void pin_or_warn(editor_context &context, persist_request request) {
+            request.clientId = 0;
+            const core::result<persist_pin_result> pinned = context.play().pin(request);
+            if (!pinned.has_value()) {
+                CONJURE_LOG_WARN(LOG_EDITOR, "ui: pin failed: {}", support::error_text(pinned.get_error()));
+            }
+        }
+
+        void unpin_or_warn(editor_context &context, const persist_unpin_request &request) {
+            const core::result<usize> removed = context.play().unpin(request);
+            if (!removed.has_value()) {
+                CONJURE_LOG_WARN(LOG_EDITOR, "ui: unpin failed: {}", support::error_text(removed.get_error()));
+            }
+        }
+
+        /// <summary>
+        /// Pins what 'state' says is not pinned yet, or unpins it: a FIELD pin at 'path' when it is not empty, else a
+        /// COMPONENT pin of 'component' when that is not empty, else the ENTITY pin. A COVERED target is never pressed.
+        /// </summary>
+        void toggle_pin(
+          editor_context &context,
+          const core::uuid &guid,
+          pin_state state,
+          std::string_view component,
+          std::string_view path
+        ) {
+            if (state == pin_state::COVERED) {
+                return;
+            }
+            if (state == pin_state::PINNED) {
+                persist_unpin_request request = {};
+                request.entity = guid;
+                request.component = path.empty() ? std::string(component) : std::string();
+                request.path = std::string(path);
+                unpin_or_warn(context, request);
+                return;
+            }
+            persist_request request = {};
+            request.entity = context.scene().find_guid(guid);
+            request.component = path.empty() ? std::string(component) : std::string();
+            request.path = std::string(path);
+            pin_or_warn(context, std::move(request));
+        }
+
+        /// <summary>
+        /// True for the entity's own components: its name, guid, parent link, disabled tag and layer, and the prefab
+        /// markers. The entity block (name, guid, enabled, layer), the prefab banner and the Hierarchy show what they
+        /// hold.
+        /// </summary>
+        [[nodiscard]] bool entity_level_component(const scene::scene &scene, ecs::component_id id) noexcept {
+            const scene::scene_component_ids &ids = scene.ids();
+            return id == ids.name || id == ids.guid || id == ids.parent || id == ids.disabled || id == ids.layer ||
+              id == ids.prefabInstance || id == ids.prefabLink;
+        }
+
+        /// <summary>
+        /// True for the components a COMPONENT or FIELD pin can keep (persist_list refuses the others): not the guid,
+        /// the parent link or the disabled tag, which belong to the entity, and only editable types.
+        /// </summary>
+        [[nodiscard]] bool pinnable_component(const scene::scene &scene, ecs::component_id id) noexcept {
+            const scene::scene_component_ids &ids = scene.ids();
+            if (id == ids.guid || id == ids.parent || id == ids.disabled) {
+                return false;
+            }
+            const ecs::component_registry &registry = scene.world().registry();
+            return registry.is_registered(id) && access::is_editable(registry.info(id));
+        }
+
+        /*-------------------------------------------------------------------*/
+        // Change markers
+
+        /// <summary>
+        /// True when the live component differs from the snapshot of play.start, or did not exist then (the entity or
+        /// the component is new in play).
+        /// </summary>
+        [[nodiscard]] bool differs_from_snapshot(
+          editor_context &context,
+          std::string_view component,
+          const core::json::document &live,
+          const std::optional<core::json::document> &before
+        ) {
+            return !before.has_value() || !same_as_edited(context, component, live.root(), before->root());
+        }
+
+        /// <summary>
+        /// True when play changed the value at 'pointer' of the live component (changed_from_edited), and for every
+        /// value of a component without a snapshot: it is new in play. An open section's header leaves the dot to its
+        /// rows (3.16.12), so they say it.
+        /// </summary>
+        [[nodiscard]] bool field_changed(
+          editor_context &context,
+          std::string_view component,
+          const core::json::document &live,
+          const std::optional<core::json::document> &before,
+          std::string_view pointer
+        ) {
+            return !before.has_value() || changed_from_edited(context, component, live, *before, pointer);
+        }
+
+        /// <summary>
+        /// True for a property path a FIELD pin can keep. A script entry's class, hash and started and created flags
+        /// are not values: only its fields are (the path ".scripts[i].fields" and below).
+        /// </summary>
+        [[nodiscard]] bool pinnable_field(std::string_view component, std::string_view pointer) noexcept {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            if (component != scripting::SCRIPT_COMPONENT_NAME) {
+                return true;
+            }
+            constexpr std::string_view SCRIPTS = "/scripts/";
+            if (!pointer.starts_with(SCRIPTS)) {
+                return false;
+            }
+            const std::string_view rest = pointer.substr(SCRIPTS.size());
+            const usize slash = rest.find('/');
+            if (slash == 0 || slash == std::string_view::npos) {
+                return false;
+            }
+            return pointer_within(rest.substr(slash), "/fields");
+#else
+            (void) component;
+            (void) pointer;
+            return true;
+#endif
+        }
+
+        /// <summary>
+        /// The asset path of a prefab instance's prefab as people read it ("prefabs/cell" of
+        /// "prefabs/cell.prefab.json"), or its guid shortened where the asset database does not know it.
+        /// </summary>
+        [[nodiscard]] std::string prefab_text(editor_context &context, const core::uuid &prefab) {
+            constexpr std::string_view EXTENSION = ".prefab.json";
+            if (const assets::asset_database *database = context.asset_database(); database != nullptr) {
+                if (const std::optional<assets::asset_record> record = database->find(prefab); record.has_value()) {
+                    std::string_view path = record->relativePath;
+                    if (path.ends_with(EXTENSION)) {
+                        path.remove_suffix(EXTENSION.size());
+                    }
+                    if (!path.empty()) {
+                        return std::string(path);
+                    }
+                }
+            }
+            return display::short_guid(prefab.to_string());
         }
     }
 
@@ -36,99 +478,773 @@ namespace conjure::editor::ui {
 
     inspector_panel::~inspector_panel() = default;
 
-    void inspector_panel::draw_contents(editor_context &context) {
+    void inspector_panel::decorate(editor_context &context, kit::panel_shell &shell) {
+        (void) context;
+        shell.set_flush(true);
+    }
+
+    void inspector_panel::draw_contents(editor_context &context, kit::panel_shell &shell) {
         mComponentsDrawn = 0;
+        mFieldsMarked = 0;
+        // A draw that shows no entity marks nothing: changed_in_play() answers for the last draw, and the next entity
+        // drawn starts a new key.
+        const auto forget_markers = [this]() {
+            mMarkers.clear();
+            mMarkerEntity = {};
+        };
+        if (kit::current() == nullptr) {
+            forget_markers();
+            return;
+        }
+        // A stock ImGui widget here would show the canary (3.16.7): the inspector draws with the kit alone.
+        const kit::stock_canary_scope canary;
+        // Its edits are the Inspector's: the Persist panel's "Changed by" names it (play_edit_log.h).
+        const edit_origin_scope inspectorEdits(context.play(), edit_origin::INSPECTOR);
+        if (!shell.begin_content()) {
+            return;
+        }
+        const auto show_nothing = [&](std::string_view hint) {
+            forget_markers();
+            (void) kit::empty_state("empty", {.text = hint});
+        };
         if (!context.has_scene()) {
-            support::hint_text("No scene open.");
+            show_nothing("No scene open.");
             return;
         }
         const core::uuid primary = context.selection().primary();
         if (primary.is_null()) {
-            support::hint_text("Nothing selected.");
+            show_nothing("Nothing selected.");
             return;
         }
         scene::scene &scene = context.scene();
         const ecs::entity entity = scene.find_guid(primary);
         if (entity.is_null()) {
-            support::hint_text("The selected entity no longer exists.");
+            show_nothing("The selected entity no longer exists.");
             return;
         }
-        if (context.selection().size() > 1) {
-            const std::string note = std::format(
-              "{} entities selected; showing the first.",
-              context.selection().size()
-            );
-            ImGui::TextDisabled("%s", note.c_str());
-        }
-        draw_entity_header(context, primary);
-        ImGui::Separator();
+        refresh_marker_key(context, primary);
+        // The rows keep their pin column only while pins can exist (3.13): while playing or paused.
+        kit::property_grid grid(GRID_KEY, {.reveal = &mReveal, .pinColumn = !context.play().is_editing()});
+        draw_entity_block(context, grid, primary);
+        // The components the entity was given first (the mockup's Transform, Sprite and script, 3.16.3), then its own
+        // ones (name, guid, parent, disabled, layer, prefab markers): the entity block, the banner and the Hierarchy
+        // show those, so the panel opens on the others, and they stay sections below, collapsed until opened,
+        // editable and pinnable as before (the mockup shows none of them).
         const std::vector<ecs::component_id> components = access::components_of(scene.world(), entity);
-        for (const ecs::component_id id : components) {
-            const std::string registered = access::component_name(context.components(), id);
-            ImGui::PushID(registered.c_str());
-            draw_component(context, primary, registered);
-            ImGui::PopID();
-            ++mComponentsDrawn;
+        for (const bool entityLevel : {false, true}) {
+            for (const ecs::component_id id : components) {
+                if (entity_level_component(scene, id) != entityLevel) {
+                    continue;
+                }
+                const std::string registered = access::component_name(context.components(), id);
+                draw_component(context, grid, primary, registered, !entityLevel);
+                ++mComponentsDrawn;
+            }
         }
-        ImGui::Separator();
-        draw_add_component(context, primary);
+        draw_add_component(context, grid, primary);
     }
 
-    void inspector_panel::draw_entity_header(editor_context &context, const core::uuid &guid) {
+    void inspector_panel::reveal_pin(const persist_entry &entry) {
+        if (entry.scope == persist_scope::ENTITY) {
+            mReveal.request(ENTITY_BLOCK_KEY);
+            return;
+        }
+        const std::string section = section_key(entry.component, entry.pointer);
+        if (entry.scope == persist_scope::COMPONENT) {
+            mReveal.request(section);
+            return;
+        }
+        // A pin of a script's entry or of all its fields is its section's (its header); every other field its row, and
+        // a part of a value (an agent's "transform.position.x", "/position/0") the row drawing that value whole, which
+        // the grid finds by the pointer's prefix (kit::property_row).
+        std::string_view row = entry.pointer;
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        const bool script = entry.component == scripting::SCRIPT_COMPONENT_NAME;
+        if (script && entry.pointer.find("/fields/") == std::string::npos) {
+            row = {};
+        }
+#endif
+        mReveal.request(section, row);
+    }
+
+    std::string inspector_panel::section_key(std::string_view component, std::string_view pointer) {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        if (component == scripting::SCRIPT_COMPONENT_NAME) {
+            constexpr std::string_view SCRIPTS = "/scripts/";
+            usize index = 0;
+            if (pointer.starts_with(SCRIPTS)) {
+                const std::string_view rest = pointer.substr(SCRIPTS.size());
+                const std::string_view digits = rest.substr(0, rest.find('/'));
+                const bool number = !digits.empty() && std::all_of(digits.begin(), digits.end(), [](char digit) {
+                    return digit >= '0' && digit <= '9';
+                });
+                if (number) {
+                    for (const char digit : digits) {
+                        index = index * 10 + static_cast<usize>(digit - '0');
+                    }
+                }
+            }
+            return std::format("{}[{}]", component, index);
+        }
+#else
+        (void) pointer;
+#endif
+        return std::string(component);
+    }
+
+    std::string inspector_panel::layer_text(editor_context &context, u8 layer) {
+        const core::string_id name = context.scene_manager().layers().name(layer);
+        if (name.is_null()) {
+            return std::format("Layer: {}", layer);
+        }
+        return std::format("Layer: {}", name.view());
+    }
+
+    bool inspector_panel::changed_in_play(std::string_view component) const noexcept {
+        for (const component_marker &marker : mMarkers) {
+            if (marker.component == component) {
+                return marker.changed;
+            }
+        }
+        return false;
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Private methods
+
+    void inspector_panel::draw_entity_block(editor_context &context, kit::property_grid &grid, const core::uuid &guid) {
+        kit::kit_context &kit = kit::require_kit();
+        const kit::token_set &tokens = kit.tokens();
+        const kit::text_metrics &metrics = kit.metrics();
         scene::scene &scene = context.scene();
         const ecs::entity entity = scene.find_guid(guid);
+        const bool playing = !context.play().is_editing();
         const std::string guidText = guid.to_string();
-        const std::string currentName = std::string(scene.name_of(entity).view());
-        if (!ImGui::IsAnyItemActive() || mNameBuffer.empty()) {
-            mNameBuffer = currentName;
+
+        // What the block shows, so its height is known before it is drawn (its highlight goes behind it).
+        const usize selected = context.selection().size();
+        const std::string selectionNote = selected > 1 ?
+          std::format("{} entities selected; showing the one selected last.", selected) :
+          std::string();
+        const std::string guidLine = std::format("guid {}", guidText);
+        const scene::scene_snapshot *snapshot = context.play().snapshot();
+        // persist_list promotes any pin on an entity created in play to the whole entity: say so before the click.
+        const bool createdInPlay = playing && snapshot != nullptr && !snapshot->contains(guid);
+        std::string prefabPath = {};
+        if (!entity.is_null() && scene.world().has_raw(entity, scene.ids().prefabInstance)) {
+            if (const scene::prefab_instance *instance = scene.world().get<scene::prefab_instance>(entity);
+                instance != nullptr) {
+                prefabPath = prefab_text(context, instance->prefab.id());
+            }
         }
-        ImGui::SetNextItemWidth(-90.0f);
-        if (ImGui::InputText(
-          "##name",
-          &mNameBuffer,
-          ImGuiInputTextFlags_EnterReturnsTrue
-        ) && mNameBuffer != currentName) {
-            support::fire_command(
-              context,
-              "entity.rename",
-              core::json::object({{"entity", guidText}, {"name", mNameBuffer}})
-            );
+        // The banner: "Prefab", its path in the prefab's own colour (3.16.12: the accent mixed two hues in one banner
+        // in four themes), and the overrides Revert would drop, at its end, while there are any.
+        const std::optional<u32> overrides = prefabPath.empty() ? std::nullopt : override_count(context, guid);
+        const std::string overridesText = overrides.has_value() && *overrides > 0 ?
+          std::format("{} {}", *overrides, *overrides == 1 ? "override" : "overrides") :
+          std::string();
+        std::array<kit::overlay_span, 3> prefabSpans = {
+            kit::overlay_span{
+              .text = "Prefab",
+              .icon = "entity.prefab",
+              .role = kit::type_role::BODY,
+              .colour = kit::colour_token::STRONG,
+            },
+            kit::overlay_span{.text = prefabPath, .role = kit::type_role::MONO, .colour = kit::colour_token::PREFAB},
+            kit::overlay_span{
+              .text = overridesText,
+              .role = kit::type_role::BODY,
+              .colour = kit::colour_token::MUTED,
+              .trailing = true,
+            },
+        };
+        const usize prefabSpanCount = overridesText.empty() ? 2 : 3;
+        const std::span<const kit::overlay_span> shownSpans(prefabSpans.data(), prefabSpanCount);
+
+        const f32 gap = tokens.px(kit::metric::GAP_ROW);
+        const f32 side = tokens.px(kit::metric::PAD_CONTROL);
+        const f32 top = scaled_px(ENTITY_BLOCK_TOP, tokens);
+        const f32 bottom = scaled_px(ENTITY_BLOCK_BOTTOM, tokens);
+        const f32 caption = metrics.measure(kit::type_role::CAPTION, "Ag").y;
+        const f32 nameHeight = kit::height_of(kit::field_height::REGULAR, tokens);
+        const f32 guidHeight = metrics.measure(kit::type_role::MONO_SMALL, guidLine).y;
+        const f32 bannerHeight = kit::banner_height(kit::tone::PREFAB, shownSpans, metrics, tokens);
+        const f32 applyHeight = kit::height_of(kit::control_height::SMALL, tokens);
+        // The guid's line holds the Layer slot, a ghost dropdown as tall as a TINY control.
+        const f32 layerHeight = kit::height_of(kit::control_height::TINY, tokens);
+        const f32 guidLineHeight = std::max(guidHeight, layerHeight);
+        f32 content = nameHeight + gap + guidLineHeight;
+        if (!selectionNote.empty()) {
+            content += caption + gap;
         }
-        ImGui::SameLine();
-        bool enabled = scene.is_enabled(entity);
-        if (ImGui::Checkbox("Enabled", &enabled)) {
+        if (!prefabPath.empty()) {
+            content += gap + bannerHeight + gap + applyHeight;
+        }
+        if (createdInPlay) {
+            content += gap + caption;
+        }
+        const math::vec2 origin = kit::layout_cursor();
+        const kit::rect block{
+          math::vec2(grid.left(), origin.y),
+          math::vec2(grid.left() + grid.width(), origin.y + top + content + bottom),
+        };
+        // The reveal of an entity pin lights the block behind its parts, then the block takes its place in the grid.
+        (void) grid.reveal(ENTITY_BLOCK_KEY, block);
+        reserve_block(ENTITY_BLOCK_KEY, block);
+        // Its parts go at explicit rectangles: the layout cursor stays below the block whatever they do.
+        const kit::layout_guard below;
+        block_lines lines(block.min.x + side, block.max.x - side, block.min.y + top, gap);
+
+        if (!selectionNote.empty()) {
+            kit::label({selectionNote, kit::type_role::CAPTION, kit::colour_token::FAINT}, lines.take(caption));
+        }
+
+        // Row 1: the enabled checkbox, the name field and, while pins can exist, the Entity pin button.
+        const kit::rect row = lines.take(nameHeight);
+        const f32 box = tokens.px(kit::metric::CHECKBOX);
+        const kit::rect check = kit::rect::at(
+          math::vec2(row.min.x, kit::centre_in(row.min.y, row.height(), box)),
+          math::vec2(box, box)
+        );
+        const bool enabled = scene.is_enabled(entity);
+        if (kit::checkbox(ENABLED_KEY, {.checked = enabled, .name = "Enabled"}, check)) {
             support::fire_command(
               context,
               "entity.set_enabled",
-              core::json::object({{"entity", guidText}, {"enabled", enabled}})
+              core::json::object({{"entity", guidText}, {"enabled", !enabled}})
             );
         }
-        ImGui::TextDisabled("guid %s", guidText.c_str());
-        const std::string path = entity_ref::path_of(scene, entity);
-        ImGui::TextDisabled("path %s", path.c_str());
-        const ecs::entity parent = scene.tree().parent_of(entity);
-        if (!parent.is_null()) {
-            const std::string parentName = std::string(scene.name_of(parent).view());
-            ImGui::TextDisabled("parent %s", parentName.c_str());
+        (void) kit::tooltip(enabled ? "Enabled: click to switch the entity off" : "Off: click to switch the entity on");
+        // The pin button's place is known first, so the name ends before it; the name is submitted first, so Tab goes
+        // checkbox, name, pin, as they read from left to right.
+        f32 nameRight = row.max.x;
+        kit::rect pinButton = {};
+        if (playing) {
+            const f32 width = kit::measure(entity_pin_props(entity_pin_state(context, guid)), metrics, tokens).x;
+            pinButton = kit::rect{math::vec2(std::max(row.min.x, row.max.x - width), row.min.y), row.max};
+            nameRight = std::max(check.max.x + gap, pinButton.min.x - gap);
+        }
+        std::string name = std::string(scene.name_of(entity).view());
+        const kit::rect nameArea{math::vec2(check.max.x + gap, row.min.y), math::vec2(nameRight, row.max.y)};
+        const kit::text_field_props nameProps = {.role = kit::type_role::TITLE, .height = kit::field_height::REGULAR};
+        const kit::edit_result edited = kit::text_field(NAME_KEY, name, nameProps, nameArea);
+        if (edited.started) {
+            mNameEditEntity = guid;
+        }
+        if (edited.committed || edited.cancelled) {
+            // The name goes to the entity the edit began on (code sweep F525): another selected meanwhile (an agent,
+            // the Hierarchy) shows this one field too, and its name must not take the text typed for the first.
+            const core::uuid target = mNameEditEntity.is_null() ? guid : mNameEditEntity;
+            mNameEditEntity = {};
+            const ecs::entity renamed = scene.find_guid(target);
+            if (edited.committed && !renamed.is_null() && name != scene.name_of(renamed).view()) {
+                support::fire_command(
+                  context,
+                  "entity.rename",
+                  core::json::object({{"entity", target.to_string()}, {"name", name}})
+                );
+            }
+        }
+        if (playing) {
+            draw_entity_pin(context, guid, pinButton);
+        }
+
+        // Row 2: the guid, elided where the block is narrow, and the Layer slot at its end.
+        const kit::rect guidRow = lines.take(guidLineHeight);
+        const std::string layerLabel = layer_text(context, scene.layer_of(entity));
+        const f32 layerWidth = kit::measure(layer_props(layerLabel, false), metrics, tokens).x;
+        const kit::rect layerSlot{
+          math::vec2(std::max(guidRow.min.x, guidRow.max.x - layerWidth), guidRow.min.y),
+          guidRow.max,
+        };
+        const f32 guidTop = kit::centre_in(guidRow.min.y, guidRow.height(), guidHeight);
+        const kit::rect guidArea{
+          math::vec2(guidRow.min.x, guidTop),
+          math::vec2(std::max(guidRow.min.x, layerSlot.min.x - gap), guidTop + guidHeight),
+        };
+        kit::label({guidLine, kit::type_role::MONO_SMALL, kit::colour_token::MUTED}, guidArea);
+        draw_layer(context, guid, layerSlot);
+
+        if (!prefabPath.empty()) {
+            // The prefab banner, then Revert and Apply side by side. The mockup's Open is left out: the editor cannot
+            // open a prefab for editing.
+            {
+                kit::layout_host *previous = kit.host();
+                kit.set_host(&lines);
+                {
+                    kit::banner prefab("prefab", {.emphasis = kit::tone::PREFAB});
+                    for (const kit::overlay_span &span : shownSpans) {
+                        prefab.span(span);
+                    }
+                }
+                kit.set_host(previous);
+            }
+            const kit::rect actions = lines.take(applyHeight);
+            const f32 half = std::max(0.0f, (actions.width() - gap) * 0.5f);
+            const kit::rect revertSlot{actions.min, math::vec2(actions.min.x + half, actions.max.y)};
+            const kit::rect applySlot{math::vec2(actions.max.x - half, actions.min.y), actions.max};
+            {
+                // Nothing to drop: a known count of none. An unknown count (the prefab's asset not loaded) leaves it
+                // on, and prefab.revert loads the asset.
+                const bool nothing = overrides.has_value() && *overrides == 0;
+                const kit::disabled_scope none(nothing);
+                const kit::button_props revert = {
+                  .label = "Revert",
+                  .height = kit::control_height::SMALL,
+                  .fill = true,
+                };
+                if (kit::button(REVERT_PREFAB_KEY, revert, revertSlot)) {
+                    support::fire_command(context, "prefab.revert", core::json::object({{"entity", guidText}}));
+                }
+                (void) kit::tooltip(
+                  nothing ? "Nothing to revert: the instance is as its prefab has it" :
+                            "Put the instance back as its prefab has it, dropping its overrides"
+                );
+            }
+            const kit::button_props apply = {.label = "Apply", .height = kit::control_height::SMALL, .fill = true};
+            if (kit::button(APPLY_PREFAB_KEY, apply, applySlot)) {
+                support::fire_command(context, "prefab.apply", core::json::object({{"entity", guidText}}));
+            }
+            (void) kit::tooltip("Write this instance's changes back into its prefab");
+        }
+
+        if (createdInPlay) {
+            kit::label({CREATED_IN_PLAY_TEXT, kit::type_role::CAPTION, kit::colour_token::FAINT}, lines.take(caption));
         }
     }
 
-    void inspector_panel::draw_component(editor_context &context, const core::uuid &guid, std::string_view typeName) {
+    void inspector_panel::draw_entity_pin(editor_context &context, const core::uuid &guid, const kit::rect &bounds) {
+        const pin_state state = entity_pin_state(context, guid);
+        if (kit::button(ENTITY_PIN_KEY, entity_pin_props(state), bounds)) {
+            toggle_pin(context, guid, state, {}, {});
+        }
+        (void) kit::tooltip(pin_text(ENTITY_PIN_TEXTS, state));
+        // Its menu: a right click on the button, as ImGui's context menus open.
+        const kit::context_menu menu(ENTITY_PIN_MENU_KEY);
+        if (!menu.open()) {
+            return;
+        }
+        const pin_state now = entity_pin_state(context, guid);
+        const kit::menu_item_props withChildren = {
+          .label = PIN_WITH_CHILDREN_ITEM,
+          .enabled = now != pin_state::COVERED,
+        };
+        if (kit::menu_item(PIN_WITH_CHILDREN_ITEM, withChildren)) {
+            persist_request request = {};
+            request.entity = context.scene().find_guid(guid);
+            request.children = true;
+            pin_or_warn(context, std::move(request));
+        }
+        if (kit::menu_item(UNPIN_ENTITY_ITEM, {.label = UNPIN_ENTITY_ITEM, .enabled = now == pin_state::PINNED})) {
+            persist_unpin_request request = {};
+            request.entity = guid;
+            unpin_or_warn(context, request);
+        }
+        if (kit::menu_item(UNPIN_ALL_ITEM, {.label = UNPIN_ALL_ITEM, .enabled = now != pin_state::OFF})) {
+            persist_unpin_request request = {};
+            request.entity = guid;
+            request.all = true;
+            unpin_or_warn(context, request);
+        }
+    }
+
+    void inspector_panel::draw_layer(editor_context &context, const core::uuid &guid, const kit::rect &bounds) {
+        scene::scene &scene = context.scene();
+        const ecs::entity entity = scene.find_guid(guid);
+        const u8 current = scene.layer_of(entity);
+        const std::string label = layer_text(context, current);
+        if (kit::button(LAYER_KEY, layer_props(label, kit::is_popup_open(LAYER_LIST_KEY)), bounds)) {
+            kit::open_popup(LAYER_LIST_KEY);
+        }
+        (void) kit::tooltip("The entity's layer: a group for scripts and the editor, not what a camera draws");
+        if (!kit::is_popup_open(LAYER_LIST_KEY)) {
+            return;
+        }
+        // Every layer, by its name in the project's layer table, or by its index where the table names none.
+        const scene::layer_table &layers = context.scene_manager().layers();
+        std::array<std::string, scene::layer_table::LAYER_COUNT> names = {};
+        std::array<std::string, scene::layer_table::LAYER_COUNT> indices = {};
+        std::array<kit::list_row, scene::layer_table::LAYER_COUNT> rows = {};
+        for (u32 index = 0; index < scene::layer_table::LAYER_COUNT; ++index) {
+            const core::string_id name = layers.name(static_cast<u8>(index));
+            names[index] = name.is_null() ? std::format("Layer {}", index) : std::string(name.view());
+            indices[index] = std::format("{}", index);
+            rows[index] = kit::list_row{.text = names[index], .detail = indices[index]};
+        }
+        const kit::popup_list_props props = {.anchor = bounds, .selected = static_cast<usize>(current)};
+        const std::optional<usize> chosen = kit::popup_list(LAYER_LIST_KEY, rows, props);
+        if (!chosen.has_value() || *chosen == current || entity.is_null()) {
+            return;
+        }
+        // Through the component's own commands, so undo puts back the entity's layer component as it was: set where
+        // the entity has one, added where it has none (layer 0 then needs nothing).
+        const std::string guidText = guid.to_string();
+        if (scene.world().has_raw(entity, scene.ids().layer)) {
+            support::fire_command(
+              context,
+              "component.set",
+              core::json::object({{"entity", guidText}, {"path", "layer.index"}, {"value", static_cast<u32>(*chosen)}})
+            );
+            return;
+        }
+        support::fire_command(
+          context,
+          "component.add",
+          core::json::object({
+            {"entity", guidText},
+            {"type", "layer"},
+            {"value", core::json::object({{"index", static_cast<u32>(*chosen)}})},
+          })
+        );
+    }
+
+    std::optional<u32> inspector_panel::override_count(editor_context &context, const core::uuid &guid) {
+        // A diff of the instance against its asset reads every entity of both, so it is not run every frame: it is
+        // counted again for another instance or a new version of its asset (a reload changes it without a command),
+        // for a scene revision once that revision has held for a frame (a gizmo drag sends a command every frame),
+        // and while playing at most every OVERRIDE_RECOUNT_FRAMES simulated frames (the game moves values without a
+        // command). In between the count shown is the last one.
+        const scene::scene &scene = context.scene();
+        const ecs::entity root = scene.find_guid(guid);
+        const scene::prefab_instance *instance = root.is_null() ? nullptr :
+          scene.world().get<scene::prefab_instance>(root);
+        const u32 assetVersion = instance != nullptr ? instance->prefab.version() : 0;
+        const u64 revision = context.revision();
+        const u64 frame = context.play().simulation_frame();
+        const bool sameInstance = mOverridesEntity == guid && mOverridesAssetVersion == assetVersion;
+        const bool simulationCurrent = frame >= mOverridesFrame && frame - mOverridesFrame < OVERRIDE_RECOUNT_FRAMES;
+        const bool settling = revision != mOverridesSeenRevision;
+        mOverridesSeenRevision = revision;
+        if (sameInstance && (settling || (mOverridesRevision == revision && simulationCurrent))) {
+            return mOverrides;
+        }
+        mOverridesEntity = guid;
+        mOverridesAssetVersion = assetVersion;
+        mOverridesRevision = revision;
+        mOverridesFrame = frame;
+        ++mOverrideCounts;
+        const core::result<u32> counted = editor::support::prefab_override_count(scene, root);
+        mOverrides = counted.has_value() ? std::optional<u32>(counted.value()) : std::nullopt;
+        return mOverrides;
+    }
+
+    void inspector_panel::draw_component(
+      editor_context &context,
+      kit::property_grid &grid,
+      const core::uuid &guid,
+      std::string_view typeName,
+      bool openByDefault
+    ) {
         scene::scene &scene = context.scene();
         const ecs::entity entity = scene.find_guid(guid);
         const core::result<ecs::component_id> id = access::resolve_component_type(context.components(), typeName);
         if (!id.has_value() || entity.is_null()) {
             return;
         }
-        const std::string shortName = short_name(typeName);
-        const std::string header = std::format("{}###{}", shortName, typeName);
-        const bool open = ImGui::CollapsingHeader(
-          header.c_str(),
-          ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        if (typeName == scripting::SCRIPT_COMPONENT_NAME) {
+            // A section per script: its entries are read for their titles, open or not.
+            core::result<core::json::document> scripts = access::read_component(scene, entity, id.value());
+            const bool entries = scripts.has_value() && scripts.value().root()["scripts"].is_array() &&
+              scripts.value().root()["scripts"].size() > 0;
+            if (entries) {
+                draw_scripts(context, grid, guid, typeName, scripts.value());
+                return;
+            }
+        }
+#endif
+        const std::string key = std::string(typeName);
+        const bool playing = !context.play().is_editing();
+        // Only an open section reads its component (a collapsed one is read for its change marker alone).
+        const bool predictedOpen = grid.section_open(key, openByDefault);
+        core::result<core::json::document> value = core::json::document::object();
+        if (predictedOpen) {
+            value = access::read_component(scene, entity, id.value());
+        }
+        const bool pinnable = playing && pinnable_component(scene, id.value());
+        const pin_state entityState = playing ? entity_pin_state(context, guid) : pin_state::OFF;
+        const pin_state componentState = playing ?
+          component_pin_state(context, guid, entityState, typeName) :
+          pin_state::OFF;
+        const component_marker *marker = nullptr;
+        if (playing) {
+            const core::json::document *drawn = predictedOpen && value.has_value() ? &value.value() : nullptr;
+            marker = &marker_of(context, guid, typeName, drawn);
+        }
+
+        kit::property_section_props props = {};
+        const std::string title = display::component_title(typeName);
+        props.title = title;
+        props.icon = icon_of(typeName);
+        props.marks.changedByPlay = marker != nullptr && marker->changed;
+        props.marks.pinnable = pinnable;
+        props.marks.pin = componentState;
+        props.pinLabel = pin_text(COMPONENT_PIN_TEXTS, componentState);
+        props.changeLabel = CHANGED_TEXT;
+        props.defaultOpen = openByDefault;
+        kit::property_section section(grid, key, props);
+        if (section.pin_pressed()) {
+            toggle_pin(context, guid, componentState, typeName, {});
+        }
+        draw_component_menu(
+          context,
+          section,
+          guid,
+          typeName,
+          predictedOpen && value.has_value() ? &value.value() : nullptr,
+          std::nullopt
         );
-        const bool removable = id.value() != scene.ids().localTransform;
-        if (ImGui::BeginPopupContextItem("component_menu")) {
-            if (ImGui::MenuItem("Remove", nullptr, false, removable)) {
+        if (!section.open()) {
+            return;
+        }
+        if (!predictedOpen) {
+            // Opened by a click on its header in this frame.
+            value = access::read_component(scene, entity, id.value());
+        }
+        if (!value.has_value()) {
+            section.note(support::error_text(value.get_error()), kit::colour_token::ERR);
+            return;
+        }
+
+        // The rows' marks during play: the pin of each value a FIELD pin can keep, its persisted mark, and its change
+        // dot against the snapshot of play.start.
+        const core::json::document &live = value.value();
+        property_marks marks = {};
+        if (playing) {
+            const std::optional<core::json::document> *before = marker != nullptr ? &marker->before : nullptr;
+            marks.marks = [&, before](const property_field &field) {
+                ++mFieldsMarked;
+                property_field_marks out = {};
+                out.changeLabel = CHANGED_TEXT;
+                out.marks.changedByPlay =
+                  before != nullptr && field_changed(context, typeName, live, *before, field.pointer);
+                if (pinnable && pinnable_field(typeName, field.pointer)) {
+                    const pin_state state = field_pin_state(context, guid, componentState, typeName, field.pointer);
+                    out.marks.pinnable = true;
+                    out.marks.pin = state;
+                    out.marks.persisted = state == pin_state::PINNED || state == pin_state::COVERED;
+                    out.pinLabel = pin_text(VALUE_PIN_TEXTS, state);
+                }
+                return out;
+            };
+            marks.pinPressed = [&](const property_field &field) {
+                const pin_state state = field_pin_state(context, guid, componentState, typeName, field.pointer);
+                toggle_pin(context, guid, state, typeName, field.path);
+            };
+        }
+        const entity_name_fn entityName = [&scene](std::string_view reference) -> std::optional<std::string> {
+            const std::optional<core::uuid> parsed = core::uuid::parse(reference);
+            const ecs::entity target = parsed.has_value() ? scene.find_guid(*parsed) : ecs::entity{};
+            if (target.is_null()) {
+                return std::nullopt;
+            }
+            return std::string(scene.name_of(target).view());
+        };
+        // The values' ids are the entity's own: an edit left open as another entity is selected (a click in the
+        // Hierarchy ends it) never writes into the next entity's component (code sweep F525's kind).
+        const std::string valueScope = guid.to_string();
+        property_walk walk = {};
+        walk.basePath = typeName;
+        walk.marks = playing ? &marks : nullptr;
+        walk.entityName = &entityName;
+        walk.valueScope = valueScope;
+
+        core::json::document edited = live;
+        bool changed = false;
+        // Edits during play are allowed on purpose: the dispatcher executes them against the live scene without
+        // recording them (play.stop restores the snapshot) and warns once with UNRECORDED_PLAY_EDIT.
+        const ecs::component_info &info = context.components().info(id.value());
+        if (info.reflection != nullptr) {
+            changed = mDrawers->draw_object(*info.reflection, edited, false, section, walk);
+        } else if (edited.root().is_object() && edited.root().size() > 0) {
+            changed = mDrawers->draw_json(title, edited, false, section, walk);
+        } else {
+            section.note("No editable data.");
+        }
+        if (changed) {
+            (void) support::run_command(
+              context,
+              "component.set",
+              core::json::object({{"entity", guid.to_string()}, {"path", std::string(typeName)}, {"value", edited}}),
+              support::coalesce_key(guid.to_string(), typeName)
+            );
+        }
+    }
+
+    void inspector_panel::draw_scripts(
+      editor_context &context,
+      kit::property_grid &grid,
+      const core::uuid &guid,
+      std::string_view typeName,
+      core::json::document &value
+    ) {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        scene::scene &scene = context.scene();
+        const ecs::entity entity = scene.find_guid(guid);
+        const core::result<ecs::component_id> id = access::resolve_component_type(context.components(), typeName);
+        if (!id.has_value() || entity.is_null()) {
+            return;
+        }
+        const bool playing = !context.play().is_editing();
+        const bool pinnable = playing && pinnable_component(scene, id.value());
+        const pin_state entityState = playing ? entity_pin_state(context, guid) : pin_state::OFF;
+        const pin_state componentState = playing ?
+          component_pin_state(context, guid, entityState, typeName) :
+          pin_state::OFF;
+        const component_marker *marker = playing ? &marker_of(context, guid, typeName, &value) : nullptr;
+        const std::optional<core::json::document> *before = marker != nullptr ? &marker->before : nullptr;
+        const core::json::document live = value;
+        const std::string valueScope = guid.to_string();
+        const entity_name_fn entityName = [&scene](std::string_view reference) -> std::optional<std::string> {
+            const std::optional<core::uuid> parsed = core::uuid::parse(reference);
+            const ecs::entity target = parsed.has_value() ? scene.find_guid(*parsed) : ecs::entity{};
+            if (target.is_null()) {
+                return std::nullopt;
+            }
+            return std::string(scene.name_of(target).view());
+        };
+
+        bool changed = false;
+        const usize count = live.root()["scripts"].size();
+        for (usize index = 0; index < count; ++index) {
+            const core::json::value entry = live.root()["scripts"][index];
+            const std::string className = std::string(entry["class"].as_string(""));
+            const std::string title = className.empty() ? display::component_title(typeName) :
+              display::script_title(className);
+            const std::string key = section_key(typeName, std::format("/scripts/{}", index));
+            const std::string fieldsPointer = std::format("/scripts/{}/fields", index);
+            const std::string fieldsPath = std::format("{}.scripts[{}].fields", typeName, index);
+            const pin_state state = playing ?
+              field_pin_state(context, guid, componentState, typeName, fieldsPointer) :
+              pin_state::OFF;
+            // An entry with no counterpart at play.start (attached in play), or whose class there was another, is new
+            // in play: every row of it says so, as a component new in play does (an open section leaves its dot to its
+            // rows, which no comparison with another class's entry would mark).
+            bool entryChanged = false;
+            bool entryNew = false;
+            if (marker != nullptr) {
+                const core::json::value then = before->has_value() ? (*before)->root()["scripts"][index] :
+                  core::json::value();
+                entryNew = !then.is_valid() || then["class"].as_string("") != entry["class"].as_string("");
+                entryChanged = entryNew ||
+                  changed_from_edited(context, typeName, live, **before, std::format("/scripts/{}", index));
+            }
+
+            kit::property_section_props props = {};
+            props.title = title;
+            props.icon = icon_of(typeName);
+            props.tag = class_namespace(className);
+            props.marks.changedByPlay = entryChanged;
+            props.marks.pinnable = pinnable;
+            props.marks.pin = state;
+            props.pinLabel = pin_text(SCRIPT_PIN_TEXTS, state);
+            props.changeLabel = CHANGED_TEXT;
+            kit::property_section section(grid, key, props);
+            if (section.pin_pressed()) {
+                toggle_pin(context, guid, state, typeName, fieldsPath);
+            }
+            draw_component_menu(context, section, guid, typeName, &live, index);
+            if (!section.open()) {
+                continue;
+            }
+            core::json::document fields = core::json::document::from_value(entry["fields"]);
+            if (!fields.root().is_object() || fields.root().size() == 0) {
+                section.note("No fields.");
+                continue;
+            }
+            property_marks marks = {};
+            if (playing) {
+                marks.marks = [&](const property_field &field) {
+                    ++mFieldsMarked;
+                    property_field_marks out = {};
+                    out.changeLabel = CHANGED_TEXT;
+                    out.marks.changedByPlay = entryNew ||
+                      (before != nullptr && field_changed(context, typeName, live, *before, field.pointer));
+                    if (pinnable && pinnable_field(typeName, field.pointer)) {
+                        const pin_state fieldState =
+                          field_pin_state(context, guid, componentState, typeName, field.pointer);
+                        out.marks.pinnable = true;
+                        out.marks.pin = fieldState;
+                        out.marks.persisted = fieldState == pin_state::PINNED || fieldState == pin_state::COVERED;
+                        out.pinLabel = pin_text(VALUE_PIN_TEXTS, fieldState);
+                    }
+                    return out;
+                };
+                marks.pinPressed = [&](const property_field &field) {
+                    const pin_state fieldState =
+                      field_pin_state(context, guid, componentState, typeName, field.pointer);
+                    toggle_pin(context, guid, fieldState, typeName, field.path);
+                };
+            }
+            property_walk walk = {};
+            walk.basePath = fieldsPath;
+            walk.basePointer = fieldsPointer;
+            walk.marks = playing ? &marks : nullptr;
+            walk.entityName = &entityName;
+            walk.valueScope = valueScope;
+            if (mDrawers->draw_json(title, fields, false, section, walk)) {
+                (void) value.set_pointer(fieldsPointer, fields);
+                changed = true;
+            }
+        }
+        if (changed) {
+            (void) support::run_command(
+              context,
+              "component.set",
+              core::json::object({{"entity", guid.to_string()}, {"path", std::string(typeName)}, {"value", value}}),
+              support::coalesce_key(guid.to_string(), typeName)
+            );
+        }
+#else
+        (void) context;
+        (void) grid;
+        (void) guid;
+        (void) typeName;
+        (void) value;
+#endif
+    }
+
+    void inspector_panel::draw_component_menu(
+      editor_context &context,
+      const kit::property_section &section,
+      const core::uuid &guid,
+      std::string_view typeName,
+      const core::json::document *value,
+      std::optional<usize> scriptEntry
+    ) {
+        // A right click released over the header opens the menu there, at the section's id level, where it is drawn.
+        if (section.menu_requested()) {
+            mMenuAnchor = kit::rect{section.menu_at(), section.menu_at()};
+            kit::open_popup(COMPONENT_MENU_KEY);
+        }
+        const kit::popup_menu menu(COMPONENT_MENU_KEY, {.anchor = mMenuAnchor});
+        if (!menu.open()) {
+            return;
+        }
+        scene::scene &scene = context.scene();
+        const ecs::entity entity = scene.find_guid(guid);
+        const core::result<ecs::component_id> id = access::resolve_component_type(context.components(), typeName);
+        const bool removable = id.has_value() && id.value() != scene.ids().localTransform;
+        const kit::menu_item_props remove = {.label = REMOVE_ITEM, .emphasis = kit::tone::ERR, .enabled = removable};
+        if (kit::menu_item(REMOVE_ITEM, remove)) {
+            const usize scripts = value != nullptr ? value->root()["scripts"].size() : 0;
+            if (scriptEntry.has_value() && scripts > 1) {
+                // One script of several: the component without that entry, as an edit of it.
+                core::json::document kept = core::json::document::array();
+                for (usize index = 0; index < scripts; ++index) {
+                    if (index != *scriptEntry) {
+                        kept.push_back(value->root()["scripts"][index]);
+                    }
+                }
+                core::json::document edited = *value;
+                edited.set("scripts", kept);
+                support::fire_command(
+                  context,
+                  "component.set",
+                  core::json::object({{"entity", guid.to_string()}, {"path", std::string(typeName)}, {"value", edited}})
+                );
+            } else {
                 // The registered name, never the short one: "camera" of a module's mygame.camera is an alias of
                 // another type.
                 support::fire_command(
@@ -137,57 +1253,97 @@ namespace conjure::editor::ui {
                   core::json::object({{"entity", guid.to_string()}, {"type", std::string(typeName)}})
                 );
             }
-            if (ImGui::MenuItem("Copy as JSON")) {
-                const core::result<core::json::document> value = access::read_component(scene, entity, id.value());
-                if (value.has_value()) {
-                    ImGui::SetClipboardText(value.value().to_string(true).c_str());
+        }
+        if (kit::menu_item(COPY_JSON_ITEM, {.label = COPY_JSON_ITEM})) {
+            if (value != nullptr && scriptEntry.has_value()) {
+                // One script's section copies that script alone, as the component holding it only: still a value
+                // component.set takes, like the section's Remove, which removes that script alone.
+                core::json::document copied = *value;
+                core::json::document scripts = core::json::document::array();
+                if (*scriptEntry < value->root()["scripts"].size()) {
+                    scripts.push_back(value->root()["scripts"][*scriptEntry]);
+                }
+                copied.set("scripts", scripts);
+                kit::set_clipboard_text(copied.to_string(true));
+            } else if (value != nullptr) {
+                kit::set_clipboard_text(value->to_string(true));
+            } else if (id.has_value() && !entity.is_null()) {
+                const core::result<core::json::document> read = access::read_component(scene, entity, id.value());
+                if (read.has_value()) {
+                    kit::set_clipboard_text(read.value().to_string(true));
                 }
             }
-            ImGui::EndPopup();
-        }
-        if (!open) {
-            return;
-        }
-        core::result<core::json::document> value = access::read_component(scene, entity, id.value());
-        if (!value.has_value()) {
-            ImGui::TextDisabled("%s", support::error_text(value.get_error()).c_str());
-            return;
-        }
-        const ecs::component_info &info = context.components().info(id.value());
-        bool changed = false;
-        // Edits during play are allowed on purpose: the dispatcher executes them against the live scene without
-        // recording them (play.stop restores the snapshot) and warns once with UNRECORDED_PLAY_EDIT.
-        if (info.reflection != nullptr) {
-            changed = mDrawers->draw_object(*info.reflection, value.value(), false);
-        } else if (value.value().root().is_object() && value.value().root().size() > 0) {
-            changed = mDrawers->draw_json(shortName, value.value(), false);
-        } else {
-            ImGui::TextDisabled("(no editable data)");
-        }
-        if (changed) {
-            const std::string guidText = guid.to_string();
-            (void) support::run_command(
-              context,
-              "component.set",
-              core::json::object({{"entity", guidText}, {"path", std::string(typeName)}, {"value", value.value()}}),
-              support::coalesce_key(guidText, typeName)
-            );
         }
     }
 
-    void inspector_panel::draw_add_component(editor_context &context, const core::uuid &guid) {
-        if (ImGui::Button("Add Component")) {
-            ImGui::OpenPopup("add_component");
+    void inspector_panel::draw_add_component(
+      editor_context &context,
+      const kit::property_grid &grid,
+      const core::uuid &guid
+    ) {
+        const kit::kit_context &kit = kit::require_kit();
+        const kit::token_set &tokens = kit.tokens();
+        const f32 line = tokens.px(kit::metric::LINE_WIDTH);
+        const f32 padding = scaled_px(ADD_COMPONENT_PADDING, tokens);
+        const f32 side = tokens.px(kit::metric::PAD_CONTROL);
+        const f32 height = kit::height_of(kit::control_height::LARGE, tokens);
+        const math::vec2 origin = kit::layout_cursor();
+        const f32 left = grid.left();
+        const f32 right = grid.left() + grid.width();
+        const kit::rect wrapper{
+          math::vec2(left, origin.y),
+          math::vec2(right, origin.y + line + padding * 2.0f + height),
+        };
+        const kit::rect button{
+          math::vec2(left + side, origin.y + line + padding),
+          math::vec2(std::max(left + side, right - side), origin.y + line + padding + height),
+        };
+        reserve_block(ADD_COMPONENT_BLOCK_KEY, wrapper);
+        const kit::layout_guard below;
+        const kit::rect rule{wrapper.min, math::vec2(right, origin.y + line)};
+        kit::separator({kit::separator_direction::HORIZONTAL}, rule);
+        const kit::button_props props = {
+          .label = "Add component",
+          .icon = "action.add",
+          .look = kit::button_look::DASHED,
+          .height = kit::control_height::LARGE,
+          .iconSize = kit::metric::ICON_SMALL,
+          .fill = true,
+        };
+        if (kit::button(ADD_COMPONENT_KEY, props, button)) {
             mAddComponentFilter.clear();
+            mFilterFocus = true;
+            kit::open_popup(ADD_COMPONENT_MENU_KEY);
         }
-        if (!ImGui::BeginPopup("add_component")) {
+        (void) kit::tooltip("Add a component to the entity");
+
+        const kit::popup_menu menu(ADD_COMPONENT_MENU_KEY, {.anchor = button});
+        if (!menu.open()) {
             return;
         }
-        ImGui::SetNextItemWidth(220.0f);
-        ImGui::InputTextWithHint("##component_filter", "type name", &mAddComponentFilter);
+        // The filter takes the keyboard as the menu appears and narrows the list while it is typed.
+        const kit::search_field_props filter = {
+          .placeholder = "Filter components",
+          .height = kit::field_height::SMALL,
+          .width = kit::popup_px(ADD_FILTER_WIDTH, tokens),
+          .takeFocus = mFilterFocus,
+          .live = true,
+        };
+        (void) kit::search_field(ADD_FILTER_KEY, mAddComponentFilter, filter);
+        mFilterFocus = false;
+        const auto lowered = [](std::string_view text) {
+            std::string out(text);
+            std::transform(out.begin(), out.end(), out.begin(), [](char c) {
+                return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+            });
+            return out;
+        };
+        const std::string wanted = lowered(mAddComponentFilter);
         scene::scene &scene = context.scene();
         const ecs::entity entity = scene.find_guid(guid);
-        std::vector<std::string> names = {};
+        // Each type the entity lacks as its title and registered name, in the order of the titles the rows show (the
+        // registered name breaks a tie between two types of one title).
+        std::vector<std::pair<std::string, std::string>> rows = {};
         for (const ecs::component_info &info : context.components().types()) {
             if (!access::is_editable(info) || info.is_tag()) {
                 continue;
@@ -195,26 +1351,82 @@ namespace conjure::editor::ui {
             if (!entity.is_null() && scene.world().has_raw(entity, info.id)) {
                 continue;
             }
-            const std::string name = std::string(info.name.view());
-            if (!mAddComponentFilter.empty() && name.find(mAddComponentFilter) == std::string::npos) {
-                continue;
-            }
-            names.push_back(name);
-        }
-        std::sort(names.begin(), names.end());
-        if (ImGui::BeginChild("component_list", ImVec2(260.0f, 220.0f))) {
-            for (const std::string &name : names) {
-                if (ImGui::Selectable(name.c_str())) {
-                    support::fire_command(
-                      context,
-                      "component.add",
-                      core::json::object({{"entity", guid.to_string()}, {"type", name}})
-                    );
-                    ImGui::CloseCurrentPopup();
-                }
+            std::string registered = std::string(info.name.view());
+            std::string title = display::component_title(registered);
+            // Matched against what the row shows: its title and its registered name.
+            const bool matches = wanted.empty() || lowered(registered).find(wanted) != std::string::npos ||
+              lowered(title).find(wanted) != std::string::npos;
+            if (matches) {
+                rows.emplace_back(std::move(title), std::move(registered));
             }
         }
-        ImGui::EndChild();
-        ImGui::EndPopup();
+        std::sort(rows.begin(), rows.end());
+        if (rows.empty()) {
+            kit::label({"No component matches.", kit::type_role::BODY, kit::colour_token::MUTED});
+            return;
+        }
+        for (const auto &[title, registered] : rows) {
+            // The title as the section shows it, then the registered name as its detail (muted, never a faint hint:
+            // it is what tells two types of one title apart, as a recent project's folder does).
+            if (kit::menu_item(registered, {.label = title, .detail = registered})) {
+                support::fire_command(
+                  context,
+                  "component.add",
+                  core::json::object({{"entity", guid.to_string()}, {"type", registered}})
+                );
+            }
+        }
+    }
+
+    void inspector_panel::refresh_marker_key(editor_context &context, const core::uuid &guid) {
+        const play_controller &play = context.play();
+        // The game changes values without a command, so a running session moves the key every simulated frame; a
+        // paused one only when a command, a pin or play.start / stop does.
+        const bool same = mMarkerEntity == guid && mMarkerRevision == context.revision() &&
+          mMarkerVersion == play.marker_version() && mMarkerFrame == play.simulation_frame();
+        if (same) {
+            return;
+        }
+        mMarkers.clear();
+        mMarkerEntity = guid;
+        mMarkerRevision = context.revision();
+        mMarkerVersion = play.marker_version();
+        mMarkerFrame = play.simulation_frame();
+    }
+
+    const inspector_panel::component_marker &inspector_panel::marker_of(
+      editor_context &context,
+      const core::uuid &guid,
+      std::string_view typeName,
+      const core::json::document *value
+    ) {
+        for (const component_marker &marker : mMarkers) {
+            if (marker.component == typeName) {
+                return marker;
+            }
+        }
+        component_marker marker = {};
+        marker.component = std::string(typeName);
+        core::result<core::json::document> before = context.play().snapshot_component_json(guid, typeName);
+        if (before.has_value()) {
+            marker.before = std::move(before).value();
+        }
+        if (value != nullptr) {
+            marker.changed = differs_from_snapshot(context, typeName, *value, marker.before);
+        } else {
+            // A collapsed section: its fields are not drawn, so the component is read for the marker alone.
+            const scene::scene &scene = context.scene();
+            const ecs::entity entity = scene.find_guid(guid);
+            const core::result<ecs::component_id> id = access::resolve_component_type(context.components(), typeName);
+            core::result<core::json::document> live = core::json::document::object();
+            if (id.has_value() && !entity.is_null()) {
+                live = access::read_component(scene, entity, id.value());
+                ++mMarkerReads;
+            }
+            marker.changed = live.has_value() && id.has_value() &&
+              differs_from_snapshot(context, typeName, live.value(), marker.before);
+        }
+        mMarkers.push_back(std::move(marker));
+        return mMarkers.back();
     }
 }

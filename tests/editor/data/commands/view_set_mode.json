@@ -10,7 +10,8 @@
     "ok": true,
     "result": {
       "mode": "2d",
-      "orthographic": true
+      "orthographic": true,
+      "zoom": 100
     }
   }
 }

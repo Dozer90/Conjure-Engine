@@ -9,6 +9,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/uuid.h"
 #include "conjure/editor/protocol/protocol_message.h"
+#include "conjure/editor/undo_stack.h"
 #include "conjure/scene/hierarchy.h"
 
 #include <array>
@@ -271,6 +272,26 @@ TEST_SUITE("editor/commands_entity") {
           "mesh/node.001");
         (void) editor.ok("history.redo");
         CHECK(editor.ok("entity.get", core::json::object({{"entity", guid}})).root()["name"].as_string() == "Clean");
+    }
+
+    TEST_CASE("regression - phase4a images-4 create_many and destroy_many name their counts as people read them") {
+        // The History panel showed "Create 1 entities" and "Destroy 1 entities".
+        editor_test::headless_editor editor = {};
+        const auto last_label = [&editor]() {
+            const std::vector<const undo_entry *> entries = editor.context().undo().entries();
+            REQUIRE_FALSE(entries.empty());
+            return entries.back()->label;
+        };
+        const core::json::document single = editor.ok("entity.create_many", core::json::object({{"count", 1}}));
+        CHECK(last_label() == "Create 1 entity");
+        const core::json::document pair = editor.ok("entity.create_many", core::json::object({{"count", 2}}));
+        CHECK(last_label() == "Create 2 entities");
+        const std::string first(single.root()["guids"][0].as_string());
+        (void) editor.ok("entity.destroy_many", core::json::object({{"entities", core::json::array({first})}}));
+        CHECK(last_label() == "Destroy 1 entity");
+        const core::json::document both = core::json::document::from_value(pair.root()["guids"]);
+        (void) editor.ok("entity.destroy_many", core::json::object({{"entities", both}}));
+        CHECK(last_label() == "Destroy 2 entities");
     }
 
     TEST_CASE("regression - F485 entity.create_many with count 2.0 creates two entities") {

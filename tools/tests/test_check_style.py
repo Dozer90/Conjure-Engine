@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import json
 import pathlib
 import sys
 import tempfile
@@ -120,6 +121,50 @@ def quoted_non_conjure_include(checker, root: pathlib.Path) -> None:
     write(root, "engine/include/conjure/foo/bar.h", "#pragma once\n\n#include \"spdlog/spdlog.h\"\n")
     result = run(checker, root, "engine/include/conjure/foo/bar.h")
     assert len(result.of_rule("third-party-include")) == 1, result.findings
+
+
+def raw_string_text_is_not_an_include(checker, root: pathlib.Path) -> None:
+    # The text of a raw string in a public header and in test code holds includes the rules would report; only the
+    # real directives after them are reported.
+    write(root, "engine/include/conjure/foo/bar.h",
+          "#pragma once\n\nconst char *SAMPLE = R\"(\n#include <spdlog/spdlog.h>\n#include \"spdlog/spdlog.h\"\n"
+          ")\";\n\n#include <entt/entt.hpp>\n")
+    write(root, "tests/foo/test_bar.cpp",
+          "const char *SAMPLE = R\"x(\n#include <doctest/doctest.h>\n)x\";\n\n#include <doctest/doctest.h>\n")
+    result = run(checker, root, "engine/include/conjure/foo/bar.h", "tests/foo/test_bar.cpp")
+    reported = [line.split(": ")[0] for line in result.of_rule("third-party-include")]
+    assert reported == ["engine/include/conjure/foo/bar.h:8"], result.findings
+    reported = [line.split(": ")[0] for line in result.of_rule("doctest-include")]
+    assert reported == ["tests/foo/test_bar.cpp:5"], result.findings
+    assert not result.of_rule("include-order"), result.findings
+
+
+#------------------------------------------------------------------------------
+# include-order
+#------------------------------------------------------------------------------
+
+def raw_string_text_takes_no_part_in_include_order(checker, root: pathlib.Path) -> None:
+    # Line 9 sits inside a real #if, which the raw string's #endif must not close; the raw string's include on line 13
+    # would be out of order and its #if would hide line 17, which is out of order and the one finding.
+    write(root, "engine/src/foo/bar.cpp",
+          "#include \"conjure/foo/bar.h\"\n\n#include <vector>\n\n"
+          "#if defined(CONJURE_SAMPLE)\nconst char *SAMPLE = R\"(\n#endif\n)\";\n"
+          "#include \"conjure/core/log.h\"\n#endif\n\n"
+          "const char *OTHER = R\"(\n#include \"conjure/core/log.h\"\n#if 0\n)\";\n\n"
+          "#include \"conjure/core/types.h\"\n")
+    result = run(checker, root, "engine/src/foo/bar.cpp")
+    lines = [line.split(":")[1] for line in result.of_rule("include-order")]
+    assert lines == ["17"], result.findings
+    assert "other Conjure header conjure/core/types.h comes after" in result.of_rule("include-order")[0], \
+        result.findings
+
+
+def quoted_jpeg_xl_headers(checker, root: pathlib.Path) -> None:
+    write(root, "engine/src/foo/bar.cpp",
+          "#include \"jxl/decode.h\"\n#include \"hwy/base.h\"\n\n#include <jxl/encode.h>\n\n#include <vector>\n")
+    result = run(checker, root, "engine/src/foo/bar.cpp")
+    quoted = [line for line in result.of_rule("include-order") if "must use angle brackets" in line]
+    assert [line.split(":")[1] for line in quoted] == ["1", "2"], result.findings
 
 
 #------------------------------------------------------------------------------
@@ -289,18 +334,6 @@ def regression_third_party_in_tests(checker, root: pathlib.Path) -> None:
     reported = [line.split(": ")[0] for line in result.of_rule("third-party-include-in-test")]
     assert reported == ["tests/editor/ui/test_gizmo_controller.cpp:3"], result.findings
     assert result.code == 1, result.code
-
-
-#------------------------------------------------------------------------------
-# include-order
-#------------------------------------------------------------------------------
-
-def quoted_jpeg_xl_headers(checker, root: pathlib.Path) -> None:
-    write(root, "engine/src/foo/bar.cpp",
-          "#include \"jxl/decode.h\"\n#include \"hwy/base.h\"\n\n#include <jxl/encode.h>\n\n#include <vector>\n")
-    result = run(checker, root, "engine/src/foo/bar.cpp")
-    quoted = [line for line in result.of_rule("include-order") if "must use angle brackets" in line]
-    assert [line.split(":")[1] for line in quoted] == ["1", "2"], result.findings
 
 
 #------------------------------------------------------------------------------
@@ -625,6 +658,318 @@ def malformed_exceptions(checker, root: pathlib.Path) -> None:
                 (table, value, result.code, result.errors)
 
 
+#------------------------------------------------------------------------------
+# kit-only
+#------------------------------------------------------------------------------
+
+def kit_only_table_text(*keys: str) -> str:
+    return json.dumps({"kit_only_exceptions": {key: "must reach ImGui" for key in keys}})
+
+
+def kit_only_imgui_includes(checker, root: pathlib.Path) -> None:
+    write(root, "engine/include/conjure/editor/ui/migrated.h", "#pragma once\n")
+    write(root, "engine/src/editor/ui/migrated.cpp",
+          "#include \"conjure/editor/ui/migrated.h\"\n\n#include <ImGuizmo.h>\n#include <imgui.h>\n"
+          "#include <imgui_internal.h>\n\n#include <vector>\n")
+    result = run(checker, root, "engine/src/editor/ui/migrated.cpp")
+    found = result.of_rule("kit-only")
+    assert [line.split(":")[1] for line in found] == ["3", "4", "5"], result.findings
+    assert found[1] == (
+        "engine/src/editor/ui/migrated.cpp:4: kit-only: includes <imgui.h>; an editor source draws with the widget kit "
+        "alone (conjure/editor/kit/kit.h); a file that must reach ImGui is listed under kit_only_exceptions in "
+        "tools/style_exceptions.json with its reason"), found
+
+
+def kit_only_imgui_names(checker, root: pathlib.Path) -> None:
+    write(root, "engine/src/editor/ui/migrated.cpp",
+          "void draw() {\n"
+          "    ImGui::Button(\"x\");\n"
+          "    const ImVec2 size = {};\n"
+          "    const unsigned colour = IM_COL32(1, 2, 3, 4);\n"
+          "    // ImGui::Text in a comment is not a call\n"
+          "    const char *text = \"ImGui::Text in a string\";\n"
+          "    const int Image = 0;\n"
+          "    kit::button(\"ok\", {});\n"
+          "}\n")
+    result = run(checker, root, "engine/src/editor/ui/migrated.cpp")
+    lines = [line.split(":")[1] for line in result.of_rule("kit-only")]
+    assert lines == ["2", "3", "4"], result.findings
+
+
+def kit_only_reaches_through_includes(checker, root: pathlib.Path) -> None:
+    write(root, "engine/include/conjure/editor/ui/migrated.h", "#pragma once\n")
+    write(root, "engine/src/editor/ui/clean.h", "#pragma once\n\n#include \"conjure/editor/ui/migrated.h\"\n")
+    write(root, "engine/src/editor/ui/deeper.h", "#pragma once\n\n#include <imgui.h>\n")
+    write(root, "engine/src/editor/ui/helper.h", "#pragma once\n\n#include \"editor/ui/deeper.h\"\n")
+    write(root, "engine/src/editor/ui/loop_a.h", "#pragma once\n\n#include \"loop_b.h\"\n")
+    write(root, "engine/src/editor/ui/loop_b.h", "#pragma once\n\n#include \"loop_a.h\"\n")
+    write(root, "engine/src/editor/ui/migrated.cpp",
+          "#include \"conjure/editor/ui/migrated.h\"\n\n#include \"editor/ui/clean.h\"\n"
+          "#include \"editor/ui/helper.h\"\n#include \"editor/ui/loop_a.h\"\n#include \"generated/missing.h\"\n")
+    result = run(checker, root, "engine/src/editor/ui/migrated.cpp")
+    found = result.of_rule("kit-only")
+    assert len(found) == 1, result.findings
+    assert ":4: kit-only:" in found[0] and "editor/ui/helper.h -> editor/ui/deeper.h -> imgui.h" in found[0], found
+
+
+def kit_only_denies_by_default(checker, root: pathlib.Path) -> None:
+    # Every C++ source under the editor's three folders is covered without being listed: a panel, a core file, a
+    # public header naming an ImGui type and the executable. Sources outside them are not: the renderer's ImGui
+    # backend, a test, a folder whose name only starts like the editor's, and a non-source file.
+    write(root, "engine/src/editor/ui/legacy.cpp",
+          "#include <imgui.h>\n\nvoid draw() {\n    ImGui::Button(\"x\");\n}\n")
+    write(root, "engine/src/editor/core/model.cpp", "#include \"editor/ui/support.h\"\n")
+    write(root, "engine/src/editor/ui/support.h", "#pragma once\n\n#include <imgui_internal.h>\n")
+    write(root, "engine/include/conjure/editor/ui/panel.h", "#pragma once\n\nstruct ImDrawList;\n")
+    write(root, "editor/src/main.cpp", "int main() {\n    return IMGUI_VERSION_NUM;\n}\n")
+    write(root, "engine/src/renderer/imgui_backend.cpp",
+          "#include <imgui.h>\n\nvoid draw() {\n    ImGui::Render();\n}\n")
+    write(root, "tests/editor/ui/test_panel.cpp", "#include <imgui.h>\n")
+    write(root, "engine/src/editorial/notes.cpp", "#include <imgui.h>\n")
+    write(root, "engine/src/editor/ui/notes.md", "#include <imgui.h>\n")
+    result = run(checker, root)
+    found = sorted(f"{line.split(':')[0]}:{line.split(':')[1]}" for line in result.of_rule("kit-only"))
+    assert found == [
+        "editor/src/main.cpp:2",
+        "engine/include/conjure/editor/ui/panel.h:3",
+        "engine/src/editor/core/model.cpp:1",
+        "engine/src/editor/ui/legacy.cpp:1",
+        "engine/src/editor/ui/legacy.cpp:4",
+        "engine/src/editor/ui/support.h:3",
+    ], result.findings
+    assert result.code == 1, result.code
+
+
+def kit_only_exceptions_may_reach_imgui(checker, root: pathlib.Path) -> None:
+    # An excepted file, and every source at any depth under an excepted folder, may reach ImGui; a file beside the
+    # folder whose path only starts like it is covered.
+    write(root, "tools/style_exceptions.json",
+          kit_only_table_text("engine/src/editor/kit/", "engine/src/editor/ui/bridge.cpp"))
+    write(root, "engine/src/editor/kit/widget.cpp",
+          "#include <imgui.h>\n\nvoid draw() {\n    ImGui::Button(\"x\");\n}\n")
+    write(root, "engine/src/editor/kit/text/atlas.cpp", "#include <imstb_rectpack.h>\n")
+    write(root, "engine/src/editor/kit/layout.cpp", "int value = 0;\n")
+    write(root, "engine/src/editor/ui/bridge.cpp", "#include <ImGuizmo.h>\n")
+    write(root, "engine/src/editor/kitchen.cpp", "#include <imgui.h>\n")
+    result = run(checker, root)
+    assert [line.split(":")[0] for line in result.of_rule("kit-only")] == ["engine/src/editor/kitchen.cpp"], \
+        result.findings
+    # Named on the command line, an excepted file is still excepted.
+    result = run(checker, root, "engine/src/editor/kit/widget.cpp", "engine/src/editor/ui/bridge.cpp")
+    assert result.of_rule("kit-only") == [] and result.code == 0, result.findings
+
+
+def kit_only_unneeded_exception(checker, root: pathlib.Path) -> None:
+    # An exception whose file, or every file under whose folder, no longer reaches ImGui is reported on a
+    # whole-repository run, so the list stays as small as the code allows; a run over named paths cannot tell.
+    write(root, "tools/style_exceptions.json", kit_only_table_text(
+        "engine/src/editor/kit/", "engine/src/editor/ui/bridge.cpp", "engine/src/editor/ui/needed.cpp",
+        "engine/src/editor/views/"))
+    write(root, "engine/src/editor/kit/layout.cpp", "int value = 0;\n")
+    write(root, "engine/src/editor/kit/text/runs.cpp", "int runs = 0;\n")
+    write(root, "engine/src/editor/ui/bridge.cpp", "#include \"conjure/editor/kit/kit.h\"\n")
+    write(root, "engine/src/editor/ui/needed.cpp", "#include \"editor/ui/support.h\"\n")
+    write(root, "engine/src/editor/ui/support.h", "#pragma once\n\n#include <imgui.h>\n")
+    write(root, "engine/src/editor/views/list.cpp", "int rows = 0;\n")
+    write(root, "engine/src/editor/views/table.cpp", "unsigned colour = IM_COL32(0, 0, 0, 255);\n")
+    result = run(checker, root)
+    found = result.of_rule("kit-only")
+    stale = sorted(line for line in found if line.startswith("tools/style_exceptions.json:1:"))
+    assert stale == [
+        "tools/style_exceptions.json:1: kit-only: kit_only_exceptions entry 'engine/src/editor/kit/' is not needed: no "
+        "source under it reaches ImGui; remove the entry, so that the rule covers it",
+        "tools/style_exceptions.json:1: kit-only: kit_only_exceptions entry 'engine/src/editor/ui/bridge.cpp' is not "
+        "needed: the file no longer reaches ImGui; remove the entry, so that the rule covers it",
+    ], result.findings
+    # support.h is covered and reaches ImGui itself; the needed exceptions are not reported.
+    assert [line.split(":")[0] for line in found if line not in stale] == ["engine/src/editor/ui/support.h"], found
+    result = run(checker, root, "engine/src/editor/kit/layout.cpp", "engine/src/editor/ui/bridge.cpp")
+    assert result.of_rule("kit-only") == [], result.findings
+
+
+def kit_only_unmatched_exception(checker, root: pathlib.Path) -> None:
+    # A well-formed exception that matches no checked file is reported on a whole-repository run: a file in a folder
+    # the checker skips, a path whose case differs from the file's, a file that is gone, an empty folder.
+    write(root, "engine/src/editor/ui/migrated.cpp", "#include <imgui.h>\n")
+    write(root, "engine/src/editor/build/generated.cpp", "#include <imgui.h>\n")
+    write(root, "engine/src/editor/ui/bridge.cpp", "#include <imgui.h>\n")
+    unmatched = (
+        "engine/src/editor/build/generated.cpp", "engine/src/editor/ui/Migrated.cpp", "engine/src/editor/ui/gone.cpp",
+        "engine/src/editor/empty/",
+    )
+    write(root, "tools/style_exceptions.json", kit_only_table_text("engine/src/editor/ui/bridge.cpp", *unmatched))
+    result = run(checker, root)
+    found = result.of_rule("kit-only")
+    stale = [line for line in found if line.startswith("tools/style_exceptions.json:1:")]
+    assert len(stale) == len(unmatched), result.findings
+    for key in unmatched:
+        assert any(f"'{key}' matches no checked C++ source" in line for line in stale), (key, stale)
+    assert [line.split(":")[0] for line in found if line not in stale] == ["engine/src/editor/ui/migrated.cpp"], found
+    # A run over named paths cannot tell a stale exception from a file outside them.
+    result = run(checker, root, "engine/src/editor/ui/bridge.cpp")
+    assert result.of_rule("kit-only") == [] and result.code == 0, result.findings
+
+
+def kit_only_malformed_exceptions(checker, root: pathlib.Path) -> None:
+    write(root, "engine/src/editor/ui/migrated.cpp", "int value = 0;\n")
+    write(root, "engine/src/editor/kit/widget.cpp", "#include <imgui.h>\n")
+    # Not written as the checker writes the files it checks, so it could never match one.
+    for key in (
+        "./engine/src/editor/ui/migrated.cpp", "engine\\src\\editor\\ui\\migrated.cpp",
+        "engine/src/editor/ui/../ui/migrated.cpp", "/engine/src/editor/ui/migrated.cpp",
+        "engine//src/editor/ui/migrated.cpp", "engine/src/editor/ui/notes.md", "engine/src/editor/kit",
+        "engine/src/editor//kit/", "engine/src/editor/./kit/", "/",
+    ):
+        write(root, "tools/style_exceptions.json", kit_only_table_text(key))
+        result = run(checker, root)
+        assert result.code == 2 and f"kit_only_exceptions entry '{key}' must be" in result.errors, \
+            (key, result.code, result.errors)
+    # Outside the rule's folders, where it would change nothing, or one of them, which would switch it off there.
+    for key in ("engine/src/renderer/imgui_backend.cpp", "tests/editor/ui/", "engine/src/editor/", "editor/",
+                "engine/include/conjure/editor/", "engine/include/conjure/"):
+        write(root, "tools/style_exceptions.json", kit_only_table_text(key))
+        result = run(checker, root)
+        assert result.code == 2 and "must lie inside one of the folders the kit-only rule covers" in result.errors, \
+            (key, result.code, result.errors)
+    # Two entries covering one file.
+    for keys in (("engine/src/editor/kit/", "engine/src/editor/kit/widget.cpp"),
+                 ("engine/src/editor/kit/text/", "engine/src/editor/kit/")):
+        write(root, "tools/style_exceptions.json", kit_only_table_text(*keys))
+        result = run(checker, root)
+        assert result.code == 2 and "lies under the entry 'engine/src/editor/kit/'" in result.errors, \
+            (keys, result.code, result.errors)
+    # A list for a table, and the migration's kit_only table, which listed the covered files.
+    write(root, "tools/style_exceptions.json", "{ \"kit_only_exceptions\": [\"engine/src/editor/kit/\"] }")
+    result = run(checker, root)
+    assert result.code == 2 and "must map paths to reasons" in result.errors, (result.code, result.errors)
+    write(root, "tools/style_exceptions.json",
+          json.dumps({"kit_only": {"engine/src/editor/ui/migrated.cpp": "migrated to the kit"}}))
+    result = run(checker, root)
+    assert result.code == 2 and "'kit_only' listed the files the kit-only rule covered" in result.errors, \
+        (result.code, result.errors)
+    # Well formed: the run goes on.
+    write(root, "tools/style_exceptions.json", kit_only_table_text("engine/src/editor/kit/"))
+    result = run(checker, root)
+    assert result.code == 0 and result.of_rule("kit-only") == [], (result.code, result.findings, result.errors)
+
+
+def kit_only_follows_angle_includes(checker, root: pathlib.Path) -> None:
+    # Angle brackets search the module include roots, as the compiler does: a repository header found there is
+    # followed like a quoted one, and so are the angle includes of the headers it reaches.
+    write(root, "engine/src/editor/ui/ui_support.h", "#pragma once\n\n#include <imgui.h>\n")
+    write(root, "engine/src/editor/ui/ui_common.h", "#pragma once\n\n#include <vector>\n")
+    write(root, "engine/include/conjure/editor/ui/wrapper.h", "#pragma once\n\n#include <editor/ui/ui_support.h>\n")
+    write(root, "engine/src/editor/ui/migrated.cpp",
+          "#include <editor/ui/ui_support.h>\n#include <conjure/editor/ui/wrapper.h>\n"
+          "#include <editor/ui/ui_common.h>\n#include <vector>\n")
+    result = run(checker, root, "engine/src/editor/ui/migrated.cpp")
+    found = result.of_rule("kit-only")
+    assert [line.split(":")[1] for line in found] == ["1", "2"], result.findings
+    expected = "includes <editor/ui/ui_support.h>, which reaches ImGui (editor/ui/ui_support.h -> imgui.h)"
+    assert expected in found[0], found
+    assert "(conjure/editor/ui/wrapper.h -> editor/ui/ui_support.h -> imgui.h)" in found[1], found
+
+
+def kit_only_cycle_reaching_imgui(checker, root: pathlib.Path) -> None:
+    # a.h and b.h include each other and a.h includes ImGui; both are excepted. Two covered files enter the cycle at
+    # different headers; both are reported whatever else the run checks, the second one first or after the first.
+    write(root, "tools/style_exceptions.json",
+          kit_only_table_text("engine/src/editor/ui/a.h", "engine/src/editor/ui/b.h"))
+    write(root, "engine/src/editor/ui/a.h", "#pragma once\n\n#include \"b.h\"\n\n#include <imgui.h>\n")
+    write(root, "engine/src/editor/ui/b.h", "#pragma once\n\n#include \"a.h\"\n")
+    write(root, "engine/src/editor/ui/first.cpp", "#include \"a.h\"\n")
+    write(root, "engine/src/editor/ui/second.cpp", "#include \"b.h\"\n")
+    chains = {
+        "engine/src/editor/ui/first.cpp": "(a.h -> imgui.h)",
+        "engine/src/editor/ui/second.cpp": "(b.h -> a.h -> imgui.h)",
+    }
+    for arguments in ((), ("engine/src/editor/ui/second.cpp",), ("engine/src/editor/ui/first.cpp",)):
+        result = run(checker, root, *arguments)
+        found = result.of_rule("kit-only")
+        expected = [path for path in sorted(chains) if not arguments or path in arguments]
+        assert [line.split(":")[0] for line in found] == expected, (arguments, result.findings)
+        for line in found:
+            assert chains[line.split(":")[0]] in line, (arguments, line)
+
+
+def kit_only_raw_string_text_is_not_an_include(checker, root: pathlib.Path) -> None:
+    write(root, "engine/include/conjure/editor/ui/migrated.h", "#pragma once\n")
+    write(root, "engine/src/editor/ui/deeper.h", "#pragma once\n\n#include <imgui.h>\n")
+    # A header whose only "include" of ImGui is the text of a raw string does not reach it.
+    write(root, "engine/src/editor/ui/sample.h",
+          "#pragma once\n\nconst char *SAMPLE = R\"(\n#include <imgui.h>\n)\";\n")
+    write(root, "engine/src/editor/ui/migrated.cpp",
+          "#include \"conjure/editor/ui/migrated.h\"\n\n#include \"editor/ui/sample.h\"\n\n"
+          "const char *CODE = R\"code(\n#include <imgui.h>\n#include \"editor/ui/deeper.h\"\n"
+          "ImGui::Text(\"x\");\n)code\";\n"
+          "#include \"editor/ui/deeper.h\"\n")
+    result = run(checker, root, "engine/src/editor/ui/migrated.cpp", "engine/src/editor/ui/sample.h")
+    found = result.of_rule("kit-only")
+    assert [f"{line.split(':')[0]}:{line.split(':')[1]}" for line in found] == [
+        "engine/src/editor/ui/migrated.cpp:10"], result.findings
+
+
+def kit_only_macros_and_all_imgui_headers(checker, root: pathlib.Path) -> None:
+    write(root, "engine/include/conjure/editor/ui/migrated.h", "#pragma once\n")
+    write(root, "engine/src/editor/ui/migrated.cpp",
+          "#include \"conjure/editor/ui/migrated.h\"\n\n"
+          "#include <imconfig.h>\n"
+          "#include <imstb_textedit.h>\n\n"
+          "#define KIT_HEADER <imgui.h>\n"
+          "#include KIT_HEADER\n\n"
+          "const int VERSION = IMGUI_VERSION_NUM;\n"
+          "void check() {\n    IMGUI_CHECKVERSION();\n}\n"
+          "const int CONJURE_IMGUI_LIKE = 0;\n")
+    result = run(checker, root, "engine/src/editor/ui/migrated.cpp")
+    found = result.of_rule("kit-only")
+    assert [line.split(":")[1] for line in found] == ["3", "4", "7", "9", "11"], result.findings
+    assert "includes through the macro KIT_HEADER, which this rule cannot follow" in found[2], found
+
+
+def kit_only_repository_header_named_like_imgui(checker, root: pathlib.Path) -> None:
+    # The engine's own conjure/renderer/imgui_renderer.h matches the ImGui file names but is a repository header: it is
+    # followed as any other, so it passes while it reaches no ImGui header, and one of its kind that does is reported
+    # with its chain. A followed header's include of such a header is followed too.
+    write(root, "engine/include/conjure/editor/ui/migrated.h", "#pragma once\n")
+    write(root, "engine/include/conjure/renderer/imgui_renderer.h", "#pragma once\n\n#include <vector>\n")
+    write(root, "engine/src/renderer/imgui_backend.h", "#pragma once\n\n#include <imgui.h>\n")
+    write(root, "engine/src/renderer/passes.h", "#pragma once\n\n#include \"renderer/imgui_backend.h\"\n")
+    write(root, "engine/src/editor/ui/migrated.cpp",
+          "#include \"conjure/editor/ui/migrated.h\"\n\n#include \"conjure/renderer/imgui_renderer.h\"\n"
+          "#include \"renderer/imgui_backend.h\"\n#include \"renderer/passes.h\"\n\n"
+          "void draw(renderer::imgui_renderer *backend) {\n    (void) backend->imgui();\n}\n")
+    result = run(checker, root, "engine/src/editor/ui/migrated.cpp")
+    found = result.of_rule("kit-only")
+    assert [line.split(":")[1] for line in found] == ["4", "5"], result.findings
+    assert "(renderer/imgui_backend.h -> imgui.h)" in found[0], found
+    assert "(renderer/passes.h -> renderer/imgui_backend.h -> imgui.h)" in found[1], found
+
+
+def kit_only_spliced_next_and_digraph_includes(checker, root: pathlib.Path) -> None:
+    # Every compiler splices a backslash-newline before it reads a directive, so an include broken over two lines is
+    # one; #include_next and the %: digraph name a header as well. Each is reported in a covered file, and a header
+    # that reaches ImGui through one of them is followed, so a covered file including it is reported with the chain.
+    write(root, "engine/include/conjure/editor/ui/migrated.h", "#pragma once\n")
+    write(root, "engine/src/support/spliced.h", "#pragma once\n\n#include \\\n<imgui.h>\n")
+    write(root, "engine/src/editor/ui/migrated.cpp",
+          "#include \"conjure/editor/ui/migrated.h\"\n\n"
+          "#include \\\n<imgui.h>\n"
+          "#include_next <imgui_internal.h>\n"
+          "%:include <imconfig.h>\n"
+          "#  include \\\n  \"imgui.h\"\n"
+          "#include \"support/spliced.h\"\n")
+    result = run(checker, root, "engine/src/editor/ui/migrated.cpp")
+    found = result.of_rule("kit-only")
+    assert [line.split(":")[1] for line in found] == ["3", "5", "6", "7", "9"], result.findings
+    assert "(support/spliced.h -> imgui.h)" in found[4], found
+    assert spliced_includes_keep_their_lines(checker), "a spliced directive moved the lines after it"
+
+
+def spliced_includes_keep_their_lines(checker) -> bool:
+    code = ["#include \\", "<vector>", "int value = 0;", "#include <string>"]
+    return checker.include_directives(code, code) == [(1, "<", "vector"), (4, "<", "string")]
+
+
 CASES = [
     ("strip_comments - a digit separator does not start a character literal", digit_separator_is_code),
     ("strip_comments - a raw string holding a quote keeps the code after it", raw_string_keeps_later_code),
@@ -649,6 +994,10 @@ CASES = [
      raw_string_lines_are_no_directives),
     ("regression - code sweep F546 a third-party include in a test is reported", regression_third_party_in_tests),
     ("include-order - a quoted libjxl or Highway header must use angle brackets", quoted_jpeg_xl_headers),
+    ("third-party-include - an include in the text of a raw string literal is not one, nor for doctest-include",
+     raw_string_text_is_not_an_include),
+    ("include-order - an include or a conditional in the text of a raw string literal takes no part",
+     raw_string_text_takes_no_part_in_include_order),
     ("windows-macro - enumerators of anonymous enums are checked", anonymous_enums_checked),
     ("windows-macro - an ALL_CAPS const constant is checked", all_caps_const_checked),
     ("windows-macro - a camelCase const local is a variable, not a constant", camel_case_const_local_is_variable),
@@ -683,6 +1032,32 @@ CASES = [
     ("check_style - a non-source file argument is a usage error", non_source_argument),
     ("check_style - paths that match no source file are a usage error", no_source_under_paths),
     ("check_style - malformed style_exceptions.json is a usage error", malformed_exceptions),
+    ("kit-only - an editor source's ImGui includes are reported", kit_only_imgui_includes),
+    ("kit-only - ImGui names in an editor source's code are reported, comments and strings are not",
+     kit_only_imgui_names),
+    ("kit-only - a repository header that reaches ImGui through its includes is reported with the chain",
+     kit_only_reaches_through_includes),
+    ("kit-only - every source under the editor's folders is covered unless excepted, no other source is",
+     kit_only_denies_by_default),
+    ("kit-only - an excepted file, and any source under an excepted folder, may reach ImGui",
+     kit_only_exceptions_may_reach_imgui),
+    ("kit-only - an exception no longer needed is reported on a whole-repository run", kit_only_unneeded_exception),
+    ("kit-only - an exception matching no checked file is reported on a whole-repository run",
+     kit_only_unmatched_exception),
+    ("kit-only - a malformed, out-of-scope or overlapping exception and the migration's table are usage errors",
+     kit_only_malformed_exceptions),
+    ("kit-only - an angle-bracket include of a repository header is followed like a quoted one",
+     kit_only_follows_angle_includes),
+    ("kit-only - an include cycle that reaches ImGui is reported from every header, whatever was checked first",
+     kit_only_cycle_reaching_imgui),
+    ("kit-only - an include in the text of a raw string literal is not an include",
+     kit_only_raw_string_text_is_not_an_include),
+    ("kit-only - includes through a macro, imconfig.h, imstb_*.h and IMGUI_ macros are reported",
+     kit_only_macros_and_all_imgui_headers),
+    ("kit-only - a repository header named like an ImGui header is followed, not refused by its name",
+     kit_only_repository_header_named_like_imgui),
+    ("kit-only - a line-spliced include, #include_next and the %: digraph are includes, in a followed header too",
+     kit_only_spliced_next_and_digraph_includes),
 ]
 
 

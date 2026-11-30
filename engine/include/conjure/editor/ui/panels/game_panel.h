@@ -1,0 +1,144 @@
+#pragma once
+
+#include "conjure/editor/editor_context.h"
+#include "conjure/editor/ui/editor_panel.h"
+
+#include "conjure/core/api.h"
+#include "conjure/core/math.h"
+#include "conjure/core/types.h"
+
+#include <memory>
+#include <string_view>
+
+// The Game panel (docs/design/04_editor.md 3.10, 3.14; docs/design/04b_editor_widget_kit.md 3.16.11; registry name
+// "game"), drawn with the widget kit: what the player would see. Every frame the panel is visible it draws the camera
+// the engine shows first (the main camera of the highest priority, any enabled camera when none is main:
+// view.screenshot's camera "game") into a render target of its own at the panel's size, with that camera's
+// post-processing and the debug lines the game draws, as the runtime presents it, and shows it as a kit::picture over
+// black, the colour of game pixels nothing was drawn into, from edge to edge of the panel, which never scrolls. No
+// gizmo, no picking, no editor overlays. Playing or paused, the picture has the play border. Without a scene or an
+// enabled camera the panel shows an empty state that says why, on the panel's own background.
+//
+// While playing, the game gets the input the panel receives: the mouse while the cursor is over the picture (or a
+// press that began there is held) and the keyboard while the panel has focus. ImGui is told to leave those events
+// to the engine from the next frame on (one frame later). Mouse positions reach the game in window coordinates:
+// platform input knows nothing of the panel's place in the window. A game shares the editor's window, so a cursor
+// mode it sets (input_set_cursor_mode: hidden, captured, disabled) applies to the editor too: the panel puts the
+// cursor back to NORMAL when play stops or pauses and when the game stops getting the panel's input (another panel
+// takes the focus while the cursor is off the picture, or the panel is hidden), each time that happens.
+//
+// The picture is queued while the panel draws, after the Scene panel's (which queues in update()), so the game
+// camera is always the second view the renderer draws: its per-view state (auto-exposure history) stays its own
+// when the user switches between the Scene and Game tabs. A hidden tab draws nothing.
+
+namespace conjure::editor::ui {
+
+    class scene_picture;
+
+    /// <summary>
+    /// What the Game panel found to show in its last frame.
+    /// </summary>
+    enum class game_view_status : u8 {
+        NO_SCENE = 0,       // no scene is open
+        NO_CAMERA,          // the scene has no enabled camera
+        CAMERA              // the game camera resolved; pictures_drawn() counts the frames it was shown
+    };
+
+    /// <summary>
+    /// The wire name of a status ("no_scene", "no_camera", "camera").
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string_view to_string(game_view_status status) noexcept;
+
+    class CONJURE_API game_panel final : public editor_panel {
+        private:
+            // The off-screen picture (engine/src/editor/ui/scene_picture.h); it dies with the panel, which the
+            // editor layer destroys before the renderer goes.
+            std::unique_ptr<scene_picture> mPicture{};
+            u64 mPicturesDrawn = 0;
+            math::vec2 mRectMin = math::vec2(0.0f);
+            math::vec2 mRectSize = math::vec2(1.0f);
+            game_view_status mStatus = game_view_status::NO_SCENE;
+            bool mMouseToGame = false;      // the last frame asked ImGui to leave the mouse to the engine
+            bool mKeyboardToGame = false;   // the last frame asked ImGui to leave the keyboard to the engine
+            bool mDrawnSinceUpdate = false; // draw_contents ran since the last update()
+            bool mGameHadInput = false;     // update() found that the game had the panel's input
+            bool mWasPlaying = false;       // update() found the play state PLAYING
+
+        public:
+            game_panel();
+            ~game_panel() override;
+
+        public:
+            /// <summary>
+            /// The body begins at the window's edges and never scrolls (kit::panel_shell::set_flush,
+            /// set_scrollable): the picture fills the panel.
+            /// </summary>
+            void decorate(editor_context &context, kit::panel_shell &shell) override;
+
+            void draw_contents(editor_context &context, kit::panel_shell &shell) override;
+
+            /// <summary>
+            /// The Game tab's icon, "tab.game".
+            /// </summary>
+            [[nodiscard]] std::string_view icon() const noexcept override;
+
+            /// <summary>
+            /// Runs every frame, open or not, before the panels draw. Gives the window's cursor back to the editor
+            /// (cursor mode NORMAL) when play leaves PLAYING or the game stops getting the panel's input (see the
+            /// header comment); a game's cursor mode stays while the game has the input.
+            /// </summary>
+            void update(editor_context &context) override;
+
+            /// <summary>
+            /// What the last frame the panel drew found to show.
+            /// </summary>
+            [[nodiscard]] game_view_status status() const noexcept {
+                return mStatus;
+            }
+
+            /// <summary>
+            /// Frames in which the panel showed the game camera's picture; stays 0 where no ImGui renderer exists
+            /// to show it (headless, the null device).
+            /// </summary>
+            [[nodiscard]] u64 pictures_drawn() const noexcept {
+                return mPicturesDrawn;
+            }
+
+            /// <summary>
+            /// Frames for which the game camera's view was queued with the renderer; 0 without a renderer.
+            /// </summary>
+            [[nodiscard]] u64 views_submitted() const noexcept;
+
+            /// <summary>
+            /// The ImGui texture id of the picture (scene_picture::shown_texture): what the panel draws over its black
+            /// backdrop while it shows the game camera; 0 while there is none to draw (no ImGui renderer, no target).
+            /// </summary>
+            [[nodiscard]] u64 shown_texture() const noexcept;
+
+            /// <summary>
+            /// The picture's rectangle of the last frame (screen pixels).
+            /// </summary>
+            [[nodiscard]] const math::vec2 &rect_min() const noexcept {
+                return mRectMin;
+            }
+
+            [[nodiscard]] const math::vec2 &rect_size() const noexcept {
+                return mRectSize;
+            }
+
+            /// <summary>
+            /// True when the last frame left the mouse to the game (playing, cursor over the picture or a press
+            /// that began there still held).
+            /// </summary>
+            [[nodiscard]] bool routes_mouse_to_game() const noexcept {
+                return mMouseToGame;
+            }
+
+            /// <summary>
+            /// True when the last frame left the keyboard to the game (playing, panel focused).
+            /// </summary>
+            [[nodiscard]] bool routes_keyboard_to_game() const noexcept {
+                return mKeyboardToGame;
+            }
+    };
+}

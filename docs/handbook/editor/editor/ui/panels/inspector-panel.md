@@ -11,9 +11,13 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/panels/inspector_panel.h` |
 | API ↗ | [The workspace UI](../../../../../api/editor/workspace-ui.md) |
 
-<p>The inspector: one <code>component.get</code> document per component of the primary selection per frame, drawn through the property drawers; edits go back through <code>component.set</code> with a coalesce key per field so a drag is one undo entry. Add and remove component live in the panel&#x27;s menus.</p>
+<p>The inspector, drawn with the widget kit alone (04b_editor_widget_kit.md 3.16.3, 3.16.5, 3.16.11): one <code>component.get</code> document per component of the primary selection per frame, drawn through the property drawers in a <code><a href="../../kit/containers/kit-property-grid.html">kit::property_grid</a></code>; edits go back through <code>component.set</code> with a coalesce key per component, so a drag is one undo entry.</p>
 
+## Structs
 
+| File | Description |
+|---|---|
+| [`ui::inspector_panel::component_marker`](inspector-panel/ui-inspector-panel-component-marker.md) | Whether one component of the selected entity differs from the snapshot of <code>play.start</code>, and that snapshot (its rows compare their values with it). |
 
 ## Classes
 
@@ -57,7 +61,6 @@ kind: header
 <a id="inspector_panelmdrawers"></a>
 <a id="inspector_panelmnamebuffer"></a>
 <a id="internals-and-algorithms"></a>
-<a id="structs"></a>
 <a id="structs-and-types"></a>
 <a id="tests"></a>
 <a id="threading-model"></a>

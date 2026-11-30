@@ -15,12 +15,27 @@
 namespace conjure::editor {
 
     class CONJURE_API editor_camera {
+        public:
+            /// <summary>
+            /// The orthographic height the 2D view starts at, which view.set_mode 2d sets: the 2D view's zoom of 100 %
+            /// (orthographic_zoom). The camera's own orthographic height starts there too.
+            /// </summary>
+            static constexpr f32 DEFAULT_ORTHOGRAPHIC_HEIGHT = 10.0f;
+
+            /// <summary>
+            /// The range an orthographic height is held to, by every way it is set (zoom, frame, view.set_camera): a
+            /// zoom of 1000 times at most and a millionth of it at least, so orthographic_zoom() stays a finite number
+            /// (a height near 0 made it infinite, which a JSON document cannot hold).
+            /// </summary>
+            static constexpr f32 MIN_ORTHOGRAPHIC_HEIGHT = 0.01f;
+            static constexpr f32 MAX_ORTHOGRAPHIC_HEIGHT = 1.0e7f;
+
         private:
             math::vec3 mPosition = math::vec3(10.0f, 10.0f, 10.0f);
             math::vec3 mTarget = math::vec3(0.0f);
             math::vec3 mUp = math::vec3(0.0f, 1.0f, 0.0f);
             f32 mVerticalFovRadians = 1.0472f;              // 60 degrees
-            f32 mOrthographicHeight = 10.0f;
+            f32 mOrthographicHeight = DEFAULT_ORTHOGRAPHIC_HEIGHT;
             f32 mNearPlane = 0.1f;
             f32 mFarPlane = 1000.0f;
             bool mOrthographic = false;
@@ -62,6 +77,11 @@ namespace conjure::editor {
 
             void set_vertical_fov(f32 radians) noexcept;
             void set_orthographic(bool orthographic) noexcept;
+
+            /// <summary>
+            /// Sets the orthographic height, held to MIN_ORTHOGRAPHIC_HEIGHT to MAX_ORTHOGRAPHIC_HEIGHT; a height that
+            /// is not a positive finite number is ignored.
+            /// </summary>
             void set_orthographic_height(f32 height) noexcept;
             void set_planes(f32 nearPlane, f32 farPlane) noexcept;
 
@@ -85,6 +105,15 @@ namespace conjure::editor {
 
             [[nodiscard]] f32 orthographic_height() const noexcept {
                 return mOrthographicHeight;
+            }
+
+            /// <summary>
+            /// How far the orthographic view is zoomed, as a ratio of DEFAULT_ORTHOGRAPHIC_HEIGHT to the orthographic
+            /// height: 1 at the height view.set_mode 2d sets (100 %), 2 at half of it (closer in), 0.5 at twice. The
+            /// 2D view's cursor chip shows it as a percentage, and view.get_camera reports it in 2D.
+            /// </summary>
+            [[nodiscard]] f32 orthographic_zoom() const noexcept {
+                return DEFAULT_ORTHOGRAPHIC_HEIGHT / mOrthographicHeight;
             }
 
             [[nodiscard]] f32 near_plane() const noexcept {

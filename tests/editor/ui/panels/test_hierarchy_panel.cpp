@@ -1,10 +1,24 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/allocation_scope.h"
+#include "conjure/testing/temp_directory.h"
+
 #include "editor_test_support.h"
 
+#include "kit/support/kit_test_support.h"
+#include "ui/draw_test_support.h"
+
 #include "conjure/core/json/document.h"
+#include "conjure/core/math.h"
+#include "conjure/core/string_id.h"
 #include "conjure/core/uuid.h"
+#include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/record.h"
+#include "conjure/editor/kit/views.h"
+#include "conjure/editor/kit/widget.h"
 #include "conjure/editor/selection_set.h"
+#include "conjure/editor/theme.h"
+#include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/hierarchy_panel.h"
 #include "conjure/scene/hierarchy.h"
@@ -13,59 +27,155 @@
 #include <imgui_internal.h>
 
 #include <array>
+#include <cmath>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
-// hierarchy_panel.h: the scene tree drawn from hierarchy_cache against the null rhi.
+// hierarchy_panel.h: the scene tree drawn with the widget kit (04b 3.16.3, 3.16.11 phase 3) from hierarchy_cache
+// against the null rhi: the scene's heading row and the entities' rows, selection by the pointer and the keyboard,
+// reparenting by drag and drop, the context menu, inline rename, the filter, the play-mode badges, the footer, the
+// budget of 3.16.10 and the enforcement sweep (zero canary vertices, zero stock items).
 
 using namespace conjure;
 using namespace conjure::editor;
 using namespace conjure::editor::ui;
 
 namespace {
+    constexpr std::array<std::string_view, 6> THEMES = {
+        "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
+    };
+
     ecs::entity entity_of(editor_test::headless_editor &editor, const std::string &guid) {
         return editor.scene().find_guid(*core::uuid::parse(guid));
     }
 
     /// <summary>
-    /// update() and one frame of the panel in a window pinned at the origin, 400x600.
+    /// update() and one kit frame of the panel in a window pinned at the origin, 400 x 600.
     /// </summary>
-    void draw_pinned(editor_test::headless_editor &editor, hierarchy_panel &panel, imgui_frame_scope &scope) {
+    void draw(editor_test::headless_editor &editor, hierarchy_panel &panel, imgui_frame_scope &scope) {
         panel.update(editor.context());
         scope.begin_frame();
-        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
-        ImGui::SetNextWindowSize(ImVec2(400.0f, 600.0f), ImGuiCond_Always);
-        panel.draw(editor.context());
+        {
+            const editor_test::kit_frame kitFrame(editor.context());
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(400.0f, 600.0f), ImGuiCond_Always);
+            panel.draw(editor.context());
+        }
         scope.end_frame();
     }
 
+    void frames(editor_test::headless_editor &editor, hierarchy_panel &panel, imgui_frame_scope &scope, int count) {
+        for (int frame = 0; frame < count; ++frame) {
+            draw(editor, panel, scope);
+        }
+    }
+
+    [[nodiscard]] const kit::frame_record &record() {
+        REQUIRE(kit::current() != nullptr);
+        return kit::current()->record();
+    }
+
     /// <summary>
-    /// The panel's "rows" child window (ImGui names it "Hierarchy/rows_<id>").
+    /// The last frame's tree row whose recorded text is 'name' or starts with it and a space (a badge or a count
+    /// follows the name); nullptr when none.
     /// </summary>
-    [[nodiscard]] const ImGuiWindow *rows_window() {
-        for (const ImGuiWindow *window : ImGui::GetCurrentContext()->Windows) {
-            if (std::string_view(window->Name).starts_with("Hierarchy/rows")) {
-                return window;
+    [[nodiscard]] const kit::record_item *row_named(std::string_view name) {
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind != kit::widget_kind::TREE_ROW) {
+                continue;
+            }
+            const std::string_view text = record().text_of(item);
+            const bool starts = text.size() > name.size() && text.substr(0, name.size()) == name &&
+              text[name.size()] == ' ';
+            if (text == name || starts) {
+                return &item;
             }
         }
         return nullptr;
     }
 
     /// <summary>
-    /// A point on the label of a row as the last frame laid it out (rows are one frame tall).
+    /// How far the Hierarchy panel's body begins from its window's inner edge: 0 without window padding
+    /// (kit::panel_shell::set_flush).
     /// </summary>
-    [[nodiscard]] math::vec2 row_point(usize index) {
-        const ImGuiWindow *rows = rows_window();
-        REQUIRE(rows != nullptr);
-        const f32 rowHeight = ImGui::GetFrameHeightWithSpacing();
-        return math::vec2(
-          rows->DC.CursorStartPos.x + 150.0f,
-          rows->DC.CursorStartPos.y + rowHeight * static_cast<f32>(index) + ImGui::GetFrameHeight() * 0.5f
-        );
+    [[nodiscard]] f32 body_inset() {
+        const ImGuiWindow *content = editor_test::find_window_containing("Hierarchy/##panel_content");
+        REQUIRE(content != nullptr);
+        REQUIRE(content->ParentWindow != nullptr);
+        return content->Pos.x - content->ParentWindow->InnerRect.Min.x;
+    }
+
+    [[nodiscard]] const kit::record_item &row_of(std::string_view name) {
+        const kit::record_item *item = row_named(name);
+        REQUIRE_MESSAGE(item != nullptr, name);
+        return *item;
     }
 
     /// <summary>
-    /// A press and a release of the left button at a point, one frame each, after a frame hovering it.
+    /// A point on a row's name (past its chevron and icon), at its middle, or a quarter from its top or bottom.
+    /// </summary>
+    [[nodiscard]] math::vec2 row_point(std::string_view name) {
+        const kit::rect &bounds = row_of(name).bounds;
+        return math::vec2(bounds.min.x + 150.0f, bounds.centre().y);
+    }
+
+    [[nodiscard]] math::vec2 row_top(std::string_view name) {
+        const kit::rect &bounds = row_of(name).bounds;
+        return math::vec2(bounds.min.x + 150.0f, bounds.min.y + 2.0f);
+    }
+
+    [[nodiscard]] math::vec2 row_bottom(std::string_view name) {
+        const kit::rect &bounds = row_of(name).bounds;
+        return math::vec2(bounds.min.x + 150.0f, bounds.max.y - 2.0f);
+    }
+
+    /// <summary>
+    /// The tree's child window, found by the view's record item.
+    /// </summary>
+    [[nodiscard]] ImGuiWindow *tree_window() {
+        const kit::record_item *item = record().find(hierarchy_panel::TREE_KEY);
+        REQUIRE(item != nullptr);
+        for (ImGuiWindow *window : ImGui::GetCurrentContext()->Windows) {
+            if (window->ChildId == item->id && (window->Flags & ImGuiWindowFlags_ChildWindow) != 0) {
+                return window;
+            }
+        }
+        FAIL("the tree's window is missing");
+        return nullptr;
+    }
+
+    [[nodiscard]] ImU32 packed(const theme_colour &colour) noexcept {
+        return IM_COL32(colour.r, colour.g, colour.b, colour.a);
+    }
+
+    /// <summary>
+    /// The vertices of the tree's draw list in exactly this colour inside 'area'; glyphs only (those that sample the
+    /// font atlas, not its white pixel) with 'text'.
+    /// </summary>
+    [[nodiscard]] usize vertices_in(const theme_colour &colour, const kit::rect &area, bool text = false) {
+        const ImU32 wanted = packed(colour);
+        const ImVec2 white = ImGui::GetIO().Fonts->TexUvWhitePixel;
+        usize count = 0;
+        for (const ImDrawVert &vertex : tree_window()->DrawList->VtxBuffer) {
+            const bool inside = vertex.pos.x >= area.min.x && vertex.pos.x <= area.max.x &&
+              vertex.pos.y >= area.min.y && vertex.pos.y <= area.max.y;
+            const bool glyph = vertex.uv.x != white.x || vertex.uv.y != white.y;
+            if (vertex.col == wanted && inside && (!text || glyph)) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    [[nodiscard]] theme_colour token(kit::colour_token which) {
+        return kit::current()->tokens().colour(which);
+    }
+
+    /// <summary>
+    /// A left click at a point: a frame hovering it, the button down, then up.
     /// </summary>
     void click(
       editor_test::headless_editor &editor,
@@ -74,11 +184,81 @@ namespace {
       const math::vec2 &point
     ) {
         scope.set_mouse(point, false);
-        draw_pinned(editor, panel, scope);
+        draw(editor, panel, scope);
         scope.set_mouse(point, true);
-        draw_pinned(editor, panel, scope);
+        draw(editor, panel, scope);
         scope.set_mouse(point, false);
-        draw_pinned(editor, panel, scope);
+        draw(editor, panel, scope);
+        // ImGui's double-click time passes, so the next click is a single one.
+        frames(editor, panel, scope, 20);
+    }
+
+    void right_click(
+      editor_test::headless_editor &editor,
+      hierarchy_panel &panel,
+      imgui_frame_scope &scope,
+      const math::vec2 &point
+    ) {
+        scope.set_mouse(point, false);
+        draw(editor, panel, scope);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw(editor, panel, scope);
+        ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+    }
+
+    /// <summary>
+    /// A row dragged from one point to another and let go there.
+    /// </summary>
+    void drag(
+      editor_test::headless_editor &editor,
+      hierarchy_panel &panel,
+      imgui_frame_scope &scope,
+      const math::vec2 &from,
+      const math::vec2 &to
+    ) {
+        scope.set_mouse(from, false);
+        draw(editor, panel, scope);
+        scope.set_mouse(from, true);
+        draw(editor, panel, scope);
+        scope.set_mouse(from + math::vec2(0.0f, 12.0f), true);
+        draw(editor, panel, scope);
+        scope.set_mouse(to, true);
+        frames(editor, panel, scope, 2);
+        scope.set_mouse(to, false);
+        frames(editor, panel, scope, 2);
+        frames(editor, panel, scope, 20);
+    }
+
+    /// <summary>
+    /// A key going down in one frame and up in the next.
+    /// </summary>
+    void press(
+      editor_test::headless_editor &editor,
+      hierarchy_panel &panel,
+      imgui_frame_scope &scope,
+      ImGuiKey key
+    ) {
+        ImGui::GetIO().AddKeyEvent(key, true);
+        draw(editor, panel, scope);
+        ImGui::GetIO().AddKeyEvent(key, false);
+        draw(editor, panel, scope);
+    }
+
+    /// <summary>
+    /// Presses a recorded control by id (keyboard navigation's way): activated now, pressed in the next frame.
+    /// </summary>
+    void choose(
+      editor_test::headless_editor &editor,
+      hierarchy_panel &panel,
+      imgui_frame_scope &scope,
+      std::string_view key
+    ) {
+        const kit::record_item *item = record().find(key);
+        REQUIRE_MESSAGE(item != nullptr, key);
+        ImGui::ActivateItemByID(item->id);
+        frames(editor, panel, scope, 2);
     }
 
     /// <summary>
@@ -91,6 +271,35 @@ namespace {
     void select(editor_test::headless_editor &editor, const std::string &guid) {
         (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
     }
+
+    /// <summary>
+    /// The names of the scene's roots in order.
+    /// </summary>
+    [[nodiscard]] std::vector<std::string> root_names(editor_test::headless_editor &editor) {
+        std::vector<std::string> names = {};
+        for (const scene::root_entry &root : editor.scene().roots()) {
+            names.emplace_back(editor.scene().name_of(root.entity).view());
+        }
+        return names;
+    }
+
+    /// <summary>
+    /// The ImGui id of a kit field of the last frame: its record item, keyed by its hidden label "##key".
+    /// </summary>
+    [[nodiscard]] u32 field_of(std::string_view key) {
+        const kit::record_item *item = record().find("##" + std::string(key));
+        REQUIRE_MESSAGE(item != nullptr, key);
+        return item->id;
+    }
+
+    [[nodiscard]] bool label_shown(std::string_view text) {
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kit::widget_kind::LABEL && record().text_of(item) == text) {
+                return true;
+            }
+        }
+        return false;
+    }
 }
 
 TEST_SUITE("editor/ui/panels/hierarchy_panel") {
@@ -102,9 +311,10 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         CHECK(panel.rows_drawn() == 0);
         CHECK(panel.cache().rows().empty());
         CHECK_FALSE(panel.is_renaming());
+        CHECK(panel.scene_expanded());
     }
 
-    TEST_CASE("hierarchy_panel - draws the rows of the scene and reflects the selection") {
+    TEST_CASE("hierarchy_panel - draws the rows of the scene under its heading row and reflects the selection") {
         editor_test::headless_editor editor = {};
         const std::string root = editor.create_entity("Root");
         (void) editor.create_entity("Child", root);
@@ -112,39 +322,92 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({root})}}));
         hierarchy_panel panel = {};
         imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
         // The first frame lays the window out; the rows are clipped to the second frame's region.
-        for (int frame = 0; frame < 2; ++frame) {
-            panel.update(editor.context());
-            scope.begin_frame();
-            ImGui::SetNextWindowSize(ImVec2(400.0f, 600.0f));
-            panel.draw(editor.context());
-            scope.end_frame();
-        }
-        CHECK(panel.rows_drawn() == 2);
-        CHECK(has_flag(panel.cache().rows()[0].flags, hierarchy_row_flags::SELECTED));
-        panel.cache().set_expanded(editor.scene(), entity_of(editor, root), true);
-        panel.update(editor.context());
-        scope.begin_frame();
-        ImGui::SetNextWindowSize(ImVec2(400.0f, 600.0f));
-        panel.draw(editor.context());
-        scope.end_frame();
+        frames(editor, panel, scope, 2);
+        // The scene's own row, then Root (collapsed) and Other.
         CHECK(panel.rows_drawn() == 3);
+        CHECK(has_flag(panel.cache().rows()[0].flags, hierarchy_row_flags::SELECTED));
+        CHECK(row_of("Root").fill == kit::colour_token::ACCENT_SOFT);
+        CHECK(row_of("Other").fill == kit::colour_token::CLEAR);
+        panel.cache().set_expanded(editor.scene(), entity_of(editor, root), true);
+        draw(editor, panel, scope);
+        CHECK(panel.rows_drawn() == 4);
+        CHECK(row_of("Child").fill == kit::colour_token::CLEAR);
+        // A selection made elsewhere shows on the rows drawn next, without a rebuild of the rows.
+        const u32 rebuilds = panel.cache().rebuild_count();
         (void) editor.ok("selection.clear");
-        panel.update(editor.context());
+        draw(editor, panel, scope);
         CHECK_FALSE(has_flag(panel.cache().rows()[0].flags, hierarchy_row_flags::SELECTED));
+        CHECK(row_of("Root").fill == kit::colour_token::CLEAR);
+        CHECK(panel.cache().rebuild_count() == rebuilds);
     }
 
-    TEST_CASE("hierarchy_panel - without a scene it draws a hint and no rows") {
+    TEST_CASE("hierarchy_panel - without a scene it draws an empty state and no rows") {
         editor_test::headless_editor_options options = {};
         options.withScene = false;
         editor_test::headless_editor editor(options);
         hierarchy_panel panel = {};
         imgui_frame_scope scope{};
-        panel.update(editor.context());
-        scope.begin_frame();
-        panel.draw(editor.context());
-        scope.end_frame();
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
         CHECK(panel.rows_drawn() == 0);
+        const kit::record_item *empty = record().find(hierarchy_panel::NO_SCENE_KEY);
+        REQUIRE(empty != nullptr);
+        CHECK(empty->kind == kit::widget_kind::EMPTY_STATE);
+        CHECK(record().text_of(*empty) == "No scene open");
+        CHECK(record().find(hierarchy_panel::TREE_KEY) == nullptr);
+    }
+
+    TEST_CASE("hierarchy_panel - its header's add action creates an entity under the primary selection, or a root") {
+        editor_test::headless_editor editor = {};
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        // Drawn on its own the panel has no dock chrome: the header action is an icon button at the top of its body.
+        frames(editor, panel, scope, 2);
+        const kit::record_item *add = uiKit.kit().record().find(hierarchy_panel::ADD_KEY);
+        REQUIRE(add != nullptr);
+        CHECK(add->kind == kit::widget_kind::ICON_BUTTON);
+        CHECK(uiKit.kit().record().text_of(*add) == "Add an entity");
+        CHECK_FALSE(add->has(kit::item_state_flags::DISABLED));
+        const ImGuiID addId = add->id;
+
+        const std::string parent = editor.create_entity("Parent");
+        select(editor, parent);
+        const u32 before = editor.context().world().entity_count();
+        ImGui::ActivateItemByID(addId);
+        frames(editor, panel, scope, 2);
+        CHECK(editor.context().world().entity_count() == before + 1);
+        CHECK(editor.scene().tree().children_of(entity_of(editor, parent)).size() == 1);
+
+        // Without a selection, at the root.
+        (void) editor.ok("selection.clear");
+        const usize roots = editor.scene().roots().size();
+        ImGui::ActivateItemByID(addId);
+        frames(editor, panel, scope, 2);
+        CHECK(editor.context().world().entity_count() == before + 2);
+        CHECK(editor.scene().roots().size() == roots + 1);
+    }
+
+    TEST_CASE("hierarchy_panel - without a scene its add action is disabled and adds nothing") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const kit::record_item *add = uiKit.kit().record().find(hierarchy_panel::ADD_KEY);
+        REQUIRE(add != nullptr);
+        CHECK(add->has(kit::item_state_flags::DISABLED));
+        const u32 before = editor.context().world().entity_count();
+        const u32 warnings = editor.log().count(core::log_level::WARN);
+        ImGui::ActivateItemByID(add->id);
+        frames(editor, panel, scope, 2);
+        CHECK(editor.context().world().entity_count() == before);
+        // Nothing was sent: an entity.create without a scene would be refused with a WARN.
+        CHECK(editor.log().count(core::log_level::WARN) == warnings);
     }
 
     TEST_CASE("regression - Delete while renaming an entity edits the name and destroys nothing") {
@@ -153,19 +416,14 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         select(editor, guid);
         hierarchy_panel panel = {};
         imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
-        draw_pinned(editor, panel, scope);
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
         panel.begin_rename(editor.context(), entity_of(editor, guid));
         REQUIRE(panel.is_renaming());
-        // The field asks for the focus on its first frame and holds it from the next.
-        for (int frame = 0; frame < 3; ++frame) {
-            draw_pinned(editor, panel, scope);
-        }
-        REQUIRE(ImGui::GetActiveID() != 0);
-        ImGuiIO &io = ImGui::GetIO();
-        io.AddKeyEvent(ImGuiKey_Delete, true);
-        draw_pinned(editor, panel, scope);
-        io.AddKeyEvent(ImGuiKey_Delete, false);
-        draw_pinned(editor, panel, scope);
+        // The field takes the keyboard on its first frame and holds it from the next.
+        frames(editor, panel, scope, 3);
+        REQUIRE(ImGui::GetActiveID() == field_of("rename"));
+        press(editor, panel, scope, ImGuiKey_Delete);
         CHECK_FALSE(entity_of(editor, guid).is_null());
         REQUIRE(editor.context().selection().size() == 1);
         CHECK(editor.context().selection().primary().to_string() == guid);
@@ -177,23 +435,23 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         const std::string guid = editor.create_entity("Before");
         hierarchy_panel panel = {};
         imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
-        for (int frame = 0; frame < 2; ++frame) {
-            draw_pinned(editor, panel, scope);
-        }
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
         REQUIRE(panel.cache().rows().size() == 1);
         CHECK(panel.cache().rows()[0].nameId.view() == "Before");
         (void) editor.ok("entity.rename", core::json::object({{"entity", guid}, {"name", "After"}}));
         (void) editor.ok("entity.set_enabled", core::json::object({{"entity", guid}, {"enabled", false}}));
-        draw_pinned(editor, panel, scope);
+        draw(editor, panel, scope);
         REQUIRE(panel.cache().rows().size() == 1);
         CHECK(panel.cache().rows()[0].nameId.view() == "After");
         CHECK(has_flag(panel.cache().rows()[0].flags, hierarchy_row_flags::DISABLED));
+        CHECK(row_of("After").text == kit::colour_token::DIMMED_TEXT);
         // Under a filter a rename can change which rows match, so it rebuilds.
         panel.cache().set_filter("after");
-        draw_pinned(editor, panel, scope);
+        draw(editor, panel, scope);
         CHECK(panel.cache().rows().size() == 1);
         (void) editor.ok("entity.rename", core::json::object({{"entity", guid}, {"name", "Elsewhere"}}));
-        draw_pinned(editor, panel, scope);
+        draw(editor, panel, scope);
         CHECK(panel.cache().rows().empty());
     }
 
@@ -204,28 +462,14 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         hierarchy_panel panel = {};
         panel.cache().set_expanded(editor.scene(), entity_of(editor, root), true);
         imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
-        for (int frame = 0; frame < 2; ++frame) {
-            draw_pinned(editor, panel, scope);
-        }
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
         REQUIRE(panel.cache().rows().size() == 2);
-        const math::vec2 source = row_point(1);
-        const ImGuiWindow *rows = rows_window();
-        REQUIRE(rows != nullptr);
-        const math::vec2 below = math::vec2(source.x, rows->Pos.y + rows->Size.y - 20.0f);
+        const math::vec2 source = row_point("Child");
+        const ImGuiWindow *tree = tree_window();
+        const math::vec2 below(source.x, tree->Pos.y + tree->Size.y - 20.0f);
         REQUIRE(below.y > source.y + 100.0f);
-        // Press on Child's row, drag past the threshold, hover the empty area for two frames and release there.
-        scope.set_mouse(source, false);
-        draw_pinned(editor, panel, scope);
-        scope.set_mouse(source, true);
-        draw_pinned(editor, panel, scope);
-        scope.set_mouse(source + math::vec2(0.0f, 12.0f), true);
-        draw_pinned(editor, panel, scope);
-        scope.set_mouse(below, true);
-        draw_pinned(editor, panel, scope);
-        draw_pinned(editor, panel, scope);
-        scope.set_mouse(below, false);
-        draw_pinned(editor, panel, scope);
-        draw_pinned(editor, panel, scope);
+        drag(editor, panel, scope, source, below);
         CHECK(editor.scene().tree().parent_of(entity_of(editor, child)).is_null());
     }
 
@@ -234,10 +478,10 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         (void) editor.ok("entity.create_many", core::json::object({{"count", 200}}));
         hierarchy_panel panel = {};
         imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
-        for (int frame = 0; frame < 2; ++frame) {
-            draw_pinned(editor, panel, scope);
-        }
-        const u32 fitting = static_cast<u32>(600.0f / ImGui::GetFrameHeightWithSpacing()) + 2;
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        // The tree's height in 22 px rows, and the rows the view keeps whatever it shows (its keyboard's row).
+        const u32 fitting = static_cast<u32>(tree_window()->Size.y / 22.0f) + 3;
         CHECK(panel.rows_drawn() > 0);
         CHECK(panel.rows_drawn() <= fitting);
     }
@@ -247,19 +491,18 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         const std::string guid = editor.create_entity("Target");
         hierarchy_panel panel = {};
         imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
-        draw_pinned(editor, panel, scope);
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
         panel.begin_rename(editor.context(), entity_of(editor, guid));
-        for (int frame = 0; frame < 2; ++frame) {
-            draw_pinned(editor, panel, scope);
-        }
+        frames(editor, panel, scope, 2);
+        // The field starts with the name selected: typing replaces it.
         ImGui::GetIO().AddInputCharactersUTF8("Renamed");
-        draw_pinned(editor, panel, scope);
-        draw_pinned(editor, panel, scope);
+        frames(editor, panel, scope, 2);
         // Outside the window: the field loses the focus, which commits what was typed.
         click(editor, panel, scope, math::vec2(900.0f, 900.0f));
         CHECK(editor.scene().name_of(entity_of(editor, guid)).view() == "Renamed");
         CHECK_FALSE(panel.is_renaming());
-        draw_pinned(editor, panel, scope);
+        draw(editor, panel, scope);
         CHECK(ImGui::GetActiveID() == 0);
         CHECK(panel.cache().rows()[0].nameId.view() == "Renamed");
     }
@@ -269,19 +512,53 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         const std::string guid = editor.create_entity("Kept");
         hierarchy_panel panel = {};
         imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
-        draw_pinned(editor, panel, scope);
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
         panel.begin_rename(editor.context(), entity_of(editor, guid));
-        for (int frame = 0; frame < 2; ++frame) {
-            draw_pinned(editor, panel, scope);
-        }
+        frames(editor, panel, scope, 2);
         ImGui::GetIO().AddInputCharactersUTF8("Discarded");
-        draw_pinned(editor, panel, scope);
-        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
-        draw_pinned(editor, panel, scope);
-        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
-        draw_pinned(editor, panel, scope);
+        draw(editor, panel, scope);
+        const usize undo = editor.context().undo().size();
+        press(editor, panel, scope, ImGuiKey_Escape);
+        draw(editor, panel, scope);
         CHECK_FALSE(panel.is_renaming());
         CHECK(editor.scene().name_of(entity_of(editor, guid)).view() == "Kept");
+        CHECK(editor.context().undo().size() == undo);
+    }
+
+    TEST_CASE("hierarchy_panel - Enter commits a rename as one entity.rename, the same name none") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Kept");
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        const usize undo = editor.context().undo().size();
+        // Enter on the unchanged name: no command, no undo step.
+        panel.begin_rename(editor.context(), entity_of(editor, guid));
+        frames(editor, panel, scope, 2);
+        press(editor, panel, scope, ImGuiKey_Enter);
+        draw(editor, panel, scope);
+        CHECK_FALSE(panel.is_renaming());
+        CHECK(editor.context().undo().size() == undo);
+        // A new name: one undo step.
+        panel.begin_rename(editor.context(), entity_of(editor, guid));
+        frames(editor, panel, scope, 2);
+        ImGui::GetIO().AddInputCharactersUTF8("Fresh");
+        draw(editor, panel, scope);
+        press(editor, panel, scope, ImGuiKey_Enter);
+        draw(editor, panel, scope);
+        CHECK(editor.scene().name_of(entity_of(editor, guid)).view() == "Fresh");
+        CHECK(editor.context().undo().size() == undo + 1);
+        // A rename whose entity goes meanwhile ends without a command.
+        panel.begin_rename(editor.context(), entity_of(editor, guid));
+        frames(editor, panel, scope, 2);
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", guid}}));
+        frames(editor, panel, scope, 2);
+        CHECK_FALSE(panel.is_renaming());
+        // begin_rename of an entity the scene does not hold does nothing.
+        panel.begin_rename(editor.context(), ecs::NULL_ENTITY);
+        CHECK_FALSE(panel.is_renaming());
     }
 
     TEST_CASE("hierarchy_panel - F2 renames the primary selection") {
@@ -290,19 +567,19 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         const std::string second = editor.create_entity("Second");
         hierarchy_panel panel = {};
         imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
-        for (int frame = 0; frame < 2; ++frame) {
-            draw_pinned(editor, panel, scope);
-        }
-        // Clicking the row selects it and focuses the tree; F2 then works with the mouse away from every row.
-        click(editor, panel, scope, row_point(1));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        // Clicking the row selects it and gives the tree the keyboard; F2 then works with the mouse away from it.
+        click(editor, panel, scope, row_point("Second"));
         REQUIRE(editor.context().selection().primary().to_string() == second);
-        scope.set_mouse(row_point(1) + math::vec2(0.0f, 200.0f), false);
-        draw_pinned(editor, panel, scope);
-        ImGui::GetIO().AddKeyEvent(ImGuiKey_F2, true);
-        draw_pinned(editor, panel, scope);
-        ImGui::GetIO().AddKeyEvent(ImGuiKey_F2, false);
-        draw_pinned(editor, panel, scope);
+        scope.set_mouse(row_point("Second") + math::vec2(0.0f, 200.0f), false);
+        draw(editor, panel, scope);
+        press(editor, panel, scope, ImGuiKey_F2);
         CHECK(panel.is_renaming());
+        draw(editor, panel, scope);
+        const kit::record_item *field = record().find("##rename");
+        REQUIRE(field != nullptr);
+        CHECK(ImGui::GetActiveID() == field_of("rename"));
     }
 
     TEST_CASE("hierarchy_panel - shift-click selects the range from the anchor row") {
@@ -313,16 +590,15 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         }
         hierarchy_panel panel = {};
         imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
-        for (int frame = 0; frame < 2; ++frame) {
-            draw_pinned(editor, panel, scope);
-        }
-        click(editor, panel, scope, row_point(1));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        click(editor, panel, scope, row_point("Row1"));
         REQUIRE(editor.context().selection().size() == 1);
         ImGuiIO &io = ImGui::GetIO();
         io.AddKeyEvent(ImGuiMod_Shift, true);
-        click(editor, panel, scope, row_point(3));
+        click(editor, panel, scope, row_point("Row3"));
         io.AddKeyEvent(ImGuiMod_Shift, false);
-        draw_pinned(editor, panel, scope);
+        draw(editor, panel, scope);
         const selection_set &selection = editor.context().selection();
         CHECK(selection.size() == 3);
         for (usize index = 0; index < guids.size(); ++index) {
@@ -332,12 +608,41 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         // The clicked row becomes the primary; the anchor stays, so a second range starts from row 1 again.
         CHECK(selection.primary().to_string() == guids[3]);
         io.AddKeyEvent(ImGuiMod_Shift, true);
-        click(editor, panel, scope, row_point(0));
+        click(editor, panel, scope, row_point("Row0"));
         io.AddKeyEvent(ImGuiMod_Shift, false);
-        draw_pinned(editor, panel, scope);
+        draw(editor, panel, scope);
         CHECK(selection.size() == 2);
         CHECK(selection.contains(*core::uuid::parse(guids[0])));
         CHECK(selection.contains(*core::uuid::parse(guids[1])));
+        // Ctrl+Shift adds the range to what is selected.
+        click(editor, panel, scope, row_point("Row4"));
+        io.AddKeyEvent(ctrl_modifier(), true);
+        io.AddKeyEvent(ImGuiMod_Shift, true);
+        click(editor, panel, scope, row_point("Row0"));
+        io.AddKeyEvent(ImGuiMod_Shift, false);
+        io.AddKeyEvent(ctrl_modifier(), false);
+        draw(editor, panel, scope);
+        CHECK(selection.size() == 5);
+    }
+
+    TEST_CASE("hierarchy_panel - a click below the rows or on the scene's row clears the selection") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Picked");
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        click(editor, panel, scope, row_point("Picked"));
+        REQUIRE(editor.context().selection().size() == 1);
+        const ImGuiWindow *tree = tree_window();
+        click(editor, panel, scope, math::vec2(150.0f, tree->Pos.y + tree->Size.y - 20.0f));
+        CHECK(editor.context().selection().empty());
+        click(editor, panel, scope, row_point("Picked"));
+        REQUIRE(editor.context().selection().size() == 1);
+        const std::string_view sceneName = editor.scene().name().empty() ? "Untitled" : editor.scene().name();
+        click(editor, panel, scope, row_point(sceneName));
+        CHECK(editor.context().selection().empty());
+        (void) guid;
     }
 
     TEST_CASE("regression - a selection made outside the tree expands the selected entity's ancestors") {
@@ -347,15 +652,38 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         const std::string leaf = editor.create_entity("Leaf", mid);
         hierarchy_panel panel = {};
         imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
-        draw_pinned(editor, panel, scope);
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
         REQUIRE(panel.cache().rows().size() == 1);
         select(editor, leaf);
         panel.update(editor.context());
         CHECK(panel.cache().is_expanded(editor.scene(), entity_of(editor, root)));
         CHECK(panel.cache().is_expanded(editor.scene(), entity_of(editor, mid)));
         CHECK(panel.cache().rows().size() == 3);
-        draw_pinned(editor, panel, scope);
-        CHECK(panel.rows_drawn() == 3);
+        draw(editor, panel, scope);
+        // The scene's row and the three entities.
+        CHECK(panel.rows_drawn() == 4);
+    }
+
+    TEST_CASE("hierarchy_panel - a selection made outside the tree scrolls its row into view") {
+        editor_test::headless_editor editor = {};
+        const core::json::document created = editor.ok("entity.create_many", core::json::object({{"count", 300}}));
+        const std::string last = std::string(created.root()["guids"][299].as_string());
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        CHECK(tree_window()->Scroll.y == 0.0f);
+        select(editor, last);
+        frames(editor, panel, scope, 3);
+        CHECK(tree_window()->Scroll.y > 0.0f);
+        bool shown = false;
+        const ecs::entity target = entity_of(editor, last);
+        const std::optional<usize> row = panel.cache().find_row(target);
+        REQUIRE(row.has_value());
+        const f32 top = static_cast<f32>(*row + 1) * 22.0f;
+        shown = top >= tree_window()->Scroll.y && top + 22.0f <= tree_window()->Scroll.y + tree_window()->Size.y;
+        CHECK(shown);
     }
 
     TEST_CASE("hierarchy_panel - a Ctrl-click in the tree does not suppress the next outside reveal") {
@@ -366,17 +694,16 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         const std::string leaf = editor.create_entity("Leaf", mid);
         hierarchy_panel panel = {};
         imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
-        for (int frame = 0; frame < 2; ++frame) {
-            draw_pinned(editor, panel, scope);
-        }
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
         ImGuiIO &io = ImGui::GetIO();
-        click(editor, panel, scope, row_point(0));
+        click(editor, panel, scope, row_point("First"));
         io.AddKeyEvent(ctrl_modifier(), true);
-        click(editor, panel, scope, row_point(1));
+        click(editor, panel, scope, row_point("Second"));
         // Ctrl-clicking the selected First again removes it and leaves the primary (Second) where it was.
-        click(editor, panel, scope, row_point(0));
+        click(editor, panel, scope, row_point("First"));
         io.AddKeyEvent(ctrl_modifier(), false);
-        draw_pinned(editor, panel, scope);
+        draw(editor, panel, scope);
         REQUIRE(editor.context().selection().size() == 1);
         REQUIRE(editor.context().selection().primary().to_string() == second);
         CHECK_FALSE(panel.cache().is_expanded(editor.scene(), entity_of(editor, mid)));
@@ -384,5 +711,911 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         panel.update(editor.context());
         CHECK(panel.cache().is_expanded(editor.scene(), entity_of(editor, second)));
         CHECK(panel.cache().is_expanded(editor.scene(), entity_of(editor, mid)));
+    }
+
+    TEST_CASE("hierarchy_panel - rows draw disabled dimmed, prefabs with the prefab icon and play markers") {
+        editor_test::headless_editor editor = {};
+        const std::string pinned = editor.create_entity("Pinned");
+        const std::string touched = editor.create_entity("Touched");
+        const std::string asleep = editor.create_entity("Asleep");
+        const std::string tree = editor.create_entity("Tree");
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        CHECK(row_of("Asleep").text == kit::colour_token::BODY_TEXT);
+        CHECK(vertices_in(token(kit::colour_token::PREFAB), row_of("Tree").bounds) == 0);
+        CHECK(vertices_in(token(kit::colour_token::PERSIST), row_of("Pinned").bounds) == 0);
+
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", asleep}, {"enabled", false}}));
+        (void) editor.ok("prefab.create", core::json::object({{"entity", tree}, {"path", "prefabs/tree"}}));
+        draw(editor, panel, scope);
+        CHECK(row_of("Asleep").text == kit::colour_token::DIMMED_TEXT);
+        // A prefab instance shows the prefab icon, in the prefab colour of its own paint.
+        CHECK(vertices_in(token(kit::colour_token::PREFAB), row_of("Tree").bounds) > 0);
+
+        (void) editor.ok("play.start");
+        (void) editor.ok("play.persist", core::json::object({{"entity", pinned}}));
+        draw(editor, panel, scope);
+        // Pinned whole: a pin and "entity" in the persist tone after its name.
+        CHECK(record().text_of(row_of("Pinned")) == "Pinned entity");
+        CHECK(vertices_in(token(kit::colour_token::PERSIST), row_of("Pinned").bounds) > 0);
+        CHECK(vertices_in(token(kit::colour_token::PLAY), row_of("Touched").bounds) == 0);
+        (void) editor.ok(
+          "entity.set_transform",
+          core::json::object({{"entity", touched}, {"position", core::json::array({1.0f, 0.0f, 0.0f})}})
+        );
+        draw(editor, panel, scope);
+        // Changed by an edit: the change dot in play.
+        CHECK(vertices_in(token(kit::colour_token::PLAY), row_of("Touched").bounds) > 0);
+        (void) editor.ok("play.stop");
+        draw(editor, panel, scope);
+        CHECK(record().text_of(row_of("Pinned")) == "Pinned");
+        CHECK(vertices_in(token(kit::colour_token::PERSIST), row_of("Pinned").bounds) == 0);
+        CHECK(vertices_in(token(kit::colour_token::PLAY), row_of("Touched").bounds) == 0);
+    }
+
+    TEST_CASE("hierarchy_panel - a selected row draws its name in accentText on accentSoft, whatever the row is") {
+        std::string_view name = "";
+        SUBCASE("High contrast") {
+            name = "High contrast";
+        }
+        SUBCASE("Midnight") {
+            name = "Midnight";
+        }
+        CAPTURE(name);
+        editor_test::headless_editor editor = {};
+        testing::temp_directory directory = {};
+        const std::string picked = editor.create_entity("Picked");
+        (void) editor.create_entity("Other");
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", picked}, {"enabled", false}}));
+        select(editor, picked);
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        uiKit.load_fonts(directory.path() / "fonts");
+        editor.context().themes().request(name);
+        REQUIRE(editor.context().themes().active().name == name);
+        frames(editor, panel, scope, 2);
+        // Four vertices a glyph: "Picked" in accentText on accentSoft, though it is disabled; "Other" in the text.
+        const usize pickedVertices = 4 * std::string_view("Picked").size();
+        const usize otherVertices = 4 * std::string_view("Other").size();
+        const kit::rect pickedRow = row_of("Picked").bounds;
+        const kit::rect otherRow = row_of("Other").bounds;
+        CHECK(vertices_in(token(kit::colour_token::ACCENT_TEXT), pickedRow, true) == pickedVertices);
+        CHECK(vertices_in(token(kit::colour_token::ACCENT_SOFT), pickedRow) > 0);
+        CHECK(vertices_in(token(kit::colour_token::DIMMED_TEXT), pickedRow, true) == 0);
+        CHECK(vertices_in(token(kit::colour_token::BODY_TEXT), otherRow, true) == otherVertices);
+
+        // Not selected, the disabled row is dimmed again and nothing lies on accentSoft.
+        (void) editor.ok("selection.clear");
+        draw(editor, panel, scope);
+        CHECK(vertices_in(token(kit::colour_token::ACCENT_TEXT), pickedRow, true) == 0);
+        CHECK(vertices_in(token(kit::colour_token::ACCENT_SOFT), pickedRow) == 0);
+        CHECK(vertices_in(token(kit::colour_token::DIMMED_TEXT), pickedRow, true) == pickedVertices);
+    }
+
+    TEST_CASE("hierarchy_panel - the scene's row heads the tree, collapses it and takes drops inside only") {
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("Root");
+        const std::string child = editor.create_entity("Child", root);
+        hierarchy_panel panel = {};
+        panel.cache().set_expanded(editor.scene(), entity_of(editor, root), true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const std::string sceneName(editor.scene().name().empty() ? "Untitled" : editor.scene().name());
+        const kit::record_item &heading = row_of(sceneName);
+        CHECK(heading.role == kit::type_role::HEADING);
+        CHECK(heading.text == kit::colour_token::STRONG);
+        // Above every entity's row.
+        CHECK(heading.bounds.max.y <= row_of("Root").bounds.min.y);
+
+        // Its chevron collapses the whole scene to the one row, and opens it again.
+        const kit::rect &bounds = heading.bounds;
+        click(editor, panel, scope, math::vec2(bounds.min.x + 4.0f + 6.0f + 5.0f, bounds.centre().y));
+        CHECK_FALSE(panel.scene_expanded());
+        CHECK(panel.rows_drawn() == 1);
+        click(editor, panel, scope, math::vec2(bounds.min.x + 4.0f + 6.0f + 5.0f, bounds.centre().y));
+        CHECK(panel.scene_expanded());
+
+        // Child dropped on the scene's row, anywhere on it, becomes the last root; the row itself is never dragged.
+        drag(editor, panel, scope, row_point("Child"), row_top(sceneName));
+        CHECK(editor.scene().tree().parent_of(entity_of(editor, child)).is_null());
+        CHECK(root_names(editor).back() == "Child");
+        const usize undo = editor.context().undo().size();
+        drag(editor, panel, scope, row_point(sceneName), row_point("Root"));
+        CHECK(editor.context().undo().size() == undo);
+    }
+
+    TEST_CASE("hierarchy_panel - a drop before or after a row makes a sibling there, inside a child, never in itself") {
+        editor_test::headless_editor editor = {};
+        const std::string first = editor.create_entity("Alpha");
+        (void) editor.create_entity("Bravo");
+        const std::string third = editor.create_entity("Charlie");
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        REQUIRE(root_names(editor) == std::vector<std::string>{"Alpha", "Bravo", "Charlie"});
+
+        // Charlie onto Alpha's top quarter: before it, the first root.
+        drag(editor, panel, scope, row_point("Charlie"), row_top("Alpha"));
+        CHECK(root_names(editor) == std::vector<std::string>{"Charlie", "Alpha", "Bravo"});
+        // Charlie, now first, onto Bravo's bottom quarter: after it (its own place left counts).
+        drag(editor, panel, scope, row_point("Charlie"), row_bottom("Bravo"));
+        CHECK(root_names(editor) == std::vector<std::string>{"Alpha", "Bravo", "Charlie"});
+        // Dropped where it already is (Bravo before Charlie, whose top it is dropped on): no edit, no undo step.
+        const usize undo = editor.context().undo().size();
+        drag(editor, panel, scope, row_point("Bravo"), row_top("Charlie"));
+        CHECK(editor.context().undo().size() == undo);
+        CHECK(root_names(editor) == std::vector<std::string>{"Alpha", "Bravo", "Charlie"});
+
+        // Alpha into Bravo's middle: its last child, and Bravo opens to show it.
+        drag(editor, panel, scope, row_point("Alpha"), row_point("Bravo"));
+        const ecs::entity bravo = editor.scene().tree().parent_of(entity_of(editor, first));
+        REQUIRE_FALSE(bravo.is_null());
+        CHECK(editor.scene().name_of(bravo).view() == "Bravo");
+        CHECK(panel.cache().is_expanded(editor.scene(), bravo));
+        draw(editor, panel, scope);
+        // Bravo dropped into its own child Alpha: refused by the tree, so nothing is sent and nothing warns.
+        const usize warnings = editor.log().count(core::log_level::WARN);
+        const usize before = editor.context().undo().size();
+        drag(editor, panel, scope, row_point("Bravo"), row_point("Alpha"));
+        CHECK(editor.context().undo().size() == before);
+        CHECK(editor.log().count(core::log_level::WARN) == warnings);
+        CHECK(editor.scene().tree().parent_of(bravo).is_null());
+        // Alpha, a child, after Charlie (a root): a root after it.
+        drag(editor, panel, scope, row_point("Alpha"), row_bottom("Charlie"));
+        CHECK(root_names(editor) == std::vector<std::string>{"Bravo", "Charlie", "Alpha"});
+        (void) third;
+    }
+
+    TEST_CASE("hierarchy_panel - a drop that leaves the entity last where it is sends nothing: scene row, end, own") {
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("Alpha");
+        const std::string root = editor.create_entity("Root");
+        const std::string first = editor.create_entity("First", root);
+        const std::string last = editor.create_entity("Last", root);
+        (void) editor.create_entity("Charlie");
+        hierarchy_panel panel = {};
+        panel.cache().set_expanded(editor.scene(), entity_of(editor, root), true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const std::string sceneName(editor.scene().name().empty() ? "Untitled" : editor.scene().name());
+        const std::vector<std::string> roots = {"Alpha", "Root", "Charlie"};
+        REQUIRE(root_names(editor) == roots);
+        const usize undo = editor.context().undo().size();
+        const u64 revision = editor.context().revision();
+        // The last root onto the scene's row, and below the rows: already the last root.
+        drag(editor, panel, scope, row_point("Charlie"), row_point(sceneName));
+        CHECK(editor.context().undo().size() == undo);
+        const ImGuiWindow *tree = tree_window();
+        const math::vec2 below(150.0f, tree->Pos.y + tree->Size.y - 20.0f);
+        drag(editor, panel, scope, row_point("Charlie"), below);
+        CHECK(editor.context().undo().size() == undo);
+        // The last child into its own parent: already its last child.
+        drag(editor, panel, scope, row_point("Last"), row_point("Root"));
+        CHECK(editor.context().undo().size() == undo);
+        CHECK(editor.context().revision() == revision);
+        CHECK(root_names(editor) == roots);
+        // Not the last: First into its own parent goes after Last, one undo step; a root below the rows goes last.
+        drag(editor, panel, scope, row_point("First"), row_point("Root"));
+        CHECK(editor.context().undo().size() == undo + 1);
+        const std::span<const ecs::entity> children = editor.scene().tree().children_of(entity_of(editor, root));
+        REQUIRE(children.size() == 2);
+        CHECK(children[0] == entity_of(editor, last));
+        CHECK(children[1] == entity_of(editor, first));
+        drag(editor, panel, scope, row_point("Alpha"), below);
+        CHECK(editor.context().undo().size() == undo + 2);
+        CHECK(root_names(editor) == std::vector<std::string>{"Root", "Charlie", "Alpha"});
+    }
+
+    TEST_CASE("hierarchy_panel - an entity dropped anywhere under itself, at any depth, is refused without a WARN") {
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("Root");
+        const std::string mid = editor.create_entity("Mid", root);
+        const std::string leaf = editor.create_entity("Leaf", mid);
+        hierarchy_panel panel = {};
+        panel.cache().set_expanded(editor.scene(), entity_of(editor, root), true);
+        panel.cache().set_expanded(editor.scene(), entity_of(editor, mid), true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        REQUIRE(row_named("Leaf") != nullptr);
+        const usize warnings = editor.log().count(core::log_level::WARN);
+        const usize undo = editor.context().undo().size();
+        // Root before, after and inside its grandchild Leaf: no marker, nothing sent.
+        drag(editor, panel, scope, row_point("Root"), row_top("Leaf"));
+        drag(editor, panel, scope, row_point("Root"), row_bottom("Leaf"));
+        drag(editor, panel, scope, row_point("Root"), row_point("Leaf"));
+        CHECK(editor.context().undo().size() == undo);
+        CHECK(editor.log().count(core::log_level::WARN) == warnings);
+        CHECK(editor.scene().tree().parent_of(entity_of(editor, root)).is_null());
+        CHECK(editor.scene().tree().parent_of(entity_of(editor, mid)) == entity_of(editor, root));
+        CHECK(editor.scene().tree().parent_of(entity_of(editor, leaf)) == entity_of(editor, mid));
+    }
+
+    TEST_CASE("hierarchy_panel - Focus, a double click and Enter on a row frame its entity, never on the scene's row") {
+        editor_test::headless_editor editor = {};
+        const std::string nearby = editor.create_entity("Near");
+        const std::string distant = editor.create_entity("Far");
+        (void) editor.ok(
+          "entity.set_transform",
+          core::json::object({{"entity", nearby}, {"position", core::json::array({4.0f, 0.0f, 0.0f})}})
+        );
+        (void) editor.ok(
+          "entity.set_transform",
+          core::json::object({{"entity", distant}, {"position", core::json::array({-30.0f, 12.0f, 0.0f})}})
+        );
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        frames(editor, panel, scope, 2);
+        const auto target = [&]() {
+            return editor.context().camera().target();
+        };
+        const auto look_at_origin = [&]() {
+            (void) editor.ok(
+              "view.set_camera",
+              core::json::object({
+                {"position", core::json::array({0.0f, 0.0f, 10.0f})},
+                {"target", core::json::array({0.0f, 0.0f, 0.0f})},
+              })
+            );
+            REQUIRE(glm::length(target()) < 1.0e-4f);
+        };
+        const auto double_click = [&](const math::vec2 &point) {
+            scope.set_mouse(point, false);
+            draw(editor, panel, scope);
+            for (int clickIndex = 0; clickIndex < 2; ++clickIndex) {
+                scope.set_mouse(point, true);
+                draw(editor, panel, scope);
+                scope.set_mouse(point, false);
+                draw(editor, panel, scope);
+            }
+            frames(editor, panel, scope, 20);
+        };
+        // The context menu's Focus frames the row's entity.
+        look_at_origin();
+        right_click(editor, panel, scope, row_point("Far"));
+        choose(editor, panel, scope, "focus");
+        CHECK(target().x == doctest::Approx(-30.0f).epsilon(0.01));
+        CHECK(target().y == doctest::Approx(12.0f).epsilon(0.01));
+        // A double click frames its row's entity, the row it was on (the scene's row is row 0, so never the next).
+        look_at_origin();
+        double_click(row_point("Near"));
+        CHECK(target().x == doctest::Approx(4.0f).epsilon(0.01));
+        CHECK(std::abs(target().y) < 0.01f);
+        // Enter on the keyboard's row frames it.
+        look_at_origin();
+        click(editor, panel, scope, row_point("Far"));
+        scope.set_mouse(math::vec2(900.0f, 1900.0f), false);
+        draw(editor, panel, scope);
+        press(editor, panel, scope, ImGuiKey_Enter);
+        frames(editor, panel, scope, 2);
+        CHECK(target().x == doctest::Approx(-30.0f).epsilon(0.01));
+        // On the scene's row neither a double click nor Enter sends anything.
+        look_at_origin();
+        const usize warnings = editor.log().count(core::log_level::WARN);
+        const std::string_view sceneName = editor.scene().name().empty() ? "Untitled" : editor.scene().name();
+        double_click(row_point(sceneName));
+        scope.set_mouse(math::vec2(900.0f, 1900.0f), false);
+        draw(editor, panel, scope);
+        press(editor, panel, scope, ImGuiKey_Enter);
+        frames(editor, panel, scope, 2);
+        CHECK(glm::length(target()) < 1.0e-4f);
+        CHECK(editor.log().count(core::log_level::WARN) == warnings);
+    }
+
+    TEST_CASE("hierarchy_panel - the context menu acts on its row in sentence case, each item one command") {
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("Root");
+        const std::string child = editor.create_entity("Child", root);
+        const std::string other = editor.create_entity("Other");
+        hierarchy_panel panel = {};
+        panel.cache().set_expanded(editor.scene(), entity_of(editor, root), true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const u32 warnings = editor.log().count(core::log_level::WARN);
+
+        // A right click on a row the selection does not hold selects it and opens the menu there.
+        right_click(editor, panel, scope, row_point("Child"));
+        CHECK(editor.context().selection().primary().to_string() == child);
+        const std::array<std::string_view, 7> labels = {
+            "Create child", "Duplicate", "Rename", "Disable", "Focus", "Move to root", "Delete",
+        };
+        for (const std::string_view label : labels) {
+            CAPTURE(label);
+            bool found = false;
+            for (const kit::record_item &item : record().items()) {
+                const bool menuItem = item.kind == kit::widget_kind::MENU_ITEM;
+                found = found || (menuItem && record().text_of(item).starts_with(label));
+            }
+            CHECK(found);
+        }
+        choose(editor, panel, scope, "create_child");
+        CHECK(editor.scene().tree().children_of(entity_of(editor, child)).size() == 1);
+        CHECK(panel.cache().is_expanded(editor.scene(), entity_of(editor, child)));
+
+        right_click(editor, panel, scope, row_point("Child"));
+        choose(editor, panel, scope, "enabled");
+        CHECK_FALSE(editor.scene().is_enabled(entity_of(editor, child)));
+        right_click(editor, panel, scope, row_point("Child"));
+        CHECK(record().text_of(*record().find("enabled")) == "Enable");
+        choose(editor, panel, scope, "enabled");
+        CHECK(editor.scene().is_enabled(entity_of(editor, child)));
+
+        right_click(editor, panel, scope, row_point("Child"));
+        choose(editor, panel, scope, "focus");
+        right_click(editor, panel, scope, row_point("Child"));
+        choose(editor, panel, scope, "rename");
+        CHECK(panel.is_renaming());
+        // The field takes the keyboard in the frame after the menu closed; Escape then ends the rename unchanged.
+        frames(editor, panel, scope, 2);
+        press(editor, panel, scope, ImGuiKey_Escape);
+        frames(editor, panel, scope, 2);
+        CHECK_FALSE(panel.is_renaming());
+        CHECK(editor.scene().name_of(entity_of(editor, child)).view() == "Child");
+
+        right_click(editor, panel, scope, row_point("Child"));
+        choose(editor, panel, scope, "move_to_root");
+        CHECK(editor.scene().tree().parent_of(entity_of(editor, child)).is_null());
+        // A root has no Move to root. Its copy goes after it, so its own row is still the first named Other.
+        right_click(editor, panel, scope, row_point("Other"));
+        CHECK(record().find("move_to_root") == nullptr);
+        const usize roots = editor.scene().roots().size();
+        choose(editor, panel, scope, "duplicate");
+        CHECK(editor.scene().roots().size() == roots + 1);
+        right_click(editor, panel, scope, row_point("Other"));
+        CHECK(editor.context().selection().primary().to_string() == other);
+        choose(editor, panel, scope, "delete");
+        CHECK(entity_of(editor, other).is_null());
+        CHECK(editor.log().count(core::log_level::WARN) == warnings);
+
+        // On the scene's row the menu offers Create child alone, which makes a root.
+        const std::string sceneName(editor.scene().name().empty() ? "Untitled" : editor.scene().name());
+        const usize rootsBefore = editor.scene().roots().size();
+        right_click(editor, panel, scope, row_point(sceneName));
+        CHECK(record().find("duplicate") == nullptr);
+        choose(editor, panel, scope, "create_child");
+        CHECK(editor.scene().roots().size() == rootsBefore + 1);
+    }
+
+    TEST_CASE("hierarchy_panel - the keyboard moves the selection, Shift extends it, Delete destroys it") {
+        editor_test::headless_editor editor = {};
+        std::array<std::string, 4> guids = {};
+        for (usize index = 0; index < guids.size(); ++index) {
+            guids[index] = editor.create_entity(std::string("Key") + std::to_string(index));
+        }
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        frames(editor, panel, scope, 2);
+        click(editor, panel, scope, row_point("Key0"));
+        scope.set_mouse(math::vec2(900.0f, 900.0f), false);
+        draw(editor, panel, scope);
+        press(editor, panel, scope, ImGuiKey_DownArrow);
+        CHECK(editor.context().selection().primary().to_string() == guids[1]);
+        CHECK(editor.context().selection().size() == 1);
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, true);
+        draw(editor, panel, scope);
+        press(editor, panel, scope, ImGuiKey_DownArrow);
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, false);
+        draw(editor, panel, scope);
+        CHECK(editor.context().selection().size() == 2);
+        CHECK(editor.context().selection().primary().to_string() == guids[2]);
+        press(editor, panel, scope, ImGuiKey_Delete);
+        frames(editor, panel, scope, 2);
+        CHECK(entity_of(editor, guids[1]).is_null());
+        CHECK(entity_of(editor, guids[2]).is_null());
+        CHECK_FALSE(entity_of(editor, guids[0]).is_null());
+        CHECK_FALSE(entity_of(editor, guids[3]).is_null());
+    }
+
+    TEST_CASE("hierarchy_panel - no key lands on the scene's row: Up, Home, Page Up and Left keep the first root") {
+        editor_test::headless_editor editor = {};
+        const std::string alpha = editor.create_entity("Alpha");
+        const std::string bravo = editor.create_entity("Bravo");
+        const std::string charlie = editor.create_entity("Charlie");
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        frames(editor, panel, scope, 2);
+        const selection_set &selection = editor.context().selection();
+        const auto pointer_away = [&] {
+            scope.set_mouse(math::vec2(900.0f, 1900.0f), false);
+            draw(editor, panel, scope);
+        };
+        // Up from the first root keeps it selected, as Page Up, Home and Left on it (its parent is the scene's row) do.
+        for (const ImGuiKey key : {ImGuiKey_UpArrow, ImGuiKey_PageUp, ImGuiKey_LeftArrow, ImGuiKey_Home}) {
+            CAPTURE(ImGui::GetKeyName(key));
+            click(editor, panel, scope, row_point("Alpha"));
+            pointer_away();
+            press(editor, panel, scope, key);
+            CHECK(selection.size() == 1);
+            CHECK(selection.primary().to_string() == alpha);
+        }
+        // Home and Page Up from the last root go to the first.
+        for (const ImGuiKey key : {ImGuiKey_Home, ImGuiKey_PageUp}) {
+            CAPTURE(ImGui::GetKeyName(key));
+            click(editor, panel, scope, row_point("Charlie"));
+            pointer_away();
+            press(editor, panel, scope, key);
+            CHECK(selection.size() == 1);
+            CHECK(selection.primary().to_string() == alpha);
+        }
+        // Shift+Home and Shift+Page Up from the last root select the range to the first.
+        for (const ImGuiKey key : {ImGuiKey_Home, ImGuiKey_PageUp}) {
+            CAPTURE(ImGui::GetKeyName(key));
+            click(editor, panel, scope, row_point("Charlie"));
+            pointer_away();
+            ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, true);
+            draw(editor, panel, scope);
+            press(editor, panel, scope, key);
+            ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, false);
+            draw(editor, panel, scope);
+            CHECK(selection.size() == 3);
+            CHECK(selection.primary().to_string() == alpha);
+            CHECK(selection.contains(*core::uuid::parse(bravo)));
+            CHECK(selection.contains(*core::uuid::parse(charlie)));
+        }
+        // A click on the scene's row still clears the selection.
+        const std::string_view sceneName = editor.scene().name().empty() ? "Untitled" : editor.scene().name();
+        click(editor, panel, scope, row_point(sceneName));
+        CHECK(selection.empty());
+    }
+
+    TEST_CASE("hierarchy_panel - type icons, an unnamed entity's short guid, counts, pin badges and their hints") {
+        editor_test::headless_editor editor = {};
+        const std::string parent = editor.create_entity("Parent");
+        (void) editor.create_entity("One", parent);
+        (void) editor.create_entity("Two", parent);
+        const std::string plain = editor.create_entity("Plain");
+        const std::string values = editor.create_entity("Values");
+        const std::string family = editor.create_entity("Family");
+        (void) editor.create_entity("Kid", family);
+        const std::string unnamed = editor.create_entity("Nameless");
+        // entity.rename refuses an empty name; an entity can still have none (a module's, an archive's).
+        CONJURE_REQUIRE_OK(editor.scene().set_name(entity_of(editor, unnamed), core::string_id()));
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        // A group of children shows its count after its name; an entity without children none.
+        CHECK(record().text_of(row_of("Parent")) == "Parent 2");
+        CHECK(record().text_of(row_of("Plain")) == "Plain");
+        // An unnamed entity reads as its guid's first group and an ellipsis, as the pinned list words it.
+        CHECK(row_named(unnamed.substr(0, 8) + "\xE2\x80\xA6") != nullptr);
+
+        (void) editor.ok("play.start");
+        (void) editor.ok("play.persist", core::json::object({{"entity", values}, {"path", "transform.position"}}));
+        (void) editor.ok("play.persist", core::json::object({{"entity", values}, {"path", "transform.scale"}}));
+        (void) editor.ok("play.persist", core::json::object({{"entity", family}, {"children", true}}));
+        frames(editor, panel, scope, 2);
+        CHECK(record().text_of(row_of("Values")) == "Values 2 pinned");
+        CHECK(record().text_of(row_of("Family")) == "Family entity + children 1");
+        // Resting on the badge explains it, after ImGui's tooltip delay; on the name, nothing.
+        constexpr std::string_view valuesHint =
+          "2 pinned: the values and components those pins name are kept when play stops; the rest of the entity goes "
+          "back as it was.";
+        const kit::rect valuesRow = row_of("Values").bounds;
+        scope.set_mouse(math::vec2(valuesRow.max.x - 30.0f, valuesRow.centre().y), false);
+        frames(editor, panel, scope, 40);
+        CHECK(label_shown(valuesHint));
+        scope.set_mouse(math::vec2(valuesRow.min.x + 60.0f, valuesRow.centre().y), false);
+        frames(editor, panel, scope, 40);
+        CHECK_FALSE(label_shown(valuesHint));
+        (void) editor.ok("play.stop");
+        (void) plain;
+    }
+
+    TEST_CASE("hierarchy_panel - its footer counts the scene's entities and the selection") {
+        editor_test::headless_editor editor = {};
+        const std::string first = editor.create_entity("First");
+        (void) editor.create_entity("Second");
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const std::string entities = std::to_string(editor.scene().guids().size()) + " entities";
+        CHECK(label_shown(entities));
+        CHECK_FALSE(label_shown("1 selected"));
+        select(editor, first);
+        frames(editor, panel, scope, 2);
+        CHECK(label_shown("1 selected"));
+    }
+
+    TEST_CASE("hierarchy_panel - the filter keeps matches and their ancestors, and with none one click clears it") {
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("Root");
+        (void) editor.create_entity("Needle", root);
+        (void) editor.create_entity("Hay");
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        // Applied as it is typed (a live field), and kept by Enter.
+        const std::string filterKey = "##" + std::string(hierarchy_panel::FILTER_KEY);
+        REQUIRE(record().find(filterKey) != nullptr);
+        ImGui::ActivateItemByID(field_of(hierarchy_panel::FILTER_KEY));
+        frames(editor, panel, scope, 2);
+        ImGui::GetIO().AddInputCharactersUTF8("needle");
+        frames(editor, panel, scope, 2);
+        CHECK(panel.cache().filter() == "needle");
+        CHECK(row_named("Hay") == nullptr);
+        press(editor, panel, scope, ImGuiKey_Enter);
+        frames(editor, panel, scope, 2);
+        CHECK(panel.cache().filter() == "needle");
+        REQUIRE(panel.cache().rows().size() == 2);
+        CHECK(row_named("Hay") == nullptr);
+        CHECK(row_named("Needle") != nullptr);
+
+        // Nothing matching: the empty state, whose action clears the filter.
+        panel.cache().set_filter("zzz");
+        ImGui::ActivateItemByID(field_of(hierarchy_panel::FILTER_KEY));
+        frames(editor, panel, scope, 2);
+        ImGui::GetIO().AddInputCharactersUTF8("zzz");
+        draw(editor, panel, scope);
+        press(editor, panel, scope, ImGuiKey_Enter);
+        frames(editor, panel, scope, 2);
+        const kit::record_item *empty = record().find(hierarchy_panel::NO_MATCH_KEY);
+        REQUIRE(empty != nullptr);
+        CHECK(record().text_of(*empty) == "No entities match the filter");
+        choose(editor, panel, scope, "action");
+        frames(editor, panel, scope, 2);
+        CHECK(panel.cache().filter().empty());
+        CHECK(row_named("Hay") != nullptr);
+        // The field shows the filter whoever set it: emptied with it (its placeholder), and what the cache was given.
+        CHECK(record().text_of(*record().find(filterKey)) == "Search entities");
+        panel.cache().set_filter("hay");
+        frames(editor, panel, scope, 2);
+        CHECK(record().text_of(*record().find(filterKey)) == "hay");
+    }
+
+    TEST_CASE("hierarchy_panel - Escape in the filter puts back the filter from before the edit, the rows with it") {
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("Needle");
+        (void) editor.create_entity("Hay");
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        // Typed into, the rows narrow; Escape takes the typing back, as the stock field did.
+        ImGui::ActivateItemByID(field_of(hierarchy_panel::FILTER_KEY));
+        frames(editor, panel, scope, 2);
+        ImGui::GetIO().AddInputCharactersUTF8("nee");
+        frames(editor, panel, scope, 2);
+        REQUIRE(panel.cache().filter() == "nee");
+        REQUIRE(row_named("Hay") == nullptr);
+        press(editor, panel, scope, ImGuiKey_Escape);
+        frames(editor, panel, scope, 2);
+        CHECK(panel.cache().filter().empty());
+        CHECK(row_named("Hay") != nullptr);
+        CHECK(row_named("Needle") != nullptr);
+        // From a filter that was set: Escape goes back to it, not to nothing.
+        panel.cache().set_filter("hay");
+        frames(editor, panel, scope, 2);
+        ImGui::ActivateItemByID(field_of(hierarchy_panel::FILTER_KEY));
+        ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+        frames(editor, panel, scope, 2);
+        ImGui::GetIO().AddInputCharactersUTF8("needle");
+        frames(editor, panel, scope, 2);
+        REQUIRE(panel.cache().filter() == "needle");
+        press(editor, panel, scope, ImGuiKey_Escape);
+        frames(editor, panel, scope, 2);
+        CHECK(panel.cache().filter() == "hay");
+        CHECK(row_named("Needle") == nullptr);
+        CHECK(row_named("Hay") != nullptr);
+    }
+
+    TEST_CASE("hierarchy_panel - the filter's band is the mockup's: 28 px tall, 8 below, 6 above the tree, no rule") {
+        // The phase 3 checkpoint: the field sat at 99..125 (26 px) over a line2 rule, the tree at 132; the mockup draws
+        // it at 105..133 (its 26 px box plus the border of content-box sizing) and the tree from 139, with no rule.
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("Thing");
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        for (const f32 scale : {1.0f, 1.5f}) {
+            CAPTURE(scale);
+            uiKit.kit().apply_theme(editor.context().themes().active(), scale);
+            frames(editor, panel, scope, 3);
+            const kit::record_item *band = record().find("filter_strip");
+            const kit::record_item *field = record().find("##" + std::string(hierarchy_panel::FILTER_KEY));
+            REQUIRE(band != nullptr);
+            REQUIRE(field != nullptr);
+            CHECK(field->kind == kit::widget_kind::SEARCH_FIELD);
+            // 28 at 100 %: the 26 px box and its two 1 px lines, each scaled and snapped as the kit's metrics are.
+            const kit::token_set &tokens = uiKit.kit().tokens();
+            const f32 height = tokens.px(kit::metric::CONTROL_HEIGHT) + 2.0f * tokens.px(kit::metric::LINE_WIDTH);
+            if (scale == 1.0f) {
+                CHECK(height == doctest::Approx(28.0f));
+            }
+            CHECK(field->bounds.height() == doctest::Approx(height));
+            CHECK(field->bounds.min.y - band->bounds.min.y == doctest::Approx(tokens.px(kit::metric::PAD_SEARCH)));
+            CHECK(field->bounds.min.x - band->bounds.min.x == doctest::Approx(tokens.px(kit::metric::PAD_CONTROL)));
+            CHECK(band->bounds.max.x - field->bounds.max.x == doctest::Approx(tokens.px(kit::metric::PAD_CONTROL)));
+            // The tree's window starts right under the band, 6 below the field.
+            const kit::record_item *tree = record().find(hierarchy_panel::TREE_KEY);
+            REQUIRE(tree != nullptr);
+            CHECK(tree->bounds.min.y == doctest::Approx(band->bounds.max.y));
+            CHECK(tree->bounds.min.y - field->bounds.max.y == doctest::Approx(tokens.px(kit::metric::GAP_ROW)));
+            // No rule under the strip: nothing in line2 across the band.
+            const ImGuiWindow *content = editor_test::find_window_containing("Hierarchy/##panel_content");
+            REQUIRE(content != nullptr);
+            const ImU32 rule = packed(token(kit::colour_token::LINE2));
+            usize ruled = 0;
+            for (const ImDrawVert &vertex : content->ParentWindow->DrawList->VtxBuffer) {
+                const bool inBand = vertex.pos.y >= band->bounds.min.y && vertex.pos.y <= band->bounds.max.y + 1.0f;
+                ruled += vertex.col == rule && inBand ? 1 : 0;
+            }
+            CHECK(ruled == 0);
+        }
+    }
+
+    TEST_CASE("hierarchy_panel - a pin's hint says what is kept: the whole entity, with its children, or the pinned") {
+        editor_test::headless_editor editor = {};
+        const std::string whole = editor.create_entity("Whole");
+        const std::string family = editor.create_entity("Family");
+        (void) editor.create_entity("Kid", family);
+        const std::string one = editor.create_entity("One");
+        const std::string two = editor.create_entity("Two");
+        const std::string touched = editor.create_entity("Touched");
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        (void) editor.ok("play.start");
+        (void) editor.ok("play.persist", core::json::object({{"entity", whole}}));
+        (void) editor.ok("play.persist", core::json::object({{"entity", family}, {"children", true}}));
+        (void) editor.ok("play.persist", core::json::object({{"entity", one}, {"path", "transform.position"}}));
+        (void) editor.ok("play.persist", core::json::object({{"entity", two}, {"path", "transform.position"}}));
+        (void) editor.ok("play.persist", core::json::object({{"entity", two}, {"path", "transform.scale"}}));
+        const core::json::document moved = core::json::array({1.0f, 2.0f, 3.0f});
+        (void) editor.ok(
+          "component.set",
+          core::json::object({{"entity", two}, {"path", "transform.position"}, {"value", moved}})
+        );
+        (void) editor.ok(
+          "component.set",
+          core::json::object({{"entity", touched}, {"path", "transform.position"}, {"value", moved}})
+        );
+        frames(editor, panel, scope, 2);
+        const auto hint_over = [&](std::string_view name) -> std::string {
+            const kit::rect bounds = row_of(name).bounds;
+            // On the row's last trailing part (its count, badge or change dot), which ends 12 px in from its side.
+            scope.set_mouse(math::vec2(bounds.max.x - 15.0f, bounds.centre().y), false);
+            frames(editor, panel, scope, 40);
+            for (const kit::record_item &item : record().items()) {
+                if (item.kind != kit::widget_kind::LABEL) {
+                    continue;
+                }
+                const std::string_view text = record().text_of(item);
+                const bool hint = text.find("play stops") != std::string_view::npos ||
+                  text.find("Stop puts") != std::string_view::npos;
+                if (hint) {
+                    return std::string(text);
+                }
+            }
+            return {};
+        };
+        CHECK(hint_over("Whole") == "Pinned whole: the entity is kept as it is when play stops.");
+        CHECK(hint_over("Family") ==
+          "Pinned whole with its children: the entity and its children are kept as they are when play stops.");
+        CHECK(hint_over("One") ==
+          "1 pinned: the value or component that pin names is kept when play stops; the rest of the entity goes back "
+          "as it was.");
+        CHECK(hint_over("Two") ==
+          "Changed by an edit during play. 2 pinned: the values and components those pins name are kept when play "
+          "stops; the rest of the entity goes back as it was.");
+        CHECK(hint_over("Touched") == "Changed by an edit during play and not pinned: Stop puts it back as it was.");
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("regression - a selection that exists when the hierarchy first draws is scrolled into view") {
+        // The phase 3 checkpoint: Cell (19), selected before the panel's first draw and below the fold, stayed out of
+        // view. The reveal was spent in a frame whose tree did not show yet (the panel's first frames, while the dock
+        // layout settles), so it never scrolled.
+        editor_test::headless_editor editor = {};
+        const core::json::document created = editor.ok("entity.create_many", core::json::object({{"count", 300}}));
+        const std::string target = std::string(created.root()["guids"][250].as_string());
+        select(editor, target);
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        // The panel's first frame in a window ImGui keeps hidden as it appears (no size given yet: it measures its
+        // contents, which keep no height there), then frames in a window too short for the tree (as a dock node before
+        // the layout gives it its size), then its size.
+        const auto frame_at = [&](f32 height) {
+            panel.update(editor.context());
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame kitFrame(editor.context());
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                if (height > 0.0f) {
+                    ImGui::SetNextWindowSize(ImVec2(400.0f, height), ImGuiCond_Always);
+                }
+                panel.draw(editor.context());
+            }
+            scope.end_frame();
+        };
+        frame_at(0.0f);
+        frame_at(40.0f);
+        frame_at(40.0f);
+        for (int frame = 0; frame < 3; ++frame) {
+            frame_at(600.0f);
+        }
+        const ecs::entity entity = entity_of(editor, target);
+        const std::optional<usize> row = panel.cache().find_row(entity);
+        REQUIRE(row.has_value());
+        const f32 top = static_cast<f32>(*row + 1) * 22.0f;
+        CHECK(tree_window()->Scroll.y > 0.0f);
+        CHECK(top >= tree_window()->Scroll.y);
+        CHECK(top + 22.0f <= tree_window()->Scroll.y + tree_window()->Size.y);
+        // Revealed once: the user's own scroll afterwards stays.
+        ImGui::SetScrollY(tree_window(), 0.0f);
+        for (int frame = 0; frame < 3; ++frame) {
+            frame_at(600.0f);
+        }
+        CHECK(tree_window()->Scroll.y == 0.0f);
+    }
+
+    TEST_CASE("hierarchy_panel - the tool row, the tree and the footer run across the panel from edge to edge") {
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("Thing");
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        CHECK(body_inset() == doctest::Approx(0.0f));
+    }
+
+    TEST_CASE("hierarchy_panel - a steady frame allocates nothing and costs the same at any entity count") {
+        // 04b 3.16.10: the hierarchy under 0.15 ms at any entity count. The frame's work follows the rows the view
+        // shows: the same rows, record items and vertices at 300 and 6000 entities, and no allocation.
+        std::array<usize, 2> drawn = {};
+        std::array<usize, 2> items = {};
+        std::array<usize, 2> vertices = {};
+        std::array<u64, 2> lookups = {};
+        const std::array<u32, 2> counts = {300, 6000};
+        for (usize run = 0; run < counts.size(); ++run) {
+            CAPTURE(counts[run]);
+            editor_test::headless_editor editor = {};
+            (void) editor.ok("entity.create_many", core::json::object({{"count", counts[run]}}));
+            hierarchy_panel panel = {};
+            imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+            editor_test::ui_kit uiKit;
+            frames(editor, panel, scope, 4);
+            const u64 asked = editor.context().selection().lookups();
+            CONJURE_CHECK_NO_ALLOCATIONS(draw(editor, panel, scope));
+            lookups[run] = editor.context().selection().lookups() - asked;
+            drawn[run] = panel.rows_drawn();
+            items[run] = record().items().size();
+            vertices[run] = static_cast<usize>(tree_window()->DrawList->VtxBuffer.Size);
+        }
+        CHECK(drawn[0] == drawn[1]);
+        CHECK(items[0] == items[1]);
+        CHECK(vertices[0] == vertices[1]);
+        // No frame walks every row (3.16.12): the selection is asked about the rows drawn, never the scene's entities.
+        CHECK(lookups[0] == lookups[1]);
+        CHECK(lookups[0] > 0);
+        CHECK(lookups[0] <= drawn[0]);
+    }
+
+    TEST_CASE("hierarchy_panel - zero canary vertices and zero stock items in all six themes at 100 and 150 % "
+      "[kit_conformance]") {
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("Root");
+        const std::string picked = editor.create_entity("Picked", root);
+        const std::string asleep = editor.create_entity("Asleep");
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", asleep}, {"enabled", false}}));
+        (void) editor.ok("play.start");
+        (void) editor.ok("play.persist", core::json::object({{"entity", picked}, {"path", "transform.position"}}));
+        select(editor, picked);
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        // A row under the pointer and the context menu open over it.
+        right_click(editor, panel, scope, row_point("Asleep"));
+        REQUIRE(record().find("create_child") != nullptr);
+        kit_test::kit_probe_scope probe;
+        for (const std::string_view name : THEMES) {
+            editor.context().user_settings().activeTheme = std::string(name);
+            editor.context().sync_themes();
+            REQUIRE(editor.context().themes().active().name == name);
+            for (const f32 scale : {1.0f, 1.5f}) {
+                CAPTURE(name);
+                CAPTURE(scale);
+                uiKit.kit().apply_theme(editor.context().themes().active(), scale);
+                draw(editor, panel, scope);
+                probe.reset();
+                draw(editor, panel, scope);
+                CHECK(kit_test::canary_vertices() == 0);
+                CHECK(probe.stock_items() == 0);
+                CHECK(probe.stock_labels().empty());
+                CHECK(probe.kit_items() > 0);
+                CHECK(uiKit.kit().canary_warnings() == 0);
+            }
+        }
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("hierarchy_panel - the type icon: a prefab instance's, a camera's, a script's, a group's, or none") {
+        editor_test::headless_editor editor = {};
+        const std::string prefab = editor.create_entity("Prefab");
+        (void) editor.create_entity("Inside", prefab);
+        const std::string camera = editor.create_entity("Camera");
+        const std::string scripted = editor.create_entity("Scripted");
+        const std::string group = editor.create_entity("Group");
+        (void) editor.create_entity("Member", group);
+        const std::string plain = editor.create_entity("Plain");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", prefab}, {"path", "prefabs/thing"}}));
+        (void) editor.ok("component.add", core::json::object({{"entity", camera}, {"type", "camera"}}));
+        (void) editor.ok("script.attach", core::json::object({{"entity", scripted}, {"className", "Game.Unknown"}}));
+        hierarchy_cache cache = {};
+        selection_set selection = {};
+        (void) cache.refresh_if_dirty(editor.scene(), selection);
+        const auto icon_of = [&](const std::string &guid) {
+            const std::optional<usize> row = cache.find_row(entity_of(editor, guid));
+            REQUIRE(row.has_value());
+            return hierarchy_panel::type_icon(editor.context(), cache.rows()[*row]);
+        };
+        // A prefab instance's icon wins over its children's group.
+        CHECK(icon_of(prefab) == "entity.prefab");
+        CHECK(icon_of(camera) == "entity.camera");
+        CHECK(icon_of(scripted) == "entity.script");
+        CHECK(icon_of(group) == "entity.group");
+        CHECK(icon_of(plain).empty());
+        // A camera with children is a camera.
+        (void) editor.create_entity("Lens", camera);
+        (void) cache.refresh_if_dirty(editor.scene(), selection);
+        CHECK(icon_of(camera) == "entity.camera");
+        // Drawn: the prefab's icon in its own prefab paint, the script's in the script colour; the plain row keeps the
+        // icon's column, its name starting where its siblings' do.
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        CHECK(vertices_in(token(kit::colour_token::PREFAB), row_of("Prefab").bounds) > 0);
+        CHECK(vertices_in(token(kit::colour_token::SCRIPT), row_of("Scripted").bounds) > 0);
+        CHECK(vertices_in(token(kit::colour_token::SCRIPT), row_of("Plain").bounds) == 0);
+    }
+
+    TEST_CASE("hierarchy_panel - icon_components_of looks the icons' components up once, type_icon takes them") {
+        editor_test::headless_editor editor = {};
+        const std::string camera = editor.create_entity("Camera");
+        const std::string scripted = editor.create_entity("Scripted");
+        (void) editor.ok("component.add", core::json::object({{"entity", camera}, {"type", "camera"}}));
+        (void) editor.ok("script.attach", core::json::object({{"entity", scripted}, {"className", "Game.Unknown"}}));
+        hierarchy_cache cache = {};
+        selection_set selection = {};
+        (void) cache.refresh_if_dirty(editor.scene(), selection);
+        const hierarchy_panel::icon_components ids = hierarchy_panel::icon_components_of(editor.context());
+        CHECK(ids.camera == editor.context().components().find(core::string_id("conjure.renderer.camera")));
+        CHECK(ids.script == editor.context().components().find(core::string_id("conjure.scripting.script_component")));
+        REQUIRE(ids.camera.is_valid());
+        REQUIRE(ids.script.is_valid());
+        const auto row_of_entity = [&](const std::string &guid) -> const hierarchy_row & {
+            const std::optional<usize> row = cache.find_row(entity_of(editor, guid));
+            REQUIRE(row.has_value());
+            return cache.rows()[*row];
+        };
+        CHECK(hierarchy_panel::type_icon(editor.context(), row_of_entity(camera), ids) == "entity.camera");
+        CHECK(hierarchy_panel::type_icon(editor.context(), row_of_entity(scripted), ids) == "entity.script");
+        // The ids given are the ones asked about: without them the type has no icon.
+        const hierarchy_panel::icon_components none = {};
+        CHECK(hierarchy_panel::type_icon(editor.context(), row_of_entity(camera), none).empty());
+        CHECK(hierarchy_panel::type_icon(editor.context(), row_of_entity(scripted), none).empty());
+        // Without a scene, no ids.
+        editor.context().set_scene_state(false, "");
+        const hierarchy_panel::icon_components closed = hierarchy_panel::icon_components_of(editor.context());
+        CHECK_FALSE(closed.camera.is_valid());
+        CHECK_FALSE(closed.script.is_valid());
     }
 }

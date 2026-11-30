@@ -7,7 +7,8 @@
   "expect": {
     "ok": true,
     "result": {
-      "mode": "3d"
+      "mode": "3d",
+      "zoom": null
     }
   }
 }

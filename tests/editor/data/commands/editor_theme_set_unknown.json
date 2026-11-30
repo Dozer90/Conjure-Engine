@@ -1,0 +1,16 @@
+{
+  "_comment": "The name is checked before the UI: a wrong argument is INVALID_ARGS even headless.",
+  "setup": [],
+  "request": {
+    "cmd": "editor.theme.set",
+    "args": {
+      "name": "Nope"
+    }
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "INVALID_ARGS"
+    }
+  }
+}

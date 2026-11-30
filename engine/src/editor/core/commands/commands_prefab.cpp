@@ -19,21 +19,23 @@
 #include "conjure/scene/scene_serializer.h"
 
 #include <algorithm>
+#include <array>
 #include <format>
 #include <functional>
 #include <memory>
 #include <utility>
 
 // prefab.* (docs/design/04_editor.md 4.4, 13_scene.md 3.12): create a prefab asset from a subtree (and mark
-// it as the first instance), instantiate, apply an instance back to the asset and unpack an instance.
+// it as the first instance), instantiate, apply an instance back to the asset, revert an instance to its asset and
+// unpack an instance.
 //
-// prefab.create, prefab.instantiate and prefab.apply need the prefab's payload, and are asynchronous (code sweep
-// F736): the handler checks its arguments, starts asset_manager::load() and parks its reply in a frame task that
-// keeps the asset handle alive; once the asset is loaded the task re-checks what the command depends on and makes
-// the change, and the dispatcher records it then. Inside editor.batch, an undo or redo step and a batch rollback
-// (command_dispatcher::requires_synchronous_completion) they finish inside the handler with a blocking load that
-// is expected there and logs no hitch WARN. A prefab that is already loaded finishes inside the handler too. Only
-// a command that waits counts toward the client's cap of pending requests (command_dispatcher, BUSY beyond it).
+// prefab.create, prefab.instantiate, prefab.apply and prefab.revert need the prefab's payload, and are asynchronous
+// (code sweep F736): the handler checks its arguments, starts asset_manager::load() and parks its reply in a frame
+// task that keeps the asset handle alive; once the asset is loaded the task re-checks what the command depends on
+// and makes the change, and the dispatcher records it then. Inside editor.batch, an undo or redo step and a batch
+// rollback (command_dispatcher::requires_synchronous_completion) they finish inside the handler with a blocking load
+// that is expected there and logs no hitch WARN. A prefab that is already loaded finishes inside the handler too.
+// Only a command that waits counts toward the client's cap of pending requests (command_dispatcher, BUSY beyond it).
 
 namespace conjure::editor::support {
 
@@ -624,6 +626,82 @@ namespace conjure::editor::support {
             return outcome;
         }
 
+        /// <summary>
+        /// Replaces the instance holding 'entity' with a fresh one from prefab 'id', unless the entity was destroyed
+        /// or no longer belongs to an instance of that prefab (STALE_STATE). The instance is reverted as it is at
+        /// completion: the overrides counted and dropped are the ones it has then.
+        /// </summary>
+        core::result<command_outcome> finish_revert(
+          ecs::entity entity,
+          const assets::asset_id &id,
+          editor_context &context,
+          const scene::prefab_asset &asset
+        ) {
+            (void) asset;
+            scene::scene &scene = context.scene();
+            if (!scene.contains(entity)) {
+                return stale("prefab.revert", "the entity was destroyed");
+            }
+            const ecs::entity root = scene::prefab::instance_root_of(scene, entity);
+            const scene::prefab_instance *instance = nullptr;
+            if (!root.is_null()) {
+                instance = scene.world().get<scene::prefab_instance>(root);
+            }
+            if (instance == nullptr || instance->prefab.id() != id) {
+                return stale("prefab.revert", "the entity stopped being part of an instance of the prefab");
+            }
+            CONJURE_TRY_ASSIGN(const u32 overrides, prefab_override_count(scene, root));
+            CONJURE_TRY_ASSIGN(const std::string guid, guid_string(scene, root));
+            const std::string name = scene.name_of(root).to_string();
+            // The instance as it is, to put back on undo; revert keeps the root's guid, name, transform and place, and
+            // gives every other entity a fresh guid.
+            const u32 position = tree_position(scene, root);
+            CONJURE_TRY_ASSIGN(const command_inverse before, restore_inverse(scene, root, position));
+            const core::result<void> reverted = scene::prefab::revert(scene, root);
+            if (!reverted.has_value()) {
+                // scene::prefab::revert checks what it could refuse while the instance still exists: nothing changed.
+                return wrap(reverted.get_error());
+            }
+            const ecs::entity created = scene.find_guid(core::uuid::parse(guid).value_or(core::uuid()));
+            core::result<command_inverse> after = created.is_null() ?
+              core::result<command_inverse>(internal("the reverted instance lost its root's guid")) :
+              restore_inverse(scene, created, position);
+            if (!after.has_value()) {
+                // D4: a failed command leaves nothing behind, so the instance as it was comes back.
+                if (!created.is_null()) {
+                    (void) scene.destroy_now(created);
+                }
+                const core::result<ecs::entity> restored = apply_restore_inverse(scene, before);
+                if (!restored.has_value()) {
+                    CONJURE_LOG_ERROR(
+                      LOG_EDITOR,
+                      "prefab.revert: putting back '{}' failed: {}",
+                      name,
+                      restored.get_error().message()
+                    );
+                }
+                return after.get_error();
+            }
+            // The undo destroys the reverted instance and restores the old one with every guid it had; the redo does
+            // the same with the reverted one, so it lands on the guids this run gave it.
+            const command_inverse destroy = {"entity.destroy", core::json::object({{"entity", guid}})};
+            const std::array<command_inverse, 2> undo = {destroy, before};
+            const std::array<command_inverse, 2> redo = {destroy, std::move(after).value()};
+            command_outcome outcome = {};
+            outcome.label = std::format("Revert prefab '{}'", name);
+            outcome.result = core::json::object({
+              {"guid", guid},
+              {"entities", scene.tree().subtree_size(created)},
+              {"overrides", overrides},
+            });
+            outcome.inverse = command_inverse{"editor.batch", batch_args(undo, "Undo revert")};
+            command_request replay = {};
+            replay.name = "editor.batch";
+            replay.args = batch_args(redo, "Revert prefab");
+            outcome.replay = std::move(replay);
+            return outcome;
+        }
+
         /*-------------------------------------------------------------------*/
         // Commands
 
@@ -807,6 +885,28 @@ namespace conjure::editor::support {
             return run_completion(invocation, std::move(completion));
         }
 
+        core::result<command_outcome> prefab_revert(command_invocation &invocation) {
+            editor_context &context = invocation.context;
+            scene::scene &scene = context.scene();
+            CONJURE_TRY(require_database(context));
+            CONJURE_TRY_ASSIGN(const ecs::entity entity, resolve_entity(invocation, invocation.args["entity"]));
+            const ecs::entity root = scene::prefab::instance_root_of(scene, entity);
+            const scene::prefab_instance *instance =
+              root.is_null() ? nullptr : scene.world().get<scene::prefab_instance>(root);
+            if (instance == nullptr) {
+                return invalid_args("the entity is not part of a prefab instance");
+            }
+            const assets::asset_id id = instance->prefab.id();
+
+            prefab_completion completion = {};
+            completion.command = "prefab.revert";
+            completion.id = id;
+            completion.finish = [entity, id](editor_context &owner, const scene::prefab_asset &asset) {
+                return finish_revert(entity, id, owner, asset);
+            };
+            return run_completion(invocation, std::move(completion));
+        }
+
         core::result<command_outcome> prefab_unpack(command_invocation &invocation) {
             editor_context &context = invocation.context;
             scene::scene &scene = context.scene();
@@ -921,6 +1021,27 @@ namespace conjure::editor::support {
             command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::REQUIRES_SCENE |
               command_flags::ON_DISK | command_flags::ASYNC | command_flags::SYNC_IN_BATCH,
             &prefab_apply
+          )
+        );
+        add_command(
+          registry,
+          make_command(
+            "prefab.revert",
+            "Replaces a prefab instance (any entity of it names it) with a fresh one from its asset at the same place, "
+            "keeping the root's guid, name and local transform: the instance's overrides (overrides counts them: each "
+            "entity added or removed and each component changed, the root's name, transform and parent left out) are "
+            "dropped and every other entity gets a fresh guid. Undo puts the instance back as it was. Asynchronous: it "
+            "answers once the prefab is loaded (at once when it is resident or inside editor.batch) and reverts the "
+            "instance as it is then, with STALE_STATE when the scene or the play state changed or the entity left the "
+            "instance.",
+            std::format(R"({{"type":"object","properties":{{"entity":{}}},"required":["entity"]}})", entityRef),
+            R"({"type":"object","properties":{"guid":{"type":"string","description":"the instance root"},)"
+            R"("entities":{"type":"integer","description":"the reverted instance's entities"},)"
+            R"("overrides":{"type":"integer","description":"the overrides the revert dropped"},)"
+            R"("revision":{"type":"integer"}}})",
+            command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::REQUIRES_SCENE |
+              command_flags::ASYNC | command_flags::SYNC_IN_BATCH,
+            &prefab_revert
           )
         );
         add_command(

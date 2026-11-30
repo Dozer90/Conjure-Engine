@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "name": "Deep Ocean",
+  "base": "dark",
+  "colours": {
+    "panel": "#0b1a24", "head": "#10283a", "sunken": "#071219", "tabbar": "#06141d", "menu": "#06141d",
+    "line": "#163447", "line2": "#040c12", "control": "#0f2636", "controlLine": "#1e4258",
+    "text": "#c4e3ef", "strong": "#e8f7fc", "muted": "#7fa9bc", "faint": "#5a7f90",
+    "accent": "#2fd0e0", "accentSoft": "#0e4b5c", "accentText": "#e3fcff",
+    "play": "#f08d5e", "playSoft": "#4a2618", "playText": "#ffc2a3",
+    "persist": "#a6f06a", "persistSoft": "#21401a",
+    "prefab": "#5cc8ff", "prefabSoft": "#0d2a40", "prefabLine": "#185072",
+    "script": "#b39cff", "warning": "#ffb347", "error": "#ff6b6b",
+    "overlay": "#041018d9", "statusDim": "#bfeef5", "frame": "#7fc7dc"
+  },
+  "chrome": {
+    "title": {"linear": {"angle": 90, "stops": [["#03101a", 0], ["#062638", 0.5], ["#03101a", 1]]}},
+    "toolbar": {"linear": {"angle": 180, "stops": [["#0d2533", 0], ["#0a1d29", 1]]}},
+    "status": {"linear": {"angle": 90, "stops": [["#063b4f", 0], ["#0c6f86", 0.45], ["#047d8a", 0.75], ["#0b5a6e", 1]]},
+               "text": "#eafcff"},
+    "viewportBackdrop": {"radial": {"centre": [0.5, 0.3],
+                                    "stops": [["#10403a", 0], ["#0a2232", 0.55], ["#06131c", 1]]}},
+    "grid": "#78dcff10", "gridMajor": "#78dcff21"
+  },
+  "fonts": {"ui": "Inter", "mono": "Fira Code", "size": 13},
+  "metrics": {"rounding": 5, "density": "comfortable"}
+}

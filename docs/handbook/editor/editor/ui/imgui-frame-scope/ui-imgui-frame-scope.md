@@ -71,6 +71,10 @@ class CONJURE_API imgui_frame_scope
 
 <div class="function-declaration" id="function-context-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../imgui-frame-scope.html">ImGuiContext</a> *context() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+#### `display_size` {#function-display-size}
+
+<div class="function-declaration" id="function-display-size-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;display_size() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
 #### `end_frame` {#function-end-frame}
 
 <div class="function-declaration" id="function-end-frame-1"><pre><code><span class="k">void</span> end_frame();</code></pre></div>
@@ -88,6 +92,13 @@ class CONJURE_API imgui_frame_scope
 #### `owns_context` {#function-owns-context}
 
 <div class="function-declaration" id="function-owns-context-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> owns_context() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `set_display_size` {#function-set-display-size}
+
+<div class="function-declaration" id="function-set-display-size-1"><pre><code><span class="k">void</span> set_display_size(
+    <span class="k">const</span> <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;displaySize) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The display size of the frames that begin from now on (a window being resized). Only a scope that owns its context sets the display size; one over an existing context leaves it to that context&#x27;s owner.</p>
 
 #### `set_mouse` {#function-set-mouse}
 

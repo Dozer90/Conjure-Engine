@@ -32,7 +32,9 @@
 //   2  engine or project startup failure: project.json missing or invalid (its own settings included), a project
 //      nobody answered for where no window can ask (PROJECT_NOT_TRUSTED: --trust-project, or project.trust
 //      beforehand), a device or subsystem that did not start, an explicit --ai-port that is busy in headless
-//      mode; also a frame failure
+//      mode; also a frame failure. A windowed editor (not --headless, --exec or --export) whose --project cannot
+//      be opened does not exit: it starts on the start screen, which says why
+//      (editor_application::falls_back_to_start_screen)
 //   3  bad arguments: a bad editor flag, an option neither the editor nor the engine knows, a bad engine flag
 //      value or one that makes the merged configuration invalid, an unreadable --exec file
 //   4  the graphics device was lost (windowed only)
