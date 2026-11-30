@@ -461,14 +461,16 @@ bench_result bench_runner::run(const bench_descriptor &descriptor) {
         result.phases.assign(context.phases().begin(), context.phases().end());
         // A scenario that returned without measuring would otherwise pass every threshold over zero
         // samples; a scenario that failed for a reason the figures cannot show must not pass either.
-        // Neither is a threshold verdict, so both fail the run whether or not thresholds are enforced.
-        if (!context.is_measured()) {
-            result.status = bench_status::FAILED;
-            result.reason = "the scenario returned without measure() or skip()";
-            result.scenarioFailed = true;
-        } else if (context.is_failed()) {
+        // Neither is a threshold verdict, so both fail the run whether or not thresholds are enforced. The
+        // scenario's own reason comes first: one that failed before measuring (its fixture could not be built)
+        // returned without measure() for that reason.
+        if (context.is_failed()) {
             result.status = bench_status::FAILED;
             result.reason = std::string(context.failure_reason());
+            result.scenarioFailed = true;
+        } else if (!context.is_measured()) {
+            result.status = bench_status::FAILED;
+            result.reason = "the scenario returned without measure() or skip()";
             result.scenarioFailed = true;
         }
     }

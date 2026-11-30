@@ -135,6 +135,7 @@ void bench_context::measure_impl(body_fn invoke, void *body) {
     mSamplesMilliseconds.reserve(mOptions.measuredIterations);
     mMaxAllocationsPerIteration = 0;
     testing::allocation_scope allocations = {};
+    mTiming = true;
     for (u32 iteration = 0; iteration < mOptions.measuredIterations; ++iteration) {
         allocations.reset();
         const u64 start = core::ticks_now();
@@ -144,6 +145,7 @@ void bench_context::measure_impl(body_fn invoke, void *body) {
         mMaxAllocationsPerIteration = std::max(mMaxAllocationsPerIteration, allocated);
         mSamplesMilliseconds.push_back(core::ticks_to_seconds(end - start) * 1000.0);
     }
+    mTiming = false;
     mMeasured = true;
 }
 

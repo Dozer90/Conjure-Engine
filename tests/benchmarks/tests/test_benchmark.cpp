@@ -100,6 +100,31 @@ TEST_SUITE("benchmarks/benchmark") {
         CHECK(context.max_allocations_per_iteration() == 0);
     }
 
+    TEST_CASE("bench_context - is_timing holds in the measured iterations only, not in the warm-up or after") {
+        bench_context context(quick_options(3, 10));
+        CHECK_FALSE(context.is_timing());
+        std::vector<bool> timed = {};
+        timed.reserve(13);
+        context.measure([&]() {
+            timed.push_back(context.is_timing());
+        });
+        REQUIRE(timed.size() == 13);
+        for (usize call = 0; call < timed.size(); ++call) {
+            CAPTURE(call);
+            CHECK(timed[call] == (call >= 3));
+        }
+        CHECK_FALSE(context.is_timing());
+        // A skipped context runs nothing and never times.
+        bench_context skipped(quick_options(3, 10));
+        skipped.skip("no runtime");
+        bool ran = false;
+        skipped.measure([&]() {
+            ran = true;
+        });
+        CHECK_FALSE(ran);
+        CHECK_FALSE(skipped.is_timing());
+    }
+
     TEST_CASE("bench_context - the allocation count is the exact maximum over the measured iterations") {
         bench_context context(quick_options(2, 6));
         u32 iteration = 0;

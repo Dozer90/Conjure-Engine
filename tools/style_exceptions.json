@@ -49,6 +49,7 @@
         "tests/core/vfs/test_native_file_system.cpp": "write-time changes need the real clock to advance (10_core.md 2.9); the area sits below core::jobs in the dependency order (10_core.md C2), so its thread-safety contract is exercised with raw std::thread instead of dedicated_thread"
     },
     "third_party_in_tests": {
+        "tests/benchmarks/bench_editor.cpp": "the editor's frame budgets (04b_editor_widget_kit.md 3.16.10 item 4): the benchmark draws the editor's UI in ImGui frames without a renderer backend and drives their input and window focus through ImGui",
         "tests/core/system/test_image.cpp": "encodes grey, grey+alpha and RGB PNG fixtures with stb_image_write directly, to check that image::load_png expands every channel count",
         "tests/editor/kit/golden/grid_sweeper_layout.cpp": "the default layout fixture of the kit goldens and the structural mockup test (04b_editor_widget_kit.md 3.16.10): it steps the workspace's ImGui frames and finds and scrolls its ImGui windows through ImGui",
         "tests/editor/kit/golden/kit_golden.cpp": "the kit goldens (04b_editor_widget_kit.md 3.16.10 item 5): it draws kit widgets in ImGui frames and hands their ImGui draw data to the CPU rasteriser",

@@ -17,7 +17,7 @@ hand.
 | `src/benchmark.cpp`, `src/bench_runner.cpp` | the harness library `conjure::bench_harness` (depends on `conjure::core` and `conjure::test_support`) |
 | `src/bench_main.cpp` | the executable's entry point: command line, main thread, WARN console, seed, run, JSON output |
 | `bench_support.{h,cpp}` | build-time paths (shader index, managed SDK, test scripts), the .NET probe, `scratch_directory`, `random_transform`, `spawn_hierarchy` |
-| `bench_core.cpp`, `bench_ecs.cpp`, `bench_scene.cpp`, `bench_assets.cpp`, `bench_physics.cpp`, `bench_render_null_frame.cpp`, `bench_scripts_update_phase.cpp`, `bench_full_frame_10k.cpp` | the scenarios, one file per module (the renderer file holds both renderer rows) |
+| `bench_core.cpp`, `bench_ecs.cpp`, `bench_scene.cpp`, `bench_assets.cpp`, `bench_physics.cpp`, `bench_render_null_frame.cpp`, `bench_scripts_update_phase.cpp`, `bench_full_frame_10k.cpp`, `bench_editor.cpp` | the scenarios, one file per module (the renderer file holds both renderer rows; the editor file, the widget kit's frame budgets, is built with the editor only) |
 | `thresholds.json` | `{"version": 1, "scenarios": {"<module>.<scenario>": {"desktop": {"p50_ms", "p95_ms", "p99_ms"}, "ci": {...}, "allocs": n}}}`; a missing `allocs` means "not checked", a time of 0 means "not checked"; a class that sets no limit (no time above 0, absent or all 0, and the entry has no `allocs`) leaves the scenario `UNTHRESHOLDED` for that class; any other member (a misspelled `p50ms` or `dekstop`) is rejected when the file loads |
 | `tests/` | `conjure_benchmarks_tests` (label `unit;benchmarks`): `test_benchmark.cpp`, `test_bench_runner.cpp`, the self-tests of 08 section 11 |
 
@@ -142,6 +142,25 @@ benchmark, whose figures say more about the drive than about the code. Its measu
 after that run (code sweep F408), and its Debug figures and the reasoning behind its budget are under the same
 heading.
 
+The `editor.*` rows (docs/design/04b_editor_widget_kit.md 3.16.10 item 4) are not in the table either: they
+came with the widget kit's phase 5, measured on the same machine in a Development tree of their own
+(`windows-msvc-dev`, `build/mod_bench`, configured over the Debug tree's dependency sources) with default options,
+one enforced run of `--filter "editor.*"` on 2026-11-25 while other agents built in other trees, so the figures are
+an upper bound. The budgets of the default layout and the hierarchy are 3.16.10's; the console's are harness guards
+(see "Deviations and open points").
+
+| Scenario | items | median_ms | p99_ms | allocs | desktop budget (p50 / p99 / allocs) | status |
+|---|---|---|---|---|---|---|
+| `editor.default_layout_frame` | 14,930 vertices | 0.179 | 0.477 | 195 | 1.000 / - / n/a, vertices <= 19,409 | PASSED |
+| `editor.hierarchy_frame_10k` | 10,000 | 0.010 | 0.029 | 0 | 0.150 / - / 0 | PASSED |
+| `editor.hierarchy_frame_100k` | 100,000 | 0.010 | 0.017 | 0 | 0.150 / - / 0 | PASSED |
+| `editor.console_frame` | 10,000 | 0.033 | 0.036 | 0 | 0.150 / - / 0 | PASSED |
+| `editor.console_scroll_ligatures` | 10,000 | 0.207 | 0.387 | 60 | 0.500 / - / n/a | PASSED |
+
+The Debug tree (`build/debug`) of the same day reports the default layout at 1.36 ms (14,906 vertices: the status
+bar's build segment says "Debug"), both hierarchy rows at 0.051 ms, the steady console at 0.091 ms and the scrolled
+one at 1.42 ms; Debug only reports thresholds.
+
 ## What each scenario does
 
 - `core.job_parallel_for_1m`: one `job_system::parallel_for` over 1,000,000 `u32` items (an increment each)
@@ -209,6 +228,27 @@ heading.
   section disables sleeping, 10,000 awake boxes on a slab; one `step_frame()`.
 - `engine.full_frame_10k_scripts` `[dotnet]`: the application with the real CLR and Conjure.TestScripts,
   10,000 `Mover` entities; one `step_frame()`.
+- `editor.default_layout_frame`: a headless editor (null platform, rhi and audio, scripting on the null host) over a
+  scratch project, at the mockup's moment of the Grid Sweeper scene (tests/editor/data/commands/build_grid_sweeper.json
+  as the structural mockup test builds it: Cell (19) selected, play paused, four pins, a console line of every level),
+  drawn by the editor layer in an ImGui context of the 1600 x 867 client area without a renderer backend, in
+  Midnight at 100 % with the bundled fonts, the Scene view, Hierarchy, Inspector, Persist and Console in front of
+  their nodes. One iteration is one UI frame of the layer (its update, the ImGui frame with the workspace, Render,
+  its frame end). The items are the most vertices a measured frame drew; the row fails when a measured frame drew
+  none or more than 1.3 times the 14,930 the gate was set with (`DEFAULT_LAYOUT_VERTEX_LIMIT`).
+- `editor.hierarchy_frame_10k` / `_100k`: the Hierarchy alone in its 262 x 538 column over 10,000 or 100,000 root
+  entities (`entity.create_many`, the most rows a tree can have), the middle one selected and revealed; one frame of
+  its update and draw. The row fails unless the tree scrolled to the selected row and every measured frame drew
+  between 1 and 64 rows and rebuilt nothing (the clipper is what keeps the cost flat at any entity count: 3.16.10's
+  budget is this steady frame). `editor.hierarchy_rebuild_100k`: the same tree with one structural change a frame
+  (the first two roots trade places), so every measured frame rebuilds the rows, a walk of every entity; reported
+  without a threshold, it fails unless every measured frame rebuilt once and drew a row.
+- `editor.console_frame`: the Console alone in the bottom right dock (653 x 236) over 10,000 lines of code text with
+  Fira Code's ligature sequences (`==`, `!=`, `->`, `<=`, `>=`, `&&`, `||`, `<=>`, `===`), steady (the shaped runs
+  of the lines it shows are cached); `editor.console_scroll_ligatures`: the same console scrolled by one view per
+  frame, so every line it shows is new to the shaped-run cache and runs the ligature pass (3.16.2 "Cost": the pass's
+  worst case). Both fail unless Fira Code's ligatures are active and every measured frame drew between 1 and 32
+  lines; the steady row also fails when a measured frame shaped a run, the scrolled one when one shaped none.
 
 ## Deviations and open points
 
@@ -339,6 +379,18 @@ is the record).
   (another build on the same machine) shows up as a few blocks in a frame that is allocation-free when idle
   (`engine.full_frame_10k_scripts` reported 4 under a concurrent compile and 0 in every idle run; 09 item
   14(f) records the same suspect for `physics.physics_world`). Run the enforced benchmarks alone.
+
+- **The editor rows.** The scenarios are registered when the build has the editor (`conjure::editor_ui`; never in
+  Distribution). `editor.default_layout_frame`'s vertex gate compares with the kit's own frame: 3.16.10 asked for no
+  more than 1.3 times "today's" vertices, the stock ImGui UI's, and no panel draws stock widgets any more, so the
+  reference is the kit's count when the gate was set (04b 3.16.12). Its allocations are not gated: a steady frame
+  allocates 195 times in Development (771 in Debug), all of them the Inspector's (79) and the Persist panel's (116),
+  measured by closing panels one at a time; the toolbar, the status bar, the menus, the dock chrome, the Hierarchy and
+  the Console allocate nothing, as 3.16.10 asks of the first four (the hierarchy and console rows gate it). Project
+  settings, behind the Inspector, allocates 169 when shown, Assets 18. The steady console's 0.15 ms is the
+  hierarchy's budget, a panel over 10,000 rows; the scrolled console's 0.5 ms keeps the ligature pass's worst case
+  inside half the kit's 1 ms frame budget (3.16.2 "Cost"), and its allocations (60 per frame: the shaped-run cache's
+  index nodes for about a dozen misses) are not gated.
 
 ## Threading
 

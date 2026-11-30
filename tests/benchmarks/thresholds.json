@@ -132,6 +132,29 @@
             "desktop": { "p50_ms": 0.28 },
             "ci": { "p50_ms": 0.84 },
             "allocs": 0
+        },
+        "editor.default_layout_frame": {
+            "desktop": { "p50_ms": 1.00 },
+            "ci": { "p50_ms": 3.00 }
+        },
+        "editor.hierarchy_frame_10k": {
+            "desktop": { "p50_ms": 0.15 },
+            "ci": { "p50_ms": 0.45 },
+            "allocs": 0
+        },
+        "editor.hierarchy_frame_100k": {
+            "desktop": { "p50_ms": 0.15 },
+            "ci": { "p50_ms": 0.45 },
+            "allocs": 0
+        },
+        "editor.console_frame": {
+            "desktop": { "p50_ms": 0.15 },
+            "ci": { "p50_ms": 0.45 },
+            "allocs": 0
+        },
+        "editor.console_scroll_ligatures": {
+            "desktop": { "p50_ms": 0.50 },
+            "ci": { "p50_ms": 1.50 }
         }
     }
 }

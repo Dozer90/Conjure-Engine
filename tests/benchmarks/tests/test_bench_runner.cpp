@@ -79,6 +79,14 @@ namespace {
         context.fail("second reason is ignored");
     }
 
+    /// <summary>
+    /// Fails before measuring, as a scenario whose fixture cannot be built does, and returns.
+    /// </summary>
+    void unbuilt_scenario(bench_context &context) {
+        context.set_items(2);
+        context.fail("the fixture's scene did not load: NOT_FOUND");
+    }
+
     void phased_scenario(bench_context &context) {
         context.measure([]() {});
         const std::array<f64, 3> samples = {0.5, 0.25, 0.75};
@@ -428,6 +436,32 @@ TEST_SUITE("benchmarks/bench_runner") {
         // The printed reason is escaped so the line stays parseable.
         const std::string_view escaped = "reason=\"frame 3 returned an error: path \\\"C:\\\\scratch\\\"\"";
         CHECK(quiet.output().find(escaped) != std::string::npos);
+    }
+
+    TEST_CASE("regression - phase5 budgets a scenario that fails before measuring reports its own reason") {
+        // The runner judged "returned without measure()" first, so a fixture's failure was reported as a forgotten
+        // skip and its reason was lost.
+        quiet_runner quiet(quick_options());
+        CONJURE_REQUIRE_OK(quiet.runner.load_thresholds_text(THRESHOLDS_TEXT));
+        const bench_result failed = quiet.runner.run(bench_descriptor{"ecs.fast", &unbuilt_scenario});
+        CHECK(failed.status == bench_status::FAILED);
+        CHECK(failed.scenarioFailed);
+        CHECK(failed.iterations == 0);
+        CHECK(failed.itemsPerIteration == 2);
+        CHECK(failed.reason == "the fixture's scene did not load: NOT_FOUND");
+        CHECK(quiet.runner.exit_code() == BENCH_EXIT_FAILED);
+        CHECK(quiet.output().find("reason=\"the fixture's scene did not load: NOT_FOUND\"") != std::string::npos);
+        CHECK(quiet.output().find("without measure()") == std::string::npos);
+
+        // It fails the run with enforcement off too: not a threshold verdict.
+        bench_options relaxed = quick_options();
+        relaxed.enforceThresholds = false;
+        quiet_runner lenient(relaxed);
+        CONJURE_REQUIRE_OK(lenient.runner.load_thresholds_text(THRESHOLDS_TEXT));
+        const bench_result unbuilt = lenient.runner.run(bench_descriptor{"ecs.fast", &unbuilt_scenario});
+        CHECK(unbuilt.status == bench_status::FAILED);
+        CHECK(unbuilt.reason == "the fixture's scene did not load: NOT_FOUND");
+        CHECK(lenient.runner.exit_code() == BENCH_EXIT_FAILED);
     }
 
     TEST_CASE("bench_runner - an allocating body fails an exact zero gate and passes without enforcement") {

@@ -113,6 +113,26 @@ if(TARGET conjure::bindings)
     )
     list(APPEND CONJURE_BENCHMARK_DEPS conjure::bindings conjure::scripting)
 endif()
+# The widget kit's frame budgets (docs/design/04b_editor_widget_kit.md 3.16.10 item 4): a headless editor drawn without
+# a renderer backend, with the Grid Sweeper command file of the editor tests and the fonts conjure_editor_ui installs.
+if(TARGET conjure::editor_ui)
+    set(CONJURE_BENCH_EDITOR_COMMANDS_DIR "${PROJECT_SOURCE_DIR}/tests/editor/data/commands")
+    list(APPEND CONJURE_BENCHMARK_SOURCES bench_editor.cpp)
+    list(APPEND CONJURE_BENCHMARK_SCENARIOS
+        editor.default_layout_frame
+        editor.hierarchy_frame_10k
+        editor.hierarchy_frame_100k
+        editor.hierarchy_rebuild_100k
+        editor.console_frame
+        editor.console_scroll_ligatures
+    )
+    list(APPEND CONJURE_BENCHMARK_DEPS
+        conjure::editor_ui
+        conjure::editor_kit
+        conjure::editor_core
+        conjure::thirdparty::imgui
+    )
+endif()
 
 # The benchmark executable has its own main (no doctest) but the same global operator new replacement as
 # every test executable, so allocation_scope counts std containers exactly (08_testing.md D3).
@@ -138,6 +158,11 @@ target_compile_definitions(conjure_benchmarks PRIVATE
     CONJURE_BENCH_THRESHOLDS_FILE="$<PATH:CMAKE_PATH,NORMALIZE,${CONJURE_BENCH_THRESHOLDS_FILE}>"
     CONJURE_BENCH_ENFORCE_DEFAULT=$<IF:$<CONFIG:Debug>,0,1>
 )
+if(TARGET conjure::editor_ui)
+    target_compile_definitions(conjure_benchmarks PRIVATE
+        CONJURE_BENCH_EDITOR_COMMANDS_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${CONJURE_BENCH_EDITOR_COMMANDS_DIR}>"
+    )
+endif()
 
 if(TARGET conjure_shaders)
     add_dependencies(conjure_benchmarks conjure_shaders)

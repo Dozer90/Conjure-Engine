@@ -175,6 +175,7 @@ namespace conjure::bench {
             bool mSkipped = false;
             bool mFailed = false;
             bool mMeasured = false;
+            bool mTiming = false;
 
         public:
             explicit bench_context(const bench_options &options);
@@ -307,6 +308,15 @@ namespace conjure::bench {
             /// </summary>
             [[nodiscard]] bool is_measured() const noexcept {
                 return mMeasured;
+            }
+
+            /// <summary>
+            /// True while measure() runs a measured iteration: false in its warm-up and outside measure(). A body
+            /// that also checks what an iteration did (the rows a frame drew) reads it to judge the measured
+            /// iterations alone, which every one of them must pass.
+            /// </summary>
+            [[nodiscard]] bool is_timing() const noexcept {
+                return mTiming;
             }
 
         private:
