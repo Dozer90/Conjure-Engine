@@ -1,12 +1,13 @@
 #pragma once
 
 // The one place the Vulkan headers enter the rhi module. NVRHI's static Vulkan backend uses
-// vulkan.hpp's dynamic dispatcher (VULKAN_HPP_DISPATCH_LOADER_DYNAMIC, storage defined in
-// nvrhi_vk) and leaves initialising it to the application, so this backend loads the Vulkan
-// library itself (vulkan_loader), feeds vkGetInstanceProcAddr to the dispatcher and makes every
-// call through it. VK_NO_PROTOTYPES (a compile definition of the Vulkan sources) keeps the C
-// prototypes out so nothing links against vulkan-1; a machine without a loader fails
-// device::create with DEVICE_CREATION_FAILED instead of failing to start.
+// vulkan.hpp's dynamic dispatcher (VULKAN_HPP_DISPATCH_LOADER_DYNAMIC; its storage is defined in
+// vulkan_loader.cpp, since nvrhi_vk defines it only as a shared library) and leaves initialising
+// it to the application, so this backend loads the Vulkan library itself (vulkan_loader), feeds
+// vkGetInstanceProcAddr to the dispatcher and makes every call through it. VK_NO_PROTOTYPES (a
+// compile definition of the Vulkan sources) keeps the C prototypes out so nothing links against
+// vulkan-1; a machine without a loader fails device::create with DEVICE_CREATION_FAILED instead
+// of failing to start.
 
 #include "conjure/core/types.h"
 

@@ -301,13 +301,18 @@ if(CONJURE_WITH_RENDERER)
 
     add_library(conjure_thirdparty_nvrhi INTERFACE)
     add_library(conjure::thirdparty::nvrhi ALIAS conjure_thirdparty_nvrhi)
-    target_link_libraries(conjure_thirdparty_nvrhi INTERFACE nvrhi)
+    # The backend libraries call into the common nvrhi library, which NVRHI's own targets do not record. A
+    # single-pass linker (GNU ld) resolves a static library only against the ones after it, so each backend
+    # names nvrhi itself and lands before it on the link line.
     if(CONJURE_RHI_D3D12)
+        target_link_libraries(nvrhi_d3d12 PUBLIC nvrhi)
         target_link_libraries(conjure_thirdparty_nvrhi INTERFACE nvrhi_d3d12 d3d12 dxgi dxguid)
     endif()
     if(CONJURE_RHI_VULKAN)
+        target_link_libraries(nvrhi_vk PUBLIC nvrhi)
         target_link_libraries(conjure_thirdparty_nvrhi INTERFACE nvrhi_vk)
     endif()
+    target_link_libraries(conjure_thirdparty_nvrhi INTERFACE nvrhi)
     foreach(nvrhiTarget IN ITEMS nvrhi nvrhi_d3d12 nvrhi_vk)
         if(TARGET ${nvrhiTarget})
             set_target_properties(${nvrhiTarget} PROPERTIES FOLDER "ThirdParty")
@@ -409,6 +414,11 @@ if(CONJURE_WITH_PHYSICS)
     set(ENABLE_OBJECT_STREAM ON CACHE BOOL "" FORCE)
     set(DOUBLE_PRECISION OFF CACHE BOOL "" FORCE)
     set(OBJECT_LAYER_BITS 16 CACHE STRING "" FORCE)
+    # The engine derives from Jolt classes (jolt_job_system from JobSystemWithBarrier, the debug renderer from
+    # DebugRendererSimple) and is compiled with RTTI. Under the Itanium C++ ABI (GCC, Clang) a derived class's
+    # type_info refers to its base's, which a library built without RTTI never emits, so the link fails; MSVC
+    # writes the whole hierarchy into the derived class's own RTTI and never noticed.
+    set(CPP_RTTI_ENABLED ON CACHE BOOL "" FORCE)
     # Asserts come from the per-configuration defines below, never from Jolt's global switch (which would
     # put them into Distribution too). Jolt's floating-point exception traps (MSVC only, Debug and Release
     # only, unmasked on the calling thread inside PhysicsSystem::Update) would make the engine's own

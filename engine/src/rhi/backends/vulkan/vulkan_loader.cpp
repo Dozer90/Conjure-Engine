@@ -11,6 +11,11 @@
 #include <string>
 #include <string_view>
 
+// The dispatcher every Vulkan call of the engine and of NVRHI's static Vulkan backend goes through. A static
+// nvrhi_vk leaves its storage to the application (NVRHI defines it only when built as a shared library), and it
+// is defined in exactly one translation unit of the program: this one.
+VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
+
 using namespace conjure;
 using namespace conjure::rhi;
 using namespace conjure::rhi::vulkan_backend;
