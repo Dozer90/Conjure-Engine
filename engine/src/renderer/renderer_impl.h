@@ -97,8 +97,20 @@ namespace conjure::renderer {
         std::vector<atlas_request> atlasRequests = {};
         std::vector<u32> atlasRequestLights = {};                 // scene light index per request
         core::flat_hash_map<u64, u32> atlasKeyOccurrences = {};  // lights sharing an atlas key this frame
-        bool atlasRendered = false;                               // a prepared view owns the atlas pass this frame
-        u32 atlasLayerMask = 0;                                   // union of the shadowing views' layer masks
+        // The atlas content key (prepare_frame, prepare_view): a view's caster mask (its own layerMask with
+        // ISOLATED_SHADOWS, else atlasSharedMask) ANDed with atlasCasterLayers. A view prepared with shadows
+        // re-renders the atlas when its key differs from the one the atlas holds after the views before it.
+        u32 atlasSharedMask = 0;                                  // OR of the shadowing views' masks, isolated aside
+        u32 atlasCasterLayers = ~0u;                              // OR of the casting meshes' masks; ~0u: not scanned
+        u32 atlasContentKey = 0;                                  // key of the last atlas render recorded this frame
+        bool atlasContentValid = false;                           // a prepared view recorded an atlas render
+        bool atlasMultiKey = false;                               // the shadowing views have more than one key
+        u32 atlasCandidateMask = 0;                               // OR of the keys: the first render culls with it
+        // Multi-key frames: the first atlas render's per-tile casters under atlasCandidateMask, which later
+        // renders filter by their key instead of culling the scene again. Tile t's candidates are
+        // [atlasCandidateOffsets[t], atlasCandidateOffsets[t + 1]); both keep their capacity across frames.
+        std::vector<u32> atlasCandidates = {};
+        std::vector<u32> atlasCandidateOffsets = {};
         // The warnings of the frame path: each is logged when its condition starts and armed again once
         // the condition has been seen to end (warn_latch.h, 02_renderer.md R19).
         warn_latch viewOverflowWarning = {};                      // more views than MAX_VIEWS

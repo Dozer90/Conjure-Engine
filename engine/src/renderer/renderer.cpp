@@ -781,6 +781,62 @@ namespace {
         const math::mat4 viewFromWorld = math::look_at(value.position, value.position + forward, up);
         return clip_from_view(projection, 1.0f) * viewFromWorld;
     }
+
+    /// <summary>
+    /// True when the view itself asks for shadows: neither SKIP_SHADOWS nor a debug mode (which draws without
+    /// shadows, as SKIP_SHADOWS). Only such a view adds to the atlas's shared mask or has an atlas content key;
+    /// it draws with shadows when the frame's shadow group is enabled too (prepare_view).
+    /// </summary>
+    [[nodiscard]] bool shadowing_view(const render_view &view) noexcept {
+        return !has_flag(view.flags, view_flags::SKIP_SHADOWS) && view.debugMode == view_debug_mode::NONE;
+    }
+
+    /// <summary>
+    /// The atlas content key of a shadowing view: its caster mask (its own layerMask with ISOLATED_SHADOWS,
+    /// else the frame's shared mask) ANDed with the layers that hold shadow-casting meshes. Two views with the
+    /// same key cull the same casters into every atlas tile, since a caster's mask lies inside those layers.
+    /// </summary>
+    [[nodiscard]] u32 atlas_content_key(const renderer_state &state, const render_view &view) noexcept {
+        const u32 casterMask = has_flag(view.flags, view_flags::ISOLATED_SHADOWS) ? view.layerMask
+                                                                                    : state.atlasSharedMask;
+        return casterMask & state.atlasCasterLayers;
+    }
+
+    /// <summary>
+    /// The OR of the layer masks of the meshes that cast shadows, stopping early once every layer is in it.
+    /// </summary>
+    [[nodiscard]] u32 caster_layers(std::span<const mesh_instance> meshes) noexcept {
+        u32 layers = 0;
+        for (const mesh_instance &instance : meshes) {
+            if (!instance.castsShadows) {
+                continue;
+            }
+            layers |= instance.layerMask;
+            if (layers == ~0u) {
+                break;
+            }
+        }
+        return layers;
+    }
+
+    /// <summary>
+    /// The candidates whose mesh lies on a layer of 'layerMask', in candidate order, into 'out' (cleared first,
+    /// keeps its capacity). Candidates culled for a tile with a mask that contains 'layerMask' filter to exactly
+    /// what cull_instances gives for that tile with 'layerMask', in the same ascending order.
+    /// </summary>
+    void filter_candidates(
+      std::span<const mesh_instance> meshes,
+      std::span<const u32> candidates,
+      u32 layerMask,
+      std::vector<u32> &out
+    ) {
+        out.clear();
+        for (const u32 index : candidates) {
+            if ((meshes[index].layerMask & layerMask) != 0) {
+                out.push_back(index);
+            }
+        }
+    }
 }
 
 namespace {
@@ -952,24 +1008,63 @@ void prepare_frame(renderer_state &state, const render_scene &scene, nvrhi::ITex
         }
     }
 
-    // Shadow atlas: scene-wide, importance measured from the first view's camera, rendered by the
-    // first view that draws with shadows (prepare_view). Its casters are culled with the union of the
-    // layer masks of every view that draws with shadows, so the result does not depend on which view
-    // renders it: each view sees at least its own casters' shadows, possibly also those of casters on
-    // layers it does not render itself. A debug view draws no shadows (prepare_view), as SKIP_SHADOWS.
+    // Shadow atlas: one texture, its tiles allocated scene-wide with importance measured from the first
+    // view's camera. A shadowing view (no SKIP_SHADOWS, no debug mode) without ISOLATED_SHADOWS takes its
+    // local-light casters from the shared mask, the union of the layer masks of those views, so its shadows
+    // do not depend on the view order: it sees at least its own casters' shadows, possibly also those of
+    // casters on layers it does not render itself. An isolated view takes them from its own layerMask, as
+    // its cascades do, and stays out of the union. The atlas content is keyed by the caster mask ANDed with
+    // the layers that hold casting meshes (atlas_content_key; scanned only when an isolated mask differs
+    // from the shared one, as raw-equal masks give equal keys anyway); prepare_view re-renders the atlas in
+    // each view whose key differs from what it holds. A frame with more than one key caches the per-tile
+    // candidates of its first render under the union of the keys, which later renders filter.
     const shadow_settings &shadowSettings = state.frameSettings.settings.shadows;
     const math::vec3 primaryCamera = viewCount > 0 ? scene.views[0].cameraPosition : math::vec3(0.0f);
     state.atlasRequests.clear();
     state.atlasRequestLights.clear();
     state.atlasKeyOccurrences.clear();
-    state.atlasRendered = false;
-    state.atlasLayerMask = 0;
+    state.atlasSharedMask = 0;
+    state.atlasCasterLayers = ~0u;
+    state.atlasContentKey = 0;
+    state.atlasContentValid = false;
+    state.atlasMultiKey = false;
+    state.atlasCandidateMask = 0;
     if (shadowSettings.enabled) {
+        // Views beyond MAX_VIEWS are not counted. Views skipped later (unknown target, headless swapchain) are
+        // counted as before: a skipped shared view still adds its layers to the shared mask, so to the casters
+        // of every shared view that is drawn; a skipped isolated view can still turn on the caster-layer scan
+        // and the multi-key path; and any skipped view can only widen the candidates of a multi-key frame,
+        // which the filter removes again.
         for (u32 viewIndex = 0; viewIndex < viewCount; ++viewIndex) {
             const render_view &view = scene.views[viewIndex];
-            if (!has_flag(view.flags, view_flags::SKIP_SHADOWS) && view.debugMode == view_debug_mode::NONE) {
-                state.atlasLayerMask |= view.layerMask;
+            if (shadowing_view(view) && !has_flag(view.flags, view_flags::ISOLATED_SHADOWS)) {
+                state.atlasSharedMask |= view.layerMask;
             }
+        }
+        bool isolatedMaskDiffers = false;
+        for (u32 viewIndex = 0; viewIndex < viewCount; ++viewIndex) {
+            const render_view &view = scene.views[viewIndex];
+            if (shadowing_view(view) && has_flag(view.flags, view_flags::ISOLATED_SHADOWS)) {
+                isolatedMaskDiffers = isolatedMaskDiffers || view.layerMask != state.atlasSharedMask;
+            }
+        }
+        if (isolatedMaskDiffers) {
+            state.atlasCasterLayers = caster_layers(scene.meshes);
+        }
+        bool firstKeySeen = false;
+        u32 firstKey = 0;
+        for (u32 viewIndex = 0; viewIndex < viewCount; ++viewIndex) {
+            const render_view &view = scene.views[viewIndex];
+            if (!shadowing_view(view)) {
+                continue;
+            }
+            const u32 key = atlas_content_key(state, view);
+            state.atlasCandidateMask |= key;
+            if (!firstKeySeen) {
+                firstKeySeen = true;
+                firstKey = key;
+            }
+            state.atlasMultiKey = state.atlasMultiKey || key != firstKey;
         }
         std::vector<u32> &casters = state.shadowCasters;
         casters.clear();
@@ -1163,9 +1258,8 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
     // The ambient-occlusion debug view (render_view::debugMode AMBIENT_OCCLUSION) shows the SSAO term alone:
     // no shadows, automatic exposure or bloom, tonemapped as without post-processing (exposure 1, operator
     // NONE), and SSAO on whatever the settings or NO_POST_PROCESS say, so the term can be tuned while it is
-    // off. Every debug mode draws without shadows, as SKIP_SHADOWS, and stays out of the atlas layer union
-    // (prepare_frame).
-    const bool debugView = view.debugMode != view_debug_mode::NONE;
+    // off. Every debug mode draws without shadows, as SKIP_SHADOWS, and stays out of the atlas's shared mask
+    // and content keys whatever ISOLATED_SHADOWS says (shadowing_view, prepare_frame).
     const bool debugAmbientOcclusion = view.debugMode == view_debug_mode::AMBIENT_OCCLUSION;
     const bool noPostProcess = has_flag(view.flags, view_flags::NO_POST_PROCESS) || debugAmbientOcclusion;
     stateOfView.debugAmbientOcclusion = debugAmbientOcclusion;
@@ -1174,7 +1268,7 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
     stateOfView.autoExposure = stateOfView.postProcess && settings.postProcess.exposure == exposure_mode::AUTOMATIC;
     stateOfView.bloom = stateOfView.postProcess && settings.postProcess.bloomEnabled;
     stateOfView.ssao = debugAmbientOcclusion || (settings.ssao.enabled && !noPostProcess);
-    stateOfView.shadows = shadowSettings.enabled && !has_flag(view.flags, view_flags::SKIP_SHADOWS) && !debugView;
+    stateOfView.shadows = shadowSettings.enabled && shadowing_view(view);
     stateOfView.drawDebug = has_flag(view.flags, view_flags::DRAW_DEBUG);
     if (scene.environment.environment.is_valid()) {
         stateOfView.environment = &state.resources->resolve_environment(scene.environment.environment);
@@ -1324,12 +1418,26 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
         }
     }
 
-    // Atlas tiles are rendered once per frame, by the first view that is actually prepared with
-    // shadows enabled (the allocation is scene-wide; view 0 may skip shadows or be skipped itself).
-    if (!state.atlasRendered && stateOfView.shadows && !state.atlasTileData.empty()) {
-        state.atlasRendered = true;
+    // Atlas tiles: the scene-wide allocation of prepare_frame, rendered by a view prepared with shadows whose
+    // content key (atlas_content_key) differs from the one the atlas holds after the views prepared before
+    // it, which are also the views executed before it. With one key in the frame (always so without an
+    // isolated view) that is the first view prepared with shadows, and each tile is culled with the key. A
+    // frame with several keys culls each tile once, in its first render, with the union of the keys, keeps
+    // the result as the tile's candidates and filters them by the rendering view's key in every render.
+    const u32 atlasKey = stateOfView.shadows ? atlas_content_key(state, view) : 0;
+    const bool atlasStale = !state.atlasContentValid || state.atlasContentKey != atlasKey;
+    if (stateOfView.shadows && !state.atlasTileData.empty() && atlasStale) {
+        const bool firstRender = !state.atlasContentValid;
+        state.atlasContentValid = true;
+        state.atlasContentKey = atlasKey;
+        if (firstRender && state.atlasMultiKey) {
+            state.atlasCandidates.clear();
+            state.atlasCandidateOffsets.clear();
+            state.atlasCandidateOffsets.push_back(0);
+        }
         const std::span<const atlas_allocation> allocations = state.atlas.allocations();
         const std::span<const atlas_tile> tiles = state.atlas.tiles();
+        u32 tileOrdinal = 0;
         for (usize request = 0; request < allocations.size(); ++request) {
             const atlas_allocation &allocation = allocations[request];
             if (allocation.tileCount == 0) {
@@ -1344,19 +1452,37 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
                 list.atlasX = tile.x;
                 list.atlasY = tile.y;
                 list.atlasSize = tile.size;
-                cull_options tileOptions = {};
-                tileOptions.layerMask = state.atlasLayerMask;
-                tileOptions.shadowCastersOnly = true;
-                const math::mat4 &clip = state.atlasTileData[base + face].clipFromWorld;
-                const math::frustum lightFrustum = frustum_from_clip(clip);
-                cull_instances(
-                  scene.meshes,
-                  lightFrustum,
-                  tileOptions,
-                  state.desc.jobs,
-                  state.cullScratch,
-                  state.visible
-                );
+                if (!state.atlasMultiKey || firstRender) {
+                    cull_options tileOptions = {};
+                    tileOptions.layerMask = state.atlasMultiKey ? state.atlasCandidateMask : atlasKey;
+                    tileOptions.shadowCastersOnly = true;
+                    const math::mat4 &clip = state.atlasTileData[base + face].clipFromWorld;
+                    const math::frustum lightFrustum = frustum_from_clip(clip);
+                    cull_instances(
+                      scene.meshes,
+                      lightFrustum,
+                      tileOptions,
+                      state.desc.jobs,
+                      state.cullScratch,
+                      state.visible
+                    );
+                    if (state.atlasMultiKey) {
+                        std::vector<u32> &store = state.atlasCandidates;
+                        store.insert(store.end(), state.visible.begin(), state.visible.end());
+                        state.atlasCandidateOffsets.push_back(static_cast<u32>(store.size()));
+                    }
+                }
+                if (state.atlasMultiKey) {
+                    CONJURE_ASSERT(
+                      tileOrdinal + 1 < state.atlasCandidateOffsets.size(),
+                      "prepare_view: an atlas render has more tiles than the frame's first one"
+                    );
+                    const u32 first = state.atlasCandidateOffsets[tileOrdinal];
+                    const u32 last = state.atlasCandidateOffsets[tileOrdinal + 1];
+                    const std::span<const u32> candidates(state.atlasCandidates.data() + first, last - first);
+                    filter_candidates(scene.meshes, candidates, atlasKey, state.visible);
+                }
+                ++tileOrdinal;
                 const light &value = scene.lights[lightIndex];
                 const math::mat4 lightView = math::look_at(
                   value.position,

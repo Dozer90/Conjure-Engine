@@ -48,7 +48,11 @@ enum class view_flags : u8 {
     NONE = 0,
     DRAW_DEBUG = 1 << 0,
     NO_POST_PROCESS = 1 << 1,
-    SKIP_SHADOWS = 1 << 2
+    SKIP_SHADOWS = 1 << 2,
+    // Local-light (atlas) shadows use only casters on this view's layerMask, as its cascades do, instead of
+    // the union of the masks of the shadowing views that are not isolated; this view's mask stays out of that
+    // union. Each change of caster set along the view order re-renders the atlas once. SKIP_SHADOWS wins.
+    ISOLATED_SHADOWS = 1 << 3
 };
 ```
 

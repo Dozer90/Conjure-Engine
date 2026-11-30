@@ -185,21 +185,51 @@ namespace {
     }
 
     /// <summary>
+    /// Adds the views of an allocation gate to a scene filled with the grid, all on 'target', and puts the
+    /// meshes on the layers those views select.
+    /// </summary>
+    using gate_views = void (*)(render_scene &scene, render_target_id target);
+
+    /// <summary>
+    /// The gate of renderer.null_frame_10k: one view of every layer.
+    /// </summary>
+    void one_grid_view(render_scene &scene, render_target_id target) {
+        scene.views.push_back(grid_view(target));
+    }
+
+    /// <summary>
+    /// A shared view of every layer, then an isolated view of layer 1 << 1, which holds the odd meshes (the
+    /// even ones stay on layer 1 << 0). Their atlas keys differ (0b11 and 0b10), so every frame renders the
+    /// atlas twice, the second time from the candidates of the first.
+    /// </summary>
+    void shared_and_isolated_grid_views(render_scene &scene, render_target_id target) {
+        for (usize index = 1; index < scene.meshes.size(); index += 2) {
+            scene.meshes[index].layerMask = 1u << 1;
+        }
+        scene.views.push_back(grid_view(target));
+        render_view isolated = grid_view(target);
+        isolated.layerMask = 1u << 1;
+        isolated.flags = view_flags::ISOLATED_SHADOWS;
+        scene.views.push_back(isolated);
+    }
+
+    /// <summary>
     /// The allocation gate of renderer.null_frame_10k (08_testing.md 7.1, allocs 0) over a scene that
     /// also exercises the atlas, the environment and every post-process pass: the first two frames
-    /// size the view states, draw regions, graph entries, cull scratch and null device trackers; from
-    /// then on the whole frame, device bookkeeping included, stays off the heap. Shared by the serial
-    /// case and the [parallel] one (culling and the instance fill on 'jobs'). The raw null device keeps
+    /// size the view states, draw regions, graph entries, cull scratch, atlas candidates and null device
+    /// trackers; from then on the whole frame, device bookkeeping included, stays off the heap. Shared by the
+    /// serial cases and the [parallel] ones (culling and the instance fill on 'jobs'), with the views
+    /// 'addViews' sets up, which render the atlas 'atlasRenders' times a frame. The raw null device keeps
     /// NVRHI's validation layer, whose own bookkeeping is not under test, out of the measurement.
     /// </summary>
-    void check_frame_allocation_gate(core::jobs::job_system *jobs) {
+    void check_frame_allocation_gate(core::jobs::job_system *jobs, gate_views addViews, u32 atlasRenders) {
         log_capture logs = {};
         headless_renderer fixture = make_raw_headless_renderer(jobs);
         const scene_assets assets = upload_assets(*fixture);
         const render_target_id target = make_target(*fixture, math::uvec2(320, 180));
         render_scene scene = {};
-        scene.views.push_back(grid_view(target));
         fill_grid(scene, assets);
+        addViews(scene, target);
         scene.lights.push_back(sun_light(true));
         add_local_lights(scene, 63, 4);
         scene.environment.environment = assets.environment;
@@ -214,7 +244,8 @@ namespace {
         CHECK(rendered == 8);
         CHECK(fixture->frame_count() == 10);
         CHECK(fixture->stats().instancesDrawn > 0);
-        CHECK(fixture->stats().executed("shadow_atlas"));
+        CHECK(fixture->stats().shadowTilesAllocated == 4 + 2 * 5);
+        CHECK(fixture->stats().count("shadow_atlas") == atlasRenders);
         CHECK(fixture->stats().executed("forward_opaque"));
         CHECK(fixture->stats().executed("tonemap"));
         CHECK(fixture->stats().transientTexturesCreated == 0);
@@ -301,6 +332,110 @@ namespace {
     /// </summary>
     [[nodiscard]] bool ran(const std::vector<std::string_view> &passes, std::string_view pass) {
         return std::find(passes.begin(), passes.end(), pass) != passes.end();
+    }
+
+    // The two caster layers of the isolated-shadow cases.
+    constexpr u32 LAYER_A = 1u << 1;
+    constexpr u32 LAYER_B = 1u << 2;
+
+    /// <summary>
+    /// The grid view with its own layer mask and flags.
+    /// </summary>
+    [[nodiscard]] render_view layered_view(render_target_id target, u32 layerMask, view_flags flags) {
+        render_view view = grid_view(target);
+        view.layerMask = layerMask;
+        view.flags = flags;
+        return view;
+    }
+
+    /// <summary>
+    /// What a frame did with the shadow atlas.
+    /// </summary>
+    struct atlas_frame {
+        u32 atlasRenders = 0;       // shadow_atlas passes recorded
+        u32 instancesDrawn = 0;     // by every pass of every view, the atlas passes included
+    };
+
+    /// <summary>
+    /// Renders one frame of 'scene' with exactly 'views', in that order.
+    /// </summary>
+    [[nodiscard]] atlas_frame render_views(
+      renderer_type &instance,
+      render_scene &scene,
+      std::vector<render_view> views
+    ) {
+        scene.views = std::move(views);
+        ++scene.frameIndex;
+        CONJURE_REQUIRE_OK(instance.render(scene));
+        atlas_frame frame = {};
+        frame.atlasRenders = instance.stats().count("shadow_atlas");
+        frame.instancesDrawn = instance.stats().instancesDrawn;
+        return frame;
+    }
+
+    /// <summary>
+    /// The scene of the F377 regression: a 4 x 4 grid, every mesh a caster on LAYER_A, and one shadow-casting
+    /// point light over it (six atlas tiles).
+    /// </summary>
+    void fill_caster_scene(render_scene &scene, const scene_assets &assets) {
+        fill_grid(scene, assets, 4);
+        for (mesh_instance &instance : scene.meshes) {
+            instance.layerMask = LAYER_A;
+        }
+        scene.lights.push_back(caster_light(light_type::POINT, math::vec3(0.0f, 2.0f, -4.0f), 10.0f, 1));
+    }
+
+    /// <summary>
+    /// The repeat-render check, on 'jobs' when given: a 100 x 100 grid whose casters lie on LAYER_A, LAYER_B or
+    /// both, every seventh mesh not casting, under two spot and two point shadow casters (14 tiles). A frame
+    /// whose views have different atlas keys draws, render for render, what frames of each view alone draw,
+    /// so the renders after the first, filtered from its candidates, cull exactly as a direct cull does.
+    /// </summary>
+    void check_repeat_atlas_renders(core::jobs::job_system *jobs) {
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(false, jobs);
+        const scene_assets assets = upload_assets(*fixture);
+        const render_target_id target = make_target(*fixture, math::uvec2(64, 64));
+        render_scene scene = {};
+        fill_grid(scene, assets);
+        const std::array<u32, 3> layers = {LAYER_A, LAYER_B, LAYER_A | LAYER_B};
+        for (usize index = 0; index < scene.meshes.size(); ++index) {
+            scene.meshes[index].layerMask = layers[index % layers.size()];
+            scene.meshes[index].castsShadows = index % 7 != 0;
+        }
+        add_local_lights(scene, 4, 4);
+        const render_view isolatedA = layered_view(target, LAYER_A, view_flags::ISOLATED_SHADOWS);
+        const render_view isolatedB = layered_view(target, LAYER_B, view_flags::ISOLATED_SHADOWS);
+        const render_view sharedB = layered_view(target, LAYER_B, view_flags::NONE);
+
+        const atlas_frame aloneA = render_views(*fixture, scene, {isolatedA});
+        CHECK(fixture->stats().shadowTilesAllocated == 14);
+        const atlas_frame aloneB = render_views(*fixture, scene, {isolatedB});
+        const atlas_frame aloneSharedB = render_views(*fixture, scene, {sharedB});
+        // The scene has no sun, so a view drawn without shadows differs from the shadowed one by its atlas
+        // draws alone. These checks keep each key's atlas render drawing casters; the sums below would also
+        // hold with every atlas render empty.
+        const render_view skippingA = layered_view(target, LAYER_A, view_flags::SKIP_SHADOWS);
+        const render_view skippingB = layered_view(target, LAYER_B, view_flags::SKIP_SHADOWS);
+        const atlas_frame unshadowedA = render_views(*fixture, scene, {skippingA});
+        const atlas_frame unshadowedB = render_views(*fixture, scene, {skippingB});
+        CHECK(aloneA.atlasRenders == 1);
+        CHECK(unshadowedA.atlasRenders == 0);
+        CHECK(aloneA.instancesDrawn > unshadowedA.instancesDrawn);
+        CHECK(aloneB.instancesDrawn > unshadowedB.instancesDrawn);
+        CHECK(aloneSharedB.instancesDrawn == aloneB.instancesDrawn);
+
+        SUBCASE("an isolated view then a shared one") {
+            const atlas_frame frame = render_views(*fixture, scene, {isolatedA, sharedB});
+            CHECK(frame.atlasRenders == 2);
+            CHECK(frame.instancesDrawn == aloneA.instancesDrawn + aloneSharedB.instancesDrawn);
+        }
+        SUBCASE("three isolated views whose keys alternate") {
+            const atlas_frame frame = render_views(*fixture, scene, {isolatedA, isolatedB, isolatedA});
+            CHECK(frame.atlasRenders == 3);
+            CHECK(frame.instancesDrawn == 2 * aloneA.instancesDrawn + aloneB.instancesDrawn);
+        }
+        CHECK(logs.count(core::log_level::ERR) == 0);
     }
 }
 
@@ -812,7 +947,8 @@ TEST_SUITE("renderer/null_frame") {
     ) {
         // The scene-wide atlas was culled with the layer mask of the view that renders it (the first one
         // with shadows), so the local-light shadows every other view saw depended on the view order. Its
-        // casters now come from the union of the masks of the views that draw with shadows.
+        // casters now come from the union of the masks of the views that draw with shadows and are not
+        // isolated (an ISOLATED_SHADOWS view culls with its own mask, code sweep W3-SA-L1).
         log_capture logs = {};
         headless_renderer fixture = make_headless_renderer();
         const scene_assets assets = upload_assets(*fixture);
@@ -882,14 +1018,26 @@ TEST_SUITE("renderer/null_frame") {
     }
 
     TEST_CASE("null_frame - 10k instances with lights and shadows: frames 3 to 10 allocate nothing") {
-        check_frame_allocation_gate(nullptr);
+        check_frame_allocation_gate(nullptr, one_grid_view, 1);
     }
 
     TEST_CASE(
       "null_frame - 10k instances with lights and shadows: frames 3 to 10 allocate nothing on jobs [parallel]"
     ) {
         worker_jobs jobs = {};
-        check_frame_allocation_gate(&jobs.system);
+        check_frame_allocation_gate(&jobs.system, one_grid_view, 1);
+    }
+
+    TEST_CASE("null_frame - a shared and an isolated view with different atlas keys: frames 3 to 10 allocate nothing") {
+        check_frame_allocation_gate(nullptr, shared_and_isolated_grid_views, 2);
+    }
+
+    TEST_CASE(
+      "null_frame - a shared and an isolated view with different atlas keys: frames 3 to 10 allocate nothing on jobs "
+      "[parallel]"
+    ) {
+        worker_jobs jobs = {};
+        check_frame_allocation_gate(&jobs.system, shared_and_isolated_grid_views, 2);
     }
 
     TEST_CASE("null_frame - extraction and culling of 10k instances allocate nothing after warm-up") {
@@ -1219,6 +1367,178 @@ TEST_SUITE("renderer/null_frame") {
         CONJURE_REQUIRE_OK(fixture->render(scene));
         CHECK(fixture->stats().count("shadow_atlas") == 1);
         CHECK(fixture->stats().instancesDrawn > debugDrawn);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE(
+      "regression - code sweep W3-SA-L1 an isolated view culls its own atlas casters and stays out of the shared union"
+    ) {
+        // The atlas casters of every view came from the union of the masks of all shadowing views, so a view
+        // (the editor's, all layers) widened the local-light shadows of every other view of the frame. A view
+        // with ISOLATED_SHADOWS now takes them from its own mask, as its cascades do, and adds nothing to the
+        // union the other views share. The casters lie on LAYER_A; LAYER_B holds no mesh.
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer();
+        const scene_assets assets = upload_assets(*fixture);
+        const render_target_id target = make_target(*fixture, math::uvec2(64, 64));
+        render_scene scene = {};
+        fill_caster_scene(scene, assets);
+        const render_view sharedA = layered_view(target, LAYER_A, view_flags::NONE);
+        const render_view sharedB = layered_view(target, LAYER_B, view_flags::NONE);
+        const render_view isolatedA = layered_view(target, LAYER_A, view_flags::ISOLATED_SHADOWS);
+        const render_view isolatedB = layered_view(target, LAYER_B, view_flags::ISOLATED_SHADOWS);
+        const atlas_frame baseline = render_views(*fixture, scene, {sharedB, sharedA});
+        CHECK(baseline.atlasRenders == 1);
+        CHECK(baseline.instancesDrawn > 0);
+
+        SUBCASE("an isolated view whose key is 0 still re-renders the atlas, empty, after a shared one") {
+            // LAYER_B holds no caster, so the isolated view's key is 0 and differs from the shared view's
+            // (LAYER_A): it records an atlas pass that draws nothing.
+            const atlas_frame frame = render_views(*fixture, scene, {sharedA, isolatedB});
+            CHECK(frame.atlasRenders == 2);
+            CHECK(frame.instancesDrawn == baseline.instancesDrawn);
+            CHECK(ran(view_passes(fixture->stats(), 1), "shadow_atlas"));
+        }
+        SUBCASE("an isolated view after a shared one re-renders the atlas: its mask is not in the union") {
+            // Had LAYER_A joined the union, the shared view's key would equal the isolated one's: one render.
+            const atlas_frame frame = render_views(*fixture, scene, {sharedB, isolatedA});
+            CHECK(frame.atlasRenders == 2);
+            CHECK(frame.instancesDrawn == baseline.instancesDrawn);
+            CHECK(ran(view_passes(fixture->stats(), 0), "shadow_atlas"));
+            CHECK(ran(view_passes(fixture->stats(), 1), "shadow_atlas"));
+        }
+        SUBCASE("an isolated view without casters first, then the shared view re-renders the union's casters") {
+            const atlas_frame frame = render_views(*fixture, scene, {isolatedB, sharedA});
+            CHECK(frame.atlasRenders == 2);
+            CHECK(frame.instancesDrawn == baseline.instancesDrawn);
+        }
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("null_frame - views whose atlas caster sets agree share one atlas render") {
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer();
+        const scene_assets assets = upload_assets(*fixture);
+        const render_target_id target = make_target(*fixture, math::uvec2(64, 64));
+        render_scene scene = {};
+        fill_caster_scene(scene, assets);
+        constexpr u32 LAYER_NO_CASTERS = 1u << 3;
+        for (usize index = 1; index < scene.meshes.size(); index += 2) {
+            scene.meshes[index].layerMask = LAYER_NO_CASTERS;
+            scene.meshes[index].castsShadows = false;
+        }
+        const render_view allLayers = layered_view(target, ~0u, view_flags::NONE);
+        const render_view allIsolated = layered_view(target, ~0u, view_flags::ISOLATED_SHADOWS);
+        const render_view withoutNonCasters = layered_view(target, ~LAYER_NO_CASTERS, view_flags::NONE);
+
+        SUBCASE("equal masks") {
+            const atlas_frame shared = render_views(*fixture, scene, {allLayers, allLayers});
+            const atlas_frame isolated = render_views(*fixture, scene, {allLayers, allIsolated});
+            CHECK(shared.atlasRenders == 1);
+            CHECK(isolated.atlasRenders == 1);
+            CHECK(isolated.instancesDrawn == shared.instancesDrawn);
+        }
+        SUBCASE("masks that differ only in a layer without casters") {
+            const atlas_frame shared = render_views(*fixture, scene, {withoutNonCasters, allLayers});
+            const atlas_frame isolated = render_views(*fixture, scene, {withoutNonCasters, allIsolated});
+            CHECK(shared.atlasRenders == 1);
+            CHECK(isolated.atlasRenders == 1);
+            CHECK(isolated.instancesDrawn == shared.instancesDrawn);
+        }
+        SUBCASE("masks that differ in a layer with a caster") {
+            scene.meshes[1].castsShadows = true;
+            const atlas_frame isolated = render_views(*fixture, scene, {withoutNonCasters, allIsolated});
+            CHECK(isolated.atlasRenders == 2);
+        }
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("null_frame - atlas renders follow the changes of atlas key along the view order") {
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer();
+        const scene_assets assets = upload_assets(*fixture);
+        const render_target_id target = make_target(*fixture, math::uvec2(64, 64));
+        render_scene scene = {};
+        fill_grid(scene, assets, 4);
+        for (usize index = 0; index < scene.meshes.size(); ++index) {
+            scene.meshes[index].layerMask = index % 2 == 0 ? LAYER_A : LAYER_B;
+        }
+        scene.lights.push_back(caster_light(light_type::POINT, math::vec3(0.0f, 2.0f, -4.0f), 10.0f, 1));
+        const render_view sharedB = layered_view(target, LAYER_B, view_flags::NONE);
+        const render_view isolatedA = layered_view(target, LAYER_A, view_flags::ISOLATED_SHADOWS);
+        const render_view isolatedB = layered_view(target, LAYER_B, view_flags::ISOLATED_SHADOWS);
+
+        struct order {
+            const char *name = "";
+            std::vector<render_view> views = {};
+            std::vector<bool> rendersAtlas = {};   // per view
+        };
+        const std::array<order, 4> orders = {
+          order{"S, I, S", {sharedB, isolatedA, sharedB}, {true, true, true}},
+          order{"S, S, I", {sharedB, sharedB, isolatedA}, {true, false, true}},
+          order{"I(a), I(a)", {isolatedA, isolatedA}, {true, false}},
+          order{"I(a), I(b), I(a)", {isolatedA, isolatedB, isolatedA}, {true, true, true}},
+        };
+        for (const order &tested : orders) {
+            CAPTURE(tested.name);
+            const atlas_frame frame = render_views(*fixture, scene, tested.views);
+            u32 expectedRenders = 0;
+            for (usize viewIndex = 0; viewIndex < tested.rendersAtlas.size(); ++viewIndex) {
+                CAPTURE(viewIndex);
+                const bool expected = tested.rendersAtlas[viewIndex];
+                CHECK(ran(view_passes(fixture->stats(), static_cast<u32>(viewIndex)), "shadow_atlas") == expected);
+                expectedRenders += expected ? 1u : 0u;
+            }
+            CHECK(frame.atlasRenders == expectedRenders);
+        }
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("null_frame - repeat atlas renders draw what a direct cull draws") {
+        check_repeat_atlas_renders(nullptr);
+    }
+
+    TEST_CASE("null_frame - repeat atlas renders draw what a direct cull draws on jobs [parallel]") {
+        worker_jobs jobs = {};
+        check_repeat_atlas_renders(&jobs.system);
+    }
+
+    TEST_CASE("null_frame - SKIP_SHADOWS and a debug mode win over ISOLATED_SHADOWS") {
+        // A view that draws without shadows records no cascade or atlas pass and adds no layer and no key to
+        // the atlas, whether or not it is also isolated. The casters lie on LAYER_A.
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer();
+        const scene_assets assets = upload_assets(*fixture);
+        const render_target_id target = make_target(*fixture, math::uvec2(64, 64));
+        render_scene scene = {};
+        fill_caster_scene(scene, assets);
+        scene.lights.push_back(sun_light(true));
+        const render_view sharedB = layered_view(target, LAYER_B, view_flags::NONE);
+        render_view skipping = layered_view(target, LAYER_A, view_flags::SKIP_SHADOWS);
+        render_view unlit = layered_view(target, LAYER_A, view_flags::ISOLATED_SHADOWS);
+        SUBCASE("SKIP_SHADOWS") {
+            unlit.flags |= view_flags::SKIP_SHADOWS;
+        }
+        SUBCASE("a debug mode") {
+            skipping.flags = view_flags::NONE;
+            skipping.debugMode = view_debug_mode::AMBIENT_OCCLUSION;
+            unlit.debugMode = view_debug_mode::AMBIENT_OCCLUSION;
+        }
+        const atlas_frame withoutIsolation = render_views(*fixture, scene, {skipping, sharedB});
+
+        const atlas_frame first = render_views(*fixture, scene, {unlit, sharedB});
+        const std::vector<std::string_view> unlitPasses = view_passes(fixture->stats(), 0);
+        CHECK_FALSE(ran(unlitPasses, "shadow_cascade_0"));
+        CHECK_FALSE(ran(unlitPasses, "shadow_atlas"));
+        CHECK(ran(view_passes(fixture->stats(), 1), "shadow_cascade_0"));
+        CHECK(ran(view_passes(fixture->stats(), 1), "shadow_atlas"));
+        CHECK(first.atlasRenders == 1);
+        CHECK(first.instancesDrawn == withoutIsolation.instancesDrawn);
+
+        // Last, it neither re-renders the atlas nor needs a key of its own.
+        const atlas_frame last = render_views(*fixture, scene, {sharedB, unlit});
+        CHECK(last.atlasRenders == 1);
+        CHECK_FALSE(ran(view_passes(fixture->stats(), 1), "shadow_atlas"));
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 }

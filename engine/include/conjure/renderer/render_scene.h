@@ -42,7 +42,11 @@ namespace conjure::renderer {
         NONE = 0,
         DRAW_DEBUG = 1 << 0,
         NO_POST_PROCESS = 1 << 1,
-        SKIP_SHADOWS = 1 << 2
+        SKIP_SHADOWS = 1 << 2,
+        // Local-light (atlas) shadows use only casters on this view's layerMask, as its cascades do, instead of
+        // the union of the masks of the shadowing views that are not isolated; this view's mask stays out of that
+        // union. Each change of caster set along the view order re-renders the atlas once. SKIP_SHADOWS wins.
+        ISOLATED_SHADOWS = 1 << 3
     };
     CONJURE_ENUM_FLAGS(view_flags);
 
@@ -67,7 +71,7 @@ namespace conjure::renderer {
         // (effective_view_settings); a group not named here is ignored.
         view_settings_override_flags settingsOverride = view_settings_override_flags::NONE;
         // Not NONE: the renderer also draws the view without shadows and leaves it out of the shadow atlas
-        // casters, as SKIP_SHADOWS does.
+        // casters, as SKIP_SHADOWS does (whatever ISOLATED_SHADOWS says).
         view_debug_mode debugMode = view_debug_mode::NONE;
         post_process_settings postProcess = {};
         ssao_settings ssao = {};
