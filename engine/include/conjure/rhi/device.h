@@ -59,7 +59,7 @@ namespace conjure::rhi {
             struct impl;
             struct create_tag {};
 
-            std::unique_ptr<impl> mImpl = nullptr;
+            std::unique_ptr<impl> mImpl{};
 
             // The swapchain reaches the backend through the private state (engine/src/rhi/device_impl.h).
             friend class swapchain;

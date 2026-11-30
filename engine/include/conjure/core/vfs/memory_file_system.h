@@ -22,7 +22,7 @@ namespace conjure::core::vfs {
         private:
             struct node;
 
-            std::unique_ptr<node> mRoot = nullptr;
+            std::unique_ptr<node> mRoot{};
             mutable std::mutex mMutex = {};
             u64 mWriteCounter = 0;                  // guarded by mMutex
             std::atomic<bool> mReadOnly = false;

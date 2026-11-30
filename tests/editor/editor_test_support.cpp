@@ -429,7 +429,7 @@ namespace editor_test {
     usize loopback_session::count_events(std::string_view name) const {
         usize count = 0;
         for (const editor::protocol_event &event : mEvents) {
-            count += event.name == name ? 1 : 0;
+            count += event.name == name ? 1u : 0u;
         }
         return count;
     }

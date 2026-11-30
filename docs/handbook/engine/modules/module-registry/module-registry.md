@@ -47,7 +47,7 @@ class CONJURE_API module_registry
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td>private</td><td><code class="signature">mState</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../module-registry.html">registry_<wbr>state</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mState</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../module-registry.html">registry_<wbr>state</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
 

@@ -64,18 +64,18 @@ namespace conjure::editor::ui {
                 const std::string_view name = ecs::to_string(static_cast<ecs::system_phase>(phase));
                 ImGui::TextUnformatted(name.data(), name.data() + name.size());
                 ImGui::TableNextColumn();
-                ImGui::Text("%.3f", latest.phaseMilliseconds[phase]);
+                ImGui::Text("%.3f", static_cast<f64>(latest.phaseMilliseconds[phase]));
             }
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             ImGui::TextUnformatted("submit");
             ImGui::TableNextColumn();
-            ImGui::Text("%.3f", latest.submitMilliseconds);
+            ImGui::Text("%.3f", static_cast<f64>(latest.submitMilliseconds));
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             ImGui::TextUnformatted("pacer sleep");
             ImGui::TableNextColumn();
-            ImGui::Text("%.3f", latest.pacerSleepMilliseconds);
+            ImGui::Text("%.3f", static_cast<f64>(latest.pacerSleepMilliseconds));
             ImGui::EndTable();
         }
         const std::string counters = std::format(

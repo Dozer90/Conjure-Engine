@@ -45,7 +45,7 @@ namespace conjure::core::reflect {
     class CONJURE_API type_registry {
         private:
             struct state;
-            std::unique_ptr<state> mState = nullptr;   // storage, indexes, mutexes and events
+            std::unique_ptr<state> mState{};           // storage, indexes, mutexes and events
 
         public:
             type_registry();

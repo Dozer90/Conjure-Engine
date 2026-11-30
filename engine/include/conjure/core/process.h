@@ -134,7 +134,7 @@ namespace conjure::core {
     class CONJURE_API process {
         private:
             class state;
-            std::unique_ptr<state> mState = nullptr;
+            std::unique_ptr<state> mState{};
 
         public:
             /// <summary>

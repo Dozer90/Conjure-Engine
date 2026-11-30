@@ -324,12 +324,12 @@ TEST_SUITE("ecs/command_buffer") {
         world &world = fixture.world;
         entity_archive corrupt(fixture.registry);
         archive_entry entry = {};
-        entry.mask = fixture.mask<link>();
+        entry.mask = fixture.mask<entity_link>();
         archive_component linkBytes = {};
-        linkBytes.id = fixture.id<link>();
-        const link outOfRange{entity::archive_local(5), NULL_ENTITY};
-        linkBytes.bytes.resize(sizeof(link));
-        std::memcpy(linkBytes.bytes.data(), &outOfRange, sizeof(link));
+        linkBytes.id = fixture.id<entity_link>();
+        const entity_link outOfRange{entity::archive_local(5), NULL_ENTITY};
+        linkBytes.bytes.resize(sizeof(entity_link));
+        std::memcpy(linkBytes.bytes.data(), &outOfRange, sizeof(entity_link));
         entry.components.push_back(std::move(linkBytes));
         corrupt.push_entry(std::move(entry));
         const std::shared_ptr<const entity_archive> shared = std::make_shared<const entity_archive>(std::move(corrupt));

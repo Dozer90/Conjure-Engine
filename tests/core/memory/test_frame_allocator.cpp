@@ -48,7 +48,7 @@ namespace {
         unique_handle &operator=(const unique_handle &) = delete;
     };
     static_assert(std::is_trivially_destructible_v<unique_handle>);
-    static_assert(!std::is_trivially_copyable_v<unique_handle>);
+    static_assert(!std::is_copy_constructible_v<unique_handle>);
 
     constexpr usize USIZE_MAX = std::numeric_limits<usize>::max();
 

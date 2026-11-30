@@ -45,7 +45,7 @@ TEST_SUITE("ecs/system") {
 
     TEST_CASE("make_system - derives reads and writes from the pack") {
         ecs_fixture fixture = {};
-        system_desc desc = make_system<const position, velocity, maybe<const health>, maybe<link>>(
+        system_desc desc = make_system<const position, velocity, maybe<const health>, maybe<entity_link>>(
           core::string_id("test.derived"),
           system_phase::LATE_UPDATE,
           [](system_context &) {}
@@ -57,7 +57,7 @@ TEST_SUITE("ecs/system") {
         CHECK(desc.reads.none());
         desc.resolveAccess(fixture.registry, desc.reads, desc.writes);
         CHECK(desc.reads == fixture.mask<position, health>());
-        CHECK(desc.writes == fixture.mask<velocity, link>());
+        CHECK(desc.writes == fixture.mask<velocity, entity_link>());
 
         // Unregistered types are left out instead of poisoning the masks.
         component_registry empty = {};

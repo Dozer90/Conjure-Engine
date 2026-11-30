@@ -94,12 +94,12 @@ Binds an <code><a href="error/error.html">error</a></code> enumeration to a cate
 
 #### `make_error` {#function-make-error}
 
-<div class="function-declaration" id="function-make-error-1"><pre><code><span class="k">template</span> &lt;<a href="error.html#symbol-error-enum">error_enum</a> EnumType, <span class="k">typename</span>... Args&gt; [[<span class="na">nodiscard</span>]] <a href="error/error.html">error</a> make_error(
+<div class="function-declaration" id="function-make-error-1"><pre><code><span class="k">template</span> &lt;<a href="error.html#symbol-error-enum">error_enum</a> EnumType, <span class="k">typename</span>... Args&gt; <span class="k">requires</span>(sizeof...(Args) &gt; <span class="mi">0</span>) [[<span class="na">nodiscard</span>]] <a href="error/error.html">error</a> make_error(
     EnumType code,
     std::format_string&lt;Args...&gt; format,
     Args &amp;&amp;...args);</code></pre></div>
 
-<p>Builds an <code><a href="error/error.html">error</a></code> from an enumerator with a <code>std::format</code> style message.</p>
+<p>Builds an <code><a href="error/error.html">error</a></code> from an enumerator with a <code>std::format</code> style message and at least one argument.</p>
 
 <div class="function-declaration" id="function-make-error-2"><pre><code><span class="k">template</span> &lt;<a href="error.html#symbol-error-enum">error_enum</a> EnumType&gt; [[<span class="na">nodiscard</span>]] <a href="error/error.html">error</a> make_error(
     EnumType code,

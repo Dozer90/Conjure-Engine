@@ -298,7 +298,7 @@ none of them is thread-safe for mutation; any number of threads may read concurr
 | `std::span<entry> entries()` / `Key key_at(usize)` / `void clear()` / `void reserve(usize)` | bulk access |
 | `struct slot_key { u32 index; u32 generation; }` with `is_valid()`, `to_u64()`, `from_u64()`, `null()` | the default key |
 | `std::string to_string(slot_key)` / `std::optional<slot_key> parse_slot_key(std::string_view)` | text form |
-| `small_vector<T, N>` | inline storage for `N` elements; `std::vector` API, `is_inline()`, `operator std::span<T>()` |
+| `small_vector<T, N>` | inline storage for `N` elements; `std::vector` API, `is_inline()`, converts implicitly to `std::span<T>` and `std::span<const T>` (contiguous range; an rvalue only to `std::span<const T>`) |
 | `stable_vector<T, ChunkSize = 64>` | `T &emplace_back(Args &&...)`, `pop_back()`, `clear()`, `reserve()`, `shrink_to_fit()`, `chunk_count()` |
 | `flat_hash_map<K, V, Hash = std::hash<K>, Eq = std::equal_to<K>>` | open-addressing map |
 | `std::pair<iterator, bool> try_emplace(const K &, Args &&...)` / `insert_or_assign(const K &, M &&)` / `insert(value)` / `emplace(args...)` | insertion |

@@ -551,16 +551,9 @@ namespace conjure::core {
                 return const_reverse_iterator(begin());
             }
 
-            /// <summary>
-            /// Views the elements as a span.
-            /// </summary>
-            [[nodiscard]] operator std::span<T>() noexcept {
-                return std::span<T>(mData, mSize);
-            }
-
-            [[nodiscard]] operator std::span<const T>() const noexcept {
-                return std::span<const T>(mData, mSize);
-            }
+            // A small_vector converts to std::span<T> and std::span<const T> through std::span's own constructor
+            // from a contiguous range (pointer iterators, data() and size()). It has no conversion operator to a
+            // span as well: GCC reports every conversion where the two compete.
 
             [[nodiscard]] bool operator==(const small_vector &other) const {
                 return mSize == other.mSize && std::equal(begin(), end(), other.begin());

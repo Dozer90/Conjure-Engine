@@ -31,9 +31,11 @@ TEST_SUITE("scene/components") {
         CHECK(local.scale == source.scale);
         CHECK(local.to_transform() == source);
 
-        // Byte identical: the C# LocalTransform mirror memcpys both ways.
+        // Byte identical: the C# LocalTransform mirror memcpys both ways. The type is trivially copyable (checked
+        // above); the void pointer tells GCC's class-memaccess check that its default initialisers are not bypassed
+        // by accident.
         scene::local_transform copied = {};
-        std::memcpy(&copied, &source, sizeof(source));
+        std::memcpy(static_cast<void *>(&copied), &source, sizeof(source));
         CHECK(copied == local);
         const scene::local_transform defaults = {};
         CHECK(defaults.to_transform() == math::transform{});
@@ -135,7 +137,8 @@ TEST_SUITE("scene/components") {
         assets::asset_slot slot = {};
         const assets::asset_ref<assets::binary_asset> reference(id, &slot);
         assets::asset_id leading = {};
-        std::memcpy(&leading, &reference, sizeof(leading));
+        static_assert(std::is_trivially_copyable_v<assets::asset_id>);
+        std::memcpy(static_cast<void *>(&leading), &reference, sizeof(leading));   // void *: GCC class-memaccess
         CHECK(leading == id);
         const assets::asset_slot *trailing = nullptr;
         std::memcpy(&trailing, reinterpret_cast<const std::byte *>(&reference) + 16, sizeof(trailing));

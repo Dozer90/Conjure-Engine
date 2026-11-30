@@ -1051,7 +1051,7 @@ void scene::retag_subtree(ecs::entity root, u8 newDepth) {
             }
         }
         mMaxDepthInUse = std::max(mMaxDepthInUse, current.depth);
-        if (current.depth + 1 >= MAX_HIERARCHY_DEPTH) {
+        if (static_cast<u32>(current.depth) + 1 >= MAX_HIERARCHY_DEPTH) {
             continue;
         }
         for (const ecs::entity child : mTree.children_of(current.entity)) {

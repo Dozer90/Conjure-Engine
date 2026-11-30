@@ -62,7 +62,7 @@ class CONJURE_API prefab_builder
 #### `add_component_json` {#function-add-component-json}
 
 <div class="function-declaration" id="function-add-component-json-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; add_component_json(
-    <a href="../../core/types.html#symbol-u32">u32</a> node,
+    <a href="../../core/types.html#symbol-u32">u32</a> nodeIndex,
     <a href="../../core/string-id/string-id.html">core::string_id</a> component,
     <span class="k">const</span> <a href="../../core/json/value/json-value.html">core::json::value</a> &amp;value);</code></pre></div>
 
@@ -71,7 +71,7 @@ class CONJURE_API prefab_builder
 #### `add_component_raw` {#function-add-component-raw}
 
 <div class="function-declaration" id="function-add-component-raw-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; add_component_raw(
-    <a href="../../core/types.html#symbol-u32">u32</a> node,
+    <a href="../../core/types.html#symbol-u32">u32</a> nodeIndex,
     ecs::component_id component,
     std::span&lt;<span class="k">const</span> std::byte&gt; bytes);</code></pre></div>
 
@@ -89,7 +89,7 @@ class CONJURE_API prefab_builder
 #### `add_tag` {#function-add-tag}
 
 <div class="function-declaration" id="function-add-tag-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; add_tag(
-    <a href="../../core/types.html#symbol-u32">u32</a> node,
+    <a href="../../core/types.html#symbol-u32">u32</a> nodeIndex,
     ecs::component_id component);</code></pre></div>
 
 <p>Adds a tag component. <code>BUILDER_INVALID</code> when the id is not a tag.</p>

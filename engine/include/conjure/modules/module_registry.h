@@ -26,7 +26,7 @@ namespace conjure::modules {
     class CONJURE_API module_registry {
         private:
             struct registry_state;
-            std::unique_ptr<registry_state> mState = nullptr;
+            std::unique_ptr<registry_state> mState{};
 
             friend class module_manager;
 

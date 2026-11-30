@@ -112,7 +112,8 @@ int32_t conjure::bindings::entries::transform_set_local(uint64_t entity, const c
         return status;
     }
     // Non-structural: the column is stamped by the write and the value lands even inside a query scope.
-    std::memcpy(local, value, sizeof(conjure_transform));
+    // Through void *: see bindings::to_transform (GCC's class-memaccess check).
+    std::memcpy(static_cast<void *>(local), value, sizeof(conjure_transform));
     return 0;
 }
 

@@ -53,7 +53,7 @@ namespace conjure::renderer {
             struct impl;
 
         private:
-            std::unique_ptr<impl> mImpl = nullptr;
+            std::unique_ptr<impl> mImpl{};
 
             friend struct renderer_access;
 

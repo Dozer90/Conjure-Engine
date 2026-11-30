@@ -58,7 +58,7 @@ namespace conjure::renderer {
             struct impl;
             struct create_tag {};
 
-            std::unique_ptr<impl> mImpl = nullptr;
+            std::unique_ptr<impl> mImpl{};
 
         public:
             explicit imgui_renderer(create_tag);

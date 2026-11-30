@@ -1917,8 +1917,8 @@ std::optional<voice_info> audio_engine::voice(voice_id voice) const noexcept {
 u32 audio_engine::active_voice_count() const noexcept {
     u32 count = 0;
     for (const voice_entry &entry : mState->voices) {
-        const voice_state state = static_cast<voice_state>(entry.state.load(std::memory_order_acquire));
-        if (state != voice_state::FREE && !is_terminal_state(state)) {
+        const voice_state current = static_cast<voice_state>(entry.state.load(std::memory_order_acquire));
+        if (current != voice_state::FREE && !is_terminal_state(current)) {
             ++count;
         }
     }

@@ -688,8 +688,8 @@ TEST_SUITE("editor/screenshot_service") {
         u32 jxlMismatches = 0;
         for (u32 y = 0; y < HEIGHT; ++y) {
             for (u32 x = 0; x < WIDTH; ++x) {
-                pngMismatches += png.value().pixel(x, y) == pattern_pixel(x, y) ? 0 : 1;
-                jxlMismatches += jxl.value().pixel(x, y) == png.value().pixel(x, y) ? 0 : 1;
+                pngMismatches += png.value().pixel(x, y) == pattern_pixel(x, y) ? 0u : 1u;
+                jxlMismatches += jxl.value().pixel(x, y) == png.value().pixel(x, y) ? 0u : 1u;
             }
         }
         CHECK(pngMismatches == 0);

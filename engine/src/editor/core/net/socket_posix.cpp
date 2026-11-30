@@ -10,9 +10,11 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <format>
+#include <initializer_list>
 #include <string>
 
 namespace conjure::editor::net {
@@ -23,6 +25,19 @@ namespace conjure::editor::net {
               is_port_unavailable_error(code) ? core::error_code::ALREADY_EXISTS : core::error_code::IO_FAILURE,
               std::format("{}: {} ({})", what, std::strerror(code), code)
             );
+        }
+
+        // EAGAIN and EWOULDBLOCK share a value on Linux, so neither a switch nor a chain of == comparisons can name
+        // both portably (file_lock_posix.cpp looks errno names up the same way).
+        [[nodiscard]] bool is_one_of(int code, std::initializer_list<int> candidates) noexcept {
+            return std::find(candidates.begin(), candidates.end(), code) != candidates.end();
+        }
+
+        /// <summary>
+        /// True for the errno of a non-blocking call that has nothing to do yet.
+        /// </summary>
+        [[nodiscard]] bool would_block(int code) noexcept {
+            return is_one_of(code, {EAGAIN, EWOULDBLOCK});
         }
 
         [[nodiscard]] bool set_non_blocking(int descriptor) noexcept {
@@ -136,7 +151,7 @@ namespace conjure::editor::net {
         const int raw = ::accept(static_cast<int>(listener.get()), nullptr, nullptr);
 #endif
         if (raw < 0) {
-            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            if (would_block(errno)) {
                 return socket_handle();
             }
             return socket_error("accept", errno);
@@ -165,7 +180,7 @@ namespace conjure::editor::net {
         if (received == 0) {
             return io_status::CLOSED;
         }
-        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+        if (would_block(errno)) {
             return io_status::WOULD_BLOCK;
         }
         if (errno == ECONNRESET || errno == EPIPE) {
@@ -184,7 +199,7 @@ namespace conjure::editor::net {
             outCount = static_cast<usize>(sent);
             return io_status::OK;
         }
-        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+        if (would_block(errno)) {
             return io_status::WOULD_BLOCK;
         }
         if (errno == ECONNRESET || errno == EPIPE) {

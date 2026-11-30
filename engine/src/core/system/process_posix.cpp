@@ -500,7 +500,7 @@ void process::state::join_reader() {
     mReader.join();
 }
 
-i32 process::state::exit_code() const noexcept {
+conjure::i32 process::state::exit_code() const noexcept {
     if (mStatusLost) {
         return process::KILLED_EXIT_CODE;
     }

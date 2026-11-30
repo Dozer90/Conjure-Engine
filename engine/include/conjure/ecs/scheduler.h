@@ -91,12 +91,12 @@ namespace conjure::ecs {
             ecs::world *mWorld = nullptr;
             core::jobs::job_system *mJobs = nullptr;
             scheduler_desc mDesc = {};
-            std::vector<std::unique_ptr<system_record>> mSystems = {};
+            std::vector<std::unique_ptr<system_record>> mSystems{};
             std::vector<u32> mFreeRecords = {};
             u32 mNextGeneration = 1;
             u32 mRegistrationCounter = 0;
             u32 mResolvedComponentCount = 0;               // registry count every access set was last resolved at
-            std::unique_ptr<std::array<phase_state, SYSTEM_PHASE_COUNT>> mPhases = {};
+            std::unique_ptr<std::array<phase_state, SYSTEM_PHASE_COUNT>> mPhases{};
             const frame_info *mRunningFrame = nullptr;     // the frame of the run_phase in progress
 
         public:

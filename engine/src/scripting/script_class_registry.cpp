@@ -21,8 +21,8 @@ const script_field_info *script_class_info::find_field(u64 fieldHash) const noex
       fields.begin(),
       fields.end(),
       fieldHash,
-      [](const script_field_info &field, u64 hash) {
-          return field.hash < hash;
+      [](const script_field_info &field, u64 wanted) {
+          return field.hash < wanted;
       }
     );
     if (found == fields.end() || found->hash != fieldHash) {

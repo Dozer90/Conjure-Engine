@@ -50,7 +50,7 @@ class CONJURE_API memory_file_system final : public file_system
 <tbody>
 <tr><td>private</td><td><code class="signature">mMutex</code></td><td><code class="signature"><span class="k">mutable</span> std::mutex</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mReadOnly</code></td><td><code class="signature">std::atomic&lt;<span class="k">bool</span>&gt;</code></td><td><code class="signature">false</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mRoot</code></td><td><code class="signature">std::unique_ptr&lt;<a href="../../../scene/prefab/prefab-builder-node.html">node</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mRoot</code></td><td><code class="signature">std::unique_ptr&lt;<a href="../../../scene/prefab/prefab-builder-node.html">node</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Write<wbr>Counter</code></td><td><code class="signature"><a href="../../types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 </tbody>
 </table>

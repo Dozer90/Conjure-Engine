@@ -21,7 +21,7 @@ namespace conjure::engine {
 
     struct CONJURE_API application_desc {
         engine_config config = {};
-        std::optional<project> project = std::nullopt;
+        std::optional<engine::project> project = std::nullopt;  // qualified: the member's name hides the type
         core::clock *clockOverride = nullptr;                   // tests inject core::manual_clock; null = steady clock
         std::vector<std::string> unrecognisedArguments = {};    // returned to the executable (--exec, --export)
         bool showHelp = false;

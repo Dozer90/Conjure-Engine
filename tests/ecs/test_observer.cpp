@@ -175,14 +175,14 @@ TEST_SUITE("ecs/observer") {
 
         // A chain of links: destroying an entity destroys the entity its link points at.
         std::vector<entity> chain(6);
-        CONJURE_REQUIRE_OK(world.create_entities(fixture.mask<link>(), chain));
+        CONJURE_REQUIRE_OK(world.create_entities(fixture.mask<entity_link>(), chain));
         for (u32 index = 0; index + 1 < chain.size(); ++index) {
-            CONJURE_REQUIRE_OK(world.set(chain[index], link{chain[index + 1], NULL_ENTITY}));
+            CONJURE_REQUIRE_OK(world.set(chain[index], entity_link{chain[index + 1], NULL_ENTITY}));
         }
         std::vector<entity> order = {};
         const observer_id id = world.observe_destroyed([&](ecs::world &owner, entity target, command_buffer &deferred) {
             order.push_back(target);
-            const link *current = owner.get<link>(target);
+            const entity_link *current = owner.get<entity_link>(target);
             if (current != nullptr && !current->target.is_null()) {
                 deferred.destroy_entity(current->target);
             }
@@ -203,14 +203,14 @@ TEST_SUITE("ecs/observer") {
         CHECK(world.observe(fixture.id<player_tag>(), component_event::ADDED,
           [&](ecs::world &, entity target, component_id, command_buffer &deferred) {
               const entity shadow = deferred.create_entity();
-              deferred.add<link>(shadow, link{target, NULL_ENTITY});
+              deferred.add<entity_link>(shadow, entity_link{target, NULL_ENTITY});
           }).is_valid());
 
         const core::result<entity> player = world.create_entity(fixture.mask<player_tag>());
         CONJURE_REQUIRE_OK(player);
         CHECK(world.entity_count() == 2);
         u32 shadows = 0;
-        world.view<const link>().for_each([&](entity, const link &link) {
+        world.view<const entity_link>().for_each([&](entity, const entity_link &link) {
             CHECK(link.target == player.value());
             ++shadows;
         });

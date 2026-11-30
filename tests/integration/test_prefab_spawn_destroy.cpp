@@ -105,7 +105,7 @@ TEST_SUITE("integration/prefab_spawn_destroy") {
             engine.step_frames(1);
             CHECK(engine.world().entity_count() == BATCH * CRATE_ENTITIES);
 
-            i64 liveAtWarm = 0;
+            u64 liveAtWarm = 0;
             for (u32 frame = 1; frame < FRAMES; ++frame) {
                 CAPTURE(frame);
                 std::array<ecs::entity, BATCH> previous = live;
@@ -130,7 +130,7 @@ TEST_SUITE("integration/prefab_spawn_destroy") {
                 CHECK(all_alive(engine.world(), live));
             }
             CHECK(draft.roots().size() == BATCH);
-            const i64 liveAtEnd = core::memory::snapshot().live_count();
+            const u64 liveAtEnd = core::memory::snapshot().live_count();
             CHECK_MESSAGE(
               liveAtEnd <= liveAtWarm,
               "live allocations grew from " << liveAtWarm << " at frame " << WARM_FRAMES << " to " << liveAtEnd

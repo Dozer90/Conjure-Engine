@@ -51,6 +51,10 @@ No Hungarian notation beyond the `m`/`s` prefixes.
   `result<T>` reports recoverable failures only.
 - No raw owning pointers. Use `std::unique_ptr`, `std::shared_ptr` (sparingly), engine handles,
   or value types. Raw pointers and references are non-owning views only.
+- A member that owns a type still incomplete in the header (a pimpl `std::unique_ptr<impl>`, a container of
+  `std::unique_ptr<chunk>`) is initialised with braces, `std::unique_ptr<impl> mImpl{};`, never `= nullptr` or
+  `= {}`: GCC instantiates the deleter for a copy-initialised default member initialiser and rejects the incomplete
+  type. The special members of such a class are declared in the header and defined in the `.cpp`.
 - No `new`/`delete` outside allocators. No `malloc` outside `core::memory`.
 - Prefer `std::span`, `std::string_view`, `std::array`, `std::optional`.
 - All variables initialised at declaration. One declaration per line.

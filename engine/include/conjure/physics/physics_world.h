@@ -70,7 +70,7 @@ namespace conjure::physics {
         private:
             struct state;
 
-            std::unique_ptr<state> mState = nullptr;   // every Jolt object and the record tables
+            std::unique_ptr<state> mState{};           // every Jolt object and the record tables
 
         public:
             /// <summary>

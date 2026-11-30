@@ -356,6 +356,7 @@ namespace conjure::editor::support {
             return std::format("{}.{}", ns, className);
         }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         /// <summary>
         /// The managed SDK directory dotnet builds the scripts against: the one the engine's script host uses,
         /// absolute. It used to fall back to the relative "managed", which MSBuild resolves against
@@ -365,6 +366,7 @@ namespace conjure::editor::support {
             const engine::application *app = context.engine_context().app;
             return app != nullptr ? app->managed_directory() : std::filesystem::path();
         }
+#endif
 
         core::json::document script_fields_json(editor_context &context, std::string_view className) {
             core::json::document fields = core::json::document::array();

@@ -184,8 +184,8 @@ namespace conjure::ecs {
             std::string mName = {};
             std::thread::id mOwnerThread = {};
             std::vector<entity_record> mRecords = {};
-            std::unique_ptr<entity_allocator> mAllocator = {};
-            std::unique_ptr<chunk_pool> mChunkPool = {};
+            std::unique_ptr<entity_allocator> mAllocator{};
+            std::unique_ptr<chunk_pool> mChunkPool{};
             std::vector<std::unique_ptr<archetype>> mArchetypes = {};
             std::vector<archetype *> mArchetypePointers = {};
             std::unordered_map<component_mask, archetype *, component_mask::hasher> mArchetypeByMask = {};
@@ -194,7 +194,7 @@ namespace conjure::ecs {
             std::atomic<u64> mVersion = 1;
             bool mInObserver = false;
             u32 mStructuralDepth = 0;                      // nesting of structural calls (flush inside drain)
-            std::unique_ptr<observer_table> mObservers = {};
+            std::unique_ptr<observer_table> mObservers{};
             std::unique_ptr<command_buffer> mDeferred = {};             // observers enqueue here
             std::unique_ptr<command_buffer> mDeferredFlushing = {};     // swapped in while draining
             u32 mAliveCount = 0;

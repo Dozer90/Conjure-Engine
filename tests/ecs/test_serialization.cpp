@@ -55,7 +55,7 @@ TEST_SUITE("ecs/serialization") {
         world &world = fixture.world;
         const core::result<entity> outsider = world.create_entity();
         const core::result<entity> a = world.create_entity(fixture.mask<position, nested_component, name_component>());
-        const core::result<entity> b = world.create_entity(fixture.mask<link, health, player_tag>());
+        const core::result<entity> b = world.create_entity(fixture.mask<entity_link, health, player_tag>());
         CONJURE_REQUIRE_OK(outsider);
         CONJURE_REQUIRE_OK(a);
         CONJURE_REQUIRE_OK(b);
@@ -69,7 +69,7 @@ TEST_SUITE("ecs/serialization") {
         nested.label = core::string_id("test.label");
         CONJURE_REQUIRE_OK(world.set(a.value(), nested));
         CONJURE_REQUIRE_OK(world.set(a.value(), name_component{"alpha \"quoted\""}));
-        CONJURE_REQUIRE_OK(world.set(b.value(), link{a.value(), b.value()}));
+        CONJURE_REQUIRE_OK(world.set(b.value(), entity_link{a.value(), b.value()}));
         CONJURE_REQUIRE_OK(world.set(b.value(), health{42, 99}));
 
         const std::array<entity, 2> set = {a.value(), b.value()};
@@ -119,8 +119,8 @@ TEST_SUITE("ecs/serialization") {
         CHECK(newNested->label == core::string_id("test.label"));
         CHECK(*world.get<position>(newA) == position{1.5f, -2.0f, 3.25f});
         CHECK(world.get<name_component>(newA)->value == "alpha \"quoted\"");
-        CHECK(world.get<link>(newB)->target == newA);
-        CHECK(world.get<link>(newB)->other == newB);
+        CHECK(world.get<entity_link>(newB)->target == newA);
+        CHECK(world.get<entity_link>(newB)->other == newB);
         CHECK(world.get<health>(newB)->value == 42);
         CHECK(world.has<player_tag>(newB));
     }
@@ -486,10 +486,10 @@ TEST_SUITE("ecs/serialization") {
         ecs_fixture fixture = {};
         world &world = fixture.world;
         const core::result<entity> outsider = world.create_entity();
-        const core::result<entity> linked = world.create_entity(fixture.mask<link>());
+        const core::result<entity> linked = world.create_entity(fixture.mask<entity_link>());
         CONJURE_REQUIRE_OK(outsider);
         CONJURE_REQUIRE_OK(linked);
-        CONJURE_REQUIRE_OK(world.set(linked.value(), link{outsider.value(), NULL_ENTITY}));
+        CONJURE_REQUIRE_OK(world.set(linked.value(), entity_link{outsider.value(), NULL_ENTITY}));
         archive_options options = {};
         options.keepExternalReferences = true;
         const core::result<entity_archive> captured =
@@ -504,8 +504,9 @@ TEST_SUITE("ecs/serialization") {
 
         const core::result<entity_archive> loaded = read_archive_json(document.root(), fixture.registry);
         CONJURE_REQUIRE_OK(loaded);
-        link loadedLink = {};
-        std::memcpy(&loadedLink, loaded.value().component_bytes(0, fixture.id<link>()).data(), sizeof(link));
+        entity_link loadedLink = {};
+        const std::span<const std::byte> linkBytes = loaded.value().component_bytes(0, fixture.id<entity_link>());
+        std::memcpy(&loadedLink, linkBytes.data(), sizeof(entity_link));
         CHECK(loadedLink.target == outsider.value());
         CHECK(loadedLink.other == NULL_ENTITY);
     }
@@ -513,16 +514,16 @@ TEST_SUITE("ecs/serialization") {
     TEST_CASE("serialization - component_to_json and component_from_json on live entities") {
         ecs_fixture fixture = {};
         world &world = fixture.world;
-        const core::result<entity> created = world.create_entity(fixture.mask<position, link, player_tag>());
+        const core::result<entity> created = world.create_entity(fixture.mask<position, entity_link, player_tag>());
         CONJURE_REQUIRE_OK(created);
         const entity id = created.value();
         CONJURE_REQUIRE_OK(world.set(id, position{1.0f, 2.0f, 3.0f}));
-        CONJURE_REQUIRE_OK(world.set(id, link{id, NULL_ENTITY}));
+        CONJURE_REQUIRE_OK(world.set(id, entity_link{id, NULL_ENTITY}));
 
         core::json::writer out = {};
         CONJURE_REQUIRE_OK(component_to_json(world, id, fixture.id<position>(), out));
         CHECK(out.finish() == R"({"x":1.0,"y":2.0,"z":3.0})");
-        CONJURE_REQUIRE_OK(component_to_json(world, id, fixture.id<link>(), out));
+        CONJURE_REQUIRE_OK(component_to_json(world, id, fixture.id<entity_link>(), out));
         const std::string expectedLink =
           std::format(R"({{"target":{{"external":"{}:{}"}},"other":null}})", id.index, id.generation);
         CHECK(out.finish() == expectedLink);
@@ -539,9 +540,9 @@ TEST_SUITE("ecs/serialization") {
         CHECK(world.view<const position>().changed<position>(since).entity_count() == 1);
         const core::json::document relink =
           parse(std::format(R"({{"other":{{"external":"{}:{}"}}}})", id.index, id.generation));
-        CONJURE_REQUIRE_OK(component_from_json(world, id, fixture.id<link>(), relink.root()));
-        CHECK(world.get<link>(id)->other == id);
-        CHECK(world.get<link>(id)->target == id);
+        CONJURE_REQUIRE_OK(component_from_json(world, id, fixture.id<entity_link>(), relink.root()));
+        CHECK(world.get<entity_link>(id)->other == id);
+        CHECK(world.get<entity_link>(id)->target == id);
         CONJURE_REQUIRE_OK(component_from_json(world, id, fixture.id<player_tag>(), patch.root()));
 
         // Failure paths.
@@ -578,8 +579,8 @@ TEST_SUITE("ecs/serialization") {
         CHECK(sample.value == 5);
 
         // The remap hook rewrites entity fields of a reflected type.
-        const component_serializer linkSerializer = make_default_serializer<link>();
-        link remapped{entity::archive_local(1), entity{3, 3}};
+        const component_serializer linkSerializer = make_default_serializer<entity_link>();
+        entity_link remapped{entity::archive_local(1), entity{3, 3}};
         entity_remap map = {};
         map.set(1, entity{10, 1});
         linkSerializer.remapEntities(&remapped, map);

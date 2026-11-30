@@ -127,9 +127,9 @@ namespace conjure::engine {
         /*---------------------------------------------------------------*/
         // Modules (step 15)
 
-        std::unique_ptr<ecs_module_consumer> ecsConsumer = nullptr;
-        std::unique_ptr<assets_module_consumer> assetsConsumer = nullptr;
-        std::unique_ptr<scripting_module_consumer> scriptingConsumer = nullptr;
+        std::unique_ptr<ecs_module_consumer> ecsConsumer{};
+        std::unique_ptr<assets_module_consumer> assetsConsumer{};
+        std::unique_ptr<scripting_module_consumer> scriptingConsumer{};
         std::unique_ptr<modules::module_manager> modules = nullptr;
 
         engine_services();

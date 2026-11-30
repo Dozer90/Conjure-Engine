@@ -60,7 +60,7 @@ namespace conjure::rhi {
             struct impl;
             struct create_tag {};
 
-            std::unique_ptr<impl> mImpl = nullptr;
+            std::unique_ptr<impl> mImpl{};
 
         public:
             explicit shader_library(create_tag);

@@ -133,11 +133,11 @@ namespace ecs_test {
     /// fields sit at 8-byte offsets of an 8-byte aligned type (core::reflect's handle rule), so the
     /// struct is aligned explicitly; its size is a multiple of 8 so no padding is added.
     /// </summary>
-    struct alignas(8) link {
+    struct alignas(8) entity_link {
         conjure::ecs::entity target = {};
         conjure::ecs::entity other = {};
 
-        [[nodiscard]] bool operator==(const link &) const = default;
+        [[nodiscard]] bool operator==(const entity_link &) const = default;
     };
 
     struct alignas(8) inner_part {
@@ -204,7 +204,7 @@ CONJURE_REFLECT_STRUCT(ecs_test::velocity, "test.velocity", CONJURE_FIELD(x), CO
 CONJURE_REFLECT_STRUCT(ecs_test::health, "test.health", CONJURE_FIELD(value), CONJURE_FIELD(maximum));
 CONJURE_REFLECT_STRUCT(ecs_test::name_component, "test.name", CONJURE_FIELD(value));
 CONJURE_REFLECT_STRUCT(ecs_test::tracked, "test.tracked", CONJURE_FIELD(value));
-CONJURE_REFLECT_STRUCT(ecs_test::link, "test.link", CONJURE_FIELD(target), CONJURE_FIELD(other));
+CONJURE_REFLECT_STRUCT(ecs_test::entity_link, "test.link", CONJURE_FIELD(target), CONJURE_FIELD(other));
 CONJURE_REFLECT_STRUCT(ecs_test::inner_part, "test.inner_part",
     CONJURE_FIELD(owner),
     CONJURE_FIELD(weight),
@@ -227,7 +227,7 @@ CONJURE_COMPONENT(ecs_test::player_tag, "test.player_tag");
 CONJURE_COMPONENT(ecs_test::frozen_tag, "test.frozen_tag");
 CONJURE_COMPONENT(ecs_test::name_component, "test.name");
 CONJURE_COMPONENT(ecs_test::tracked, "test.tracked");
-CONJURE_COMPONENT(ecs_test::link, "test.link");
+CONJURE_COMPONENT(ecs_test::entity_link, "test.link");
 CONJURE_COMPONENT(ecs_test::nested_component, "test.nested");
 CONJURE_COMPONENT(ecs_test::transient_component, "test.transient");
 CONJURE_COMPONENT(ecs_test::wide_component, "test.wide");
@@ -250,7 +250,7 @@ namespace ecs_test {
         CONJURE_REQUIRE_OK(registry.register_component<frozen_tag>());
         CONJURE_REQUIRE_OK(registry.register_component<name_component>());
         CONJURE_REQUIRE_OK(registry.register_component<tracked>());
-        CONJURE_REQUIRE_OK(registry.register_component<link>());
+        CONJURE_REQUIRE_OK(registry.register_component<entity_link>());
         CONJURE_REQUIRE_OK(registry.register_component<nested_component>());
         CONJURE_REQUIRE_OK(registry.register_component<transient_component>(component_flags::TRANSIENT));
         CONJURE_REQUIRE_OK(registry.register_component<wide_component>());

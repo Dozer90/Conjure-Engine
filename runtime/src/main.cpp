@@ -194,9 +194,12 @@ namespace {
 
     /// <summary>
     /// The Distribution log file when --log-file is absent: conjure_runtime.log in the project directory when
-    /// one is known and exists (the exported folder), else next to the executable.
+    /// one is known and exists (the exported folder), else next to the executable. Only Distribution builds call
+    /// it; the others compile it too, so it is marked maybe_unused rather than hidden behind the same #if.
     /// </summary>
-    [[nodiscard]] std::filesystem::path default_log_file(const std::optional<std::filesystem::path> &projectPath) {
+    [[nodiscard, maybe_unused]] std::filesystem::path default_log_file(
+      const std::optional<std::filesystem::path> &projectPath
+    ) {
         std::error_code ignored = {};
         if (projectPath.has_value() && std::filesystem::is_directory(*projectPath, ignored)) {
             return *projectPath / DEFAULT_LOG_FILE_NAME;

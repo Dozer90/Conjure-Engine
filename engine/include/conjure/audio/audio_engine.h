@@ -98,7 +98,7 @@ namespace conjure::audio {
 
             struct state;
 
-            std::unique_ptr<state> mState = nullptr;   // mixer, rings, tables, backend
+            std::unique_ptr<state> mState{};           // mixer, rings, tables, backend
 
         public:
             /// <summary>

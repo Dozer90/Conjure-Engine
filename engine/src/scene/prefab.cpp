@@ -497,12 +497,12 @@ u32 prefab_builder::add_node(u32 parentIndex, std::string_view name, const local
 }
 
 core::result<void> prefab_builder::add_component_json(
-  u32 node,
+  u32 nodeIndex,
   core::string_id component,
   const core::json::value &value
 ) {
-    if (node >= mNodes.size()) {
-        return core::make_error(scene_error::BUILDER_INVALID, "node {} does not exist", node);
+    if (nodeIndex >= mNodes.size()) {
+        return core::make_error(scene_error::BUILDER_INVALID, "node {} does not exist", nodeIndex);
     }
     const ecs::component_id id = mRegistry->find(component);
     if (!id.is_valid() || id == detail::UNRESOLVED_COMPONENTS_ID) {
@@ -516,7 +516,7 @@ core::result<void> prefab_builder::add_component_json(
     }
     const ecs::component_info &info = mRegistry->info(id);
     if (info.is_tag()) {
-        return add_tag(node, id);
+        return add_tag(nodeIndex, id);
     }
     // A fresh image (zeroed bytes) default-constructed in place, or the registered default value.
     detail::component_image image(info, nullptr);
@@ -526,7 +526,7 @@ core::result<void> prefab_builder::add_component_json(
         std::memcpy(image.data(), info.defaultValue.data(), info.size);
     }
     CONJURE_TRY(ecs::read_component_json(info, image.data(), value));
-    std::vector<node_component> &components = mNodes[node].components;
+    std::vector<node_component> &components = mNodes[nodeIndex].components;
     for (node_component &existing : components) {
         if (existing.id == id) {
             if (info.ops.destruct != nullptr) {
@@ -541,12 +541,12 @@ core::result<void> prefab_builder::add_component_json(
 }
 
 core::result<void> prefab_builder::add_component_raw(
-  u32 node,
+  u32 nodeIndex,
   ecs::component_id component,
   std::span<const std::byte> bytes
 ) {
-    if (node >= mNodes.size()) {
-        return core::make_error(scene_error::BUILDER_INVALID, "node {} does not exist", node);
+    if (nodeIndex >= mNodes.size()) {
+        return core::make_error(scene_error::BUILDER_INVALID, "node {} does not exist", nodeIndex);
     }
     if (!mRegistry->is_registered(component) || component == detail::UNRESOLVED_COMPONENTS_ID) {
         return core::make_error(ecs::ecs_error::UNKNOWN_COMPONENT, "component id is not registered");
@@ -556,14 +556,14 @@ core::result<void> prefab_builder::add_component_raw(
     }
     const ecs::component_info &info = mRegistry->info(component);
     if (info.is_tag()) {
-        return add_tag(node, component);
+        return add_tag(nodeIndex, component);
     }
     if (bytes.size() != info.size) {
         return core::make_error(scene_error::BUILDER_INVALID, "component '{}' needs {} bytes, {} given", info.name,
           info.size, bytes.size());
     }
     detail::component_image image(info, bytes.data());
-    std::vector<node_component> &components = mNodes[node].components;
+    std::vector<node_component> &components = mNodes[nodeIndex].components;
     for (node_component &existing : components) {
         if (existing.id == component) {
             if (info.ops.destruct != nullptr) {
@@ -577,9 +577,9 @@ core::result<void> prefab_builder::add_component_raw(
     return core::result<void>::success();
 }
 
-core::result<void> prefab_builder::add_tag(u32 node, ecs::component_id component) {
-    if (node >= mNodes.size()) {
-        return core::make_error(scene_error::BUILDER_INVALID, "node {} does not exist", node);
+core::result<void> prefab_builder::add_tag(u32 nodeIndex, ecs::component_id component) {
+    if (nodeIndex >= mNodes.size()) {
+        return core::make_error(scene_error::BUILDER_INVALID, "node {} does not exist", nodeIndex);
     }
     if (!mRegistry->is_registered(component) || component == detail::UNRESOLVED_COMPONENTS_ID) {
         return core::make_error(ecs::ecs_error::UNKNOWN_COMPONENT, "component id is not registered");
@@ -591,7 +591,7 @@ core::result<void> prefab_builder::add_tag(u32 node, ecs::component_id component
         return core::make_error(scene_error::BUILDER_INVALID, "component '{}' is not a tag",
           mRegistry->info(component).name);
     }
-    std::vector<ecs::component_id> &tags = mNodes[node].tags;
+    std::vector<ecs::component_id> &tags = mNodes[nodeIndex].tags;
     if (std::find(tags.begin(), tags.end(), component) == tags.end()) {
         tags.push_back(component);
     }

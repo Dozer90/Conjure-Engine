@@ -53,7 +53,9 @@ namespace {
         assets::asset_slot slot = {};
         const assets::asset_ref<assets::binary_asset> reference(id, &slot);
         detail::asset_ref_raw raw = {};
-        std::memcpy(&raw, &reference, sizeof(raw));
+        // Through void *: asset_ref_raw has default member initialisers, which GCC's class-memaccess check
+        // reports for any memcpy into it although the type is trivially copyable.
+        std::memcpy(static_cast<void *>(&raw), &reference, sizeof(raw));
         return raw.id == id && raw.slot == &slot;
     }
 }

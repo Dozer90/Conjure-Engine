@@ -57,7 +57,7 @@ namespace conjure::audio {
         private:
             struct state;
 
-            std::unique_ptr<state> mState = nullptr;   // the miniaudio decoder; null while closed
+            std::unique_ptr<state> mState{};           // the miniaudio decoder; null while closed
             clip_info mInfo = {};
             u64 mPosition = 0;
 

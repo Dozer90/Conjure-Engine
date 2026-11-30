@@ -43,9 +43,9 @@ namespace {
         world &world = fixture.world;
         linked_set set = {};
         const core::result<entity> outsider = world.create_entity();
-        const core::result<entity> root = world.create_entity(fixture.mask<link, position, name_component>());
-        const core::result<entity> child = world.create_entity(fixture.mask<link, position>());
-        const core::result<entity> grandchild = world.create_entity(fixture.mask<link, player_tag>());
+        const core::result<entity> root = world.create_entity(fixture.mask<entity_link, position, name_component>());
+        const core::result<entity> child = world.create_entity(fixture.mask<entity_link, position>());
+        const core::result<entity> grandchild = world.create_entity(fixture.mask<entity_link, player_tag>());
         REQUIRE(outsider.has_value());
         REQUIRE(root.has_value());
         REQUIRE(child.has_value());
@@ -55,12 +55,12 @@ namespace {
         set.child = child.value();
         set.grandchild = grandchild.value();
         set.captured = {set.root, set.child, set.grandchild};
-        REQUIRE(world.set(set.root, link{set.child, NULL_ENTITY}).has_value());
+        REQUIRE(world.set(set.root, entity_link{set.child, NULL_ENTITY}).has_value());
         REQUIRE(world.set(set.root, position{1.0f, 2.0f, 3.0f}).has_value());
         REQUIRE(world.set(set.root, name_component{"root"}).has_value());
-        REQUIRE(world.set(set.child, link{set.grandchild, set.outsider}).has_value());
+        REQUIRE(world.set(set.child, entity_link{set.grandchild, set.outsider}).has_value());
         REQUIRE(world.set(set.child, position{4.0f, 5.0f, 6.0f}).has_value());
-        REQUIRE(world.set(set.grandchild, link{set.root, NULL_ENTITY}).has_value());
+        REQUIRE(world.set(set.grandchild, entity_link{set.root, NULL_ENTITY}).has_value());
         return set;
     }
 
@@ -84,21 +84,21 @@ TEST_SUITE("ecs/entity_archive") {
         CONJURE_CHECK_OK(archive.validate());
 
         const std::span<const archive_entry> entries = archive.entries();
-        CHECK(entries[0].mask == fixture.mask<link, position, name_component>());
-        CHECK(entries[1].mask == fixture.mask<link, position>());
-        CHECK(entries[2].mask == fixture.mask<link, player_tag>());
+        CHECK(entries[0].mask == fixture.mask<entity_link, position, name_component>());
+        CHECK(entries[1].mask == fixture.mask<entity_link, position>());
+        CHECK(entries[2].mask == fixture.mask<entity_link, player_tag>());
         CHECK(entries[0].components.size() == 3);
         CHECK(entries[2].components.size() == 2);
 
         // Internal references became local indices, the external one null.
-        const std::span<const std::byte> rootLink = archive.component_bytes(0, fixture.id<link>());
-        REQUIRE(rootLink.size() == sizeof(link));
+        const std::span<const std::byte> rootLink = archive.component_bytes(0, fixture.id<entity_link>());
+        REQUIRE(rootLink.size() == sizeof(entity_link));
         CHECK(read_entity(rootLink, 0) == entity::archive_local(1));
         CHECK(read_entity(rootLink, sizeof(entity)) == NULL_ENTITY);
-        const std::span<const std::byte> childLink = archive.component_bytes(1, fixture.id<link>());
+        const std::span<const std::byte> childLink = archive.component_bytes(1, fixture.id<entity_link>());
         CHECK(read_entity(childLink, 0) == entity::archive_local(2));
         CHECK(read_entity(childLink, sizeof(entity)) == NULL_ENTITY);
-        const std::span<const std::byte> grandchildLink = archive.component_bytes(2, fixture.id<link>());
+        const std::span<const std::byte> grandchildLink = archive.component_bytes(2, fixture.id<entity_link>());
         CHECK(read_entity(grandchildLink, 0) == entity::archive_local(0));
 
         // Values are copied, tags carry no bytes, missing components yield empty spans.
@@ -115,7 +115,7 @@ TEST_SUITE("ecs/entity_archive") {
 
         // The world is untouched.
         CHECK(fixture.world.entity_count() == 4);
-        CHECK(fixture.world.get<link>(set.child)->other == set.outsider);
+        CHECK(fixture.world.get<entity_link>(set.child)->other == set.outsider);
     }
 
     TEST_CASE("entity_archive - capture failures") {
@@ -143,10 +143,10 @@ TEST_SUITE("ecs/entity_archive") {
           std::make_shared<const entity_archive>(std::move(captured).value());
 
         u32 added = 0;
-        CHECK(world.observe(fixture.id<link>(), component_event::ADDED,
+        CHECK(world.observe(fixture.id<entity_link>(), component_event::ADDED,
           [&](ecs::world &owner, entity target, component_id, command_buffer &) {
               // Observers see the final, remapped data.
-              CHECK(owner.get<link>(target)->target.generation != ARCHIVE_LOCAL_GENERATION);
+              CHECK(owner.get<entity_link>(target)->target.generation != ARCHIVE_LOCAL_GENERATION);
               ++added;
           }).is_valid());
 
@@ -157,20 +157,20 @@ TEST_SUITE("ecs/entity_archive") {
         const entity newRoot = root.value();
         CHECK(newRoot != set.root);
         REQUIRE(world.is_alive(newRoot));
-        CHECK(world.mask_of(newRoot) == fixture.mask<link, position, name_component>());
-        const entity newChild = world.get<link>(newRoot)->target;
+        CHECK(world.mask_of(newRoot) == fixture.mask<entity_link, position, name_component>());
+        const entity newChild = world.get<entity_link>(newRoot)->target;
         REQUIRE(world.is_alive(newChild));
         CHECK(newChild != set.child);
-        CHECK(world.mask_of(newChild) == fixture.mask<link, position>());
-        const entity newGrandchild = world.get<link>(newChild)->target;
+        CHECK(world.mask_of(newChild) == fixture.mask<entity_link, position>());
+        const entity newGrandchild = world.get<entity_link>(newChild)->target;
         REQUIRE(world.is_alive(newGrandchild));
         CHECK(world.has<player_tag>(newGrandchild));
-        CHECK(world.get<link>(newGrandchild)->target == newRoot);
+        CHECK(world.get<entity_link>(newGrandchild)->target == newRoot);
         CHECK(*world.get<position>(newRoot) == position{1.0f, 2.0f, 3.0f});
         CHECK(*world.get<position>(newChild) == position{4.0f, 5.0f, 6.0f});
         CHECK(world.get<name_component>(newRoot)->value == "root");
         // The originals keep their references.
-        CHECK(world.get<link>(set.root)->target == set.child);
+        CHECK(world.get<entity_link>(set.root)->target == set.child);
     }
 
     TEST_CASE("entity_archive - external reference becomes null") {
@@ -183,9 +183,9 @@ TEST_SUITE("ecs/entity_archive") {
           std::make_shared<const entity_archive>(std::move(captured).value());
         const core::result<entity> root = world.instantiate(archive);
         CONJURE_REQUIRE_OK(root);
-        const entity newChild = world.get<link>(root.value())->target;
-        CHECK(world.get<link>(newChild)->other == NULL_ENTITY);
-        CHECK(world.get<link>(root.value())->other == NULL_ENTITY);
+        const entity newChild = world.get<entity_link>(root.value())->target;
+        CHECK(world.get<entity_link>(newChild)->other == NULL_ENTITY);
+        CHECK(world.get<entity_link>(root.value())->other == NULL_ENTITY);
     }
 
     TEST_CASE("entity_archive - keepExternalReferences preserves") {
@@ -196,15 +196,16 @@ TEST_SUITE("ecs/entity_archive") {
         options.keepExternalReferences = true;
         core::result<entity_archive> captured = entity_archive::capture(world, set.captured, options);
         CONJURE_REQUIRE_OK(captured);
-        CHECK(read_entity(captured.value().component_bytes(1, fixture.id<link>()), sizeof(entity)) == set.outsider);
+        const std::span<const std::byte> childLink = captured.value().component_bytes(1, fixture.id<entity_link>());
+        CHECK(read_entity(childLink, sizeof(entity)) == set.outsider);
 
         const std::shared_ptr<const entity_archive> archive =
           std::make_shared<const entity_archive>(std::move(captured).value());
         const core::result<entity> root = world.instantiate(archive);
         CONJURE_REQUIRE_OK(root);
-        const entity newChild = world.get<link>(root.value())->target;
-        CHECK(world.get<link>(newChild)->other == set.outsider);
-        CHECK(world.get<link>(newChild)->target != set.grandchild);
+        const entity newChild = world.get<entity_link>(root.value())->target;
+        CHECK(world.get<entity_link>(newChild)->other == set.outsider);
+        CHECK(world.get<entity_link>(newChild)->target != set.grandchild);
     }
 
     TEST_CASE("entity_archive - instantiate_batch 1000 lands in expected chunk count") {
@@ -388,12 +389,12 @@ TEST_SUITE("ecs/entity_archive") {
         // An archive that fails validation (a local index beyond the entry count).
         entity_archive corrupt(fixture.registry);
         archive_entry entry = {};
-        entry.mask = fixture.mask<link>();
+        entry.mask = fixture.mask<entity_link>();
         archive_component linkBytes = {};
-        linkBytes.id = fixture.id<link>();
-        const link outOfRange{entity::archive_local(5), NULL_ENTITY};
-        linkBytes.bytes.resize(sizeof(link));
-        std::memcpy(linkBytes.bytes.data(), &outOfRange, sizeof(link));
+        linkBytes.id = fixture.id<entity_link>();
+        const entity_link outOfRange{entity::archive_local(5), NULL_ENTITY};
+        linkBytes.bytes.resize(sizeof(entity_link));
+        std::memcpy(linkBytes.bytes.data(), &outOfRange, sizeof(entity_link));
         entry.components.push_back(std::move(linkBytes));
         corrupt.push_entry(std::move(entry));
         const std::shared_ptr<const entity_archive> corruptShared =
@@ -490,10 +491,10 @@ TEST_SUITE("ecs/entity_archive") {
         REQUIRE(world.is_alive(viaWorld.value()));
         REQUIRE(world.is_alive(viaBuffer.value()));
         CHECK(world.get<health>(viaWorld.value())->value == 7);
-        const entity child = world.get<link>(viaWorld.value())->target;
+        const entity child = world.get<entity_link>(viaWorld.value())->target;
         CHECK(world.is_alive(child));
         CHECK(child != set.child);
-        CHECK(world.get<link>(world.get<link>(child)->target)->target == viaWorld.value());
+        CHECK(world.get<entity_link>(world.get<entity_link>(child)->target)->target == viaWorld.value());
 
         // A cleared buffer hands the reserved ids back.
         const core::result<entity> dropped = commands.instantiate(archive);
@@ -509,11 +510,11 @@ TEST_SUITE("ecs/entity_archive") {
         world &world = fixture.world;
         entity_archive archive(fixture.registry);
         archive_entry entry = {};
-        entry.mask = fixture.mask<link>();
+        entry.mask = fixture.mask<entity_link>();
         archive_component component = {};
-        component.id = fixture.id<link>();
-        component.bytes.resize(sizeof(link));
-        const link bad{entity::archive_local(5), NULL_ENTITY};
+        component.id = fixture.id<entity_link>();
+        component.bytes.resize(sizeof(entity_link));
+        const entity_link bad{entity::archive_local(5), NULL_ENTITY};
         std::memcpy(component.bytes.data(), &bad, sizeof(bad));
         entry.components.push_back(std::move(component));
         archive.push_entry(std::move(entry));

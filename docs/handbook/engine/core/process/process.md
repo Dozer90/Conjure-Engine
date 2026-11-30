@@ -51,7 +51,7 @@ class CONJURE_API process
 <tbody>
 <tr><td>public</td><td><code class="signature">KILLED_<wbr>EXIT_<wbr>CODE</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../types.html#symbol-i32">i32</a></code></td><td><code class="signature">-<span class="mi">1</span></code></td><td>Exit code reported for a child killed by <code>kill()</code> or by the timeout, and for a child whose exit status was lost (POSIX: SIGCHLD ignored by the host, or the child reaped elsewhere), so a lost status never reads as success.</td></tr>
 <tr><td>public</td><td><code class="signature">MAX_<wbr>TIMEOUT_<wbr>SECONDS</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../types.html#symbol-f64">f64</a></code></td><td><code class="signature"><span class="mi">1.0</span>e9</code></td><td>Largest timeout honoured (about 31 years); larger finite values are clamped to it.</td></tr>
-<tr><td>private</td><td><code class="signature">mState</code></td><td><code class="signature">std::unique_ptr&lt;<a href="../event/event-state.html">state</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mState</code></td><td><code class="signature">std::unique_ptr&lt;<a href="../event/event-state.html">state</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
 

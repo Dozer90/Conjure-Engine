@@ -41,7 +41,8 @@ TEST_SUITE("assets/asset_ref") {
         asset_slot slot = {};
         const asset_ref<test_asset> ref(id, &slot);
         asset_id leading = {};
-        std::memcpy(&leading, &ref, sizeof(asset_id));
+        static_assert(std::is_trivially_copyable_v<asset_id>);
+        std::memcpy(static_cast<void *>(&leading), &ref, sizeof(asset_id));   // void *: GCC class-memaccess
         CHECK(leading == id);
         static_assert(sizeof(asset_ref<test_asset>) == sizeof(asset_id) + sizeof(const asset_slot *));
     }

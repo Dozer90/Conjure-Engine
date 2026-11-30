@@ -472,13 +472,10 @@ namespace {
         }
         write_frame_dimension(writer, frameWidth);
         write_frame_dimension(writer, frameHeight);
-        if (regular) {
-            writer.write(0, 2);                         // blend mode: replace
-            writer.write(1, 1);                         // is_last
-        } else {
-            writer.write(0, 2);                         // saved as reference 0
-            writer.write(1, 1);                         // ... before the colour transform
-        }
+        // The same bits for both kinds of frame, with different meanings: a regular frame's blend mode (replace)
+        // and is_last; the reference frame's slot (saved as reference 0) and its save before the colour transform.
+        writer.write(0, 2);
+        writer.write(1, 1);
         writer.write(0, 2);                             // no name
         writer.write(1, 1);                             // LoopFilter.all_default
         writer.write(0, 2);                             // no extensions
@@ -1652,7 +1649,7 @@ TEST_SUITE("renderer/jpeg_xl") {
                 for (u32 channel = 0; channel < 3; ++channel) {
                     const f64 linear = hdr.value().rgb[(static_cast<usize>(y) * SIZE + x) * 3 + channel];
                     const int expected = static_cast<int>(std::lround(srgb_encode(std::min(linear, 1.0)) * 255.0));
-                    apart += within(expected, bytes[channel], 1) ? 0 : 1;
+                    apart += within(expected, bytes[channel], 1) ? 0u : 1u;
                 }
             }
         }
@@ -1743,7 +1740,8 @@ TEST_SUITE("renderer/jpeg_xl") {
             // Float samples keep the high byte of 16 bits, colour and alpha alike.
             const u32 expected16 = static_cast<u32>(std::lround(srgb_encode(GREYS[index]) * 65535.0));
             const int expected = static_cast<int>(expected16 >> 8);
-            const u8 alpha = static_cast<u8>(static_cast<u32>(std::lround(ALPHAS[index] * 65535.0)) >> 8);
+            const u32 alpha16 = static_cast<u32>(std::lround(static_cast<f64>(ALPHAS[index]) * 65535.0));
+            const u8 alpha = static_cast<u8>(alpha16 >> 8);
             CHECK(within(expected, got.r, 1));
             CHECK(got.g == got.r);
             CHECK(got.b == got.r);
@@ -1826,7 +1824,7 @@ TEST_SUITE("renderer/jpeg_xl") {
             for (usize index = 0; index < PQ_NITS.size(); ++index) {
                 CAPTURE(PQ_NITS[index]);
                 for (usize channel = 0; channel < 3; ++channel) {
-                    const f64 expected = PQ_NITS[index] / codec::JPEG_XL_REFERENCE_WHITE_NITS;
+                    const f64 expected = PQ_NITS[index] / static_cast<f64>(codec::JPEG_XL_REFERENCE_WHITE_NITS);
                     CHECK(decoded.value().rgb[index * 3 + channel] == doctest::Approx(expected).epsilon(0.01));
                 }
             }
@@ -1845,7 +1843,7 @@ TEST_SUITE("renderer/jpeg_xl") {
         CONJURE_REQUIRE_OK(hlgDecoded);
         for (usize index = 0; index < HLG_NITS.size(); ++index) {
             CAPTURE(HLG_NITS[index]);
-            const f64 expected = HLG_NITS[index] / codec::JPEG_XL_REFERENCE_WHITE_NITS;
+            const f64 expected = HLG_NITS[index] / static_cast<f64>(codec::JPEG_XL_REFERENCE_WHITE_NITS);
             CHECK(hlgDecoded.value().rgb[index * 3] == doctest::Approx(expected).epsilon(0.01));
         }
     }
@@ -1873,7 +1871,7 @@ TEST_SUITE("renderer/jpeg_xl") {
         REQUIRE(decoded.value().rgb.size() == NITS.size() * 3);
         for (usize index = 0; index < NITS.size(); ++index) {
             CAPTURE(NITS[index]);
-            const f64 expected = NITS[index] / codec::JPEG_XL_REFERENCE_WHITE_NITS;
+            const f64 expected = NITS[index] / static_cast<f64>(codec::JPEG_XL_REFERENCE_WHITE_NITS);
             for (usize channel = 0; channel < 3; ++channel) {
                 CHECK(decoded.value().rgb[index * 3 + channel] == doctest::Approx(expected).epsilon(0.01));
             }
@@ -1904,7 +1902,7 @@ TEST_SUITE("renderer/jpeg_xl") {
             for (usize patch = 0; patch < NITS.size(); ++patch) {
                 CAPTURE(NITS[patch]);
                 const usize middle = (static_cast<usize>(PATCH / 2) * width + patch * PATCH + PATCH / 2) * 3;
-                const f64 expected = NITS[patch] / codec::JPEG_XL_REFERENCE_WHITE_NITS;
+                const f64 expected = NITS[patch] / static_cast<f64>(codec::JPEG_XL_REFERENCE_WHITE_NITS);
                 for (usize channel = 0; channel < 3; ++channel) {
                     CHECK(decoded.value().rgb[middle + channel] == doctest::Approx(expected).epsilon(0.05));
                 }
@@ -1920,7 +1918,7 @@ TEST_SUITE("renderer/jpeg_xl") {
         std::vector<f64> hlg = {};
         for (const f64 value : ROWS) {
             for (u32 x = 0; x < 4; ++x) {
-                const f64 nits = value * codec::JPEG_XL_REFERENCE_WHITE_NITS;
+                const f64 nits = value * static_cast<f64>(codec::JPEG_XL_REFERENCE_WHITE_NITS);
                 linear.push_back(value);
                 pq.push_back(pq_signal(nits));
                 hlg.push_back(hlg_signal(nits));
@@ -1959,7 +1957,7 @@ TEST_SUITE("renderer/jpeg_xl") {
         // The sRGB curve of nits / 203, clipped at 1; float and 16-bit samples keep the high byte.
         constexpr std::array<f64, 4> NITS = {20.0, 50.0, 203.0, 1000.0};
         const auto expected_byte = [](f64 nits) {
-            const f64 linear = std::min(1.0, nits / codec::JPEG_XL_REFERENCE_WHITE_NITS);
+            const f64 linear = std::min(1.0, nits / static_cast<f64>(codec::JPEG_XL_REFERENCE_WHITE_NITS));
             return static_cast<int>(static_cast<u32>(std::lround(srgb_encode(linear) * 65535.0)) >> 8);
         };
         std::vector<u16> pq16 = {};

@@ -187,7 +187,7 @@ TEST_SUITE("ecs/parallel_iteration") {
                 std::vector<entity> local = {};
                 for (u32 row = 0; row < chunk.count(); ++row) {
                     const entity child = commands.create_entity();
-                    commands.add<link>(child, link{chunk.entities()[row], NULL_ENTITY});
+                    commands.add<entity_link>(child, entity_link{chunk.entities()[row], NULL_ENTITY});
                     local.push_back(child);
                 }
                 const std::scoped_lock lock(mutex);
@@ -203,7 +203,7 @@ TEST_SUITE("ecs/parallel_iteration") {
             CHECK(world.entity_count() == 10000);
             for (const entity id : spawned) {
                 CHECK(world.is_alive(id));
-                CHECK(world.has<link>(id));
+                CHECK(world.has<entity_link>(id));
             }
         });
     }

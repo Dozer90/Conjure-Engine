@@ -171,7 +171,7 @@ TEST_SUITE("ecs/chunk_layout") {
             fixture.mask<position>(),
             fixture.mask<position, velocity, health>(),
             fixture.mask<wide_component, odd_component>(),
-            fixture.mask<name_component, nested_component, link, odd_component>(),
+            fixture.mask<name_component, nested_component, entity_link, odd_component>(),
         };
         for (const component_mask &mask : masks) {
             const core::result<chunk_layout> layout = chunk_layout::compute(mask, fixture.registry);

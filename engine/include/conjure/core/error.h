@@ -181,9 +181,13 @@ namespace conjure::core {
     };
 
     /// <summary>
-    /// Builds an error from an enumerator with a std::format style message.
+    /// Builds an error from an enumerator with a std::format style message and at least one argument.
     /// </summary>
+    // A message without arguments goes to the overload below and is taken verbatim. Without the constraint
+    // a lone string converts both to std::format_string<> and to std::string_view, which GCC rejects as
+    // an ambiguous call.
     template <error_enum EnumType, typename... Args>
+        requires(sizeof...(Args) > 0)
     [[nodiscard]] error make_error(EnumType code, std::format_string<Args...> format, Args &&...args) {
         return error::from(code, std::format(format, std::forward<Args>(args)...));
     }

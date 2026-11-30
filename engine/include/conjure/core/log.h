@@ -157,7 +157,7 @@ namespace conjure::core {
     class CONJURE_API file_log_sink final : public log_sink {
         private:
             struct state;
-            std::unique_ptr<state> mState = nullptr;   // owns the stream and its mutex
+            std::unique_ptr<state> mState{};           // owns the stream and its mutex
 
         public:
             explicit file_log_sink(const std::filesystem::path &path, bool truncate = true);

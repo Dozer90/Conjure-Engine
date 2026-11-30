@@ -150,10 +150,10 @@ namespace conjure::ecs {
 
             component_mask mMask = {};
             chunk_layout mLayout = {};
-            std::vector<std::unique_ptr<chunk>> mChunks = {};
+            std::vector<std::unique_ptr<chunk>> mChunks{};
             // Metadata of drained chunks whose blocks went back to the pool, re-attached by reserve_row
             // before a new chunk object is allocated. Bounded by the archetype's peak chunk count.
-            std::vector<std::unique_ptr<chunk>> mSpareChunks = {};
+            std::vector<std::unique_ptr<chunk>> mSpareChunks{};
             std::vector<archetype_edge> mEdges = {};
             u32 mEntityCount = 0;
             u32 mIndex = 0;                     // position in the world's archetype list

@@ -84,12 +84,12 @@ namespace conjure::engine {
             fixed_step_clock mFixedClock = {};
             layer_stack mLayers = {};
             frame_stats mStats = {};
-            std::unique_ptr<main_thread_queue> mMainThreadQueue = nullptr;
+            std::unique_ptr<main_thread_queue> mMainThreadQueue{};
             std::vector<std::unique_ptr<engine_subsystem>> mSubsystems = {};       // startup order
             std::vector<std::unique_ptr<engine_subsystem>> mUserSubsystems = {};   // added before initialise()
-            std::unique_ptr<engine_services> mServices = nullptr;                   // owns every module object
-            std::unique_ptr<frame_loop> mFrameLoop = nullptr;
-            std::unique_ptr<frame_pacer> mPacer = nullptr;
+            std::unique_ptr<engine_services> mServices{};                           // owns every module object
+            std::unique_ptr<frame_loop> mFrameLoop{};
+            std::unique_ptr<frame_pacer> mPacer{};
             std::unique_ptr<core::clock> mOwnedClock = nullptr;
             core::clock *mClock = nullptr;
             std::optional<core::error> mStartupSceneFailure = std::nullopt;         // step 20 of the last start

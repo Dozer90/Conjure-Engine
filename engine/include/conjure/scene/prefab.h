@@ -213,7 +213,7 @@ namespace conjure::scene {
             /// local_transform, depth tags, companions, inactive): name and transform come from add_node.
             /// </summary>
             [[nodiscard]] core::result<void> add_component_json(
-              u32 node,
+              u32 nodeIndex,
               core::string_id component,
               const core::json::value &value
             );
@@ -222,7 +222,7 @@ namespace conjure::scene {
             /// Adds a component from an object image of exactly the registered size.
             /// </summary>
             [[nodiscard]] core::result<void> add_component_raw(
-              u32 node,
+              u32 nodeIndex,
               ecs::component_id component,
               std::span<const std::byte> bytes
             );
@@ -230,7 +230,7 @@ namespace conjure::scene {
             /// <summary>
             /// Adds a tag component. BUILDER_INVALID when the id is not a tag.
             /// </summary>
-            [[nodiscard]] core::result<void> add_tag(u32 node, ecs::component_id component);
+            [[nodiscard]] core::result<void> add_tag(u32 nodeIndex, ecs::component_id component);
 
             /// <summary>
             /// Number of nodes added.

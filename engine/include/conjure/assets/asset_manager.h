@@ -153,7 +153,7 @@ namespace conjure::assets {
         private:
             struct state;
 
-            std::unique_ptr<state> mState = nullptr;
+            std::unique_ptr<state> mState{};
 
         public:
             explicit asset_manager(asset_manager_desc desc);

@@ -61,11 +61,12 @@ namespace conjure::testing {
 }
 
 // Both operands are evaluated exactly once: CHECK_MESSAGE captures its message by reference and would
-// otherwise re-evaluate the expressions when the comparison fails.
+// otherwise re-evaluate the expressions when the comparison fails. They are held by value: an operand such
+// as make_result().value() is a reference into a temporary that dies at the end of the declaration.
 #define CONJURE_CHECK_APPROX(actual, expected)                                                              \
     do {                                                                                                    \
-        auto &&CONJURE_UNIQUE_NAME(conjureApproxActual_) = (actual);                                        \
-        auto &&CONJURE_UNIQUE_NAME(conjureApproxExpected_) = (expected);                                    \
+        const auto CONJURE_UNIQUE_NAME(conjureApproxActual_) = (actual);                                    \
+        const auto CONJURE_UNIQUE_NAME(conjureApproxExpected_) = (expected);                                \
         CHECK_MESSAGE(                                                                                      \
           ::conjure::testing::approx_equal(                                                                 \
             CONJURE_UNIQUE_NAME(conjureApproxActual_),                                                      \

@@ -27,7 +27,7 @@ namespace conjure::audio {
 
             struct impl;
 
-            std::unique_ptr<impl> mImpl = nullptr;     // ma_context, ma_device, selected device id
+            std::unique_ptr<impl> mImpl{};             // ma_context, ma_device, selected device id
             backend_desc mDesc = {};
             std::atomic<device_state> mDeviceState = device_state::STOPPED;
             bool mDeviceInitialised = false;

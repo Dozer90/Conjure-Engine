@@ -93,8 +93,9 @@ namespace {
         append_u16(bytes, 16);                  // bits per sample
         append_tag(bytes, "data");
         append_u32(bytes, DATA_BYTES);
+        constexpr f64 RADIANS_PER_FRAME = 440.0 * static_cast<f64>(math::TWO_PI) / static_cast<f64>(SAMPLE_RATE);
         for (u32 frame = 0; frame < FRAMES; ++frame) {
-            const f64 phase = static_cast<f64>(frame) * 440.0 * math::TWO_PI / static_cast<f64>(SAMPLE_RATE);
+            const f64 phase = static_cast<f64>(frame) * RADIANS_PER_FRAME;
             append_u16(bytes, static_cast<u16>(static_cast<i16>(std::sin(phase) * 16000.0)));
         }
         return bytes;

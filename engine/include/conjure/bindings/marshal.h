@@ -121,8 +121,10 @@ namespace conjure::bindings::marshal {
     }
 
     [[nodiscard]] inline math::transform to_transform(const conjure_transform &value) noexcept {
+        // Through void *: math::transform has default member initialisers, which GCC's class-memaccess check
+        // reports for any memcpy into it although the type is trivially copyable (asserted above).
         math::transform result = {};
-        std::memcpy(&result, &value, sizeof(result));
+        std::memcpy(static_cast<void *>(&result), &value, sizeof(result));
         return result;
     }
 

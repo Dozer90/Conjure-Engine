@@ -83,7 +83,7 @@ namespace conjure::core::jobs {
         private:
             class state;
 
-            std::unique_ptr<state> mState = nullptr;   // worker threads, queue, block pool and statistics
+            std::unique_ptr<state> mState{};           // worker threads, queue, block pool and statistics
 
         public:
             job_system();

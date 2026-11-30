@@ -10,6 +10,7 @@
 #include "conjure/core/vfs/path_utils.h"
 
 #include <cgltf.h>
+#include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -920,8 +921,7 @@ namespace {
         entry.parent = parent;
         std::array<f32, 16> matrix = {};
         cgltf_node_transform_local(&node, matrix.data());
-        math::mat4 local(1.0f);
-        std::memcpy(&local, matrix.data(), sizeof(local));
+        const math::mat4 local = glm::make_mat4(matrix.data());
         entry.localTransform = math::transform::from_matrix(local);
         const bool isRoot = parent == INVALID_INDEX;
         if (isRoot && context.options.scale != 1.0f) {
