@@ -18,9 +18,8 @@
 #include <string_view>
 
 // shader_asset.h (docs/design/02_renderer.md 4.2, 3.12, R18): the table of built-in programs (the shaders
-// the renderer loads, plus the four anti-aliasing programs listed ahead of the AA-L3/L4 pipelines and passes
-// that will load them; test_pipeline_cache.cpp holds the pipelines against it), its agreement with the
-// compiled index, and the validation of a shader library against a program.
+// the renderer loads, the four anti-aliasing programs included; test_pipeline_cache.cpp holds the pipelines
+// against it), its agreement with the compiled index, and the validation of a shader library against a program.
 
 using namespace conjure;
 using namespace conjure::renderer;

@@ -84,9 +84,10 @@ class CONJURE_API device
 #### `inject_null_fault` {#function-inject-null-fault}
 
 <div class="function-declaration" id="function-inject-null-fault-1"><pre><code><span class="k">void</span> inject_null_fault(
-    <a href="../device.html#symbol-null-fault">null_fault</a> fault);</code></pre></div>
+    <a href="../device.html#symbol-null-fault">null_fault</a> fault,
+    <a href="../../core/types.html#symbol-u32">u32</a> matchingCallsToSkip = <span class="mi">0</span>);</code></pre></div>
 
-<p>Arms one failure on the <code>null</code> backend (<code><a href="../device.html#symbol-null-fault">null_fault</a></code>); the next matching call reports it and disarms. <code>NONE</code> disarms without a failure. No effect on <code>D3D12</code> and Vulkan.</p>
+<p>Arms one failure on the <code>null</code> backend (<code><a href="../device.html#symbol-null-fault">null_fault</a></code>): the first <code>matchingCallsToSkip</code> calls that match it succeed, the next one reports it and disarms. Arming replaces any failure still armed; <code>NONE</code> disarms without a failure. No effect on <code>D3D12</code> and Vulkan.</p>
 
 #### `is_lost` {#function-is-lost}
 

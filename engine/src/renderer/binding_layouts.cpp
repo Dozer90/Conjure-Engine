@@ -12,8 +12,6 @@ using namespace conjure;
 using namespace conjure::renderer;
 
 namespace {
-    constexpr u32 BINDING_SET_EVICTION_FRAMES = 120;
-
     [[nodiscard]] nvrhi::BindingLayoutDesc base_layout(u32 space) {
         nvrhi::BindingLayoutDesc desc = {};
         desc.visibility = nvrhi::ShaderType::All;
@@ -42,6 +40,25 @@ namespace {
         for (u32 byteIndex = 0; byteIndex < 8; ++byteIndex) {
             hash = core::hash::fnv1a64_step(hash, static_cast<u8>(value >> (byteIndex * 8)));
         }
+    }
+
+    /// <summary>
+    /// True when a texture item of the set binds a texture with more than one sample.
+    /// </summary>
+    [[nodiscard]] bool binds_multisampled(const nvrhi::BindingSetDesc &desc) noexcept {
+        for (const nvrhi::BindingSetItem &item : desc.bindings) {
+            const bool texture = item.type == nvrhi::ResourceType::Texture_SRV
+              || item.type == nvrhi::ResourceType::Texture_UAV;
+            if (!texture || item.resourceHandle == nullptr) {
+                continue;
+            }
+            // The item type says the resource is a texture (nvrhi::BindingSetItem::Texture_SRV / _UAV).
+            const nvrhi::ITexture *bound = static_cast<const nvrhi::ITexture *>(item.resourceHandle);
+            if (bound->getDesc().sampleCount > 1) {
+                return true;
+            }
+        }
+        return false;
     }
 }
 
@@ -96,6 +113,16 @@ core::result<binding_layouts> binding_layouts::create(nvrhi::IDevice &device) {
     lightCull.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(1));
     lightCull.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(0));
     CONJURE_TRY_ASSIGN(layouts.lightCull, make_layout(device, lightCull, "light_cull"));
+
+    // msaa_hdr_resolve: the multisampled HDR and the exposure state in, the single-sample HDR out.
+    nvrhi::BindingLayoutDesc msaaResolve = base_layout(0);
+    msaaResolve.visibility = nvrhi::ShaderType::Compute;
+    msaaResolve.addItem(nvrhi::BindingLayoutItem::VolatileConstantBuffer(0));
+    msaaResolve.addItem(nvrhi::BindingLayoutItem::PushConstants(1, gpu::DRAW_CONSTANTS_SIZE));
+    msaaResolve.addItem(nvrhi::BindingLayoutItem::Texture_SRV(0));
+    msaaResolve.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(1));
+    msaaResolve.addItem(nvrhi::BindingLayoutItem::Texture_UAV(0));
+    CONJURE_TRY_ASSIGN(layouts.msaaResolve, make_layout(device, msaaResolve, "msaa_resolve"));
 
     nvrhi::BindingLayoutDesc ssao = base_layout(0);
     ssao.visibility = nvrhi::ShaderType::Compute;
@@ -196,6 +223,7 @@ nvrhi::IBindingSet *binding_set_cache::get(nvrhi::IBindingLayout *layout, const 
     record.desc = desc;
     record.layout = layout;
     record.lastUsedFrame = mFrameIndex;
+    record.bindsMultisampled = binds_multisampled(desc);
     const auto inserted = mEntries.emplace(key, std::move(record));
     return inserted->second.set.Get();
 }
@@ -203,8 +231,10 @@ nvrhi::IBindingSet *binding_set_cache::get(nvrhi::IBindingLayout *layout, const 
 void binding_set_cache::end_frame(u64 frameIndex) {
     mFrameIndex = frameIndex;
     for (auto iterator = mEntries.begin(); iterator != mEntries.end();) {
+        const u32 window = iterator->second.bindsMultisampled ? TRANSIENT_MSAA_EVICTION_FRAMES
+          : TRANSIENT_EVICTION_FRAMES;
         const bool stale = frameIndex >= iterator->second.lastUsedFrame &&
-          frameIndex - iterator->second.lastUsedFrame > BINDING_SET_EVICTION_FRAMES;
+          frameIndex - iterator->second.lastUsedFrame > window;
         if (stale) {
             iterator = mEntries.erase(iterator);
         } else {

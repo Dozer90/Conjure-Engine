@@ -2,9 +2,9 @@
 
 #include "conjure/core/types.h"
 
-// Fixed budgets of the renderer (docs/design/02_renderer.md 2.1). The same values are #defined in
-// engine/shaders/shared/gpu_types.hlsli (except MAX_PASSES_PER_VIEW, which only the CPU uses);
-// tests/renderer/test_gpu_types.cpp compares both sides.
+// Fixed budgets of the renderer (docs/design/02_renderer.md 2.1). Those #defined in
+// engine/shaders/shared/gpu_types.hlsli as CONJURE_<name> are compared with these by tests/renderer/test_gpu_types.cpp;
+// the others (MAX_PASSES_PER_VIEW, the transient eviction windows and the upload budget among them) are CPU-only.
 
 namespace conjure::renderer {
 
@@ -45,18 +45,32 @@ namespace conjure::renderer {
 
     /// <summary>
     /// Passes one view's render graph executes at most: a pass per shadow cascade, the bloom chain
-    /// (BLOOM_MIP_COUNT down passes, one up pass fewer) and sixteen single passes (shadow_atlas,
-    /// depth_prepass, light_cull, ssao_gtao, ssao_blur_h, ssao_blur_v, forward_opaque, skybox,
-    /// forward_blend, world_sprites, debug_draw, exposure_histogram, exposure_adapt, tonemap,
-    /// screen_sprites, blit). render_stats::passNames holds MAX_VIEWS times this many. CPU-only: not
-    /// mirrored in gpu_types.hlsli.
+    /// (BLOOM_MIP_COUNT down passes, one up pass fewer) and nineteen single passes (shadow_atlas,
+    /// depth_prepass, msaa_depth_resolve, light_cull, ssao_gtao, ssao_blur_h, ssao_blur_v, forward_opaque,
+    /// skybox, forward_blend, world_sprites, debug_draw, msaa_hdr_resolve, exposure_histogram,
+    /// exposure_adapt, tonemap, fxaa, screen_sprites, blit). The two resolves belong to MSAA and fxaa to the
+    /// FXAA filter. render_stats::passNames holds MAX_VIEWS times this many. CPU-only: not mirrored in
+    /// gpu_types.hlsli.
     /// </summary>
-    inline constexpr u32 MAX_PASSES_PER_VIEW = MAX_SHADOW_CASCADES + (2 * BLOOM_MIP_COUNT - 1) + 16;
+    inline constexpr u32 MAX_PASSES_PER_VIEW = MAX_SHADOW_CASCADES + (2 * BLOOM_MIP_COUNT - 1) + 19;
 
     /// <summary>
-    /// Frames a transient texture stays pooled without use before it is released.
+    /// Frames a single-sample transient texture, and every transient buffer, may stay pooled without use: it
+    /// is kept while it has been unused for at most this many frames and released by the next end_frame.
     /// </summary>
     inline constexpr u32 TRANSIENT_EVICTION_FRAMES = 120;
+
+    /// <summary>
+    /// TRANSIENT_EVICTION_FRAMES for multisampled transient textures. An MSAA set is large (about 133 MB per
+    /// view at 1080p and 4x) and every view size is its own pool entry, so it is released quickly: when a
+    /// view's size or sample count changes, the old set lives this many frames past its last use beside the new
+    /// one, so at most two of that view's sets are alive once the new size has held for
+    /// TRANSIENT_MSAA_EVICTION_FRAMES frames. A size that changes on every frame (a viewport drag) keeps the
+    /// sets of at most the last TRANSIENT_MSAA_EVICTION_FRAMES + 2 frames of that view alive, instead of one per
+    /// frame of the last TRANSIENT_EVICTION_FRAMES. The cached binding sets that reference a multisampled
+    /// texture are released on this window too, so they do not keep it alive longer.
+    /// </summary>
+    inline constexpr u32 TRANSIENT_MSAA_EVICTION_FRAMES = 3;
 
     /// <summary>
     /// Bytes of asset payload uploaded per frame at most; the remainder waits for the next frame.

@@ -18,8 +18,15 @@
 
 // Rendering settings (docs/design/02_renderer.md 2.3, 3.4, 3.7, 3.8): the post-process, shadow and
 // SSAO groups with their defaults and ranges, the project.json "rendering.defaults" reader and writers,
-// and the live project defaults. The fields are ordered floats first so the structs carry no padding
-// between members; nothing persisted holds them in binary form, only by field name.
+// and the live project defaults. The fields of those three groups are ordered floats first so the structs
+// carry no padding between members; nothing persisted holds them in binary form, only by field name.
+//
+// anti_aliasing_settings is the exception: its layout (a u32, a u8, three padding bytes, an f32) is pinned
+// for the scripting record of the same values the anti-aliasing design adds (lane L5), so one C# struct can
+// mirror both, and reordering it would not make it smaller. It is meant to be renderer state
+// (renderer_desc::antiAliasing and renderer::set_anti_aliasing, which the renderer's frame wiring, lane L4,
+// adds); no renderer reads it yet. It is not a render_settings_group, has no member in render_settings and no
+// project.json "rendering.defaults" key, and the reader and writers below do not know it.
 
 namespace conjure::renderer {
 
@@ -42,6 +49,15 @@ namespace conjure::renderer {
         DEFAULT = 0,
         GOLDEN,
         PUNCHY
+    };
+
+    /// <summary>
+    /// The edge filter to run on the tonemapped image of every view that post-processes (anti_aliasing_settings
+    /// ::post), once the renderer takes the settings (anti-aliasing lane L4).
+    /// </summary>
+    enum class post_anti_aliasing : u8 {
+        NONE = 0,
+        FXAA
     };
 
     /// <summary>
@@ -83,6 +99,7 @@ namespace conjure::renderer {
     inline constexpr f32 MIN_SSAO_RADIUS = 0.05f;               // metres
     inline constexpr f32 MAX_SSAO_RADIUS = 10.0f;               // metres
     inline constexpr f32 MAX_SSAO_INTENSITY = 8.0f;
+    inline constexpr u32 MAX_MSAA_SAMPLE_COUNT = 8;             // 1 (off), 2, 4 and 8 are the counts
 
     /// <summary>
     /// HDR chain settings: exposure, bloom and the tonemap operator (R11). 36 bytes.
@@ -133,6 +150,21 @@ namespace conjure::renderer {
     };
 
     /// <summary>
+    /// Anti-aliasing settings for every view the renderer draws: msaaSampleCount is the sample count of the HDR,
+    /// depth and normal targets; post is the filter for the tonemapped image before the screen sprites (views
+    /// without post-processing skip it). The two are independent: either, both or neither can be on. 12 bytes,
+    /// align 4: msaaSampleCount at 0, post at 4, three padding bytes, fxaaSubpixel at 8. Nothing renders with
+    /// them until the renderer takes them (anti-aliasing lane L4).
+    /// </summary>
+    struct anti_aliasing_settings {
+        u32 msaaSampleCount = 1;                        // 1 (off), 2, 4 or 8; the device may lower it [1, 8]
+        post_anti_aliasing post = post_anti_aliasing::NONE;
+        f32 fxaaSubpixel = 0.75f;                       // 0 = edges only (sharpest), 1 = softest   [0, 1]
+
+        [[nodiscard]] bool operator==(const anti_aliasing_settings &other) const noexcept = default;
+    };
+
+    /// <summary>
     /// What the project and scene layers resolve, one member per render_settings_group (80 bytes). Not
     /// engine_config.h's rendering_settings, which holds the backend and validation choices.
     /// </summary>
@@ -173,6 +205,23 @@ namespace conjure::renderer {
     /// As the post-process form, for the SSAO group.
     /// </summary>
     [[nodiscard]] CONJURE_API std::string_view sanitise(ssao_settings &value) noexcept;
+
+    /// <summary>
+    /// As the post-process form, for anti-aliasing: msaaSampleCount is rounded down to 1, 2, 4 or 8 (0 becomes
+    /// 1, anything above 8 becomes 8), fxaaSubpixel is clamped to [0, 1] (a NaN becomes 0.75, an infinity the
+    /// bound it passes) and a post filter outside its enum becomes NONE. The names returned are the snake_case
+    /// field names ("msaa_sample_count", "post", "fxaa_subpixel"). The count is not checked against a device:
+    /// effective_msaa_sample_count() does that.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string_view sanitise(anti_aliasing_settings &value) noexcept;
+
+    /// <summary>
+    /// The sample count a device can give for a request: the largest of 1, 2, 4 and 8 that is at most 'requested'
+    /// and whose bit is set in 'supportedMask' (bit value = sample count, as rhi::device_capabilities
+    /// ::msaaSampleCounts); 1 for a request of 0 or 1, and when no larger count qualifies. A request above 8 is
+    /// treated as 8. Bit 1 of the mask is not needed: 1 is always possible.
+    /// </summary>
+    [[nodiscard]] CONJURE_API u32 effective_msaa_sample_count(u32 requested, u32 supportedMask) noexcept;
 
     /// <summary>
     /// One problem of a "rendering.defaults" value: the slash path of the member ("rendering/defaults/ssao/radius")
@@ -249,6 +298,11 @@ namespace conjure::renderer {
     /// The enumerator name of an AgX look ("GOLDEN"); "DEFAULT" for values outside the enum.
     /// </summary>
     [[nodiscard]] CONJURE_API std::string_view to_string(agx_look value) noexcept;
+
+    /// <summary>
+    /// The enumerator name of a post anti-aliasing filter ("FXAA"); "NONE" for values outside the enum.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string_view to_string(post_anti_aliasing value) noexcept;
 
     /// <summary>
     /// The project.json key of a group ("post_process", "shadows", "ssao"); "" for COUNT and values outside

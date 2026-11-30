@@ -14,9 +14,11 @@
 #include "conjure/core/reflect/type_registry.h"
 #include "conjure/core/types.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstring>
+#include <initializer_list>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -25,7 +27,7 @@
 
 // render_settings.h (docs/design/02_renderer.md 2.3, 3.4, 3.7, 3.8): the settings groups with their
 // defaults and ranges, sanitise, the project.json "rendering.defaults" reader and writers, and the live
-// project defaults.
+// project defaults; and the anti-aliasing settings (anti-aliasing design 3.1) with their sample count rules.
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -905,6 +907,166 @@ TEST_SUITE("renderer/render_settings") {
         CHECK(to_string(static_cast<agx_look>(99)) == "DEFAULT");
         CHECK_FALSE(to_string(static_cast<tonemap_operator>(99)).empty());
         CHECK_FALSE(to_string(static_cast<exposure_mode>(99)).empty());
+    }
+
+    TEST_CASE("anti_aliasing_settings - defaults are one sample, no post filter and a 0.75 sub-pixel amount") {
+        const anti_aliasing_settings settings = {};
+        CHECK(settings.msaaSampleCount == 1);
+        CHECK(settings.post == post_anti_aliasing::NONE);
+        CHECK(settings.fxaaSubpixel == 0.75f);
+        CHECK(settings == anti_aliasing_settings());
+        CHECK(MAX_MSAA_SAMPLE_COUNT == 8);
+        SUBCASE("each field takes part in ==") {
+            anti_aliasing_settings other = settings;
+            other.msaaSampleCount = 4;
+            CHECK_FALSE(other == settings);
+            other = settings;
+            other.post = post_anti_aliasing::FXAA;
+            CHECK_FALSE(other == settings);
+            other = settings;
+            other.fxaaSubpixel = 0.5f;
+            CHECK_FALSE(other == settings);
+        }
+        SUBCASE("MSAA and FXAA are independent fields: both can be on") {
+            anti_aliasing_settings both = {};
+            both.msaaSampleCount = 8;
+            both.post = post_anti_aliasing::FXAA;
+            anti_aliasing_settings sanitised = both;
+            CHECK(sanitise(sanitised).empty());
+            CHECK(sanitised == both);
+        }
+    }
+
+    TEST_CASE("anti_aliasing_settings - the layout is the pinned 12 bytes the scripting record mirrors") {
+        static_assert(sizeof(anti_aliasing_settings) == 12);
+        static_assert(alignof(anti_aliasing_settings) == 4);
+        static_assert(sizeof(post_anti_aliasing) == 1);
+        CHECK(offsetof(anti_aliasing_settings, msaaSampleCount) == 0);
+        CHECK(offsetof(anti_aliasing_settings, post) == 4);
+        CHECK(offsetof(anti_aliasing_settings, fxaaSubpixel) == 8);
+        CHECK(static_cast<u8>(post_anti_aliasing::NONE) == 0);
+        CHECK(static_cast<u8>(post_anti_aliasing::FXAA) == 1);
+        // Anti-aliasing is renderer state, not yet a scene settings group (anti-aliasing design 2.5, lane L8).
+        CHECK(static_cast<usize>(render_settings_group::COUNT) == 3);
+        CHECK(sizeof(render_settings) == 80);
+    }
+
+    TEST_CASE("anti_aliasing_settings - to_string names every post filter") {
+        CHECK(to_string(post_anti_aliasing::NONE) == "NONE");
+        CHECK(to_string(post_anti_aliasing::FXAA) == "FXAA");
+        CHECK(to_string(static_cast<post_anti_aliasing>(2)) == "NONE");
+        CHECK(to_string(static_cast<post_anti_aliasing>(255)) == "NONE");
+    }
+
+    TEST_CASE("effective_msaa_sample_count - the largest supported count at most the request, over every mask") {
+        // Every request from 0 to 16 against every mask of the bits 1, 2, 4 and 8, with and without bit 1,
+        // and with bits outside them set.
+        for (u32 mask = 0; mask < 16; ++mask) {
+            for (const u32 extraBits : {0u, 16u | 32u | 0x80000000u}) {
+                for (u32 requested = 0; requested <= 16; ++requested) {
+                    CAPTURE(mask);
+                    CAPTURE(extraBits);
+                    CAPTURE(requested);
+                    u32 expected = 1;
+                    for (const u32 count : {2u, 4u, 8u}) {
+                        if (count <= requested && (mask & count) != 0) {
+                            expected = count;
+                        }
+                    }
+                    const u32 effective = effective_msaa_sample_count(requested, mask | extraBits);
+                    CHECK(effective == expected);
+                    CHECK(effective <= std::max(requested, 1u));
+                    CHECK((effective == 1 || (mask & effective) != 0));
+                }
+            }
+        }
+    }
+
+    TEST_CASE("effective_msaa_sample_count - a device with 1x and 4x only, as Vulkan guarantees") {
+        constexpr u32 VULKAN_MINIMUM = 1u | 4u;
+        CHECK(effective_msaa_sample_count(1, VULKAN_MINIMUM) == 1);
+        CHECK(effective_msaa_sample_count(2, VULKAN_MINIMUM) == 1);
+        CHECK(effective_msaa_sample_count(4, VULKAN_MINIMUM) == 4);
+        CHECK(effective_msaa_sample_count(8, VULKAN_MINIMUM) == 4);
+        CHECK(effective_msaa_sample_count(0, VULKAN_MINIMUM) == 1);
+        CHECK(effective_msaa_sample_count(0xFFFFFFFFu, VULKAN_MINIMUM) == 4);
+        CHECK(effective_msaa_sample_count(0xFFFFFFFFu, 0xFFFFFFFFu) == 8);
+        CHECK(effective_msaa_sample_count(8, 0) == 1);
+    }
+
+    TEST_CASE("sanitise - an anti-aliasing sample count rounds down to 1, 2, 4 or 8") {
+        // Index = the requested count; the value is what sanitise keeps.
+        const std::array<u32, 17> expected = {{1, 1, 2, 2, 4, 4, 4, 4, 8, 8, 8, 8, 8, 8, 8, 8, 8}};
+        for (u32 requested = 0; requested < expected.size(); ++requested) {
+            CAPTURE(requested);
+            anti_aliasing_settings settings = {};
+            settings.msaaSampleCount = requested;
+            const bool valid = requested == 1 || requested == 2 || requested == 4 || requested == 8;
+            CHECK(sanitise(settings) == (valid ? "" : "msaa_sample_count"));
+            CHECK(settings.msaaSampleCount == expected[requested]);
+            CHECK(settings.post == post_anti_aliasing::NONE);
+            CHECK(settings.fxaaSubpixel == 0.75f);
+        }
+        anti_aliasing_settings huge = {};
+        huge.msaaSampleCount = 0xFFFFFFFFu;
+        CHECK(sanitise(huge) == "msaa_sample_count");
+        CHECK(huge.msaaSampleCount == MAX_MSAA_SAMPLE_COUNT);
+    }
+
+    TEST_CASE("sanitise - the FXAA sub-pixel amount is clamped to [0, 1] and the post filter to its enum") {
+        const f32 nan = std::numeric_limits<f32>::quiet_NaN();
+        const f32 infinity = std::numeric_limits<f32>::infinity();
+
+        SUBCASE("a NaN takes the default 0.75") {
+            anti_aliasing_settings settings = {};
+            settings.fxaaSubpixel = nan;
+            CHECK(sanitise(settings) == "fxaa_subpixel");
+            CHECK(settings.fxaaSubpixel == 0.75f);
+        }
+        SUBCASE("an infinity and an out-of-range value take the bound they pass") {
+            anti_aliasing_settings settings = {};
+            settings.fxaaSubpixel = infinity;
+            CHECK(sanitise(settings) == "fxaa_subpixel");
+            CHECK(settings.fxaaSubpixel == 1.0f);
+            settings.fxaaSubpixel = -infinity;
+            CHECK(sanitise(settings) == "fxaa_subpixel");
+            CHECK(settings.fxaaSubpixel == 0.0f);
+            settings.fxaaSubpixel = 1.5f;
+            CHECK(sanitise(settings) == "fxaa_subpixel");
+            CHECK(settings.fxaaSubpixel == 1.0f);
+            settings.fxaaSubpixel = -0.25f;
+            CHECK(sanitise(settings) == "fxaa_subpixel");
+            CHECK(settings.fxaaSubpixel == 0.0f);
+        }
+        SUBCASE("the bounds themselves are valid") {
+            anti_aliasing_settings settings = {};
+            settings.fxaaSubpixel = 0.0f;
+            CHECK(sanitise(settings).empty());
+            CHECK(settings.fxaaSubpixel == 0.0f);
+            settings.fxaaSubpixel = 1.0f;
+            CHECK(sanitise(settings).empty());
+            CHECK(settings.fxaaSubpixel == 1.0f);
+        }
+        SUBCASE("a post filter outside the enum becomes NONE") {
+            anti_aliasing_settings settings = {};
+            settings.post = static_cast<post_anti_aliasing>(2);
+            CHECK(sanitise(settings) == "post");
+            CHECK(settings.post == post_anti_aliasing::NONE);
+            settings.post = post_anti_aliasing::FXAA;
+            CHECK(sanitise(settings).empty());
+            CHECK(settings.post == post_anti_aliasing::FXAA);
+        }
+        SUBCASE("every field is fixed and the first changed one in declaration order is named") {
+            anti_aliasing_settings settings = {};
+            settings.msaaSampleCount = 6;
+            settings.post = static_cast<post_anti_aliasing>(9);
+            settings.fxaaSubpixel = nan;
+            CHECK(sanitise(settings) == "msaa_sample_count");
+            CHECK(settings.msaaSampleCount == 4);
+            CHECK(settings.post == post_anti_aliasing::NONE);
+            CHECK(settings.fxaaSubpixel == 0.75f);
+            CHECK(sanitise(settings).empty());
+        }
     }
 
     TEST_CASE("view_settings_override_flags - the groups are single bits with bit 2 free") {

@@ -1,17 +1,22 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
+#include "conjure/testing/test_environment.h"
 #include "renderer_test_support.h"
 
 #include "renderer/binding_layouts.h"
 #include "renderer/pipeline_cache.h"
 #include "renderer/shader_program_loader.h"
 
+#include "conjure/renderer/limits.h"
+#include "conjure/renderer/render_settings.h"
 #include "conjure/renderer/renderer_error.h"
 #include "conjure/renderer/shader_asset.h"
 
 #include "conjure/core/error.h"
 #include "conjure/core/types.h"
+#include "conjure/rhi/backend.h"
 #include "conjure/rhi/device.h"
 #include "conjure/rhi/null_device_stats.h"
 #include "conjure/rhi/shader_library.h"
@@ -32,7 +37,8 @@
 // The pipeline cache, the shader program loader, the binding layouts and the binding set cache
 // (docs/design/02_renderer.md R2, R7, R18, 6, 10 "test_pipeline_cache"): everything is created at
 // start-up from the programs of shader_asset's built-in table, blits per target format on demand
-// outside frames, a missing shader is reported with its key, and binding sets are reused.
+// outside frames, multisampled pipelines per MSAA sample count on demand outside frames (anti-aliasing
+// design 2.2 decision 3, 3.3), a missing shader is reported with its key, and binding sets are reused.
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -57,8 +63,15 @@ namespace {
         binding_layouts layouts = {};
         std::unique_ptr<pipeline_cache> pipelines = nullptr;
 
-        cache_fixture() {
-            device = renderer_support::make_device();
+        cache_fixture() :
+            cache_fixture(false) {}
+
+        /// <summary>
+        /// The cache on the validated null device, or on the WARP device when 'software' is set (a [gpu] case,
+        /// after CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER)).
+        /// </summary>
+        explicit cache_fixture(bool software) {
+            device = renderer_support::make_device(software);
             shaders = renderer_support::open_shaders(*device);
             core::result<binding_layouts> created = binding_layouts::create(*device->native_device());
             CONJURE_REQUIRE_OK(created);
@@ -79,6 +92,51 @@ namespace {
 
         cache_fixture(const cache_fixture &) = delete;
         cache_fixture &operator=(const cache_fixture &) = delete;
+    };
+
+    /// <summary>
+    /// The resources a binding set of the fullscreen layout needs besides its texture: the view constants, a
+    /// structured buffer and a sampler, created on a device.
+    /// </summary>
+    struct fullscreen_resources {
+        nvrhi::BufferHandle constants = nullptr;
+        nvrhi::BufferHandle structured = nullptr;
+        nvrhi::SamplerHandle sampler = nullptr;
+
+        explicit fullscreen_resources(nvrhi::IDevice &device) {
+            nvrhi::BufferDesc constantsDesc = {};
+            constantsDesc.byteSize = 1024;
+            constantsDesc.isConstantBuffer = true;
+            constantsDesc.isVolatile = true;
+            constantsDesc.maxVersions = 16;
+            constantsDesc.debugName = "constants";
+            constants = device.createBuffer(constantsDesc);
+            // A structured view needs a buffer with a stride (NVRHI's validation layer refuses a constant buffer).
+            nvrhi::BufferDesc structuredDesc = {};
+            structuredDesc.byteSize = 256;
+            structuredDesc.structStride = 16;
+            structuredDesc.debugName = "structured";
+            structured = device.createBuffer(structuredDesc);
+            sampler = device.createSampler(nvrhi::SamplerDesc());
+            REQUIRE(constants != nullptr);
+            REQUIRE(structured != nullptr);
+            REQUIRE(sampler != nullptr);
+        }
+
+        /// <summary>
+        /// A full fullscreen-layout set reading 'texture' at t0 and t1.
+        /// </summary>
+        [[nodiscard]] nvrhi::BindingSetDesc describe(nvrhi::ITexture *texture) const {
+            nvrhi::BindingSetDesc desc = {};
+            desc.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, constants));
+            desc.addItem(nvrhi::BindingSetItem::PushConstants(1, 16));
+            desc.addItem(nvrhi::BindingSetItem::Texture_SRV(0, texture));
+            desc.addItem(nvrhi::BindingSetItem::Texture_SRV(1, texture));
+            desc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(2, structured));
+            desc.addItem(nvrhi::BindingSetItem::Sampler(0, sampler));
+            desc.addItem(nvrhi::BindingSetItem::Sampler(1, sampler));
+            return desc;
+        }
     };
 }
 
@@ -105,6 +163,7 @@ TEST_SUITE("renderer/pipeline_cache") {
         CHECK(layouts.clear->getDesc()->bindings[0].type == nvrhi::ResourceType::PushConstants);
         CHECK(layouts.clear->getDesc()->bindings[0].slot == 1);
         CHECK(layouts.clear->getDesc()->bindings[0].size == 16);
+        CHECK(layouts.msaaResolve != nullptr);
         CHECK(layouts.meshView->getDesc()->registerSpaceIsDescriptorSet);
         CHECK(layouts.material->getDesc()->registerSpace == 1);
         CHECK(layouts.meshView->getDesc()->registerSpace == 0);
@@ -117,7 +176,37 @@ TEST_SUITE("renderer/pipeline_cache") {
         }
         CHECK(sawConstants);
         CHECK(sawPush);
-        CHECK(device->null_stats()->bindingLayoutsCreated == 11);
+        CHECK(device->null_stats()->bindingLayoutsCreated == 12);
+    }
+
+    TEST_CASE("binding_layouts - the MSAA HDR resolve layout matches the registers of msaa_hdr_resolve.hlsl") {
+        // b0 view constants, b1 push constants, t0 the multisampled HDR, t1 the exposure state, u0 the HDR.
+        std::unique_ptr<rhi::device> device = renderer_support::make_device();
+        core::result<binding_layouts> created = binding_layouts::create(*device->native_device());
+        CONJURE_REQUIRE_OK(created);
+        const nvrhi::BindingLayoutDesc *desc = created.value().msaaResolve->getDesc();
+        REQUIRE(desc != nullptr);
+        CHECK(desc->visibility == nvrhi::ShaderType::Compute);
+        CHECK(desc->registerSpace == 0);
+        CHECK(desc->registerSpaceIsDescriptorSet);
+        struct expected_item {
+            nvrhi::ResourceType type = nvrhi::ResourceType::None;
+            u32 slot = 0;
+        };
+        const std::array<expected_item, 5> expected = {{
+          {nvrhi::ResourceType::VolatileConstantBuffer, 0},
+          {nvrhi::ResourceType::PushConstants, 1},
+          {nvrhi::ResourceType::Texture_SRV, 0},
+          {nvrhi::ResourceType::StructuredBuffer_SRV, 1},
+          {nvrhi::ResourceType::Texture_UAV, 0},
+        }};
+        REQUIRE(desc->bindings.size() == expected.size());
+        for (usize index = 0; index < expected.size(); ++index) {
+            CAPTURE(index);
+            CHECK(desc->bindings[index].type == expected[index].type);
+            CHECK(desc->bindings[index].slot == expected[index].slot);
+        }
+        CHECK(desc->bindings[1].size == 16);
     }
 
     TEST_CASE(
@@ -125,7 +214,8 @@ TEST_SUITE("renderer/pipeline_cache") {
     ) {
         cache_fixture fixture = {};
         CHECK(fixture.pipelines->pipeline_count() == pipeline_cache::expected_pipeline_count());
-        CHECK(pipeline_cache::expected_pipeline_count() == 14 + 7 + 7);
+        // 16 graphics variants, the 7 mesh ones again double-sided, 9 compute variants.
+        CHECK(pipeline_cache::expected_pipeline_count() == 16 + 7 + 9);
         for (u8 index = 0; index < static_cast<u8>(graphics_variant::COUNT); ++index) {
             const graphics_variant variant = static_cast<graphics_variant>(index);
             CAPTURE(to_string(variant));
@@ -158,9 +248,15 @@ TEST_SUITE("renderer/pipeline_cache") {
         CHECK(fixture.pipelines->compute(compute_variant::COUNT) == nullptr);
         const std::optional<rhi::null_device_stats> stats = fixture.device->null_stats();
         REQUIRE(stats.has_value());
-        CHECK(stats->graphicsPipelinesCreated == 21);
-        CHECK(stats->computePipelinesCreated == 7);
+        CHECK(stats->graphicsPipelinesCreated == 23);
+        CHECK(stats->computePipelinesCreated == 9);
         CHECK(stats->inputLayoutsCreated == 4);
+        // create builds no multisampled pipeline: only one sample exists until ensure_sample_count.
+        CHECK(fixture.pipelines->has_sample_count(1));
+        for (const u32 sampleCount : {2u, 4u, 8u}) {
+            CAPTURE(sampleCount);
+            CHECK_FALSE(fixture.pipelines->has_sample_count(sampleCount));
+        }
         CHECK(std::string(to_string(graphics_variant::FORWARD_OPAQUE)) == "FORWARD_OPAQUE");
         CHECK(std::string(to_string(compute_variant::LIGHT_CULL)) == "LIGHT_CULL");
     }
@@ -392,18 +488,9 @@ TEST_SUITE("renderer/pipeline_cache") {
       "pipeline_cache - the variants, the blits, the clear and the ImGui backend use every built-in program"
     ) {
         // The table lists what the renderer loads: every entry is the program of a variant, one of the two blits,
-        // the back-buffer clear, or the one program imgui_renderer.cpp resolves by name in editor builds. Interim
-        // exception, removed by anti-aliasing lane L3 when it maps its variants to them: the four anti-aliasing
-        // programs are listed ahead of the pipelines that will load them, so they are checked to exist and to be
-        // still unused.
-        // The second check fails as soon as L3 maps them, and L3 then deletes antiAliasingPrograms and its branch.
-        const std::array<std::string_view, 4> antiAliasingPrograms = {{
-          "light_cull_msaa", "msaa_depth_resolve", "msaa_hdr_resolve", "fxaa",
-        }};
-        for (const std::string_view name : antiAliasingPrograms) {
-            CAPTURE(name);
-            CONJURE_CHECK_OK(shader_asset::find_built_in(name));
-        }
+        // the back-buffer clear, or the one program imgui_renderer.cpp resolves by name in editor builds. The
+        // anti-aliasing programs are the programs of the DEPTH_RESOLVE and FXAA graphics variants and of the
+        // LIGHT_CULL_MSAA and MSAA_HDR_RESOLVE compute variants.
         std::vector<shader_program_desc> used = {};
         for (u8 index = 0; index < static_cast<u8>(graphics_variant::COUNT); ++index) {
             const graphics_variant variant = static_cast<graphics_variant>(index);
@@ -433,14 +520,340 @@ TEST_SUITE("renderer/pipeline_cache") {
             CAPTURE(program.name);
             CAPTURE(program.pixelDefines);
             CAPTURE(program.vertexDefines);
-            const bool reserved = std::find(antiAliasingPrograms.begin(), antiAliasingPrograms.end(), program.name)
-              != antiAliasingPrograms.end();
-            if (reserved) {
-                CHECK(std::find(used.begin(), used.end(), program) == used.end());
-                continue;
-            }
             CHECK(std::find(used.begin(), used.end(), program) != used.end());
         }
+    }
+
+    TEST_CASE("pipeline_cache - the anti-aliasing variants are created from the four anti-aliasing programs") {
+        cache_fixture fixture = {};
+        const core::result<shader_asset> depthResolve = pipeline_cache::program_of(graphics_variant::DEPTH_RESOLVE);
+        const core::result<shader_asset> fxaa = pipeline_cache::program_of(graphics_variant::FXAA);
+        const core::result<shader_asset> lightCull = pipeline_cache::program_of(compute_variant::LIGHT_CULL_MSAA);
+        const core::result<shader_asset> hdrResolve = pipeline_cache::program_of(compute_variant::MSAA_HDR_RESOLVE);
+        CONJURE_REQUIRE_OK(depthResolve);
+        CONJURE_REQUIRE_OK(fxaa);
+        CONJURE_REQUIRE_OK(lightCull);
+        CONJURE_REQUIRE_OK(hdrResolve);
+        CHECK(depthResolve.value().desc().name == "msaa_depth_resolve");
+        CHECK(fxaa.value().desc().name == "fxaa");
+        CHECK(lightCull.value().desc().name == "light_cull_msaa");
+        CHECK(hdrResolve.value().desc().name == "msaa_hdr_resolve");
+        CHECK(std::string(to_string(graphics_variant::DEPTH_RESOLVE)) == "DEPTH_RESOLVE");
+        CHECK(std::string(to_string(graphics_variant::FXAA)) == "FXAA");
+        CHECK(std::string(to_string(compute_variant::LIGHT_CULL_MSAA)) == "LIGHT_CULL_MSAA");
+        CHECK(std::string(to_string(compute_variant::MSAA_HDR_RESOLVE)) == "MSAA_HDR_RESOLVE");
+
+        // The depth resolve writes the depth its shader chose wherever it draws, into the prepass formats.
+        const nvrhi::GraphicsPipelineDesc &resolve = fixture.pipelines->graphics(
+          graphics_variant::DEPTH_RESOLVE
+        )->getDesc();
+        CHECK(resolve.renderState.depthStencilState.depthTestEnable);
+        CHECK(resolve.renderState.depthStencilState.depthWriteEnable);
+        CHECK(resolve.renderState.depthStencilState.depthFunc == nvrhi::ComparisonFunc::Always);
+        CHECK(resolve.renderState.rasterState.cullMode == nvrhi::RasterCullMode::None);
+        CHECK(resolve.inputLayout == nullptr);
+        REQUIRE(resolve.bindingLayouts.size() == 1);
+        CHECK(resolve.bindingLayouts[0] == fixture.layouts.fullscreen);
+        const nvrhi::FramebufferInfo resolveInfo = pipeline_cache::framebuffer_info(graphics_variant::DEPTH_RESOLVE);
+        REQUIRE(resolveInfo.colorFormats.size() == 1);
+        CHECK(resolveInfo.colorFormats[0] == nvrhi::Format::RG16_SNORM);
+        CHECK(resolveInfo.depthFormat == nvrhi::Format::D32);
+        CHECK(resolveInfo.sampleCount == 1);
+
+        // FXAA draws like tonemap: no depth, into the tonemap's sRGB format.
+        const nvrhi::GraphicsPipelineDesc &filter = fixture.pipelines->graphics(graphics_variant::FXAA)->getDesc();
+        CHECK_FALSE(filter.renderState.depthStencilState.depthTestEnable);
+        CHECK_FALSE(filter.renderState.depthStencilState.depthWriteEnable);
+        CHECK(filter.renderState.rasterState.cullMode == nvrhi::RasterCullMode::None);
+        REQUIRE(filter.bindingLayouts.size() == 1);
+        CHECK(filter.bindingLayouts[0] == fixture.layouts.fullscreen);
+        const nvrhi::FramebufferInfo fxaaInfo = pipeline_cache::framebuffer_info(graphics_variant::FXAA);
+        REQUIRE(fxaaInfo.colorFormats.size() == 1);
+        CHECK(fxaaInfo.colorFormats[0] == nvrhi::Format::SRGBA8_UNORM);
+        CHECK(fxaaInfo.depthFormat == nvrhi::Format::UNKNOWN);
+
+        // The MSAA light cull shares the light cull's layout; the HDR resolve has its own.
+        const pipeline_cache &pipelines = *fixture.pipelines;
+        const nvrhi::ComputePipelineDesc &cull = pipelines.compute(compute_variant::LIGHT_CULL_MSAA)->getDesc();
+        REQUIRE(cull.bindingLayouts.size() == 1);
+        CHECK(cull.bindingLayouts[0] == fixture.layouts.lightCull);
+        const nvrhi::ComputePipelineDesc &hdr = pipelines.compute(compute_variant::MSAA_HDR_RESOLVE)->getDesc();
+        REQUIRE(hdr.bindingLayouts.size() == 1);
+        CHECK(hdr.bindingLayouts[0] == fixture.layouts.msaaResolve);
+    }
+
+    TEST_CASE("pipeline_cache - is_multisampled_variant names the variants that draw into the MSAA targets") {
+        static_assert(pipeline_cache::multisampled_pipeline_count() == 14);
+        const std::array<graphics_variant, 9> multisampled = {{
+          graphics_variant::DEPTH_PREPASS,
+          graphics_variant::DEPTH_PREPASS_MASKED,
+          graphics_variant::FORWARD_OPAQUE,
+          graphics_variant::FORWARD_MASKED,
+          graphics_variant::FORWARD_BLEND,
+          graphics_variant::SKYBOX,
+          graphics_variant::WORLD_SPRITES,
+          graphics_variant::DEBUG_DEPTH_TESTED,
+          graphics_variant::DEBUG_OVERLAY,
+        }};
+        u32 meshCount = 0;
+        for (u8 index = 0; index < static_cast<u8>(graphics_variant::COUNT); ++index) {
+            const graphics_variant variant = static_cast<graphics_variant>(index);
+            CAPTURE(to_string(variant));
+            const bool listed = std::find(multisampled.begin(), multisampled.end(), variant) != multisampled.end();
+            CHECK(is_multisampled_variant(variant) == listed);
+            if (listed && is_mesh_variant(variant)) {
+                ++meshCount;
+            }
+        }
+        CHECK_FALSE(is_multisampled_variant(graphics_variant::COUNT));
+        CHECK(pipeline_cache::multisampled_pipeline_count() == multisampled.size() + meshCount);
+        CHECK(meshCount == 5);
+    }
+
+    TEST_CASE("pipeline_cache - ensure_sample_count creates exactly the multisampled variants of one count") {
+        cache_fixture fixture = {};
+        const u32 before = fixture.pipelines->pipeline_count();
+        const u32 devicePipelinesBefore = fixture.device->null_stats()->graphicsPipelinesCreated;
+        for (const u32 sampleCount : {4u, 2u, 8u}) {
+            CAPTURE(sampleCount);
+            for (u8 index = 0; index < static_cast<u8>(graphics_variant::COUNT); ++index) {
+                const graphics_variant variant = static_cast<graphics_variant>(index);
+                CAPTURE(to_string(variant));
+                CHECK(fixture.pipelines->graphics(variant, false, sampleCount) == nullptr);
+                CHECK(fixture.pipelines->graphics(variant, true, sampleCount) == nullptr);
+            }
+            CHECK_FALSE(fixture.pipelines->has_sample_count(sampleCount));
+            const u32 countBefore = fixture.pipelines->pipeline_count();
+
+            CONJURE_REQUIRE_OK(fixture.pipelines->ensure_sample_count(sampleCount));
+            CHECK(fixture.pipelines->has_sample_count(sampleCount));
+            CHECK(fixture.pipelines->pipeline_count() == countBefore + pipeline_cache::multisampled_pipeline_count());
+
+            for (u8 index = 0; index < static_cast<u8>(graphics_variant::COUNT); ++index) {
+                const graphics_variant variant = static_cast<graphics_variant>(index);
+                CAPTURE(to_string(variant));
+                nvrhi::IGraphicsPipeline *backCulled = fixture.pipelines->graphics(variant, false, sampleCount);
+                nvrhi::IGraphicsPipeline *doubleSided = fixture.pipelines->graphics(variant, true, sampleCount);
+                if (!is_multisampled_variant(variant)) {
+                    CHECK(backCulled == nullptr);
+                    CHECK(doubleSided == nullptr);
+                    continue;
+                }
+                REQUIRE(backCulled != nullptr);
+                REQUIRE(doubleSided != nullptr);
+                CHECK(backCulled != fixture.pipelines->graphics(variant));
+                CHECK(backCulled->getFramebufferInfo().sampleCount == sampleCount);
+                CHECK(backCulled->getFramebufferInfo() == pipeline_cache::framebuffer_info(variant, sampleCount));
+                // The single-sample state with multisample rasterisation added, shaders shared.
+                const nvrhi::GraphicsPipelineDesc &single = fixture.pipelines->graphics(variant)->getDesc();
+                const nvrhi::GraphicsPipelineDesc &multi = backCulled->getDesc();
+                CHECK(multi.renderState.rasterState.multisampleEnable);
+                CHECK_FALSE(single.renderState.rasterState.multisampleEnable);
+                CHECK(multi.VS == single.VS);
+                CHECK(multi.PS == single.PS);
+                CHECK(multi.inputLayout == single.inputLayout);
+                CHECK(multi.primType == single.primType);
+                const nvrhi::DepthStencilState &multiDepth = multi.renderState.depthStencilState;
+                const nvrhi::DepthStencilState &singleDepth = single.renderState.depthStencilState;
+                CHECK(multiDepth.depthTestEnable == singleDepth.depthTestEnable);
+                CHECK(multiDepth.depthWriteEnable == singleDepth.depthWriteEnable);
+                CHECK(multiDepth.depthFunc == singleDepth.depthFunc);
+                CHECK(multi.renderState.blendState == single.renderState.blendState);
+                CHECK(multi.renderState.rasterState.cullMode == single.renderState.rasterState.cullMode);
+                if (is_mesh_variant(variant)) {
+                    CHECK(doubleSided != backCulled);
+                    CHECK(doubleSided->getDesc().renderState.rasterState.cullMode == nvrhi::RasterCullMode::None);
+                    CHECK(doubleSided->getFramebufferInfo().sampleCount == sampleCount);
+                } else {
+                    CHECK(doubleSided == backCulled);
+                }
+            }
+
+            // A second call for an existing count creates nothing.
+            const u32 countAfter = fixture.pipelines->pipeline_count();
+            CONJURE_REQUIRE_OK(fixture.pipelines->ensure_sample_count(sampleCount));
+            CHECK(fixture.pipelines->pipeline_count() == countAfter);
+        }
+        CHECK(fixture.pipelines->pipeline_count() == before + 3 * pipeline_cache::multisampled_pipeline_count());
+        CHECK(
+          fixture.device->null_stats()->graphicsPipelinesCreated
+            == devicePipelinesBefore + 3 * pipeline_cache::multisampled_pipeline_count()
+        );
+        // The single-sample pipelines are untouched.
+        CHECK(fixture.pipelines->graphics(graphics_variant::FORWARD_OPAQUE)->getFramebufferInfo().sampleCount == 1);
+    }
+
+    TEST_CASE("pipeline_cache - a real device accepts the multisampled pipelines of every count it reports [gpu]") {
+        // The null device accepts any pipeline and framebuffer pair; a driver checks the sample count against
+        // the render target and depth formats and the multisample rasterisation of the line pipelines.
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        cache_fixture fixture(true);
+        REQUIRE(fixture.device->backend() != rhi::graphics_backend::NULL_DEVICE);
+        const u32 supported = fixture.device->capabilities().msaaSampleCounts;
+        u32 exercised = 0;
+        for (const u32 sampleCount : {2u, 4u, 8u}) {
+            CAPTURE(sampleCount);
+            if (effective_msaa_sample_count(sampleCount, supported) != sampleCount) {
+                const std::string skipped = "the software adapter does not report " + std::to_string(sampleCount)
+                  + " samples; that count is not exercised";
+                MESSAGE(skipped);
+                continue;
+            }
+            CONJURE_REQUIRE_OK(fixture.pipelines->ensure_sample_count(sampleCount));
+            CHECK(fixture.pipelines->has_sample_count(sampleCount));
+            for (u8 index = 0; index < static_cast<u8>(graphics_variant::COUNT); ++index) {
+                const graphics_variant variant = static_cast<graphics_variant>(index);
+                if (!is_multisampled_variant(variant)) {
+                    continue;
+                }
+                CAPTURE(to_string(variant));
+                nvrhi::IGraphicsPipeline *backCulled = fixture.pipelines->graphics(variant, false, sampleCount);
+                nvrhi::IGraphicsPipeline *doubleSided = fixture.pipelines->graphics(variant, true, sampleCount);
+                REQUIRE(backCulled != nullptr);
+                REQUIRE(doubleSided != nullptr);
+                CHECK(backCulled->getFramebufferInfo().sampleCount == sampleCount);
+                CHECK(doubleSided->getFramebufferInfo().sampleCount == sampleCount);
+            }
+            ++exercised;
+        }
+        if (exercised == 0) {
+            MESSAGE("the software adapter reports no MSAA sample count above 1; nothing was exercised");
+        }
+    }
+
+    TEST_CASE("pipeline_cache - one sample always exists and counts other than 1, 2, 4 and 8 are refused") {
+        cache_fixture fixture = {};
+        const u32 before = fixture.pipelines->pipeline_count();
+        CONJURE_CHECK_OK(fixture.pipelines->ensure_sample_count(1));
+        CHECK(fixture.pipelines->pipeline_count() == before);
+        CHECK(fixture.pipelines->has_sample_count(1));
+        for (const u32 sampleCount : {0u, 3u, 5u, 6u, 16u, 0xFFFFFFFFu}) {
+            CAPTURE(sampleCount);
+            const core::result<void> refused = fixture.pipelines->ensure_sample_count(sampleCount);
+            CONJURE_CHECK_ERROR(refused, core::error_code::INVALID_ARGUMENT);
+            CHECK(refused.get_error().message().find(std::to_string(sampleCount)) != std::string::npos);
+            CHECK_FALSE(fixture.pipelines->has_sample_count(sampleCount));
+            CHECK(fixture.pipelines->graphics(graphics_variant::FORWARD_OPAQUE, false, sampleCount) == nullptr);
+        }
+        CHECK(fixture.pipelines->pipeline_count() == before);
+        // A variant that never multisamples has no pipeline above one sample, even once the count exists.
+        CONJURE_REQUIRE_OK(fixture.pipelines->ensure_sample_count(4));
+        CHECK(fixture.pipelines->graphics(graphics_variant::TONEMAP, false, 4) == nullptr);
+        CHECK(fixture.pipelines->graphics(graphics_variant::SHADOW_DEPTH, true, 4) == nullptr);
+        CHECK(fixture.pipelines->graphics(graphics_variant::COUNT, false, 4) == nullptr);
+        CHECK(fixture.pipelines->graphics(graphics_variant::TONEMAP, false, 1) != nullptr);
+    }
+
+    TEST_CASE("pipeline_cache - a refused multisampled pipeline keeps none of its count and a retry builds all") {
+        log_capture logs = {};
+        logs.allow_errors();
+        cache_fixture fixture = {};
+        const u32 before = fixture.pipelines->pipeline_count();
+        // The sixth pipeline of the count: the prepass and masked prepass in both cull modes come first, then
+        // FORWARD_OPAQUE back-face culled, so the refusal falls on FORWARD_OPAQUE double-sided, mid-count.
+        fixture.device->inject_null_fault(rhi::null_fault::GRAPHICS_PIPELINE, 5);
+
+        const core::result<void> refused = fixture.pipelines->ensure_sample_count(4);
+        CONJURE_CHECK_ERROR(refused, renderer_error::PIPELINE_CREATION_FAILED);
+        REQUIRE_FALSE(refused.has_value());
+        const std::string &message = refused.get_error().message();
+        CHECK(message.find(to_string(graphics_variant::FORWARD_OPAQUE)) != std::string::npos);
+        CHECK(message.find("(double-sided)") != std::string::npos);
+        CHECK(message.find("4 samples") != std::string::npos);
+        CHECK(logs.contains(core::log_level::ERR, "null_fault::GRAPHICS_PIPELINE"));
+        CHECK_FALSE(fixture.device->is_lost());
+
+        // Nothing of the count was kept, the pipelines created before the refusal included.
+        CHECK_FALSE(fixture.pipelines->has_sample_count(4));
+        CHECK(fixture.pipelines->pipeline_count() == before);
+        for (u8 index = 0; index < static_cast<u8>(graphics_variant::COUNT); ++index) {
+            const graphics_variant variant = static_cast<graphics_variant>(index);
+            CAPTURE(to_string(variant));
+            CHECK(fixture.pipelines->graphics(variant, false, 4) == nullptr);
+            CHECK(fixture.pipelines->graphics(variant, true, 4) == nullptr);
+            CHECK(fixture.pipelines->graphics(variant, false, 1) != nullptr);
+        }
+
+        // The refusal disarmed the fault: the next call builds the whole count.
+        CONJURE_REQUIRE_OK(fixture.pipelines->ensure_sample_count(4));
+        CHECK(fixture.pipelines->has_sample_count(4));
+        CHECK(fixture.pipelines->pipeline_count() == before + pipeline_cache::multisampled_pipeline_count());
+        for (u8 index = 0; index < static_cast<u8>(graphics_variant::COUNT); ++index) {
+            const graphics_variant variant = static_cast<graphics_variant>(index);
+            CAPTURE(to_string(variant));
+            const bool multisampled = is_multisampled_variant(variant);
+            CHECK((fixture.pipelines->graphics(variant, false, 4) != nullptr) == multisampled);
+            CHECK((fixture.pipelines->graphics(variant, true, 4) != nullptr) == multisampled);
+        }
+    }
+
+    TEST_CASE("pipeline_cache - framebuffer_info carries the sample count it is given") {
+        for (const u32 sampleCount : {1u, 2u, 4u, 8u}) {
+            CAPTURE(sampleCount);
+            const nvrhi::FramebufferInfo forward = pipeline_cache::framebuffer_info(
+              graphics_variant::FORWARD_OPAQUE,
+              sampleCount
+            );
+            CHECK(forward.sampleCount == sampleCount);
+            REQUIRE(forward.colorFormats.size() == 1);
+            CHECK(forward.colorFormats[0] == nvrhi::Format::RGBA16_FLOAT);
+            CHECK(forward.depthFormat == nvrhi::Format::D32);
+            const nvrhi::FramebufferInfo prepass = pipeline_cache::framebuffer_info(
+              graphics_variant::DEPTH_PREPASS,
+              sampleCount
+            );
+            CHECK(prepass.sampleCount == sampleCount);
+            REQUIRE(prepass.colorFormats.size() == 1);
+            CHECK(prepass.colorFormats[0] == nvrhi::Format::RG16_SNORM);
+        }
+        CHECK(pipeline_cache::framebuffer_info(graphics_variant::TONEMAP).sampleCount == 1);
+    }
+
+    TEST_CASE("regression - code sweep W3-AA-L3 a cached binding set does not hold a multisampled texture 120 frames") {
+        // The transient pool releases an MSAA texture after TRANSIENT_MSAA_EVICTION_FRAMES unused frames, but a
+        // binding set keeps its resources alive: on the 120-frame window every MSAA set of a resized view lived
+        // on in the binding set cache. A set that binds a multisampled texture now leaves on the MSAA window.
+        cache_fixture fixture = {};
+        nvrhi::IDevice &native = *fixture.device->native_device();
+        const fullscreen_resources resources(native);
+        nvrhi::TextureDesc singleDesc = {};
+        singleDesc.width = 8;
+        singleDesc.height = 8;
+        singleDesc.format = nvrhi::Format::RGBA16_FLOAT;
+        singleDesc.isRenderTarget = true;
+        singleDesc.debugName = "single";
+        nvrhi::TextureDesc multiDesc = singleDesc;
+        multiDesc.sampleCount = 4;
+        multiDesc.dimension = nvrhi::TextureDimension::Texture2DMS;
+        multiDesc.debugName = "multi";
+        nvrhi::TextureHandle single = native.createTexture(singleDesc);
+        nvrhi::TextureHandle multi = native.createTexture(multiDesc);
+        REQUIRE(single != nullptr);
+        REQUIRE(multi != nullptr);
+
+        nvrhi::IBindingLayout *layout = fixture.layouts.fullscreen;
+        binding_set_cache cache(native);
+        REQUIRE(cache.get(layout, resources.describe(single)) != nullptr);
+        REQUIRE(cache.get(layout, resources.describe(multi)) != nullptr);
+        CHECK(cache.size() == 2);
+        // get() stamps the frame of the last end_frame (0 here); the multisampled set stays while unused for
+        // at most TRANSIENT_MSAA_EVICTION_FRAMES frames.
+        cache.end_frame(TRANSIENT_MSAA_EVICTION_FRAMES);
+        CHECK(cache.size() == 2);
+        cache.end_frame(TRANSIENT_MSAA_EVICTION_FRAMES + 1);
+        CHECK(cache.size() == 1);
+        CHECK(cache.get(layout, resources.describe(single)) != nullptr);
+        CHECK(cache.hits() == 1);
+        // Using the multisampled set every frame keeps it, and the single-sample one keeps the long window.
+        nvrhi::IBindingSet *kept = cache.get(layout, resources.describe(multi));
+        REQUIRE(kept != nullptr);
+        for (u64 frame = TRANSIENT_MSAA_EVICTION_FRAMES + 2; frame < 40; ++frame) {
+            CAPTURE(frame);
+            CHECK(cache.get(layout, resources.describe(multi)) == kept);
+            cache.end_frame(frame);
+        }
+        CHECK(cache.size() == 2);
     }
 
     TEST_CASE("regression - code sweep F395 pipeline_cache checks a whole program before it creates its shaders") {
@@ -663,21 +1076,7 @@ TEST_SUITE("renderer/pipeline_cache") {
     ) {
         cache_fixture fixture = {};
         nvrhi::IDevice &native = *fixture.device->native_device();
-        nvrhi::BufferDesc constantsDesc = {};
-        constantsDesc.byteSize = 1024;
-        constantsDesc.isConstantBuffer = true;
-        constantsDesc.isVolatile = true;
-        constantsDesc.maxVersions = 16;
-        constantsDesc.debugName = "constants";
-        nvrhi::BufferHandle constants = native.createBuffer(constantsDesc);
-        REQUIRE(constants != nullptr);
-        // A structured view needs a buffer with a stride (NVRHI's validation layer refuses a constant buffer).
-        nvrhi::BufferDesc structuredDesc = {};
-        structuredDesc.byteSize = 256;
-        structuredDesc.structStride = 16;
-        structuredDesc.debugName = "structured";
-        nvrhi::BufferHandle structured = native.createBuffer(structuredDesc);
-        REQUIRE(structured != nullptr);
+        const fullscreen_resources resources(native);
         nvrhi::TextureDesc textureDesc = {};
         textureDesc.width = 4;
         textureDesc.height = 4;
@@ -687,19 +1086,8 @@ TEST_SUITE("renderer/pipeline_cache") {
         nvrhi::TextureHandle textureB = native.createTexture(textureDesc);
         REQUIRE(textureA != nullptr);
         REQUIRE(textureB != nullptr);
-        nvrhi::SamplerHandle sampler = native.createSampler(nvrhi::SamplerDesc());
-        REQUIRE(sampler != nullptr);
-
         const auto describe = [&](nvrhi::ITexture *texture) {
-            nvrhi::BindingSetDesc desc = {};
-            desc.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, constants));
-            desc.addItem(nvrhi::BindingSetItem::PushConstants(1, 16));
-            desc.addItem(nvrhi::BindingSetItem::Texture_SRV(0, texture));
-            desc.addItem(nvrhi::BindingSetItem::Texture_SRV(1, texture));
-            desc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(2, structured));
-            desc.addItem(nvrhi::BindingSetItem::Sampler(0, sampler));
-            desc.addItem(nvrhi::BindingSetItem::Sampler(1, sampler));
-            return desc;
+            return resources.describe(texture);
         };
         binding_set_cache cache(native);
         nvrhi::IBindingSet *first = cache.get(fixture.layouts.fullscreen, describe(textureA));

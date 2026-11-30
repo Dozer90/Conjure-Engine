@@ -15,14 +15,20 @@
 #include <memory>
 #include <unordered_map>
 
-// Every pipeline the renderer uses, created at renderer::create (docs/design/02_renderer.md R7,
-// 6: "fail at init, never mid-frame"). Graphics variants are enumerated below; the mesh variants
-// exist twice (back-face culled and double-sided). Blit pipelines are the one exception: their
-// colour format is the target's, so they are created per format at create (swapchain) and at
-// create_render_target, never during a frame. A blit into a target that stores display values
-// (shader_encodes_srgb: RGBA8_UNORM, the editor's swapchain) uses the ENCODE_SRGB=1 pixel shader. Clear
-// pipelines (clear.hlsl: the back-buffer clear when the back buffers are not transfer destinations) are per
-// format too; renderer::create builds the swapchain's.
+// Every pipeline the renderer uses. Graphics variants are enumerated below; the mesh variants exist twice
+// (back-face culled and double-sided). create, called by renderer::create, builds every variant single-sample
+// (docs/design/02_renderer.md R7, 6: "fail at init, never mid-frame"). Three kinds are created later, all
+// outside frame recording:
+// - Blit pipelines: their colour format is the target's, so they are created per format at create
+//   (swapchain) and at create_render_target. A blit into a target that stores display values
+//   (shader_encodes_srgb: RGBA8_UNORM, the editor's swapchain) uses the ENCODE_SRGB=1 pixel shader.
+// - Clear pipelines (clear.hlsl: the back-buffer clear when the back buffers are not transfer destinations):
+//   per format too; renderer::create builds the swapchain's.
+// - Multisampled pipelines: ensure_sample_count(n) creates, for one MSAA sample count, the variants that
+//   draw into the multisampled targets (is_multisampled_variant), both cull modes of the mesh ones:
+//   multisampled_pipeline_count() pipelines per count. The renderer is to create its configured count at
+//   create and any other count before a frame's command list opens (anti-aliasing design 2.2 decision 3);
+//   nothing calls ensure_sample_count until the frame wiring (lane L4) does.
 //
 // The cache names no shader blob of its own (R18, code sweep F395): every variant maps to one program
 // of shader_asset's built-in table (program_of), the blits to blit_program() and encoding_blit_program(),
@@ -46,6 +52,8 @@ namespace conjure::renderer {
         DEBUG_OVERLAY,
         TONEMAP,
         BRDF_LUT,
+        DEPTH_RESOLVE,                  // msaa_depth_resolve: multisampled depth and normals to single-sample
+        FXAA,
         COUNT
     };
 
@@ -57,6 +65,8 @@ namespace conjure::renderer {
         EXPOSURE_ADAPT,
         BLOOM_DOWN,
         BLOOM_UP,
+        LIGHT_CULL_MSAA,                // light culling over every sample of a multisampled depth buffer
+        MSAA_HDR_RESOLVE,
         COUNT
     };
 
@@ -65,6 +75,38 @@ namespace conjure::renderer {
     /// </summary>
     [[nodiscard]] constexpr bool is_mesh_variant(graphics_variant variant) noexcept {
         return variant <= graphics_variant::FORWARD_BLEND;
+    }
+
+    /// <summary>
+    /// The variants that draw into the multisampled HDR, depth and normal targets under MSAA, and so exist once
+    /// per sample count ensure_sample_count() created: the prepass, forward, skybox, world sprite and debug
+    /// draw variants. The shadow, screen-space, post and resolve variants always render single-sample.
+    /// </summary>
+    [[nodiscard]] constexpr bool is_multisampled_variant(graphics_variant variant) noexcept {
+        switch (variant) {
+            case graphics_variant::DEPTH_PREPASS:
+            case graphics_variant::DEPTH_PREPASS_MASKED:
+            case graphics_variant::FORWARD_OPAQUE:
+            case graphics_variant::FORWARD_MASKED:
+            case graphics_variant::FORWARD_BLEND:
+            case graphics_variant::SKYBOX:
+            case graphics_variant::WORLD_SPRITES:
+            case graphics_variant::DEBUG_DEPTH_TESTED:
+            case graphics_variant::DEBUG_OVERLAY: {
+                return true;
+            }
+            case graphics_variant::SHADOW_DEPTH:
+            case graphics_variant::SHADOW_DEPTH_MASKED:
+            case graphics_variant::SCREEN_SPRITES:
+            case graphics_variant::TONEMAP:
+            case graphics_variant::BRDF_LUT:
+            case graphics_variant::DEPTH_RESOLVE:
+            case graphics_variant::FXAA:
+            case graphics_variant::COUNT: {
+                return false;
+            }
+        }
+        return false;
     }
 
     [[nodiscard]] const char *to_string(graphics_variant variant) noexcept;
@@ -76,12 +118,17 @@ namespace conjure::renderer {
 
             static constexpr usize GRAPHICS_COUNT = static_cast<usize>(graphics_variant::COUNT);
             static constexpr usize COMPUTE_COUNT = static_cast<usize>(compute_variant::COUNT);
+            static constexpr usize SAMPLE_COUNT_SLOTS = 4;     // 1, 2, 4 and 8 samples, indexed by log2
+
+            using graphics_set = std::array<nvrhi::GraphicsPipelineHandle, GRAPHICS_COUNT>;
 
             nvrhi::IDevice *mDevice = nullptr;
             rhi::shader_library *mShaders = nullptr;
             const binding_layouts *mLayouts = nullptr;
-            std::array<nvrhi::GraphicsPipelineHandle, GRAPHICS_COUNT> mGraphics = {};
-            std::array<nvrhi::GraphicsPipelineHandle, GRAPHICS_COUNT> mGraphicsDoubleSided = {};
+            // Per sample count slot; slot 0 (one sample) holds every variant, the others the multisampled ones.
+            std::array<graphics_set, SAMPLE_COUNT_SLOTS> mGraphics = {};
+            std::array<graphics_set, SAMPLE_COUNT_SLOTS> mGraphicsDoubleSided = {};
+            u32 mSampleCounts = 0;                          // bit value = a sample count whose set exists
             std::array<nvrhi::ComputePipelineHandle, COMPUTE_COUNT> mCompute = {};
             std::unordered_map<u8, nvrhi::GraphicsPipelineHandle> mBlit = {};
             std::unordered_map<u8, nvrhi::GraphicsPipelineHandle> mClear = {};
@@ -118,11 +165,41 @@ namespace conjure::renderer {
               const binding_layouts &layouts
             );
 
+            /// <summary>
+            /// The pipeline of a variant at a sample count, the double-sided one for a mesh variant when asked
+            /// (other variants ignore doubleSided). nullptr for COUNT, for a count other than 1, 2, 4 or 8, for
+            /// a count above 1 of a variant that is not is_multisampled_variant, and for a count
+            /// ensure_sample_count() has not created.
+            /// </summary>
             [[nodiscard]] nvrhi::IGraphicsPipeline *graphics(
               graphics_variant variant,
-              bool doubleSided = false
+              bool doubleSided = false,
+              u32 sampleCount = 1
             ) const noexcept;
+
+            /// <summary>
+            /// The pipeline of a compute variant (compute pipelines do not depend on the sample count);
+            /// nullptr for COUNT.
+            /// </summary>
             [[nodiscard]] nvrhi::IComputePipeline *compute(compute_variant variant) const noexcept;
+
+            /// <summary>
+            /// True when graphics() has the pipelines of this sample count: always for 1, for 2, 4 and 8 once
+            /// ensure_sample_count() created them, never for any other value.
+            /// </summary>
+            [[nodiscard]] bool has_sample_count(u32 sampleCount) const noexcept;
+
+            /// <summary>
+            /// Creates the multisampled pipelines of one sample count, multisampled_pipeline_count() of them,
+            /// each with the state of its single-sample pipeline plus multisample rasterisation
+            /// (rasterState.multisampleEnable). Call it outside frame recording (render thread, R5). Succeeds
+            /// at once for 1 and for a count that exists. Fails with core::error_code::INVALID_ARGUMENT for a
+            /// count other than 1, 2, 4 or 8, and with
+            /// renderer_error::PIPELINE_CREATION_FAILED naming the variant and the count the device refused;
+            /// a failure keeps no pipeline of that count, so has_sample_count() stays false and a later call
+            /// tries the whole count again.
+            /// </summary>
+            [[nodiscard]] core::result<void> ensure_sample_count(u32 sampleCount);
 
             /// <summary>
             /// The blit pipeline for a target colour format, created on first request (outside frames). Its
@@ -141,24 +218,54 @@ namespace conjure::renderer {
             [[nodiscard]] core::result<nvrhi::IGraphicsPipeline *> clear(rhi::texture_format targetFormat);
 
             /// <summary>
-            /// Pipelines created so far (graphics, both cull modes, compute, blits, clears).
+            /// Pipelines created so far (graphics, both cull modes, compute, multisampled, blits, clears).
             /// </summary>
             [[nodiscard]] u32 pipeline_count() const noexcept {
                 return mPipelinesCreated;
             }
 
             /// <summary>
-            /// Number of pipelines create() builds before any blit or clear: every graphics variant, the mesh
-            /// variants a second time double-sided, and every compute variant.
+            /// Number of pipelines create() builds before any blit, clear or multisampled one: every graphics
+            /// variant, the mesh variants a second time double-sided, and every compute variant.
             /// </summary>
             [[nodiscard]] static constexpr u32 expected_pipeline_count() noexcept {
-                return static_cast<u32>(GRAPHICS_COUNT) + 7 + static_cast<u32>(COMPUTE_COUNT);
+                u32 count = static_cast<u32>(GRAPHICS_COUNT) + static_cast<u32>(COMPUTE_COUNT);
+                for (usize index = 0; index < GRAPHICS_COUNT; ++index) {
+                    if (is_mesh_variant(static_cast<graphics_variant>(index))) {
+                        ++count;
+                    }
+                }
+                return count;
             }
 
             /// <summary>
-            /// The framebuffer formats a graphics variant renders into.
+            /// Number of pipelines ensure_sample_count() creates for one sample count: every multisampled
+            /// variant, the mesh ones a second time double-sided.
             /// </summary>
-            [[nodiscard]] static nvrhi::FramebufferInfo framebuffer_info(graphics_variant variant) noexcept;
+            [[nodiscard]] static constexpr u32 multisampled_pipeline_count() noexcept {
+                u32 count = 0;
+                for (usize index = 0; index < GRAPHICS_COUNT; ++index) {
+                    const graphics_variant variant = static_cast<graphics_variant>(index);
+                    if (!is_multisampled_variant(variant)) {
+                        continue;
+                    }
+                    ++count;
+                    if (is_mesh_variant(variant)) {
+                        ++count;
+                    }
+                }
+                return count;
+            }
+
+            /// <summary>
+            /// The framebuffer formats a graphics variant renders into, at a sample count (the one its
+            /// graphics() pipeline of that count is created with). The count is copied as given: 1 is the only
+            /// one a variant that is not is_multisampled_variant is created with.
+            /// </summary>
+            [[nodiscard]] static nvrhi::FramebufferInfo framebuffer_info(
+              graphics_variant variant,
+              u32 sampleCount = 1
+            ) noexcept;
 
             /// <summary>
             /// The built-in program a graphics variant is created from (variants that differ only in
@@ -202,5 +309,13 @@ namespace conjure::renderer {
             [[nodiscard]] core::result<void> create_input_layouts();
             [[nodiscard]] core::result<void> create_graphics(graphics_variant variant);
             [[nodiscard]] core::result<void> create_compute(compute_variant variant);
+
+            /// <summary>
+            /// The storage slot of a sample count: log2 of 1, 2, 4 or 8; SAMPLE_COUNT_SLOTS for any other value.
+            /// </summary>
+            [[nodiscard]] static usize sample_count_slot(u32 sampleCount) noexcept;
     };
+
+    // The anti-aliasing design counts 14 pipelines per MSAA sample count: 9 multisampled variants, 5 of them mesh.
+    static_assert(pipeline_cache::multisampled_pipeline_count() == 14, "pipelines per MSAA sample count");
 }

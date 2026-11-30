@@ -17,9 +17,10 @@ namespace conjure::renderer {
     struct binding_layouts {
         nvrhi::BindingLayoutHandle meshView = nullptr;          // shadow_depth, depth_prepass, forward_pbr (space 0)
         nvrhi::BindingLayoutHandle material = nullptr;          // space 1 of the mesh passes
-        // skybox, sprite, debug_draw, tonemap, blit, ibl_brdf_lut
+        // skybox, sprite, debug_draw, tonemap, blit, ibl_brdf_lut, msaa_depth_resolve, fxaa
         nvrhi::BindingLayoutHandle fullscreen = nullptr;
-        nvrhi::BindingLayoutHandle lightCull = nullptr;
+        nvrhi::BindingLayoutHandle lightCull = nullptr;         // light_cull and light_cull_msaa
+        nvrhi::BindingLayoutHandle msaaResolve = nullptr;       // msaa_hdr_resolve
         nvrhi::BindingLayoutHandle ssaoGtao = nullptr;          // ssao_gtao (AO and half-resolution depth outputs)
         nvrhi::BindingLayoutHandle ssao = nullptr;              // ssao_blur
         nvrhi::BindingLayoutHandle exposureHistogram = nullptr;
@@ -37,8 +38,10 @@ namespace conjure::renderer {
 
     /// <summary>
     /// Binding sets keyed by their description so steady-state frames reuse them instead of creating
-    /// descriptor tables every frame. A set keeps its resources alive; entries unused for 120 frames
-    /// are released at end_frame.
+    /// descriptor tables every frame. A set keeps its resources alive, so it is released at end_frame on the
+    /// transient pool's windows: once unused for more than TRANSIENT_MSAA_EVICTION_FRAMES frames when it binds a
+    /// multisampled texture (an MSAA set the pool released must not live on here), more than
+    /// TRANSIENT_EVICTION_FRAMES otherwise.
     /// </summary>
     class binding_set_cache {
         private:
@@ -47,6 +50,7 @@ namespace conjure::renderer {
                 nvrhi::BindingSetDesc desc = {};
                 nvrhi::IBindingLayout *layout = nullptr;
                 u64 lastUsedFrame = 0;
+                bool bindsMultisampled = false;         // a texture item of the set has more than one sample
             };
 
             nvrhi::IDevice &mDevice;    // set by the only constructor; outlives the cache
@@ -69,6 +73,9 @@ namespace conjure::renderer {
             /// </summary>
             [[nodiscard]] nvrhi::IBindingSet *get(nvrhi::IBindingLayout *layout, const nvrhi::BindingSetDesc &desc);
 
+            /// <summary>
+            /// Releases the sets unused for longer than their window (see the class summary).
+            /// </summary>
             void end_frame(u64 frameIndex);
             void clear();
 

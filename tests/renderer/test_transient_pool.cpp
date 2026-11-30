@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/assert_capture.h"
 #include "conjure/testing/log_capture.h"
 #include "renderer_test_support.h"
 
@@ -16,12 +17,17 @@
 
 #include <nvrhi/nvrhi.h>
 
+#include <array>
+#include <initializer_list>
 #include <memory>
 #include <optional>
+#include <string>
 
 // The transient pool and the framebuffer cache (docs/design/02_renderer.md R3, 2.7, 10
 // "test_transient_pool"): keyed by description without the debug name, never reused within a
 // frame, evicted after the window, with the framebuffers that referenced an evicted texture dropped.
+// Multisampled textures (anti-aliasing design 2.2 decision 11, 3.3) are Texture2DMS render targets with
+// their own short eviction window.
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -58,6 +64,54 @@ namespace {
         desc.debugName = name;
         return desc;
     }
+
+    /// <summary>
+    /// A render target of the MSAA set of one view (anti-aliasing design 2.3) at a size and sample count.
+    /// </summary>
+    [[nodiscard]] graph_texture_desc msaa_desc(
+      rhi::texture_format format,
+      u32 width,
+      u32 height,
+      u32 sampleCount,
+      const char *name
+    ) {
+        graph_texture_desc desc = {};
+        desc.width = width;
+        desc.height = height;
+        desc.sampleCount = sampleCount;
+        desc.format = format;
+        desc.isRenderTarget = true;
+        desc.debugName = name;
+        return desc;
+    }
+
+    /// <summary>
+    /// The three multisampled targets one view uses under MSAA: HDR colour, depth and view normals.
+    /// </summary>
+    [[nodiscard]] std::array<graph_texture_desc, 3> msaa_set(u32 width, u32 height, u32 sampleCount) {
+        return {{
+          msaa_desc(rhi::texture_format::RGBA16_FLOAT, width, height, sampleCount, "msaa_hdr"),
+          msaa_desc(rhi::texture_format::D32_FLOAT, width, height, sampleCount, "msaa_depth"),
+          msaa_desc(rhi::texture_format::RG16_SNORM, width, height, sampleCount, "msaa_normals"),
+        }};
+    }
+
+    /// <summary>
+    /// Bytes of one MSAA set: 8 + 4 + 4 bytes per sample of each pixel.
+    /// </summary>
+    [[nodiscard]] u64 msaa_set_bytes(u32 width, u32 height, u32 sampleCount) {
+        return u64{width} * height * sampleCount * (8 + 4 + 4);
+    }
+
+    /// <summary>
+    /// Acquires one MSAA set for a frame, failing the case when the pool refuses a texture of it.
+    /// </summary>
+    void acquire_set(transient_pool &pool, u32 width, u32 height, u32 sampleCount, u64 frameIndex) {
+        for (const graph_texture_desc &desc : msaa_set(width, height, sampleCount)) {
+            CAPTURE(desc.debugName);
+            REQUIRE(pool.acquire(desc, frameIndex) != nullptr);
+        }
+    }
 }
 
 TEST_SUITE("renderer/transient_pool") {
@@ -87,6 +141,20 @@ TEST_SUITE("renderer/transient_pool") {
         c = a;
         c.arraySize = 4;
         CHECK(c.hash() != a.hash());
+        for (const u32 sampleCount : {2u, 4u, 8u}) {
+            CAPTURE(sampleCount);
+            c = a;
+            c.sampleCount = sampleCount;
+            CHECK(c.hash() != a.hash());
+            CHECK_FALSE(c.same_storage(a));
+            CHECK_FALSE(a.same_storage(c));
+        }
+        graph_texture_desc fourSamples = a;
+        fourSamples.sampleCount = 4;
+        graph_texture_desc eightSamples = a;
+        eightSamples.sampleCount = 8;
+        CHECK(fourSamples.hash() != eightSamples.hash());
+        CHECK_FALSE(fourSamples.same_storage(eightSamples));
         graph_buffer_desc x = {};
         x.byteSize = 1024;
         x.structStride = 16;
@@ -359,5 +427,262 @@ TEST_SUITE("renderer/transient_pool") {
             CHECK(fixture.pool->textures_created() == 0);
         }
         CHECK(fixture.pool->acquire(hdr_desc(), 1) != nullptr);
+    }
+
+    TEST_CASE("transient_pool - a refused transient without a debug name logs it as 'transient'") {
+        // The device-refusal ERRORs formatted a null debugName: std::format of a null C string is undefined.
+        pool_fixture fixture = {};
+        log_capture logs = {};
+        logs.allow_errors();
+        SUBCASE("a single-sample texture") {
+            graph_texture_desc desc = hdr_desc(nullptr);
+            desc.width = 0;   // the null device always refuses a zero-sized texture
+            desc.height = 0;
+            CHECK(fixture.pool->acquire(desc, 1) == nullptr);
+            CHECK(logs.contains(core::log_level::ERR, "refused texture 'transient' (0x0, 1 samples)"));
+        }
+        SUBCASE("a multisampled texture") {
+            const graph_texture_desc desc = msaa_desc(rhi::texture_format::RGBA16_FLOAT, 0, 0, 4, nullptr);
+            REQUIRE(desc.multisample_problem() == nullptr);
+            CHECK(fixture.pool->acquire(desc, 1) == nullptr);
+            CHECK(logs.contains(core::log_level::ERR, "refused texture 'transient' (0x0, 4 samples)"));
+        }
+        SUBCASE("a buffer") {
+            graph_buffer_desc desc = {};
+            desc.byteSize = 0;   // the null device always refuses an empty buffer
+            desc.debugName = nullptr;
+            CHECK(fixture.pool->acquire_buffer(desc, 1) == nullptr);
+            CHECK(logs.contains(core::log_level::ERR, "refused buffer 'transient' (0 bytes)"));
+        }
+        CHECK(fixture.pool->textures_created() == 0);
+        CHECK(fixture.pool->buffers_created() == 0);
+    }
+
+    TEST_CASE("transient_pool - to_nvrhi maps a multisampled description onto a Texture2DMS with its count") {
+        for (const u32 sampleCount : {2u, 4u, 8u}) {
+            CAPTURE(sampleCount);
+            const graph_texture_desc colour = msaa_desc(rhi::texture_format::RGBA16_FLOAT, 96, 48, sampleCount, "c");
+            CHECK(colour.is_multisampled());
+            CHECK(colour.multisample_problem() == nullptr);
+            const nvrhi::TextureDesc mapped = transient_pool::to_nvrhi(colour);
+            CHECK(mapped.dimension == nvrhi::TextureDimension::Texture2DMS);
+            CHECK(mapped.sampleCount == sampleCount);
+            CHECK(mapped.width == 96);
+            CHECK(mapped.height == 48);
+            CHECK(mapped.arraySize == 1);
+            CHECK(mapped.mipLevels == 1);
+            CHECK(mapped.format == nvrhi::Format::RGBA16_FLOAT);
+            CHECK(mapped.isRenderTarget);
+            CHECK(mapped.isShaderResource);
+            CHECK_FALSE(mapped.isUAV);
+            CHECK(mapped.keepInitialState);
+            CHECK(mapped.initialState == nvrhi::ResourceStates::ShaderResource);
+            const graph_texture_desc depth = msaa_desc(rhi::texture_format::D32_FLOAT, 96, 48, sampleCount, "d");
+            const nvrhi::TextureDesc mappedDepth = transient_pool::to_nvrhi(depth);
+            CHECK(mappedDepth.dimension == nvrhi::TextureDimension::Texture2DMS);
+            CHECK(mappedDepth.sampleCount == sampleCount);
+            CHECK(mappedDepth.format == nvrhi::Format::D32);
+        }
+        // One sample stays the plain 2D texture it always was.
+        const graph_texture_desc single = hdr_desc("single");
+        CHECK_FALSE(single.is_multisampled());
+        CHECK(single.multisample_problem() == nullptr);
+        const nvrhi::TextureDesc mappedSingle = transient_pool::to_nvrhi(single);
+        CHECK(mappedSingle.dimension == nvrhi::TextureDimension::Texture2D);
+        CHECK(mappedSingle.sampleCount == 1);
+    }
+
+    TEST_CASE("transient_pool - an impossible multisampled description asserts and is refused without the device") {
+        graph_texture_desc desc = msaa_desc(rhi::texture_format::RGBA16_FLOAT, 64, 64, 4, "impossible");
+        std::string reason = {};
+        SUBCASE("unordered access") {
+            desc.isUnorderedAccess = true;
+            reason = "unordered access";
+        }
+        SUBCASE("mips") {
+            desc.mipLevels = 2;
+            reason = "one mip level";
+        }
+        SUBCASE("a cubemap") {
+            desc.isCubemap = true;
+            desc.arraySize = 6;
+            reason = "cubemap";
+        }
+        SUBCASE("an array") {
+            desc.arraySize = 2;
+            reason = "not an array";
+        }
+        SUBCASE("not a render target") {
+            // D3D12 creates a multisampled resource only with ALLOW_RENDER_TARGET or ALLOW_DEPTH_STENCIL.
+            desc.isRenderTarget = false;
+            reason = "render or depth target";
+        }
+        SUBCASE("a sample count that is not 2, 4 or 8") {
+            for (const u32 sampleCount : {0u, 3u, 16u}) {
+                CAPTURE(sampleCount);
+                graph_texture_desc counted = desc;
+                counted.sampleCount = sampleCount;
+                REQUIRE(counted.multisample_problem() != nullptr);
+                CHECK(std::string(counted.multisample_problem()) == "the sample count is not 1, 2, 4 or 8");
+            }
+            desc.sampleCount = 3;
+            reason = "not 1, 2, 4 or 8";
+        }
+        CAPTURE(reason);
+        REQUIRE(desc.multisample_problem() != nullptr);
+        CHECK(std::string(desc.multisample_problem()).find(reason) != std::string::npos);
+        CONJURE_CHECK_ASSERTS(static_cast<void>(transient_pool::to_nvrhi(desc)));
+
+        pool_fixture fixture = {};
+        log_capture logs = {};
+        logs.allow_errors();
+        nvrhi::ITexture *refused = nullptr;
+        {
+            // The refusal and its ERROR do not depend on asserts, which Distribution compiles out.
+            expect_assert guard = {};
+            refused = fixture.pool->acquire(desc, 1);
+            CHECK(guard.count() == (CONJURE_ASSERTS_ENABLED ? 1u : 0u));
+        }
+        CHECK(refused == nullptr);
+        CHECK(logs.contains(core::log_level::ERR, "refused texture 'impossible' with"));
+        CHECK(fixture.pool->textures_created() == 0);
+        CHECK(fixture.pool->bucket_count() == 0);
+        CHECK(fixture.device->null_stats()->texturesCreated == 0);
+
+        // The same flags on one sample are an ordinary texture.
+        graph_texture_desc single = desc;
+        single.sampleCount = 1;
+        CHECK(single.multisample_problem() == nullptr);
+    }
+
+    TEST_CASE("transient_pool - a multisampled texture is pooled apart from its single-sample twin and reused") {
+        pool_fixture fixture = {};
+        const graph_texture_desc multisampled = msaa_desc(rhi::texture_format::RGBA16_FLOAT, 128, 64, 4, "msaa");
+        nvrhi::ITexture *single = fixture.pool->acquire(hdr_desc("single"), 1);
+        nvrhi::ITexture *first = fixture.pool->acquire(multisampled, 1);
+        REQUIRE(single != nullptr);
+        REQUIRE(first != nullptr);
+        CHECK(first != single);
+        CHECK(first->getDesc().sampleCount == 4);
+        CHECK(first->getDesc().dimension == nvrhi::TextureDimension::Texture2DMS);
+        CHECK(single->getDesc().sampleCount == 1);
+        CHECK(fixture.pool->bucket_count() == 2);
+        CHECK(fixture.pool->live_multisampled_bytes() == u64{128} * 64 * 8 * 4);
+        fixture.pool->end_frame(1);
+
+        CHECK(fixture.pool->acquire(multisampled, 2) == first);
+        CHECK(fixture.pool->acquire(hdr_desc("single"), 2) == single);
+        CHECK(fixture.pool->textures_created() == 2);
+        fixture.pool->end_frame(2);
+    }
+
+    TEST_CASE("transient_pool - multisampled textures leave after the MSAA window, single-sample ones keep theirs") {
+        pool_fixture fixture = {};
+        nvrhi::ITexture *multisampled = fixture.pool->acquire(
+          msaa_desc(rhi::texture_format::RGBA16_FLOAT, 64, 64, 4, "msaa"),
+          1
+        );
+        REQUIRE(multisampled != nullptr);
+        REQUIRE(fixture.pool->acquire(hdr_desc(), 1) != nullptr);
+        nvrhi::FramebufferDesc framebufferDesc = {};
+        framebufferDesc.addColorAttachment(multisampled);
+        REQUIRE(fixture.framebuffers->get(framebufferDesc) != nullptr);
+        CHECK(fixture.framebuffers->size() == 1);
+
+        // The default MSAA window: kept while unused for exactly TRANSIENT_MSAA_EVICTION_FRAMES frames.
+        fixture.pool->end_frame(1);
+        fixture.pool->end_frame(1 + TRANSIENT_MSAA_EVICTION_FRAMES);
+        CHECK(fixture.pool->live_texture_count() == 2);
+        CHECK(fixture.pool->live_multisampled_bytes() > 0);
+        fixture.pool->end_frame(2 + TRANSIENT_MSAA_EVICTION_FRAMES);
+        CHECK(fixture.pool->live_texture_count() == 1);
+        CHECK(fixture.pool->live_multisampled_bytes() == 0);
+        CHECK(fixture.framebuffers->size() == 0);
+
+        // The single-sample texture keeps the long window.
+        fixture.pool->end_frame(1 + TRANSIENT_EVICTION_FRAMES);
+        CHECK(fixture.pool->live_texture_count() == 1);
+        fixture.pool->end_frame(2 + TRANSIENT_EVICTION_FRAMES);
+        CHECK(fixture.pool->live_texture_count() == 0);
+
+        SUBCASE("the MSAA window can be set apart from the other one") {
+            fixture.pool->set_msaa_eviction_frames(10);
+            fixture.pool->set_eviction_frames(1);
+            const u64 start = 200;
+            const graph_texture_desc depth = msaa_desc(rhi::texture_format::D32_FLOAT, 32, 32, 2, "depth");
+            REQUIRE(fixture.pool->acquire(depth, start) != nullptr);
+            REQUIRE(fixture.pool->acquire(hdr_desc(), start) != nullptr);
+            fixture.pool->end_frame(start + 2);
+            CHECK(fixture.pool->live_texture_count() == 1);
+            CHECK(fixture.pool->live_multisampled_bytes() == u64{32} * 32 * 4 * 2);
+            fixture.pool->end_frame(start + 10);
+            CHECK(fixture.pool->live_texture_count() == 1);
+            fixture.pool->end_frame(start + 11);
+            CHECK(fixture.pool->live_texture_count() == 0);
+        }
+    }
+
+    TEST_CASE(
+      "regression - code sweep W3-AA-L3 thirty successive sizes at 4 samples keep at most two multisampled sets alive"
+    ) {
+        // A view whose size changes (an editor panel resized step by step) makes every size a new pool key.
+        // With the single-sample window every old MSAA set stayed for TRANSIENT_EVICTION_FRAMES frames: thirty
+        // sizes kept thirty sets (about 4 GB at 1080p and 4x). Each size here is held for one frame more than
+        // the MSAA window, so its set is evicted while the next one is in use: never more than two sets.
+        pool_fixture fixture = {};
+        constexpr u32 SIZE_COUNT = 30;
+        constexpr u32 FRAMES_PER_SIZE = TRANSIENT_MSAA_EVICTION_FRAMES + 1;
+        constexpr u32 SAMPLES = 4;
+        u64 frame = 1;
+        for (u32 sizeIndex = 0; sizeIndex < SIZE_COUNT; ++sizeIndex) {
+            // Growing sizes: the current set is the largest alive, so two sets are at most twice its bytes.
+            const u32 width = 64 + 8 * sizeIndex;
+            const u32 height = 32 + 4 * sizeIndex;
+            for (u32 repeat = 0; repeat < FRAMES_PER_SIZE; ++repeat) {
+                CAPTURE(sizeIndex);
+                CAPTURE(repeat);
+                acquire_set(*fixture.pool, width, height, SAMPLES, frame);
+                REQUIRE(fixture.pool->acquire(hdr_desc("hdr"), frame) != nullptr);
+                // The single-sample HDR of each size stays on the long window.
+                graph_texture_desc sized = hdr_desc("sized");
+                sized.format = rhi::texture_format::R11G11B10_FLOAT;
+                sized.width = width;
+                sized.height = height;
+                REQUIRE(fixture.pool->acquire(sized, frame) != nullptr);
+                CHECK(fixture.pool->live_multisampled_bytes() <= 2 * msaa_set_bytes(width, height, SAMPLES));
+                fixture.pool->end_frame(frame);
+                CHECK(fixture.pool->live_multisampled_bytes() <= 2 * msaa_set_bytes(width, height, SAMPLES));
+                ++frame;
+            }
+        }
+        // Thirty single-sample sized textures and the shared HDR are all still pooled, plus one MSAA set.
+        CHECK(fixture.pool->live_texture_count() == SIZE_COUNT + 1 + 3);
+        const u32 lastWidth = 64 + 8 * (SIZE_COUNT - 1);
+        const u32 lastHeight = 32 + 4 * (SIZE_COUNT - 1);
+        CHECK(fixture.pool->live_multisampled_bytes() == msaa_set_bytes(lastWidth, lastHeight, SAMPLES));
+    }
+
+    TEST_CASE("transient_pool - a size that changes every frame at 4 samples keeps at most the window plus two sets") {
+        // The stated limit of the MSAA window for a viewport drag (limits.h TRANSIENT_MSAA_EVICTION_FRAMES):
+        // the sets of the last TRANSIENT_MSAA_EVICTION_FRAMES + 2 frames during a frame, one fewer after it.
+        pool_fixture fixture = {};
+        constexpr u32 SAMPLES = 4;
+        constexpr u32 TEXTURES_PER_SET = 3;
+        constexpr u32 SETS_DURING = TRANSIENT_MSAA_EVICTION_FRAMES + 2;
+        constexpr u32 SETS_AFTER = TRANSIENT_MSAA_EVICTION_FRAMES + 1;
+        for (u32 frame = 1; frame <= 30; ++frame) {
+            CAPTURE(frame);
+            acquire_set(*fixture.pool, 64 + frame, 64, SAMPLES, frame);
+            const u32 setsDuring = fixture.pool->live_texture_count() / TEXTURES_PER_SET;
+            CHECK(setsDuring <= SETS_DURING);
+            fixture.pool->end_frame(frame);
+            const u32 setsAfter = fixture.pool->live_texture_count() / TEXTURES_PER_SET;
+            CHECK(setsAfter <= SETS_AFTER);
+            // Once the drag is longer than the window the bound is reached, not just respected.
+            if (frame > SETS_AFTER) {
+                CHECK(setsDuring == SETS_DURING);
+                CHECK(setsAfter == SETS_AFTER);
+            }
+        }
     }
 }

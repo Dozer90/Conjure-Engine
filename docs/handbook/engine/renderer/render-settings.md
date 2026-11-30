@@ -17,6 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
+| [`anti_aliasing_settings`](render-settings/anti-aliasing-settings.md) | Anti-aliasing settings for every view the renderer draws: <code>msaaSampleCount</code> is the sample count of the HDR, depth and normal targets; post is the filter for the tonemapped image before the screen sprites (views without post-processing skip it). The two are independent: either, both or neither can be on. 12 bytes, align 4: <code>msaaSampleCount</code> at 0, post at 4, three padding bytes, <code>fxaaSubpixel</code> at 8. Nothing renders with them until the renderer takes them (anti-aliasing lane L4). |
 | [`environment_settings`](render-settings/environment-settings.md) | The image-based lighting environment of the scene. |
 | [`post_process_settings`](render-settings/post-process-settings.md) | HDR chain settings: exposure, bloom and the tonemap operator. 36 bytes. |
 | [`render_settings`](render-settings/render-settings.md) | What the project and scene layers resolve, one member per <code><a href="render-settings.html#symbol-render-settings-group">render_settings_group</a></code> (80 bytes). Not <code><a href="../engine/engine-config/engine-config.html">engine_config</a>.h</code>&#x27;s <code><a href="../engine/engine-config/rendering-settings.html">rendering_settings</a></code>, which holds the backend and validation choices. |
@@ -53,6 +54,17 @@ enum class exposure_mode : u8 {
     MANUAL
 };
 ```
+
+### `post_anti_aliasing` {#symbol-post-anti-aliasing}
+
+```cpp
+enum class post_anti_aliasing : u8 {
+    NONE = 0,
+    FXAA
+};
+```
+
+The edge filter to run on the tonemapped image of every view that post-processes (<code>anti_aliasing_settings::post</code>), once the renderer takes the settings (anti-aliasing lane L4).
 
 ### `render_settings_group` {#symbol-render-settings-group}
 
@@ -99,6 +111,7 @@ The groups a view replaces with its own values instead of the scene&#x27;s (<cod
 | <a id="variable-MAX_CASTER_PADDING"></a><code>MAX_CASTER_PADDING</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">1000.0</span>f</code> |  |
 | <a id="variable-MAX_EV100"></a><code>MAX_EV100</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">24.0</span>f</code> |  |
 | <a id="variable-MAX_EXPOSURE_COMPENSATION"></a><code>MAX_EXPOSURE_COMPENSATION</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">10.0</span>f</code> |  |
+| <a id="variable-MAX_MSAA_SAMPLE_COUNT"></a><code>MAX_MSAA_SAMPLE_COUNT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">8</span></code> |  |
 | <a id="variable-MAX_REINHARD_WHITE_POINT"></a><code>MAX_REINHARD_WHITE_POINT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">100.0</span>f</code> |  |
 | <a id="variable-MAX_SHADOW_DISTANCE"></a><code>MAX_SHADOW_DISTANCE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">10000.0</span>f</code> |  |
 | <a id="variable-MAX_SHADOW_FILTER_TEXELS"></a><code>MAX_SHADOW_FILTER_TEXELS</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">8.0</span>f</code> |  |
@@ -132,6 +145,14 @@ CONJURE_REFLECT_STRUCT(conjure::renderer::post_process_settings, "conjure.render
 ## Functions
 
 ### Public
+
+#### `effective_msaa_sample_count` {#function-effective-msaa-sample-count}
+
+<div class="function-declaration" id="function-effective-msaa-sample-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/types.html#symbol-u32">u32</a> effective_msaa_sample_count(
+    <a href="../core/types.html#symbol-u32">u32</a> requested,
+    <a href="../core/types.html#symbol-u32">u32</a> supportedMask) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The sample count a device can give for a request: the largest of 1, 2, 4 and 8 that is at most <code>requested</code> and whose bit is set in <code>supportedMask</code> (bit value = sample count, as <code>rhi::device_capabilities::msaaSampleCounts</code>); 1 for a request of 0 or 1, and when no larger count qualifies. <code>A</code> request above 8 is treated as 8. Bit 1 of the mask is not needed: 1 is always possible.</p>
 
 #### `read_render_settings` {#function-read-render-settings}
 
@@ -180,6 +201,11 @@ CONJURE_REFLECT_STRUCT(conjure::renderer::post_process_settings, "conjure.render
 
 <p>As the post-process form, for the <code>SSAO</code> group.</p>
 
+<div class="function-declaration" id="function-sanitise-4"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string_view sanitise(
+    <a href="render-settings/anti-aliasing-settings.html">anti_aliasing_settings</a> &amp;value) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>As the post-process form, for anti-aliasing: <code>msaaSampleCount</code> is rounded down to 1, 2, 4 or 8 (0 becomes 1, anything above 8 becomes 8), <code>fxaaSubpixel</code> is clamped to [0, 1] (a NaN becomes 0.75, an infinity the bound it passes) and a post filter outside its enum becomes <code>NONE</code>. The names returned are the <code>snake_case</code> field names (&quot;<code>msaa_sample_count</code>&quot;, &quot;post&quot;, &quot;<code>fxaa_subpixel</code>&quot;). The count is not checked against a device: <code><a href="#function-effective-msaa-sample-count-1">effective_msaa_sample_count</a>()</code> does that.</p>
+
 #### `to_string` {#function-to-string}
 
 <div class="function-declaration" id="function-to-string-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string_view to_string(
@@ -198,6 +224,11 @@ CONJURE_REFLECT_STRUCT(conjure::renderer::post_process_settings, "conjure.render
 <p>The enumerator name of an AgX look (&quot;<code>GOLDEN</code>&quot;); &quot;<code>DEFAULT</code>&quot; for values outside the enum.</p>
 
 <div class="function-declaration" id="function-to-string-4"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string_view to_string(
+    <a href="render-settings.html#symbol-post-anti-aliasing">post_anti_aliasing</a> value) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The enumerator name of a post anti-aliasing filter (&quot;<code>FXAA</code>&quot;); &quot;<code>NONE</code>&quot; for values outside the enum.</p>
+
+<div class="function-declaration" id="function-to-string-5"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string_view to_string(
     <a href="render-settings.html#symbol-render-settings-group">render_settings_group</a> value) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The <code>project.json</code> key of a group (&quot;<code>post_process</code>&quot;, &quot;shadows&quot;, &quot;ssao&quot;); &quot;&quot; for <code>COUNT</code> and values outside the enum.</p>

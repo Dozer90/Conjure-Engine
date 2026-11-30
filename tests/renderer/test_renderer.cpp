@@ -66,10 +66,11 @@ TEST_SUITE("renderer/renderer") {
         CHECK(logs.contains("headless"));
         const std::optional<rhi::null_device_stats> stats = fixture.device->null_stats();
         REQUIRE(stats.has_value());
-        // Every graphics variant twice for the mesh passes, the compute passes, no blit yet (headless).
-        CHECK(stats->graphicsPipelinesCreated >= 21);
-        CHECK(stats->computePipelinesCreated == 7);
-        CHECK(stats->bindingLayoutsCreated >= 9);
+        // Every graphics variant, the mesh ones twice, and every compute variant (the four anti-aliasing variants
+        // included); no blit yet (headless).
+        CHECK(stats->graphicsPipelinesCreated >= 23);
+        CHECK(stats->computePipelinesCreated == 9);
+        CHECK(stats->bindingLayoutsCreated >= 11);
         CHECK(stats->commandListsSubmitted >= 1);   // the BRDF LUT bake
         CHECK(stats->draws >= 1);
     }

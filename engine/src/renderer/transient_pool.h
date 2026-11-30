@@ -2,6 +2,8 @@
 
 #include "renderer/framebuffer_cache.h"
 
+#include "conjure/renderer/limits.h"
+
 #include "conjure/core/types.h"
 #include "conjure/rhi/texture_format.h"
 
@@ -13,9 +15,9 @@
 // Pooled transient resources of the render graph (docs/design/02_renderer.md R3, 2.7). Textures are
 // bucketed by the hash of their description without the debug name, and a hash match is confirmed
 // with same_storage before an entry is reused; one texture is never handed out twice within a frame;
-// a texture unused for TRANSIENT_EVICTION_FRAMES frames is released at end_frame (and the framebuffer
-// cache drops the framebuffers that referenced it), and a bucket left empty is erased with it. No
-// aliasing.
+// a texture unused for longer than its eviction window (TRANSIENT_EVICTION_FRAMES single-sample,
+// TRANSIENT_MSAA_EVICTION_FRAMES multisampled) is released at end_frame (and the framebuffer cache
+// drops the framebuffers that referenced it), and a bucket left empty is erased with it. No aliasing.
 
 namespace conjure::renderer {
 
@@ -24,6 +26,7 @@ namespace conjure::renderer {
         u32 height = 1;
         u32 arraySize = 1;
         u32 mipLevels = 1;
+        u32 sampleCount = 1;                            // 1, 2, 4 or 8; above 1 only a single-mip 2D render target
         rhi::texture_format format = rhi::texture_format::RGBA8_UNORM;
         bool isRenderTarget = false;
         bool isUnorderedAccess = false;
@@ -39,6 +42,21 @@ namespace conjure::renderer {
         /// Equality without the debug name.
         /// </summary>
         [[nodiscard]] bool same_storage(const graph_texture_desc &other) const noexcept;
+
+        /// <summary>
+        /// True when sampleCount is above 1.
+        /// </summary>
+        [[nodiscard]] bool is_multisampled() const noexcept {
+            return sampleCount > 1;
+        }
+
+        /// <summary>
+        /// Why the device cannot create this description as a multisampled texture: a sample count other than
+        /// 1, 2, 4 or 8, or above 1 without isRenderTarget (a multisampled texture is a render or depth target)
+        /// or together with unordered access (it cannot be written by compute), mips, a cubemap or an array.
+        /// nullptr when the description is valid, as every description with sampleCount 1 is.
+        /// </summary>
+        [[nodiscard]] const char *multisample_problem() const noexcept;
     };
 
     struct graph_buffer_desc {
@@ -74,7 +92,8 @@ namespace conjure::renderer {
             std::unordered_map<u64, std::vector<pooled_buffer>> mBuffers = {};
             u32 mTexturesCreated = 0;
             u32 mBuffersCreated = 0;
-            u32 mEvictionFrames = 120;
+            u32 mEvictionFrames = TRANSIENT_EVICTION_FRAMES;
+            u32 mMsaaEvictionFrames = TRANSIENT_MSAA_EVICTION_FRAMES;
 
         public:
             transient_pool(nvrhi::IDevice &device, framebuffer_cache *framebuffers);
@@ -86,7 +105,9 @@ namespace conjure::renderer {
         public:
             /// <summary>
             /// A texture matching the description that is free this frame, created when none is.
-            /// Returns nullptr when the device refuses the description.
+            /// Returns nullptr, with an ERROR, when the device refuses the description, and asserts, then
+            /// returns nullptr with an ERROR, when the description has a multisample_problem() (without
+            /// asking the device).
             /// </summary>
             [[nodiscard]] nvrhi::ITexture *acquire(const graph_texture_desc &desc, u64 frameIndex);
 
@@ -96,7 +117,8 @@ namespace conjure::renderer {
             [[nodiscard]] nvrhi::IBuffer *acquire_buffer(const graph_buffer_desc &desc, u64 frameIndex);
 
             /// <summary>
-            /// Releases every in-use mark and evicts resources unused for the eviction window.
+            /// Releases every in-use mark and evicts resources unused for longer than their eviction window:
+            /// the MSAA window for multisampled textures, the other one for single-sample textures and buffers.
             /// </summary>
             void end_frame(u64 frameIndex);
 
@@ -109,6 +131,12 @@ namespace conjure::renderer {
             /// Textures currently pooled (in use or free).
             /// </summary>
             [[nodiscard]] u32 live_texture_count() const noexcept;
+
+            /// <summary>
+            /// Bytes of the multisampled textures currently pooled (in use or free): width x height x bytes
+            /// per pixel x samples of each, the MSAA memory the short eviction window bounds.
+            /// </summary>
+            [[nodiscard]] u64 live_multisampled_bytes() const noexcept;
 
             /// <summary>
             /// Texture and buffer buckets currently held; end_frame erases the ones it empties.
@@ -134,15 +162,26 @@ namespace conjure::renderer {
             }
 
             /// <summary>
-            /// Frames a resource may stay unused before eviction (TRANSIENT_EVICTION_FRAMES by default).
+            /// Frames a single-sample texture or a buffer may stay unused before eviction
+            /// (TRANSIENT_EVICTION_FRAMES by default).
             /// </summary>
             void set_eviction_frames(u32 frames) noexcept {
                 mEvictionFrames = frames;
             }
 
             /// <summary>
+            /// Frames a multisampled texture may stay unused before eviction (TRANSIENT_MSAA_EVICTION_FRAMES by
+            /// default).
+            /// </summary>
+            void set_msaa_eviction_frames(u32 frames) noexcept {
+                mMsaaEvictionFrames = frames;
+            }
+
+            /// <summary>
             /// The NVRHI description of a graph texture: keepInitialState with ShaderResource for
-            /// render targets and depth, UnorderedAccess for compute outputs.
+            /// render targets and depth, UnorderedAccess for compute outputs; Texture2DMS with the sample
+            /// count above one sample. Asserts when the description has a multisample_problem(), and then
+            /// still maps it field for field (acquire() never passes such a description to the device).
             /// </summary>
             [[nodiscard]] static nvrhi::TextureDesc to_nvrhi(const graph_texture_desc &desc);
 

@@ -425,6 +425,73 @@ TEST_SUITE("rhi/null_device") {
         CHECK(stats_of(*created).shadersCreated == 0);
     }
 
+    TEST_CASE("null_device - an armed graphics pipeline fault lets the counted calls through and refuses one") {
+        log_capture logs = {};
+        logs.allow_errors();
+        const std::unique_ptr<device> created = make_null_device();
+        nvrhi::IDevice &native = *created->native_device();
+        nvrhi::GraphicsPipelineDesc desc = {};
+        desc.VS = make_shader(native, nvrhi::ShaderType::Vertex);
+        REQUIRE(desc.VS != nullptr);
+        nvrhi::FramebufferInfo info = {};
+        info.addColorFormat(nvrhi::Format::RGBA8_UNORM);
+        nvrhi::ComputePipelineDesc computeDesc = {};
+        computeDesc.CS = make_shader(native, nvrhi::ShaderType::Compute);
+        REQUIRE(computeDesc.CS != nullptr);
+
+        created->inject_null_fault(null_fault::GRAPHICS_PIPELINE, 2);
+        // Neither a call refused for its own reason nor another kind of pipeline counts.
+        CHECK(native.createGraphicsPipeline(nvrhi::GraphicsPipelineDesc(), info) == nullptr);
+        CHECK(native.createComputePipeline(computeDesc) != nullptr);
+        CHECK(native.createGraphicsPipeline(desc, info) != nullptr);
+        CHECK(native.createGraphicsPipeline(desc, info) != nullptr);
+        CHECK(native.createGraphicsPipeline(desc, info) == nullptr);
+        // Disarmed by the refusal.
+        CHECK(native.createGraphicsPipeline(desc, info) != nullptr);
+
+        CHECK(logs.count(core::log_level::ERR) == 2);
+        CHECK(logs.contains(core::log_level::ERR, "refused by the injected null_fault::GRAPHICS_PIPELINE"));
+        CHECK_FALSE(created->is_lost());
+        CHECK(stats_of(*created).graphicsPipelinesCreated == 3);
+        CHECK(stats_of(*created).computePipelinesCreated == 1);
+    }
+
+    TEST_CASE("null_device - arming a fault replaces the armed one and the count applies to every fault") {
+        log_capture logs = {};
+        logs.allow_errors();
+        const std::unique_ptr<device> created = make_null_device();
+        nvrhi::IDevice &native = *created->native_device();
+        nvrhi::GraphicsPipelineDesc desc = {};
+        desc.VS = make_shader(native, nvrhi::ShaderType::Vertex);
+        REQUIRE(desc.VS != nullptr);
+        nvrhi::FramebufferInfo info = {};
+        info.addColorFormat(nvrhi::Format::RGBA8_UNORM);
+
+        SUBCASE("NONE disarms a counted fault") {
+            created->inject_null_fault(null_fault::GRAPHICS_PIPELINE, 1);
+            created->inject_null_fault(null_fault::NONE, 1);
+            for (u32 call = 0; call < 3; ++call) {
+                CAPTURE(call);
+                CHECK(native.createGraphicsPipeline(desc, info) != nullptr);
+            }
+            CHECK(logs.count(core::log_level::ERR) == 0);
+        }
+        SUBCASE("another fault replaces the armed one") {
+            created->inject_null_fault(null_fault::GRAPHICS_PIPELINE);
+            created->inject_null_fault(null_fault::WAIT_IDLE);
+            CHECK(native.createGraphicsPipeline(desc, info) != nullptr);
+            CHECK_FALSE(native.waitForIdle());
+            CHECK(native.waitForIdle());
+        }
+        SUBCASE("a counted WAIT_IDLE fails the wait after the counted ones, once") {
+            created->inject_null_fault(null_fault::WAIT_IDLE, 2);
+            CHECK(native.waitForIdle());
+            CHECK(native.waitForIdle());
+            CHECK_FALSE(native.waitForIdle());
+            CHECK(native.waitForIdle());
+        }
+    }
+
     TEST_CASE("null_device - 100 execute and garbage-collect cycles return increasing fences") {
         log_capture logs = {};
         const std::unique_ptr<device> created = make_null_device();

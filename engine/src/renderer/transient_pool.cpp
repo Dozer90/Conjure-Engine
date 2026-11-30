@@ -3,7 +3,9 @@
 #include "conjure/renderer/log_category.h"
 
 #include "rhi/texture_format_mapping.h"
+#include "conjure/core/assert.h"
 #include "conjure/core/hash.h"
+#include "conjure/rhi/texture_format.h"
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -13,6 +15,14 @@ namespace {
         for (u32 byteIndex = 0; byteIndex < 8; ++byteIndex) {
             hash = core::hash::fnv1a64_step(hash, static_cast<u8>(value >> (byteIndex * 8)));
         }
+    }
+
+    /// <summary>
+    /// The name a transient resource is created and reported under: its debug name, "transient" without one
+    /// (std::format must never see a null C string).
+    /// </summary>
+    [[nodiscard]] const char *display_name(const char *debugName) noexcept {
+        return debugName != nullptr ? debugName : "transient";
     }
 }
 
@@ -26,6 +36,7 @@ u64 graph_texture_desc::hash() const noexcept {
     hash_u64(value, height);
     hash_u64(value, arraySize);
     hash_u64(value, mipLevels);
+    hash_u64(value, sampleCount);
     hash_u64(value, static_cast<u64>(format));
     hash_u64(value, (isRenderTarget ? 1u : 0u) | (isUnorderedAccess ? 2u : 0u) | (isCubemap ? 4u : 0u));
     return value;
@@ -33,10 +44,34 @@ u64 graph_texture_desc::hash() const noexcept {
 
 bool graph_texture_desc::same_storage(const graph_texture_desc &other) const noexcept {
     return width == other.width && height == other.height && arraySize == other.arraySize
-      && mipLevels == other.mipLevels &&
-      format == other.format && isRenderTarget == other.isRenderTarget
-      && isUnorderedAccess == other.isUnorderedAccess &&
-      isCubemap == other.isCubemap;
+      && mipLevels == other.mipLevels && sampleCount == other.sampleCount && format == other.format
+      && isRenderTarget == other.isRenderTarget && isUnorderedAccess == other.isUnorderedAccess
+      && isCubemap == other.isCubemap;
+}
+
+const char *graph_texture_desc::multisample_problem() const noexcept {
+    if (sampleCount == 1) {
+        return nullptr;
+    }
+    if (sampleCount != 2 && sampleCount != 4 && sampleCount != 8) {
+        return "the sample count is not 1, 2, 4 or 8";
+    }
+    if (!isRenderTarget) {
+        return "a multisampled texture is a render or depth target";
+    }
+    if (isUnorderedAccess) {
+        return "a multisampled texture cannot have unordered access";
+    }
+    if (mipLevels != 1) {
+        return "a multisampled texture has one mip level";
+    }
+    if (isCubemap) {
+        return "a multisampled texture cannot be a cubemap";
+    }
+    if (arraySize != 1) {
+        return "a multisampled transient texture is not an array";
+    }
+    return nullptr;
 }
 
 u64 graph_buffer_desc::hash() const noexcept {
@@ -59,22 +94,35 @@ bool graph_buffer_desc::same_storage(const graph_buffer_desc &other) const noexc
 transient_pool::transient_pool(nvrhi::IDevice &device, framebuffer_cache *framebuffers) :
     mDevice(device),
     mFramebuffers(framebuffers),
-    mEvictionFrames(TRANSIENT_EVICTION_FRAMES) {}
+    mEvictionFrames(TRANSIENT_EVICTION_FRAMES),
+    mMsaaEvictionFrames(TRANSIENT_MSAA_EVICTION_FRAMES) {}
 
 transient_pool::~transient_pool() {}
 
 nvrhi::TextureDesc transient_pool::to_nvrhi(const graph_texture_desc &desc) {
+    const char *problem = desc.multisample_problem();
+    CONJURE_ASSERT(
+      problem == nullptr,
+      "transient texture '{}' with {} samples: {}",
+      display_name(desc.debugName),
+      desc.sampleCount,
+      problem != nullptr ? problem : ""
+    );
+
     nvrhi::TextureDesc textureDesc = {};
     textureDesc.width = desc.width;
     textureDesc.height = desc.height;
     textureDesc.arraySize = desc.arraySize;
     textureDesc.mipLevels = desc.mipLevels;
+    textureDesc.sampleCount = desc.sampleCount;
     textureDesc.format = rhi::to_nvrhi_format(desc.format);
-    textureDesc.debugName = desc.debugName != nullptr ? desc.debugName : "transient";
+    textureDesc.debugName = display_name(desc.debugName);
     textureDesc.isShaderResource = true;
     textureDesc.isRenderTarget = desc.isRenderTarget;
     textureDesc.isUAV = desc.isUnorderedAccess;
-    if (desc.isCubemap) {
+    if (desc.is_multisampled()) {
+        textureDesc.dimension = nvrhi::TextureDimension::Texture2DMS;
+    } else if (desc.isCubemap) {
         textureDesc.dimension = desc.arraySize > 6 ? nvrhi::TextureDimension::TextureCubeArray
           : nvrhi::TextureDimension::TextureCube;
     } else {
@@ -97,7 +145,7 @@ nvrhi::BufferDesc transient_pool::to_nvrhi(const graph_buffer_desc &desc) {
     bufferDesc.byteSize = desc.byteSize;
     bufferDesc.structStride = desc.structStride;
     bufferDesc.canHaveUAVs = desc.isUnorderedAccess;
-    bufferDesc.debugName = desc.debugName != nullptr ? desc.debugName : "transient";
+    bufferDesc.debugName = display_name(desc.debugName);
     bufferDesc.initialState = desc.isUnorderedAccess ? nvrhi::ResourceStates::UnorderedAccess
       : nvrhi::ResourceStates::ShaderResource;
     bufferDesc.keepInitialState = true;
@@ -105,6 +153,22 @@ nvrhi::BufferDesc transient_pool::to_nvrhi(const graph_buffer_desc &desc) {
 }
 
 nvrhi::ITexture *transient_pool::acquire(const graph_texture_desc &desc, u64 frameIndex) {
+    // An impossible multisampled description is a caller's mistake: refused before any bucket or device call,
+    // so no backend has to refuse it.
+    const char *problem = desc.multisample_problem();
+    if (problem != nullptr) {
+        const char *name = display_name(desc.debugName);
+        CONJURE_ASSERT(false, "transient_pool: texture '{}' with {} samples: {}", name, desc.sampleCount, problem);
+        CONJURE_LOG_ERROR(
+          LOG_RENDERER,
+          "transient_pool: refused texture '{}' with {} samples: {}",
+          name,
+          desc.sampleCount,
+          problem
+        );
+        return nullptr;
+    }
+
     std::vector<pooled_texture> &bucket = mTextures[desc.hash()];
     for (pooled_texture &entry : bucket) {
         // A 64-bit hash may collide: an entry of another description is never handed out.
@@ -121,10 +185,11 @@ nvrhi::ITexture *transient_pool::acquire(const graph_texture_desc &desc, u64 fra
     if (created == nullptr) {
         CONJURE_LOG_ERROR(
           LOG_RENDERER,
-          "transient_pool: the device refused texture '{}' ({}x{})",
-          desc.debugName,
+          "transient_pool: the device refused texture '{}' ({}x{}, {} samples)",
+          display_name(desc.debugName),
           desc.width,
-          desc.height
+          desc.height,
+          desc.sampleCount
         );
         return nullptr;
     }
@@ -154,7 +219,7 @@ nvrhi::IBuffer *transient_pool::acquire_buffer(const graph_buffer_desc &desc, u6
         CONJURE_LOG_ERROR(
           LOG_RENDERER,
           "transient_pool: the device refused buffer '{}' ({} bytes)",
-          desc.debugName,
+          display_name(desc.debugName),
           desc.byteSize
         );
         return nullptr;
@@ -175,8 +240,9 @@ void transient_pool::end_frame(u64 frameIndex) {
         std::vector<pooled_texture> &entries = bucket->second;
         for (auto iterator = entries.begin(); iterator != entries.end();) {
             iterator->inUse = false;
+            const u32 window = iterator->desc.is_multisampled() ? mMsaaEvictionFrames : mEvictionFrames;
             const bool stale = frameIndex >= iterator->lastUsedFrame
-              && frameIndex - iterator->lastUsedFrame > mEvictionFrames;
+              && frameIndex - iterator->lastUsedFrame > window;
             if (stale) {
                 if (mFramebuffers != nullptr) {
                     mFramebuffers->remove_texture(iterator->texture.Get());
@@ -230,4 +296,19 @@ u32 transient_pool::live_texture_count() const noexcept {
         count += static_cast<u32>(bucket.size());
     }
     return count;
+}
+
+u64 transient_pool::live_multisampled_bytes() const noexcept {
+    u64 bytes = 0;
+    for (const auto &[key, bucket] : mTextures) {
+        for (const pooled_texture &entry : bucket) {
+            if (!entry.desc.is_multisampled()) {
+                continue;
+            }
+            // A multisampled entry is a single 2D mip (multisample_problem refused anything else).
+            bytes += u64{entry.desc.width} * entry.desc.height * rhi::bytes_per_pixel(entry.desc.format)
+              * entry.desc.sampleCount;
+        }
+    }
+    return bytes;
 }

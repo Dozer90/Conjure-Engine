@@ -43,7 +43,9 @@ namespace conjure::rhi::null_backend {
             bool mRecordMarkerNames = false;    // guarded by mStatsMutex; armed by the first reset_stats()
             std::atomic<u64> mNextFenceValue = 1;
             std::atomic<u64> mNextVirtualAddress = 0x10000;    // fake GPU addresses, 64 KiB apart, never 0
-            std::atomic<null_fault> mPendingFault = null_fault::NONE;
+            // The armed null_fault in the low 8 bits, the matching calls still to let through above them: one word,
+            // so arming and consuming never see a fault with another fault's count.
+            std::atomic<u64> mPendingFault = 0;
             nvrhi::AftermathCrashDumpHelper mAftermathHelper = {};
 
         public:
@@ -78,13 +80,16 @@ namespace conjure::rhi::null_backend {
             void reset_stats();
 
             /// <summary>
-            /// Arms one failure (device::inject_null_fault); the next call that matches it reports the
-            /// failure and disarms. NONE disarms.
+            /// Arms one failure (device::inject_null_fault), replacing any armed one: the first
+            /// 'matchingCallsToSkip' calls that match it pass, the next one reports the failure and disarms.
+            /// NONE disarms.
             /// </summary>
-            void inject_fault(null_fault fault) noexcept;
+            void inject_fault(null_fault fault, u32 matchingCallsToSkip = 0) noexcept;
 
             /// <summary>
-            /// True, once, when 'fault' is the armed failure; disarms it.
+            /// Called by each operation 'fault' can fail. False while 'fault' is not the armed failure, and for
+            /// each of its matching calls still to let through (counting one down); true, once, for the call
+            /// that is to fail, which disarms it.
             /// </summary>
             [[nodiscard]] bool consume_fault(null_fault fault) noexcept;
 

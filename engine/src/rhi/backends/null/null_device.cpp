@@ -20,6 +20,8 @@ using namespace conjure::rhi::null_backend;
 
 namespace {
     constexpr u64 VIRTUAL_ADDRESS_ALIGNMENT = 64 * KIB;
+    constexpr u64 FAULT_KIND_MASK = 0xFF;      // null_fault is a u8
+    constexpr u32 FAULT_SKIP_SHIFT = 8;
 
     /// <summary>
     /// Bytes of a mip chain of one array slice, blocks rounded up, for the memory requirement queries.
@@ -74,14 +76,25 @@ void null_device::reset_stats() {
     mRecordMarkerNames = true;
 }
 
-void null_device::inject_fault(null_fault fault) noexcept {
-    mPendingFault.store(fault, std::memory_order_release);
+void null_device::inject_fault(null_fault fault, u32 matchingCallsToSkip) noexcept {
+    const u64 skip = fault == null_fault::NONE ? 0 : u64{matchingCallsToSkip};
+    mPendingFault.store((skip << FAULT_SKIP_SHIFT) | static_cast<u64>(fault), std::memory_order_release);
 }
 
 bool null_device::consume_fault(null_fault fault) noexcept {
-    null_fault expected = fault;
-    return fault != null_fault::NONE &&
-      mPendingFault.compare_exchange_strong(expected, null_fault::NONE, std::memory_order_acq_rel);
+    if (fault == null_fault::NONE) {
+        return false;
+    }
+    u64 armed = mPendingFault.load(std::memory_order_acquire);
+    while ((armed & FAULT_KIND_MASK) == static_cast<u64>(fault)) {
+        const u64 skip = armed >> FAULT_SKIP_SHIFT;
+        // One matching call let through counts the skip down; the call that fails disarms.
+        const u64 next = skip > 0 ? ((skip - 1) << FAULT_SKIP_SHIFT) | static_cast<u64>(fault) : 0;
+        if (mPendingFault.compare_exchange_weak(armed, next, std::memory_order_acq_rel, std::memory_order_acquire)) {
+            return skip == 0;
+        }
+    }
+    return false;
 }
 
 
@@ -450,6 +463,10 @@ nvrhi::GraphicsPipelineHandle null_device::createGraphicsPipeline(
 ) {
     if (desc.VS == nullptr) {
         report_error("createGraphicsPipeline: a vertex shader is required");
+        return nullptr;
+    }
+    if (consume_fault(null_fault::GRAPHICS_PIPELINE)) {
+        report_error("createGraphicsPipeline: refused by the injected null_fault::GRAPHICS_PIPELINE");
         return nullptr;
     }
     record([](null_device_stats &stats) {

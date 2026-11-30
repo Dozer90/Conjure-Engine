@@ -225,9 +225,9 @@ void device::simulate_device_loss() {
     mImpl->messages->message(nvrhi::MessageSeverity::Fatal, "device loss simulated by device::simulate_device_loss()");
 }
 
-void device::inject_null_fault(null_fault fault) {
+void device::inject_null_fault(null_fault fault, u32 matchingCallsToSkip) {
     null_backend::null_device *nullDevice = mImpl->backend->as_null();
     if (nullDevice != nullptr) {
-        nullDevice->inject_fault(fault);
+        nullDevice->inject_fault(fault, matchingCallsToSkip);
     }
 }

@@ -1126,6 +1126,7 @@ nav:
                   - "view_render_settings": handbook/engine/renderer/render-scene/view-render-settings.md
               - "render_settings.h":
                   - handbook/engine/renderer/render-settings.md
+                  - "anti_aliasing_settings": handbook/engine/renderer/render-settings/anti-aliasing-settings.md
                   - "environment_settings": handbook/engine/renderer/render-settings/environment-settings.md
                   - "post_process_settings": handbook/engine/renderer/render-settings/post-process-settings.md
                   - "render_defaults": handbook/engine/renderer/render-settings/render-defaults.md

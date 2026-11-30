@@ -7,6 +7,7 @@
 #include "conjure/core/reflect/type_info.h"
 #include "conjure/core/reflect/type_registry.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/rhi/backend.h"
 
 #include <cmath>
 #include <cstring>
@@ -21,6 +22,9 @@ namespace {
 
     constexpr std::string_view DEFAULTS_PATH = "rendering/defaults";
     constexpr usize GROUP_COUNT = static_cast<usize>(render_settings_group::COUNT);
+
+    // The anti-aliasing range is the set of counts the RHI reports devices by.
+    static_assert(MAX_MSAA_SAMPLE_COUNT == rhi::MSAA_SAMPLE_COUNT_MAX);
 
     /*---------------------------------------------------------------------------*/
     // sanitise helpers
@@ -614,6 +618,34 @@ std::string_view conjure::renderer::sanitise(ssao_settings &value) noexcept {
     return first;
 }
 
+std::string_view conjure::renderer::sanitise(anti_aliasing_settings &value) noexcept {
+    const anti_aliasing_settings defaults = {};
+    std::string_view first = {};
+
+    // The largest power of two at most the request, within [1, MAX_MSAA_SAMPLE_COUNT].
+    u32 rounded = 1;
+    while (rounded < MAX_MSAA_SAMPLE_COUNT && rounded * 2 <= value.msaaSampleCount) {
+        rounded *= 2;
+    }
+    if (rounded != value.msaaSampleCount) {
+        value.msaaSampleCount = rounded;
+        note_change(first, "msaa_sample_count");
+    }
+
+    sanitise_enum(first, "post", value.post, post_anti_aliasing::FXAA, defaults.post);
+    sanitise_float(first, "fxaa_subpixel", value.fxaaSubpixel, 0.0f, 1.0f, defaults.fxaaSubpixel);
+    return first;
+}
+
+u32 conjure::renderer::effective_msaa_sample_count(u32 requested, u32 supportedMask) noexcept {
+    for (u32 count = MAX_MSAA_SAMPLE_COUNT; count > 1; count /= 2) {
+        if (count <= requested && (supportedMask & count) != 0) {
+            return count;
+        }
+    }
+    return 1;
+}
+
 /*===========================================================================*/
 /*===========================================================================*/
 // project.json form
@@ -746,6 +778,18 @@ std::string_view conjure::renderer::to_string(agx_look value) noexcept {
         }
     }
     return "DEFAULT";
+}
+
+std::string_view conjure::renderer::to_string(post_anti_aliasing value) noexcept {
+    switch (value) {
+        case post_anti_aliasing::NONE: {
+            return "NONE";
+        }
+        case post_anti_aliasing::FXAA: {
+            return "FXAA";
+        }
+    }
+    return "NONE";
 }
 
 std::string_view conjure::renderer::to_string(render_settings_group value) noexcept {

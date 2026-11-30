@@ -31,13 +31,17 @@ namespace conjure::rhi {
     /// ACQUIRE_OUT_OF_DATE makes the next null swapchain acquire fail with rhi_error::OUT_OF_DATE and
     /// PRESENT_FAILED the next present with rhi_error::PRESENT_FAILED; neither marks the device lost
     /// or advances the back-buffer index, the way a real swapchain refuses without device loss.
+    /// GRAPHICS_PIPELINE makes the next createGraphicsPipeline return null and report an error, the way a
+    /// driver refuses a pipeline, without marking the device lost (a call the null device refuses for a
+    /// missing vertex shader does not count).
     /// </summary>
     enum class null_fault : u8 {
         NONE = 0,
         WAIT_IDLE,
         PRESENT,
         ACQUIRE_OUT_OF_DATE,
-        PRESENT_FAILED
+        PRESENT_FAILED,
+        GRAPHICS_PIPELINE
     };
 
     struct device_desc {
@@ -142,9 +146,10 @@ namespace conjure::rhi {
             void simulate_device_loss();
 
             /// <summary>
-            /// Arms one failure on the null backend (null_fault); the next matching call reports it and
-            /// disarms. NONE disarms without a failure. No effect on D3D12 and Vulkan.
+            /// Arms one failure on the null backend (null_fault): the first 'matchingCallsToSkip' calls that
+            /// match it succeed, the next one reports it and disarms. Arming replaces any failure still armed;
+            /// NONE disarms without a failure. No effect on D3D12 and Vulkan.
             /// </summary>
-            void inject_null_fault(null_fault fault);
+            void inject_null_fault(null_fault fault, u32 matchingCallsToSkip = 0);
     };
 }

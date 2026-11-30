@@ -63,7 +63,7 @@ class CONJURE_API shader_asset
 
 <div class="function-declaration" id="function-built-in-programs-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> std::span&lt;<span class="k">const</span> <a href="shader-program-desc.html">shader_program_desc</a>&gt; built_in_programs() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Every program the renderer loads, one entry per shader permutation: the pass programs (pipeline variants that differ only in render state share an entry), the blit and the Dear ImGui backend&#x27;s program. The ImGui entry is listed in every configuration but is loaded only by an editor build&#x27;s renderer created with enableImGui and a swapchain. The anti-aliasing programs (<code>light_cull_msaa</code>, <code>msaa_depth_resolve</code>, <code>msaa_hdr_resolve</code>, fxaa) are listed ahead of the pipelines that will load them, and the renderer does not load them yet.</p>
+<p>Every program the renderer loads, one entry per shader permutation: the pass programs (pipeline variants that differ only in render state share an entry), the blit and the Dear ImGui backend&#x27;s program. The ImGui entry is listed in every configuration but is loaded only by an editor build&#x27;s renderer created with enableImGui and a swapchain.</p>
 
 #### `desc` {#function-desc}
 

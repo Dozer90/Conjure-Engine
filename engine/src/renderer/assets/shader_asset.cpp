@@ -11,14 +11,14 @@ using namespace conjure::renderer;
 
 namespace {
     /// <summary>
-    /// Every shader permutation the renderer loads, plus four it does not load yet (below), as (name,
-    /// vertexEntry, pixelEntry, computeEntry, pixelDefines, vertexDefines). This is the list
-    /// pipeline_cache and imgui_renderer resolve their programs in (renderer/shader_program_loader.h;
-    /// design R18, code sweep F395), so an entry missing here fails renderer::create. The other list is
-    /// engine/shaders/CMakeLists.txt, which names what the build compiles: test_shader_asset holds the
-    /// two against each other. The last four are the anti-aliasing programs (MSAA light cull, depth and
-    /// HDR resolves, FXAA); they are listed ahead of the pipeline variants and passes that load them
-    /// (anti-aliasing design, lanes L3 and L4), so no pipeline resolves them yet.
+    /// Every shader permutation the renderer loads, as (name, vertexEntry, pixelEntry, computeEntry,
+    /// pixelDefines, vertexDefines). This is the list pipeline_cache and imgui_renderer resolve their
+    /// programs in (renderer/shader_program_loader.h; design R18, code sweep F395), so an entry missing
+    /// here fails renderer::create. The other list is engine/shaders/CMakeLists.txt, which names what the
+    /// build compiles: test_shader_asset holds the two against each other. The last four are the
+    /// anti-aliasing programs: the programs of the DEPTH_RESOLVE and FXAA graphics variants and of the
+    /// LIGHT_CULL_MSAA and MSAA_HDR_RESOLVE compute variants, which pipeline_cache creates at
+    /// renderer::create.
     /// </summary>
     const std::array<shader_program_desc, 26> &program_table() {
         static const std::array<shader_program_desc, 26> table = {{

@@ -8,10 +8,13 @@
 #include "conjure/renderer/sprite_batch.h"
 
 #include "rhi/texture_format_mapping.h"
+#include "conjure/core/assert.h"
 #include "conjure/core/error.h"
 
 #include <cstddef>
+#include <initializer_list>
 #include <string_view>
+#include <utility>
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -98,6 +101,10 @@ namespace {
                 return {"tonemap", "", ""};
             case graphics_variant::BRDF_LUT:
                 return {"ibl_brdf_lut", "", ""};
+            case graphics_variant::DEPTH_RESOLVE:
+                return {"msaa_depth_resolve", "", ""};
+            case graphics_variant::FXAA:
+                return {"fxaa", "", ""};
             case graphics_variant::COUNT:
                 break;
         }
@@ -120,6 +127,10 @@ namespace {
                 return {"bloom_down", "", ""};
             case compute_variant::BLOOM_UP:
                 return {"bloom_up", "", ""};
+            case compute_variant::LIGHT_CULL_MSAA:
+                return {"light_cull_msaa", "", ""};
+            case compute_variant::MSAA_HDR_RESOLVE:
+                return {"msaa_hdr_resolve", "", ""};
             case compute_variant::COUNT:
                 break;
         }
@@ -171,6 +182,10 @@ const char *conjure::renderer::to_string(graphics_variant variant) noexcept {
             return "TONEMAP";
         case graphics_variant::BRDF_LUT:
             return "BRDF_LUT";
+        case graphics_variant::DEPTH_RESOLVE:
+            return "DEPTH_RESOLVE";
+        case graphics_variant::FXAA:
+            return "FXAA";
         case graphics_variant::COUNT:
             break;
     }
@@ -193,6 +208,10 @@ const char *conjure::renderer::to_string(compute_variant variant) noexcept {
             return "BLOOM_DOWN";
         case compute_variant::BLOOM_UP:
             return "BLOOM_UP";
+        case compute_variant::LIGHT_CULL_MSAA:
+            return "LIGHT_CULL_MSAA";
+        case compute_variant::MSAA_HDR_RESOLVE:
+            return "MSAA_HDR_RESOLVE";
         case compute_variant::COUNT:
             break;
     }
@@ -207,16 +226,19 @@ pipeline_cache::pipeline_cache(create_tag) {}
 
 pipeline_cache::~pipeline_cache() {}
 
-nvrhi::FramebufferInfo pipeline_cache::framebuffer_info(graphics_variant variant) noexcept {
+nvrhi::FramebufferInfo pipeline_cache::framebuffer_info(graphics_variant variant, u32 sampleCount) noexcept {
     nvrhi::FramebufferInfo info = {};
+    info.sampleCount = sampleCount;
     switch (variant) {
         case graphics_variant::SHADOW_DEPTH:
         case graphics_variant::SHADOW_DEPTH_MASKED: {
             info.depthFormat = nvrhi::Format::D32;
             break;
         }
+        // The depth resolve writes the single-sample depth and view normals the prepass writes at 1x.
         case graphics_variant::DEPTH_PREPASS:
-        case graphics_variant::DEPTH_PREPASS_MASKED: {
+        case graphics_variant::DEPTH_PREPASS_MASKED:
+        case graphics_variant::DEPTH_RESOLVE: {
             info.addColorFormat(nvrhi::Format::RG16_SNORM);
             info.depthFormat = nvrhi::Format::D32;
             break;
@@ -233,7 +255,8 @@ nvrhi::FramebufferInfo pipeline_cache::framebuffer_info(graphics_variant variant
             break;
         }
         case graphics_variant::SCREEN_SPRITES:
-        case graphics_variant::TONEMAP: {
+        case graphics_variant::TONEMAP:
+        case graphics_variant::FXAA: {
             info.addColorFormat(nvrhi::Format::SRGBA8_UNORM);
             break;
         }
@@ -288,6 +311,7 @@ core::result<std::unique_ptr<pipeline_cache>> pipeline_cache::create(
       cache->mClearPixel,
       create_program_shader(device, shaders, clearProgram, nvrhi::ShaderType::Pixel)
     );
+    cache->mSampleCounts = 1;
     return cache;
 }
 
@@ -530,9 +554,16 @@ core::result<void> pipeline_cache::create_graphics(graphics_variant variant) {
             break;
         }
         case graphics_variant::TONEMAP:
-        case graphics_variant::BRDF_LUT: {
+        case graphics_variant::BRDF_LUT:
+        case graphics_variant::FXAA: {
             desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
             desc.renderState.depthStencilState = depth_state(false, false, nvrhi::ComparisonFunc::Always);
+            break;
+        }
+        case graphics_variant::DEPTH_RESOLVE: {
+            // Every covered pixel takes the depth the shader chose (SV_Depth): no test, writes on.
+            desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
+            desc.renderState.depthStencilState = depth_state(true, true, nvrhi::ComparisonFunc::Always);
             break;
         }
         case graphics_variant::COUNT: {
@@ -542,8 +573,10 @@ core::result<void> pipeline_cache::create_graphics(graphics_variant variant) {
 
     const nvrhi::FramebufferInfo info = framebuffer_info(variant);
     const usize index = static_cast<usize>(variant);
-    mGraphics[index] = mDevice->createGraphicsPipeline(desc, info);
-    if (mGraphics[index] == nullptr) {
+    graphics_set &single = mGraphics[0];
+    graphics_set &singleDoubleSided = mGraphicsDoubleSided[0];
+    single[index] = mDevice->createGraphicsPipeline(desc, info);
+    if (single[index] == nullptr) {
         return core::make_error(
           renderer_error::PIPELINE_CREATION_FAILED,
           "pipeline {} was refused by the device",
@@ -553,8 +586,8 @@ core::result<void> pipeline_cache::create_graphics(graphics_variant variant) {
     ++mPipelinesCreated;
     if (mesh) {
         desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
-        mGraphicsDoubleSided[index] = mDevice->createGraphicsPipeline(desc, info);
-        if (mGraphicsDoubleSided[index] == nullptr) {
+        singleDoubleSided[index] = mDevice->createGraphicsPipeline(desc, info);
+        if (singleDoubleSided[index] == nullptr) {
             return core::make_error(
               renderer_error::PIPELINE_CREATION_FAILED,
               "pipeline {} (double-sided) was refused by the device",
@@ -571,8 +604,13 @@ core::result<void> pipeline_cache::create_compute(compute_variant variant) {
     nvrhi::ComputePipelineDesc desc = {};
     CONJURE_TRY_ASSIGN(desc.CS, create_program_shader(*mDevice, *mShaders, program, nvrhi::ShaderType::Compute));
     switch (variant) {
-        case compute_variant::LIGHT_CULL: {
+        case compute_variant::LIGHT_CULL:
+        case compute_variant::LIGHT_CULL_MSAA: {
             desc.bindingLayouts.push_back(mLayouts->lightCull);
+            break;
+        }
+        case compute_variant::MSAA_HDR_RESOLVE: {
+            desc.bindingLayouts.push_back(mLayouts->msaaResolve);
             break;
         }
         case compute_variant::SSAO_GTAO: {
@@ -613,15 +651,110 @@ core::result<void> pipeline_cache::create_compute(compute_variant variant) {
     return core::result<void>();
 }
 
-nvrhi::IGraphicsPipeline *pipeline_cache::graphics(graphics_variant variant, bool doubleSided) const noexcept {
+nvrhi::IGraphicsPipeline *pipeline_cache::graphics(
+  graphics_variant variant,
+  bool doubleSided,
+  u32 sampleCount
+) const noexcept {
     if (variant >= graphics_variant::COUNT) {
         return nullptr;
     }
+    const usize slot = sample_count_slot(sampleCount);
+    if (slot >= SAMPLE_COUNT_SLOTS) {
+        return nullptr;
+    }
+    // Only the multisampled variants are stored in the slots above one sample; the others stay null there.
     const usize index = static_cast<usize>(variant);
     if (doubleSided && is_mesh_variant(variant)) {
-        return mGraphicsDoubleSided[index].Get();
+        return mGraphicsDoubleSided[slot][index].Get();
     }
-    return mGraphics[index].Get();
+    return mGraphics[slot][index].Get();
+}
+
+bool pipeline_cache::has_sample_count(u32 sampleCount) const noexcept {
+    if (sample_count_slot(sampleCount) >= SAMPLE_COUNT_SLOTS) {
+        return false;
+    }
+    return (mSampleCounts & sampleCount) != 0;
+}
+
+core::result<void> pipeline_cache::ensure_sample_count(u32 sampleCount) {
+    const usize slot = sample_count_slot(sampleCount);
+    if (slot >= SAMPLE_COUNT_SLOTS) {
+        return core::make_error(
+          core::error_code::INVALID_ARGUMENT,
+          "MSAA sample count {} is not 1, 2, 4 or 8",
+          sampleCount
+        );
+    }
+    if (has_sample_count(sampleCount)) {
+        return core::result<void>();
+    }
+
+    // Built aside and stored only when every pipeline of the count exists, so a refusal leaves no partial set.
+    graphics_set created = {};
+    graphics_set createdDoubleSided = {};
+    u32 createdCount = 0;
+    for (usize index = 0; index < GRAPHICS_COUNT; ++index) {
+        const graphics_variant variant = static_cast<graphics_variant>(index);
+        if (!is_multisampled_variant(variant)) {
+            continue;
+        }
+        const nvrhi::FramebufferInfo info = framebuffer_info(variant, sampleCount);
+        const bool mesh = is_mesh_variant(variant);
+        for (const bool doubleSided : {false, true}) {
+            if (doubleSided && !mesh) {
+                continue;
+            }
+            const nvrhi::GraphicsPipelineHandle &single = doubleSided ? mGraphicsDoubleSided[0][index]
+              : mGraphics[0][index];
+            // create() fails unless every single-sample pipeline of both cull modes exists, so a cache has them all.
+            CONJURE_ASSERT(single != nullptr, "pipeline {} has no single-sample pipeline", to_string(variant));
+            // The single-sample state as it is, plus multisample rasterisation: on D3D12 that turns the debug
+            // lines into quadrilateral lines covering samples, as Vulkan draws them; triangles are unaffected.
+            nvrhi::GraphicsPipelineDesc desc = single->getDesc();
+            desc.renderState.rasterState.multisampleEnable = true;
+            nvrhi::GraphicsPipelineHandle pipeline = mDevice->createGraphicsPipeline(desc, info);
+            if (pipeline == nullptr) {
+                return core::make_error(
+                  renderer_error::PIPELINE_CREATION_FAILED,
+                  "pipeline {}{} at {} samples was refused by the device",
+                  to_string(variant),
+                  doubleSided ? " (double-sided)" : "",
+                  sampleCount
+                );
+            }
+            graphics_set &target = doubleSided ? createdDoubleSided : created;
+            target[index] = std::move(pipeline);
+            ++createdCount;
+        }
+    }
+
+    mGraphics[slot] = std::move(created);
+    mGraphicsDoubleSided[slot] = std::move(createdDoubleSided);
+    mSampleCounts |= sampleCount;
+    mPipelinesCreated += createdCount;
+    return core::result<void>();
+}
+
+usize pipeline_cache::sample_count_slot(u32 sampleCount) noexcept {
+    switch (sampleCount) {
+        case 1: {
+            return 0;
+        }
+        case 2: {
+            return 1;
+        }
+        case 4: {
+            return 2;
+        }
+        case 8: {
+            return 3;
+        }
+        default: {
+            return SAMPLE_COUNT_SLOTS;
+        }
+    }
 }
 
 nvrhi::IComputePipeline *pipeline_cache::compute(compute_variant variant) const noexcept {
