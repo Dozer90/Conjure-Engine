@@ -40,9 +40,12 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <limits>
 #include <optional>
+#include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -108,6 +111,20 @@ namespace {
     }
 
     /// <summary>
+    /// Spells durations in seconds as milliseconds, in measurement order: "14.2 ms, 15.1 ms, 13.9 ms".
+    /// </summary>
+    [[nodiscard]] std::string milliseconds_text(std::span<const f64> seconds) {
+        std::ostringstream text = {};
+        for (usize index = 0; index < seconds.size(); ++index) {
+            if (index > 0) {
+                text << ", ";
+            }
+            text << seconds[index] * 1000.0 << " ms";
+        }
+        return text.str();
+    }
+
+    /// <summary>
     /// Runs one failing child case and asserts that it failed, with the text expected and without a second,
     /// bogus memory_guard failure behind it.
     /// </summary>
@@ -151,26 +168,44 @@ TEST_SUITE("testing/headless_engine") {
 
     TEST_CASE("headless_engine - construction stays under a regression ceiling") {
         // A regression ceiling 50x the 5 ms budget of 08_testing.md 8.2, not the budget itself: 14-26 ms is
-        // typical in Debug today and a loaded CI runner must not flake, so only a gross regression fails here.
-        // The precise budget belongs to a benchmark. The first start in a process also pays the warm-up
-        // (headless_engine.cpp), so the second one is timed.
+        // typical in Debug today, so only a gross regression fails here; the precise budget belongs to a
+        // benchmark. The first start in a process also pays the warm-up (headless_engine.cpp), so only the
+        // starts after it are timed, and the fastest of them is held to the ceiling (code sweep FT1): a start
+        // descheduled on a loaded machine slows some of them, a real regression slows every one. Three starts
+        // are always timed; while none of them is under the ceiling more are, up to ten, so a load spike that
+        // spans several starts passes once it ends and a regression still fails after ten slow starts. Each
+        // start and its shutdown run to completion on this thread before the next, and the loop polls for
+        // nothing another thread produces, so the count bounds it and no deadline is needed.
         constexpr f64 CONSTRUCTION_CEILING_SECONDS = 0.25;
+        constexpr usize MIN_TIMED_CONSTRUCTIONS = 3;
+        constexpr usize MAX_TIMED_CONSTRUCTIONS = 10;
         {
             const headless_engine warm(quiet_options());
         }
-        f64 seconds = 0.0;
-        {
+        // A fixed array: a growing container would allocate while a checked fixture is alive.
+        std::array<f64, MAX_TIMED_CONSTRUCTIONS> seconds = {};
+        usize timedCount = 0;
+        f64 fastestSeconds = std::numeric_limits<f64>::infinity();
+        for (usize start = 0; start < MAX_TIMED_CONSTRUCTIONS; ++start) {
+            if (start >= MIN_TIMED_CONSTRUCTIONS && fastestSeconds <= CONSTRUCTION_CEILING_SECONDS) {
+                break;
+            }
+            CAPTURE(start);
             const core::stopwatch watch = {};
             const headless_engine engine(quiet_options());
-            seconds = watch.elapsed_seconds();
+            seconds[start] = watch.elapsed_seconds();
+            fastestSeconds = std::min(fastestSeconds, seconds[start]);
+            timedCount = start + 1;
         }
+        const std::string timings = milliseconds_text(std::span<const f64>(seconds.data(), timedCount));
 
-        // Reported after the fixture: doctest keeps a message's text for the rest of the case.
-        MESSAGE("headless_engine construction took " << seconds * 1000.0 << " ms");
+        // Reported after the fixtures: doctest keeps a message's text for the rest of the case.
+        MESSAGE("headless_engine construction took " << timings);
         CHECK_MESSAGE(
-          seconds <= CONSTRUCTION_CEILING_SECONDS,
-          "headless_engine construction took " << seconds * 1000.0 << " ms, above the "
-            << CONSTRUCTION_CEILING_SECONDS * 1000.0 << " ms regression ceiling (budget 5 ms, 08_testing.md 8.2)"
+          fastestSeconds <= CONSTRUCTION_CEILING_SECONDS,
+          "the fastest of " << timedCount << " headless_engine constructions (" << timings << ") took "
+            << fastestSeconds * 1000.0 << " ms, above the " << CONSTRUCTION_CEILING_SECONDS * 1000.0
+            << " ms regression ceiling (budget 5 ms, 08_testing.md 8.2)"
         );
     }
 
