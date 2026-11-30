@@ -614,6 +614,80 @@ TEST_SUITE("renderer/gpu_resource_cache") {
         CHECK(logs.count(core::log_level::WARN) == 2);
     }
 
+    TEST_CASE("regression - real-window RW3: a null texture id is no texture, drawn white without a WARN") {
+        // An untextured sprite carries the null id. It warned "texture id 0 is stale or unknown" and
+        // counted as a fallback although white is exactly what it is meant to draw.
+        log_capture logs = {};
+        cache_fixture fixture(3);
+        // A live texture in slot 0: the null id (index 0, generation 0) must not alias it.
+        const gpu_texture_id live = fixture.cache->enqueue_texture(test_asset_id(1), big_texture(2));
+        static_cast<void>(fixture.flush());
+        REQUIRE(live.index == 0);
+        REQUIRE(fixture.cache->is_texture_ready(live));
+        fixture.cache->reset_counters();
+        gpu_texture_id none = {};
+        SUBCASE("the default id") {
+            none = gpu_texture_id();
+        }
+        SUBCASE("a generation-0 id with a non-zero index") {
+            none.index = 5;
+        }
+        CAPTURE(none.index);
+        REQUIRE_FALSE(none.is_valid());
+        const gpu_texture &white = fixture.cache->fallback_texture(material_texture::BASE_COLOUR);
+        for (u32 frame = 0; frame < 3; ++frame) {
+            CAPTURE(frame);
+            CHECK(&fixture.cache->resolve_texture(none) == &white);
+            static_cast<void>(fixture.flush());
+        }
+        CHECK(fixture.cache->resolve_texture(live).texture != white.texture);
+        CHECK(fixture.cache->fallbacks_used() == 0);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        CHECK(logs.count(core::log_level::DEBUG) == 0);
+    }
+
+    TEST_CASE("gpu_resource_cache - a stale or unknown texture id still warns once and counts as a fallback") {
+        log_capture logs = {};
+        cache_fixture fixture(3);
+        // A live texture holds slot 0, so the released id has index 1 and its WARN cannot be confused
+        // with one for the null id (index 0): the WARN text names only the index.
+        const gpu_texture_id live = fixture.cache->enqueue_texture(test_asset_id(1), big_texture(2));
+        const gpu_texture_id released = fixture.cache->enqueue_texture(test_asset_id(2), big_texture(2));
+        static_cast<void>(fixture.flush());
+        REQUIRE(live.index == 0);
+        REQUIRE(released.index == 1);
+        fixture.cache->release_texture(released, fixture.frame);
+        gpu_texture_id unknown = {};
+        unknown.index = 41;
+        unknown.generation = 3;
+        const gpu_texture &white = fixture.cache->fallback_texture(material_texture::BASE_COLOUR);
+        fixture.cache->reset_counters();
+        for (u32 pass = 0; pass < 2; ++pass) {
+            CAPTURE(pass);
+            CHECK(&fixture.cache->resolve_texture(released) == &white);
+            CHECK(&fixture.cache->resolve_texture(unknown) == &white);
+            CHECK(&fixture.cache->resolve_texture(gpu_texture_id()) == &white);
+        }
+        CHECK(fixture.cache->fallbacks_used() == 4);   // the null id counts in neither pass
+        CHECK(logs.count(core::log_level::WARN) == 2);   // once per stale or unknown id, none for the null id
+        CHECK(logs.contains(core::log_level::WARN, "texture id 1 is stale or unknown"));
+        CHECK(logs.contains(core::log_level::WARN, "texture id 41 is stale or unknown"));
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "texture id 0 is stale or unknown"));
+    }
+
+    TEST_CASE("gpu_resource_cache - null mesh, material and environment ids resolve to the fallback with a WARN") {
+        // Pins today's behaviour: the null-id rule covers textures only. The material line is also what
+        // an empty material slot of a mesh renderer gets at extraction; whether that should stay a
+        // magenta fallback with this WARN is an open owner question.
+        log_capture logs = {};
+        cache_fixture fixture(3);
+        CHECK(&fixture.cache->resolve_mesh(gpu_mesh_id()) == &fixture.cache->fallback_mesh());
+        CHECK(&fixture.cache->resolve_material(gpu_material_id()) == &fixture.cache->fallback_material());
+        CHECK(&fixture.cache->resolve_environment(gpu_environment_id()) == &fixture.cache->fallback_environment());
+        CHECK(fixture.cache->fallbacks_used() == 3);
+        CHECK(logs.count(core::log_level::WARN) == 3);
+    }
+
     TEST_CASE("gpu_resource_cache - a failed device build is logged as an error and counted in the report") {
         log_capture logs = {};
         logs.allow_errors();

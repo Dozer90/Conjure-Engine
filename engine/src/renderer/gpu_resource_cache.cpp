@@ -947,6 +947,12 @@ const gpu_mesh &gpu_resource_cache::resolve_mesh(gpu_mesh_id id) {
 }
 
 const gpu_texture &gpu_resource_cache::resolve_texture(gpu_texture_id id) {
+    // A null id means "no texture" (a sprite without one, or one whose texture asset is not uploaded):
+    // the white texture is what it draws, so it is neither a stale id to warn about nor a fallback to
+    // count. The fallbacks never change after create(), so they are read without the lock.
+    if (!id.is_valid()) {
+        return mFallbackTextures[0];
+    }
     const std::scoped_lock lock(mMutex);
     entry<gpu_texture> *record = live_entry(mTextures, id);
     if (record != nullptr && record->ready) {

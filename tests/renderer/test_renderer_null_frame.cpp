@@ -628,6 +628,50 @@ TEST_SUITE("renderer/null_frame") {
         CHECK_FALSE(fixture->stats().executed("ssao_gtao"));
     }
 
+    TEST_CASE("regression - real-window RW3: untextured sprites draw white with no stale-texture WARN") {
+        // A sprite component without a texture extracts to the null texture id. The editor logged
+        // "texture id 0 is stale or unknown; drawing the fallback" for it once, at its second frame.
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer();
+        const scene_assets assets = upload_assets(*fixture);
+        const render_target_id target = make_target(*fixture, math::uvec2(64, 64));
+        render_scene scene = {};
+        scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 6.0f), math::vec3(0.0f), target));
+        for (const sprite_space space : {sprite_space::WORLD, sprite_space::SCREEN}) {
+            sprite untextured = {};
+            untextured.space = space;
+            untextured.size = math::vec2(32.0f);
+            scene.sprites.push_back(untextured);
+            sprite textured = untextured;
+            textured.texture = assets.texture;
+            scene.sprites.push_back(textured);
+        }
+        for (u32 frame = 0; frame < 3; ++frame) {
+            CAPTURE(frame);
+            CONJURE_REQUIRE_OK(fixture->render(scene));
+            CHECK(fixture->stats().executed("world_sprites"));
+            CHECK(fixture->stats().executed("screen_sprites"));
+            CHECK(fixture->stats().spritesDrawn == 4);
+            CHECK(fixture->stats().fallbacksUsed == 0);
+        }
+        CHECK(logs.count(core::log_level::WARN) == 0);
+
+        // A texture id that was never issued is still a stale one: the fallback, counted every frame and
+        // WARNed about once.
+        gpu_texture_id unknown = {};
+        unknown.index = 999;
+        unknown.generation = 7;
+        scene.sprites[1].texture = unknown;
+        for (u32 frame = 0; frame < 2; ++frame) {
+            CAPTURE(frame);
+            CONJURE_REQUIRE_OK(fixture->render(scene));
+            CHECK(fixture->stats().spritesDrawn == 4);
+            CHECK(fixture->stats().fallbacksUsed == 1);   // the unknown id's run; untextured runs are not fallbacks
+        }
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.contains(core::log_level::WARN, "texture id 999 is stale or unknown"));
+    }
+
     TEST_CASE("null_frame - a non-sRGB target adds the blit and a viewport restricts the view") {
         headless_renderer fixture = make_headless_renderer();
         const scene_assets assets = upload_assets(*fixture);

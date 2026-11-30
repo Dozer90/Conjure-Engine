@@ -223,7 +223,15 @@ namespace conjure::renderer {
             /// <summary>
             /// The mirror, or the fallback for a stale, unknown or not ready id (a stale or unknown id
             /// WARNs once, a pending or failed one logs DEBUG once; fallbacks_used() is incremented).
-            /// Locks internally; the reference is valid until the next collect().
+            /// A null texture id (is_valid() false) is "no texture", not a stale id: resolve_texture
+            /// returns the white texture, fallback_texture(BASE_COLOUR), logs nothing and leaves
+            /// fallbacks_used() alone. Extraction gives the null id both to an untextured sprite and to
+            /// one whose texture asset has no live gpu texture yet (not uploaded, released or failed),
+            /// so the cache cannot report the latter. A null mesh, material or environment id still
+            /// resolves to the fallback with the WARN of an unknown id (the renderer resolves no null
+            /// environment and extraction no null mesh; extraction does leave an empty material slot
+            /// null, so such a submesh draws the magenta fallback with this WARN). Locks internally;
+            /// the reference is valid until the next collect().
             /// </summary>
             [[nodiscard]] const gpu_mesh &resolve_mesh(gpu_mesh_id id);
             [[nodiscard]] const gpu_texture &resolve_texture(gpu_texture_id id);
