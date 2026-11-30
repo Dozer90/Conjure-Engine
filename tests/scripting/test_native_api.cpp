@@ -69,10 +69,11 @@ TEST_SUITE("scripting/native_api") {
 
     TEST_CASE("native_entry_descriptors - the version 3 entries follow entity_get_tag_text") {
         // Entries are appended, never reordered: entity_get_tag_text (version 2) keeps its index after
-        // modules_name, and entity_spawn and the camera group (version 3) follow it, camera_world_to_screen last.
+        // modules_name, and entity_spawn, the camera group and render_resolve_settings (version 3) follow it,
+        // render_resolve_settings last.
         const std::span<const native_entry_descriptor> entries = native_entry_descriptors();
         REQUIRE(entries.size() == NATIVE_API_ENTRY_COUNT);
-        const usize tagText = NATIVE_API_ENTRY_COUNT - 6;
+        const usize tagText = NATIVE_API_ENTRY_COUNT - 7;
         CHECK(tagText == 126);
         CHECK(entries[tagText].group == "entity");
         CHECK(entries[tagText].name == "get_tag_text");
@@ -80,15 +81,16 @@ TEST_SUITE("scripting/native_api") {
         const usize getName = static_cast<usize>(find_native_entry("entity_get_name"));
         CHECK(entries[tagText].signature == entries[getName].signature);
         CHECK(offsetof(conjure_native_api, entity_get_tag_text) == 24 + tagText * sizeof(void *));
-        CHECK(find_native_entry("modules_name") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 7);
+        CHECK(find_native_entry("modules_name") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 8);
         CHECK(entries[tagText + 1].group == "entity");
         CHECK(entries[tagText + 1].name == "spawn");
         const native_entry_descriptor &last = entries[NATIVE_API_ENTRY_COUNT - 1];
-        CHECK(last.group == "camera");
-        CHECK(last.name == "world_to_screen");
+        CHECK(last.group == "render");
+        CHECK(last.name == "resolve_settings");
         CHECK(
-          offsetof(conjure_native_api, camera_world_to_screen) == 24 + (NATIVE_API_ENTRY_COUNT - 1) * sizeof(void *)
+          offsetof(conjure_native_api, render_resolve_settings) == 24 + (NATIVE_API_ENTRY_COUNT - 1) * sizeof(void *)
         );
+        CHECK(find_native_entry("camera_world_to_screen") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 2);
     }
 
     TEST_CASE("make_native_api - all entries are null before fill and the header is set") {
@@ -168,8 +170,9 @@ TEST_SUITE("scripting/native_api") {
         CHECK(find_native_entry("log_write") == 0);
         CHECK(find_native_entry("query_end") == static_cast<i32>(NATIVE_API_CORE_ENTRY_COUNT) - 1);
         CHECK(find_native_entry("transform_get_local") == static_cast<i32>(NATIVE_API_CORE_ENTRY_COUNT));
-        CHECK(find_native_entry("entity_get_tag_text") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 6);
-        CHECK(find_native_entry("camera_world_to_screen") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 1);
+        CHECK(find_native_entry("entity_get_tag_text") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 7);
+        CHECK(find_native_entry("camera_world_to_screen") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 2);
+        CHECK(find_native_entry("render_resolve_settings") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 1);
         CHECK(find_native_entry("physics_raycast") > 0);
         CHECK(find_native_entry("no_such_entry") == -1);
         CHECK(find_native_entry("") == -1);

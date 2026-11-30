@@ -1,7 +1,10 @@
 # conjure_bindings - the bindings-owned entries of the native scripting table, the counting thunks, the
 # marshalling rules and the subsystem that fills the table before the handshake (docs/design/15_bindings.md).
 # Depends publicly on scripting, scene, assets and engine; physics, audio and renderer (the camera group) compile
-# in under their CONJURE_WITH_* options (the stubs cover a compiled-out group); modules and platform stay private.
+# in under their CONJURE_WITH_* options (the stubs cover a compiled-out group); the render group is always built and
+# answers NOT_SUPPORTED itself without the renderer; modules and platform stay private. No configuration compiles
+# those no-renderer branches today: CONJURE_WITH_RENDERER OFF also drops rhi, and with it the engine and this module
+# (engine/src/rhi/CMakeLists.txt, engine/src/engine/CMakeLists.txt).
 
 if(NOT CONJURE_WITH_SCRIPTING OR NOT TARGET conjure::scripting OR NOT TARGET conjure::engine)
     message(STATUS "bindings: scripting or engine is not available, module skipped")
@@ -28,6 +31,7 @@ set(CONJURE_BINDINGS_SOURCES
     entries_input.cpp
     entries_modules.cpp
     entries_prefab.cpp
+    entries_render.cpp
     entries_scene.cpp
     entries_spawn.cpp
     entries_transform.cpp

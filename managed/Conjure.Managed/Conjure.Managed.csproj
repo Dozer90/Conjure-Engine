@@ -78,9 +78,11 @@
     <Compile Include="Api/Components/Physics/PhysicsMirrors.cs" />
     <Compile Include="Api/Components/Scene/SceneMirrors.cs" />
     <Compile Include="Api/Components/Renderer/RendererMirrors.cs" />
+    <Compile Include="Api/Components/Renderer/RenderSettingsMirrors.cs" />
     <Compile Include="Api/Camera.cs" />
     <Compile Include="Api/Entity.Spawn.cs" />
     <Compile Include="Api/Ray.cs" />
     <Compile Include="Api/Screen.cs" />
+    <Compile Include="Api/RenderSettings.cs" />
   </ItemGroup>
 </Project>

@@ -36,9 +36,12 @@
 #endif
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/components.h"
+    #include "conjure/renderer/render_scene.h"
+    #include "conjure/renderer/render_settings.h"
     #include "engine/subsystems/renderer_components.h"
 #endif
 
+#include <cctype>
 #include <charconv>
 #include <cstddef>
 #include <format>
@@ -84,6 +87,7 @@ namespace {
     constexpr std::string_view WORLD_AXIS_PROBE = "Conjure.TestScripts.WorldAxisProbe";
     constexpr std::string_view RESERVED_FACADE_PROBE = "Conjure.TestScripts.ReservedFacadeProbe";
     constexpr std::string_view RESERVED_PREFAB_DESTROY_PROBE = "Conjure.TestScripts.ReservedPrefabDestroyProbe";
+    constexpr std::string_view RENDER_SETTINGS_ERRORS_PROBE = "Conjure.TestScripts.RenderSettingsErrorsProbe";
     constexpr std::string_view LAMP_PREFAB_PATH = "assets://prefabs/lamp.prefab";
     constexpr std::string_view CLIP_PATH = "assets://audio/tone.wav";
     constexpr std::string_view OTHER_PREFAB_PATH = "assets://prefabs/other.prefab";
@@ -121,6 +125,30 @@ namespace {
         std::string name = {};
         u64 hash = 0;
     };
+
+    constexpr std::string_view RENDER_SETTINGS_LAYOUT_PROBE = "Conjure.TestScripts.RenderSettingsLayoutProbe";
+    constexpr std::string_view RENDER_SETTINGS_DEFAULTS_PROBE = "Conjure.TestScripts.RenderSettingsDefaultsProbe";
+    constexpr std::string_view RENDER_SETTINGS_OVERRIDE_PROBE = "Conjure.TestScripts.RenderSettingsOverrideProbe";
+
+    /// <summary>
+    /// A registered enum as RenderSettingsLayoutProbe prints its mirror: "name=size:enumerator=value,...;" with
+    /// each enumerator lower case and without underscores (ACES_FITTED and AcesFitted both give "acesfitted").
+    /// </summary>
+    [[nodiscard]] std::string native_enum_text(std::string_view registeredName) {
+        const core::reflect::enum_info *info = core::reflect::registry().find_enum(registeredName);
+        REQUIRE(info != nullptr);
+        std::string text = std::format("{}={}:", registeredName, info->underlyingSize);
+        for (usize index = 0; index < info->values.size(); ++index) {
+            std::string name = {};
+            for (const char letter : info->values[index].first) {
+                if (letter != '_') {
+                    name += static_cast<char>(std::tolower(static_cast<unsigned char>(letter)));
+                }
+            }
+            text += std::format("{}{}={}", index > 0 ? "," : "", name, info->values[index].second);
+        }
+        return text + ";";
+    }
 
     /// <summary>
     /// The pairs of a "name=hash;..." field (the hash in hex); a malformed pair fails the case.
@@ -406,19 +434,22 @@ TEST_SUITE("bindings/bindings_managed") {
         const ecs::entity entity = fixture.create("probe");
         const scripting::script_entry_id probe = fixture.attach(entity, MIRROR_PROBE);
         const i64 total = fixture.field_i64(probe, "Total");
-        // 21 scene, physics and audio mirrors, then Inactive, Sprite, CameraSettings and Light.
-        CHECK(total >= 25);
+        // 21 scene, physics and audio mirrors, then Inactive, Sprite, CameraSettings, Light, RenderSettingsData and
+        // PostProcessData.
+        CHECK(total >= 27);
         CHECK(fixture.field_i64(probe, "LocalTransformRead") == 1);
         CHECK(fixture.field_i64(probe, "RigidBodyAdded") == 1);
         // The probe entity carries no camera in either build.
         CHECK(fixture.field_i64(probe, "CameraExists") == 0);
         CHECK(logs.count(core::log_level::ERR) == 0);
 #if !defined(CONJURE_WITH_RENDERER) || !CONJURE_WITH_RENDERER
-        // Without the renderer its components are never registered: the three mirrors resolve to 0, the Sprite
+        // Without the renderer its components are never registered: the five mirrors resolve to 0, the Sprite
         // round trip throws, Camera.Exists stays false instead of throwing and the camera entries are stubs.
         MESSAGE("this build has no renderer: its mirrors must stay unresolved; the Sprite round trip is skipped");
-        CHECK(fixture.field_i64(probe, "Resolved") == total - 3);
-        CHECK(fixture.field_string(probe, "Unresolved") == "Sprite CameraSettings Light ");
+        CHECK(fixture.field_i64(probe, "Resolved") == total - 5);
+        CHECK(
+          fixture.field_string(probe, "Unresolved") == "Sprite CameraSettings Light RenderSettingsData PostProcessData "
+        );
         CHECK(fixture.field_string(probe, "Errors").starts_with("InvalidOperationException"));
         CHECK(fixture.field_string(probe, "MainRay") == "NotSupportedException");
 #else
@@ -536,6 +567,247 @@ TEST_SUITE("bindings/bindings_managed") {
             CHECK(mirror.hash != drifted.front().hash);
         }
         CHECK(shippedSeen);
+#endif
+    }
+
+    TEST_CASE(
+      "bindings_managed - the render settings component mirrors resolve with their native layout [dotnet]" *
+      doctest::timeout(120)
+    ) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+#if !defined(CONJURE_WITH_RENDERER) || !CONJURE_WITH_RENDERER
+        MESSAGE("this build has no renderer: RenderSettingsData and PostProcessData have no native component");
+#else
+        log_capture logs = {};
+        managed_fixture fixture = {};
+        const scripting::script_entry_id probe = fixture.attach(fixture.create("probe"), RENDER_SETTINGS_LAYOUT_PROBE);
+        CHECK(fixture.field_string(probe, "Errors").empty());
+        CHECK(fixture.field_i64(probe, "Ran") == 1);
+        // The top-level size and layout hash (B10) matched the registered components: their ids are not 0.
+        const ecs::component_registry &registry = *fixture.app().context().components;
+        const ecs::component_id settingsId = registry.id_of<renderer::render_settings_component>();
+        const ecs::component_id postProcessId = registry.id_of<renderer::post_process_component>();
+        REQUIRE(settingsId.is_valid());
+        REQUIRE(postProcessId.is_valid());
+        CHECK(fixture.field_i64(probe, "RenderSettingsDataId") == static_cast<i64>(settingsId.value));
+        CHECK(fixture.field_i64(probe, "PostProcessDataId") == static_cast<i64>(postProcessId.value));
+        CHECK(logs.count(core::log_level::ERR) == 0);
+#endif
+    }
+
+    TEST_CASE(
+      "bindings_managed - the nested render settings mirrors match the native layouts and enums [dotnet]" *
+      doctest::timeout(120)
+    ) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+#if !defined(CONJURE_WITH_RENDERER) || !CONJURE_WITH_RENDERER
+        MESSAGE("this build has no renderer: the settings structs and enums are not registered to compare with");
+#else
+        managed_fixture fixture = {};
+        const scripting::script_entry_id probe = fixture.attach(fixture.create("probe"), RENDER_SETTINGS_LAYOUT_PROBE);
+        CHECK(fixture.field_string(probe, "Errors").empty());
+        // A component's layout hash covers its top-level fields only (B10, unchanged): a nested struct that drifted
+        // keeps the component resolving, so each nested mirror is compared here, by its registered name.
+        const std::vector<struct_hash> structs = parse_struct_hashes(fixture.field_string(probe, "Structs"));
+        REQUIRE(structs.size() == 3);
+        CHECK(structs[0].name == "conjure.renderer.post_process_settings");
+        CHECK(structs[1].name == "conjure.renderer.shadow_settings");
+        CHECK(structs[2].name == "conjure.renderer.ssao_settings");
+        for (const struct_hash &mirror : structs) {
+            CAPTURE(mirror.name);
+            const core::reflect::type_info *native = core::reflect::registry().find(mirror.name);
+            REQUIRE(native != nullptr);
+            CHECK(native->layout_hash() == mirror.hash);
+        }
+        // Each mirrored enum: the underlying size and every enumerator, by name and value, in order.
+        const std::string expectedEnums = native_enum_text("conjure.renderer.exposure_mode")
+          + native_enum_text("conjure.renderer.tonemap_operator") + native_enum_text("conjure.renderer.agx_look")
+          + native_enum_text("conjure.renderer.shadow_filter");
+        CHECK(fixture.field_string(probe, "Enums") == expectedEnums);
+#endif
+    }
+
+    TEST_CASE(
+      "bindings_managed - each render settings mirror's Default is the native default and Resolve gives the project "
+      "defaults [dotnet]" *
+      doctest::timeout(120)
+    ) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+#if !defined(CONJURE_WITH_RENDERER) || !CONJURE_WITH_RENDERER
+        MESSAGE("this build has no renderer: there are no native settings components or project defaults to compare");
+#else
+        log_capture logs = {};
+        managed_fixture fixture = {};
+        renderer::render_defaults *defaults = fixture.app().context().renderDefaults;
+        REQUIRE(defaults != nullptr);
+        defaults->set(custom_render_defaults());
+        const ecs::entity settings = fixture.create("settings");
+        const ecs::entity postProcess = fixture.create("post_process");
+        const ecs::entity resolved = fixture.create("resolved");
+        const std::string entities = std::format(
+          R"({{"SettingsEntity":{},"PostProcessEntity":{},"ResolvedEntity":{}}})",
+          settings.to_u64(),
+          postProcess.to_u64(),
+          resolved.to_u64()
+        );
+        const scripting::script_entry_id probe =
+          fixture.attach(fixture.create("probe"), RENDER_SETTINGS_DEFAULTS_PROBE, 2, entities);
+        CHECK(fixture.field_string(probe, "Errors").empty());
+        CHECK(fixture.field_i64(probe, "Ran") == 1);
+        CHECK(fixture.field_string(probe, "Sources") == "Project,Project,Project");
+        CHECK(fixture.field_string(probe, "Flags") == "disabled=0 ambiguous=000");
+        const ecs::world &world = *fixture.app().context().world;
+        const renderer::render_settings_component *settingsComponent =
+          world.get<renderer::render_settings_component>(settings);
+        REQUIRE(settingsComponent != nullptr);
+        CHECK(*settingsComponent == renderer::render_settings_component{});
+        const renderer::post_process_component *postProcessComponent =
+          world.get<renderer::post_process_component>(postProcess);
+        REQUIRE(postProcessComponent != nullptr);
+        CHECK(*postProcessComponent == renderer::post_process_component{});
+        // What Resolve() returned before anything overrode a group: the live project defaults.
+        const renderer::render_settings_component *seen = world.get<renderer::render_settings_component>(resolved);
+        REQUIRE(seen != nullptr);
+        const renderer::render_settings expected = custom_render_defaults();
+        CHECK(seen->postProcess == expected.postProcess);
+        CHECK(seen->shadows == expected.shadows);
+        CHECK(seen->ssao == expected.ssao);
+        CHECK_FALSE(seen->overridePostProcess);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+#endif
+    }
+
+    TEST_CASE(
+      "bindings_managed - RenderSettings.Resolve reports the scene and camera layers of C# components [dotnet]" *
+      doctest::timeout(120)
+    ) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+#if !defined(CONJURE_WITH_RENDERER) || !CONJURE_WITH_RENDERER
+        MESSAGE("this build has no renderer: Resolve is NOT_SUPPORTED (the refusals case checks that)");
+#else
+        log_capture logs = {};
+        managed_fixture fixture = {};
+        ecs::world &world = *fixture.app().context().world;
+        const ecs::entity camera = fixture.create("camera");
+        CONJURE_REQUIRE_OK(world.add<renderer::camera_component>(camera, renderer::camera_component{}));
+        const ecs::entity noPostCamera = fixture.create("no_post_camera");
+        renderer::camera_component off = {};
+        off.postProcess = false;
+        CONJURE_REQUIRE_OK(world.add<renderer::camera_component>(noPostCamera, off));
+        const ecs::entity tieA = fixture.create("tie_a");
+        const ecs::entity tieB = fixture.create("tie_b");
+        const std::string entities = std::format(
+          R"({{"Camera":{},"NoPostCamera":{},"TieA":{},"TieB":{}}})",
+          camera.to_u64(),
+          noPostCamera.to_u64(),
+          tieA.to_u64(),
+          tieB.to_u64()
+        );
+        const scripting::script_entry_id probe =
+          fixture.attach(fixture.create("probe"), RENDER_SETTINGS_OVERRIDE_PROBE, 2, entities);
+        CHECK(fixture.field_string(probe, "Errors").empty());
+        CHECK(fixture.field_i64(probe, "Ran") == 1);
+
+        // SetComponent with only OverrideShadows: shadows come from the scene, post-process stays the project's.
+        CHECK(fixture.field_string(probe, "SceneSources") == "Project,Scene,Project");
+        CHECK(fixture.field_i64(probe, "SceneShadowDistance") == 40000);
+        CHECK(fixture.field_i64(probe, "ScenePostProcessUnchanged") == 1);
+
+        // AddComponent<PostProcessData> on a camera: its view takes the post-process group from the camera.
+        CHECK(fixture.field_string(probe, "CameraSources") == "Camera,Scene,Project");
+        CHECK(fixture.field_string(probe, "CameraFlags") == "disabled=0 ambiguous=000");
+        CHECK(fixture.field_i64(probe, "CameraExposureCompensation") == 2000);
+        CHECK(fixture.field_string(probe, "SceneAfterCameraSources") == "Project,Scene,Project");
+
+        // A camera with PostProcess off: the configured values come back with PostProcessDisabled.
+        CHECK(fixture.field_string(probe, "NoPostSources") == "Project,Scene,Camera");
+        CHECK(fixture.field_string(probe, "NoPostFlags") == "disabled=1 ambiguous=000");
+        CHECK(fixture.field_i64(probe, "NoPostSsaoRadius") == 2000);
+        CHECK(fixture.field_i64(probe, "NoPostBloomEnabled") == 1);
+
+        // The scene layer now overrides post-process too: the camera's group still wins, and clearing the camera's
+        // OverridePostProcess hands the group back to the scene.
+        CHECK(fixture.field_string(probe, "CameraOverSceneSources") == "Camera,Scene,Project");
+        CHECK(fixture.field_string(probe, "ClearedSources") == "Scene,Scene,Project");
+        CHECK(fixture.field_i64(probe, "ClearedBloomIntensity") == 300);
+
+        // The components the probe left, as the views of their cameras take them: make_camera_view is what the
+        // extraction calls for each camera. The extraction itself is not run here, because it needs a renderer and
+        // this headless fixture has none; the engine case named below runs it over a camera's post_process component.
+        MESSAGE(
+          "the extracted view is covered by engine.regression - code sweep W3-RS-L2 a camera's post_process component "
+          "reaches its view; this headless fixture has no renderer to extract with"
+        );
+        const auto viewOf = [&world](ecs::entity cameraEntity) {
+            const renderer::camera_component *cameraComponent = world.get<renderer::camera_component>(cameraEntity);
+            REQUIRE(cameraComponent != nullptr);
+            return renderer::make_camera_view(
+              *cameraComponent,
+              math::mat4(1.0f),
+              renderer::render_target_id{},
+              world.get<renderer::post_process_component>(cameraEntity)
+            );
+        };
+        // The AddComponent on NoPostCamera carries its ambient occlusion group into the view.
+        const renderer::post_process_component *noPost = world.get<renderer::post_process_component>(noPostCamera);
+        REQUIRE(noPost != nullptr);
+        CHECK_FALSE(noPost->overridePostProcess);
+        CHECK(noPost->overrideSsao);
+        CHECK(noPost->ssao.radius == 2.0f);
+        const renderer::render_view noPostView = viewOf(noPostCamera);
+        CHECK(noPostView.settingsOverride == renderer::view_settings_override_flags::SSAO);
+        CHECK(noPostView.ssao.radius == 2.0f);
+        CHECK(noPostView.flags == renderer::view_flags::NO_POST_PROCESS);
+        // The SetComponent that cleared OverridePostProcess on Camera changed only the flag: the group it set stays
+        // for the next time it is ticked, and the view has nothing to override.
+        const renderer::post_process_component *cleared = world.get<renderer::post_process_component>(camera);
+        REQUIRE(cleared != nullptr);
+        CHECK_FALSE(cleared->overridePostProcess);
+        CHECK_FALSE(cleared->overrideSsao);
+        CHECK(cleared->postProcess.exposureCompensation == 2.0f);
+        CHECK(viewOf(camera).settingsOverride == renderer::view_settings_override_flags::NONE);
+
+        // Two components at priority 3 tie on one group at a time: only that group's ambiguity flag is set (a swapped
+        // bit would show in the wrong place), and the lowest guid wins it.
+        const scene::guid *guidA = world.get<scene::guid>(tieA);
+        const scene::guid *guidB = world.get<scene::guid>(tieB);
+        REQUIRE(guidA != nullptr);
+        REQUIRE(guidB != nullptr);
+        const bool aWins = guidA->value < guidB->value;
+        CHECK(fixture.field_string(probe, "TiePostProcessSources") == "Scene,Scene,Project");
+        CHECK(fixture.field_string(probe, "TiePostProcessFlags") == "disabled=0 ambiguous=100");
+        CHECK(fixture.field_i64(probe, "TieBloomIntensity") == (aWins ? 500 : 750));
+        CHECK(fixture.field_string(probe, "TieShadowsSources") == "Scene,Scene,Project");
+        CHECK(fixture.field_string(probe, "TieShadowsFlags") == "disabled=0 ambiguous=010");
+        CHECK(fixture.field_i64(probe, "TieShadowDistance") == (aWins ? 30000 : 45000));
+        CHECK(fixture.field_string(probe, "TieSsaoSources") == "Scene,Scene,Scene");
+        CHECK(fixture.field_string(probe, "TieSsaoFlags") == "disabled=0 ambiguous=001");
+        CHECK(fixture.field_i64(probe, "TieSsaoRadius") == (aWins ? 500 : 750));
+        CHECK(logs.count(core::log_level::ERR) == 0);
+#endif
+    }
+
+    TEST_CASE(
+      "bindings_managed - RenderSettings.Resolve refuses a dead, null or non-camera entity and other threads "
+      "[dotnet]" *
+      doctest::timeout(120)
+    ) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_fixture fixture = {};
+        const scripting::script_entry_id probe = fixture.attach(fixture.create("probe"), RENDER_SETTINGS_ERRORS_PROBE);
+        CHECK(fixture.field_i64(probe, "Ran") == 1);
+        // The null entity and another thread are refused by C# before native is called.
+        CHECK(fixture.field_string(probe, "NullCamera") == "EntityNotAliveException");
+        CHECK(fixture.field_string(probe, "OffThread") == "InvalidOperationException");
+#if !defined(CONJURE_WITH_RENDERER) || !CONJURE_WITH_RENDERER
+        MESSAGE("this build has no renderer: every native call answers NOT_SUPPORTED");
+        CHECK(fixture.field_string(probe, "SceneLevel") == "NotSupportedException");
+        CHECK(fixture.field_string(probe, "DeadCamera") == "NotSupportedException");
+        CHECK(fixture.field_string(probe, "NotACamera") == "NotSupportedException");
+#else
+        CHECK(fixture.field_string(probe, "SceneLevel") == "none");
+        CHECK(fixture.field_string(probe, "DeadCamera") == "EntityNotAliveException");
+        CHECK(fixture.field_string(probe, "NotACamera") == "InvalidOperationException");
 #endif
     }
 

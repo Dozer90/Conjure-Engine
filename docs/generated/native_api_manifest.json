@@ -1,7 +1,7 @@
 {
-  "hash": "0xA9E2B0AC8F1DD13F",
+  "hash": "0x161BA7C7D8DEE78A",
   "version": 3,
-  "entryCount": 132,
+  "entryCount": 133,
   "coreEntryCount": 20,
   "entries": [
     {
@@ -2365,6 +2365,35 @@
         }
       ],
       "signature": "int32_t (uint64_t camera, const conjure_vec3 *world, conjure_vec3 *outScreenPixelsAndDepth)"
+    },
+    {
+      "index": 132,
+      "group": "render",
+      "name": "resolve_settings",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "camera"
+        },
+        {
+          "type": "void *",
+          "name": "outSettings"
+        },
+        {
+          "type": "int32_t",
+          "name": "size"
+        },
+        {
+          "type": "uint64_t",
+          "name": "layoutHash"
+        },
+        {
+          "type": "uint32_t *",
+          "name": "outSources"
+        }
+      ],
+      "signature": "int32_t (uint64_t camera, void *outSettings, int32_t size, uint64_t layoutHash, uint32_t *outSources)"
     }
   ],
   "records": [

@@ -8,8 +8,14 @@
 #include "conjure/bindings/native_api_entries.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/result.h"
+#include "conjure/engine/engine_context.h"
 #include "conjure/scripting/native_api.h"
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/renderer/render_settings.h"
+#endif
 
 #include <array>
 #include <cstdint>
@@ -19,9 +25,9 @@
 #include <string_view>
 
 // native_api_entries.h (docs/design/15_bindings.md 3.1, B2, B3, 3.6): the table is complete after every
-// fill, stubs answer NOT_SUPPORTED naming the entry, the eleven groups are exactly the documented ones, core
+// fill, stubs answer NOT_SUPPORTED naming the entry, the twelve groups are exactly the documented ones, core
 // slots are untouched, foreign slots are overridden or kept, the committed manifest matches the table, and the
-// version 3 table holds the wave 3 entries (GAP-CSHARP) in their place with their signatures.
+// version 3 table holds the wave 3 entries (GAP-CSHARP, GAP-RENDER-SETTINGS) in their place with their signatures.
 
 using namespace conjure;
 using namespace conjure::bindings;
@@ -141,11 +147,11 @@ TEST_SUITE("bindings/native_api_entries") {
         CHECK_FALSE(group_compiled("log"));
     }
 
-    TEST_CASE("native_api_entries - owned groups are exactly the documented eleven") {
+    TEST_CASE("native_api_entries - owned groups are exactly the documented twelve") {
         const std::set<std::string_view> groups = owned_groups();
         const std::set<std::string_view> expected = {
           "transform", "entity", "scene", "prefab", "physics", "audio", "input", "asset", "diagnostics", "modules",
-          "camera"
+          "camera", "render"
         };
         CHECK(groups == expected);
         CHECK(groups.size() == BINDINGS_GROUP_COUNT);
@@ -165,6 +171,8 @@ TEST_SUITE("bindings/native_api_entries") {
         CHECK(CONJURE_BINDINGS_OWNS_GROUP(entity) == 1);
         CHECK(CONJURE_BINDINGS_OWNS_GROUP(modules) == 1);
         CHECK(CONJURE_BINDINGS_OWNS_GROUP(camera) == 1);
+        CHECK(CONJURE_BINDINGS_OWNS_GROUP(render) == 1);
+        CHECK(CONJURE_BINDINGS_GROUP_COMPILED(render) == 1);
         CHECK(CONJURE_BINDINGS_OWNS_GROUP(log) == 0);
         CHECK(CONJURE_BINDINGS_OWNS_GROUP(query) == 0);
         // The five core entity entries stay scripting's.
@@ -275,16 +283,16 @@ TEST_SUITE("bindings/native_api_entries") {
         clear_last_error();
     }
 
-    TEST_CASE("native_api_entries - version 3 holds 132 entries and appends the wave 3 entries last") {
+    TEST_CASE("native_api_entries - version 3 holds 133 entries and appends the wave 3 entries last") {
         CHECK(CONJURE_NATIVE_API_VERSION == 3);
-        CHECK(NATIVE_FUNCTION_COUNT == 132);
+        CHECK(NATIVE_FUNCTION_COUNT == 133);
         CHECK(CONJURE_NATIVE_API_CORE_ENTRY_COUNT == 20);
         CHECK(scripting::compute_native_api_hash() == CONJURE_NATIVE_API_HASH);
 
-        // Appended after entity_get_tag_text, in this order; the camera group is a bindings group of its own.
-        constexpr std::array<std::string_view, 6> TAIL = {
+        // Appended after entity_get_tag_text, in this order; camera and render are bindings groups of their own.
+        constexpr std::array<std::string_view, 7> TAIL = {
           "entity_get_tag_text", "entity_spawn", "camera_main", "camera_screen_ray", "camera_screen_to_world",
-          "camera_world_to_screen"
+          "camera_world_to_screen", "render_resolve_settings"
         };
         for (usize offset = 0; offset < TAIL.size(); ++offset) {
             CAPTURE(offset);
@@ -296,8 +304,9 @@ TEST_SUITE("bindings/native_api_entries") {
         }
         CHECK(native_entry_descriptor_of(native_function_id::entity_spawn).group == "entity");
         CHECK(native_entry_descriptor_of(native_function_id::camera_main).group == "camera");
+        CHECK(native_entry_descriptor_of(native_function_id::render_resolve_settings).group == "render");
 
-        // The signatures the generator normalised: the three entries changed in place and the five new ones.
+        // The signatures the generator normalised: the three entries changed in place and the six new ones.
         CHECK(
           native_entry_descriptor_of(native_function_id::query_begin).signature
           == "int32_t (const uint32_t *ids, int32_t count, const uint32_t *withoutIds, int32_t withoutCount, "
@@ -331,6 +340,36 @@ TEST_SUITE("bindings/native_api_entries") {
           native_entry_descriptor_of(native_function_id::camera_world_to_screen).signature
           == "int32_t (uint64_t camera, const conjure_vec3 *world, conjure_vec3 *outScreenPixelsAndDepth)"
         );
+        CHECK(
+          native_entry_descriptor_of(native_function_id::render_resolve_settings).signature
+          == "int32_t (uint64_t camera, void *outSettings, int32_t size, uint64_t layoutHash, uint32_t *outSources)"
+        );
+    }
+
+    TEST_CASE("native_api_entries - the render group is always compiled and needs the world only") {
+        // Without the renderer the group is still built: its entry answers NOT_SUPPORTED itself, as it does while
+        // the context holds no project rendering defaults. test_render_bindings.cpp runs the second; no
+        // configuration builds the bindings without the renderer today (the engine needs rhi), so the first is
+        // compiled nowhere.
+        CHECK(group_compiled("render"));
+        CHECK_FALSE(group_available("render", binding_context{}));
+        bare_fixture fixture = {};
+        CHECK(group_available("render", fixture.context));
+        CHECK(is_implementation_installed(fixture.api(), native_function_id::render_resolve_settings));
+        binding_context noScenes = fixture.context;
+        noScenes.scenes = nullptr;
+        CHECK(group_available("render", noScenes));
+        binding_context noWorld = fixture.context;
+        noWorld.world = nullptr;
+        CHECK_FALSE(group_available("render", noWorld));
+        // from() copies the live defaults the renderer subsystem publishes (null until it publishes them).
+        engine::engine_context engineContext = {};
+        CHECK(binding_context::from(engineContext).renderDefaults == nullptr);
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        renderer::render_defaults defaults = {};
+        engineContext.renderDefaults = &defaults;
+        CHECK(binding_context::from(engineContext).renderDefaults == &defaults);
+#endif
     }
 
     TEST_CASE("native_api_entries - the camera group needs the world and the scenes and follows the renderer") {

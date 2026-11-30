@@ -133,6 +133,11 @@ namespace {
         if (group == "modules") {
             return context.modules != nullptr;
         }
+        if (group == "render") {
+            // The entry itself answers NOT_SUPPORTED while no renderer subsystem publishes renderDefaults (and in a
+            // build without the renderer).
+            return context.world != nullptr;
+        }
         return false;
     }
 }
@@ -158,6 +163,7 @@ binding_context binding_context::from(const engine::engine_context &context) noe
     result.scripting = context.scripting;
     result.stats = context.stats;
     result.time = context.time;
+    result.renderDefaults = context.renderDefaults;
     return result;
 }
 
@@ -185,7 +191,7 @@ bool conjure::bindings::group_compiled(std::string_view group) noexcept {
         return CONJURE_BINDINGS_GROUP_COMPILED(camera) == 1;
     }
     return group == "transform" || group == "entity" || group == "scene" || group == "prefab" || group == "input"
-      || group == "asset" || group == "diagnostics" || group == "modules";
+      || group == "asset" || group == "diagnostics" || group == "modules" || group == "render";
 }
 
 

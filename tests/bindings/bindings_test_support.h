@@ -48,6 +48,9 @@
 #if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
     #include "conjure/audio/audio_engine.h"
 #endif
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/renderer/render_settings.h"
+#endif
 
 #include <array>
 #include <cstddef>
@@ -70,6 +73,13 @@ namespace bindings_test {
     /// The conjure_uuid of a core::uuid.
     /// </summary>
     [[nodiscard]] conjure_uuid uuid_of(const conjure::core::uuid &value) noexcept;
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    /// <summary>
+    /// Project defaults that differ from the engine defaults in every group.
+    /// </summary>
+    [[nodiscard]] conjure::renderer::render_settings custom_render_defaults() noexcept;
+#endif
 
     /// <summary>
     /// A UTF-8 string argument pair for the entries taking (const char *, int32_t).

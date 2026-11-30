@@ -10,8 +10,8 @@
 // CONJURE_NATIVE_API_FOR_EACH_RECORD_LINE(X) invokes X("<line>") per record line in header order:
 // compute_native_api_hash() folds them after the entries.
 
-#define CONJURE_NATIVE_API_HASH 0xA9E2B0AC8F1DD13Full
-#define CONJURE_NATIVE_API_ENTRY_COUNT 132
+#define CONJURE_NATIVE_API_HASH 0x161BA7C7D8DEE78Aull
+#define CONJURE_NATIVE_API_ENTRY_COUNT 133
 #define CONJURE_NATIVE_API_CORE_ENTRY_COUNT 20
 #define CONJURE_NATIVE_API_RECORD_LINE_COUNT 260
 
@@ -164,6 +164,8 @@
       "*outWorld)") \
     X(camera, world_to_screen, "int32_t (uint64_t camera, const conjure_vec3 *world, conjure_vec3 " \
       "*outScreenPixelsAndDepth)") \
+    X(render, resolve_settings, "int32_t (uint64_t camera, void *outSettings, int32_t size, uint64_t layoutHash, " \
+      "uint32_t *outSources)") \
     /* end of table */
 
 // X(group, name, return, (arguments)) per entry in table order: the typed form the bindings' filtered
@@ -318,9 +320,11 @@
       (uint64_t camera, const conjure_vec3 *screenPixelsAndDepth, conjure_vec3 *outWorld)) \
     X(camera, world_to_screen, int32_t, \
       (uint64_t camera, const conjure_vec3 *world, conjure_vec3 *outScreenPixelsAndDepth)) \
+    X(render, resolve_settings, int32_t, \
+      (uint64_t camera, void *outSettings, int32_t size, uint64_t layoutHash, uint32_t *outSources)) \
     /* end of table */
 
-// The same for the entries after the bindings marker only (the eleven bindings groups, R26/R64).
+// The same for the entries after the bindings marker only (the twelve bindings groups, R26/R64).
 #define CONJURE_NATIVE_API_FOR_EACH_BINDINGS_ENTRY(X) \
     X(transform, get_local, int32_t, (uint64_t entity, conjure_transform *out)) \
     X(transform, set_local, int32_t, (uint64_t entity, const conjure_transform *value)) \
@@ -449,6 +453,8 @@
       (uint64_t camera, const conjure_vec3 *screenPixelsAndDepth, conjure_vec3 *outWorld)) \
     X(camera, world_to_screen, int32_t, \
       (uint64_t camera, const conjure_vec3 *world, conjure_vec3 *outScreenPixelsAndDepth)) \
+    X(render, resolve_settings, int32_t, \
+      (uint64_t camera, void *outSettings, int32_t size, uint64_t layoutHash, uint32_t *outSources)) \
     /* end of table */
 
 // X("<line>") per hashed line of the conjure_* records and enumerations of native_api.h

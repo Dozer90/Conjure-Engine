@@ -28,6 +28,7 @@ set(CONJURE_BINDINGS_TEST_SOURCES
     test_modules_bindings.cpp
     test_native_api_entries.cpp
     test_prefab_scene_bindings.cpp
+    test_render_bindings.cpp
     test_span_scope_routing.cpp
     test_spawn_managed.cpp
     test_transform_bindings.cpp

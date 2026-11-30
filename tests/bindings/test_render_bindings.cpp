@@ -1,0 +1,592 @@
+#include "conjure/testing/doctest.h"
+
+#include "bindings_test_support.h"
+
+#include "conjure/bindings/bindings_error.h"
+#include "conjure/bindings/native_api_entries.h"
+#include "conjure/core/platform_detect.h"
+#include "conjure/core/types.h"
+#include "conjure/scripting/native_api.h"
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/testing/assert_capture.h"
+
+    #include "conjure/bindings/call_counters.h"
+    #include "conjure/core/jobs/dedicated_thread.h"
+    #include "conjure/core/reflect/type_info.h"
+    #include "conjure/core/reflect/type_registry.h"
+    #include "conjure/core/uuid.h"
+    #include "conjure/renderer/components.h"
+    #include "conjure/renderer/render_settings.h"
+    #include "conjure/scene/components.h"
+    #include "conjure/scene/scene.h"
+    #include "engine/subsystems/renderer_components.h"
+
+    #include <stop_token>
+    #include <string_view>
+#endif
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+// render_* (wave 3 GAP-RENDER-SETTINGS 3.5, 8): render_resolve_settings resolves the project defaults, the scene's
+// render_settings winners per group and a camera's post_process groups and postProcess switch into one
+// render_settings_component image (priority 0, every override flag set), with each group's source in two bits from
+// bit 0, postProcessDisabled at bit 8 and the scene layer's ambiguity from bit 9; bits 6-7 and 12 stay 0 (the
+// anti-aliasing group's). Every refusal leaves both outputs as they were, NOT_SUPPORTED without the project defaults
+// included. No configuration builds the bindings without the renderer today (the engine needs rhi), so the case of
+// the -NOT_SUPPORTED body of such a build is compiled and run nowhere yet.
+
+using namespace conjure;
+using namespace conjure::bindings;
+using namespace conjure::testing;
+using namespace bindings_test;
+
+namespace {
+
+    constexpr int32_t NOT_SUPPORTED = to_status(bindings_error::NOT_SUPPORTED);
+    // What a refusal must leave in the outputs: the image bytes and the sources word the caller seeded.
+    constexpr std::byte SENTINEL_BYTE = std::byte{0x5A};
+    constexpr u32 SENTINEL_SOURCES = 0xA5A5A5A5u;
+
+    /// <summary>
+    /// Checks that a refused call left 'image' and 'sources' at the sentinels; names the first byte written.
+    /// </summary>
+    void check_untouched(std::span<const std::byte> image, u32 sources) {
+        const auto written = std::ranges::find_if(image, [](std::byte value) {
+            return value != SENTINEL_BYTE;
+        });
+        const usize firstWritten = static_cast<usize>(written - image.begin());
+        CAPTURE(firstWritten);
+        CHECK(written == image.end());
+        CHECK(sources == SENTINEL_SOURCES);
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    constexpr u32 RESERVED_AA_BITS = (3u << 6) | (1u << 12);
+    constexpr int32_t INVALID_ARGUMENT = to_status(bindings_error::INVALID_ARGUMENT);
+    constexpr u32 POST_PROCESS_DISABLED = 1u << 8;
+    constexpr u32 POST_PROCESS_AMBIGUOUS = 1u << 9;
+    constexpr u32 SHADOWS_AMBIGUOUS = 1u << 10;
+    constexpr u32 SSAO_AMBIGUOUS = 1u << 11;
+    constexpr u32 SOURCE_PROJECT = static_cast<u32>(renderer::render_settings_source::PROJECT);
+    constexpr u32 SOURCE_SCENE = static_cast<u32>(renderer::render_settings_source::SCENE);
+    constexpr u32 SOURCE_CAMERA = static_cast<u32>(renderer::render_settings_source::CAMERA);
+
+    /// <summary>
+    /// The source of one group in an outSources word.
+    /// </summary>
+    [[nodiscard]] u32 source_of(u32 sources, renderer::render_settings_group group) noexcept {
+        return (sources >> (static_cast<u32>(group) * 2u)) & 3u;
+    }
+
+    /// <summary>
+    /// The sources word of three groups (post-process, shadows, SSAO) with no flag set.
+    /// </summary>
+    [[nodiscard]] constexpr u32 sources_word(u32 postProcess, u32 shadows, u32 ssao) noexcept {
+        return postProcess | (shadows << 2u) | (ssao << 4u);
+    }
+
+    /// <summary>
+    /// bare_fixture with the renderer's camera, render_settings and post_process components registered, as the
+    /// engine's renderer subsystem registers them, and live project defaults (custom_render_defaults) in the context.
+    /// </summary>
+    struct render_fixture {
+        bare_fixture base = {};
+        renderer::render_defaults defaults = {};
+
+        render_fixture() {
+            CONJURE_REQUIRE_OK(renderer::register_components(core::reflect::registry()));
+            CONJURE_REQUIRE_OK(base.registry.register_component<renderer::camera_component>());
+            CONJURE_REQUIRE_OK(base.registry.register_component<renderer::render_settings_component>());
+            CONJURE_REQUIRE_OK(base.registry.register_component<renderer::post_process_component>());
+            defaults.set(custom_render_defaults());
+            base.context.renderDefaults = &defaults;
+            base.fill();
+        }
+
+        [[nodiscard]] conjure_native_api &api() noexcept {
+            return base.api();
+        }
+
+        /// <summary>
+        /// A scene entity carrying 'settings'.
+        /// </summary>
+        [[nodiscard]] ecs::entity add_settings(
+          std::string_view name,
+          const renderer::render_settings_component &settings
+        ) {
+            const ecs::entity entity = base.create(name);
+            CONJURE_REQUIRE_OK(base.world.add<renderer::render_settings_component>(entity, settings));
+            return entity;
+        }
+
+        /// <summary>
+        /// A scene entity carrying 'camera'.
+        /// </summary>
+        [[nodiscard]] ecs::entity add_camera(std::string_view name, const renderer::camera_component &camera = {}) {
+            const ecs::entity entity = base.create(name);
+            CONJURE_REQUIRE_OK(base.world.add<renderer::camera_component>(entity, camera));
+            return entity;
+        }
+    };
+
+    /// <summary>
+    /// What one call returned and wrote.
+    /// </summary>
+    struct resolution {
+        int32_t status = 0;
+        renderer::render_settings_component image = {};
+        u32 sources = 0;
+    };
+
+    /// <summary>
+    /// render_resolve_settings with the native component's size and layout hash.
+    /// </summary>
+    [[nodiscard]] resolution resolve(conjure_native_api &api, u64 camera = 0) {
+        resolution result = {};
+        const core::reflect::type_info *info = core::reflect::type_info_of<renderer::render_settings_component>();
+        REQUIRE(info != nullptr);
+        result.status = api.render_resolve_settings(
+          camera,
+          &result.image,
+          static_cast<int32_t>(sizeof(renderer::render_settings_component)),
+          info->layout_hash(),
+          &result.sources
+        );
+        return result;
+    }
+
+    /// <summary>
+    /// What one refused call left in outputs seeded with the sentinels.
+    /// </summary>
+    struct refusal {
+        int32_t status = 0;
+        std::array<std::byte, sizeof(renderer::render_settings_component)> image = {};
+        u32 sources = SENTINEL_SOURCES;
+    };
+
+    /// <summary>
+    /// render_resolve_settings, as resolve() calls it, into outputs that hold the sentinels.
+    /// </summary>
+    [[nodiscard]] refusal resolve_refused(conjure_native_api &api, u64 camera) {
+        refusal result = {};
+        result.image.fill(SENTINEL_BYTE);
+        const core::reflect::type_info *info = core::reflect::type_info_of<renderer::render_settings_component>();
+        REQUIRE(info != nullptr);
+        result.status = api.render_resolve_settings(
+          camera,
+          result.image.data(),
+          static_cast<int32_t>(result.image.size()),
+          info->layout_hash(),
+          &result.sources
+        );
+        return result;
+    }
+
+    /// <summary>
+    /// Checks the fixed part of every image: priority 0, every override flag set, no reserved bit.
+    /// </summary>
+    void check_image_frame(const resolution &result) {
+        CHECK(result.status == 0);
+        CHECK(result.image.priority == 0);
+        CHECK(result.image.overridePostProcess);
+        CHECK(result.image.overrideShadows);
+        CHECK(result.image.overrideSsao);
+        CHECK((result.sources & RESERVED_AA_BITS) == 0u);
+    }
+#endif
+}
+
+TEST_SUITE("bindings/render_bindings") {
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+
+    TEST_CASE("render_resolve_settings - the scene level without components is the project defaults") {
+        render_fixture fixture = {};
+        const resolution result = resolve(fixture.api());
+        check_image_frame(result);
+        CHECK(result.sources == sources_word(SOURCE_PROJECT, SOURCE_PROJECT, SOURCE_PROJECT));
+        const renderer::render_settings expected = custom_render_defaults();
+        CHECK(result.image.postProcess == expected.postProcess);
+        CHECK(result.image.shadows == expected.shadows);
+        CHECK(result.image.ssao == expected.ssao);
+        CHECK(call_count(native_function_id::render_resolve_settings) == 1);
+        CHECK(last_error_code() == bindings_error::NONE);
+    }
+
+    TEST_CASE("render_resolve_settings - the live project defaults are read at every call") {
+        render_fixture fixture = {};
+        const resolution before = resolve(fixture.api());
+        check_image_frame(before);
+        CHECK(before.image.ssao.enabled);
+        // Changed after a call, as the editor's project settings change them: the next call sees the change.
+        renderer::render_settings changed = custom_render_defaults();
+        changed.ssao.enabled = false;
+        fixture.defaults.set(changed);
+        const resolution after = resolve(fixture.api());
+        check_image_frame(after);
+        CHECK_FALSE(after.image.ssao.enabled);
+        CHECK(after.image.ssao.radius == 0.75f);
+    }
+
+    TEST_CASE("render_resolve_settings - each group takes its own scene winner") {
+        render_fixture fixture = {};
+        renderer::render_settings_component mood = {};
+        mood.overridePostProcess = true;
+        mood.postProcess.bloomIntensity = 0.5f;
+        static_cast<void>(fixture.add_settings("mood", mood));
+        renderer::render_settings_component level = {};
+        level.priority = 2;
+        level.overrideShadows = true;
+        level.shadows.distance = 40.0f;
+        static_cast<void>(fixture.add_settings("level", level));
+        renderer::render_settings_component weaker = {};
+        weaker.priority = 1;
+        weaker.overrideShadows = true;
+        weaker.shadows.distance = 500.0f;
+        static_cast<void>(fixture.add_settings("weaker", weaker));
+
+        const resolution result = resolve(fixture.api());
+        check_image_frame(result);
+        CHECK(source_of(result.sources, renderer::render_settings_group::POST_PROCESS) == SOURCE_SCENE);
+        CHECK(source_of(result.sources, renderer::render_settings_group::SHADOWS) == SOURCE_SCENE);
+        CHECK(source_of(result.sources, renderer::render_settings_group::SSAO) == SOURCE_PROJECT);
+        CHECK(result.sources == sources_word(SOURCE_SCENE, SOURCE_SCENE, SOURCE_PROJECT));
+        CHECK(result.image.postProcess == mood.postProcess);
+        CHECK(result.image.shadows == level.shadows);
+        CHECK(result.image.ssao == custom_render_defaults().ssao);
+    }
+
+    TEST_CASE("render_resolve_settings - a tie at the top priority sets the group's ambiguity bit") {
+        render_fixture fixture = {};
+        renderer::render_settings_component first = {};
+        first.priority = 3;
+        first.postProcess.bloomIntensity = 0.5f;
+        first.shadows.distance = 30.0f;
+        first.ssao.radius = 0.5f;
+        renderer::render_settings_component second = first;
+        second.postProcess.bloomIntensity = 0.75f;
+        second.shadows.distance = 45.0f;
+        second.ssao.radius = 2.0f;
+        renderer::render_settings_group group = renderer::render_settings_group::POST_PROCESS;
+        u32 ambiguousBit = 0;
+        // Each group ties on its own, so a bit written for the wrong group fails its variant.
+        SUBCASE("post-process") {
+            first.overridePostProcess = true;
+            second.overridePostProcess = true;
+            group = renderer::render_settings_group::POST_PROCESS;
+            ambiguousBit = POST_PROCESS_AMBIGUOUS;
+        }
+        SUBCASE("shadows") {
+            first.overrideShadows = true;
+            second.overrideShadows = true;
+            group = renderer::render_settings_group::SHADOWS;
+            ambiguousBit = SHADOWS_AMBIGUOUS;
+        }
+        SUBCASE("SSAO") {
+            first.overrideSsao = true;
+            second.overrideSsao = true;
+            group = renderer::render_settings_group::SSAO;
+            ambiguousBit = SSAO_AMBIGUOUS;
+        }
+        const u32 groupIndex = static_cast<u32>(group);
+        CAPTURE(groupIndex);
+        const ecs::entity a = fixture.add_settings("a", first);
+        const ecs::entity b = fixture.add_settings("b", second);
+        const scene::guid *guidA = fixture.base.world.get<scene::guid>(a);
+        const scene::guid *guidB = fixture.base.world.get<scene::guid>(b);
+        REQUIRE(guidA != nullptr);
+        REQUIRE(guidB != nullptr);
+
+        const resolution result = resolve(fixture.api());
+        check_image_frame(result);
+        CHECK(result.sources == ((SOURCE_SCENE << (groupIndex * 2u)) | ambiguousBit));
+        CHECK(source_of(result.sources, group) == SOURCE_SCENE);
+        // The lowest scene guid wins the tie; the other groups stay the project's.
+        const renderer::render_settings_component &winner = guidA->value < guidB->value ? first : second;
+        const renderer::render_settings project = custom_render_defaults();
+        CHECK(result.image.postProcess == (first.overridePostProcess ? winner.postProcess : project.postProcess));
+        CHECK(result.image.shadows == (first.overrideShadows ? winner.shadows : project.shadows));
+        CHECK(result.image.ssao == (first.overrideSsao ? winner.ssao : project.ssao));
+    }
+
+    TEST_CASE("render_resolve_settings - disabled, inactive and flagless components take part in no group") {
+        render_fixture fixture = {};
+        renderer::render_settings_component strong = {};
+        strong.priority = 10;
+        strong.overridePostProcess = true;
+        strong.overrideShadows = true;
+        strong.overrideSsao = true;
+        strong.postProcess.bloomEnabled = false;
+        const ecs::entity disabled = fixture.add_settings("disabled", strong);
+        CONJURE_REQUIRE_OK(fixture.base.active().set_enabled(disabled, false));
+        const ecs::entity parent = fixture.base.create("parent");
+        const ecs::entity child = fixture.base.create("child", parent);
+        CONJURE_REQUIRE_OK(fixture.base.world.add<renderer::render_settings_component>(child, strong));
+        CONJURE_REQUIRE_OK(fixture.base.active().set_enabled(parent, false));
+        REQUIRE(fixture.base.world.has<scene::inactive>(child));
+        renderer::render_settings_component flagless = {};
+        flagless.priority = 20;
+        flagless.postProcess.bloomEnabled = false;
+        static_cast<void>(fixture.add_settings("flagless", flagless));
+
+        const resolution result = resolve(fixture.api());
+        check_image_frame(result);
+        CHECK(result.sources == sources_word(SOURCE_PROJECT, SOURCE_PROJECT, SOURCE_PROJECT));
+        CHECK(result.image.postProcess == custom_render_defaults().postProcess);
+
+        // Enabled again, the strong component wins every group.
+        CONJURE_REQUIRE_OK(fixture.base.active().set_enabled(disabled, true));
+        const resolution enabled = resolve(fixture.api());
+        check_image_frame(enabled);
+        CHECK(enabled.sources == sources_word(SOURCE_SCENE, SOURCE_SCENE, SOURCE_SCENE));
+        CHECK_FALSE(enabled.image.postProcess.bloomEnabled);
+    }
+
+    TEST_CASE("render_resolve_settings - a camera's post_process groups have source CAMERA") {
+        render_fixture fixture = {};
+        renderer::render_settings_component sceneSettings = {};
+        sceneSettings.overridePostProcess = true;
+        sceneSettings.overrideSsao = true;
+        sceneSettings.postProcess.exposureCompensation = -1.0f;
+        sceneSettings.ssao.intensity = 2.0f;
+        static_cast<void>(fixture.add_settings("scene", sceneSettings));
+        const ecs::entity camera = fixture.add_camera("camera");
+
+        SUBCASE("a camera without post_process resolves the scene level") {
+            const resolution result = resolve(fixture.api(), camera.to_u64());
+            check_image_frame(result);
+            CHECK(result.sources == sources_word(SOURCE_SCENE, SOURCE_PROJECT, SOURCE_SCENE));
+            CHECK(result.image.postProcess == sceneSettings.postProcess);
+        }
+        SUBCASE("the post-process override replaces that group only") {
+            renderer::post_process_component overrides = {};
+            overrides.overridePostProcess = true;
+            overrides.postProcess.exposureCompensation = 2.0f;
+            overrides.ssao.radius = 9.0f;
+            CONJURE_REQUIRE_OK(fixture.base.world.add<renderer::post_process_component>(camera, overrides));
+            const resolution result = resolve(fixture.api(), camera.to_u64());
+            check_image_frame(result);
+            CHECK(result.sources == sources_word(SOURCE_CAMERA, SOURCE_PROJECT, SOURCE_SCENE));
+            CHECK(result.image.postProcess == overrides.postProcess);
+            CHECK(result.image.ssao == sceneSettings.ssao);
+            // The scene level does not see a camera's component.
+            const resolution sceneLevel = resolve(fixture.api());
+            CHECK(sceneLevel.sources == sources_word(SOURCE_SCENE, SOURCE_PROJECT, SOURCE_SCENE));
+            CHECK(sceneLevel.image.postProcess == sceneSettings.postProcess);
+        }
+        SUBCASE("both overrides replace both groups; shadows stay the scene's") {
+            renderer::post_process_component overrides = {};
+            overrides.overridePostProcess = true;
+            overrides.overrideSsao = true;
+            overrides.ssao.enabled = false;
+            CONJURE_REQUIRE_OK(fixture.base.world.add<renderer::post_process_component>(camera, overrides));
+            const resolution result = resolve(fixture.api(), camera.to_u64());
+            check_image_frame(result);
+            CHECK(result.sources == sources_word(SOURCE_CAMERA, SOURCE_PROJECT, SOURCE_CAMERA));
+            CHECK(result.image.ssao == overrides.ssao);
+            CHECK(result.image.shadows == custom_render_defaults().shadows);
+        }
+        SUBCASE("a post_process on an entity without a camera changes nothing") {
+            const ecs::entity orphan = fixture.base.create("orphan");
+            renderer::post_process_component overrides = {};
+            overrides.overridePostProcess = true;
+            overrides.postProcess.bloomEnabled = false;
+            CONJURE_REQUIRE_OK(fixture.base.world.add<renderer::post_process_component>(orphan, overrides));
+            const resolution result = resolve(fixture.api());
+            check_image_frame(result);
+            CHECK(result.sources == sources_word(SOURCE_SCENE, SOURCE_PROJECT, SOURCE_SCENE));
+            CHECK(result.image.postProcess == sceneSettings.postProcess);
+        }
+    }
+
+    TEST_CASE("render_resolve_settings - a camera with postProcess off reports the configured values and bit 8") {
+        render_fixture fixture = {};
+        renderer::camera_component off = {};
+        off.postProcess = false;
+        const ecs::entity camera = fixture.add_camera("camera", off);
+        renderer::post_process_component overrides = {};
+        overrides.overrideSsao = true;
+        overrides.ssao.radius = 2.0f;
+        CONJURE_REQUIRE_OK(fixture.base.world.add<renderer::post_process_component>(camera, overrides));
+
+        const resolution result = resolve(fixture.api(), camera.to_u64());
+        check_image_frame(result);
+        CHECK(result.sources == (sources_word(SOURCE_PROJECT, SOURCE_PROJECT, SOURCE_CAMERA) | POST_PROCESS_DISABLED));
+        // The configured values, not the hard-off ones the view renders with.
+        CHECK(result.image.postProcess == custom_render_defaults().postProcess);
+        CHECK(result.image.ssao.radius == 2.0f);
+        CHECK(result.image.ssao.enabled);
+        // The scene level never carries the flag.
+        const resolution sceneLevel = resolve(fixture.api());
+        CHECK((sceneLevel.sources & POST_PROCESS_DISABLED) == 0u);
+    }
+
+    TEST_CASE("render_resolve_settings - an out-of-range component value is reported unsanitised") {
+        render_fixture fixture = {};
+        renderer::render_settings_component extreme = {};
+        extreme.overridePostProcess = true;
+        extreme.postProcess.reinhardWhitePoint = 0.0f;
+        static_cast<void>(fixture.add_settings("extreme", extreme));
+        const resolution result = resolve(fixture.api());
+        check_image_frame(result);
+        // The renderer clamps the value when it renders; the entry reports what is configured.
+        CHECK(result.image.postProcess.reinhardWhitePoint == 0.0f);
+    }
+
+    TEST_CASE("render_resolve_settings - refuses null outputs, a wrong size and a wrong layout hash") {
+        render_fixture fixture = {};
+        conjure_native_api &api = fixture.api();
+        const core::reflect::type_info *info = core::reflect::type_info_of<renderer::render_settings_component>();
+        REQUIRE(info != nullptr);
+        const u64 hash = info->layout_hash();
+        const int32_t size = static_cast<int32_t>(sizeof(renderer::render_settings_component));
+        // Eight bytes beyond the image catch a write of the longer size.
+        std::array<std::byte, sizeof(renderer::render_settings_component) + 8> image = {};
+        image.fill(SENTINEL_BYTE);
+        u32 sources = SENTINEL_SOURCES;
+
+        SUBCASE("null settings") {
+            CHECK(api.render_resolve_settings(0, nullptr, size, hash, &sources) == INVALID_ARGUMENT);
+        }
+        SUBCASE("null sources") {
+            CHECK(api.render_resolve_settings(0, image.data(), size, hash, nullptr) == INVALID_ARGUMENT);
+        }
+        SUBCASE("a size one byte short") {
+            CHECK(api.render_resolve_settings(0, image.data(), size - 1, hash, &sources) == INVALID_ARGUMENT);
+        }
+        SUBCASE("a size one byte long") {
+            CHECK(api.render_resolve_settings(0, image.data(), size + 1, hash, &sources) == INVALID_ARGUMENT);
+        }
+        SUBCASE("a negative size") {
+            CHECK(api.render_resolve_settings(0, image.data(), -1, hash, &sources) == INVALID_ARGUMENT);
+        }
+        SUBCASE("another layout hash") {
+            CHECK(api.render_resolve_settings(0, image.data(), size, hash ^ 1u, &sources) == INVALID_ARGUMENT);
+        }
+        CHECK(last_error_code() == bindings_error::INVALID_ARGUMENT);
+        CHECK(last_error_message().starts_with("render_resolve_settings: "));
+        check_untouched(image, sources);
+    }
+
+    TEST_CASE("render_resolve_settings - a dead camera and an entity without a camera component are refused") {
+        render_fixture fixture = {};
+        conjure_native_api &api = fixture.api();
+        const ecs::entity plain = fixture.base.create("plain");
+        renderer::post_process_component overrides = {};
+        overrides.overridePostProcess = true;
+        CONJURE_REQUIRE_OK(fixture.base.world.add<renderer::post_process_component>(plain, overrides));
+        const ecs::entity doomed = fixture.add_camera("doomed");
+        CONJURE_REQUIRE_OK(fixture.base.active().destroy_now(doomed));
+
+        SUBCASE("dead") {
+            const refusal result = resolve_refused(api, doomed.to_u64());
+            CHECK(result.status == to_status(bindings_error::ENTITY_NOT_ALIVE));
+            CHECK(last_error_code() == bindings_error::ENTITY_NOT_ALIVE);
+            check_untouched(result.image, result.sources);
+        }
+        SUBCASE("no camera component") {
+            const refusal result = resolve_refused(api, plain.to_u64());
+            CHECK(result.status == to_status(bindings_error::COMPONENT_MISSING));
+            CHECK(last_error_message() == "render_resolve_settings: camera");
+            check_untouched(result.image, result.sources);
+        }
+        // A refusal leaves nothing behind: the scene level resolves as before.
+        CHECK(resolve(api).status == 0);
+    }
+
+    TEST_CASE("render_resolve_settings - without the project defaults the entry answers NOT_SUPPORTED") {
+        render_fixture fixture = {};
+        fixture.base.context.renderDefaults = nullptr;
+        fixture.base.fill();
+        CHECK(group_available("render", fixture.base.context));
+        CHECK(is_implementation_installed(fixture.api(), native_function_id::render_resolve_settings));
+        const refusal result = resolve_refused(fixture.api(), 0);
+        CHECK(result.status == NOT_SUPPORTED);
+        CHECK(last_error_message() == "render_resolve_settings: render defaults unavailable");
+        check_untouched(result.image, result.sources);
+    }
+
+    TEST_CASE("render_resolve_settings - off the main thread the entry answers WRONG_THREAD") {
+        render_fixture fixture = {};
+        conjure_native_api &api = fixture.api();
+        const core::reflect::type_info *info = core::reflect::type_info_of<renderer::render_settings_component>();
+        REQUIRE(info != nullptr);
+        const u64 hash = info->layout_hash();
+        refusal result = {};
+        result.image.fill(SENTINEL_BYTE);
+        {
+            // The guard asserts and logs, then returns the status itself; only the assert depends on the build.
+#if CONJURE_ASSERTS_ENABLED
+            expect_assert guard = {};
+#endif
+            core::jobs::dedicated_thread caller("render-off-main", [&api, &result, hash](std::stop_token) {
+                result.status = api.render_resolve_settings(
+                  0,
+                  result.image.data(),
+                  static_cast<int32_t>(result.image.size()),
+                  hash,
+                  &result.sources
+                );
+            });
+            caller.join();
+#if CONJURE_ASSERTS_ENABLED
+            CHECK(guard.count() == 1);
+#endif
+        }
+        CHECK(result.status == to_status(bindings_error::WRONG_THREAD));
+        check_untouched(result.image, result.sources);
+        // The last-error buffer belongs to the main thread: the off-thread call leaves it alone.
+        CHECK(last_error_code() == bindings_error::NONE);
+    }
+
+    TEST_CASE("regression - code sweep W3-RS-L3 a script reads the project, scene and camera layers in effect") {
+        render_fixture fixture = {};
+        renderer::render_settings_component sceneSettings = {};
+        sceneSettings.overrideShadows = true;
+        sceneSettings.shadows.distance = 25.0f;
+        static_cast<void>(fixture.add_settings("scene", sceneSettings));
+        const ecs::entity camera = fixture.add_camera("camera");
+        renderer::post_process_component overrides = {};
+        overrides.overridePostProcess = true;
+        overrides.postProcess.exposure = renderer::exposure_mode::MANUAL;
+        CONJURE_REQUIRE_OK(fixture.base.world.add<renderer::post_process_component>(camera, overrides));
+
+        const resolution result = resolve(fixture.api(), camera.to_u64());
+        check_image_frame(result);
+        CHECK(result.sources == sources_word(SOURCE_CAMERA, SOURCE_SCENE, SOURCE_PROJECT));
+        CHECK(result.image.postProcess.exposure == renderer::exposure_mode::MANUAL);
+        CHECK(result.image.shadows.distance == 25.0f);
+        CHECK(result.image.ssao == custom_render_defaults().ssao);
+    }
+
+#endif
+
+    TEST_CASE("render_resolve_settings - answers NOT_SUPPORTED in a build without the renderer") {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        MESSAGE(
+          "this build has the renderer; no configuration builds the bindings without the renderer "
+          "(CONJURE_WITH_RENDERER OFF also removes rhi and so the engine), so this branch is compiled nowhere"
+        );
+#else
+        // sizeof(renderer::render_settings_component), whose header this build does not have.
+        constexpr usize RENDER_SETTINGS_IMAGE_SIZE = 88;
+        bare_fixture fixture = {};
+        conjure_native_api &api = fixture.api();
+        CHECK(group_compiled("render"));
+        CHECK(is_implementation_installed(api, native_function_id::render_resolve_settings));
+        std::array<std::byte, RENDER_SETTINGS_IMAGE_SIZE> image = {};
+        image.fill(SENTINEL_BYTE);
+        u32 sources = SENTINEL_SOURCES;
+        const int32_t status =
+          api.render_resolve_settings(0, image.data(), static_cast<int32_t>(image.size()), 0, &sources);
+        CHECK(status == NOT_SUPPORTED);
+        CHECK(last_error_message() == "render_resolve_settings: renderer unavailable");
+        check_untouched(image, sources);
+#endif
+    }
+}

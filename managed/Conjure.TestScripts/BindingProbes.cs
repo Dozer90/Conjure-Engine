@@ -329,6 +329,8 @@ public sealed class BindingMirrorProbe : ScriptBehaviour
         Check<Sprite>();
         Check<CameraSettings>();
         Check<Light>();
+        Check<RenderSettingsData>();
+        Check<PostProcessData>();
         LocalTransformRead = HasComponent<LocalTransform>() && GetComponent<LocalTransform>().Scale == Vector3.One ? 1 : 0;
         RigidBodyData body = RigidBodyData.Default;
         body.MotionType = MotionType.Static;
@@ -572,7 +574,7 @@ public sealed class BindingRecordSizeProbe : ScriptBehaviour
         PublicRaycastHit = Unsafe.SizeOf<Conjure.RaycastHit>();
         NativeFunctionCount = Enum.GetValues(typeof(NativeFunction)).Length;
         EntryCount = NativeApi.EntryCount;
-        LastFunction = (int)NativeFunction.CameraWorldToScreen;
+        LastFunction = (int)NativeFunction.RenderResolveSettings;
     }
 
     // Field names are string literals, not nameof: several are pointers or fixed buffers, which this project

@@ -200,3 +200,7 @@ CONJURE_NATIVE_FN(camera,    screen_to_world,      int32_t,
   (uint64_t camera, const conjure_vec3 *screenPixelsAndDepth, conjure_vec3 *outWorld))
 CONJURE_NATIVE_FN(camera,    world_to_screen,      int32_t,
   (uint64_t camera, const conjure_vec3 *world, conjure_vec3 *outScreenPixelsAndDepth))
+// render_*  (wave 3 GAP-RENDER-SETTINGS 3.5): the project, scene and camera layers of the rendering settings as
+// one renderer::render_settings_component image, with each group's source and ambiguity in outSources.
+CONJURE_NATIVE_FN(render,    resolve_settings,     int32_t,
+  (uint64_t camera, void *outSettings, int32_t size, uint64_t layoutHash, uint32_t *outSources))

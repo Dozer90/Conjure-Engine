@@ -99,6 +99,18 @@ conjure_uuid bindings_test::uuid_of(const core::uuid &value) noexcept {
     return marshal::from_uuid(value);
 }
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+renderer::render_settings bindings_test::custom_render_defaults() noexcept {
+    renderer::render_settings settings = {};
+    settings.postProcess.bloomIntensity = 0.08f;
+    settings.postProcess.tonemap = renderer::tonemap_operator::AGX;
+    settings.shadows.distance = 60.0f;
+    settings.shadows.cascadeCount = 3;
+    settings.ssao.radius = 0.75f;
+    return settings;
+}
+#endif
+
 bindings_test::utf8_argument bindings_test::utf8(std::string_view text) noexcept {
     utf8_argument argument = {};
     argument.data = text.data();
