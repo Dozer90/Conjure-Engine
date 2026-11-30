@@ -201,6 +201,104 @@ namespace {
         return count;
     }
 
+    constexpr u32 FLOOR_LAYER = 1u << 0;
+    constexpr u32 CASTER_LAYER = 1u << 1;
+
+    /// <summary>
+    /// The scene of the local-light atlas cases (the frame's one spot/point shadow atlas): a 10 x 0.1 x 10 m floor
+    /// slab on both layers with its top at y = 0, a unit cube on CASTER_LAYER alone centred 1.5 m above the origin,
+    /// one hard-filtered shadowing spot 5 m above the origin pointing down, no sun, no environment (the grey
+    /// fallback ambient stays) and no SSAO. View A (FLOOR_LAYER) and view B (both layers) look at the origin from
+    /// (0, 3, 6) without post-processing, each into its own target; neither camera sees the cube at the origin,
+    /// whose sight line passes under it, so the cube darkens a view's floor origin only through the atlas. The
+    /// cases set scene.views from viewA and viewB.
+    /// </summary>
+    struct spot_atlas_fixture {
+        static constexpr usize CASTER_INDEX = 1;   // scene.meshes[CASTER_INDEX] is the cube
+
+        headless_renderer fixture = {};
+        render_scene scene = {};
+        render_view viewA = {};
+        render_view viewB = {};
+    };
+
+    /// <summary>
+    /// Creates the renderer on WARP, its two targets and the scene of spot_atlas_fixture, with no view yet.
+    /// </summary>
+    [[nodiscard]] spot_atlas_fixture make_spot_atlas_fixture() {
+        spot_atlas_fixture atlas = {};
+        atlas.fixture = make_headless_renderer(true);
+        const render_target_id targetA = make_target(*atlas.fixture, TARGET_SIZE);
+        const render_target_id targetB = make_target(*atlas.fixture, TARGET_SIZE);
+        const gpu_mesh_id cube = atlas.fixture->upload_mesh(test_asset_id(1), mesh_asset::unit_cube());
+        const gpu_material_id material = atlas.fixture->upload_material(test_asset_id(2), white_rough());
+
+        mesh_instance floor = box_between(
+          cube,
+          material,
+          math::vec3(-5.0f, -0.1f, -5.0f),
+          math::vec3(5.0f, 0.0f, 5.0f)
+        );
+        floor.layerMask = FLOOR_LAYER | CASTER_LAYER;
+        atlas.scene.meshes.push_back(floor);
+        mesh_instance caster = box_between(
+          cube,
+          material,
+          math::vec3(-0.5f, 1.0f, -0.5f),
+          math::vec3(0.5f, 2.0f, 0.5f)
+        );
+        caster.layerMask = CASTER_LAYER;
+        atlas.scene.meshes.push_back(caster);
+        REQUIRE(atlas.scene.meshes.size() == spot_atlas_fixture::CASTER_INDEX + 1);
+
+        light spot = {};
+        spot.type = light_type::SPOT;
+        spot.position = math::vec3(0.0f, 5.0f, 0.0f);
+        spot.direction = math::vec3(0.0f, -1.0f, 0.0f);
+        spot.range = 10.0f;
+        spot.outerConeRadians = 0.6f;
+        spot.innerConeRadians = 0.5f;
+        // The light's own term at the floor's origin 5 m below: albedo / pi * I / d^2 * (1 - (d / range)^4)^2 = 0.5
+        // (Lambert before Fresnel; the BRDF's (1 - F) and the rough specular lobe bring it to about 0.49).
+        const f32 lightHeight = spot.position.y;   // the floor's top is at y = 0
+        const f32 rangeRatio = lightHeight / spot.range;
+        const f32 rangeFalloff = 1.0f - rangeRatio * rangeRatio * rangeRatio * rangeRatio;
+        const f32 rangeWindow = rangeFalloff * rangeFalloff;
+        spot.intensity = 0.5f * math::PI * lightHeight * lightHeight / rangeWindow;
+        spot.castsShadows = true;
+        spot.filter = shadow_filter::HARD;
+        spot.shadowResolution = 512;
+        atlas.scene.lights.push_back(spot);
+        atlas.scene.ssao.enabled = false;
+
+        atlas.viewA = look_at_view(math::vec3(0.0f, 3.0f, 6.0f), math::vec3(0.0f), targetA, 0.8f);
+        atlas.viewA.flags = view_flags::NO_POST_PROCESS;
+        atlas.viewA.layerMask = FLOOR_LAYER;
+        atlas.viewB = atlas.viewA;
+        atlas.viewB.target = targetB;
+        atlas.viewB.layerMask = FLOOR_LAYER | CASTER_LAYER;
+        return atlas;
+    }
+
+    /// <summary>
+    /// Renders the fixture's scene twice (the first frame flushes the uploads) and returns the linear luminance of
+    /// the floor's origin in view A's target, then in view B's, whatever the order of scene.views.
+    /// </summary>
+    [[nodiscard]] std::array<f32, 2> origin_luminances(spot_atlas_fixture &atlas) {
+        CONJURE_REQUIRE_OK(atlas.fixture->render(atlas.scene));
+        CONJURE_REQUIRE_OK(atlas.fixture->render(atlas.scene));
+        const math::mat4 clipFromWorld = clip_from_world_of(atlas.viewA);   // B's camera is A's
+        const std::array<render_target_id, 2> targets = {atlas.viewA.target, atlas.viewB.target};
+        std::array<f32, 2> luminances = {};
+        for (usize index = 0; index < targets.size(); ++index) {
+            CAPTURE(index);
+            core::result<core::image> readBack = atlas.fixture->read_back(targets[index]);
+            CONJURE_REQUIRE_OK(readBack);
+            luminances[index] = linear_luminance(pixel_at(readBack.value(), clipFromWorld, math::vec3(0.0f)));
+        }
+        return luminances;
+    }
+
     /// <summary>
     /// Renders the scene twice (the first frame flushes the uploads) and reads the target back.
     /// </summary>
@@ -484,99 +582,115 @@ TEST_SUITE("renderer/gpu") {
     TEST_CASE("gpu - a view that hides the caster's layer gets its spot shadow from the shared atlas [gpu]") {
         CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
         // The frame's one local-light shadow atlas culls its casters with the union of the layer masks of every
-        // view that draws with shadows (F377 option A). View A renders only the floor's layer, view B the
-        // caster's as well; the cube above the floor shadows the floor's origin in both, in A through B's mask.
-        // Neither camera sees the cube at the origin: the sight line from (0, 3, 6) passes under it.
+        // view that draws with shadows and is not isolated (F377 option A). View A renders only the floor's layer,
+        // view B the caster's as well; the cube above the floor shadows the floor's origin in both, in A through
+        // B's mask.
         log_capture logs = {};
-        headless_renderer fixture = make_headless_renderer(true);
-        const render_target_id targetA = make_target(*fixture, TARGET_SIZE);
-        const render_target_id targetB = make_target(*fixture, TARGET_SIZE);
-        const gpu_mesh_id cube = fixture->upload_mesh(test_asset_id(1), mesh_asset::unit_cube());
-        const gpu_material_id material = fixture->upload_material(test_asset_id(2), white_rough());
-
-        constexpr u32 FLOOR_LAYER = 1u << 0;
-        constexpr u32 CASTER_LAYER = 1u << 1;
-        constexpr usize CASTER_INDEX = 1;
-        render_scene scene = {};
-        // A 10 x 0.1 x 10 m floor slab with its top at y = 0, and a unit cube centred 1.5 m above the origin.
-        mesh_instance floor = box_between(
-          cube,
-          material,
-          math::vec3(-5.0f, -0.1f, -5.0f),
-          math::vec3(5.0f, 0.0f, 5.0f)
-        );
-        floor.layerMask = FLOOR_LAYER | CASTER_LAYER;
-        scene.meshes.push_back(floor);
-        mesh_instance caster = box_between(
-          cube,
-          material,
-          math::vec3(-0.5f, 1.0f, -0.5f),
-          math::vec3(0.5f, 2.0f, 0.5f)
-        );
-        caster.layerMask = CASTER_LAYER;
-        scene.meshes.push_back(caster);
-        light spot = {};
-        spot.type = light_type::SPOT;
-        spot.position = math::vec3(0.0f, 5.0f, 0.0f);
-        spot.direction = math::vec3(0.0f, -1.0f, 0.0f);
-        spot.range = 10.0f;
-        spot.outerConeRadians = 0.6f;
-        spot.innerConeRadians = 0.5f;
-        // The light's own term at the floor's origin 5 m below: albedo / pi * I / d^2 * (1 - (d / range)^4)^2 = 0.5
-        // (Lambert before Fresnel; the BRDF's (1 - F) and the rough specular lobe bring it to about 0.49).
-        const f32 lightHeight = spot.position.y;   // the floor's top is at y = 0
-        const f32 rangeRatio = lightHeight / spot.range;
-        const f32 rangeFalloff = 1.0f - rangeRatio * rangeRatio * rangeRatio * rangeRatio;
-        const f32 rangeWindow = rangeFalloff * rangeFalloff;
-        spot.intensity = 0.5f * math::PI * lightHeight * lightHeight / rangeWindow;
-        spot.castsShadows = true;
-        spot.filter = shadow_filter::HARD;
-        spot.shadowResolution = 512;
-        scene.lights.push_back(spot);
-        // No sun and no environment (the grey fallback ambient of the other cases stays), no SSAO.
-        scene.ssao.enabled = false;
-        render_view viewA = look_at_view(math::vec3(0.0f, 3.0f, 6.0f), math::vec3(0.0f), targetA, 0.8f);
-        viewA.flags = view_flags::NO_POST_PROCESS;
-        viewA.layerMask = FLOOR_LAYER;
-        render_view viewB = viewA;
-        viewB.target = targetB;
-        viewB.layerMask = FLOOR_LAYER | CASTER_LAYER;
-        scene.views = {viewA, viewB};
-
-        const math::mat4 clipFromWorld = clip_from_world_of(viewA);
-        // Renders twice (the first frame flushes the uploads) and reads the floor's origin in A and in B.
-        const auto originLuminances = [&]() -> std::array<f32, 2> {
-            CONJURE_REQUIRE_OK(fixture->render(scene));
-            CONJURE_REQUIRE_OK(fixture->render(scene));
-            std::array<f32, 2> luminances = {};
-            for (usize index = 0; index < luminances.size(); ++index) {
-                CAPTURE(index);
-                core::result<core::image> readBack = fixture->read_back(scene.views[index].target);
-                CONJURE_REQUIRE_OK(readBack);
-                luminances[index] = linear_luminance(pixel_at(readBack.value(), clipFromWorld, math::vec3(0.0f)));
-            }
-            return luminances;
-        };
+        spot_atlas_fixture atlas = make_spot_atlas_fixture();
+        atlas.scene.views = {atlas.viewA, atlas.viewB};
 
         // Expected (measured on WARP: 0.745 and 0.254): the reference is the spot's ~0.49 plus the 0.25 fallback
         // ambient (FALLBACK_ENVIRONMENT_RADIANCE), ~0.75, so the ambient alone lifts it over the 0.5 precondition;
         // in the umbra only the ambient remains, ~0.25, a ratio of ~1/3 under the 0.6 bound of the sun cases.
         // The reference: the same frame with the cube casting no shadow.
-        scene.meshes[CASTER_INDEX].castsShadows = false;
-        const std::array<f32, 2> reference = originLuminances();
-        CHECK(reference[0] > 0.5f);
-        CHECK(reference[1] > 0.5f);
+        atlas.scene.meshes[spot_atlas_fixture::CASTER_INDEX].castsShadows = false;
+        const std::array<f32, 2> reference = origin_luminances(atlas);
+        REQUIRE(reference[0] > 0.5f);
+        REQUIRE(reference[1] > 0.5f);
 
-        scene.meshes[CASTER_INDEX].castsShadows = true;
-        const std::array<f32, 2> shadowed = originLuminances();
-        CHECK(fixture->stats().viewsRendered == 2);
-        CHECK(fixture->stats().shadowTilesAllocated == 1);
-        CHECK(fixture->stats().count("shadow_atlas") == 1);   // one atlas render serves both views
-        CHECK(shadowed[0] < 0.6f * reference[0]);              // A: the cube's layer reaches the atlas through B
+        atlas.scene.meshes[spot_atlas_fixture::CASTER_INDEX].castsShadows = true;
+        const std::array<f32, 2> shadowed = origin_luminances(atlas);
+        CHECK(atlas.fixture->stats().viewsRendered == 2);
+        CHECK(atlas.fixture->stats().shadowTilesAllocated == 1);
+        CHECK(atlas.fixture->stats().count("shadow_atlas") == 1);   // one atlas render serves both views
+        CHECK(shadowed[0] < 0.6f * reference[0]);                    // A: the cube's layer reaches the atlas through B
         CHECK(shadowed[1] < 0.6f * reference[1]);
-        CHECK(shadowed[0] > 0.05f);                            // the fallback ambient keeps the umbra from being black
+        CHECK(shadowed[0] > 0.05f);                                  // the fallback ambient keeps the umbra lit
         CHECK(shadowed[1] > 0.05f);
-        CHECK(shadowed[0] == doctest::Approx(shadowed[1]).epsilon(0.05));   // both views sample the same atlas
+        CHECK(std::abs(shadowed[0] - shadowed[1]) <= 0.05f * shadowed[1]);   // both views sample the same atlas
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("gpu - an isolated view's spot shadow leaves out the caster its layers hide in either view order [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        // View A carries ISOLATED_SHADOWS: its atlas casters are those on its own mask, the floor's layer, so the
+        // cube casts no spot shadow on A's floor, while B's casters are the union of the views that are not
+        // isolated, B's own mask. The two atlas content keys differ (0b01 and 0b11), so every frame renders the one
+        // atlas texture twice, each time just before the view that samples it, in the views' order. In [A, B], B's
+        // render must put the cube back over A's content; in [B, A], A's render overwrites the atlas B has just
+        // sampled, the write after read of a persistent texture across views. Either order reads on A's floor the
+        // unshadowed reference and on B's the umbra.
+        log_capture logs = {};
+        spot_atlas_fixture atlas = make_spot_atlas_fixture();
+        atlas.viewA.flags |= view_flags::ISOLATED_SHADOWS;
+        SUBCASE("view order [A, B]: B's atlas render restores the cube over A's floor-only content") {
+            atlas.scene.views = {atlas.viewA, atlas.viewB};
+        }
+        SUBCASE("view order [B, A]: A's atlas render follows B's sampling of the union content") {
+            atlas.scene.views = {atlas.viewB, atlas.viewA};
+        }
+
+        // The reference: the same frame with the cube casting no shadow.
+        atlas.scene.meshes[spot_atlas_fixture::CASTER_INDEX].castsShadows = false;
+        const std::array<f32, 2> reference = origin_luminances(atlas);
+        REQUIRE(reference[0] > 0.5f);
+        REQUIRE(reference[1] > 0.5f);
+
+        atlas.scene.meshes[spot_atlas_fixture::CASTER_INDEX].castsShadows = true;
+        const std::array<f32, 2> shadowed = origin_luminances(atlas);
+        CHECK(atlas.fixture->stats().viewsRendered == 2);
+        CHECK(atlas.fixture->stats().shadowTilesAllocated == 1);
+        CHECK(atlas.fixture->stats().count("shadow_atlas") == 2);    // one atlas render per content key
+        CHECK(std::abs(shadowed[0] - reference[0]) <= 0.1f * reference[0]);   // A: only the floor is in its atlas
+        CHECK(shadowed[1] < 0.6f * reference[1]);                    // B: the cube is back in the atlas
+        CHECK(shadowed[1] > 0.05f);                                  // the fallback ambient keeps the umbra lit
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("gpu - an isolated view between two shared views gets its own atlas and the second shared view the "
+              "union again [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        // The view order [B, A, C], C a copy of B into a third target, is the shared, isolated, shared order of a
+        // screenshot frame: the content key changes twice (0b11, 0b01, 0b11), so the one atlas texture is rendered
+        // three times in a frame. A's render writes over the union content B has just sampled (write after read),
+        // then C's render puts the cube back over the floor-only content A has just sampled. A reads the
+        // unshadowed reference on its floor, B and C the umbra.
+        log_capture logs = {};
+        spot_atlas_fixture atlas = make_spot_atlas_fixture();
+        atlas.viewA.flags |= view_flags::ISOLATED_SHADOWS;
+        render_view viewC = atlas.viewB;
+        viewC.target = make_target(*atlas.fixture, TARGET_SIZE);
+        atlas.scene.views = {atlas.viewB, atlas.viewA, viewC};
+        // origin_luminances renders the frame and reads A and B; C has B's camera, so the same pixel is the origin.
+        const auto originOfC = [&]() -> f32 {
+            core::result<core::image> readBack = atlas.fixture->read_back(viewC.target);
+            CONJURE_REQUIRE_OK(readBack);
+            return linear_luminance(pixel_at(readBack.value(), clip_from_world_of(viewC), math::vec3(0.0f)));
+        };
+
+        // The reference: the same frame with the cube casting no shadow.
+        atlas.scene.meshes[spot_atlas_fixture::CASTER_INDEX].castsShadows = false;
+        const std::array<f32, 2> reference = origin_luminances(atlas);
+        const f32 referenceC = originOfC();
+        REQUIRE(reference[0] > 0.5f);
+        REQUIRE(reference[1] > 0.5f);
+        REQUIRE(referenceC > 0.5f);
+
+        atlas.scene.meshes[spot_atlas_fixture::CASTER_INDEX].castsShadows = true;
+        const std::array<f32, 2> shadowed = origin_luminances(atlas);
+        const f32 shadowedC = originOfC();
+        CHECK(atlas.fixture->stats().viewsRendered == 3);
+        CHECK(atlas.fixture->stats().shadowTilesAllocated == 1);
+        CHECK(atlas.fixture->stats().count("shadow_atlas") == 3);    // one atlas render per change of content key
+        // The bounds are those of the two atlas cases above: the floor cannot shadow its own top, so A differs from
+        // its reference only by the 8-bit read-back (the design's 10%); the umbra keeps only the ~0.25 fallback
+        // ambient of a ~0.75 reference (measured 0.254 and 0.745 in the shared case), a ratio of ~1/3 under 0.6.
+        CHECK(std::abs(shadowed[0] - reference[0]) <= 0.1f * reference[0]);   // A: only the floor is in its atlas
+        CHECK(shadowed[1] < 0.6f * reference[1]);                    // B: the union content, before A's render
+        CHECK(shadowedC < 0.6f * referenceC);                        // C: the cube is back in the atlas after A
+        CHECK(shadowedC > 0.05f);                                    // the fallback ambient keeps the umbra lit
+        // B and C see the same camera and the same atlas content, so they agree as the shared views of F377 A do.
+        CHECK(std::abs(shadowed[1] - shadowedC) <= 0.05f * shadowedC);
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 

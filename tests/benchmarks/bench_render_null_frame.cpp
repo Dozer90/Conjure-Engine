@@ -4,6 +4,13 @@
 // camera, so extraction plus culling are measured without a frame; renderer.null_frame_10k renders one
 // whole frame of the same layout on the null device with a shadow-casting sun, so culling, draw-list
 // building, every pass of the graph and the command list submission are measured without a GPU.
+// renderer.null_frame_10k_two_views and renderer.null_frame_10k_isolated render the same grid, split over two
+// layers, with the sun and four shadow-casting local lights through two views on two targets. In both the first
+// view sees every layer and the second only the even half of the grid; the two differ only in the second view's
+// ISOLATED_SHADOWS. In two_views both views share one spot/point atlas render a frame, culled with the union of
+// their masks; in isolated the atlas is rendered again for the second view from the per-tile candidates of the
+// first render. The views draw the same meshes in both, so the difference of the two is what isolation adds to
+// such a frame: the second atlas render plus the caster-layer key scan (shadow-atlas design budget 0.15 ms).
 
 #include "bench_support.h"
 
@@ -24,6 +31,7 @@
 #include "conjure/rhi/shader_library.h"
 #include "renderer/culling.h"
 
+#include <array>
 #include <format>
 #include <memory>
 #include <span>
@@ -45,6 +53,9 @@ namespace {
     constexpr f32 MAX_VISIBLE_FRACTION = 0.6f;
     const math::vec3 CAMERA_EYE = math::vec3(0.0f, 20.0f, 0.0f);
     const math::vec3 CAMERA_TARGET = math::vec3(0.0f, 0.0f, -60.0f);
+    constexpr u32 EVEN_LAYER = 1u << 0;              // the two-view scenarios: the meshes with an even index
+    constexpr u32 ODD_LAYER = 1u << 1;               // and the meshes with an odd index
+    constexpr u32 LOCAL_SHADOW_TILES = 2 + 2 * 6;    // add_local_casters: two spots and two points of six faces
 
     /// <summary>
     /// A null device, the shader index conjure_shaders built and a headless renderer over them, in
@@ -181,6 +192,130 @@ namespace {
             instance.entityId = index + 1;
         }
     }
+
+    /// <summary>
+    /// Two shadow-casting spot lights pointing straight down and two shadow-casting point lights, 4 m over the
+    /// grid at x = +-6 m, 10 m and 22 m in front of the camera (the atlas measures light importance from the first
+    /// view's camera, so lights near it keep their tiles), each with a 512-texel tile request and a 12 m range:
+    /// two spot tiles and six cube-face tiles per point light, LOCAL_SHADOW_TILES in the atlas.
+    /// </summary>
+    void add_local_casters(renderer::render_scene &scene) {
+        for (u32 index = 0; index < 4; ++index) {
+            renderer::light value = {};
+            value.type = (index < 2) ? renderer::light_type::SPOT : renderer::light_type::POINT;
+            value.position = math::vec3((index % 2 == 0) ? -6.0f : 6.0f, 4.0f, (index < 2) ? -10.0f : -22.0f);
+            value.direction = math::vec3(0.0f, -1.0f, 0.0f);
+            value.range = 12.0f;
+            value.castsShadows = true;
+            value.shadowResolution = 512;
+            scene.lights.push_back(value);
+        }
+    }
+
+    /// <summary>
+    /// The body of renderer.null_frame_10k_two_views and renderer.null_frame_10k_isolated: the grid of
+    /// renderer.null_frame_10k with the even meshes on EVEN_LAYER and the odd ones on ODD_LAYER, all casting, the
+    /// shadowing sun plus add_local_casters, and two views of the camera of renderer.null_frame_10k, each into its
+    /// own target. The first view sees every layer and the second only EVEN_LAYER, in both scenarios, so both draw
+    /// the same meshes and the scenarios differ only in the atlas. Shared, the second view joins the union of the
+    /// shared masks (0b11) and the one atlas render serves both. With 'isolateSecond' it carries ISOLATED_SHADOWS:
+    /// its atlas content key (0b01) then differs from the first view's (0b11), so every frame renders the atlas a
+    /// second time, from the per-tile candidates of the first render.
+    /// Two frames before the measured loop check the layout. A frame that returns an error fails the scenario.
+    /// When both succeed but the second frame's stats differ from the scenario's layout (2 views rendered,
+    /// LOCAL_SHADOW_TILES atlas tiles allocated, count("shadow_atlas") of 1 shared or 2 isolated), the scenario
+    /// skips with a message naming the three counts and does not measure a frame other than the one it names; the
+    /// renderer's null-frame unit tests own the verdict on those counts.
+    /// A frame that errs in the warm-up or measured loop fails the scenario too. A failed scenario is still
+    /// measured: the runner reports a scenario that returns before measure() without skip() as "returned without
+    /// measure() or skip()" in place of the reason given to fail().
+    /// </summary>
+    void measure_two_view_frame(bench_context &context, bool isolateSecond) {
+        headless_renderer fixture = {};
+        if (!fixture.create(context.jobs())) {
+            context.skip(fixture.failure);
+            return;
+        }
+        renderer::renderer &instance = *fixture.instance;
+
+        const renderer::mesh_asset cube = renderer::mesh_asset::unit_cube();
+        const renderer::gpu_mesh_id mesh = instance.upload_mesh(bench_asset_id(1), cube);
+        const renderer::material_asset material = {};
+        const renderer::gpu_material_id opaque = instance.upload_material(bench_asset_id(2), material);
+
+        renderer::render_target_desc targetDesc = {};
+        targetDesc.size = math::uvec2(TARGET_WIDTH, TARGET_HEIGHT);
+        std::array<renderer::render_target_id, 2> targets = {};
+        for (renderer::render_target_id &target : targets) {
+            const core::result<renderer::render_target_id> created = instance.create_render_target(targetDesc);
+            if (!created.has_value()) {
+                context.skip("render target: " + created.get_error().to_string());
+                return;
+            }
+            target = created.value();
+        }
+
+        renderer::render_scene scene = {};
+        fill_grid(scene, mesh, opaque, cube.bounds());
+        for (usize index = 0; index < scene.meshes.size(); ++index) {
+            scene.meshes[index].layerMask = (index % 2 == 0) ? EVEN_LAYER : ODD_LAYER;
+        }
+        scene.views.push_back(make_view(CAMERA_EYE, CAMERA_TARGET, targets[0]));
+        renderer::render_view second = make_view(CAMERA_EYE, CAMERA_TARGET, targets[1]);
+        second.layerMask = EVEN_LAYER;
+        if (isolateSecond) {
+            second.flags = renderer::view_flags::ISOLATED_SHADOWS;
+        }
+        scene.views.push_back(second);
+        renderer::light sun = {};
+        sun.type = renderer::light_type::DIRECTIONAL;
+        sun.direction = glm::normalize(math::vec3(0.3f, -1.0f, 0.2f));
+        sun.intensity = 3.0f;
+        sun.castsShadows = true;
+        scene.lights.push_back(sun);
+        add_local_casters(scene);
+
+        bool layoutRendered = true;
+        for (u32 frame = 0; frame < 2; ++frame) {
+            ++scene.frameIndex;
+            const core::result<void> rendered = instance.render(scene);
+            if (!rendered.has_value()) {
+                context.fail("a layout frame failed: " + rendered.get_error().to_string());
+                layoutRendered = false;
+                break;
+            }
+        }
+        if (layoutRendered) {
+            const u32 expectedAtlasRenders = isolateSecond ? 2 : 1;
+            const renderer::render_stats &stats = instance.stats();
+            const u32 atlasRenders = stats.count("shadow_atlas");
+            if (stats.viewsRendered != 2 || stats.shadowTilesAllocated != LOCAL_SHADOW_TILES ||
+                atlasRenders != expectedAtlasRenders) {
+                context.skip(std::format(
+                  "the frame is not the scenario's: {} views rendered (2 expected), {} atlas tiles ({} expected), "
+                  "{} shadow_atlas passes ({} expected)",
+                  stats.viewsRendered,
+                  stats.shadowTilesAllocated,
+                  LOCAL_SHADOW_TILES,
+                  atlasRenders,
+                  expectedAtlasRenders
+                ));
+                return;
+            }
+        }
+
+        u32 failedFrames = 0;
+        context.set_items(GRID_SIDE * GRID_SIDE);
+        context.measure([&]() {
+            ++scene.frameIndex;
+            if (!instance.render(scene).has_value()) {
+                ++failedFrames;
+            }
+        });
+        if (failedFrames != 0) {
+            context.fail(std::format("{} frame(s) returned an error in the warm-up or measured loop", failedFrames));
+        }
+    }
 }
 
 CONJURE_BENCHMARK(renderer.extract_10k) {
@@ -261,4 +396,12 @@ CONJURE_BENCHMARK(renderer.null_frame_10k) {
         ++scene.frameIndex;
         CONJURE_UNUSED(instance.render(scene));
     });
+}
+
+CONJURE_BENCHMARK(renderer.null_frame_10k_two_views) {
+    measure_two_view_frame(context, false);
+}
+
+CONJURE_BENCHMARK(renderer.null_frame_10k_isolated) {
+    measure_two_view_frame(context, true);
 }
