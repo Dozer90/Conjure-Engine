@@ -1,11 +1,15 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/allocation_scope.h"
 #include "conjure/testing/assert_capture.h"
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
+#include "conjure/core/json/writer.h"
+#include "core/json/comparison_work.h"
 
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <format>
 #include <limits>
@@ -28,6 +32,88 @@ namespace {
 
     constexpr std::string_view EVERY_KIND =
       R"({"n":null,"b":true,"f":false,"i":1,"neg":-2,"r":1.5,"s":"x","a":[1,2,3],"o":{"k":"v"}})";
+
+    constexpr usize WIDE_MEMBER_COUNT = 20'000;
+    constexpr usize SHUFFLE_STRIDE = 37;    // Coprime to the number of numbered keys in each fixture.
+    constexpr std::string_view NESTED_MEMBER = R"({"a":1,"b":{"x":2,"y":3},"a":4})";
+
+    document wide_object(usize stride, std::string_view lastMember, usize numberedKeys = WIDE_MEMBER_COUNT - 1) {
+        writer out = {};
+        out.begin_object();
+        for (usize index = 0; index < numberedKeys; ++index) {
+            const usize key = (index * stride) % numberedKeys;
+            out.key(std::to_string(key));
+            out.value(key);
+        }
+        // A mismatch here requires visiting the shuffled members before it in source order.
+        out.key("last");
+        out.write_raw_json(lastMember);
+        out.end_object();
+        return parse_or_fail(out.finish());
+    }
+
+    document wide_duplicate_object(const std::array<std::string_view, 2> &keyOrder, const std::array<i32, 2> &tail) {
+        const usize pairs = (WIDE_MEMBER_COUNT - tail.size()) / keyOrder.size();
+        writer out = {};
+        out.begin_object();
+        for (usize occurrence = 0; occurrence < pairs; ++occurrence) {
+            for (const std::string_view key : keyOrder) {
+                const usize item = key == "a" ? occurrence : pairs + occurrence;
+                out.key(key);
+                out.value(item);
+            }
+        }
+        for (const i32 item : tail) {
+            out.key("a");
+            out.value(item);
+        }
+        out.end_object();
+        return parse_or_fail(out.finish());
+    }
+
+    // Bounds only the key reads that read_equality_key in value.cpp counts; work that bypasses it
+    // is invisible here. Sorting takes about 1.3 n log2(n) comparisons at two key reads each. MSVC
+    // Debug can double those reads to check the comparator. Each lookup adds about log2(n) + 2
+    // reads. A factor of 16 leaves room for different sorting implementations while still
+    // catching quadratic scans of the counted reads.
+    constexpr u64 comparison_budget(usize memberCount) {
+        return 16 * memberCount * static_cast<usize>(std::bit_width(memberCount));
+    }
+
+    template <typename JsonType>
+    void check_wide_equality(const JsonType &left, const JsonType &right, bool expected) {
+        const u64 before = json::detail::comparison_work();
+        const bool equal = left == right;
+        const u64 keyReads = json::detail::comparison_work() - before;
+        CAPTURE(expected);
+        CAPTURE(keyReads);
+        CHECK(equal == expected);
+        CHECK(keyReads > 0);
+        CHECK(keyReads <= comparison_budget(WIDE_MEMBER_COUNT));
+    }
+
+    document deep_object_chain(bool childFirst) {
+        const std::string_view prefix = childFirst ? R"({"child":)" : R"({"side":0,"child":)";
+        const std::string_view suffix = childFirst ? R"(,"side":0})" : "}";
+        std::string text = {};
+        text.reserve(MAX_NESTING_DEPTH * (prefix.size() + suffix.size()) + 1);
+        for (usize level = 0; level < MAX_NESTING_DEPTH; ++level) {
+            text.append(prefix);
+        }
+        text.push_back('0');
+        for (usize level = 0; level < MAX_NESTING_DEPTH; ++level) {
+            text.append(suffix);
+        }
+        return parse_or_fail(text);
+    }
+
+    u64 allocations_for_equal_documents(const document &left, const document &right) {
+        const testing::allocation_scope scope = {};
+        const bool equal = left == right;
+        const u64 allocations = scope.allocation_count();
+        CHECK(equal);
+        return allocations;
+    }
 
     static_assert(json_convertible<bool>);
     static_assert(json_convertible<i32>);
@@ -579,6 +665,23 @@ TEST_SUITE("core/value") {
         CHECK(root[6] != value());
     }
 
+    TEST_CASE("regression - code sweep F247 wide shuffled objects compare equal until one nested value differs") {
+        const document left = wide_object(1, NESTED_MEMBER);
+        document right = wide_object(SHUFFLE_STRIDE, R"({"b":{"y":3,"x":2},"a":1,"a":4})");
+        check_wide_equality(left, right, true);
+
+        CHECK(right.set_pointer("/last/b/y", 5));
+        check_wide_equality(left.root(), right.root(), false);
+    }
+
+    TEST_CASE("regression - code sweep F247 wide shuffled objects pair duplicate keys by occurrence") {
+        const document left = wide_duplicate_object({"a", "b"}, {-1, -2});
+        const document equal = wide_duplicate_object({"b", "a"}, {-1, -2});
+        const document swapped = wide_duplicate_object({"b", "a"}, {-2, -1});
+        check_wide_equality(left.root(), equal.root(), true);
+        check_wide_equality(left, swapped, false);
+    }
+
     TEST_CASE("value - structural equality pairs duplicate keys in order and never over-matches") {
         CHECK(parse_or_fail(R"({"a":1,"a":2})").root() == parse_or_fail(R"({"a":1,"a":2})").root());
         CHECK(parse_or_fail(R"({"a":1,"a":2})").root() != parse_or_fail(R"({"a":2,"a":1})").root());
@@ -592,6 +695,11 @@ TEST_SUITE("core/value") {
           parse_or_fail(R"({"a":{"x":1},"a":{"x":2}})").root());
         CHECK(parse_or_fail(R"({"a":{"x":1},"a":{"x":2}})").root() !=
           parse_or_fail(R"({"a":{"x":2},"a":{"x":1}})").root());
+
+        // One more occurrence of the right's last key, and a missing key that sorts just before a
+        // fully consumed last key range, must both stop at the end of the member index.
+        CHECK(parse_or_fail(R"({"b":1,"b":1})").root() != parse_or_fail(R"({"a":1,"b":1})").root());
+        CHECK(parse_or_fail(R"({"c":2,"b":1})").root() != parse_or_fail(R"({"a":1,"c":2})").root());
 
         // Equality tracks the canonical text exactly, including for duplicates.
         const std::array<std::string_view, 4> texts = {
@@ -609,5 +717,62 @@ TEST_SUITE("core/value") {
                 CHECK((leftDoc == rightDoc) == (leftDoc.to_canonical_string() == rightDoc.to_canonical_string()));
             }
         }
+    }
+
+    TEST_CASE("regression - code sweep F247 shuffled two-member objects compare through the nesting limit") {
+        constexpr usize SIBLING_KEYS = 2'048;
+        document left = deep_object_chain(false);
+        document right = deep_object_chain(true);
+        // The deep chain exercises the explicit stack. Only this wide shuffled sibling makes the
+        // original iterative algorithm exceed the work budget before reaching the deepest scalar.
+        left.set("side", wide_object(1, "0", SIBLING_KEYS));
+        right.set("side", wide_object(SHUFFLE_STRIDE, "0", SIBLING_KEYS));
+
+        const u64 beforeEqual = json::detail::comparison_work();
+        const bool equal = left == right;
+        const u64 equalKeyReads = json::detail::comparison_work() - beforeEqual;
+        CHECK(equal);
+
+        std::string scalarPath = {};
+        for (usize level = 0; level < MAX_NESTING_DEPTH; ++level) {
+            scalarPath.append("/child");
+        }
+        CHECK(right.set_pointer(scalarPath, 1));
+        const u64 beforeUnequal = json::detail::comparison_work();
+        const bool unequal = left.root() != right.root();
+        const u64 unequalKeyReads = json::detail::comparison_work() - beforeUnequal;
+        CHECK(unequal);
+
+        constexpr u64 READ_LIMIT = comparison_budget(SIBLING_KEYS + 1) + comparison_budget(2) * MAX_NESTING_DEPTH;
+        CHECK(equalKeyReads > 0);
+        CHECK(equalKeyReads <= READ_LIMIT);
+        CHECK(unequalKeyReads > 0);
+        CHECK(unequalKeyReads <= READ_LIMIT);
+    }
+
+    TEST_CASE("regression - code sweep F247 a flat object comparison allocates at most one member index") {
+        constexpr usize NUMBERED_MEMBERS = 512;
+        const document left = wide_object(1, "0", NUMBERED_MEMBERS);
+        const document sameOrder = wide_object(1, "0", NUMBERED_MEMBERS);
+        const document shuffled = wide_object(SHUFFLE_STRIDE, "0", NUMBERED_MEMBERS);
+
+        // Independent flat arrays incur the same frame-stack cost, including checked-iterator bookkeeping.
+        const document leftArray = array({0});
+        const document rightArray = array({0});
+        const u64 stackAllocations = allocations_for_equal_documents(leftArray, rightArray);
+        const u64 beforeSameOrder = json::detail::comparison_work();
+        const u64 sameOrderAllocations = allocations_for_equal_documents(left, sameOrder);
+        const u64 sameOrderKeyReads = json::detail::comparison_work() - beforeSameOrder;
+        CHECK(sameOrderAllocations <= stackAllocations);
+        CHECK(sameOrderKeyReads > 0);
+        // Lockstep counts only same_key_sequence's 2 reads per member ("last" too); + 4 is slack far below n log n.
+        CHECK(sameOrderKeyReads <= 2 * (NUMBERED_MEMBERS + 1) + 4);
+
+        const u64 beforeShuffled = json::detail::comparison_work();
+        const u64 shuffledAllocations = allocations_for_equal_documents(left, shuffled);
+        const u64 shuffledKeyReads = json::detail::comparison_work() - beforeShuffled;
+        CHECK(shuffledAllocations <= stackAllocations + 1);
+        CHECK(shuffledKeyReads > 0);
+        CHECK(shuffledKeyReads <= comparison_budget(NUMBERED_MEMBERS + 1));
     }
 }

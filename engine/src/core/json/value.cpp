@@ -1,7 +1,9 @@
 #include "conjure/core/json/value.h"
 
+#include "core/json/comparison_work.h"
 #include "core/json/json_internal.h"
 
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <limits>
@@ -10,6 +12,7 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 using namespace conjure;
@@ -94,68 +97,89 @@ namespace {
         return std::isfinite(number) && std::trunc(number) == number;
     }
 
+    // Every key read and index step of value equality must be counted here, or the F247 work bounds miss it.
+    std::string_view read_equality_key(yyjson_mut_val *key, u64 &keyReads) noexcept {
+        ++keyReads;
+        return json::detail::node_string(key);
+    }
+
     // True when both objects list the same keys in the same order; the common case, which lets
     // the members be compared pairwise.
-    bool same_key_sequence(yyjson_mut_val *lhs, yyjson_mut_val *rhs) noexcept {
+    bool same_key_sequence(yyjson_mut_val *lhs, yyjson_mut_val *rhs, u64 &keyReads) noexcept {
         yyjson_mut_obj_iter left = yyjson_mut_obj_iter_with(lhs);
         yyjson_mut_obj_iter right = yyjson_mut_obj_iter_with(rhs);
         while (yyjson_mut_obj_iter_has_next(&left)) {
             yyjson_mut_val *leftKey = yyjson_mut_obj_iter_next(&left);
             yyjson_mut_val *rightKey = yyjson_mut_obj_iter_next(&right);
-            if (json::detail::node_string(leftKey) != json::detail::node_string(rightKey)) {
+            if (read_equality_key(leftKey, keyReads) != read_equality_key(rightKey, keyReads)) {
                 return false;
             }
         }
         return true;
     }
 
-    // The value of the 'occurrence'-th member named 'key' (0-based), or nullptr.
-    yyjson_mut_val *nth_member(yyjson_mut_val *object, std::string_view key, usize occurrence) noexcept {
-        usize seen = 0;
-        yyjson_mut_obj_iter iterator = yyjson_mut_obj_iter_with(object);
-        while (yyjson_mut_obj_iter_has_next(&iterator)) {
-            yyjson_mut_val *candidate = yyjson_mut_obj_iter_next(&iterator);
-            if (json::detail::node_string(candidate) != key) {
-                continue;
-            }
-            if (seen == occurrence) {
-                return yyjson_mut_obj_iter_get_val(candidate);
-            }
-            ++seen;
-        }
-        return nullptr;
-    }
-
-    // How many of the first 'position' keys of 'object' equal 'key': the occurrence index of the
-    // member at 'position'.
-    usize earlier_occurrences(yyjson_mut_val *object, std::string_view key, usize position) noexcept {
-        usize occurrence = 0;
-        usize scanned = 0;
-        yyjson_mut_obj_iter iterator = yyjson_mut_obj_iter_with(object);
-        while (scanned < position && yyjson_mut_obj_iter_has_next(&iterator)) {
-            if (json::detail::node_string(yyjson_mut_obj_iter_next(&iterator)) == key) {
-                ++occurrence;
-            }
-            ++scanned;
-        }
-        return occurrence;
-    }
-
     // One pair of containers whose children are still being compared. Elements and members live
     // on circular lists (key -> value -> next key), so a cursor plus a count walks them.
     struct compare_frame {
-        yyjson_mut_val *lhs = nullptr;          // left container; scanned for occurrence counts
-        yyjson_mut_val *rhs = nullptr;          // right container; looked up by key on the slow path
-        yyjson_mut_val *leftCursor = nullptr;   // next left element, or next left key
-        yyjson_mut_val *rightCursor = nullptr;  // next right element or key (lockstep only)
+        yyjson_mut_val *leftCursor = nullptr;       // Next left element or key.
+        yyjson_mut_val *rightCursor = nullptr;      // Next right element or key in lockstep.
+        std::optional<usize> index = std::nullopt;  // Null: same key sequence, compare pairwise.
         usize remaining = 0;
-        usize position = 0;                     // index of leftCursor within the left object
         bool isObject = false;
-        bool lockstep = true;                   // same key sequence: compare members pairwise
     };
 
+    struct indexed_member {
+        yyjson_mut_val *key = nullptr;
+        usize position = 0;
+        usize consumed = 0;     // Used only on the first entry of each equal-key range.
+    };
+
+    // Each index lies immediately below its frame. One resize provides the entire index even
+    // when the standard library allocates debug iterators separately.
+    using stack_entry = std::variant<indexed_member, compare_frame>;
+
+    // Index the right-hand members by key and original position, then push their frame.
+    void push_indexed_frame(std::vector<stack_entry> &stack, compare_frame frame, yyjson_mut_val *rhs, u64 &keyReads) {
+        frame.index = stack.size();
+        stack.resize(stack.size() + frame.remaining + 1);
+        stack_entry *first = stack.data() + *frame.index;
+        yyjson_mut_obj_iter iterator = yyjson_mut_obj_iter_with(rhs);
+        for (usize position = 0; position < frame.remaining; ++position) {
+            first[position] = indexed_member{yyjson_mut_obj_iter_next(&iterator), position, 0};
+        }
+        std::sort(first, first + frame.remaining, [&keyReads](const stack_entry &left, const stack_entry &right) {
+            const auto &lhsMember = std::get<indexed_member>(left);
+            const auto &rhsMember = std::get<indexed_member>(right);
+            const std::string_view lhsKey = read_equality_key(lhsMember.key, keyReads);
+            const int order = lhsKey.compare(read_equality_key(rhsMember.key, keyReads));
+            return order == 0 ? lhsMember.position < rhsMember.position : order < 0;
+        });
+        stack.back() = frame;
+    }
+
+    // Consume the next unused right-hand occurrence of this key, or return null if none remains.
+    yyjson_mut_val *take_next_occurrence(stack_entry *begin, stack_entry *end, std::string_view key, u64 &keyReads) {
+        const auto beforeKey = [&keyReads](const stack_entry &entry, std::string_view name) {
+            return read_equality_key(std::get<indexed_member>(entry).key, keyReads) < name;
+        };
+        stack_entry *first = std::lower_bound(begin, end, key, beforeKey);
+        if (first == end) {
+            return nullptr;
+        }
+        usize &consumed = std::get<indexed_member>(*first).consumed;
+        if (consumed >= static_cast<usize>(end - first)) {
+            return nullptr;
+        }
+        yyjson_mut_val *candidate = std::get<indexed_member>(first[consumed]).key;
+        if (read_equality_key(candidate, keyReads) != key) {
+            return nullptr;
+        }
+        ++consumed;
+        return yyjson_mut_obj_iter_get_val(candidate);
+    }
+
     // Checks a pair of values; containers of equal size are pushed so their children follow.
-    bool enter(yyjson_mut_val *lhs, yyjson_mut_val *rhs, std::vector<compare_frame> &stack) {
+    bool enter(yyjson_mut_val *lhs, yyjson_mut_val *rhs, std::vector<stack_entry> &stack, u64 &keyReads) {
         const yyjson_type type = yyjson_mut_get_type(lhs);
         if (type != yyjson_mut_get_type(rhs)) {
             return false;
@@ -166,12 +190,10 @@ namespace {
                 return false;
             }
             compare_frame frame = {};
-            frame.lhs = lhs;
-            frame.rhs = rhs;
             frame.leftCursor = yyjson_mut_arr_get_first(lhs);
             frame.rightCursor = yyjson_mut_arr_get_first(rhs);
             frame.remaining = yyjson_mut_arr_size(lhs);
-            stack.push_back(frame);
+            stack.emplace_back(frame);
             return true;
         }
 
@@ -182,14 +204,15 @@ namespace {
             yyjson_mut_obj_iter left = yyjson_mut_obj_iter_with(lhs);
             yyjson_mut_obj_iter right = yyjson_mut_obj_iter_with(rhs);
             compare_frame frame = {};
-            frame.lhs = lhs;
-            frame.rhs = rhs;
             frame.leftCursor = yyjson_mut_obj_iter_next(&left);
             frame.rightCursor = yyjson_mut_obj_iter_next(&right);
             frame.remaining = yyjson_mut_obj_size(lhs);
             frame.isObject = true;
-            frame.lockstep = same_key_sequence(lhs, rhs);
-            stack.push_back(frame);
+            if (same_key_sequence(lhs, rhs, keyReads)) {
+                stack.emplace_back(frame);
+            } else {
+                push_indexed_frame(stack, frame, rhs, keyReads);
+            }
             return true;
         }
 
@@ -197,21 +220,18 @@ namespace {
     }
 
     // yyjson's own equality looks members up by key, which misjudges objects with duplicate keys.
-    // Objects are equal when their key-sorted member lists are equal pairwise (the canonical
-    // text). Sorting stably pairs the n-th occurrence of a key on one side with the n-th on the
-    // other, so matching every left member against that occurrence on the right gives the same
-    // answer without sorting: equal sizes make the injective mapping a bijection. The walk uses
-    // an explicit stack so nesting depth never threatens the call stack.
-    bool structurally_equal(yyjson_mut_val *lhs, yyjson_mut_val *rhs) {
-        std::vector<compare_frame> stack = {};
-        if (!enter(lhs, rhs, stack)) {
+    // Pair duplicates in occurrence order as in the canonical text. With equal sizes, consuming
+    // one right entry per left member leaves nothing unmatched. The explicit stack handles depth.
+    bool structurally_equal(yyjson_mut_val *lhs, yyjson_mut_val *rhs, u64 &keyReads) {
+        std::vector<stack_entry> stack = {};
+        if (!enter(lhs, rhs, stack, keyReads)) {
             return false;
         }
 
         while (!stack.empty()) {
-            compare_frame &top = stack.back();
+            compare_frame &top = std::get<compare_frame>(stack.back());
             if (top.remaining == 0) {
-                stack.pop_back();
+                stack.resize(top.index.value_or(stack.size() - 1));
                 continue;
             }
             --top.remaining;
@@ -223,25 +243,25 @@ namespace {
                 rightItem = top.rightCursor;
                 top.leftCursor = leftItem->next;
                 top.rightCursor = rightItem->next;
-            } else if (top.lockstep) {
-                leftItem = top.leftCursor->next;
-                rightItem = top.rightCursor->next;
-                top.leftCursor = leftItem->next;
-                top.rightCursor = rightItem->next;
             } else {
                 yyjson_mut_val *leftKey = top.leftCursor;
-                const std::string_view key = json::detail::node_string(leftKey);
                 leftItem = leftKey->next;
                 top.leftCursor = leftItem->next;
-                rightItem = nth_member(top.rhs, key, earlier_occurrences(top.lhs, key, top.position));
-                ++top.position;
-                if (rightItem == nullptr) {
-                    return false;
+                if (top.index) {
+                    stack_entry *index = stack.data() + *top.index;
+                    const std::string_view key = read_equality_key(leftKey, keyReads);
+                    rightItem = take_next_occurrence(index, &stack.back(), key, keyReads);
+                    if (rightItem == nullptr) {
+                        return false;
+                    }
+                } else {
+                    rightItem = top.rightCursor->next;
+                    top.rightCursor = rightItem->next;
                 }
             }
 
             // 'top' may dangle once enter() pushes; nothing below touches it.
-            if (!enter(leftItem, rightItem, stack)) {
+            if (!enter(leftItem, rightItem, stack, keyReads)) {
                 return false;
             }
         }
@@ -473,7 +493,10 @@ bool value::operator==(const value &other) const {
     if (mNode == nullptr || other.mNode == nullptr) {
         return mNode == other.mNode;
     }
-    return structurally_equal(detail::as_node(mNode), detail::as_node(other.mNode));
+    u64 keyReads = 0;
+    const bool equal = structurally_equal(detail::as_node(mNode), detail::as_node(other.mNode), keyReads);
+    detail::sEqualityKeyReads += keyReads;
+    return equal;
 }
 
 

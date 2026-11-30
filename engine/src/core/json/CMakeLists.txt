@@ -10,6 +10,7 @@ conjure_add_core_area(json
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/core/json/value.h
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/core/json/writer.h
     SOURCES
+        comparison_work.h
         document.cpp
         json.cpp
         json_internal.h

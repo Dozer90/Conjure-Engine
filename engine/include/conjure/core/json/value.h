@@ -308,8 +308,10 @@ namespace conjure::core::json {
             /// of member order (duplicate keys pair up in order); integers compare mathematically;
             /// reals compare bit for bit (so -0.0 differs from 0.0); an integer never equals a
             /// real. Two invalid values are equal; an invalid value never equals a valid one.
-            /// Walks both trees with an explicit stack (one small allocation), so any nesting
-            /// depth is safe.
+            /// Walks both trees with an explicit stack, so any nesting depth is safe. Objects with
+            /// the same key sequence compare pairwise. When the keys are in a different order,
+            /// matching uses a temporary index with at most one allocation and O(n log n) key
+            /// comparisons for n members.
             /// </summary>
             [[nodiscard]] bool operator==(const value &other) const;
     };
