@@ -53,6 +53,12 @@ enum class log_level : u8 {
 struct state;
 ```
 
+## Constants
+
+| Name | Type | Value | Description |
+|---|---|---|---|
+| <a id="variable-LOG_TIME_LENGTH"></a><code>LOG_TIME_LENGTH</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="types.html#symbol-usize">usize</a></code> | <code class="signature"><span class="mi">12</span></code> | How many characters <code>format_log_time</code> writes: &quot;HH:MM:<code>SS.mmm</code>&quot;. |
+
 ## Variables
 
 | Name | Type | Value | Description |
@@ -69,6 +75,14 @@ struct state;
     <span class="k">const</span> <a href="log/log-message.html">log_message</a> &amp;message);</code></pre></div>
 
 <p>Formats a message the way the console and file sinks do: &quot;HH:MM:<code>SS.mmm</code> [LEVEL] [category] text&quot;.</p>
+
+#### `format_log_time` {#function-format-log-time}
+
+<div class="function-declaration" id="function-format-log-time-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="types.html#symbol-usize">usize</a> format_log_time(
+    std::chrono::system_clock::time_point timestamp,
+    std::span&lt;<span class="k">char</span>&gt; out) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Writes the local wall-clock time of <code>timestamp</code> as <code>format_log_line</code> begins a line, &quot;HH:MM:<code>SS.mmm</code>&quot; (<code>LOG_TIME_LENGTH</code> characters, not terminated), into the front of <code>out</code> and returns how many it wrote: <code>LOG_TIME_LENGTH</code>, or 0 when <code>out</code> is shorter. <code>A</code> time before the epoch is taken to the millisecond below it; one the <code>C</code> library cannot convert to local time (the Windows runtime refuses a time before the epoch) is written as its UTC time of day. Allocates nothing, so a view that shows a message&#x27;s time every frame (the editor&#x27;s console) stays free of allocations.</p>
 
 #### `log::add_sink` {#function-log-add-sink}
 

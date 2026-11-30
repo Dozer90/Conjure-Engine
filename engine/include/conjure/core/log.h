@@ -11,6 +11,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -194,6 +195,24 @@ namespace conjure::core {
     /// "HH:MM:SS.mmm [LEVEL] [category] text".
     /// </summary>
     [[nodiscard]] CONJURE_API std::string format_log_line(const log_message &message);
+
+    /// <summary>
+    /// How many characters format_log_time writes: "HH:MM:SS.mmm".
+    /// </summary>
+    inline constexpr usize LOG_TIME_LENGTH = 12;
+
+    /// <summary>
+    /// Writes the local wall-clock time of 'timestamp' as format_log_line begins a line, "HH:MM:SS.mmm"
+    /// (LOG_TIME_LENGTH characters, not terminated), into the front of 'out' and returns how many it wrote:
+    /// LOG_TIME_LENGTH, or 0 when 'out' is shorter. A time before the epoch is taken to the millisecond
+    /// below it; one the C library cannot convert to local time (the Windows runtime refuses a time
+    /// before the epoch) is written as its UTC time of day. Allocates nothing, so a view that shows a
+    /// message's time every frame (the editor's console) stays free of allocations.
+    /// </summary>
+    [[nodiscard]] CONJURE_API usize format_log_time(
+      std::chrono::system_clock::time_point timestamp,
+      std::span<char> out
+    ) noexcept;
 
     namespace log {
         /// <summary>

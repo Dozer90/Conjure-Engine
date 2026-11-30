@@ -9,8 +9,9 @@
 namespace conjure::core::detail {
 
     /// <summary>
-    /// Local broken-down time of 'seconds'; the per-OS backends wrap localtime_s / localtime_r.
-    /// Thread-safe.
+    /// Local broken-down time of 'seconds' into 'local'; the per-OS backends wrap localtime_s /
+    /// localtime_r. False, with 'local' left as it was, when the C library refuses the time (the
+    /// Windows runtime refuses one before the epoch). Thread-safe.
     /// </summary>
-    [[nodiscard]] std::tm local_time_of(std::time_t seconds) noexcept;
+    [[nodiscard]] bool local_time_of(std::time_t seconds, std::tm &local) noexcept;
 }

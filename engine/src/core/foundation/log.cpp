@@ -183,21 +183,55 @@ log_category conjure::core::LOG_CORE("core");
 // Formatting
 
 std::string conjure::core::format_log_line(const log_message &message) {
-    // Local wall-clock time without std::chrono time zones, which Apple's libc++ lacks.
-    const std::tm local = detail::local_time_of(std::chrono::system_clock::to_time_t(message.timestamp));
-    const auto sinceEpoch = message.timestamp.time_since_epoch();
-    const auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(sinceEpoch).count() % 1000;
-
+    std::array<char, LOG_TIME_LENGTH> time = {};
+    const conjure::usize written = format_log_time(message.timestamp, time);
     return std::format(
-      "{:02}:{:02}:{:02}.{:03} [{:5}] [{}] {}",
-      local.tm_hour,
-      local.tm_min,
-      local.tm_sec,
-      milliseconds,
+      "{} [{:5}] [{}] {}",
+      std::string_view(time.data(), written),
       to_string(message.level),
       message.category,
       message.text
     );
+}
+
+conjure::usize conjure::core::format_log_time(
+  std::chrono::system_clock::time_point timestamp,
+  std::span<char> out
+) noexcept {
+    if (out.size() < LOG_TIME_LENGTH) {
+        return 0;
+    }
+    // Local wall-clock time without std::chrono time zones, which Apple's libc++ lacks. The second is floored, so a
+    // time before the epoch keeps its milliseconds in 0..999 and its second below it.
+    const auto second = std::chrono::floor<std::chrono::seconds>(timestamp);
+    const auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(timestamp - second).count();
+    std::tm local = {};
+    if (!detail::local_time_of(std::chrono::system_clock::to_time_t(second), local)) {
+        // A time the C library cannot convert (the Windows runtime refuses one before the epoch): its UTC time of
+        // day, which the floored second spells for any time.
+        constexpr long long SECONDS_PER_DAY = 24 * 60 * 60;
+        const long long sinceEpoch = second.time_since_epoch().count();
+        const long long ofDay = ((sinceEpoch % SECONDS_PER_DAY) + SECONDS_PER_DAY) % SECONDS_PER_DAY;
+        local.tm_hour = static_cast<int>(ofDay / 3600);
+        local.tm_min = static_cast<int>(ofDay / 60 % 60);
+        local.tm_sec = static_cast<int>(ofDay % 60);
+    }
+
+    // Two or three digits each, written by hand: std::format would build a string.
+    const auto put = [&out](conjure::usize at, long long value, conjure::usize digits) {
+        for (conjure::usize index = digits; index > 0; --index) {
+            out[at + index - 1] = static_cast<char>('0' + value % 10);
+            value /= 10;
+        }
+    };
+    put(0, local.tm_hour, 2);
+    out[2] = ':';
+    put(3, local.tm_min, 2);
+    out[5] = ':';
+    put(6, local.tm_sec, 2);
+    out[8] = '.';
+    put(9, milliseconds, 3);
+    return LOG_TIME_LENGTH;
 }
 
 

@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/allocation_scope.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
 
@@ -722,5 +723,67 @@ TEST_SUITE("core/log") {
         const std::string line = format_log_line(message);
         CHECK(line.substr(3, 6) == "00:05.");
         CHECK(line.substr(9, 3) == "000");
+    }
+
+    TEST_CASE("log - format_log_time writes the time a log line begins with, allocating nothing") {
+        // Epoch + 5.042 seconds: the seconds and milliseconds do not depend on the local offset.
+        log_message message = {};
+        message.timestamp = std::chrono::system_clock::time_point(std::chrono::milliseconds(5042));
+        std::array<char, LOG_TIME_LENGTH> text = {};
+        REQUIRE(format_log_time(message.timestamp, text) == LOG_TIME_LENGTH);
+        const std::string_view written(text.data(), text.size());
+        CHECK(written.substr(6) == "05.042");
+        CHECK(written[2] == ':');
+        CHECK(written[5] == ':');
+        CHECK(format_log_line(message).substr(0, LOG_TIME_LENGTH) == written);
+
+        // A longer buffer: only its front is written.
+        std::array<char, LOG_TIME_LENGTH + 4> longer = {};
+        longer.fill('x');
+        CHECK(format_log_time(message.timestamp, longer) == LOG_TIME_LENGTH);
+        CHECK(std::string_view(longer.data(), LOG_TIME_LENGTH) == written);
+        CHECK(std::string_view(longer.data() + LOG_TIME_LENGTH, 4) == "xxxx");
+
+        // The view that shows a time every frame (the editor's console) must not allocate; the first conversion may
+        // set the C library's time zone up, so it runs before the check.
+        CONJURE_CHECK_NO_ALLOCATIONS((void) format_log_time(message.timestamp, text));
+    }
+
+    TEST_CASE("log - format_log_time writes nothing into a buffer too short and floors a time before the epoch") {
+        std::array<char, LOG_TIME_LENGTH - 1> shorter = {};
+        shorter.fill('x');
+        const std::chrono::system_clock::time_point time(std::chrono::milliseconds(5042));
+        CHECK(format_log_time(time, shorter) == 0);
+        CHECK(std::string_view(shorter.data(), shorter.size()) == "xxxxxxxxxxx");
+        CHECK(format_log_time(time, std::span<char>()) == 0);
+
+        // One millisecond before the epoch is the last millisecond of the second before it, never "-01".
+        std::array<char, LOG_TIME_LENGTH> text = {};
+        REQUIRE(format_log_time(std::chrono::system_clock::time_point(std::chrono::milliseconds(-1)), text) ==
+          LOG_TIME_LENGTH);
+        CHECK(std::string_view(text.data() + 8, 4) == ".999");
+    }
+
+    TEST_CASE("regression - phase4a data-10 format_log_time writes a whole time of day before the epoch") {
+        // The Windows runtime refuses to convert a time before the epoch to local time; the time is then its UTC time
+        // of day. Either way the hours, minutes and seconds are digits in range, and the second before the epoch is
+        // the 59th of its minute in every time zone (their offsets are whole minutes), whatever its hour.
+        std::array<char, LOG_TIME_LENGTH> text = {};
+        const std::chrono::system_clock::time_point before(std::chrono::milliseconds(-1));
+        REQUIRE(format_log_time(before, text) == LOG_TIME_LENGTH);
+        const std::string_view written(text.data(), text.size());
+        CAPTURE(written);
+        for (const usize digit : {0u, 1u, 3u, 4u, 6u, 7u, 9u, 10u, 11u}) {
+            CAPTURE(digit);
+            CHECK(written[digit] >= '0');
+            CHECK(written[digit] <= '9');
+        }
+        CHECK(written[2] == ':');
+        CHECK(written[5] == ':');
+        CHECK(written[8] == '.');
+        CHECK(written.substr(0, 2) <= "23");
+        CHECK(written.substr(3, 2) <= "59");
+        CHECK(written.substr(6) == "59.999");
+        CONJURE_CHECK_NO_ALLOCATIONS((void) format_log_time(before, text));
     }
 }

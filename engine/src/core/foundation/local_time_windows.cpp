@@ -6,8 +6,11 @@
 /*===========================================================================*/
 // Public functions
 
-std::tm conjure::core::detail::local_time_of(std::time_t seconds) noexcept {
-    std::tm local = {};
-    localtime_s(&local, &seconds);
-    return local;
+bool conjure::core::detail::local_time_of(std::time_t seconds, std::tm &local) noexcept {
+    std::tm converted = {};
+    if (localtime_s(&converted, &seconds) != 0) {
+        return false;
+    }
+    local = converted;
+    return true;
 }
