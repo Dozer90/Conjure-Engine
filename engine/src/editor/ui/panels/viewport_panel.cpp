@@ -291,7 +291,9 @@ namespace conjure::editor::ui {
             if (context.current_view_mode() == editor_context::view_mode::TWO_D) {
                 camera.pan(math::vec2(-delta.x * unitsPerPixel, delta.y * unitsPerPixel));
             } else {
-                camera.orbit(-delta.x * ORBIT_RADIANS_PER_PIXEL, -delta.y * ORBIT_RADIANS_PER_PIXEL);
+                // A mouse look: the view turns the way the mouse moves (up looks up, right looks right). Screen
+                // y grows downward and a positive orbit pitch lifts the camera, so dragging up lowers it.
+                camera.orbit(-delta.x * ORBIT_RADIANS_PER_PIXEL, delta.y * ORBIT_RADIANS_PER_PIXEL);
             }
         }
         if (ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) {

@@ -1,9 +1,12 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/approx.h"
+
 #include "editor_test_support.h"
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/math.h"
+#include "conjure/editor/editor_camera.h"
 #include "conjure/editor/selection_set.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/viewport_panel.h"
@@ -11,6 +14,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <cmath>
 #include <string>
 
 // viewport_panel.h: the input surface over the scene, picking and the gizmo toolbar.
@@ -54,6 +58,43 @@ namespace {
         );
         editor.pump(2);
         return guid;
+    }
+
+    /// <summary>
+    /// The 3D view with the editor camera level on the z axis, 10 units out, looking at the origin.
+    /// </summary>
+    void place_level_camera(editor_test::headless_editor &editor) {
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "3d"}}));
+        (void) editor.ok(
+          "view.set_camera",
+          core::json::object({
+            {"position", core::json::array({0.0f, 0.0f, 10.0f})},
+            {"target", core::json::array({0.0f, 0.0f, 0.0f})},
+          })
+        );
+    }
+
+    /// <summary>
+    /// A right-button drag from the centre of the viewport by 'offset' screen pixels (y down), one frame each to
+    /// rest the cursor, press, move and release: the whole offset is one frame's mouse delta. The panel must have
+    /// been drawn once so its rectangle is known.
+    /// </summary>
+    void right_drag_from_centre(
+      editor_test::headless_editor &editor,
+      viewport_panel &panel,
+      imgui_frame_scope &scope,
+      const math::vec2 &offset
+    ) {
+        const math::vec2 centre = panel.rect_min() + panel.rect_size() * 0.5f;
+        scope.set_mouse(centre, false);
+        draw_pinned(editor, panel, scope);
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw_pinned(editor, panel, scope);
+        scope.set_mouse(centre + offset, false);
+        draw_pinned(editor, panel, scope);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        draw_pinned(editor, panel, scope);
     }
 }
 
@@ -172,6 +213,60 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         draw_pinned(editor, panel, scope);
         CHECK(glm::length(editor.context().camera().position() - released) < 1.0e-6f);
         CHECK(panel.pick_count() == 0);
+    }
+
+    TEST_CASE("regression - viewport_panel a vertical right drag in 3D tilts the view the way the mouse moves") {
+        editor_test::headless_editor editor = {};
+        place_level_camera(editor);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        draw_pinned(editor, panel, scope);
+        const editor_camera &camera = editor.context().camera();
+        const math::vec3 target = camera.target();
+        const f32 distance = glm::length(camera.position() - target);
+        const f32 forwardHeightBefore = camera.forward().y;
+        const f32 heightBefore = camera.position().y - target.y;
+        SUBCASE("dragging up looks up: the camera sinks below its target") {
+            right_drag_from_centre(editor, panel, scope, math::vec2(0.0f, -40.0f));
+            CHECK(camera.forward().y > forwardHeightBefore + 0.01f);
+            CHECK(camera.position().y - target.y < heightBefore - 0.1f);
+        }
+        SUBCASE("dragging down looks down: the camera rises above its target") {
+            right_drag_from_centre(editor, panel, scope, math::vec2(0.0f, 40.0f));
+            CHECK(camera.forward().y < forwardHeightBefore - 0.01f);
+            CHECK(camera.position().y - target.y > heightBefore + 0.1f);
+        }
+        // A vertical drag only tilts: the view turns to neither side and the camera keeps its target and distance.
+        CHECK(std::abs(camera.forward().x) < 1.0e-4f);
+        CONJURE_CHECK_APPROX(camera.target(), target);
+        CHECK(glm::length(camera.position() - target) == doctest::Approx(distance));
+    }
+
+    TEST_CASE("viewport_panel - a horizontal right drag in 3D turns the view the way the mouse moves") {
+        editor_test::headless_editor editor = {};
+        place_level_camera(editor);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        draw_pinned(editor, panel, scope);
+        const editor_camera &camera = editor.context().camera();
+        const math::vec3 target = camera.target();
+        const f32 distance = glm::length(camera.position() - target);
+        const f32 forwardSideBefore = camera.forward().x;
+        const f32 sideBefore = camera.position().x - target.x;
+        SUBCASE("dragging right looks right: the camera swings to the left of its target") {
+            right_drag_from_centre(editor, panel, scope, math::vec2(40.0f, 0.0f));
+            CHECK(camera.forward().x > forwardSideBefore + 0.01f);
+            CHECK(camera.position().x - target.x < sideBefore - 0.1f);
+        }
+        SUBCASE("dragging left looks left: the camera swings to the right of its target") {
+            right_drag_from_centre(editor, panel, scope, math::vec2(-40.0f, 0.0f));
+            CHECK(camera.forward().x < forwardSideBefore - 0.01f);
+            CHECK(camera.position().x - target.x > sideBefore + 0.1f);
+        }
+        // A horizontal drag only turns: the view stays level and the camera keeps its target and distance.
+        CHECK(std::abs(camera.forward().y) < 1.0e-4f);
+        CONJURE_CHECK_APPROX(camera.target(), target);
+        CHECK(glm::length(camera.position() - target) == doctest::Approx(distance));
     }
 
     TEST_CASE("regression - F514 viewport_panel reports its aspect to the context") {
