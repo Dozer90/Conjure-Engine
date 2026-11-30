@@ -74,7 +74,9 @@ namespace conjure::renderer::gpu {
         math::vec4 exposureParams = math::vec4(0.0f);
         math::vec4 exposureParams2 = math::vec4(0.0f);  // max EV, background colour (linear rgb)
         math::vec4 shadowParams2 = math::vec4(0.0f);    // directional source radius (radians, PCSS), unused x3
-        std::array<math::vec4, 8> reserved = {};
+        math::vec4 viewportRect = math::vec4(0.0f);     // x0, y0, x1, y1 in target pixels (x1, y1 exclusive)
+        math::vec4 antiAliasingParams = math::vec4(0.0f);  // MSAA sample count, FXAA sub-pixel, unused x2
+        std::array<math::vec4, 6> reserved = {};
     };
 
     struct instance {
@@ -129,8 +131,14 @@ namespace conjure::renderer::gpu {
     );
     static_assert(offsetof(view_constants, shCoefficients) == 736, "gpu_view_constants::shCoefficients offset");
     static_assert(offsetof(view_constants, exposureParams) == 848, "gpu_view_constants::exposureParams offset");
+    static_assert(offsetof(view_constants, exposureParams2) == 864, "gpu_view_constants::exposureParams2 offset");
     static_assert(offsetof(view_constants, shadowParams2) == 880, "gpu_view_constants::shadowParams2 offset");
-    static_assert(offsetof(view_constants, reserved) == 896, "gpu_view_constants::reserved offset");
+    static_assert(offsetof(view_constants, viewportRect) == 896, "gpu_view_constants::viewportRect offset");
+    static_assert(
+      offsetof(view_constants, antiAliasingParams) == 912,
+      "gpu_view_constants::antiAliasingParams offset"
+    );
+    static_assert(offsetof(view_constants, reserved) == 928, "gpu_view_constants::reserved offset");
     static_assert(sizeof(instance) == INSTANCE_SIZE, "gpu_instance is 96 bytes");
     static_assert(sizeof(light) == LIGHT_SIZE, "gpu_light is 64 bytes");
     static_assert(sizeof(shadow_tile) == SHADOW_TILE_SIZE, "gpu_shadow_tile is 96 bytes");

@@ -11,14 +11,17 @@ using namespace conjure::renderer;
 
 namespace {
     /// <summary>
-    /// Every shader permutation the renderer loads, as (name, vertexEntry, pixelEntry, computeEntry,
-    /// pixelDefines, vertexDefines). This is the list pipeline_cache and imgui_renderer resolve their
-    /// programs in (renderer/shader_program_loader.h; design R18, code sweep F395), so an entry
-    /// missing here fails renderer::create. The other list is engine/shaders/CMakeLists.txt, which
-    /// names what the build compiles: test_shader_asset holds the two against each other.
+    /// Every shader permutation the renderer loads, plus four it does not load yet (below), as (name,
+    /// vertexEntry, pixelEntry, computeEntry, pixelDefines, vertexDefines). This is the list
+    /// pipeline_cache and imgui_renderer resolve their programs in (renderer/shader_program_loader.h;
+    /// design R18, code sweep F395), so an entry missing here fails renderer::create. The other list is
+    /// engine/shaders/CMakeLists.txt, which names what the build compiles: test_shader_asset holds the
+    /// two against each other. The last four are the anti-aliasing programs (MSAA light cull, depth and
+    /// HDR resolves, FXAA); they are listed ahead of the pipeline variants and passes that load them
+    /// (anti-aliasing design, lanes L3 and L4), so no pipeline resolves them yet.
     /// </summary>
-    const std::array<shader_program_desc, 20> &program_table() {
-        static const std::array<shader_program_desc, 20> table = {{
+    const std::array<shader_program_desc, 24> &program_table() {
+        static const std::array<shader_program_desc, 24> table = {{
           {"shadow_depth", "vs_main", "", "", "", "ALPHA_MASK=0"},
           {"shadow_depth", "vs_main", "ps_main", "", "ALPHA_MASK=1", "ALPHA_MASK=1"},
           {"depth_prepass", "vs_main", "ps_main", "", "ALPHA_MASK=0", ""},
@@ -39,6 +42,10 @@ namespace {
           {"exposure_adapt", "", "", "cs_main", "", ""},
           {"bloom_down", "", "", "cs_main", "", ""},
           {"bloom_up", "", "", "cs_main", "", ""},
+          {"light_cull_msaa", "", "", "cs_main", "", ""},
+          {"msaa_depth_resolve", "vs_main", "ps_main", "", "", ""},
+          {"msaa_hdr_resolve", "", "", "cs_main", "", ""},
+          {"fxaa", "vs_main", "ps_main", "", "", ""},
         }};
         return table;
     }

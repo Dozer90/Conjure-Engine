@@ -328,8 +328,18 @@ TEST_SUITE("renderer/pipeline_cache") {
     }
 
     TEST_CASE("pipeline_cache - the variants, the blit and the ImGui backend use every built-in program") {
-        // The table lists what the renderer loads and nothing else: every entry is the program of a
-        // variant, the blit, or the one program imgui_renderer.cpp resolves by name in editor builds.
+        // The table lists what the renderer loads: every entry is the program of a variant, the blit, or the
+        // one program imgui_renderer.cpp resolves by name in editor builds. Interim exception, removed by
+        // anti-aliasing lane L3 when it maps its variants to them: the four anti-aliasing programs are listed
+        // ahead of the pipelines that will load them, so they are checked to exist and to be still unused.
+        // The second check fails as soon as L3 maps them, and L3 then deletes antiAliasingPrograms and its branch.
+        const std::array<std::string_view, 4> antiAliasingPrograms = {{
+          "light_cull_msaa", "msaa_depth_resolve", "msaa_hdr_resolve", "fxaa",
+        }};
+        for (const std::string_view name : antiAliasingPrograms) {
+            CAPTURE(name);
+            CONJURE_CHECK_OK(shader_asset::find_built_in(name));
+        }
         std::vector<shader_program_desc> used = {};
         for (u8 index = 0; index < static_cast<u8>(graphics_variant::COUNT); ++index) {
             const graphics_variant variant = static_cast<graphics_variant>(index);
@@ -355,6 +365,12 @@ TEST_SUITE("renderer/pipeline_cache") {
             CAPTURE(program.name);
             CAPTURE(program.pixelDefines);
             CAPTURE(program.vertexDefines);
+            const bool reserved = std::find(antiAliasingPrograms.begin(), antiAliasingPrograms.end(), program.name)
+              != antiAliasingPrograms.end();
+            if (reserved) {
+                CHECK(std::find(used.begin(), used.end(), program) == used.end());
+                continue;
+            }
             CHECK(std::find(used.begin(), used.end(), program) != used.end());
         }
     }

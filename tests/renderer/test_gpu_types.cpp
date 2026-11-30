@@ -10,21 +10,27 @@
 #include "conjure/renderer/sprite_batch.h"
 
 #include "conjure/core/math.h"
+#include "conjure/core/string_utils.h"
 #include "conjure/core/types.h"
 
+#include <array>
 #include <cctype>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <istream>
 #include <map>
 #include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 // The GPU type mirror (docs/design/02_renderer.md 2.5, 10 "test_gpu_types"): the #defines of
 // engine/shaders/shared/gpu_types.hlsli are re-read from the source tree and compared with the C++
-// constants and struct sizes, so the two files cannot drift apart silently.
+// constants and struct sizes, and the HLSL gpu_view_constants members are laid out and compared with
+// the C++ offsets, so the two files cannot drift apart silently.
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -167,12 +173,133 @@ namespace {
             if (comment != std::string::npos) {
                 rest.erase(comment);
             }
-            const usize begin = rest.find_first_not_of(" \t");
-            const usize end = rest.find_last_not_of(" \t\r");
-            rest = begin == std::string::npos ? std::string() : rest.substr(begin, end - begin + 1);
-            defines[name] = rest;
+            defines[name] = std::string(core::str::trim(rest));
         }
         return defines;
+    }
+
+    /// <summary>
+    /// One member of an HLSL struct: its name, its byte offset and size under constant-buffer packing,
+    /// and the offset its trailing comment states ("// 896: ..."), when the comment starts with one.
+    /// </summary>
+    struct hlsl_member {
+        std::string name = {};
+        usize offset = 0;
+        usize size = 0;
+        std::optional<usize> commentOffset = std::nullopt;
+    };
+
+    /// <summary>
+    /// The members of one HLSL struct in declaration order. valid is false when the struct was not
+    /// found, was not closed, or declares a member read_hlsl_struct cannot size.
+    /// </summary>
+    struct hlsl_struct {
+        bool valid = false;
+        std::vector<hlsl_member> members = {};
+        usize size = 0;
+    };
+
+    /// <summary>
+    /// Byte size of the HLSL types the view constants use. Each is a multiple of 16 bytes, so under
+    /// constant-buffer packing every member and every array element starts where the previous one ends;
+    /// any other type returns 0 and makes the struct invalid.
+    /// </summary>
+    [[nodiscard]] usize hlsl_type_size(std::string_view type) noexcept {
+        if (type == "float4x4") {
+            return 64;
+        }
+        if (type == "float4" || type == "uint4" || type == "int4") {
+            return 16;
+        }
+        return 0;
+    }
+
+    /// <summary>
+    /// The offset a member comment starts with ("896: viewport ..." or "912 .. 1024"), if any.
+    /// </summary>
+    [[nodiscard]] std::optional<usize> comment_offset(std::string_view comment) {
+        usize length = 0;
+        while (length < comment.size() && std::isdigit(static_cast<unsigned char>(comment[length])) != 0) {
+            ++length;
+        }
+        if (length == 0) {
+            return std::nullopt;
+        }
+        return static_cast<usize>(std::stoull(std::string(comment.substr(0, length))));
+    }
+
+    /// <summary>
+    /// Parses one member declaration, "type name;" or "type name[count];", into member; false when the
+    /// line is not one or the type is unknown.
+    /// </summary>
+    [[nodiscard]] bool parse_member(std::string_view declaration, hlsl_member &member) {
+        std::istringstream words{std::string(declaration)};
+        std::string type = {};
+        std::string name = {};
+        std::string extra = {};
+        words >> type >> name >> extra;
+        if (type.empty() || name.size() < 2 || name.back() != ';' || !extra.empty()) {
+            return false;
+        }
+        name.pop_back();
+        usize count = 1;
+        const usize bracket = name.find('[');
+        if (bracket != std::string::npos) {
+            const usize close = name.find(']', bracket);
+            if (close != name.size() - 1) {
+                return false;
+            }
+            const std::string digits = name.substr(bracket + 1, close - bracket - 1);
+            if (digits.empty() || digits.find_first_not_of("0123456789") != std::string::npos) {
+                return false;
+            }
+            count = static_cast<usize>(std::stoull(digits));
+            name.erase(bracket);
+        }
+        const usize elementSize = hlsl_type_size(type);
+        if (elementSize == 0 || count == 0 || name.empty()) {
+            return false;
+        }
+        member.name = name;
+        member.size = elementSize * count;
+        return true;
+    }
+
+    /// <summary>
+    /// Reads the members of "struct <name> {" up to its "};" from HLSL source text.
+    /// </summary>
+    [[nodiscard]] hlsl_struct read_hlsl_struct(std::istream &stream, std::string_view name) {
+        hlsl_struct result = {};
+        const std::string opening = "struct " + std::string(name) + " {";
+        std::string line = {};
+        bool inside = false;
+        while (std::getline(stream, line)) {
+            const usize commentStart = line.find("//");
+            const std::string code(core::str::trim(std::string_view(line).substr(0, commentStart)));
+            if (!inside) {
+                inside = code == opening;
+                continue;
+            }
+            if (code == "};") {
+                result.valid = true;
+                return result;
+            }
+            if (code.empty()) {
+                continue;
+            }
+            hlsl_member member = {};
+            if (!parse_member(code, member)) {
+                return hlsl_struct();
+            }
+            if (commentStart != std::string::npos) {
+                const std::string_view comment = std::string_view(line).substr(commentStart + 2);
+                member.commentOffset = comment_offset(core::str::trim(comment));
+            }
+            member.offset = result.size;
+            result.size += member.size;
+            result.members.push_back(std::move(member));
+        }
+        return result;
     }
 
     [[nodiscard]] i64 value_of(const std::map<std::string, std::string> &defines, std::string_view name) {
@@ -307,6 +434,131 @@ TEST_SUITE("renderer/gpu_types") {
         const gpu::instance rotated = gpu::make_instance(rotation, 0, 0);
         CONJURE_CHECK_APPROX(math::vec3(rotated.normal0), math::vec3(rotation[0][0], rotation[1][0], rotation[2][0]));
         CONJURE_CHECK_APPROX(math::vec3(rotated.normal2), math::vec3(rotation[0][2], rotation[1][2], rotation[2][2]));
+    }
+
+    TEST_CASE("gpu_types - the HLSL view constants declare every C++ member at the same offset") {
+        const std::filesystem::path path = renderer_support::shader_source_directory() / "shared" / "gpu_types.hlsli";
+        std::ifstream stream(path);
+        REQUIRE_MESSAGE(stream.is_open(), path.string());
+        const hlsl_struct shader = read_hlsl_struct(stream, "gpu_view_constants");
+        REQUIRE(shader.valid);
+
+        const std::array<std::pair<std::string_view, usize>, 23> cpp = {{
+          {"viewFromWorld", offsetof(gpu::view_constants, viewFromWorld)},
+          {"clipFromView", offsetof(gpu::view_constants, clipFromView)},
+          {"clipFromWorld", offsetof(gpu::view_constants, clipFromWorld)},
+          {"worldFromClip", offsetof(gpu::view_constants, worldFromClip)},
+          {"viewFromClip", offsetof(gpu::view_constants, viewFromClip)},
+          {"cameraPosition", offsetof(gpu::view_constants, cameraPosition)},
+          {"viewportSize", offsetof(gpu::view_constants, viewportSize)},
+          {"nearFarExposure", offsetof(gpu::view_constants, nearFarExposure)},
+          {"counts", offsetof(gpu::view_constants, counts)},
+          {"flags", offsetof(gpu::view_constants, flags)},
+          {"ssaoParams", offsetof(gpu::view_constants, ssaoParams)},
+          {"environmentParams", offsetof(gpu::view_constants, environmentParams)},
+          {"shadowParams", offsetof(gpu::view_constants, shadowParams)},
+          {"postProcess", offsetof(gpu::view_constants, postProcess)},
+          {"cascadeSplits", offsetof(gpu::view_constants, cascadeSplits)},
+          {"cascadeClipFromWorld", offsetof(gpu::view_constants, cascadeClipFromWorld)},
+          {"shCoefficients", offsetof(gpu::view_constants, shCoefficients)},
+          {"exposureParams", offsetof(gpu::view_constants, exposureParams)},
+          {"exposureParams2", offsetof(gpu::view_constants, exposureParams2)},
+          {"shadowParams2", offsetof(gpu::view_constants, shadowParams2)},
+          {"viewportRect", offsetof(gpu::view_constants, viewportRect)},
+          {"antiAliasingParams", offsetof(gpu::view_constants, antiAliasingParams)},
+          {"reserved", offsetof(gpu::view_constants, reserved)},
+        }};
+        REQUIRE(shader.members.size() == cpp.size());
+        for (usize index = 0; index < cpp.size(); ++index) {
+            const hlsl_member &member = shader.members[index];
+            CAPTURE(index);
+            CAPTURE(member.name);
+            CHECK(member.name == cpp[index].first);
+            CHECK(member.offset == cpp[index].second);
+            // A comment that states an offset states the right one.
+            if (member.commentOffset.has_value()) {
+                CHECK(*member.commentOffset == member.offset);
+            }
+        }
+        CHECK(shader.size == sizeof(gpu::view_constants));
+    }
+
+    TEST_CASE("gpu_types - the view constants carry the anti-aliasing lanes and the viewport rectangle") {
+        // Anti-aliasing owns the vec4 at 896 (viewportRect) and the one at 912 (antiAliasingParams: MSAA sample
+        // count, FXAA sub-pixel); exposureParams2.yzw carries the view's background colour. Six reserved vec4s
+        // remain and the block stays 1024 bytes.
+        CHECK(offsetof(gpu::view_constants, exposureParams2) == 864);
+        CHECK(offsetof(gpu::view_constants, shadowParams2) == 880);
+        CHECK(offsetof(gpu::view_constants, viewportRect) == 896);
+        CHECK(offsetof(gpu::view_constants, antiAliasingParams) == 912);
+        CHECK(offsetof(gpu::view_constants, reserved) == 928);
+        CHECK(sizeof(gpu::view_constants::reserved) == 6 * sizeof(math::vec4));
+        CHECK(sizeof(gpu::view_constants) == 1024);
+        CHECK(gpu::VIEW_CONSTANTS_SIZE == 1024);
+        const gpu::view_constants constants = {};
+        CONJURE_CHECK_APPROX(constants.viewportRect, math::vec4(0.0f));
+        CONJURE_CHECK_APPROX(constants.antiAliasingParams, math::vec4(0.0f));
+        CONJURE_CHECK_APPROX(constants.exposureParams2, math::vec4(0.0f));
+        CHECK(gpu::VIEW_FLAG_DEBUG_AO == 64);
+    }
+
+    TEST_CASE("gpu_types - read_hlsl_struct lays out arrays and refuses what it cannot size") {
+        SUBCASE("members, arrays, blank lines and comment offsets") {
+            std::istringstream source(
+              "struct other {\n"
+              "    float4 ignored;\n"
+              "};\n"
+              "struct sample {\n"
+              "    float4x4 matrix;   // 0\n"
+              "\n"
+              "    float4 rows[3];    // 64: three rows\n"
+              "    uint4 bits;        // no offset here\n"
+              "    float4 tail[2];    // 128 .. 160\n"
+              "};\n"
+            );
+            const hlsl_struct parsed = read_hlsl_struct(source, "sample");
+            REQUIRE(parsed.valid);
+            REQUIRE(parsed.members.size() == 4);
+            CHECK(parsed.members[0].name == "matrix");
+            CHECK(parsed.members[0].offset == 0);
+            CHECK(parsed.members[0].commentOffset == usize{0});
+            CHECK(parsed.members[1].name == "rows");
+            CHECK(parsed.members[1].offset == 64);
+            CHECK(parsed.members[1].size == 48);
+            CHECK(parsed.members[1].commentOffset == usize{64});
+            CHECK(parsed.members[2].name == "bits");
+            CHECK(parsed.members[2].offset == 112);
+            CHECK_FALSE(parsed.members[2].commentOffset.has_value());
+            CHECK(parsed.members[3].offset == 128);
+            CHECK(parsed.members[3].commentOffset == usize{128});
+            CHECK(parsed.size == 160);
+        }
+        SUBCASE("a struct that is not there") {
+            std::istringstream source("struct other {\n    float4 value;\n};\n");
+            CHECK_FALSE(read_hlsl_struct(source, "sample").valid);
+        }
+        SUBCASE("a struct that is never closed") {
+            std::istringstream source("struct sample {\n    float4 value;\n");
+            CHECK_FALSE(read_hlsl_struct(source, "sample").valid);
+        }
+        SUBCASE("a member of a type it cannot size") {
+            std::istringstream source("struct sample {\n    float3 value;\n};\n");
+            CHECK_FALSE(read_hlsl_struct(source, "sample").valid);
+        }
+        SUBCASE("malformed declarations") {
+            const std::array<std::string_view, 5> declarations = {{
+              "float4 value",
+              "float4 value[];",
+              "float4 value[x];",
+              "float4 value[2]x;",
+              "float4 first; float4 second;",
+            }};
+            for (const std::string_view declaration : declarations) {
+                CAPTURE(declaration);
+                std::istringstream source("struct sample {\n    " + std::string(declaration) + "\n};\n");
+                CHECK_FALSE(read_hlsl_struct(source, "sample").valid);
+            }
+        }
     }
 
     TEST_CASE("gpu_types - bits_as_float and float_as_bits reinterpret without conversion") {

@@ -21,6 +21,7 @@ conjure_add_shaders(
         "${CMAKE_CURRENT_SOURCE_DIR}/shared/common.hlsli"
         "${CMAKE_CURRENT_SOURCE_DIR}/shared/fullscreen.hlsli"
         "${CMAKE_CURRENT_SOURCE_DIR}/shared/gpu_types.hlsli"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shared/light_cull.hlsli"
         "${CMAKE_CURRENT_SOURCE_DIR}/shared/mesh_pass.hlsli"
         "${CMAKE_CURRENT_SOURCE_DIR}/shared/noise.hlsli"
         "${CMAKE_CURRENT_SOURCE_DIR}/shared/octahedral.hlsli"
@@ -56,4 +57,10 @@ conjure_add_shaders(
         "exposure_adapt.hlsl;cs_main;compute;"
         "bloom_down.hlsl;cs_main;compute;"
         "bloom_up.hlsl;cs_main;compute;"
+        "light_cull_msaa.hlsl;cs_main;compute;"
+        "msaa_depth_resolve.hlsl;vs_main;vertex;"
+        "msaa_depth_resolve.hlsl;ps_main;pixel;"
+        "msaa_hdr_resolve.hlsl;cs_main;compute;"
+        "fxaa.hlsl;vs_main;vertex;"
+        "fxaa.hlsl;ps_main;pixel;"
 )

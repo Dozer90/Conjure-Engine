@@ -17,9 +17,10 @@
 #include <string>
 #include <string_view>
 
-// shader_asset.h (docs/design/02_renderer.md 4.2, 3.12, R18): the table of built-in programs, which is
-// the list of shaders the renderer loads (test_pipeline_cache.cpp holds the pipelines against it), its
-// agreement with the compiled index, and the validation of a shader library against a program.
+// shader_asset.h (docs/design/02_renderer.md 4.2, 3.12, R18): the table of built-in programs (the shaders
+// the renderer loads, plus the four anti-aliasing programs listed ahead of the AA-L3/L4 pipelines and passes
+// that will load them; test_pipeline_cache.cpp holds the pipelines against it), its agreement with the
+// compiled index, and the validation of a shader library against a program.
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -30,7 +31,7 @@ TEST_SUITE("renderer/shader_asset") {
 
     TEST_CASE("shader_asset - built_in_programs lists every pass program once") {
         const std::span<const shader_program_desc> programs = shader_asset::built_in_programs();
-        CHECK(programs.size() == 20);
+        CHECK(programs.size() == 24);
         std::set<std::string> keys = {};
         for (const shader_program_desc &program : programs) {
             CHECK_FALSE(program.name.empty());
@@ -57,6 +58,40 @@ TEST_SUITE("renderer/shader_asset") {
         CHECK(keys.contains("blit||"));
         CHECK(keys.contains("imgui||"));
         CHECK(keys.contains("ibl_brdf_lut||"));
+    }
+
+    TEST_CASE("shader_asset - the anti-aliasing programs are listed with their stages") {
+        // Anti-aliasing design 2.4: the MSAA light cull and the HDR resolve are compute programs (the
+        // sample count is a program, not a permutation: compute stages take no defines), the depth
+        // resolve and FXAA are fullscreen vertex + pixel programs. None has a permutation axis.
+        struct expected_program {
+            std::string_view name = {};
+            std::string_view vertexEntry = {};
+            std::string_view pixelEntry = {};
+            std::string_view computeEntry = {};
+        };
+        const std::array<expected_program, 4> expected = {{
+          {"light_cull_msaa", "", "", "cs_main"},
+          {"msaa_depth_resolve", "vs_main", "ps_main", ""},
+          {"msaa_hdr_resolve", "", "", "cs_main"},
+          {"fxaa", "vs_main", "ps_main", ""},
+        }};
+        for (const expected_program &program : expected) {
+            CAPTURE(program.name);
+            const core::result<shader_asset> found = shader_asset::find_built_in(program.name);
+            CONJURE_REQUIRE_OK(found);
+            const shader_program_desc &desc = found.value().desc();
+            CHECK(desc.vertexEntry == program.vertexEntry);
+            CHECK(desc.pixelEntry == program.pixelEntry);
+            CHECK(desc.computeEntry == program.computeEntry);
+            CHECK(desc.pixelDefines.empty());
+            CHECK(desc.vertexDefines.empty());
+            // No permutation of them exists: ALPHA_MASK stays the only axis (R7).
+            CONJURE_CHECK_ERROR(
+              shader_asset::find_built_in(program.name, "ALPHA_MASK=1"),
+              core::error_code::NOT_FOUND
+            );
+        }
     }
 
     TEST_CASE("shader_asset - find_built_in matches name and permutation, NOT_FOUND otherwise") {

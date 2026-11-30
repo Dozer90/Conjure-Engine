@@ -11,13 +11,13 @@
 #include <string_view>
 
 // Shader programs (docs/design/02_renderer.md 4.2, R18). In v1 only the built-in programs exist.
-// built_in_programs() is the one list of shaders the renderer loads: renderer::create finds the
-// program of every pipeline (and, in editor builds, of the Dear ImGui backend) with find_built_in()
-// and checks it with validate() before it creates a device shader of it, so a program missing here
-// or a stage missing from the shader library's index fails creation with
-// renderer_error::SHADER_NOT_FOUND. The list is not what the build compiles: that is
-// engine/shaders/CMakeLists.txt, which the tests hold against this one in both directions. Custom
-// user materials through shader_asset are future work.
+// built_in_programs() is the one list of shaders the renderer loads (plus the anti-aliasing programs
+// listed ahead of the pipelines that will load them): renderer::create finds the program of every
+// pipeline (and, in editor builds, of the Dear ImGui backend) with find_built_in() and checks it with
+// validate() before it creates a device shader of it, so a program missing here or a stage missing
+// from the shader library's index fails creation with renderer_error::SHADER_NOT_FOUND. The list is
+// not what the build compiles: that is engine/shaders/CMakeLists.txt, which the tests hold against
+// this one in both directions. Custom user materials through shader_asset are future work.
 
 namespace conjure::renderer {
 
@@ -51,7 +51,9 @@ namespace conjure::renderer {
             /// Every program the renderer loads, one entry per shader permutation: the pass programs
             /// (pipeline variants that differ only in render state share an entry), the blit and the
             /// Dear ImGui backend's program. The ImGui entry is listed in every configuration but is
-            /// loaded only by an editor build's renderer created with enableImGui and a swapchain.
+            /// loaded only by an editor build's renderer created with enableImGui and a swapchain. The
+            /// anti-aliasing programs (light_cull_msaa, msaa_depth_resolve, msaa_hdr_resolve, fxaa) are
+            /// listed ahead of the pipelines that will load them, and the renderer does not load them yet.
             /// </summary>
             [[nodiscard]] static std::span<const shader_program_desc> built_in_programs() noexcept;
 
