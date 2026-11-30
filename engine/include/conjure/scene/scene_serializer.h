@@ -154,6 +154,21 @@ namespace conjure::scene {
             );
 
             /// <summary>
+            /// Writes one entity without its children in the prefab format, the entity-only form of save_subtree
+            /// (the editor's play-mode persist restores a pinned entity with it, 04_editor.md 3.13). The entity keeps
+            /// its name and guid; its parent link is dropped, and so is every reflected entity reference, a reference
+            /// to a child included, since nothing but the entity is inside the archive. A component whose serializer
+            /// owns its form (no reflection, a remapEntities hook: the script component) keeps the live ids of the
+            /// entities outside it, which the caller retargets (the editor's persist writes them through their guids).
+            /// INVALID_ENTITY for a dead entity, BAD_FORMAT for a layer index of 32 or more.
+            /// </summary>
+            [[nodiscard]] static core::result<void> save_entity(
+              const scene &source,
+              ecs::entity entity,
+              core::json::writer &out
+            );
+
+            /// <summary>
             /// Parses a prefab-format value and instantiates it under 'parent' at 'index'; keepGuids keeps
             /// the file's guids (DUPLICATE_GUID on a collision), otherwise every guid is regenerated.
             /// </summary>
@@ -176,6 +191,16 @@ namespace conjure::scene {
               const scene &source,
               ecs::entity root,
               ecs::archive_options options = {}
+            );
+
+            /// <summary>
+            /// capture_subtree of the entity alone: one entry, no parent link, every reflected reference outside it
+            /// dropped (a serializer-owned form keeps its live ids, as for save_entity). INVALID_ENTITY for a dead
+            /// entity; BAD_FORMAT naming the entity for a layer index of 32 or more.
+            /// </summary>
+            [[nodiscard]] static core::result<ecs::entity_archive> capture_entity(
+              const scene &source,
+              ecs::entity entity
             );
 
             /// <summary>

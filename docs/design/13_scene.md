@@ -186,7 +186,10 @@ std::shared_ptr<const ecs::entity_archive> archive; }`.
 `struct scene_snapshot` (move-only, owns its bytes): `ecs::entity_archive archive` (every entity in hierarchy
 order, TRANSIENT columns excluded), `std::vector<u32> rootEntries` (archive indices of roots, in root order),
 `std::vector<scene_id> rootOwners` (parallel), `core::json::document settings` (deep copy), `std::string
-name`, `u64 structureVersion`, `entity_count()`.
+name`, `u64 structureVersion`, `entity_count()`. Added 2026-11-17 for the editor's play-mode persist
+(`04_editor.md` 3.13): `std::vector<snapshot_guid_entry> guidIndex` (`{guid, entry}` sorted by guid, built once by
+`capture`; `index_guids()` builds it for a hand-assembled snapshot) and the by-guid queries `contains`,
+`find_entry`, `entry_guid`, `subtree_guids`, `has_component` and `component_json` (3.14).
 
 ---
 
@@ -479,6 +482,31 @@ index; `scene_manager` records are untouched because the editor restores the sam
 `root_entry::owner` from `rootOwners`, bind pass. Budget: capture + restore of 10k entities < 50 ms
 (`04_editor.md` 3.7), guarded by `bench_scene_snapshot`.
 
+By-guid queries (the editor asks them while playing: did this entity exist before play, what did it hold). `capture`
+ends with `index_guids()`: one pass reading each entry's `guid` component, then a stable sort, so `find_entry` /
+`contains` / `has_component` are binary searches and no query scans the archive. `subtree_guids(guid)` walks the
+archive's parent links (O(n), the snapshot's subtree of the entity, the entity first). `component_json(guid, id,
+live)` writes the entry's component in the form the editor reads a live one, so an unchanged component compares
+equal, except for what the serializer writes from outside the component's bytes (a running script's live JSON comes
+from its instance: its `started` flag, which `script_store::clone_set` drops from every copy, and every field of its
+class, where the snapshot holds the fields set before play) and a reflected reference to an entity destroyed since the
+capture (the entry's guid here, null in the live read): GUID_NOT_FOUND, UNKNOWN_COMPONENT, COMPONENT_NOT_PRESENT
+when there is nothing to read; `{}` for a tag; for a
+reflected type the default serializer's output with every entity field (found by walking the reflection, nested
+structs and fixed arrays included) rewritten from the archive's local index to the referenced entry's guid string,
+null for a null reference, and an `{"external":"i:g"}` of a hand-built archive to the guid of that entity in
+`live`; for a type whose serializer owns its form (no reflection, a `remapEntities` hook: the script component) a
+copy of the component (`component_image`) whose references the hook moves onto the entities of `live` that carry
+the referenced guids (NULL_ENTITY when none does), written and destroyed again. That form has no guid strings, which
+is why the live scene is a parameter.
+
+`scene_serializer::capture_entity` / `save_entity` are `capture_subtree` / `save_subtree` for the entity alone (one
+entry, its parent link dropped, every reflected reference outside it, a child included, dropped): the editor restores
+an entity created during play with it, without its subtree. A type whose serializer owns its form is moved by its
+`remapEntities` hook alone, and `entity_remap::remap` leaves a real entity that is not a target as it is, so such a
+component keeps the live ids of the entities outside the archive; the editor's persist writes them through their
+guids (`04_editor.md` 3.13).
+
 ---
 
 ## 4. Public API (`engine/include/conjure/scene/`)
@@ -687,8 +715,10 @@ namespace conjure::scene {
             static result<instantiate_report> load_scene(scene &target, const scene_document &document, scene_id owner, guid_policy guids);
             static result<instantiate_report> load_scene_file(scene &target, core::vfs::file_system &fs, std::string_view path, scene_id owner, guid_policy guids);
             static result<void> save_subtree(const scene &source, ecs::entity root, core::json::writer &out);   // prefab format
+            static result<void> save_entity(const scene &source, ecs::entity entity, core::json::writer &out);  // the entity alone
             static result<ecs::entity> instantiate_subtree(scene &target, const core::json::value &in, ecs::entity parent, bool keepGuids, u32 index = APPEND_CHILD);
             static result<ecs::entity_archive> capture_subtree(const scene &source, ecs::entity root, ecs::archive_options options = {});
+            static result<ecs::entity_archive> capture_entity(const scene &source, ecs::entity entity);
             static void bind_asset_refs(ecs::world &target, std::span<const ecs::entity> entities, assets::asset_manager &assets, std::vector<assets::asset_id> *outIds);
             static void bind_entity(ecs::world &target, ecs::entity entity, assets::asset_manager &assets);
     };
@@ -940,7 +970,7 @@ One file per public header plus the topic files required by `08_testing.md` 5.2 
 - `test_transform_propagation.cpp`: `depth 8 chain matches glm product` (random TRS per level, compare `world_transform` with `glm` matrix products, epsilon 1e-4), `moving root updates leaf only through stamps`, `unchanged chunks are skipped`, `dirty propagation touches only the subtree` (10k entities in two trees; move one root; `worldRecomputed == subtree size`), `10k entities allocation-free after frame 2` (`CONJURE_CHECK_NO_ALLOCATIONS` around frames 3..10, both job modes), `whole TRANSFORM phase through the scheduler allocation-free after frame 2` (the same gate around `scheduler::run_phase(TRANSFORM)`, so the scheduler's per-stage bookkeeping and the command buffer flushes are inside it; the ECS-level gate with job closures is `test_scheduler.cpp`'s `a warmed-up phase allocates nothing of its own`), `interpolated entity renders lerp at alpha half`, `child of interpolated parent follows render parent`, `root without pose render equals world`, `pose removed restores render equals world`, `reparent same depth sets dirty and recomputes`, `inline and parallel give identical matrices`.
 - `test_scene_serializer.cpp`: `header keys in order`, `bad format and newer version rejected before creating entities`, `roots order from header`, `missing root listed appended with WARN`, `parent local index remapped`, `asset_ref written as uuid and bound after load`, `bind_entity rebinds edited uuid`, `save_subtree instantiate_subtree duplicate regenerates guids`, `keepGuids true collision is DUPLICATE_GUID`, `unknown component preserved verbatim with one WARN`, `script-like custom serializer component round trips` (test component with custom hooks).
 - `test_scene_serialisation.cpp`: `save load save byte identical` (programmatic 500-entity scene with every scene component, nested hierarchy, asset refs, an unknown component), `roundtrip.scene.json fixture byte identical`, `regression - code sweep F606 a scene file in component id order saves in name order`, `load into additive scene keeps existing entities`, `empty scene round trip`.
-- `test_scene_snapshot.cpp`: `capture restore preserves guids names hierarchy transforms`, `restore after mutation reverts`, `10k capture plus restore under 50 ms` (Development only; `[perf]` label, skipped in Debug), `restore failure leaves empty scene`, `roots owners preserved`.
+- `test_scene_snapshot.cpp`: `capture restore preserves guids names hierarchy transforms`, `restore after mutation reverts`, `10k capture plus restore under 50 ms` (Development only; `[perf]` label, skipped in Debug), `restore failure leaves empty scene`, `roots owners preserved`, `the guid index finds every entry of a capture`, `a hand-built snapshot answers by guid once index_guids ran`, `a hand-built snapshot resolves outside references and parents in any order`, `has_component reports what each entity held at capture`, `component_json of an unchanged component equals its live JSON` (a reflected entity field and a serializer-owned form with a `remapEntities` hook), `component_json refuses what the snapshot does not hold`; `test_scene_serializer.cpp` adds `save_entity writes the entity without its children` and `save_entity leaves the references of a serializer-owned form to the caller`.
 - `test_prefab.cpp`: `build_document single root`, `multiple roots rejected`, `mark_instance adds links`, `instantiate regenerates guids keeps links`, `instantiate_many 100 lands under parent in order`, `root transform and name overrides`, `nested prefab baked and inner marker preserved`, `diff reports modified added removed`, `revert restores asset state keeps root guid`, `revert to an asset with a layer of 32 or more keeps the instance`, `apply writes links as guids`, `refresh_instances reverts only unmodified`, `unpack removes markers stops at nested`, `prefab_builder builds hierarchy and components by name`, `importer extracts asset_ref dependencies and canonicalises`, `loader parses on worker`.
 - `test_scene_manager.cpp`: `load replace sets settings and roots`, `additive load keeps existing entities`, `additive guid conflict regenerates with one WARN`, `request_load applies at apply_pending_loads when complete`, `requests apply in order`, `failed asset drops request and fires on_load_failed`, `unload destroys only that scene`, `on_before_unload fires before entities die with roots span` (handler asserts every root alive and records order: before_unload, then destroyed observer, then collect), `unload_all reverse order then clear`, `load_file from memory vfs`, `collect called after unload` (memory source stats), `reparented root changes owner`.
 - `test_register.cpp`: `register_systems adds four systems in expected phases and flags`, `scheduler finalise succeeds`, `destroy_pending runs after scripting.frame_end when present`, `register_asset_types registers two types and two importers`.

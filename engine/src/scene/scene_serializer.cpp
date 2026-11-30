@@ -15,6 +15,7 @@
 #include <cstring>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 
@@ -50,6 +51,35 @@ namespace {
             out.value(id.to_string());
         }
         out.end_array();
+    }
+
+    /// <summary>
+    /// The archive of capture_subtree and capture_entity: the entities in the order given (entry 0 the root),
+    /// refused when one carries a layer instantiation would refuse, and without keepExternalReferences the link
+    /// from entry 0 to its outside parent dropped so entry 0 is a true root.
+    /// </summary>
+    [[nodiscard]] core::result<ecs::entity_archive> capture_rooted(
+      const scene &source,
+      std::span<const ecs::entity> entities,
+      ecs::archive_options options
+    ) {
+        CONJURE_TRY_ASSIGN(
+          ecs::entity_archive captured,
+          ecs::entity_archive::capture(source.world(), entities, options)
+        );
+        // Duplicates, prefab documents and the editor's undo payloads are instantiated later: refuse a layer that
+        // instantiation would refuse while the entities still exist.
+        CONJURE_TRY(detail::check_layers(captured, source.ids(), entities));
+        if (options.keepExternalReferences || !captured.entries().front().mask.test(source.ids().parent)) {
+            return captured;
+        }
+        const ecs::component_registry &registry = source.world().registry();
+        const ecs::component_id parentId = source.ids().parent;
+        return detail::clone_archive(captured, [&](u32 index, ecs::archive_entry &entry) {
+            if (index == 0) {
+                detail::remove_entry_component(registry, entry, parentId);
+            }
+        });
     }
 }
 
@@ -108,6 +138,14 @@ core::result<void> scene_serializer::save_subtree(const scene &source, ecs::enti
       const prefab_document document,
       prefab::build_document(source, root, source.name_of(root).view())
     );
+    return write_prefab(document, out);
+}
+
+core::result<void> scene_serializer::save_entity(const scene &source, ecs::entity entity, core::json::writer &out) {
+    CONJURE_TRY_ASSIGN(ecs::entity_archive archive, capture_entity(source, entity));
+    prefab_document document = {};
+    document.name = std::string(source.name_of(entity).view());
+    document.archive = std::make_shared<const ecs::entity_archive>(std::move(archive));
     return write_prefab(document, out);
 }
 
@@ -307,21 +345,14 @@ core::result<ecs::entity_archive> scene_serializer::capture_subtree(
     }
     std::vector<ecs::entity> entities = {};
     source.tree().collect_subtree(root, entities);
-    CONJURE_TRY_ASSIGN(ecs::entity_archive captured, ecs::entity_archive::capture(source.world(), entities, options));
-    // Duplicates, prefab documents and the editor's undo payloads are instantiated later: refuse a layer that
-    // instantiation would refuse while the subtree still exists.
-    CONJURE_TRY(detail::check_layers(captured, source.ids(), entities));
-    if (options.keepExternalReferences || !captured.entries().front().mask.test(source.ids().parent)) {
-        return captured;
+    return capture_rooted(source, entities, options);
+}
+
+core::result<ecs::entity_archive> scene_serializer::capture_entity(const scene &source, ecs::entity entity) {
+    if (!source.contains(entity)) {
+        return core::make_error(scene_error::INVALID_ENTITY, "capture_entity: entity {} is not alive", entity);
     }
-    // Entry 0 is a true root of the archive: drop the link to the outside parent.
-    const ecs::component_registry &registry = source.world().registry();
-    const ecs::component_id parentId = source.ids().parent;
-    return detail::clone_archive(captured, [&](u32 index, ecs::archive_entry &entry) {
-        if (index == 0) {
-            detail::remove_entry_component(registry, entry, parentId);
-        }
-    });
+    return capture_rooted(source, std::span<const ecs::entity>(&entity, 1), ecs::archive_options{});
 }
 
 void scene_serializer::bind_asset_refs(

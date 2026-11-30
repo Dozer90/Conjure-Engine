@@ -1261,6 +1261,7 @@ nav:
               - "scene_snapshot.h":
                   - handbook/engine/scene/scene-snapshot.md
                   - "scene_snapshot": handbook/engine/scene/scene-snapshot/scene-snapshot.md
+                  - "snapshot_guid_entry": handbook/engine/scene/scene-snapshot/snapshot-guid-entry.md
               - "transform_system.h":
                   - handbook/engine/scene/transform-system.md
                   - "propagation_stats": handbook/engine/scene/transform-system/propagation-stats.md

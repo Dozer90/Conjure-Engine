@@ -9,12 +9,15 @@
 #include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/ecs/component.h"
 #include "conjure/ecs/component_registry.h"
+#include "conjure/ecs/component_type_desc.h"
 #include "conjure/ecs/ecs_error.h"
+#include "conjure/ecs/entity.h"
 #include "conjure/ecs/serialization.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_error.h"
 #include "conjure/scene/scene_serializer.h"
 
+#include <format>
 #include <optional>
 #include <string>
 #include <vector>
@@ -36,6 +39,33 @@ namespace {
 
         [[nodiscard]] bool operator==(const scripted &) const = default;
     };
+
+    /// <summary>
+    /// A component whose serializer owns its JSON form, as the script component's does: no reflection, the entity
+    /// reference written as the packed id and moved by a remapEntities hook.
+    /// </summary>
+    struct hooked_reference {
+        ecs::entity target = {};
+    };
+
+    core::result<void> write_hooked_reference(const void *component, core::json::writer &out) {
+        out.begin_object();
+        out.key("target");
+        out.value(static_cast<const hooked_reference *>(component)->target.to_u64());
+        out.end_object();
+        return core::result<void>::success();
+    }
+
+    core::result<void> read_hooked_reference(void *component, const core::json::value &in) {
+        auto *value = static_cast<hooked_reference *>(component);
+        value->target = ecs::entity::from_u64(in["target"].as_u64(value->target.to_u64()));
+        return core::result<void>::success();
+    }
+
+    void remap_hooked_reference(void *component, const ecs::entity_remap &map) {
+        auto *value = static_cast<hooked_reference *>(component);
+        value->target = map.remap(value->target);
+    }
 
     [[nodiscard]] std::string save_text(const scene::scene &source) {
         core::json::writer out = {};
@@ -390,6 +420,83 @@ TEST_SUITE("scene/scene_serializer") {
           scene::scene_serializer::save_subtree(target, ecs::entity{900, 1}, out),
           scene_error::INVALID_ENTITY
         );
+        fixture.step();
+    }
+
+    TEST_CASE("scene_serializer - save_entity writes the entity without its children") {
+        scene_fixture fixture = {};
+        scene::scene &target = fixture.active();
+        const ecs::entity root = fixture.create("root");
+        const ecs::entity branch = fixture.create("branch", root);
+        const ecs::entity leaf = fixture.create("leaf", branch);
+        CONJURE_REQUIRE_OK(target.set_local_transform(branch, at(1.0f, 2.0f, 3.0f)));
+        CONJURE_REQUIRE_OK(fixture.world.add<test_speed>(branch, test_speed{7.0f}));
+        CONJURE_REQUIRE_OK(fixture.world.add<test_entity_holder>(branch, test_entity_holder{leaf, 3}));
+        const core::uuid branchGuid = target.guid_of(branch).value();
+        const core::uuid leafGuid = target.guid_of(leaf).value();
+
+        const core::result<ecs::entity_archive> archive = scene::scene_serializer::capture_entity(target, branch);
+        CONJURE_REQUIRE_OK(archive);
+        CHECK(archive.value().entity_count() == 1);
+        // The parent link is dropped, so the entry is a true root.
+        CHECK(archive.value().component_bytes(0, target.ids().parent).empty());
+
+        core::json::writer out = {};
+        CONJURE_REQUIRE_OK(scene::scene_serializer::save_entity(target, branch, out));
+        const std::string text = out.finish();
+        CHECK(text.find("\"format\":\"conjure.prefab\"") != std::string::npos);
+        CHECK(text.find("\"name\":\"branch\"") != std::string::npos);
+        CHECK(text.find("\"name\":\"leaf\"") == std::string::npos);
+        // The reference to the child is outside the archive: it is dropped like any other.
+        CHECK(text.find("\"test.entity_holder\":{\"other\":null,\"weight\":3}") != std::string::npos);
+
+        // Restored with its guid in place of the original, it comes back alone; the child is not touched.
+        CONJURE_REQUIRE_OK(target.set_parent(leaf, root));
+        CONJURE_REQUIRE_OK(target.destroy_now(branch));
+        const core::result<core::json::document> parsed = core::json::document::parse(text);
+        REQUIRE(parsed.has_value());
+        const core::result<ecs::entity> restored =
+          scene::scene_serializer::instantiate_subtree(target, parsed.value().root(), root, true, 0);
+        CONJURE_REQUIRE_OK(restored);
+        CHECK(target.guid_of(restored.value()) == std::optional<core::uuid>(branchGuid));
+        CHECK(target.tree().children_of(restored.value()).empty());
+        CHECK(target.tree().parent_of(restored.value()) == root);
+        CHECK(target.find_guid(leafGuid) == leaf);
+        CHECK(fixture.world.get<test_speed>(restored.value())->value == doctest::Approx(7.0f));
+        const math::transform local = target.local_transform_of(restored.value()).value();
+        CONJURE_CHECK_APPROX(local.position, math::vec3(1.0f, 2.0f, 3.0f));
+
+        CONJURE_CHECK_ERROR(scene::scene_serializer::capture_entity(target, branch), scene_error::INVALID_ENTITY);
+        CONJURE_CHECK_ERROR(scene::scene_serializer::save_entity(target, branch, out), scene_error::INVALID_ENTITY);
+        fixture.step();
+    }
+
+    TEST_CASE("scene_serializer - save_entity leaves the references of a serializer-owned form to the caller") {
+        scene_fixture fixture = {};
+        scene::scene &target = fixture.active();
+        ecs::component_type_desc desc = {};
+        desc.name = "test.hooked_reference";
+        desc.size = sizeof(hooked_reference);
+        desc.alignment = alignof(hooked_reference);
+        desc.serializer.writeJson = &write_hooked_reference;
+        desc.serializer.readJson = &read_hooked_reference;
+        desc.serializer.remapEntities = &remap_hooked_reference;
+        const core::result<ecs::component_id> registered = fixture.registry.register_described(desc);
+        CONJURE_REQUIRE_OK(registered);
+        const ecs::entity branch = fixture.create("branch");
+        const ecs::entity leaf = fixture.create("leaf", branch);
+        REQUIRE(fixture.world.add_raw(branch, registered.value()).has_value());
+        auto *hooked = static_cast<hooked_reference *>(fixture.world.get_raw(branch, registered.value(), true));
+        REQUIRE(hooked != nullptr);
+        hooked->target = leaf;
+
+        // Only reflected references outside the entity are dropped: the hook keeps the live id of the child, which
+        // a caller retargets (the editor's play-mode persist rewrites it through the referenced guid).
+        core::json::writer out = {};
+        CONJURE_REQUIRE_OK(scene::scene_serializer::save_entity(target, branch, out));
+        const std::string text = out.finish();
+        const std::string kept = std::format("\"test.hooked_reference\":{{\"target\":{}}}", leaf.to_u64());
+        CHECK(text.find(kept) != std::string::npos);
         fixture.step();
     }
 

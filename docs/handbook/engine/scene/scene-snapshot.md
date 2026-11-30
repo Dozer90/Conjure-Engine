@@ -18,6 +18,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`scene_snapshot`](scene-snapshot/scene-snapshot.md) | Everything needed to put a scene back the way it was. Move-only; owns its bytes. |
+| [`snapshot_guid_entry`](scene-snapshot/snapshot-guid-entry.md) | One row of the guid index of a snapshot: an entry&#x27;s guid and its archive index. |
 
 ## Functions
 
@@ -28,7 +29,7 @@ kind: header
 <div class="function-declaration" id="function-capture-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<a href="scene-snapshot/scene-snapshot.html">scene_snapshot</a>&gt; capture(
     <span class="k">const</span> <a href="scene/scene.html">scene</a> &amp;source);</code></pre></div>
 
-<p>Captures every entity of the tree, the root order and owners, the settings and the name. <code>BAD_FORMAT</code> naming the entity when one carries a layer index of 32 or more, which restore would refuse only after clearing the scene.</p>
+<p>Captures every entity of the tree, the root order and owners, the settings and the name, and indexes the guids. <code>BAD_FORMAT</code> naming the entity when one carries a layer index of 32 or more, which restore would refuse only after clearing the scene.</p>
 
 #### `restore` {#function-restore}
 

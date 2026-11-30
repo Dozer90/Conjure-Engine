@@ -51,6 +51,14 @@ class CONJURE_API scene_serializer
 
 <p><code>bind_asset_refs</code> for one entity (the editor after <code>component_from_json</code>).</p>
 
+#### `capture_entity` {#function-capture-entity}
+
+<div class="function-declaration" id="function-capture-entity-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/result/result.html">core::result</a>&lt;<a href="../../ecs/entity-archive/entity-archive.html">ecs::entity_archive</a>&gt; capture_entity(
+    <span class="k">const</span> <a href="../scene/scene.html">scene</a> &amp;source,
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> entity);</code></pre></div>
+
+<p><code>capture_subtree</code> of the entity alone: one entry, no parent link, every reflected reference outside it dropped (a serializer-owned form keeps its live ids, as for <code>save_entity</code>). <code>INVALID_ENTITY</code> for a dead entity; <code>BAD_FORMAT</code> naming the entity for a layer index of 32 or more.</p>
+
 #### `capture_subtree` {#function-capture-subtree}
 
 <div class="function-declaration" id="function-capture-subtree-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/result/result.html">core::result</a>&lt;<a href="../../ecs/entity-archive/entity-archive.html">ecs::entity_archive</a>&gt; capture_subtree(
@@ -115,6 +123,15 @@ class CONJURE_API scene_serializer
     <span class="k">const</span> <a href="../../ecs/component-registry/component-registry.html">ecs::component_registry</a> &amp;registry);</code></pre></div>
 
 <p>Like <code>parse_document</code> for the prefab format; <code>BAD_FORMAT</code> for an empty archive, <code>PREFAB_MULTIPLE_ROOTS</code> unless entry 0 is the only entry without a parent, <code>DUPLICATE_GUID</code> when two entries share a guid.</p>
+
+#### `save_entity` {#function-save-entity}
+
+<div class="function-declaration" id="function-save-entity-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; save_entity(
+    <span class="k">const</span> <a href="../scene/scene.html">scene</a> &amp;source,
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> entity,
+    <a href="../../core/json/writer/json-writer.html">core::json::writer</a> &amp;out);</code></pre></div>
+
+<p>Writes one entity without its children in the prefab format, the entity-only form of <code>save_subtree</code> (the editor&#x27;s play-mode persist restores a pinned entity with it). The entity keeps its name and guid; its parent link is dropped, and so is every reflected entity reference, a reference to a child included, since nothing but the entity is inside the archive. <code>A</code> component whose serializer owns its form (no reflection, a remapEntities hook: the script component) keeps the live ids of the entities outside it, which the caller retargets (the editor&#x27;s persist writes them through their guids). <code>INVALID_ENTITY</code> for a dead entity, <code>BAD_FORMAT</code> for a layer index of 32 or more.</p>
 
 #### `save_scene` {#function-save-scene}
 
