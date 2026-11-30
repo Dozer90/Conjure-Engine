@@ -18,9 +18,12 @@
 // barriers (setGraphicsState, clears, copies, writes) are not modelled, and an untracked resource
 // reports its initialState when keepInitialState is set, Unknown otherwise. Per-list tracking lives
 // here and resets on open(); permanent states live on the null_texture / null_buffer themselves
-// (null_resources.h). Nothing is executed. The per-list containers (referenced resources, state
-// trackers) keep their storage across open() so a command list that records the same frame again
-// allocates nothing (the renderer's allocation gates measure through this device).
+// (null_resources.h). setGraphicsState reports an Error for a subresource that is both a writable
+// attachment and bound to a shader, which no backend can hold in one state (NVRHI's automatic
+// barriers would leave one of the two uses in the wrong state). Nothing is executed. The per-list
+// containers (referenced resources, state trackers) keep their storage across open() so a command
+// list that records the same frame again allocates nothing (the renderer's allocation gates measure
+// through this device).
 
 namespace conjure::rhi::null_backend {
 
@@ -257,5 +260,9 @@ namespace conjure::rhi::null_backend {
               nvrhi::ResourceStates state
             );
             void track_buffer(nvrhi::IBuffer *buffer, nvrhi::ResourceStates state);
+
+            // Reports an Error when a texture subresource a binding set of 'state' views as a shader resource or
+            // UAV is also a writable attachment of its framebuffer (a read-only depth attachment may be sampled).
+            void check_attachment_hazards(const nvrhi::GraphicsState &state);
     };
 }

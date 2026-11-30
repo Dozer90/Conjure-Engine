@@ -77,7 +77,10 @@ cmake/ConjureShaders.cmake         conjure_add_shaders(); cmake/ConjureShaderInd
   keep `beginMarker` names in recording order; they do not check for misuse (recording on a closed
   list, a second `open()` and a draw without a graphics state all succeed): that is NVRHI's
   validation layer's job, so tests that want misuse caught create the null device with
-  `enableDebugLayer` (the renderer fixtures do). They also track the states set explicitly
+  `enableDebugLayer` (the renderer fixtures do). The one hazard they report themselves, as an `Error`,
+  is a `setGraphicsState` whose binding sets view a texture subresource that is also a writable
+  attachment of its framebuffer (a read-only depth attachment may be sampled): no backend holds one
+  subresource in both states, and NVRHI's validation layer does not check it. They also track the states set explicitly
   (`beginTracking*State`, `set*State`, `setPermanent*State`) so `getTextureSubresourceState` /
   `getBufferState` report them. The implicit transitions of automatic barriers (`setGraphicsState`,
   clears, copies, writes) are not modelled; an untracked resource reports its `initialState` when

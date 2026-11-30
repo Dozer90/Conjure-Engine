@@ -27,6 +27,34 @@ namespace {
     bool range_fits(u64 offset, u64 size, u64 capacity) noexcept {
         return size <= capacity && offset <= capacity - size;
     }
+
+    /// <summary>
+    /// True when two subresource sets of 'texture' share at least one mip level of one array slice.
+    /// </summary>
+    bool subresources_overlap(
+      const nvrhi::ITexture &texture,
+      const nvrhi::TextureSubresourceSet &first,
+      const nvrhi::TextureSubresourceSet &second
+    ) {
+        const nvrhi::TextureDesc &desc = texture.getDesc();
+        const nvrhi::TextureSubresourceSet a = first.resolve(desc, false);
+        const nvrhi::TextureSubresourceSet b = second.resolve(desc, false);
+        const bool mipsOverlap = a.baseMipLevel < b.baseMipLevel + b.numMipLevels &&
+          b.baseMipLevel < a.baseMipLevel + a.numMipLevels;
+        const bool slicesOverlap = a.baseArraySlice < b.baseArraySlice + b.numArraySlices &&
+          b.baseArraySlice < a.baseArraySlice + a.numArraySlices;
+        return mipsOverlap && slicesOverlap;
+    }
+
+    /// <summary>
+    /// The texture a binding item views as a shader resource or UAV, or nullptr for any other item.
+    /// </summary>
+    const nvrhi::ITexture *bound_texture(const nvrhi::BindingSetItem &item) noexcept {
+        if (item.type != nvrhi::ResourceType::Texture_SRV && item.type != nvrhi::ResourceType::Texture_UAV) {
+            return nullptr;
+        }
+        return dynamic_cast<const nvrhi::ITexture *>(item.resourceHandle);
+    }
 }
 
 /*===========================================================================*/
@@ -276,6 +304,7 @@ void null_command_list::setGraphicsState(const nvrhi::GraphicsState &state) {
     reference(state.indexBuffer.buffer);
     reference(state.indirectParams);
     reference(state.indirectCountBuffer);
+    check_attachment_hazards(state);
     mDevice.record([](null_device_stats &stats) {
         ++stats.graphicsStateChanges;
     });
@@ -700,4 +729,53 @@ void null_command_list::track_buffer(nvrhi::IBuffer *buffer, nvrhi::ResourceStat
         return;
     }
     mBufferStates.try_emplace(buffer, state).first->second = state;
+}
+
+void null_command_list::check_attachment_hazards(const nvrhi::GraphicsState &state) {
+    if (state.framebuffer == nullptr) {
+        return;
+    }
+    // D3D12 and Vulkan hold one state (layout) per subresource. NVRHI's automatic barriers request both states for
+    // the draw and the last request wins (on D3D12 the binding sets' come after the framebuffer's), so on a real
+    // device the draw writes an attachment in a shader-resource layout or a shader samples one in the attachment
+    // layout; the D3D12 debug layer reports both (messages 1334 and 1358).
+    const nvrhi::FramebufferDesc &framebuffer = state.framebuffer->getDesc();
+    const auto clashes = [](const nvrhi::FramebufferAttachment &attachment, const nvrhi::BindingSetItem &item) {
+        const nvrhi::ITexture *texture = bound_texture(item);
+        if (texture == nullptr || texture != attachment.texture) {
+            return false;
+        }
+        if (attachment.isReadOnly && item.type == nvrhi::ResourceType::Texture_SRV) {
+            return false;
+        }
+        return subresources_overlap(*texture, attachment.subresources, item.subresources);
+    };
+    for (const nvrhi::IBindingSet *bindingSet : state.bindings) {
+        const nvrhi::BindingSetDesc *desc = bindingSet != nullptr ? bindingSet->getDesc() : nullptr;
+        if (desc == nullptr) {
+            continue;
+        }
+        for (const nvrhi::BindingSetItem &item : desc->bindings) {
+            const nvrhi::FramebufferAttachment *clash = nullptr;
+            for (const nvrhi::FramebufferAttachment &colour : framebuffer.colorAttachments) {
+                if (clash == nullptr && clashes(colour, item)) {
+                    clash = &colour;
+                }
+            }
+            if (clash == nullptr && framebuffer.depthAttachment.valid() && clashes(framebuffer.depthAttachment, item)) {
+                clash = &framebuffer.depthAttachment;
+            }
+            if (clash == nullptr) {
+                continue;
+            }
+            const std::string text = std::format(
+              "setGraphicsState: texture '{}' is bound to slot {} and is a writable framebuffer attachment over the "
+              "same subresources; one subresource cannot be in both states",
+              clash->texture->getDesc().debugName,
+              item.slot
+            );
+            report_error(text.c_str());
+            return;
+        }
+    }
 }

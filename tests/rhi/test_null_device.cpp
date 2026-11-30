@@ -68,6 +68,57 @@ namespace {
         return native.createShader(desc, FAKE_BYTECODE.data(), FAKE_BYTECODE.size());
     }
 
+    /// <summary>
+    /// A shadow-cascade-like texture: a three-slice depth array the passes render into and sample.
+    /// </summary>
+    nvrhi::TextureDesc depth_array_desc() {
+        nvrhi::TextureDesc desc = {};
+        desc.width = 8;
+        desc.height = 8;
+        desc.arraySize = 3;
+        desc.dimension = nvrhi::TextureDimension::Texture2DArray;
+        desc.format = nvrhi::Format::D32;
+        desc.isRenderTarget = true;
+        desc.isShaderResource = true;
+        desc.initialState = nvrhi::ResourceStates::ShaderResource;
+        desc.keepInitialState = true;
+        desc.debugName = "depth_array";
+        return desc;
+    }
+
+    /// <summary>
+    /// Records one setGraphicsState with a framebuffer whose depth attachment is 'attachment' and a binding set
+    /// whose t0 views 'bound' of the same texture as a shader resource.
+    /// </summary>
+    void bind_while_attached(
+      nvrhi::IDevice &native,
+      nvrhi::ITexture &texture,
+      const nvrhi::FramebufferAttachment &attachment,
+      nvrhi::TextureSubresourceSet bound
+    ) {
+        nvrhi::BindingLayoutDesc layoutDesc = {};
+        layoutDesc.visibility = nvrhi::ShaderType::All;
+        layoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(0));
+        const nvrhi::BindingLayoutHandle layout = native.createBindingLayout(layoutDesc);
+        nvrhi::BindingSetDesc setDesc = {};
+        setDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(0, &texture, nvrhi::Format::R32_FLOAT, bound));
+        const nvrhi::BindingSetHandle bindingSet = native.createBindingSet(setDesc, layout);
+        nvrhi::FramebufferDesc framebufferDesc = {};
+        framebufferDesc.setDepthAttachment(attachment);
+        const nvrhi::FramebufferHandle framebuffer = native.createFramebuffer(framebufferDesc);
+        const nvrhi::CommandListHandle commandList = native.createCommandList();
+        REQUIRE(bindingSet != nullptr);
+        REQUIRE(framebuffer != nullptr);
+        REQUIRE(commandList != nullptr);
+
+        nvrhi::GraphicsState state = {};
+        state.setFramebuffer(framebuffer);
+        state.addBindingSet(bindingSet);
+        commandList->open();
+        commandList->setGraphicsState(state);
+        commandList->close();
+    }
+
     null_device_stats stats_of(const device &created) {
         const std::optional<null_device_stats> stats = created.null_stats();
         REQUIRE(stats.has_value());
@@ -1107,6 +1158,43 @@ TEST_SUITE("rhi/null_device") {
         native.resetTimerQuery(timer);
         CHECK_FALSE(native.pollTimerQuery(timer));
         CHECK(stats_of(*created).timerQueriesBegun == 1);
+    }
+
+    TEST_CASE("null_device - a texture bound to a shader over the slice its framebuffer writes reports an error") {
+        // The shadow cascade passes once bound every slice of the cascade array they render into: on D3D12 the
+        // debug layer refused the depth write (message 1334) and GPU-based validation the sampled slices (1358).
+        log_capture logs = {};
+        logs.allow_errors();
+        const std::unique_ptr<device> created = make_null_device();
+        nvrhi::IDevice &native = *created->native_device();
+        const nvrhi::TextureHandle texture = native.createTexture(depth_array_desc());
+        REQUIRE(texture != nullptr);
+
+        nvrhi::FramebufferAttachment sliceOne = {};
+        sliceOne.texture = texture;
+        sliceOne.subresources = nvrhi::TextureSubresourceSet(0, 1, 1, 1);
+        bind_while_attached(native, *texture, sliceOne, nvrhi::AllSubresources);
+
+        CHECK(logs.count(core::log_level::ERR) == 1);
+        CHECK(logs.contains(core::log_level::ERR, "texture 'depth_array' is bound to slot 0"));
+    }
+
+    TEST_CASE("null_device - other slices and a read-only depth attachment may be bound to a shader") {
+        log_capture logs = {};
+        const std::unique_ptr<device> created = make_null_device();
+        nvrhi::IDevice &native = *created->native_device();
+        const nvrhi::TextureHandle texture = native.createTexture(depth_array_desc());
+        REQUIRE(texture != nullptr);
+
+        nvrhi::FramebufferAttachment sliceOne = {};
+        sliceOne.texture = texture;
+        sliceOne.subresources = nvrhi::TextureSubresourceSet(0, 1, 1, 1);
+        bind_while_attached(native, *texture, sliceOne, nvrhi::TextureSubresourceSet(0, 1, 2, 1));
+        nvrhi::FramebufferAttachment readOnly = sliceOne;
+        readOnly.isReadOnly = true;
+        bind_while_attached(native, *texture, readOnly, nvrhi::AllSubresources);
+
+        CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
     TEST_CASE("null_device - framebuffers keep their attachments alive") {
