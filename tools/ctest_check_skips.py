@@ -16,9 +16,11 @@ neither an allowed label nor an allowed name tag:
 
 Name tags are the bracketed words of a case name (`[window]`, `[downloaded]`, `[gpu]`, `[audio_device]`): a
 window test skips wherever no display exists, a downloaded-asset test wherever tools/download_test_assets.py
-has nothing to fetch, a `[gpu]` test wherever no software adapter exists (D3D12 WARP is Windows only, so CI
-allows the tag on Linux and macOS and not on Windows), an `[audio_device]` test wherever no playback endpoint
-exists (every hosted runner). A `[dotnet]` skip is never allowed on CI, which installs the SDK.
+has nothing to fetch, a `[gpu]` test wherever no software adapter exists (the cases need D3D12 WARP, which is
+Windows only, so CI allows the tag on its Linux legs and not on Windows), an `[audio_device]` test wherever no
+playback endpoint exists (a runner that runs as a service, as CI's Linux runner does and its Windows runner may, is
+not guaranteed one). A
+`[dotnet]` skip is never allowed on CI, which installs the SDK.
 
 A test carrying CTest's DISABLED property (status="disabled" in the report, no <skipped> marker) is always
 unexpected, whatever its labels and tags: no test is skipped or disabled (AGENTS.md 6).
@@ -26,7 +28,9 @@ unexpected, whatever its labels and tags: no test is skipped or disabled (AGENTS
 Exit code 0 when every skip is allowed (or there is none), 1 when a skip is not, 2 on usage errors
 (missing files, unreadable JUnit or JSON). --self-test runs the matcher over embedded fixtures and, when
 ctest is on the PATH, reads a generated CTestTestfile.cmake through `ctest --show-only=json-v1` so a schema
-change of CTest is caught.
+change of CTest is caught. When the checkout's .github/workflows is there, it also checks that every set of
+--allow-tag arguments the workflows pass is the tag policy of its workflow, job and runner (pull request, nightly
+or Distribution; Windows or Linux), and that no skip check runs in a workflow or on a runner no policy covers.
 """
 
 from __future__ import annotations
@@ -265,14 +269,210 @@ set_tests_properties(probe.one PROPERTIES LABELS "unit;probe" TIMEOUT 10)
 add_test(probe.two "cmake" "-E" "true")
 """
 
-# The pull-request tag policies of .github/workflows/ci.yml per leg.
+# The pull-request tag policies of .github/workflows/ci.yml per leg: the Linux legs have no D3D12 WARP adapter, so
+# their [gpu] cases skip. A macOS leg, once a macOS runner exists, has none either; until runner_of_labels names that
+# runner, the workflow policy scan reports its skip check as uncovered.
 PR_TAGS_WINDOWS = {"window", "downloaded", "audio_device"}
 PR_TAGS_POSIX = PR_TAGS_WINDOWS | {"gpu"}
 
-# The tag policies of the Distribution unit suite (distribution-export in .github/workflows/nightly.yml,
-# docs/design/08_testing.md D16): no label is allowed, and [downloaded] may skip because the job fetches no assets.
+# The tag policies of the nightly test runs (full-matrix-nightly, full-matrix-nightly-linux and linux-clang-tsan in
+# .github/workflows/nightly.yml): no label is allowed and the downloaded cases must run.
+NIGHTLY_TAGS_WINDOWS = {"window", "audio_device"}
+NIGHTLY_TAGS_LINUX = NIGHTLY_TAGS_WINDOWS | {"gpu"}
+
+# The tag policies of the Distribution unit suite (distribution-export and distribution-export-linux in
+# .github/workflows/nightly.yml, docs/design/08_testing.md D16): no label is allowed, and [downloaded] may skip
+# because the jobs fetch no assets.
 DISTRIBUTION_TAGS_WINDOWS = {"window", "audio_device", "downloaded"}
 DISTRIBUTION_TAGS_LINUX = DISTRIBUTION_TAGS_WINDOWS | {"gpu"}
+
+# Which of the policies above a skip check in .github/workflows must pass (expected_tag_policy): ci.yml passes the
+# pull-request policy, a nightly.yml job whose id starts with DISTRIBUTION_JOB_PREFIX the Distribution policy and
+# every other nightly.yml job the nightly policy, each in the variant of the job's runner. The runner is read from the
+# job's runs-on labels: Windows or Linux. Several policies are equal sets (PR_TAGS_POSIX is DISTRIBUTION_TAGS_LINUX),
+# so a set is checked against the policy of its own workflow, job and runner, not against the list of policies.
+DISTRIBUTION_JOB_PREFIX = "distribution-export"
+RUNNER_WINDOWS = "windows"
+RUNNER_LINUX = "linux"
+
+# The spellings argparse takes: "--allow-tag gpu", "--allow-tag=gpu", either quoted.
+ALLOW_TAG_ARGUMENT = re.compile(r"--allow-tag(?:\s+|=)[\"']?([A-Za-z0-9_]+)")
+WORKFLOW_TOP_LEVEL_KEY = re.compile(r"^[A-Za-z_]")
+WORKFLOW_JOBS_KEY = re.compile(r"^jobs:\s*(?:#.*)?$")
+WORKFLOW_JOB_ID = re.compile(r"^  ([A-Za-z0-9_-]+):\s*(?:#.*)?$")
+WORKFLOW_RUNS_ON = re.compile(r"^\s+runs-on:\s*(.+?)\s*$")
+WORKFLOWS_DIRECTORY = pathlib.Path(__file__).resolve().parent.parent / ".github" / "workflows"
+
+# Workflow fixtures for the policy scan. In the nightly one: a set that names a tag twice, a Windows set with gpu, a
+# Windows set with downloaded in the = spelling, a set in a comment, an upper-case tag (the check lower-cases both
+# sides, so GPU allows [gpu]), a Linux set without audio_device, a job whose runs-on follows its steps, and a job on
+# a runner no policy covers. In the pull-request one: a Windows leg with the Linux set, and a Linux leg with the
+# nightly set.
+SELF_TEST_NIGHTLY_WORKFLOW = """name: Nightly
+env:
+  CONJURE_TEST_ALLOWED_SKIPS: ""
+jobs:
+  full-matrix-nightly:
+    runs-on: [self-hosted, Windows, X64]
+    strategy:
+      matrix:
+        include:
+          - skip-tags: --allow-tag window --allow-tag audio_device --allow-tag window
+          - skip-tags: --allow-tag window --allow-tag audio_device --allow-tag gpu
+          - skip-tags: --allow-tag window --allow-tag=audio_device --allow-tag 'downloaded'
+  linux-clang-tsan:
+    runs-on: [self-hosted, Linux, X64]
+    steps:
+      # check --allow-tag window: a comment passes no policy
+      - run: check --allow-tag=window --allow-tag audio_device --allow-tag GPU
+      - run: check --allow-tag window --allow-tag gpu
+  distribution-export-linux:
+    steps:
+      - run: check --allow-tag window --allow-tag audio_device --allow-tag downloaded --allow-tag gpu
+    runs-on: [self-hosted, Linux, X64]
+  macos-debug:
+    runs-on: [self-hosted, macOS, ARM64]
+    steps:
+      - run: check --allow-tag window --allow-tag audio_device
+"""
+
+SELF_TEST_CI_WORKFLOW = """jobs:
+  build-test:
+    runs-on: [self-hosted, Windows, X64]
+    strategy:
+      matrix:
+        include:
+          - skip-tags: --allow-tag window --allow-tag downloaded --allow-tag audio_device
+          - skip-tags: --allow-tag window --allow-tag downloaded --allow-tag audio_device --allow-tag gpu
+  build-test-linux:
+    runs-on: [self-hosted, Linux, X64]
+    strategy:
+      matrix:
+        include:
+          - skip-tags: --allow-tag window --allow-tag downloaded --allow-tag audio_device --allow-tag gpu
+          - skip-tags: --allow-tag window --allow-tag audio_device --allow-tag gpu
+"""
+
+SELF_TEST_OTHER_WORKFLOW = """jobs:
+  release:
+    runs-on: [self-hosted, Windows, X64]
+    steps:
+      - run: check --allow-tag window --allow-tag downloaded --allow-tag audio_device
+"""
+
+
+def runner_of_labels(runs_on: str) -> str | None:
+    """RUNNER_WINDOWS or RUNNER_LINUX for a runs-on value that names that label, None for any other runner."""
+    labels = {label.lower() for label in re.split(r"[\s,\[\]\"']+", runs_on) if label}
+    if "windows" in labels:
+        return RUNNER_WINDOWS
+    if "linux" in labels:
+        return RUNNER_LINUX
+    return None
+
+
+def expected_tag_policy(workflow_name: str, job: str, runner: str | None) -> set[str] | None:
+    """The --allow-tag set a skip check of `job` in the workflow file `workflow_name` on `runner` must pass, or None
+    when no policy covers that workflow or runner."""
+    if runner is None:
+        return None
+    if workflow_name == "ci.yml":
+        windows, linux = PR_TAGS_WINDOWS, PR_TAGS_POSIX
+    elif workflow_name == "nightly.yml" and job.startswith(DISTRIBUTION_JOB_PREFIX):
+        windows, linux = DISTRIBUTION_TAGS_WINDOWS, DISTRIBUTION_TAGS_LINUX
+    elif workflow_name == "nightly.yml":
+        windows, linux = NIGHTLY_TAGS_WINDOWS, NIGHTLY_TAGS_LINUX
+    else:
+        return None
+    return windows if runner == RUNNER_WINDOWS else linux
+
+
+class tag_policy_finding:
+    def __init__(self, line: int, job: str, runner: str | None, tags: set[str], expected: set[str] | None) -> None:
+        self.line = line
+        self.job = job
+        self.runner = runner
+        self.tags = tags
+        self.expected = expected
+
+    def describe(self) -> str:
+        expected = ", ".join(sorted(self.expected)) if self.expected else "no policy covers this workflow and runner"
+        return (f"line {self.line} (job {self.job or 'none'} on {self.runner or 'an unknown runner'}): "
+                f"{', '.join(sorted(self.tags))}; expected {expected}")
+
+
+def misplaced_tag_policies(workflow_name: str, workflow_text: str) -> list[tag_policy_finding]:
+    """Every line of a workflow whose --allow-tag set differs from the policy of its workflow, job and runner
+    (expected_tag_policy). Tags are lower-cased as unexpected_skips does. A line without --allow-tag and a comment
+    line pass no policy and are not examined. A job's runs-on may stand anywhere in the job."""
+    lines = workflow_text.splitlines()
+    job_of_line: list[str] = []
+    runner_of_job: dict[str, str | None] = {}
+    in_jobs = False
+    job = ""
+    for line in lines:
+        job_match = WORKFLOW_JOB_ID.match(line)
+        runs_on_match = WORKFLOW_RUNS_ON.match(line)
+        if WORKFLOW_TOP_LEVEL_KEY.match(line):
+            in_jobs = WORKFLOW_JOBS_KEY.match(line) is not None
+            job = ""
+        elif in_jobs and job_match is not None:
+            job = job_match.group(1)
+            runner_of_job[job] = None
+        elif job and runs_on_match is not None:
+            runner_of_job[job] = runner_of_labels(runs_on_match.group(1))
+        job_of_line.append(job)
+
+    findings: list[tag_policy_finding] = []
+    for number, line in enumerate(lines, start=1):
+        if line.lstrip().startswith("#"):
+            continue
+        tags = {match.group(1).lower() for match in ALLOW_TAG_ARGUMENT.finditer(line)}
+        if not tags:
+            continue
+        job = job_of_line[number - 1]
+        runner = runner_of_job.get(job)
+        expected = expected_tag_policy(workflow_name, job, runner)
+        if tags != expected:
+            findings.append(tag_policy_finding(number, job, runner, tags, expected))
+    return findings
+
+
+def self_test_workflow_policies(expect) -> None:
+    """Checks the policy scan on fixtures, then every --allow-tag set of the checkout's workflows."""
+    def summary(findings: list[tag_policy_finding]) -> list[tuple[str, list[str]]]:
+        return [(finding.job, sorted(finding.tags)) for finding in findings]
+
+    nightly = summary(misplaced_tag_policies("nightly.yml", SELF_TEST_NIGHTLY_WORKFLOW))
+    expect("the nightly policy scan reports a Windows gpu or downloaded set, a short Linux set and an unknown runner",
+           nightly == [
+               ("full-matrix-nightly", ["audio_device", "gpu", "window"]),
+               ("full-matrix-nightly", ["audio_device", "downloaded", "window"]),
+               ("linux-clang-tsan", ["gpu", "window"]),
+               ("macos-debug", ["audio_device", "window"]),
+           ],
+           str(nightly))
+
+    pull_request = summary(misplaced_tag_policies("ci.yml", SELF_TEST_CI_WORKFLOW))
+    expect("the pull-request policy scan reports the Windows leg with gpu and the Linux leg without downloaded",
+           pull_request == [
+               ("build-test", ["audio_device", "downloaded", "gpu", "window"]),
+               ("build-test-linux", ["audio_device", "gpu", "window"]),
+           ],
+           str(pull_request))
+
+    other = summary(misplaced_tag_policies("release.yml", SELF_TEST_OTHER_WORKFLOW))
+    expect("a skip check in a workflow no policy covers is reported",
+           other == [("release", ["audio_device", "downloaded", "window"])], str(other))
+
+    workflows = sorted(WORKFLOWS_DIRECTORY.glob("*.yml")) if WORKFLOWS_DIRECTORY.is_dir() else []
+    if not workflows:
+        print(f"self-test note: {WORKFLOWS_DIRECTORY} holds no workflow; the workflow policy case did not run")
+        return
+    for workflow in workflows:
+        findings = misplaced_tag_policies(workflow.name, workflow.read_text(encoding="utf-8", errors="replace"))
+        expect(f"every --allow-tag set of {workflow.name} is the policy of its job and runner", not findings,
+               "; ".join(finding.describe() for finding in findings))
 
 
 def self_test_ctest_schema(expect) -> None:
@@ -289,8 +489,8 @@ def self_test_ctest_schema(expect) -> None:
             return
         labels = parse_labels(text)
         # CTest sorts the LABELS it reports, so the order is not the one the test file wrote.
-        expect("parse_labels reads LABELS from the real schema", sorted(labels.get("probe.one", [])) == ["probe", "unit"],
-               str(labels))
+        expect("parse_labels reads LABELS from the real schema",
+               sorted(labels.get("probe.one", [])) == ["probe", "unit"], str(labels))
         expect("a test without labels is listed with none", labels.get("probe.two") == [], str(labels))
 
 
@@ -328,13 +528,26 @@ def run_self_test() -> int:
            == [disabled_name, "rhi.device - creates on the software adapter [gpu]", "scripting.host - starts [dotnet]"],
            str([skip.name for skip in pull_request_windows]))
 
-    nightly = unexpected_skips(skips, set(), {"window", "audio_device", "gpu"})
-    expect("the full-matrix-nightly policy flags downloaded, dotnet, golden and disabled cases", len(nightly) == 4,
-           str(len(nightly)))
-
     dotnet_name = "scripting.host - starts [dotnet]"
     golden_name = "golden.pbr_spheres - matches the reference"
     gpu_name = "rhi.device - creates on the software adapter [gpu]"
+    downloaded_name = "audio.decoder - [downloaded] ogg decodes"
+    nightly_linux = unexpected_skips(skips, set(), NIGHTLY_TAGS_LINUX)
+    expect("the Linux nightly policy flags the downloaded, dotnet, golden and disabled cases",
+           sorted(skip.name for skip in nightly_linux)
+           == sorted([disabled_name, downloaded_name, dotnet_name, golden_name]),
+           str([skip.name for skip in nightly_linux]))
+
+    nightly_windows = unexpected_skips(skips, set(), NIGHTLY_TAGS_WINDOWS)
+    expect("the Windows nightly policy flags the gpu skip too (WARP exists there)",
+           sorted(skip.name for skip in nightly_windows)
+           == sorted([disabled_name, downloaded_name, dotnet_name, golden_name, gpu_name]),
+           str([skip.name for skip in nightly_windows]))
+
+    # The workflow policy scan lower-cases the tags it reads, so the check must treat --allow-tag GPU as gpu too.
+    upper_case = [skip.name for skip in unexpected_skips(skips, set(), {"GPU"})]
+    expect("an upper-case --allow-tag allows the lower-case name tag", gpu_name not in upper_case, str(upper_case))
+
     distribution_windows = unexpected_skips(skips, set(), DISTRIBUTION_TAGS_WINDOWS)
     expect("the Windows Distribution policy allows the downloaded skip and flags the dotnet, golden, gpu and "
            "disabled cases",
@@ -365,6 +578,7 @@ def run_self_test() -> int:
     expect("an absent variable allows nothing", allowed_labels_from_environment({}) == set())
 
     self_test_ctest_schema(expect)
+    self_test_workflow_policies(expect)
 
     print(f"ctest_check_skips: self-test {cases} case(s), {failures} failure(s)")
     return EXIT_UNEXPECTED_SKIPS if failures else EXIT_CLEAN

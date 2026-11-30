@@ -1,15 +1,19 @@
 # Nightly matrix (docs/design/08_testing.md 7.3, D11, D13, D15, D16;
-# docs/handbook/development/continuous-integration.md): the two build legs with the slow and scripting-hot-reload
-# cases, the Distribution unit suite and export round trip, the golden images on the D3D12 WARP software rasteriser
-# and the benchmarks at the ci machine class.
+# docs/handbook/development/continuous-integration.md): the four build legs with the slow and scripting-hot-reload
+# cases, TSan over the job-system users, the Distribution unit suite and export round trip on Windows and Linux, the
+# golden images on the D3D12 WARP and Vulkan lavapipe software rasterisers and the benchmarks at the ci machine class.
 # Nothing here gates a pull request; a red nightly is a ticket for the module owner.
 #
-# Every job runs on the owner's self-hosted Windows runner (labels self-hosted, Windows, X64): GitHub-hosted
-# runners are not available to this account. The Linux legs and jobs (linux-gcc-debug, linux-clang-sanitize,
-# linux-gcc-dist, linux-clang-tsan, golden-vulkan-lavapipe, the Linux benchmarks) and the macOS leg (macos-debug)
-# were removed until a runner of that OS exists; they are restored from git history (the commit that removed them)
-# with runs-on [self-hosted, Linux, X64] or its macOS equivalent. A job reuses no build state from an earlier one:
-# checkout cleans the workspace. No step uses bash: on this runner it is the WSL launcher.
+# The runners are the two of ci.yml. The Windows jobs run on [self-hosted, Windows, X64], where no step uses bash:
+# on that runner it is the WSL launcher. The Linux jobs (full-matrix-nightly-linux, linux-clang-tsan,
+# distribution-export-linux, golden-vulkan-lavapipe, benchmarks-linux) run on [self-hosted, Linux, X64] with bash,
+# install no package (the runner's user has no sudo) and build and test 12 jobs wide (CMAKE_BUILD_PARALLEL_LEVEL,
+# ctest -j 12) to fit its 15 GB of memory. full-matrix-nightly-linux, distribution-export-linux and benchmarks-linux
+# are the twins of full-matrix-nightly, distribution-export and benchmarks-ci-class: the same steps in the same order
+# written for bash, without Set up MSVC and with the sanitizer options in the Linux test steps; a step changed in one
+# is changed in the other. The macOS leg (macos-debug) was removed until a macOS runner exists; it is restored from
+# git history (commit 2189d97 removed it) with runs-on set to that runner's labels. A job reuses no build state from
+# an earlier one: checkout cleans the workspace.
 
 name: Nightly
 
@@ -25,9 +29,10 @@ permissions:
 env:
   # Nightly allows no label-based skips: the golden jobs enable the images, the others never register them.
   # Skips by case-name tag follow the same per-leg policy as ci.yml (skip-tags): [window] and [audio_device]
-  # everywhere, [gpu] nowhere (every job runs on Windows, where a [gpu] skip means the D3D12 WARP adapter is
-  # missing); the downloaded cases must run in full-matrix-nightly.
-  # distribution-export fetches no downloaded assets, so its unit suite may skip [downloaded] as well.
+  # everywhere, [gpu] on Linux only (the [gpu] cases need the D3D12 WARP adapter, which exists on Windows alone, so
+  # a [gpu] skip on Windows means WARP is missing); the downloaded cases must run in the full-matrix jobs and in
+  # linux-clang-tsan. The distribution-export jobs fetch no downloaded assets, so their unit suites may skip
+  # [downloaded] as well.
   CONJURE_TEST_ALLOWED_SKIPS: ""
 
 jobs:
@@ -42,10 +47,12 @@ jobs:
           - name: windows-msvc-debug
             preset: windows-msvc-debug
             test-preset: windows-msvc-debug-nightly
+            requires-scripting: true
             skip-tags: --allow-tag window --allow-tag audio_device
           - name: windows-msvc-dev
             preset: windows-msvc-dev
             test-preset: ""
+            requires-scripting: true
             skip-tags: --allow-tag window --allow-tag audio_device
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -74,8 +81,20 @@ jobs:
           key: deps-${{ matrix.name }}-${{ github.repository }}-${{ hashFiles('third_party/CMakeLists.txt', 'third_party/*.cmake') }}
       - name: Download test assets
         run: python tools/download_test_assets.py --locked
+      # A configure that finds no .NET host pack only warns and turns scripting and the managed build off
+      # (CMakeLists.txt). The [dotnet] cases are then never registered, so the skip check cannot notice: a leg that
+      # requires scripting fails unless the configuration summary reports both on.
       - name: Configure
-        run: cmake --preset ${{ matrix.preset }}
+        shell: powershell
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'configure.log'
+          cmake --preset ${{ matrix.preset }} | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $scriptingOn = Select-String -LiteralPath $log -Quiet -Pattern 'Scripting \.+ ON \(managed build=ON\)'
+          if ('${{ matrix.requires-scripting }}' -eq 'true' -and -not $scriptingOn) {
+            Write-Output '::error::the configure turned scripting off (no .NET host pack was found)'
+            exit 1
+          }
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }} --parallel
       # The *-nightly test presets exclude only the benchmark label and the widget kit's goldens, kit_visual (slow,
@@ -101,6 +120,154 @@ jobs:
           path: |
             build/${{ matrix.preset }}/junit.xml
             build/${{ matrix.preset }}/test_output
+          if-no-files-found: ignore
+
+  full-matrix-nightly-linux:
+    name: nightly-${{ matrix.name }}
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      # cmake --build reads it only when no --parallel is given, so the Build step passes none.
+      CMAKE_BUILD_PARALLEL_LEVEL: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-gcc-debug
+            preset: linux-gcc-debug
+            configure-args: ""
+            test-preset: linux-gcc-debug-nightly
+            requires-scripting: true
+            skip-tags: --allow-tag window --allow-tag audio_device --allow-tag gpu
+          - name: linux-clang-sanitize
+            preset: linux-clang-sanitize
+            # D13: CoreCLR is not sanitizer-clean; scripting is covered by the other legs.
+            configure-args: -DCONJURE_WITH_SCRIPTING=OFF
+            test-preset: ""
+            requires-scripting: false
+            skip-tags: --allow-tag window --allow-tag audio_device --allow-tag gpu
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          lfs: true
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: "10.0.x"
+        env:
+          # The action installs into /usr/share/dotnet by default, which the runner's user cannot write (no sudo);
+          # the tool cache persists between jobs. The SDK in /usr/lib/dotnet stays the machine's own.
+          DOTNET_INSTALL_DIR: ${{ runner.tool_cache }}/dotnet
+      # actions/python-versions publishes 3.12 builds for Ubuntu 26.04; the machine's python3 has no "python".
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Cache dependency sources
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: build/${{ matrix.preset }}/_deps
+          # The FetchContent sub-builds under _deps record the absolute workspace path, which holds the
+          # repository name: a renamed repository must not restore another path's sub-builds.
+          key: deps-${{ matrix.name }}-${{ github.repository }}-${{ hashFiles('third_party/CMakeLists.txt', 'third_party/*.cmake') }}
+      - name: Download test assets
+        run: python tools/download_test_assets.py --locked
+      # A configure that finds no .NET host pack only warns and turns scripting and the managed build off
+      # (CMakeLists.txt). The [dotnet] cases are then never registered, so the skip check cannot notice: a leg that
+      # requires scripting fails unless the configuration summary reports both on. pipefail keeps cmake's exit code.
+      - name: Configure
+        run: |
+          cmake --preset ${{ matrix.preset }} ${{ matrix.configure-args }} | tee "$RUNNER_TEMP/configure.log"
+          if [ '${{ matrix.requires-scripting }}' = true ] \
+              && ! grep -Eq 'Scripting \.+ ON \(managed build=ON\)' "$RUNNER_TEMP/configure.log"; then
+            echo '::error::the configure turned scripting off (no .NET host pack was found)'
+            exit 1
+          fi
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+      # The *-nightly test presets exclude only the benchmark label and the widget kit's goldens, kit_visual (slow,
+      # process and downloaded cases run; the kit goldens' references are MSVC's); legs without one run the same
+      # filter through --test-dir. -j 12 replaces the preset's 4 jobs.
+      - name: Test (nightly preset)
+        if: matrix.test-preset != ''
+        env:
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+        run: ctest --preset ${{ matrix.test-preset }} -j 12 --output-junit junit.xml
+      - name: Test (benchmark and kit_visual labels excluded)
+        if: matrix.test-preset == ''
+        env:
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+        run: >
+          ctest --test-dir build/${{ matrix.preset }} --output-on-failure -j 12 -LE "benchmark|kit_visual"
+          --output-junit junit.xml
+      - name: Check skips
+        run: >
+          python tools/ctest_check_skips.py --build-dir build/${{ matrix.preset }}
+          --junit build/${{ matrix.preset }}/junit.xml ${{ matrix.skip-tags }}
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nightly-reports-${{ matrix.name }}
+          path: |
+            build/${{ matrix.preset }}/junit.xml
+            build/${{ matrix.preset }}/test_output
+          if-no-files-found: ignore
+
+  # ThreadSanitizer over the job-system users (08_testing.md D13): the preset filters to the labels core, ecs, scene,
+  # engine and integration, excludes only the benchmark label and turns scripting off (CoreCLR is not
+  # sanitizer-clean), so the job needs no .NET SDK. Its downloaded cases run, so it fetches the assets.
+  linux-clang-tsan:
+    name: linux-clang-tsan
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      # cmake --build reads it only when no --parallel is given, so the Build step passes none.
+      CMAKE_BUILD_PARALLEL_LEVEL: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          lfs: true
+      # actions/python-versions publishes 3.12 builds for Ubuntu 26.04; the machine's python3 has no "python".
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Cache dependency sources
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: build/linux-clang-tsan/_deps
+          # The FetchContent sub-builds under _deps record the absolute workspace path, which holds the
+          # repository name: a renamed repository must not restore another path's sub-builds.
+          key: deps-linux-clang-tsan-${{ github.repository }}-${{ hashFiles('third_party/CMakeLists.txt', 'third_party/*.cmake') }}
+      - name: Download test assets
+        run: python tools/download_test_assets.py --locked
+      - name: Configure
+        run: cmake --preset linux-clang-tsan
+      - name: Build
+        run: cmake --build --preset linux-clang-tsan
+      # -j 12 replaces the preset's 4 jobs.
+      - name: Test
+        env:
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+        run: ctest --preset linux-clang-tsan -j 12 --output-junit junit.xml
+      - name: Check skips
+        run: >
+          python tools/ctest_check_skips.py --build-dir build/linux-clang-tsan
+          --junit build/linux-clang-tsan/junit.xml --allow-tag window --allow-tag audio_device --allow-tag gpu
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nightly-reports-linux-clang-tsan
+          path: |
+            build/linux-clang-tsan/junit.xml
+            build/linux-clang-tsan/test_output
           if-no-files-found: ignore
 
   distribution-export:
@@ -294,6 +461,145 @@ jobs:
             build/${{ matrix.dist-preset }}/test_output
           if-no-files-found: ignore
 
+  # The Linux twin of distribution-export: the comments there describe each step. What differs: no Visual C++ runtime
+  # ships, so the export check does not look for vcruntime140.dll, and the runtime is an ordinary program the shell
+  # waits for.
+  distribution-export-linux:
+    name: distribution-export-${{ matrix.name }}
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      # cmake --build reads it only when no --parallel is given, so the build steps pass none.
+      CMAKE_BUILD_PARALLEL_LEVEL: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux
+            dist-preset: linux-gcc-dist
+            dev-preset: linux-gcc-dev
+            skip-tags: --allow-tag window --allow-tag audio_device --allow-tag downloaded --allow-tag gpu
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: "10.0.x"
+        env:
+          # The action installs into /usr/share/dotnet by default, which the runner's user cannot write (no sudo);
+          # the tool cache persists between jobs. The SDK in /usr/lib/dotnet stays the machine's own.
+          DOTNET_INSTALL_DIR: ${{ runner.tool_cache }}/dotnet
+      # actions/python-versions publishes 3.12 builds for Ubuntu 26.04; the machine's python3 has no "python".
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Configure and build Distribution
+        id: build-dist
+        run: |
+          cmake --preset ${{ matrix.dist-preset }}
+          cmake --build --preset ${{ matrix.dist-preset }}
+      - name: Configure and build Development
+        id: build-dev
+        run: |
+          cmake --preset ${{ matrix.dev-preset }}
+          cmake --build --preset ${{ matrix.dev-preset }} --target conjure_editor conjure_runtime
+      - name: Distribution symbol and path checks and process tests
+        id: process-tests
+        if: ${{ !cancelled() && steps.build-dist.outcome == 'success' }}
+        run: |
+          listed="$(ctest --test-dir build/${{ matrix.dist-preset }} -N -R '^runtime\.distribution_(paths|symbols)$')"
+          if ! printf '%s\n' "$listed" | grep -Eq 'Total Tests: 2[[:space:]]*$'; then
+            printf '%s\n' "$listed"
+            echo "::error::runtime.distribution_symbols and runtime.distribution_paths are not both registered"
+            exit 1
+          fi
+          ctest --test-dir build/${{ matrix.dist-preset }} --output-on-failure -j 12 -L "process|runtime" \
+            --no-tests=error --output-junit junit_dist_process.xml
+      - name: Export and run
+        id: export
+        if: ${{ !cancelled() && steps.build-dist.outcome == 'success' && steps.build-dev.outcome == 'success' }}
+        run: |
+          project="$RUNNER_TEMP/export_project"
+          rm -rf "$project"
+          cp -r tests/assets/projects/scripted "$project"
+          build/${{ matrix.dev-preset }}/bin/conjure_editor --headless --project "$project" \
+            --trust-project --export build/export_out --distribution build/${{ matrix.dist-preset }}/bin
+          for file in THIRD_PARTY_NOTICES.txt managed/Conjure.Bootstrap.dll managed/Conjure.Managed.dll \
+              managed/Game.dll; do
+            if [ ! -f "build/export_out/$file" ]; then
+              echo "::error::the export has no $file"
+              exit 1
+            fi
+          done
+          build/export_out/conjure_runtime --project build/export_out --headless --scripting --frames 300 \
+            --log-level info --log-file build/export_runtime.log
+          if ! grep -Fq 'ExportProbe ran in the exported game' build/export_runtime.log; then
+            cat build/export_runtime.log
+            echo "::error::the exported runtime did not run the project's ExportProbe script"
+            exit 1
+          fi
+          python tools/check_distribution_symbols.py --binary build/export_out/conjure_runtime
+      - name: Managed path check
+        if: ${{ !cancelled() && steps.export.outcome == 'success' }}
+        run: |
+          managed=build/export_out/managed
+          if [ ! -d "$managed" ]; then
+            echo "::error::the export published no managed code (no $managed)"
+            exit 1
+          fi
+          shopt -s nullglob nocaseglob
+          arguments=()
+          for file in "$managed"/*.dll "$managed"/*.pdb; do
+            if [ -f "$file" ]; then
+              arguments+=(--binary "$PWD/$file")
+            fi
+          done
+          if [ "${#arguments[@]}" -eq 0 ]; then
+            echo "::error::$managed holds no assembly"
+            exit 1
+          fi
+          python tools/check_distribution_paths.py --root "$RUNNER_TEMP/export_project" "${arguments[@]}"
+      - name: Distribution unit tests
+        id: dist-tests
+        if: ${{ !cancelled() && steps.build-dist.outcome == 'success' }}
+        run: ctest --preset ${{ matrix.dist-preset }} -j 12 --output-junit junit_dist.xml
+      - name: Check skips
+        if: >-
+          ${{ !cancelled() && (steps.dist-tests.outcome == 'success' || steps.dist-tests.outcome == 'failure'
+          || steps.process-tests.outcome == 'success' || steps.process-tests.outcome == 'failure') }}
+        run: |
+          reports=()
+          add_report() {
+            local outcome="$1"
+            local path="build/${{ matrix.dist-preset }}/$2"
+            if [ -f "$path" ]; then
+              reports+=(--junit "$path")
+            elif [ "$outcome" = success ]; then
+              echo "::error::the step that writes $path succeeded without writing it"
+              exit 1
+            fi
+          }
+          add_report '${{ steps.dist-tests.outcome }}' junit_dist.xml
+          add_report '${{ steps.process-tests.outcome }}' junit_dist_process.xml
+          if [ "${#reports[@]}" -eq 0 ]; then
+            echo "::error::neither ctest run wrote a JUnit report"
+            exit 1
+          fi
+          python tools/ctest_check_skips.py --build-dir build/${{ matrix.dist-preset }} "${reports[@]}" \
+            ${{ matrix.skip-tags }}
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: distribution-reports-${{ matrix.name }}
+          path: |
+            build/${{ matrix.dist-preset }}/junit_dist.xml
+            build/${{ matrix.dist-preset }}/junit_dist_process.xml
+            build/${{ matrix.dist-preset }}/test_output
+          if-no-files-found: ignore
+
   golden-d3d12-warp:
     name: golden-d3d12-warp
     runs-on: [self-hosted, Windows, X64]
@@ -330,6 +636,54 @@ jobs:
         with:
           name: golden-d3d12-warp
           path: build/windows-msvc-dev/test_output
+          if-no-files-found: ignore
+
+  golden-vulkan-lavapipe:
+    name: golden-vulkan-lavapipe
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 120
+    # The lavapipe references are per backend and the rasteriser still drifts; the job reports until it has
+    # been stable for two weeks (08_testing.md D11).
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+    env:
+      # cmake --build reads it only when no --parallel is given, so the Build step passes none.
+      CMAKE_BUILD_PARALLEL_LEVEL: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          lfs: true
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: "10.0.x"
+        env:
+          # The action installs into /usr/share/dotnet by default, which the runner's user cannot write (no sudo);
+          # the tool cache persists between jobs. The SDK in /usr/lib/dotnet stays the machine's own.
+          DOTNET_INSTALL_DIR: ${{ runner.tool_cache }}/dotnet
+      # actions/python-versions publishes 3.12 builds for Ubuntu 26.04; the machine's python3 has no "python".
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Configure
+        run: cmake --preset linux-gcc-dev -DCONJURE_TEST_GOLDEN_IMAGES=ON
+      - name: Build
+        run: cmake --build --preset linux-gcc-dev
+      # --no-tests=error: until tests/golden registers its cases (09_cross_area_resolutions.md 4 item 15) this
+      # step fails with "No tests were found" instead of passing with zero image comparisons. The Vulkan loader
+      # takes lavapipe alone: Mesa on Ubuntu 26.04 names its manifest lvp_icd.json, without the architecture
+      # suffix of older releases (mesa-vulkan-drivers is installed on the runner).
+      - name: Golden images
+        env:
+          VK_DRIVER_FILES: /usr/share/vulkan/icd.d/lvp_icd.json
+        run: ctest --test-dir build/linux-gcc-dev --output-on-failure -j 12 -L golden --no-tests=error
+      - name: Upload golden diffs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: golden-vulkan-lavapipe
+          path: build/linux-gcc-dev/test_output
           if-no-files-found: ignore
 
   benchmarks-ci-class:
@@ -385,6 +739,72 @@ jobs:
             exit 1
           }
           exit $benchmarkExit
+      # Also after a breach or a SKIPPED row: those are the runs whose JSON report needs inspecting.
+      - name: Upload results
+        if: success() || failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bench-${{ matrix.name }}
+          path: |
+            build/bench-${{ matrix.name }}.json
+            build/bench-${{ matrix.name }}.txt
+          if-no-files-found: ignore
+
+  # The Linux twin of benchmarks-ci-class: the comments there describe each step. Under bash's -e and pipefail a
+  # failing runner would end the step at the pipe, before the summary is written, so the step records the pipeline's
+  # exit code (|| benchmarkExit=$?) and fails with it only after the summary.
+  benchmarks-linux:
+    name: benchmarks-${{ matrix.name }}
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      # cmake --build reads it only when no --parallel is given, so the Build step passes none.
+      CMAKE_BUILD_PARALLEL_LEVEL: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux
+            preset: linux-gcc-dev
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: "10.0.x"
+        env:
+          # The action installs into /usr/share/dotnet by default, which the runner's user cannot write (no sudo);
+          # the tool cache persists between jobs. The SDK in /usr/lib/dotnet stays the machine's own.
+          DOTNET_INSTALL_DIR: ${{ runner.tool_cache }}/dotnet
+      # actions/python-versions publishes 3.12 builds for Ubuntu 26.04; the machine's python3 has no "python".
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }}
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }} --target conjure_benchmarks
+      - name: Benchmarks
+        run: |
+          report="build/bench-${{ matrix.name }}.txt"
+          benchmarkExit=0
+          build/${{ matrix.preset }}/bin/conjure_benchmarks --class ci --enforce \
+            --out build/bench-${{ matrix.name }}.json | tee "$report" || benchmarkExit=$?
+          {
+            echo '### Benchmarks (${{ matrix.name }}, class ci)'
+            echo '```'
+            cat "$report"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          skipped="$(grep -F 'status=SKIPPED' "$report" || true)"
+          if [ -n "$skipped" ]; then
+            echo '::error::a benchmark scenario was SKIPPED (08_testing.md D12: skipped means not measured)'
+            printf '%s\n' "$skipped"
+            exit 1
+          fi
+          exit "$benchmarkExit"
       # Also after a breach or a SKIPPED row: those are the runs whose JSON report needs inspecting.
       - name: Upload results
         if: success() || failure()

@@ -1,14 +1,21 @@
 # Pull-request matrix (docs/design/08_testing.md 7.3 and D15, docs/handbook/development/continuous-integration.md):
-# two build-and-test legs with the presets developers use locally plus the style-and-headers job. Expensive and
-# noisy checks (GPU golden images, benchmarks, the Distribution export) run in nightly.yml; the widget kit's CPU
-# goldens run here.
+# four build-and-test legs with the presets developers use locally plus the style-and-headers job. Expensive and
+# noisy checks (TSan, GPU golden images, benchmarks, the Distribution export) run in nightly.yml; the widget kit's
+# CPU goldens run here, on the Windows legs.
 #
-# Every job runs on the owner's self-hosted Windows runner (labels self-hosted, Windows, X64): GitHub-hosted
-# runners are not available to this account. The Linux legs (linux-gcc-debug, linux-clang-sanitize) and the macOS
-# leg (macos-debug) were removed until a runner of that OS exists; they are restored from git history (the commit
-# that removed them) with runs-on [self-hosted, Linux, X64] or its macOS equivalent. A job reuses no build state
-# from an earlier one: checkout cleans the workspace. One runner runs the jobs one after another, each from a clean
-# checkout, hence the 120-minute timeouts. No step uses bash: on this runner it is the WSL launcher.
+# The jobs run on the owner's two self-hosted runners, which share one 24-core PC: GitHub-hosted runners are not
+# available to this account. build-test and style-and-headers run on the Windows runner (labels self-hosted,
+# Windows, X64), where no step uses bash: on that runner it is the WSL launcher. build-test-linux runs on the Linux
+# runner (labels self-hosted, Linux, X64: Ubuntu 26.04 in WSL with 15 GB of memory), where every step uses bash. Its
+# user has no sudo, so no step installs a package: the compilers, CMake, Ninja, git-lfs and the libraries the old
+# apt step installed are on the machine. Its builds and tests run 12 jobs wide (CMAKE_BUILD_PARALLEL_LEVEL,
+# ctest -j 12), which fits that memory. The two build-test jobs run the same steps in the same order, each written
+# for its shell, except Set up MSVC and the Development leg's Export smoke, which only build-test has (the Linux job
+# has no Development leg), and the sanitizer options the Linux test steps set: a step changed in one is changed in
+# the other. The macOS leg (macos-debug) was removed until a macOS runner exists; it is restored from git history
+# (commit 2189d97 removed it) with runs-on set to that runner's labels. A job reuses no build state from an earlier
+# one: checkout cleans the workspace. Each runner runs its jobs one after another, each from a clean checkout, hence
+# the 120-minute timeouts.
 
 name: CI
 
@@ -29,9 +36,10 @@ concurrency:
 env:
   # Skips of these labels are expected on pull requests (GPU golden images are nightly only). Skips by case-name
   # tag are allowed per leg through skip-tags below (08_testing.md D12): [window] and [downloaded] everywhere,
-  # [audio_device] everywhere (the runner may run as a Windows service, where a playback endpoint is not
-  # guaranteed). [gpu] is allowed nowhere: every leg runs on Windows, where a [gpu] skip means the D3D12 WARP
-  # adapter is missing and fails the leg.
+  # [audio_device] everywhere (the Linux runner runs as a systemd service and the Windows runner may run as a
+  # Windows service; neither is guaranteed a playback endpoint), [gpu]
+  # on the Linux legs only: the [gpu] cases need the D3D12 WARP adapter, which exists on Windows alone, so a [gpu]
+  # skip on a Windows leg means WARP is missing and fails the leg.
   CONJURE_TEST_ALLOWED_SKIPS: golden
 
 jobs:
@@ -45,9 +53,11 @@ jobs:
         include:
           - name: windows-msvc-debug
             preset: windows-msvc-debug
+            requires-scripting: true
             skip-tags: --allow-tag window --allow-tag downloaded --allow-tag audio_device
           - name: windows-msvc-dev
             preset: windows-msvc-dev
+            requires-scripting: true
             skip-tags: --allow-tag window --allow-tag downloaded --allow-tag audio_device
             export-smoke: true
 
@@ -92,8 +102,20 @@ jobs:
       - name: Download test assets
         run: python tools/download_test_assets.py --locked
 
+      # A configure that finds no .NET host pack only warns and turns scripting and the managed build off
+      # (CMakeLists.txt). The [dotnet] cases are then never registered, so the skip check cannot notice: a leg that
+      # requires scripting fails unless the configuration summary reports both on.
       - name: Configure
-        run: cmake --preset ${{ matrix.preset }}
+        shell: powershell
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'configure.log'
+          cmake --preset ${{ matrix.preset }} | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $scriptingOn = Select-String -LiteralPath $log -Quiet -Pattern 'Scripting \.+ ON \(managed build=ON\)'
+          if ('${{ matrix.requires-scripting }}' -eq 'true' -and -not $scriptingOn) {
+            Write-Output '::error::the configure turned scripting off (no .NET host pack was found)'
+            exit 1
+          }
 
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }} --parallel
@@ -152,6 +174,119 @@ jobs:
             build/${{ matrix.preset }}/junit.xml
             build/${{ matrix.preset }}/junit_labels.xml
             build/${{ matrix.preset }}/junit_kit_golden.xml
+            build/${{ matrix.preset }}/test_output
+          if-no-files-found: ignore
+
+  # The Linux twin of build-test (the header comment says what differs and why).
+  build-test-linux:
+    name: ${{ matrix.name }}
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      # cmake --build reads it only when no --parallel is given, so the Build step passes none.
+      CMAKE_BUILD_PARALLEL_LEVEL: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-gcc-debug
+            preset: linux-gcc-debug
+            configure-args: ""
+            requires-scripting: true
+            skip-tags: --allow-tag window --allow-tag downloaded --allow-tag audio_device --allow-tag gpu
+          - name: linux-clang-sanitize
+            preset: linux-clang-sanitize
+            # D13: CoreCLR is not sanitizer-clean; scripting is covered by the other legs.
+            configure-args: -DCONJURE_WITH_SCRIPTING=OFF
+            requires-scripting: false
+            skip-tags: --allow-tag window --allow-tag downloaded --allow-tag audio_device --allow-tag gpu
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          lfs: true
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: "10.0.x"
+        env:
+          # The action installs into /usr/share/dotnet by default, which the runner's user cannot write (no sudo);
+          # the tool cache persists between jobs. The SDK in /usr/lib/dotnet stays the machine's own.
+          DOTNET_INSTALL_DIR: ${{ runner.tool_cache }}/dotnet
+
+      # actions/python-versions publishes 3.12 builds for Ubuntu 26.04; the machine's python3 has no "python".
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Cache dependency sources
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: build/${{ matrix.preset }}/_deps
+          # The FetchContent sub-builds under _deps record the absolute workspace path, which holds the
+          # repository name: a renamed repository must not restore another path's sub-builds.
+          key: deps-${{ matrix.name }}-${{ github.repository }}-${{ hashFiles('third_party/CMakeLists.txt', 'third_party/*.cmake') }}
+
+      - name: Cache downloaded test assets
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            tests/.downloaded
+            tests/.assets_ready
+          key: test-assets-${{ hashFiles('tools/test_assets.json', 'tools/test_assets.lock') }}
+
+      - name: Download test assets
+        run: python tools/download_test_assets.py --locked
+
+      # A configure that finds no .NET host pack only warns and turns scripting and the managed build off
+      # (CMakeLists.txt). The [dotnet] cases are then never registered, so the skip check cannot notice: a leg that
+      # requires scripting fails unless the configuration summary reports both on. pipefail keeps cmake's exit code.
+      - name: Configure
+        run: |
+          cmake --preset ${{ matrix.preset }} ${{ matrix.configure-args }} | tee "$RUNNER_TEMP/configure.log"
+          if [ '${{ matrix.requires-scripting }}' = true ] \
+              && ! grep -Eq 'Scripting \.+ ON \(managed build=ON\)' "$RUNNER_TEMP/configure.log"; then
+            echo '::error::the configure turned scripting off (no .NET host pack was found)'
+            exit 1
+          fi
+
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+
+      # -j 12 on the command line replaces the preset's 4 jobs.
+      - name: Test
+        env:
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+        run: ctest --preset ${{ matrix.preset }} -j 12 --output-junit junit.xml
+
+      # --no-tests=error: a label run that matches nothing is a broken registration, not a pass. The report of this
+      # run goes through the skip check as well, so a [process] or [downloaded] case that exits 77 is examined.
+      - name: Downloaded-asset and process tests
+        env:
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+        run: >
+          ctest --test-dir build/${{ matrix.preset }} --output-on-failure -j 12 -L "downloaded|process"
+          --no-tests=error --output-junit junit_labels.xml
+
+      - name: Check skips
+        run: >
+          python tools/ctest_check_skips.py --build-dir build/${{ matrix.preset }}
+          --junit build/${{ matrix.preset }}/junit.xml --junit build/${{ matrix.preset }}/junit_labels.xml
+          ${{ matrix.skip-tags }}
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-reports-${{ matrix.name }}
+          path: |
+            build/${{ matrix.preset }}/junit.xml
+            build/${{ matrix.preset }}/junit_labels.xml
             build/${{ matrix.preset }}/test_output
           if-no-files-found: ignore
 
