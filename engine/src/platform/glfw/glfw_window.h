@@ -110,6 +110,7 @@ namespace conjure::platform::glfw {
             [[nodiscard]] std::span<const event> pump_events() override;
             [[nodiscard]] bool should_close() const noexcept override;
             void request_close() noexcept override;
+            void cancel_close() noexcept override;
             [[nodiscard]] math::uvec2 framebuffer_size() const noexcept override;
             [[nodiscard]] math::uvec2 window_size() const noexcept override;
             [[nodiscard]] math::vec2 content_scale() const noexcept override;

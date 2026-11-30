@@ -234,6 +234,28 @@ TEST_SUITE("platform/null_backend") {
         CHECK(event_as<content_scale_changed_event>(again[0]) != nullptr);
     }
 
+    TEST_CASE("null_backend - simulate_monitor_scale changes the monitor's OS scale alone") {
+        testing::memory_guard guard = {};
+        testing::log_capture logs = {};
+        const std::unique_ptr<window> created = create_null_window(null_desc(1000, 500));
+        null_backend &backend = as_null_ref(created);
+
+        // A Windows or X11 monitor at 150 %: the OS scale moves, the framebuffer stays as large as the window.
+        backend.simulate_monitor_scale(math::vec2(1.5f, 1.5f));
+        REQUIRE(created->monitors().size() == 1);
+        CHECK(created->monitors()[0].contentScale == math::vec2(1.5f, 1.5f));
+        CHECK(created->content_scale() == math::vec2(1.0f, 1.0f));
+        CHECK(created->window_size() == math::uvec2(1000, 500));
+        CHECK(created->framebuffer_size() == math::uvec2(1000, 500));
+        CHECK(backend.pending_event_count() == 0);
+        CHECK(created->pump_events().empty());
+
+        // simulate_content_scale moves both together again.
+        backend.simulate_content_scale(math::vec2(2.0f, 2.0f));
+        CHECK(created->monitors()[0].contentScale == math::vec2(2.0f, 2.0f));
+        CHECK(created->content_scale() == math::vec2(2.0f, 2.0f));
+    }
+
     TEST_CASE("null_backend - simulate_focus toggles is_focused and delivers focus events") {
         testing::memory_guard guard = {};
         testing::log_capture logs = {};
@@ -304,6 +326,21 @@ TEST_SUITE("platform/null_backend") {
         REQUIRE(events.size() == 1);
         CHECK(event_as<close_event>(events[0]) != nullptr);
         CHECK(created->should_close());
+    }
+
+    TEST_CASE("null_backend - cancel_close after simulate_close keeps the window open and the event queued") {
+        testing::memory_guard guard = {};
+        testing::log_capture logs = {};
+        const std::unique_ptr<window> created = create_null_window();
+        null_backend &backend = as_null_ref(created);
+
+        backend.simulate_close();
+        created->cancel_close();
+        CHECK_FALSE(created->should_close());
+        const std::span<const event> events = created->pump_events();
+        REQUIRE(events.size() == 1);
+        CHECK(event_as<close_event>(events[0]) != nullptr);
+        CHECK_FALSE(created->should_close());
     }
 
     TEST_CASE("null_backend - simulate_drop_files paths stay valid until the next pump") {

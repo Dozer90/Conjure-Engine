@@ -2,6 +2,7 @@
 
 #include "conjure/platform/platform.h"
 
+#include <filesystem>
 #include <string_view>
 
 using namespace conjure;
@@ -27,6 +28,9 @@ TEST_SUITE("platform/platform") {
         CHECK(stats.eventsApplied == 0);
         CHECK(std::string_view(LOG_PLATFORM.name()) == "platform");
         CHECK(platform_error_name(platform_error::INIT_FAILED) == "INIT_FAILED");
+        // user_directories.h: naming the function proves the umbrella declares it.
+        core::result<std::filesystem::path> (*const userConfigDirectory)() = &user_config_directory;
+        CHECK(userConfigDirectory != nullptr);
     }
 
     TEST_CASE("platform - backend_version_string names the null backend") {

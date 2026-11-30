@@ -128,6 +128,13 @@ namespace conjure::platform {
             virtual void request_close() noexcept = 0;
 
             /// <summary>
+            /// Withdraws a close request, the user's or request_close()'s: should_close() is false afterwards and the
+            /// window stays open (an application that asks the user first keeps it open this way). A close_event
+            /// already queued is still delivered.
+            /// </summary>
+            virtual void cancel_close() noexcept = 0;
+
+            /// <summary>
             /// Drawable size in pixels; 0 x 0 while minimised.
             /// </summary>
             [[nodiscard]] virtual math::uvec2 framebuffer_size() const noexcept = 0;

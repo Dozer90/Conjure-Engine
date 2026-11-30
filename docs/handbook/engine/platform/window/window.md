@@ -71,6 +71,12 @@ class CONJURE_API window
 
 <p>The backend behind this <code><a href="window.html">window</a></code>.</p>
 
+#### `cancel_close` {#function-cancel-close}
+
+<div class="function-declaration" id="function-cancel-close-1"><pre><code><span class="k">virtual</span> <span class="k">void</span> cancel_close() <span class="k">noexcept</span> = <span class="mi">0</span>;</code></pre></div>
+
+<p>Withdraws a close request, the user&#x27;s or <code><a href="#function-request-close-1">request_close</a>()</code>&#x27;s: <code><a href="#function-should-close-1">should_close</a>()</code> is <code>false</code> afterwards and the <code><a href="window.html">window</a></code> stays open (an application that asks the user first keeps it open this way). <code>A</code> <code><a href="../event/close-event.html">close_event</a></code> already queued is still delivered.</p>
+
 #### `clipboard_text` {#function-clipboard-text}
 
 <div class="function-declaration" id="function-clipboard-text-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> <a href="../../core/result/result.html">core::result</a>&lt;std::string&gt; clipboard_text() <span class="k">const</span> = <span class="mi">0</span>;</code></pre></div>

@@ -45,8 +45,9 @@ rendering and application behaviour consume its interfaces. For application setu
 | [mouse_button.h](platform/mouse-button.md) | Mouse buttons: <code>GLFW_MOUSE_BUTTON_</code>* numbering, eight buttons. |  |
 | [native_handle.h](platform/native-handle.md) | Opaque per-OS window handles for the rhi: the <code>D3D12</code> swapchain needs the HWND, MoltenVK the NSWindow. | [`native_window_handle`](platform/native-handle/native-window-handle.md) |
 | [null_backend.h](platform/null-backend.md) | The virtual window: no OS call of any kind, constructible without a display server, deterministic. | [`null_backend`](platform/null-backend/null-backend.md)<br>[`null_backend::drop_range`](platform/null-backend/null-backend-drop-range.md) |
-| [platform.h](platform/platform.md) | Umbrella header of the platform module: window, events, input and the backend queries. |  |
+| [platform.h](platform/platform.md) | Umbrella header of the platform module: window, events, input, the backend queries and the per-user folders. |  |
 | [platform_error.h](platform/platform-error.md) | Error codes of the platform module. |  |
+| [user_directories.h](platform/user-directories.md) | Per-user folders of the operating system. |  |
 | [window.h](platform/window.md) | The abstract <code><a href="platform/window/window.html">window</a></code>. | [`window`](platform/window/window.md)<br>[`window_desc`](platform/window/window-desc.md) |
 
 ## Breakdown

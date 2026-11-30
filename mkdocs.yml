@@ -1025,6 +1025,7 @@ nav:
                   - "null_backend::drop_range": handbook/engine/platform/null-backend/null-backend-drop-range.md
               - "platform.h": handbook/engine/platform/platform.md
               - "platform_error.h": handbook/engine/platform/platform-error.md
+              - "user_directories.h": handbook/engine/platform/user-directories.md
               - "window.h":
                   - handbook/engine/platform/window.md
                   - "window": handbook/engine/platform/window/window.md

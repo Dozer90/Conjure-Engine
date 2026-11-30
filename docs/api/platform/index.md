@@ -100,4 +100,5 @@ category `"platform"`). Test for one with `error.is(platform_error::X)`; see
 | Include path | Purpose |
 |---|---|
 | `conjure/platform/log_category.h` | Declares the module log category used to filter its diagnostics through core logging. |
+| `conjure/platform/user_directories.h` | The per-user folders of the operating system, where the editor keeps its preferences, themes and recent projects. |
 <!-- doc-content:body:end -->

@@ -459,6 +459,27 @@ TEST_SUITE("platform/backend_conformance") {
     }
 
     TEST_CASE_TEMPLATE(
+      "backend_conformance - cancel_close withdraws a close request",
+      Factory,
+      null_factory,
+      glfw_factory
+    ) {
+        CONJURE_CONFORMANCE_BEGIN();
+        testing::memory_guard guard = {};
+        testing::log_capture logs = {};
+        const std::unique_ptr<window> created = create_or_fail<Factory>();
+        created->cancel_close();
+        CHECK_FALSE(created->should_close());
+        created->request_close();
+        REQUIRE(created->should_close());
+        created->cancel_close();
+        CHECK_FALSE(created->should_close());
+        // A later request closes again.
+        created->request_close();
+        CHECK(created->should_close());
+    }
+
+    TEST_CASE_TEMPLATE(
       "backend_conformance - set_size delivers one coalesced framebuffer_resized_event on the next pump",
       Factory,
       null_factory,

@@ -157,6 +157,10 @@ void null_backend::request_close() noexcept {
     mShouldClose = true;
 }
 
+void null_backend::cancel_close() noexcept {
+    mShouldClose = false;
+}
+
 /*===========================================================================*/
 /*===========================================================================*/
 // window: geometry and state
@@ -402,6 +406,11 @@ void null_backend::simulate_content_scale(math::vec2 scale) {
     if (compute_framebuffer_size() != before) {
         queue_resize();
     }
+}
+
+void null_backend::simulate_monitor_scale(math::vec2 scale) {
+    assert_main_thread("simulate_monitor_scale");
+    mMonitors.front().contentScale = scale;
 }
 
 void null_backend::simulate_focus(bool focused) {

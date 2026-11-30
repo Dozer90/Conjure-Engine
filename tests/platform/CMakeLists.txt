@@ -27,6 +27,7 @@ conjure_add_test_module(platform
         test_null_backend.cpp
         test_platform.cpp
         test_platform_error.cpp
+        test_user_directories.cpp
         test_window.cpp
         test_window_events.cpp
 )

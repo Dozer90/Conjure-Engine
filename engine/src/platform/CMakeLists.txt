@@ -20,6 +20,7 @@ set(CONJURE_PLATFORM_PUBLIC_HEADERS
     "${CONJURE_PLATFORM_INCLUDE_DIR}/null_backend.h"
     "${CONJURE_PLATFORM_INCLUDE_DIR}/platform.h"
     "${CONJURE_PLATFORM_INCLUDE_DIR}/platform_error.h"
+    "${CONJURE_PLATFORM_INCLUDE_DIR}/user_directories.h"
     "${CONJURE_PLATFORM_INCLUDE_DIR}/window.h"
 )
 
@@ -33,7 +34,17 @@ set(CONJURE_PLATFORM_SOURCES
     null_backend.cpp
     platform.cpp
     platform_error.cpp
+    user_directories.cpp
+    user_directories_internal.h
 )
+
+# The operating-system half of user_directories.h is picked here, not with preprocessor guards, so each file is a
+# plain translation unit of one system (macOS differs from Linux only inside the POSIX file).
+if(WIN32)
+    list(APPEND CONJURE_PLATFORM_SOURCES user_directories_windows.cpp)
+else()
+    list(APPEND CONJURE_PLATFORM_SOURCES user_directories_posix.cpp)
+endif()
 
 set(CONJURE_PLATFORM_PRIVATE_DEPS "")
 set(CONJURE_PLATFORM_HAS_GLFW 0)

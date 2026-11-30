@@ -23,13 +23,13 @@
 // and the simulate_*() controls, which queue events for the next pump_events(); every setter updates
 // state so the getters round-trip (R57), except set_size and set_position while fullscreen. One virtual
 // monitor: "Null Monitor", 1920 x 1080 @ 60 Hz at the origin, content scale nullContentScale
-// (simulate_content_scale changes window and monitor together). Error contracts match the glfw backend so
-// a caller tested here sees the same codes there: CLIPBOARD_UNAVAILABLE until text (even empty text) has
-// been copied, INVALID_ARGUMENT for null pointers passed to create_vulkan_surface before
-// VULKAN_UNSUPPORTED. Fullscreen behaves like glfw's borderless fullscreen: the window covers the monitor
-// from its origin, set_size and set_position change nothing while it does, and leaving fullscreen
-// restores the windowed size and position from before; a window created fullscreen without
-// window_desc::position is centred on the virtual monitor instead.
+// (simulate_content_scale changes window and monitor together, simulate_monitor_scale the monitor
+// alone). Error contracts match the glfw backend so a caller tested here sees the same codes there:
+// CLIPBOARD_UNAVAILABLE until text (even empty text) has been copied, INVALID_ARGUMENT for null pointers
+// passed to create_vulkan_surface before VULKAN_UNSUPPORTED. Fullscreen behaves like glfw's borderless
+// fullscreen: the window covers the monitor from its origin, set_size and set_position change nothing
+// while it does, and leaving fullscreen restores the windowed size and position from before; a window
+// created fullscreen without window_desc::position is centred on the virtual monitor instead.
 
 namespace conjure::platform {
 
@@ -94,6 +94,7 @@ namespace conjure::platform {
             [[nodiscard]] std::span<const event> pump_events() override;
             [[nodiscard]] bool should_close() const noexcept override;
             void request_close() noexcept override;
+            void cancel_close() noexcept override;
             [[nodiscard]] math::uvec2 framebuffer_size() const noexcept override;
             [[nodiscard]] math::uvec2 window_size() const noexcept override;
             [[nodiscard]] math::vec2 content_scale() const noexcept override;
@@ -144,6 +145,13 @@ namespace conjure::platform {
             /// framebuffer size changes with it, the coalesced framebuffer_resized_event.
             /// </summary>
             void simulate_content_scale(math::vec2 scale);
+
+            /// <summary>
+            /// Changes the virtual monitor's OS UI scale (monitor_info::contentScale) alone: the window's
+            /// content_scale() and framebuffer stay as they are, as on a Windows or X11 monitor set to 150 %, whose
+            /// framebuffer is as large as the window. No event is queued (a real Windows window raises none either).
+            /// </summary>
+            void simulate_monitor_scale(math::vec2 scale);
 
             /// <summary>
             /// Changes the focus state and queues a focus_event.

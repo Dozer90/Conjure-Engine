@@ -35,6 +35,7 @@ test harness's `input_script` - consumes these three types and nothing else.
 | P13 | Clipboard is text only (`clipboard_text()` / `set_clipboard_text()`), UTF-8; the null backend keeps an in-memory string. Cursor modes are `NORMAL`, `HIDDEN`, `DISABLED`, `CAPTURED` (GLFW 3.4) plus optional raw mouse motion. | Exactly what ImGui, the editor and a first-person camera need; images and files in the clipboard are future work. |
 | P14 | Naming: struct fields camelCase (R31), class members `mCamelCase`, flags `enum class <x>_flags : uN { NONE = 0, ... }` + `CONJURE_ENUM_FLAGS`, no enumerator named after a Windows macro (`key::DEL`, not `DELETE`; R56 - the C# `Key.Delete` name is unaffected). The ABI enums of `15_bindings.md` 2.4 (`conjure_button_action`, `conjure_cursor_mode`) carry exactly these enumerator values. Public classes with out-of-line members and `create_window` carry `CONJURE_API` (`07_modules.md` D1). | CONVENTIONS 1 and 3; GLFW is linked exactly once into `conjure_shared`. |
 | P15 | Window icons (added 2026-11-13): `set_icon(std::span<const core::image>)` takes up to 16 RGBA8 images of at most 256 x 256, checked by `validate_window_icon` on both backends before anything else (`INVALID_ARGUMENT`, icon unchanged); an empty span restores the default icon. Cocoa and Wayland windows have no icon of their own, so glfw answers `FEATURE_UNAVAILABLE` there without calling GLFW and without a log line; the null backend keeps copies (`icons()`). | The editor sets its icon at every start: an expected platform limit must not print an error, and one validation keeps the two backends' contracts identical. 256 px is the largest icon Windows draws and keeps a full set inside one X11 property. |
+| P16 | Per-user folders (added 2026-11-16 for the editor's user settings, 04_editor.md 3.15): `user_config_directory() -> result<std::filesystem::path>` in `user_directories.h` names `%APPDATA%/Conjure` on Windows (`%USERPROFILE%/AppData/Roaming/Conjure` when `APPDATA` is unset or relative), `$XDG_CONFIG_HOME/conjure` on Linux (`~/.config/conjure` when the variable is unset, empty or relative: the XDG Base Directory specification makes a relative value invalid) and `~/Library/Application Support/Conjure` on macOS, where `~` is `$HOME` or, when that is unset or relative, the user database's entry (`getpwuid_r`). The path is absolute and lexically normal and nothing is created; `core::error_code::NOT_FOUND` when no home is found. Windows reads the environment through the wide API and ignores a value that is not well-formed UTF-16. The OS calls sit in `user_directories_windows.cpp` / `user_directories_posix.cpp` (CMake picks one; macOS differs inside the POSIX file); the rule is a private pure resolver taking the values as arguments that judges "absolute" by the target system, not the host. Main thread only (P8). | Per-user preferences must never live in a project (04_editor.md D12), and the rule of every system must be testable on every host, where tests may not read the environment. A generic error code instead of a `platform_error` enumerator keeps that enumeration's numbering and name table unchanged. |
 
 What was rejected: a callback-based event API (hides ordering, allocates closures, forces re-entrancy rules on
 every consumer); per-event heap allocation or `std::function` sinks; SDL (GLFW is a fixed decision); a platform
@@ -302,7 +303,8 @@ return mEvents
 ```
 
 Steady state: zero heap allocations (vectors keep capacity; `std::string` paths allocate only when files are
-dropped). `should_close()` is `glfwWindowShouldClose`; `request_close()` sets it, mirroring the null backend.
+dropped). `should_close()` is `glfwWindowShouldClose`; `request_close()` sets it and `cancel_close()` clears it
+(GLFW sets it before the close callback queues the `close_event`), mirroring the null backend.
 
 ### 3.5 Null backend (`null_backend`)
 
@@ -342,6 +344,7 @@ classes with out-of-line definitions and on free functions defined in `.cpp`.
 | `native_handle.h` | `native_handle_kind`, `native_window_handle` |
 | `window.h` | `window_flags`, `display_server_hint`, `cursor_mode`, `window_desc`, `class window`, `create_window` |
 | `null_backend.h` | `class null_backend final : public window` with the simulation controls of 3.5 |
+| `user_directories.h` | `[[nodiscard]] core::result<std::filesystem::path> user_config_directory()` (P16) |
 | `platform.h` | umbrella include; `[[nodiscard]] std::string_view backend_version_string(backend_kind) noexcept` (`glfwGetVersionString()` / `"null"`) |
 
 ### 4.1 `platform_error.h` and `backend.h`
@@ -397,6 +400,7 @@ namespace conjure::platform {
 
             [[nodiscard]] virtual bool should_close() const noexcept = 0;
             virtual void request_close() noexcept = 0;
+            virtual void cancel_close() noexcept = 0;   // withdraws a close request (06 2.8 on_close_request)
 
             [[nodiscard]] virtual math::uvec2 framebuffer_size() const noexcept = 0;   // pixels
             [[nodiscard]] virtual math::uvec2 window_size() const noexcept = 0;        // logical
@@ -514,7 +518,9 @@ namespace conjure::platform {
 `platform_error.cpp`, `enum_names.cpp` (all `to_string`/`parse_*`), `event.cpp`, `input_state.cpp`, `input.cpp`,
 `null_backend.cpp`, `glfw/glfw_window.{h,cpp}` (window + callbacks + gamepad poll), `glfw/glfw_context.{h,cpp}`
 (init reference count, error callback, last error, joystick dispatch), `glfw/glfw_native.cpp` (the only file
-including `glfw3native.h`, one `#if CONJURE_PLATFORM_*` block per OS, CONVENTIONS 3), `README.md`. CMake:
+including `glfw3native.h`, one `#if CONJURE_PLATFORM_*` block per OS, CONVENTIONS 3), `user_directories.cpp` +
+`user_directories_internal.h` (the pure resolver of P16) with `user_directories_windows.cpp` or
+`user_directories_posix.cpp` (picked by `if(WIN32)`), `README.md`. CMake:
 `conjure_add_module(platform SOURCES ... PUBLIC_DEPS conjure_core PRIVATE_DEPS $<$<BOOL:${CONJURE_PLATFORM_GLFW}>:conjure::thirdparty::glfw>)`
 with the new option `CONJURE_PLATFORM_GLFW` (default ON; OFF yields a null-only library for server builds;
 listed in `ARCHITECTURE.md` 9, R59), private definition `CONJURE_PLATFORM_HAS_GLFW=0|1`. `Dependencies.cmake` pins GLFW `3.4` with `GLFW_BUILD_DOCS/EXAMPLES/TESTS
@@ -570,7 +576,7 @@ No frame-time call returns an error; `pump_events`, `apply`, `end_frame` and `sn
   `engine_config::headless_defaults()` (R33). No OS call of any kind; valgrind/ASan/TSan clean; constructible in a
   process without a display server.
 - `pump_events()` returns an empty span unless a test queued events; `should_close()` false until `request_close()`
-  or `simulate_close()` (`06_engine_loop.md` 7); `is_minimised()` false, `is_focused()` true, `is_visible()` follows
+  or `simulate_close()` (`06_engine_loop.md` 7) and again after `cancel_close()`; `is_minimised()` false, `is_focused()` true, `is_visible()` follows
   `window_flags::VISIBLE`, `content_scale()` = `nullContentScale`, `framebuffer_size()` = `round(window_size * scale)`.
 - `native_handle().kind == NONE`; `required_vulkan_instance_extensions()` empty; `create_vulkan_surface` ->
   `VULKAN_UNSUPPORTED` (rhi uses its `null` device headless, never a surface).
@@ -673,6 +679,7 @@ fixture owns a `memory_guard` and a `log_capture`; no test needs a display unles
 | `test_window.cpp` | `window_desc` defaults; `INVALID_DESC` for zero size and long title; `create_window(NULL_BACKEND)` happy path; `as_null()` non-null; title/size/cursor/clipboard round trips; `set_fullscreen` resizes to the virtual mode and `MONITOR_NOT_FOUND` for index 1; `required_vulkan_instance_extensions` empty; `create_vulkan_surface` -> `VULKAN_UNSUPPORTED`; second window asserts (`CONJURE_CHECK_ASSERTS`) |
 | `test_null_backend.cpp` | 1280x720 under headless size; `pump_events` empty by default; `push_event` delivered exactly once on the next pump and the span invalidated by the following pump; `simulate_resize` -> one `framebuffer_resized_event` with `framebuffer == round(size * scale)`; `simulate_content_scale`; `simulate_focus(false)` -> `focus_event`; `simulate_minimise`; `simulate_close` -> `close_event` and `should_close()`; `simulate_drop_files` paths valid until next pump; pump after the first frame allocation-free |
 | `test_platform.cpp` | umbrella compiles alone; `backend_version_string(NULL_BACKEND) == "null"` |
+| `test_user_directories.cpp` | the rule of each convention through the private resolver with the environment given as values: APPDATA and the USERPROFILE fallback, backslashes and UNC folders, XDG_CONFIG_HOME absolute / relative / unset, the user database's home, macOS ignoring XDG_CONFIG_HOME, user names outside ASCII, lexical normalisation, `NOT_FOUND`; `is_absolute_for` on every host; the host's own answer is absolute, normal and named Conjure / conjure, or `NOT_FOUND` |
 | `test_window_events.cpp` | full frame of 3.1 against a null window: resize delivered and coalesced (two `simulate_resize` -> last size only), focus loss releases held keys through `input::apply`, close requested, drop files |
 | `test_backend_selection.cpp` | `create_window` with `GLFW` when not compiled -> `BACKEND_NOT_COMPILED`; `parse_backend_kind` error; `window_settings` -> `window_desc` mapping used by the engine (headless -> null, 1280x720) |
 | `test_backend_conformance.cpp` | `TEST_CASE_TEMPLATE` over `null_factory` and `glfw_factory` (`[window]`, `CONJURE_TEST_REQUIRE(precondition::REAL_WINDOW)`): create/destroy twice in one process (P7), `framebuffer_size` consistent with `window_size * content_scale`, title round trip, `set_cursor_mode` round trip, clipboard round trip, `monitors()` non-empty with one primary, `native_handle().kind` matches the OS, `request_close` -> `should_close`, the same injected `input_event` list yields byte-identical `input_state` on both backends, `required_vulkan_instance_extensions` non-empty on glfw when `glfwVulkanSupported` |

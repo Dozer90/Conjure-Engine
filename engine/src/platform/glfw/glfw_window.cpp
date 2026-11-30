@@ -421,6 +421,11 @@ void glfw_window::request_close() noexcept {
     glfwSetWindowShouldClose(mWindow, GLFW_TRUE);
 }
 
+void glfw_window::cancel_close() noexcept {
+    assert_main_thread("cancel_close");
+    glfwSetWindowShouldClose(mWindow, GLFW_FALSE);
+}
+
 /*===========================================================================*/
 /*===========================================================================*/
 // window: geometry and state

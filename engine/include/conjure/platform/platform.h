@@ -1,7 +1,8 @@
 #pragma once
 
-// Umbrella header of the platform module (docs/design/11_platform.md 4): window, events, input and
-// the backend queries. Include this rather than the individual headers unless compile time matters.
+// Umbrella header of the platform module (docs/design/11_platform.md 4): window, events, input, the
+// backend queries and the per-user folders. Include this rather than the individual headers unless
+// compile time matters.
 
 #include "conjure/platform/backend.h"
 #include "conjure/platform/button_action.h"
@@ -16,6 +17,7 @@
 #include "conjure/platform/native_handle.h"
 #include "conjure/platform/null_backend.h"
 #include "conjure/platform/platform_error.h"
+#include "conjure/platform/user_directories.h"
 #include "conjure/platform/window.h"
 
 #include "conjure/core/api.h"

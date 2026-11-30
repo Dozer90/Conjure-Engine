@@ -96,6 +96,10 @@ class CONJURE_API null_backend final : public window
 
 <div class="function-declaration" id="function-backend-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../backend.html#symbol-backend-kind">backend_kind</a> backend() <span class="k">const</span> <span class="k">noexcept</span> <span class="k">override</span>;</code></pre></div>
 
+#### `cancel_close` {#function-cancel-close}
+
+<div class="function-declaration" id="function-cancel-close-1"><pre><code><span class="k">void</span> cancel_close() <span class="k">noexcept</span> <span class="k">override</span>;</code></pre></div>
+
 #### `clipboard_text` {#function-clipboard-text}
 
 <div class="function-declaration" id="function-clipboard-text-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;std::string&gt; clipboard_text() <span class="k">const</span> <span class="k">override</span>;</code></pre></div>
@@ -292,6 +296,13 @@ class CONJURE_API null_backend final : public window
     <span class="k">bool</span> minimised);</code></pre></div>
 
 <p>Changes the minimised state and queues a <code><a href="../event/minimise-event.html">minimise_event</a></code>; the framebuffer becomes 0 x 0 while minimised (delivered as a coalesced resize) and comes back on restore.</p>
+
+#### `simulate_monitor_scale` {#function-simulate-monitor-scale}
+
+<div class="function-declaration" id="function-simulate-monitor-scale-1"><pre><code><span class="k">void</span> simulate_monitor_scale(
+    <a href="../../core/math/glm-types.html#symbol-vec2">math::vec2</a> scale);</code></pre></div>
+
+<p>Changes the virtual monitor&#x27;s OS UI scale (<code>monitor_info::contentScale</code>) alone: the window&#x27;s <code><a href="#function-content-scale-1">content_scale</a>()</code> and framebuffer stay as they are, as on a Windows or <code>X11</code> monitor set to 150 %, whose framebuffer is as large as the window. No event is queued (a real Windows window raises none either).</p>
 
 #### `simulate_resize` {#function-simulate-resize}
 
