@@ -36,6 +36,11 @@ foreach(optionalModule IN ITEMS renderer physics audio scripting)
         list(APPEND CONJURE_SUPPORT_ENGINE_TEST_DEPS conjure::${optionalModule})
     endif()
 endforeach()
+# soft_raster exists where ImGui does; its self-test draws real ImGui frames.
+if(TARGET conjure_thirdparty_imgui)
+    list(APPEND CONJURE_SUPPORT_ENGINE_TEST_SOURCES test_soft_raster.cpp)
+    list(APPEND CONJURE_SUPPORT_ENGINE_TEST_DEPS conjure::thirdparty::imgui)
+endif()
 
 conjure_add_test_executable(conjure_support_engine_child
     SOURCES

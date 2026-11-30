@@ -33,6 +33,14 @@ set(CONJURE_TEST_SUPPORT_ENGINE_SOURCES
     src/world_builder.cpp
 )
 
+# The CPU rasteriser of ImGui's draw data (soft_raster.h, docs/design/04b_editor_widget_kit.md 3.16.10) exists where
+# ImGui does, in a tree that builds the editor. It reads ImGui's draw structures only, so it takes ImGui's headers and
+# defines and links no ImGui: the static and the shared variant alike use the ImGui of whoever links them.
+if(TARGET conjure_thirdparty_imgui)
+    list(APPEND CONJURE_TEST_SUPPORT_ENGINE_HEADERS include/conjure/testing/soft_raster.h)
+    list(APPEND CONJURE_TEST_SUPPORT_ENGINE_SOURCES src/soft_raster.cpp)
+endif()
+
 # The optional engine libraries the fixtures reach directly (null backend statistics, body and script
 # spawning). Each is a public dependency so a test module linking ENGINE sees their headers too.
 set(CONJURE_TEST_SUPPORT_ENGINE_OPTIONAL_DEPS "")
@@ -77,6 +85,15 @@ function(conjure_add_test_support_engine_library target alias supportLibrary)
         add_dependencies(${target} conjure_managed_sdk)
         target_compile_definitions(${target} PRIVATE
             CONJURE_TEST_MANAGED_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${CONJURE_MANAGED_SDK_DIR}>"
+        )
+    endif()
+
+    if(TARGET conjure_thirdparty_imgui)
+        target_include_directories(${target} SYSTEM PRIVATE
+            "$<TARGET_PROPERTY:conjure_thirdparty_imgui,INTERFACE_INCLUDE_DIRECTORIES>"
+        )
+        target_compile_definitions(${target} PRIVATE
+            "$<TARGET_PROPERTY:conjure_thirdparty_imgui,INTERFACE_COMPILE_DEFINITIONS>"
         )
     endif()
 
