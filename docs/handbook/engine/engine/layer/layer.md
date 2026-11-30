@@ -82,6 +82,13 @@ class CONJURE_API layer
 
 <p>Startup step 19 (or <code>layer_stack::apply_pending</code> for a <code><a href="layer.html">layer</a></code> pushed later). <code>A</code> failure fails <code>initialise()</code> with <code>LAYER_ATTACH_FAILED</code>.</p>
 
+#### `on_close_request` {#function-on-close-request}
+
+<div class="function-declaration" id="function-on-close-request-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> <span class="k">bool</span> on_close_request(
+    <a href="../engine-context/engine-context.html">engine_context</a> &amp;context);</code></pre></div>
+
+<p>Frame step 3, top-down, when the window is asked to close (a <code><a href="../../platform/event/close-event.html">close_event</a></code>, before <code>on_event</code> sees it, or <code>window::should_close()</code> at the end of the pump). Return <code>true</code> to keep the window open: the <code><a href="layer.html">layer</a></code> asks the user first and quits later through <code>application::request_quit</code>, or not at all. The engine then withdraws the window&#x27;s close request (<code>window::cancel_close</code>), requests no quit, and the <code><a href="../../platform/event/close-event.html">close_event</a></code> reaches no <code>on_event</code>. The default returns <code>false</code>: the application quits with <code>exit_code::OK</code>.</p>
+
 #### `on_detach` {#function-on-detach}
 
 <div class="function-declaration" id="function-on-detach-1"><pre><code><span class="k">virtual</span> <span class="k">void</span> on_detach(

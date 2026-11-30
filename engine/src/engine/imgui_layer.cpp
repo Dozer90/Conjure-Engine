@@ -9,6 +9,7 @@
 #include "conjure/platform/window.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/renderer/imgui_renderer.h"
     #include "conjure/renderer/renderer.h"
 #endif
 
@@ -159,6 +160,10 @@ namespace {
     }
 }
 
+i32 conjure::engine::imgui_key_of(platform::key code) noexcept {
+    return static_cast<i32>(to_imgui_key(code));
+}
+
 /*===========================================================================*/
 /*===========================================================================*/
 // Constructors and destructors
@@ -205,6 +210,14 @@ core::result<void> imgui_layer::on_attach(engine_context &context) {
     platformIo.Platform_ClipboardUserData = this;
     platformIo.Platform_GetClipboardTextFn = &clipboard_get;
     platformIo.Platform_SetClipboardTextFn = &clipboard_set;
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    // The renderer and its ImGui backend start before any layer attaches, so the backend could not declare its
+    // name and capabilities in a context that did not exist yet: it does so now, before the first NewFrame.
+    if (context.renderer != nullptr && context.renderer->imgui() != nullptr) {
+        context.renderer->imgui()->attach_to_current_context();
+    }
+#endif
 
     mStats = {};
     mFrameOpen = false;

@@ -11,6 +11,7 @@
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
 
 #include "conjure/assets/asset_manager.h"
+#include "conjure/core/math.h"
 #include "conjure/ecs/command_buffer.h"
 #include "conjure/ecs/system.h"
 #include "conjure/ecs/system_phase.h"
@@ -21,6 +22,7 @@
 #include <array>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -38,11 +40,14 @@
 //     the scene's settings groups, mesh renderers -> instances (render_world_transform, R3), lights, sprites,
 //     the environment and the debug draw buffer into the write render_scene the frame loop obtained from
 //     begin_extract().
+// The editor (engine_config::editor) owns its window: no scene camera is presented to the swapchain, where its
+// picture would sit behind the panels (04_editor.md 3.10), and the back buffer is cleared every frame
+// (04_editor.md 3.14, code sweep F374). The runtime presents its cameras and clears nothing, as before.
 
 namespace conjure::engine {
 
     struct render_extract_stats {
-        u32 views = 0;              // cameras selected (submitted only when a swapchain exists)
+        u32 views = 0;              // cameras selected (submitted only when presents_cameras holds)
         u32 meshes = 0;
         u32 meshesSkipped = 0;      // mesh renderer without a GPU mesh (asset not loaded yet)
         u32 lights = 0;
@@ -59,6 +64,10 @@ namespace conjure::engine {
         public:
             static constexpr std::string_view SYSTEM_SYNC = "engine.render_sync";
             static constexpr std::string_view SYSTEM_EXTRACT = "engine.render_extract";
+
+            // ImGui's dark window background, display-referred: the editor's back buffer until its theme sets
+            // the panel colour through renderer::set_back_buffer_clear.
+            static constexpr math::vec4 EDITOR_BACK_BUFFER_CLEAR = math::vec4(0.06f, 0.06f, 0.06f, 1.0f);
 
         private:
             /// <summary>
@@ -84,6 +93,7 @@ namespace conjure::engine {
             std::array<bool, renderer::SETTINGS_GROUP_COUNT> mAmbiguousLatch = {};
             bool mOrphanPostProcessLatch = false;           // the last extraction saw a post_process without a camera
             f32 mLastDeltaSeconds = 0.0f;
+            bool mPresentCameras = false;                   // presents_cameras() at startup
 
         public:
             explicit renderer_subsystem(engine_services &services);
@@ -127,15 +137,32 @@ namespace conjure::engine {
             [[nodiscard]] ecs::system_desc describe_extract();
 
             /// <summary>
+            /// True when the extraction submits the selected cameras' views, which target the swapchain: a
+            /// swapchain exists and the engine is not the editor. The editor's panels cover its window, so a
+            /// camera drawn there would only show through gaps; the editor draws the scene into render targets
+            /// of its own (renderer::submit_view). Without a swapchain the views would have nowhere to go.
+            /// </summary>
+            [[nodiscard]] static bool presents_cameras(const engine_config &config, bool hasSwapchain) noexcept;
+
+            /// <summary>
+            /// The back-buffer clear the renderer starts with: EDITOR_BACK_BUFFER_CLEAR for the editor, nothing
+            /// for the runtime, whose cameras cover the window.
+            /// </summary>
+            [[nodiscard]] static std::optional<math::vec4> default_back_buffer_clear(
+              const engine_config &config
+            ) noexcept;
+
+            /// <summary>
             /// Fills a render_scene from the world (the body of engine.render_extract), public so tests can run
             /// it against a scene of their own: the views of the selected cameras, each with its post_process
             /// override groups; the scene's post-process, shadow and SSAO groups, which are the project defaults
             /// with each group that a render_settings component overrides replaced by that group's winner
             /// (renderer::choose_scene_settings); the instances, lights, sprites, environment and debug draw.
-            /// Logs one WARN per group when two or more candidates start to tie at its top priority, and one when
-            /// post_process components on entities without a camera start to be seen; each WARN comes again only
-            /// after an extraction without its condition. Needs the renderer (register_systems adds the system
-            /// only then); a steady state allocates nothing.
+            /// Every selected camera is counted in stats().views; its view is submitted only when
+            /// presents_cameras held at startup. Logs one WARN per group when two or more candidates start to tie
+            /// at its top priority, and one when post_process components on entities without a camera start to be
+            /// seen; each WARN comes again only after an extraction without its condition. Needs the renderer
+            /// (register_systems adds the system only then); a steady state allocates nothing.
             /// </summary>
             void extract(ecs::system_context &context, renderer::render_scene &target);
 

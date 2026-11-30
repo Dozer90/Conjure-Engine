@@ -35,6 +35,8 @@ TEST_SUITE("engine/layer") {
         value.on_frame_end(context);
         const platform::event closing = platform::close_event{};
         CHECK_FALSE(value.on_event(context, closing));
+        // A layer that does not override on_close_request lets the window close.
+        CHECK_FALSE(value.on_close_request(context));
         value.on_detach(context);
     }
 }

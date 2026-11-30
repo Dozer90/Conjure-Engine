@@ -67,6 +67,12 @@ namespace conjure::engine {
             [[nodiscard]] bool dispatch_event(engine_context &context, const platform::event &event);
 
             /// <summary>
+            /// Asks the layers top-down whether one keeps the window open (layer::on_close_request); true
+            /// at the first that does, and the layers below are not asked.
+            /// </summary>
+            [[nodiscard]] bool dispatch_close_request(engine_context &context);
+
+            /// <summary>
             /// Every layer bottom-up: layers first in push order, then overlays in push order.
             /// </summary>
             [[nodiscard]] std::span<const std::unique_ptr<layer>> layers() const noexcept {

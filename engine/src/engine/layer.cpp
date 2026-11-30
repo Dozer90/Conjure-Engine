@@ -53,3 +53,8 @@ bool layer::on_event(engine_context &context, const platform::event &event) {
     CONJURE_UNUSED(event);
     return false;
 }
+
+bool layer::on_close_request(engine_context &context) {
+    CONJURE_UNUSED(context);
+    return false;
+}

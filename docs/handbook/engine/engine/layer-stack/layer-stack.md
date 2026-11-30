@@ -82,6 +82,13 @@ class CONJURE_API layer_stack
 
 <p>Shutdown step 3: <code>on_detach</code> top-down; pending pushes are discarded, pending pops forgotten.</p>
 
+#### `dispatch_close_request` {#function-dispatch-close-request}
+
+<div class="function-declaration" id="function-dispatch-close-request-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> dispatch_close_request(
+    <a href="../engine-context/engine-context.html">engine_context</a> &amp;context);</code></pre></div>
+
+<p>Asks the layers top-down whether one keeps the window open (<code>layer::on_close_request</code>); <code>true</code> at the first that does, and the layers below are not asked.</p>
+
 #### `dispatch_event` {#function-dispatch-event}
 
 <div class="function-declaration" id="function-dispatch-event-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> dispatch_event(

@@ -12,6 +12,7 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 // layer_stack.h (docs/design/06_engine_loop.md 2.8): ordering of layers and overlays, top-down event
@@ -46,6 +47,28 @@ namespace {
                 mLog->push_back("popper.event");
                 mStack->pop(*this);
                 return false;
+            }
+    };
+
+    /// <summary>
+    /// A layer that records close requests and answers them with 'keepOpen'.
+    /// </summary>
+    class closing_layer final : public layer {
+        private:
+            std::vector<std::string> *mLog = nullptr;
+            bool mKeepOpen = false;
+
+        public:
+            closing_layer(std::string name, std::vector<std::string> &log, bool keepOpen) :
+                layer(std::move(name)),
+                mLog(&log),
+                mKeepOpen(keepOpen) {}
+            ~closing_layer() override = default;
+
+        public:
+            [[nodiscard]] bool on_close_request(engine_context &) override {
+                mLog->push_back(std::string(name()) + ".close");
+                return mKeepOpen;
             }
     };
 }
@@ -88,6 +111,30 @@ TEST_SUITE("engine/layer_stack") {
         engine_context context = {};
         CHECK_FALSE(stack.dispatch_event(context, platform::event(platform::close_event{})));
         CHECK(log.size() == 2);
+    }
+
+    TEST_CASE("layer_stack - close requests go top-down and stop at the first layer that keeps the window open") {
+        std::vector<std::string> log = {};
+        layer_stack stack = {};
+        stack.push_layer(std::make_unique<closing_layer>("bottom", log, false));
+        stack.push_layer(std::make_unique<closing_layer>("keeper", log, true));
+        stack.push_overlay(std::make_unique<closing_layer>("overlay", log, false));
+        engine_context context = {};
+        CHECK(stack.dispatch_close_request(context));
+        const std::vector<std::string> expected = {"overlay.close", "keeper.close"};
+        CHECK(log == expected);
+        // Without a keeper every layer is asked and the window may close; a layer popped meanwhile is not asked.
+        log.clear();
+        layer_stack letting = {};
+        letting.push_layer(std::make_unique<closing_layer>("a", log, false));
+        layer *popped = letting.push_layer(std::make_unique<closing_layer>("b", log, true));
+        letting.push_layer(std::make_unique<probe_layer>("c", log));
+        CONJURE_REQUIRE_OK(letting.attach_all(context));
+        letting.pop(*popped);
+        CHECK_FALSE(letting.dispatch_close_request(context));
+        const std::vector<std::string> asked = {"c.attach", "a.close"};
+        CHECK(log == asked);
+        letting.detach_all(context);
     }
 
     TEST_CASE("layer_stack - updates and frame hooks run bottom-up") {

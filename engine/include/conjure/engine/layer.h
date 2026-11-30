@@ -74,5 +74,15 @@ namespace conjure::engine {
             /// state or the layers below).
             /// </summary>
             [[nodiscard]] virtual bool on_event(engine_context &context, const platform::event &event);
+
+            /// <summary>
+            /// Frame step 3, top-down, when the window is asked to close (a close_event, before on_event
+            /// sees it, or window::should_close() at the end of the pump). Return true to keep the window
+            /// open: the layer asks the user first and quits later through application::request_quit, or
+            /// not at all. The engine then withdraws the window's close request (window::cancel_close),
+            /// requests no quit, and the close_event reaches no on_event. The default returns false: the
+            /// application quits with exit_code::OK.
+            /// </summary>
+            [[nodiscard]] virtual bool on_close_request(engine_context &context);
     };
 }

@@ -99,6 +99,7 @@ core::result<void> rhi_subsystem::startup(engine_context &context) {
         swapchainDesc.width = size.x;
         swapchainDesc.height = size.y;
         swapchainDesc.vsync = config.window.vsync;
+        swapchainDesc.format = swapchain_format(config);
         core::result<std::unique_ptr<rhi::swapchain>> swapchain =
           rhi::swapchain::create(*mServices->device, desc.window, swapchainDesc);
         if (!swapchain.has_value()) {
@@ -113,11 +114,15 @@ core::result<void> rhi_subsystem::startup(engine_context &context) {
     }
 
     context.device = mServices->device.get();
+    if (mServices->swapchain == nullptr) {
+        CONJURE_LOG_INFO(LOG_ENGINE, "rhi: {} device (no swapchain)", rhi::to_string(mServices->device->backend()));
+        return core::result<void>::success();
+    }
     CONJURE_LOG_INFO(
       LOG_ENGINE,
-      "rhi: {} device{}",
+      "rhi: {} device with swapchain ({})",
       rhi::to_string(mServices->device->backend()),
-      mServices->swapchain != nullptr ? " with swapchain" : " (no swapchain)"
+      rhi::to_string(mServices->swapchain->desc().format)
     );
     return core::result<void>::success();
 }
@@ -160,6 +165,10 @@ std::vector<rhi::graphics_backend> rhi_subsystem::candidate_backends(rhi_backend
         }
     }
     return candidates;
+}
+
+rhi::texture_format rhi_subsystem::swapchain_format(const engine_config &config) noexcept {
+    return config.editor ? rhi::texture_format::RGBA8_UNORM : rhi::texture_format::RGBA8_SRGB;
 }
 
 rhi::native_window rhi_subsystem::to_native_window(const platform::native_window_handle &handle) noexcept {

@@ -42,7 +42,9 @@
 #include <algorithm>
 #include <filesystem>
 #include <format>
+#include <initializer_list>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -54,7 +56,9 @@
 // extraction fills views, instances and lights from render_world_transform, and a model_asset converts into
 // a prefab document through prefab_builder. The project's rendering defaults (render-settings design 2.3, 2.4)
 // are read at startup, strictly by a runtime and leniently by the editor, and the extraction resolves them with
-// the render_settings and post_process components into the scene's settings groups and the camera views.
+// the render_settings and post_process components into the scene's settings groups and the camera views. The
+// editor presents no camera to the swapchain and starts with a back-buffer clear (04_editor.md 3.10, 3.14); the
+// runtime presents its cameras and clears nothing.
 
 using namespace conjure;
 using namespace conjure::engine;
@@ -329,6 +333,67 @@ TEST_SUITE("engine/renderer_subsystem") {
         CONJURE_REQUIRE_OK(app.step_frame());
         CHECK(instance->stats().viewsRendered == 0);
         CHECK(instance->get_render_target(target.value())->frames_rendered() == 1);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        app.shutdown();
+    }
+
+    TEST_CASE("renderer_subsystem - only a runtime with a swapchain presents its cameras") {
+        // 04_editor.md 3.10: in the editor a scene camera drawn into the back buffer would only show through
+        // the gaps between the panels, so the editor's cameras are drawn into its own targets instead.
+        engine_config runtime = engine_config::defaults();
+        runtime.editor = false;
+        engine_config editor = engine_config::defaults();
+        editor.editor = true;
+        CHECK(renderer_subsystem::presents_cameras(runtime, true));
+        CHECK_FALSE(renderer_subsystem::presents_cameras(runtime, false));
+        CHECK_FALSE(renderer_subsystem::presents_cameras(editor, true));
+        CHECK_FALSE(renderer_subsystem::presents_cameras(editor, false));
+    }
+
+    TEST_CASE("renderer_subsystem - the editor's renderer starts with a back-buffer clear and the runtime's without") {
+        engine_config runtime = engine_config::defaults();
+        runtime.editor = false;
+        CHECK_FALSE(renderer_subsystem::default_back_buffer_clear(runtime).has_value());
+        engine_config editor = engine_config::defaults();
+        editor.editor = true;
+        const std::optional<math::vec4> editorClear = renderer_subsystem::default_back_buffer_clear(editor);
+        REQUIRE(editorClear.has_value());
+        CHECK(*editorClear == renderer_subsystem::EDITOR_BACK_BUFFER_CLEAR);
+        CHECK(editorClear->w == doctest::Approx(1.0f));   // opaque: nothing behind the window shows through
+
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        for (const bool asEditor : {false, true}) {
+            CAPTURE(asEditor);
+            engine_config config = engine_test::inline_config();
+            engine_test::enable_null_rendering(config);
+            config.editor = asEditor;
+            application app(engine_test::make_desc(config));
+            CONJURE_REQUIRE_OK(app.initialise());
+            REQUIRE(app.context().renderer != nullptr);
+            CHECK(app.context().renderer->back_buffer_clear() == renderer_subsystem::default_back_buffer_clear(config));
+            app.shutdown();
+        }
+    }
+
+    TEST_CASE("renderer_subsystem - the editor's extraction counts its cameras and submits none") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        engine_config config = engine_test::inline_config();
+        engine_test::enable_null_rendering(config);
+        config.editor = true;
+        application app(engine_test::make_desc(config));
+        CONJURE_REQUIRE_OK(app.initialise());
+        renderer::renderer *instance = app.context().renderer;
+        REQUIRE(instance != nullptr);
+        renderer_subsystem *subsystem = renderer_subsystem::find(app.subsystems());
+        REQUIRE(subsystem != nullptr);
+        CONJURE_UNUSED(create_camera(app));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(subsystem->stats().views == 1);
+        // Nothing reached the renderer: no view rendered, none skipped for want of a swapchain, no WARN.
+        CHECK(instance->stats().viewsRendered == 0);
+        CHECK(instance->stats().viewsSkipped == 0);
         CHECK(logs.count(core::log_level::WARN) == 0);
         app.shutdown();
     }

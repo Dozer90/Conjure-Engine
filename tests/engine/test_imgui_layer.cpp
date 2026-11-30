@@ -10,11 +10,22 @@
 #include "conjure/platform/null_backend.h"
 #include "conjure/platform/window.h"
 
+#if defined(CONJURE_BUILD_EDITOR) && CONJURE_BUILD_EDITOR && defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/renderer/imgui_renderer.h"
+    #include "conjure/renderer/renderer.h"
+    #include "conjure/rhi/device.h"
+    #include "conjure/rhi/native_window.h"
+    #include "conjure/rhi/shader_library.h"
+    #include "conjure/rhi/swapchain.h"
+    #include "conjure/rhi/texture_format.h"
+#endif
+
 #if defined(CONJURE_BUILD_EDITOR) && CONJURE_BUILD_EDITOR
     #include <imgui.h>
 #endif
 
 #include <memory>
+#include <string_view>
 
 // imgui_layer.h (docs/design/06_engine_loop.md 2.8, R9): the single ImGui context, opened at frame begin,
 // closed at imgui_end, fed from the platform events. Editor builds only.
@@ -147,6 +158,99 @@ TEST_SUITE("engine/imgui_layer") {
         layer.on_imgui_end(app.context());
         layer.on_detach(app.context());
         app.shutdown();
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("imgui_layer - attach declares the renderer's ImGui backend in the context it creates") {
+        // The renderer and its ImGui backend start before any layer attaches, so the backend found no context
+        // to declare its name and RendererHasVtxOffset in; the layer has it do so as soon as the context exists.
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        rhi::device_desc deviceDesc = {};
+        deviceDesc.backend = rhi::graphics_backend::NULL_DEVICE;
+        core::result<std::unique_ptr<rhi::device>> device = rhi::device::create(deviceDesc);
+        CONJURE_REQUIRE_OK(device);
+        core::result<std::unique_ptr<rhi::shader_library>> shaders =
+          rhi::shader_library::open(*device.value(), engine_test::shader_directory());
+        CONJURE_REQUIRE_OK(shaders);
+        rhi::swapchain_desc swapchainDesc = {};
+        swapchainDesc.width = 320;
+        swapchainDesc.height = 180;
+        swapchainDesc.format = rhi::texture_format::RGBA8_UNORM;
+        core::result<std::unique_ptr<rhi::swapchain>> swapchain =
+          rhi::swapchain::create(*device.value(), rhi::native_window(), swapchainDesc);
+        CONJURE_REQUIRE_OK(swapchain);
+        renderer::renderer_desc rendererDesc = {};
+        rendererDesc.device = device.value().get();
+        rendererDesc.swapchain = swapchain.value().get();
+        rendererDesc.shaders = shaders.value().get();
+        rendererDesc.cascadeResolution = 256;
+        rendererDesc.atlasResolution = 256;
+        rendererDesc.enableImGui = true;
+        REQUIRE(ImGui::GetCurrentContext() == nullptr);
+        core::result<std::unique_ptr<renderer::renderer>> created = renderer::renderer::create(rendererDesc);
+        CONJURE_REQUIRE_OK(created);
+        REQUIRE(created.value()->imgui() != nullptr);
+
+        engine_context context = {};
+        context.renderer = created.value().get();
+        imgui_layer layer = {};
+        CONJURE_REQUIRE_OK(layer.on_attach(context));
+        REQUIRE(ImGui::GetCurrentContext() == layer.context());
+        REQUIRE(ImGui::GetIO().BackendRendererName != nullptr);
+        CHECK(std::string_view(ImGui::GetIO().BackendRendererName) == "conjure_renderer");
+        CHECK((ImGui::GetIO().BackendFlags & ImGuiBackendFlags_RendererHasVtxOffset) != 0);
+        CHECK(std::string_view(ImGui::GetIO().BackendPlatformName) == "conjure_engine");
+
+        // A frame of the layer reaches the renderer, which draws it into the RGBA8_UNORM back buffer. Without a
+        // window the layer keeps the display size it is given.
+        ImGui::GetIO().DisplaySize = ImVec2(320.0f, 180.0f);
+        layer.on_frame_begin(context);
+        ImGui::SetNextWindowPos(ImVec2(10.0f, 10.0f));
+        ImGui::SetNextWindowSize(ImVec2(120.0f, 80.0f));
+        ImGui::Begin("probe");
+        ImGui::Text("drawn");
+        ImGui::End();
+        layer.on_imgui_end(context);
+        CONJURE_REQUIRE_OK(created.value()->render(renderer::render_scene()));
+        CHECK(created.value()->imgui()->stats().drawCalls >= 1);
+
+        layer.on_detach(context);
+        created.value().reset();
+    }
+
+    TEST_CASE("imgui_layer - without a renderer the context declares no renderer backend") {
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        REQUIRE(app.context().renderer == nullptr);
+        imgui_layer layer = {};
+        CONJURE_REQUIRE_OK(layer.on_attach(app.context()));
+        CHECK(ImGui::GetIO().BackendRendererName == nullptr);
+        CHECK((ImGui::GetIO().BackendFlags & ImGuiBackendFlags_RendererHasVtxOffset) == 0);
+        layer.on_detach(app.context());
+        app.shutdown();
+    }
+#endif
+
+    TEST_CASE("imgui_key_of - each platform key's ImGui key, none for UNKNOWN and the keys ImGui lacks") {
+        using platform::key;
+        CHECK(imgui_key_of(key::A) == ImGuiKey_A);
+        CHECK(imgui_key_of(key::Z) == ImGuiKey_Z);
+        CHECK(imgui_key_of(key::NUM_0) == ImGuiKey_0);
+        CHECK(imgui_key_of(key::NUM_9) == ImGuiKey_9);
+        CHECK(imgui_key_of(key::F1) == ImGuiKey_F1);
+        CHECK(imgui_key_of(key::F5) == ImGuiKey_F5);
+        CHECK(imgui_key_of(key::F24) == ImGuiKey_F24);
+        CHECK(imgui_key_of(key::KP_0) == ImGuiKey_Keypad0);
+        CHECK(imgui_key_of(key::KP_ENTER) == ImGuiKey_KeypadEnter);
+        CHECK(imgui_key_of(key::ESCAPE) == ImGuiKey_Escape);
+        CHECK(imgui_key_of(key::ENTER) == ImGuiKey_Enter);
+        CHECK(imgui_key_of(key::DEL) == ImGuiKey_Delete);
+        CHECK(imgui_key_of(key::SPACE) == ImGuiKey_Space);
+        CHECK(imgui_key_of(key::LEFT_CONTROL) == ImGuiKey_LeftCtrl);
+        CHECK(imgui_key_of(key::MENU) == ImGuiKey_Menu);
+        CHECK(imgui_key_of(key::UNKNOWN) == ImGuiKey_None);
+        CHECK(imgui_key_of(key::F25) == ImGuiKey_None);
+        CHECK(imgui_key_of(static_cast<key>(500)) == ImGuiKey_None);
     }
 
     TEST_CASE("imgui_layer - the clipboard round-trips through the null window") {

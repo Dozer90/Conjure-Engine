@@ -10,13 +10,15 @@
 #include "conjure/rhi/backend.h"
 #include "conjure/rhi/device.h"
 #include "conjure/rhi/native_window.h"
+#include "conjure/rhi/texture_format.h"
 
 #include <vector>
 
 // Startup step 7 (docs/design/06_engine_loop.md 3.4): the graphics device and, for a real window, the
 // swapchain. Skipped when rendering.enabled == false (the context pointer stays null). AUTO tries the
 // platform default and then the other compiled backend once; the native window handle is copied field by
-// field into rhi::native_window because the rhi never includes platform (09 R30).
+// field into rhi::native_window because the rhi never includes platform (09 R30). The swapchain format follows
+// the editor flag (swapchain_format, code sweep F400 option B).
 
 namespace conjure::engine {
 
@@ -46,6 +48,13 @@ namespace conjure::engine {
             /// followed by the other compiled real backend.
             /// </summary>
             [[nodiscard]] static std::vector<rhi::graphics_backend> candidate_backends(rhi_backend_choice choice);
+
+            /// <summary>
+            /// The format of the swapchain for a configuration: RGBA8_UNORM for the editor, whose ImGui colours
+            /// are display-referred and blend in sRGB space as ImGui intends (the renderer encodes everything
+            /// else it writes there, code sweep F400 option B), RGBA8_SRGB for the runtime.
+            /// </summary>
+            [[nodiscard]] static rhi::texture_format swapchain_format(const engine_config &config) noexcept;
 
             /// <summary>
             /// The rhi copy of a platform window handle.

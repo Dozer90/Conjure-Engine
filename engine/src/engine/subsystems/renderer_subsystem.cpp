@@ -194,7 +194,9 @@ core::result<void> renderer_subsystem::startup(engine_context &context) {
         return renderer_error("creating the renderer", created.get_error());
     }
     mServices->renderer = std::move(created).value();
+    mServices->renderer->set_back_buffer_clear(default_back_buffer_clear(config));
     mServices->debugDraw = std::make_unique<renderer::debug_draw>();
+    mPresentCameras = presents_cameras(config, mServices->swapchain != nullptr);
 
     mSubscription = mServices->assetManager->subscribe([this](const assets::asset_event &event) {
         this->handle_asset_event(event);
@@ -258,6 +260,7 @@ void renderer_subsystem::shutdown(engine_context &context) {
     mSettingsCandidates.shrink_to_fit();
     mAmbiguousLatch = {};
     mOrphanPostProcessLatch = false;
+    mPresentCameras = false;
     mServices->debugDraw.reset();
     mServices->renderer.reset();
     mServices->shaders.reset();
@@ -305,6 +308,17 @@ ecs::system_desc renderer_subsystem::describe_extract() {
     );
     extract.flags = ecs::system_flags::MAIN_THREAD | ecs::system_flags::RUNS_WHILE_PAUSED;
     return extract;
+}
+
+bool renderer_subsystem::presents_cameras(const engine_config &config, bool hasSwapchain) noexcept {
+    return hasSwapchain && !config.editor;
+}
+
+std::optional<math::vec4> renderer_subsystem::default_back_buffer_clear(const engine_config &config) noexcept {
+    if (!config.editor) {
+        return std::nullopt;
+    }
+    return EDITOR_BACK_BUFFER_CLEAR;
 }
 
 void renderer_subsystem::extract(ecs::system_context &context, renderer::render_scene &target) {
@@ -357,9 +371,9 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
         }
         return a.order < b.order;
     });
-    // Views target the swapchain; a renderer without one (headless tests) has nowhere to draw them, so they are
-    // counted but not submitted instead of being warned about every frame.
-    const bool hasSwapchain = mServices->swapchain != nullptr;
+    // Views target the swapchain. Without one (headless tests) they have nowhere to go, and in the editor they
+    // would sit behind the panels (presents_cameras), so they are counted but not submitted instead of being
+    // warned about every frame.
     for (const camera_candidate &candidate : cameras) {
         if (anyMain && !candidate.isMain) {
             continue;
@@ -368,7 +382,7 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
         if (candidate.view.settingsOverride != renderer::view_settings_override_flags::NONE) {
             ++mStats.viewsWithSettingsOverride;
         }
-        if (hasSwapchain) {
+        if (mPresentCameras) {
             target.views.push_back(candidate.view);
         }
     }

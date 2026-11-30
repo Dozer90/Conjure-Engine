@@ -76,6 +76,24 @@ bool layer_stack::dispatch_event(engine_context &context, const platform::event 
     return consumed;
 }
 
+bool layer_stack::dispatch_close_request(engine_context &context) {
+    const bool wasIterating = mIterating;
+    mIterating = true;
+    bool keptOpen = false;
+    for (usize index = mLayers.size(); index > 0; --index) {
+        layer *current = mLayers[index - 1].get();
+        if (std::find(mPendingPop.begin(), mPendingPop.end(), current) != mPendingPop.end()) {
+            continue;
+        }
+        if (current->on_close_request(context)) {
+            keptOpen = true;
+            break;
+        }
+    }
+    mIterating = wasIterating;
+    return keptOpen;
+}
+
 core::result<void> layer_stack::attach_all(engine_context &context) {
     CONJURE_ASSERT(!mAttached, "layer_stack::attach_all called twice");
     if (mAttached) {

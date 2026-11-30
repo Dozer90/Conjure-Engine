@@ -79,6 +79,7 @@ namespace conjure::engine {
         private:
             [[nodiscard]] f64 measure_raw_delta(std::optional<f64> deltaOverride);
             void pump_events();
+            [[nodiscard]] bool handle_close_request();
             void handle_window_event(const platform::event &event);
             void run_phase(ecs::system_phase phase);
             void run_phase_filtered(ecs::system_phase phase, ecs::system_flags required);

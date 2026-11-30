@@ -83,7 +83,7 @@ class CONJURE_API imgui_layer final : public layer
 <div class="function-declaration" id="function-on-attach-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; on_attach(
     <a href="../engine-context/engine-context.html">engine_context</a> &amp;context) <span class="k">override</span>;</code></pre></div>
 
-<p>Creates the context, builds the default font atlas, sizes the display from the window and wires the clipboard to the platform window.</p>
+<p>Creates the context, builds the default font atlas, sizes the display from the window, wires the clipboard to the platform window and has the renderer&#x27;s ImGui backend, when there is one, declare itself in the new context (<code>renderer::imgui_renderer::attach_to_current_context</code>).</p>
 
 #### `on_detach` {#function-on-detach}
 

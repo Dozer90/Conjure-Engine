@@ -491,13 +491,22 @@ class layer {
         virtual void on_imgui(engine_context &context);         // After SYNC, before EXTRACT; ImGui frame open.
         virtual void on_frame_end(engine_context &context);     // After FRAME_END.
         [[nodiscard]] virtual bool on_event(engine_context &context, const platform::event &event);
+        [[nodiscard]] virtual bool on_close_request(engine_context &context);   // True keeps the window open.
 };
 ```
+
+`on_close_request` (added with the editor's unsaved-changes prompt, 04_editor.md 3.14) is asked top-down when the
+window is asked to close, at step 3: on a `close_event` before any `on_event` sees it, and on `window::should_close()`
+after the pump when no `close_event` came (`window::request_close()` from code). The default returns false and the
+application quits with `exit_code::OK`. A layer that returns true keeps the window open: the frame loop calls
+`window::cancel_close()`, requests no quit and delivers that `close_event` to no `on_event`; the layer quits later
+through `application::request_quit` (the editor after Save or Discard) or not at all (Cancel).
 
 `class layer_stack` owns `std::vector<std::unique_ptr<layer>> mLayers` split at `mOverlayBegin`, plus deferred
 `mPendingPush` / `mPendingPop` applied while `mIterating` is false. API: `layer &push_layer(std::unique_ptr<layer>)`
 (below the overlays), `layer &push_overlay(std::unique_ptr<layer>)`, `void pop(layer &)`,
-`bool dispatch_event(engine_context &, const platform::event &)`, `std::span<const std::unique_ptr<layer>>
+`bool dispatch_event(engine_context &, const platform::event &)`, `bool dispatch_close_request(engine_context &)`
+(top-down; true at the first layer that keeps the window open), `std::span<const std::unique_ptr<layer>>
 layers() const noexcept`, `void apply_pending(engine_context &)` (attaches pushes, detaches pops; called by the
 application at step 13). Pushes and pops during iteration are deferred to that call.
 
@@ -628,7 +637,10 @@ step_frame():
   2  frameMemory.reset()                          safe: all scheduler jobs of frame N-1 completed at step 12
   3  window.pump_events()                         GLFW, main thread only
        for each event: if layers.dispatch_event() -> consumed, else input.apply(event)
-       close requested             -> request_quit(exit_code::OK)
+       close requested             -> layers.dispatch_close_request(): a layer keeps the window open ->
+                                      window.cancel_close(), the close_event goes to no layer; otherwise
+                                      request_quit(exit_code::OK). A close_event is asked about before dispatch;
+                                      should_close() without one, once after input.end_frame()
        framebuffer resized (w,h>0) -> renderer.resize_swapchain(w, h)   (drops its back-buffer framebuffers,
                                       then swapchain.resize; swapchain.resize(w, h) directly without a renderer)
        focus lost/gained           -> pacer.set_unfocused(flag)

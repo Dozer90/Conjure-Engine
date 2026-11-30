@@ -51,8 +51,9 @@ namespace conjure::engine {
 
         public:
             /// <summary>
-            /// Creates the context, builds the default font atlas, sizes the display from the window and
-            /// wires the clipboard to the platform window.
+            /// Creates the context, builds the default font atlas, sizes the display from the window, wires
+            /// the clipboard to the platform window and has the renderer's ImGui backend, when there is one,
+            /// declare itself in the new context (renderer::imgui_renderer::attach_to_current_context).
             /// </summary>
             [[nodiscard]] core::result<void> on_attach(engine_context &context) override;
 
@@ -107,6 +108,13 @@ namespace conjure::engine {
             /// </summary>
             void set_clipboard_text(std::string_view text);
     };
+
+    /// <summary>
+    /// ImGui's key (an ImGuiKey value) for a platform key: the one the layer forwards it as, which the widget kit's
+    /// shortcuts bind too (docs/design/04b_editor_widget_kit.md 3.16.12). 0 (ImGuiKey_None) for key::UNKNOWN and the
+    /// keys ImGui has none for (F25).
+    /// </summary>
+    [[nodiscard]] CONJURE_API i32 imgui_key_of(platform::key code) noexcept;
 }
 
 #endif

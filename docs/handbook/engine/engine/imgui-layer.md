@@ -33,6 +33,17 @@ kind: header
 struct ImGuiContext;
 ```
 
+## Functions
+
+### Public
+
+#### `imgui_key_of` {#function-imgui-key-of}
+
+<div class="function-declaration" id="function-imgui-key-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/types.html#symbol-i32">i32</a> imgui_key_of(
+    <a href="../platform/key.html#symbol-key">platform::key</a> code) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>ImGui&#x27;s key (an ImGuiKey value) for a platform key: the one the layer forwards it as, which the widget kit&#x27;s shortcuts bind too. 0 (<code>ImGuiKey_None</code>) for <code>key::UNKNOWN</code> and the keys ImGui has none for (<code>F25</code>).</p>
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
@@ -56,7 +67,6 @@ struct ImGuiContext;
 <a id="dependencies"></a>
 <a id="direct-header-dependencies"></a>
 <a id="extension-points"></a>
-<a id="functions"></a>
 <a id="imgui_layer"></a>
 <a id="imgui_layer_stats"></a>
 <a id="imgui_layer_statseventsconsumed"></a>

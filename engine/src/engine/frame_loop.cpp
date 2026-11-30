@@ -267,7 +267,15 @@ void frame_loop::pump_events() {
         return;
     }
     const std::span<const platform::event> events = mServices->window->pump_events();
+    bool closeHandled = false;
     for (const platform::event &event : events) {
+        if (platform::event_as<platform::close_event>(event) != nullptr) {
+            closeHandled = true;
+            if (handle_close_request()) {
+                // A layer keeps the window open and asks first: the request goes no further.
+                continue;
+            }
+        }
         handle_window_event(event);
         const bool consumed = app.mLayers.dispatch_event(app.mContext, event);
         if (!consumed && mServices->input != nullptr) {
@@ -277,17 +285,24 @@ void frame_loop::pump_events() {
     if (mServices->input != nullptr) {
         mServices->input->end_frame();
     }
-    if (mServices->window->should_close()) {
-        app.request_quit(exit_code::OK);
+    // A close without a close_event (window::request_close) is asked about the same way, once per pump.
+    if (!closeHandled && mServices->window->should_close()) {
+        (void) handle_close_request();
     }
+}
+
+bool frame_loop::handle_close_request() {
+    application &app = *mApp;
+    if (app.mLayers.dispatch_close_request(app.mContext)) {
+        mServices->window->cancel_close();
+        return true;
+    }
+    app.request_quit(exit_code::OK);
+    return false;
 }
 
 void frame_loop::handle_window_event(const platform::event &event) {
     application &app = *mApp;
-    if (platform::event_as<platform::close_event>(event) != nullptr) {
-        app.request_quit(exit_code::OK);
-        return;
-    }
     if (const platform::focus_event *focus = platform::event_as<platform::focus_event>(event); focus != nullptr) {
         if (app.mPacer != nullptr) {
             app.mPacer->set_unfocused(!focus->focused);

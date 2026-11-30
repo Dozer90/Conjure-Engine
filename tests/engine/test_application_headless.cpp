@@ -37,6 +37,7 @@
     #include "conjure/renderer/renderer.h"
 #endif
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -57,6 +58,34 @@ using namespace conjure::engine;
 using namespace conjure::testing;
 
 namespace {
+
+    /// <summary>
+    /// A layer that answers close requests (layer::on_close_request) with 'keepOpen' and counts them, as an editor
+    /// that asks about unsaved changes first does.
+    /// </summary>
+    class close_keeper_layer final : public layer {
+        private:
+            u32 mRequests = 0;
+
+        public:
+            bool keepOpen = true;
+
+        public:
+            close_keeper_layer() :
+                layer("close-keeper") {}
+            ~close_keeper_layer() override = default;
+
+        public:
+            [[nodiscard]] bool on_close_request(engine_context &context) override {
+                CONJURE_UNUSED(context);
+                ++mRequests;
+                return keepOpen;
+            }
+
+            [[nodiscard]] u32 requests() const noexcept {
+                return mRequests;
+            }
+    };
 
     /// <summary>
     /// Writes "scenes/start.scene.json" (two named entities under one root) into an assets directory, using a
@@ -203,6 +232,48 @@ TEST_SUITE("engine/application_headless") {
         window->simulate_close();
         CHECK(app.run() == static_cast<int>(exit_code::OK));
         CHECK(app.time().frameIndex == 1);
+    }
+
+    TEST_CASE("application_headless - a layer that keeps the window open on a close request stops the quit") {
+        std::vector<std::string> log = {};
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        // The probe sits below the keeper: a close the keeper handles never reaches its on_event.
+        app.layers().push_layer(std::make_unique<engine_test::probe_layer>("below", log));
+        close_keeper_layer *keeper = static_cast<close_keeper_layer *>(
+          app.layers().push_layer(std::make_unique<close_keeper_layer>())
+        );
+        CONJURE_REQUIRE_OK(app.initialise());
+        platform::null_backend *window = app.context().window->as_null();
+        REQUIRE(window != nullptr);
+
+        window->simulate_close();
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(keeper->requests() == 1);
+        CHECK_FALSE(app.is_quit_requested());
+        CHECK_FALSE(window->should_close());
+        CHECK(std::find(log.begin(), log.end(), "below.event") == log.end());
+        // The next frame asks nothing: the request was withdrawn.
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(keeper->requests() == 1);
+        CHECK_FALSE(app.is_quit_requested());
+
+        // A close from code (no close_event) is asked about the same way.
+        window->request_close();
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(keeper->requests() == 2);
+        CHECK_FALSE(app.is_quit_requested());
+        CHECK_FALSE(window->should_close());
+
+        // Once the layer lets it go, the close quits with OK as before and the event reaches the layers.
+        keeper->keepOpen = false;
+        window->simulate_close();
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(keeper->requests() == 3);
+        CHECK(app.is_quit_requested());
+        CHECK(app.current_exit_code() == exit_code::OK);
+        CHECK(window->should_close());
+        CHECK(std::find(log.begin(), log.end(), "below.event") != log.end());
+        app.shutdown();
     }
 
     TEST_CASE("application_headless - context pointers are null for disabled modules and stable across frames") {

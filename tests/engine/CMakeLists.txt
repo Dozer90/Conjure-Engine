@@ -47,6 +47,7 @@ set(CONJURE_ENGINE_TEST_SOURCES
     test_project.cpp
     test_render_failure.cpp
     test_render_transform.cpp
+    test_rhi_subsystem.cpp
     test_startup_order.cpp
 )
 
