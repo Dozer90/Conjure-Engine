@@ -313,6 +313,39 @@ namespace {
         }
         return remove_by_products(moduleName, target);
     }
+
+    // The folder a native load of 'record' copies its binary into: the manager's instance folder, made below the
+    // root at its first use. Empty (open in place) only without shadow copies. Otherwise open_module_binary's own
+    // checks (check_module_binary) run first, so a host without shared libraries or a missing binary fails here
+    // as open_module_binary would report it and makes no instance folder; an empty path never stands for a missing
+    // binary, which could appear before open_module_binary looks and then be loaded in place.
+    result<std::filesystem::path> shadow_directory_for(
+      const module_manager_desc &desc,
+      std::unique_ptr<modules::detail::shadow_cache_instance> &instance,
+      const module_record &record
+    ) {
+        if (!desc.shadowCopyBinaries) {
+            return std::filesystem::path();
+        }
+        CONJURE_TRY(modules::detail::check_module_binary(record.manifest, record.binaryPath, desc));
+        if (instance != nullptr) {
+            return instance->directory();
+        }
+
+        result<std::unique_ptr<modules::detail::shadow_cache_instance>> created =
+          modules::detail::shadow_cache_instance::create(desc.shadowCopyDirectory);
+        if (!created.has_value()) {
+            return core::make_error(
+              module_error::BINARY_COPY_FAILED,
+              "module '{}': cannot shadow copy '{}': {}",
+              record.manifest.name,
+              record.binaryPath.generic_string(),
+              created.get_error().message()
+            );
+        }
+        instance = std::move(created).value();
+        return instance->directory();
+    }
 }
 
 /*===========================================================================*/
@@ -322,6 +355,8 @@ namespace {
 module_manager::module_manager(const module_manager_desc &desc, event_bus &events) :
     mDesc(desc),
     mEvents(&events) {
+    // Removes what managers that have gone left in the shared root; this manager's own folder is made lazily,
+    // at its first shadow copy (shadow_directory_for), so a host that never loads a native binary makes none.
     if (mDesc.shadowCopyBinaries) {
         modules::detail::clean_shadow_copy_cache(mDesc.shadowCopyDirectory);
     }
@@ -907,8 +942,18 @@ result<void> module_manager::load_one(module_record &record) {
     if (record.staticDesc != nullptr) {
         entry = record.staticDesc->entry;
     } else if (!record.binaryPath.empty()) {
-        result<modules::detail::opened_binary> opened =
-          modules::detail::open_module_binary(record.manifest, record.binaryPath, mDesc, record.loadCount + 1);
+        const result<std::filesystem::path> shadowDirectory = shadow_directory_for(mDesc, mShadowInstance, record);
+        if (!shadowDirectory.has_value()) {
+            fail_record(record, shadowDirectory.get_error());
+            return shadowDirectory.get_error();
+        }
+        result<modules::detail::opened_binary> opened = modules::detail::open_module_binary(
+          record.manifest,
+          record.binaryPath,
+          mDesc,
+          shadowDirectory.value(),
+          record.loadCount + 1
+        );
         if (!opened.has_value()) {
             fail_record(record, opened.get_error());
             return opened.get_error();

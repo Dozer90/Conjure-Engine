@@ -4,6 +4,8 @@
 #include "modules/long_path.h"
 #include "modules/shadow_copy.h"
 
+#include "conjure/core/assert.h"
+
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -41,11 +43,10 @@ namespace {
     }
 }
 
-result<modules::detail::opened_binary> conjure::modules::detail::open_module_binary(
+result<void> conjure::modules::detail::check_module_binary(
   const module_manifest &manifest,
   const std::filesystem::path &binaryPath,
-  const module_manager_desc &desc,
-  u32 copyIndex
+  const module_manager_desc &desc
 ) {
     if (!desc.allowSharedLibraries) {
         return core::make_error(
@@ -65,19 +66,36 @@ result<modules::detail::opened_binary> conjure::modules::detail::open_module_bin
           binaryPath.generic_string()
         );
     }
+    return {};
+}
+
+result<modules::detail::opened_binary> conjure::modules::detail::open_module_binary(
+  const module_manifest &manifest,
+  const std::filesystem::path &binaryPath,
+  const module_manager_desc &desc,
+  const std::filesystem::path &shadowDirectory,
+  u32 copyIndex
+) {
+    CONJURE_TRY(check_module_binary(manifest, binaryPath, desc));
+
+    // The caller passes the instance folder whenever shadow copies are on: loading the original in place would
+    // lock it on Windows, the failure shadow copies exist to prevent.
+    CONJURE_ASSERT(
+      !desc.shadowCopyBinaries || !shadowDirectory.empty(),
+      "open_module_binary: shadow copies are on but no instance folder was given for '{}'",
+      manifest.name
+    );
 
     opened_binary opened = {};
     std::filesystem::path pathToOpen = binaryPath;
-    if (desc.shadowCopyBinaries) {
-        CONJURE_TRY_ASSIGN(
-          pathToOpen,
-          shadow_copy_binary(binaryPath, desc.shadowCopyDirectory, manifest.name, copyIndex)
-        );
+    if (!shadowDirectory.empty()) {
+        CONJURE_TRY_ASSIGN(pathToOpen, shadow_copy_binary(binaryPath, shadowDirectory, manifest.name, copyIndex));
         opened.loadedPath = pathToOpen;
     }
 
     // The loader refuses a long classic path (long_path.h), so such a path is opened in the
     // extended-length form, and a failure names the classic form and says how long the path is.
+    std::error_code ignored = {};
     const std::filesystem::path absolutePath = std::filesystem::absolute(pathToOpen, ignored);
     const std::filesystem::path extendedPath = modules::detail::extend_path(absolutePath);
     result<dynamic_library> loaded = dynamic_library::load(extendedPath);

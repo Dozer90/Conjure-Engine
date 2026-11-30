@@ -15,6 +15,7 @@ set(CONJURE_TEST_SUPPORT_HEADERS
     include/conjure/testing/allocation_scope.h
     include/conjure/testing/approx.h
     include/conjure/testing/assert_capture.h
+    include/conjure/testing/child_process.h
     include/conjure/testing/doctest.h
     include/conjure/testing/log_capture.h
     include/conjure/testing/memory_guard.h
@@ -27,6 +28,7 @@ set(CONJURE_TEST_SUPPORT_SOURCES
     src/allocation_scope.cpp
     src/approx.cpp
     src/assert_capture.cpp
+    src/child_process.cpp
     src/log_capture.cpp
     src/memory_guard.cpp
     src/temp_directory.cpp

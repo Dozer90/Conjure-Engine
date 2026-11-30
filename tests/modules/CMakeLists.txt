@@ -194,6 +194,13 @@ target_compile_definitions(conjure_modules_tests PRIVATE
 )
 add_dependencies(conjure_modules_tests ${fixtureTargets})
 
+# The shadow-copy cleanup cases hold an instance folder's lock from another process: conjure_process_child
+# (tests/core/system) in its lock-hold mode.
+add_dependencies(conjure_modules_tests conjure_process_child)
+target_compile_definitions(conjure_modules_tests PRIVATE
+    CONJURE_MODULES_TEST_PROCESS_CHILD="$<PATH:CMAKE_PATH,NORMALIZE,$<TARGET_FILE:conjure_process_child>>"
+)
+
 conjure_header_check(conjure_modules)
 add_dependencies(conjure_modules_header_check conjure_abi_identity)
 

@@ -40,6 +40,12 @@ enum class pending_kind : u8 {
 
 ## Forward Declarations
 
+### `detail::shadow_cache_instance` {#symbol-detail-shadow-cache-instance}
+
+```cpp
+class shadow_cache_instance;
+```
+
 ### `module_record` {#symbol-module-record}
 
 ```cpp

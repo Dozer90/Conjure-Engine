@@ -15,6 +15,7 @@
 
 #include <atomic>
 #include <filesystem>
+#include <memory>
 #include <vector>
 
 // The module manager (docs/design/07_modules.md 3 and 4.5): discovers manifests, resolves
@@ -31,6 +32,10 @@ namespace conjure::modules {
 
     struct module_record;
 
+    namespace detail {
+        class shadow_cache_instance;
+    }
+
     struct module_manager_desc {
         module_host_kind host = module_host_kind::RUNTIME;
         semantic_version engineVersion = host_engine_version();
@@ -39,6 +44,17 @@ namespace conjure::modules {
         bool allowSharedLibraries = true;
         bool shadowCopyBinaries = false;
         bool keepBinariesResident = false;                      // debug aid: never close a binary
+
+        // With shadowCopyBinaries: the root below which each manager, at its first shadow copy, makes its own
+        // folder p<pid>-<8 hex>/, holds a core::file_lock on the folder's instance.lock while it lives, and copies
+        // binaries to <name>/<n>/ inside it (07 D9). Destruction removes the folder, leaving what it cannot remove
+        // (a library some code still maps) for a construction in a later process; on a file system without locks
+        // such leftovers are kept until deleted by hand. Construction removes the folders whose lock it can take
+        // and what older builds left in the root; it stops deleting after 8 entries or once its deletions took
+        // 50 ms (checked between entries; the liveness checks are not counted) and keeps the rest. Managers
+        // sharing a root never touch each other's copies, across processes only where the file system enforces
+        // the lock (conjure/core/file_lock.h); a build older than per-instance folders still empties the whole
+        // root.
         std::filesystem::path shadowCopyDirectory = {};
         unload_policy defaultUnloadPolicy = unload_policy::REFUSE_IF_IN_USE;
         bool (*isInsideFrame)() = nullptr;                      // engine loop hook; null = always outside
@@ -60,6 +76,10 @@ namespace conjure::modules {
             };
 
             module_manager_desc mDesc = {};
+
+            // Made at the first shadow copy. Declared before mRegistry so it is destroyed after it: the registry
+            // unmaps the keepBinariesResident images before the instance folder holding their copies is removed.
+            std::unique_ptr<detail::shadow_cache_instance> mShadowInstance{};
             module_registry mRegistry = {};
             service_table mServices = {};
             std::vector<module_consumer *> mConsumers = {};     // non-owning; attach order

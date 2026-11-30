@@ -57,6 +57,7 @@ class CONJURE_API module_manager
 <tr><td>private</td><td><code class="signature">mPending</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="module-manager-pending-operation.html">pending_<wbr>operation</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRegistry</code></td><td><code class="signature"><a href="../module-registry/module-registry.html">module_registry</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mServices</code></td><td><code class="signature"><a href="../module-service/service-table.html">service_table</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Shadow<wbr>Instance</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../module-manager.html">detail::<wbr>shadow_<wbr>cache_<wbr>instance</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
 

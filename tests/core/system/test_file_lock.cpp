@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/child_process.h"
 #include "conjure/testing/temp_directory.h"
 
 #include "system_test_support.h"
@@ -45,6 +46,7 @@ using namespace conjure::core;
 using process_child_support::child;
 using process_child_support::child_path;
 using process_child_support::without_carriage_returns;
+using conjure::testing::seconds_since;
 
 namespace {
     constexpr std::array<file_lock_open, 2> OPEN_MODES = {file_lock_open::CREATE, file_lock_open::EXISTING};
@@ -55,32 +57,9 @@ namespace {
     // a case that expects to take over such a lock polls this long before failing.
     constexpr f64 RELEASE_TIMEOUT_SECONDS = 5.0;
 
-    // Measured on core::clock ticks: tests may not read the std::chrono clocks (tools/check_style.py), which only
-    // test_process.cpp is excused from, for its wall-clock timeout contracts.
-    f64 seconds_since(u64 startTicks) {
-        return ticks_to_seconds(ticks_now() - startTicks);
-    }
-
     std::string read_file(const std::filesystem::path &path) {
         std::ifstream stream(path, std::ios::binary);
         return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
-    }
-
-    // Waits until 'running' created 'marker' (a bounded spin that yields between looks). False when the child exited
-    // first or the time ran out.
-    bool wait_for_marker(const std::filesystem::path &marker, const process &running) {
-        const u64 start = ticks_now();
-        while (seconds_since(start) < CHILD_READY_TIMEOUT_SECONDS) {
-            std::error_code ignored = {};
-            if (std::filesystem::exists(marker, ignored)) {
-                return true;
-            }
-            if (!running.is_running()) {
-                return std::filesystem::exists(marker, ignored);
-            }
-            std::this_thread::yield();
-        }
-        return false;
     }
 
     // Tries until the lock on the existing 'path' is held, for RELEASE_TIMEOUT_SECONDS at most (a bounded spin that
@@ -106,11 +85,9 @@ namespace {
     process start_holder(const testing::temp_directory &directory, const std::filesystem::path &lockPath) {
         const std::filesystem::path ready = directory.file("ready");
         const std::filesystem::path release = directory.file("release");
-        result<process> holder = process::start(child(
-          {"lock-hold", detail::path_to_utf8(lockPath), detail::path_to_utf8(ready), detail::path_to_utf8(release)}
-        ));
+        result<process> holder = process::start(testing::lock_hold_desc(child_path(), lockPath, ready, release));
         CONJURE_REQUIRE_OK(holder);
-        REQUIRE(wait_for_marker(ready, *holder));
+        REQUIRE(testing::wait_for_marker(ready, *holder, CHILD_READY_TIMEOUT_SECONDS));
 
         const result<file_lock> whileHeld = file_lock::try_acquire(lockPath, file_lock_open::EXISTING);
         CONJURE_REQUIRE_OK(whileHeld);
