@@ -69,6 +69,8 @@ namespace conjure::renderer {
             std::array<view_resources, MAX_VIEWS> mViews = {};
             nvrhi::TextureHandle mShadowCascades = nullptr;
             nvrhi::TextureHandle mShadowAtlas = nullptr;
+            nvrhi::TextureHandle mShadowCascadesStandIn = nullptr;   // 1x1, bound by the passes that render the maps
+            nvrhi::TextureHandle mShadowAtlasStandIn = nullptr;
             nvrhi::TextureHandle mBrdfLut = nullptr;
             u32 mCascadeResolution = 0;
             u32 mAtlasResolution = 0;
@@ -84,8 +86,8 @@ namespace conjure::renderer {
         public:
             /// <summary>
             /// Creates the fixed-size resources (view constants, per-view lights / histogram / exposure
-            /// state, shadow maps, BRDF LUT) and the initial capacities of the growing buffers. Fails
-            /// with renderer_error::RESOURCE_CREATION_FAILED.
+            /// state, shadow maps and their stand-ins, BRDF LUT) and the initial capacities of the growing
+            /// buffers. Fails with renderer_error::RESOURCE_CREATION_FAILED.
             /// </summary>
             [[nodiscard]] core::result<void> create(nvrhi::IDevice &device, u32 cascadeResolution, u32 atlasResolution);
 
@@ -132,6 +134,18 @@ namespace conjure::renderer {
 
             [[nodiscard]] nvrhi::ITexture *shadow_atlas() const noexcept {
                 return mShadowAtlas.Get();
+            }
+
+            /// <summary>
+            /// 1x1 textures of the shadow maps' shader dimensions that the shadow passes bind in place of the maps
+            /// they render into (pass_shared::shadow_view_set); never written or sampled.
+            /// </summary>
+            [[nodiscard]] nvrhi::ITexture *shadow_cascades_stand_in() const noexcept {
+                return mShadowCascadesStandIn.Get();
+            }
+
+            [[nodiscard]] nvrhi::ITexture *shadow_atlas_stand_in() const noexcept {
+                return mShadowAtlasStandIn.Get();
             }
 
             [[nodiscard]] nvrhi::ITexture *brdf_lut() const noexcept {

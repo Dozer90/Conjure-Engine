@@ -30,33 +30,64 @@ nvrhi::ViewportState pass_shared::viewport_state() const noexcept {
     return state;
 }
 
+namespace {
+    /// <summary>
+    /// Binding set 0 of the mesh layout for the current view with the given shadow map textures at t3 / t4.
+    /// </summary>
+    nvrhi::IBindingSet *build_mesh_view_set(
+      const pass_shared &shared,
+      nvrhi::ITexture *shadowCascades,
+      nvrhi::ITexture *shadowAtlas,
+      nvrhi::ITexture *ambientOcclusion,
+      nvrhi::ITexture *ambientOcclusionDepth
+    ) {
+        const view_resources &resourcesOfView = shared.frame->view(shared.view->viewIndex);
+        const gpu_environment &environment = shared.view->environment != nullptr ? *shared.view->environment
+          : shared.resources->fallback_environment();
+        nvrhi::ITexture *white = shared.resources->fallback_texture(material_texture::BASE_COLOUR).texture.Get();
+        nvrhi::ITexture *ao = ambientOcclusion != nullptr ? ambientOcclusion : white;
+        nvrhi::ITexture *aoDepth = ambientOcclusionDepth != nullptr ? ambientOcclusionDepth : white;
+        nvrhi::BindingSetDesc &desc = shared.binding_desc();
+        desc.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, shared.frame->view_constants()));
+        desc.addItem(nvrhi::BindingSetItem::PushConstants(1, gpu::DRAW_CONSTANTS_SIZE));
+        desc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(0, shared.frame->instances()));
+        desc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(1, resourcesOfView.lights));
+        desc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(2, resourcesOfView.shadowTiles));
+        desc.addItem(nvrhi::BindingSetItem::Texture_SRV(3, shadowCascades));
+        desc.addItem(nvrhi::BindingSetItem::Texture_SRV(4, shadowAtlas));
+        desc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(5, resourcesOfView.tileLists));
+        desc.addItem(nvrhi::BindingSetItem::Texture_SRV(6, ao));
+        desc.addItem(nvrhi::BindingSetItem::Texture_SRV(7, environment.prefiltered));
+        desc.addItem(nvrhi::BindingSetItem::Texture_SRV(8, shared.frame->brdf_lut()));
+        desc.addItem(nvrhi::BindingSetItem::Texture_SRV(9, aoDepth));
+        desc.addItem(nvrhi::BindingSetItem::Sampler(1, shared.shadowSampler));
+        desc.addItem(nvrhi::BindingSetItem::Sampler(2, shared.linearClampSampler));
+        desc.addItem(nvrhi::BindingSetItem::Sampler(3, shared.pointClampSampler));
+        return shared.bindingSets->get(shared.layouts->meshView, desc);
+    }
+}
+
 nvrhi::IBindingSet *pass_shared::mesh_view_set(
   nvrhi::ITexture *ambientOcclusion,
   nvrhi::ITexture *ambientOcclusionDepth
 ) const {
-    const view_resources &resourcesOfView = frame->view(view->viewIndex);
-    const gpu_environment &environment = view->environment != nullptr ? *view->environment
-      : resources->fallback_environment();
-    nvrhi::ITexture *white = resources->fallback_texture(material_texture::BASE_COLOUR).texture.Get();
-    nvrhi::ITexture *ao = ambientOcclusion != nullptr ? ambientOcclusion : white;
-    nvrhi::ITexture *aoDepth = ambientOcclusionDepth != nullptr ? ambientOcclusionDepth : white;
-    nvrhi::BindingSetDesc &desc = binding_desc();
-    desc.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, frame->view_constants()));
-    desc.addItem(nvrhi::BindingSetItem::PushConstants(1, gpu::DRAW_CONSTANTS_SIZE));
-    desc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(0, frame->instances()));
-    desc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(1, resourcesOfView.lights));
-    desc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(2, resourcesOfView.shadowTiles));
-    desc.addItem(nvrhi::BindingSetItem::Texture_SRV(3, frame->shadow_cascades()));
-    desc.addItem(nvrhi::BindingSetItem::Texture_SRV(4, frame->shadow_atlas()));
-    desc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(5, resourcesOfView.tileLists));
-    desc.addItem(nvrhi::BindingSetItem::Texture_SRV(6, ao));
-    desc.addItem(nvrhi::BindingSetItem::Texture_SRV(7, environment.prefiltered));
-    desc.addItem(nvrhi::BindingSetItem::Texture_SRV(8, frame->brdf_lut()));
-    desc.addItem(nvrhi::BindingSetItem::Texture_SRV(9, aoDepth));
-    desc.addItem(nvrhi::BindingSetItem::Sampler(1, shadowSampler));
-    desc.addItem(nvrhi::BindingSetItem::Sampler(2, linearClampSampler));
-    desc.addItem(nvrhi::BindingSetItem::Sampler(3, pointClampSampler));
-    return bindingSets->get(layouts->meshView, desc);
+    return build_mesh_view_set(
+      *this,
+      frame->shadow_cascades(),
+      frame->shadow_atlas(),
+      ambientOcclusion,
+      ambientOcclusionDepth
+    );
+}
+
+nvrhi::IBindingSet *pass_shared::shadow_view_set() const {
+    return build_mesh_view_set(
+      *this,
+      frame->shadow_cascades_stand_in(),
+      frame->shadow_atlas_stand_in(),
+      nullptr,
+      nullptr
+    );
 }
 
 nvrhi::IBindingSet *pass_shared::fullscreen_set(

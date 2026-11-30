@@ -260,6 +260,15 @@ namespace conjure::renderer {
         ) const;
 
         /// <summary>
+        /// Binding set 0 of the shadow passes: mesh_view_set(nullptr) with stand-ins at t3 / t4 instead of the
+        /// shadow maps. A shadow pass renders into one of the maps, and a subresource cannot be the depth target and
+        /// a bound shader resource at once: NVRHI requests the binding set's ShaderResource after the framebuffer's
+        /// DepthWrite, so the draw wrote depth into a shader-resource layout and the forward pass later sampled
+        /// cascade slices left in the depth-write layout (D3D12 debug layer messages 1334 and 1358).
+        /// </summary>
+        [[nodiscard]] nvrhi::IBindingSet *shadow_view_set() const;
+
+        /// <summary>
         /// Binding set of the fullscreen layout: b0 view constants, t0 / t1 textures, t2 buffer, s0 / s1.
         /// Null textures and buffers fall back to the white texture and the exposure state buffer.
         /// </summary>

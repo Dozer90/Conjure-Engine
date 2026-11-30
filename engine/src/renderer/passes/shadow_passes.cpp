@@ -6,7 +6,8 @@
 
 // Shadow map passes (docs/design/02_renderer.md 3.3, 3.4): one pass per cascade slice (depth only
 // into the array texture) and one atlas pass drawing every allocated tile with its own viewport and
-// scissor. Both write imported persistent textures, so the graph never culls them.
+// scissor. Both write imported persistent textures, so the graph never culls them, and both bind
+// pass_shared::shadow_view_set, which holds stand-ins in place of the maps they render into.
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -43,7 +44,7 @@ void shadow_cascade_pass::execute(pass_context &context) {
     const f32 resolution = static_cast<f32>(mShared.frame->cascade_resolution());
     nvrhi::ViewportState viewport = {};
     viewport.addViewportAndScissorRect(nvrhi::Viewport(resolution, resolution));
-    nvrhi::IBindingSet *viewSet = mShared.mesh_view_set(nullptr);
+    nvrhi::IBindingSet *viewSet = mShared.shadow_view_set();
     draw_mesh_region(
       context,
       mShared,
@@ -82,7 +83,7 @@ void shadow_atlas_pass::execute(pass_context &context) {
         return;
     }
     nvrhi::utils::ClearDepthStencilAttachment(&context.command_list(), framebuffer, 0.0f, 0);
-    nvrhi::IBindingSet *viewSet = mShared.mesh_view_set(nullptr);
+    nvrhi::IBindingSet *viewSet = mShared.shadow_view_set();
     for (const shadow_draw_list &list : mShared.view->atlas_tiles()) {
         nvrhi::ViewportState viewport = {};
         viewport.addViewportAndScissorRect(nvrhi::Viewport(

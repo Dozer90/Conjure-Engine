@@ -162,6 +162,32 @@ core::result<void> frame_resources::create(nvrhi::IDevice &device, u32 cascadeRe
         return fail("shadow atlas");
     }
 
+    // The shadow passes render into the maps above, so their binding set holds these instead: a texture bound as a
+    // shader resource while it is the depth target would need two states at once. The shaders' declarations
+    // (Texture2DArray<float>, Texture2D<float>) set the dimensions; nothing writes or samples them.
+    nvrhi::TextureDesc cascadesStandIn = {};
+    cascadesStandIn.width = 1;
+    cascadesStandIn.height = 1;
+    cascadesStandIn.arraySize = 1;
+    cascadesStandIn.format = nvrhi::Format::R32_FLOAT;
+    cascadesStandIn.dimension = nvrhi::TextureDimension::Texture2DArray;
+    cascadesStandIn.debugName = "shadow_cascades_stand_in";
+    cascadesStandIn.isShaderResource = true;
+    cascadesStandIn.initialState = nvrhi::ResourceStates::ShaderResource;
+    cascadesStandIn.keepInitialState = true;
+    mShadowCascadesStandIn = mDevice->createTexture(cascadesStandIn);
+    if (mShadowCascadesStandIn == nullptr) {
+        return fail("shadow cascade stand-in");
+    }
+
+    nvrhi::TextureDesc atlasStandIn = cascadesStandIn;
+    atlasStandIn.dimension = nvrhi::TextureDimension::Texture2D;
+    atlasStandIn.debugName = "shadow_atlas_stand_in";
+    mShadowAtlasStandIn = mDevice->createTexture(atlasStandIn);
+    if (mShadowAtlasStandIn == nullptr) {
+        return fail("shadow atlas stand-in");
+    }
+
     nvrhi::TextureDesc lut = {};
     lut.width = BRDF_LUT_SIZE;
     lut.height = BRDF_LUT_SIZE;
@@ -286,5 +312,7 @@ void frame_resources::release() {
     }
     mShadowCascades = nullptr;
     mShadowAtlas = nullptr;
+    mShadowCascadesStandIn = nullptr;
+    mShadowAtlasStandIn = nullptr;
     mBrdfLut = nullptr;
 }

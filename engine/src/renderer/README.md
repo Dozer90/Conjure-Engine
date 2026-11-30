@@ -105,7 +105,9 @@ the option on gets the same tangents unreported. An output change of the importe
    `exposure_adapt`, `bloom_down_0..5`, `bloom_up_4..0`, `tonemap`, `screen_sprites` and `blit` (only
    when the target is not `RGBA8_SRGB`). The graph validates (read before write asserts in Debug,
    logs an ERROR and skips the pass), culls backwards, computes lifetimes and takes its transients
-   from the pool (no aliasing, NVRHI automatic barriers). `world_sprites` and `debug_draw` write `hdr`
+   from the pool (no aliasing, NVRHI automatic barriers). The shadow passes bind 1x1 stand-ins in place
+   of the shadow maps they render into (`pass_shared::shadow_view_set`), since a subresource cannot be
+   the depth target and a bound shader resource at once. `world_sprites` and `debug_draw` write `hdr`
    before exposure, bloom and the tonemapper; 2D views that want authored colours set
    `NO_POST_PROCESS` (the camera's `postProcess = false`).
 4. ImGui into the swapchain (editor builds).
