@@ -4,18 +4,21 @@
 Every case builds its own fake repository in a temporary directory (presets, build trees of chosen ages, folders that
 are not build trees, in-source projects, read-only and hard-linked files, paths past 260 characters, links and
 junctions pointing out of a tree, trees whose names differ only by a trailing dot, a tree with a file held open or a
-program running from it) and asserts what the tool lists, selects, protects and removes, and that nothing outside the
-selected trees changes. Paths are built by the test itself, not through the tool's helpers, and on Windows every file
-operation the tool makes during a run is audited for a path past 260 characters without the extended-length prefix.
+program running from it or exiting while the tool checks it) and asserts what the tool lists, selects, protects and
+removes, and that nothing outside the selected trees changes. Paths are built by the test itself, not through the
+tool's helpers, and on Windows every file operation the tool makes during a run is audited for a path past 260
+characters without the extended-length prefix.
 Runs as the CTest entry `build.prune_tool`; no third-party test framework is needed.
 """
 
 from __future__ import annotations
 
 import contextlib
+import errno
 import importlib.util
 import io
 import json
+import math
 import os
 import pathlib
 import platform
@@ -35,6 +38,10 @@ WINDOWS = os.name == "nt"
 AS_ROOT = not WINDOWS and os.geteuid() == 0
 ROW = re.compile(r"^(\S+)\s+(\d+\.\d\d GB)\s+(\d+\.\d (?:days|hours) ago)  (.*)$")
 MAX_PATH = 259
+# How long the tool watches a program for its release (tool.IMAGE_RELEASE_SECONDS) in the cases with a real program:
+# briefly while it still runs, generously right after it has exited, which can take longer on a loaded machine.
+SHORT_RELEASE_WAIT = 0.3
+LOADED_MACHINE_RELEASE_WAIT = 30.0
 AUDITED_EVENTS = {"open", "os.remove", "os.rmdir", "os.rename", "os.chmod", "os.scandir", "os.listdir", "os.utime",
                   "os.mkdir", "shutil.rmtree", "ctypes.call_function"}
 
@@ -205,16 +212,14 @@ def run(tool, root: pathlib.Path, arguments: list[str]) -> tuple[int, str, str]:
     global unprefixed_long_paths
     out = io.StringIO()
     err = io.StringIO()
-    original_format = tool.format_size
-    tool.format_size = lambda size: f"{size}.00 GB"
     unprefixed_long_paths = []
     try:
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        with replaced(tool, "format_size", lambda size: f"{size}.00 GB"), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
             code = tool.main(["--root", str(root)] + arguments)
         violations = unprefixed_long_paths
     finally:
         unprefixed_long_paths = None
-        tool.format_size = original_format
     check(not violations, f"long paths used without the \\\\?\\ prefix: {violations[:3]}")
     return code, out.getvalue(), err.getvalue()
 
@@ -287,6 +292,17 @@ def remove_fixture(top: str) -> None:
         shutil.rmtree(top, onexc=unlock)
     else:
         shutil.rmtree(top, onerror=unlock)
+
+
+@contextlib.contextmanager
+def replaced(module, name: str, value):
+    """Sets module.<name> to value for the block and puts the original back afterwards, also when the block fails."""
+    original = getattr(module, name)
+    setattr(module, name, value)
+    try:
+        yield original
+    finally:
+        setattr(module, name, original)
 
 
 @contextlib.contextmanager
@@ -613,8 +629,8 @@ def preset_binary_dir_through_a_link_is_protected(tool, root: pathlib.Path) -> N
     make_tree(checkout, "loose", 10.0, now)
     alias = long_form(root / "alias")
     make_directory_link(alias, long_form(checkout))
-    write_presets(checkout, "CMakeUserPresets.json",
-                  [{"name": "aliased", "binaryDir": pathlib.Path(short_form(alias), "build", "aliased-dir").as_posix()}])
+    binary_directory = pathlib.Path(short_form(alias), "build", "aliased-dir").as_posix()
+    write_presets(checkout, "CMakeUserPresets.json", [{"name": "aliased", "binaryDir": binary_directory}])
     code, out, _ = run(tool, checkout, ["--all"])
     check(code == 0 and actions(out) == {"aliased-dir": "keep (preset)", "loose": "would delete"},
           f"a binaryDir spelled through a link to the checkout protects its tree: {actions(out)}")
@@ -702,11 +718,8 @@ def replaced_tree_is_left_alone(tool, root: pathlib.Path) -> None:
                     after_swap.append(snapshot(repository))
                 return result if hooks[moment] == "scan" else original(path)
 
-            setattr(tool, hooks[moment], swapping)
-            try:
+            with replaced(tool, hooks[moment], swapping):
                 code, out, _ = run(tool, repository, ["old_agent", "--delete"])
-            finally:
-                setattr(tool, hooks[moment], original)
             label = f"{kind} swapped in {moment}"
             check(after_swap and code == 1, f"{label}: exit {code}: {out}")
             action = actions(out)["old_agent"]
@@ -735,12 +748,8 @@ def build_directory_linked_to_another_disk_works(tool, root: pathlib.Path) -> No
         located = os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))
         return 4242 if located == real_store or located.startswith(real_store + os.sep) else original(path)
 
-    if not WINDOWS:
-        tool.device = device
-    try:
+    with replaced(tool, "device", original if WINDOWS else device):
         code, out, _ = run(tool, checkout, ["agent", "--delete"])
-    finally:
-        tool.device = original
     check(code == 0 and actions(out) == {"agent": "deleted"}, f"exit {code}: {out}")
     check(os.listdir(store) == [] and is_link_path(long_form(checkout / "build")),
           "the tree in the store is removed and build/ stays a link")
@@ -757,11 +766,8 @@ def gone_tree_is_reported_without_freeing_anything(tool, root: pathlib.Path) -> 
             remove_fixture(path)
         return result
 
-    tool.scan = vanishing_scan
-    try:
+    with replaced(tool, "scan", vanishing_scan):
         code, out, _ = run(tool, root, ["old_agent", "--delete"])
-    finally:
-        tool.scan = original
     action = actions(out)["old_agent"]
     check(code == 1 and action.startswith("not removed: ") and "gone since it was listed" in action, f"{out}")
     check(not action.endswith("run again to retry") and summary(out).endswith("; freed 0.00 GB"), f"{out}")
@@ -777,7 +783,6 @@ def mounted_file_systems_are_never_entered(tool, root: pathlib.Path) -> None:
     now = time.time()
     make_repository(root, now)
     tree = long_form(root / "build" / "old_agent")
-    original_points = tool.mount_points
     original_device = tool.device
     # Linux lists mounts in /proc/self/mountinfo; macOS has only st_dev, so each source is checked alone.
     sources = {
@@ -787,22 +792,17 @@ def mounted_file_systems_are_never_entered(tool, root: pathlib.Path) -> None:
         "st_dev, the tree itself": (lambda: [], lambda path: 4242 if os.sep + "old_agent" in path
                                     else original_device(path)),
     }
-    try:
-        for label, (points, device) in sources.items():
-            tool.mount_points = points
-            tool.device = device
-            before = snapshot(root)
+    for label, (points, device) in sources.items():
+        before = snapshot(root)
+        with replaced(tool, "mount_points", points), replaced(tool, "device", device):
             code, out, _ = run(tool, root, ["--all"])
             check(code == 0 and actions(out)["old_agent"] == "keep (a file system is mounted inside)",
                   f"{label}: a tree with a mount is kept: {actions(out)}")
             failures, location, started, retryable = tool.remove_tree(tree, identity(tree))
-            check(len(failures) == 1 and "a file system is mounted here; nothing was removed" in failures[0]
-                  and location == tree and not started and not retryable,
-                  f"{label}: a mount found just before removal stops it: {failures}")
-            check(snapshot(root) == before, f"{label}: nothing is removed and the tree keeps its name")
-    finally:
-        tool.mount_points = original_points
-        tool.device = original_device
+        check(len(failures) == 1 and "a file system is mounted here; nothing was removed" in failures[0]
+              and location == tree and not started and not retryable,
+              f"{label}: a mount found just before removal stops it: {failures}")
+        check(snapshot(root) == before, f"{label}: nothing is removed and the tree keeps its name")
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -885,11 +885,8 @@ def cache_goes_last_and_a_partial_removal_can_be_retried(tool, root: pathlib.Pat
         original(path, failures, opened)
 
     old_size = tree_bytes(root, "old_agent")
-    tool.remove_directory = failing
-    try:
+    with replaced(tool, "remove_directory", failing):
         code, out, _ = run(tool, root, ["old_agent", "--delete"])
-    finally:
-        tool.remove_directory = original
     check(code == 1, f"a partial removal exits 1, got {code}")
     action = actions(out)["old_agent"]
     check(action.startswith("not removed completely: ") and "simulated failure" in action
@@ -925,6 +922,127 @@ def trailing_dot_names_are_separate_trees(tool, root: pathlib.Path) -> None:
     check(code == 0 and snapshot(root) == without(before, "agent."), "naming agent. removes only agent.")
 
 
+class fake_clock:
+    """The clock and the pause image_refusal() is given: time stands still until sleep() moves it, by `factor` times
+    the pause asked for (above 1 a loaded machine that oversleeps, below 1 a timer that wakes early)."""
+
+    START = 1000.0
+
+    def __init__(self, factor: float) -> None:
+        self.now = fake_clock.START
+        self.factor = factor
+        self.pauses: list[float] = []
+
+    def clock(self) -> float:
+        return self.now
+
+    def elapsed(self) -> float:
+        return self.now - fake_clock.START
+
+    def sleep(self, seconds: float) -> None:
+        self.pauses.append(seconds)
+        self.now += seconds * self.factor
+
+
+def scripted_image_state(tool, clock: fake_clock, script: dict[str, float | str], checked: list[str]):
+    """A stand-in for tool.image_state that appends each checked file name to `checked`. `script` maps a file name to
+    the seconds after its first check during which it reads IMAGE_RUNNING (math.inf: always), to "uncheckable"
+    (IMAGE_UNCHECKABLE) or to "gone" (IMAGE_RUNNING once, then FileNotFoundError); other files are not in use."""
+    first_checks: dict[str, float] = {}
+
+    def state(path: str) -> str | None:
+        name = os.path.basename(path)
+        checked.append(name)
+        first_checks.setdefault(name, clock.now)
+        behaviour = script.get(name, 0.0)
+        if behaviour == "uncheckable":
+            return tool.IMAGE_UNCHECKABLE
+        if behaviour == "gone":
+            if checked.count(name) > 1:
+                raise FileNotFoundError(errno.ENOENT, "removed meanwhile", path)
+            return tool.IMAGE_RUNNING
+        return tool.IMAGE_RUNNING if clock.now - first_checks[name] < behaviour else None
+
+    return state
+
+
+def loaded_images_are_watched_until_a_deadline(tool, root: pathlib.Path) -> None:
+    """image_refusal() checks a program or library that looks loaded again until the seconds it is given (the tool's
+    IMAGE_RELEASE_SECONDS, or none) have passed on its clock since the first such finding in the tree, whatever the
+    pauses really last, and reports it only if it is still loaded then. The checks are scripted and the clock is
+    fake, so this runs on every platform."""
+    tree = long_form(root / "build" / "agent")
+    for name in ("a.exe", "b.dll", "x.obj"):
+        write_file(os.path.join(tree, "bin" if name != "x.obj" else "obj", name))
+    deadline = tool.IMAGE_RELEASE_SECONDS
+    pause = tool.RETRY_PAUSE_SECONDS
+    loaded = "loaded by a running program (in use; nothing was removed)"
+    uncheckable = "read-only with other hard links, so it cannot be checked for a running program"
+    # label: (script, seconds of the wait, clock factor, expected text of the refusal or None, shortest and longest
+    # wait on the clock)
+    scenarios: dict[str, tuple[dict[str, float | str], float, float, str | None, float, float]] = {
+        "nothing loaded": ({}, deadline, 1.0, None, 0.0, 0.0),
+        "released within the wait": ({"a.exe": 0.35}, deadline, 1.0, None, 0.35, 0.35 + pause),
+        "still loaded at the deadline": ({"a.exe": math.inf}, deadline, 1.0, loaded, deadline, deadline + pause),
+        "a loaded machine oversleeps": ({"a.exe": math.inf}, deadline, 20.0, loaded, deadline,
+                                        deadline + 20.0 * pause),
+        "a timer that wakes early": ({"a.exe": math.inf}, deadline, 0.5, loaded, deadline, deadline + 0.5 * pause),
+        # Each file stays loaded for 4 s after its first check: a wait per file would see both released.
+        "one wait for the whole tree": ({"a.exe": 4.0, "b.dll": 4.0}, deadline, 1.0, loaded, deadline,
+                                        deadline + pause),
+        "uncheckable is reported at once": ({"a.exe": "uncheckable"}, deadline, 1.0, uncheckable, 0.0, 0.0),
+        "removed during the wait": ({"a.exe": "gone"}, deadline, 1.0, None, pause, pause),
+        # The check after the move asks for no wait: a file that looks loaded is reported without a second check.
+        "no wait asked for": ({"a.exe": 0.05}, 0.0, 1.0, loaded, 0.0, 0.0),
+    }
+    for label, (script, seconds, factor, expected, shortest, longest) in scenarios.items():
+        clock = fake_clock(factor)
+        checked: list[str] = []
+        with replaced(tool, "image_state", scripted_image_state(tool, clock, script, checked)):
+            refusal = tool.image_refusal(tree, seconds, clock=clock.clock, sleep=clock.sleep)
+        waited = clock.elapsed()
+        if expected is None:
+            check(refusal is None, f"{label}: no refusal, got {refusal!r}")
+        else:
+            check(refusal is not None and expected in refusal, f"{label}: {expected!r} expected, got {refusal!r}")
+        # The fake clock adds up pauses of a tenth of a second, which binary floating point cannot add exactly.
+        check(shortest - 1e-9 <= waited <= longest + 1e-9,
+              f"{label}: waited {waited} s, expected {shortest} to {longest}")
+        check(all(seconds == pause for seconds in clock.pauses), f"{label}: pauses {clock.pauses}")
+        check("x.obj" not in checked and set(checked) <= {"a.exe", "b.dll"},
+              f"{label}: only programs and libraries are checked: {checked}")
+
+
+def only_the_check_before_the_move_waits(tool, root: pathlib.Path) -> None:
+    """before_moving() watches a program that looks loaded for IMAGE_RELEASE_SECONDS; after_moving() reports one at
+    once, because before_moving() already waited and the tree must not stay renamed aside (build/NAME missing) while
+    it waits. Windows only: elsewhere neither calls image_refusal()."""
+    tree = long_form(root / "build" / "agent")
+    write_file(os.path.join(tree, "bin", "a.exe"))
+    original = tool.image_refusal
+    loaded = "loaded by a running program (in use; nothing was removed)"
+    for moment in ("before the move", "after the move"):
+        clock = fake_clock(1.0)
+        waits: list[float] = []
+
+        def on_fake_clock(path: str, release_seconds: float, clock=clock, waits=waits) -> str | None:
+            waits.append(release_seconds)
+            return original(path, release_seconds, clock=clock.clock, sleep=clock.sleep)
+
+        with replaced(tool, "image_state", scripted_image_state(tool, clock, {"a.exe": math.inf}, [])), \
+                replaced(tool, "image_refusal", on_fake_clock):
+            if moment == "before the move":
+                refused = tool.before_moving(tree)
+            else:
+                refused = tool.after_moving(tree, identity(tree), tree)
+        expected_wait = tool.IMAGE_RELEASE_SECONDS if moment == "before the move" else 0.0
+        check(waits == [expected_wait], f"{moment}: image_refusal asked to wait {waits}, expected [{expected_wait}]")
+        check(refused is not None and loaded in refused[0] and refused[1],
+              f"{moment}: a loaded program is reported and running again is suggested: {refused!r}")
+        check(expected_wait <= clock.elapsed() <= expected_wait + tool.RETRY_PAUSE_SECONDS + 1e-9,
+              f"{moment}: waited {clock.elapsed()} s on the clock")
+
+
 def tree_in_use_is_left_alone(tool, root: pathlib.Path) -> None:
     now = time.time()
     make_repository(root, now)
@@ -943,12 +1061,33 @@ def tree_in_use_is_left_alone(tool, root: pathlib.Path) -> None:
     check(code == 0 and snapshot(root) == without(before, "old_agent"), f"once released it is removed: {out}")
 
 
-def running_program_leaves_its_tree_alone(tool, root: pathlib.Path) -> None:
-    now = time.time()
-    make_repository(root, now)
+def place_program(root: pathlib.Path) -> str:
+    """A copy of PING.EXE as build/old_agent/bin/waiter.exe (long form); it runs for a minute when started by
+    running_program()."""
     program = os.path.join(long_form(root / "build" / "old_agent"), "bin", "waiter.exe")
     os.makedirs(os.path.dirname(program))
     shutil.copyfile(os.path.join(os.environ["SystemRoot"], "System32", "PING.EXE"), program)
+    return program
+
+
+@contextlib.contextmanager
+def running_program(program: str, root: pathlib.Path):
+    """Runs the program placed by place_program() for the block and ends it afterwards; yields the process. The process
+    exists with its image loaded once Popen returns."""
+    process = subprocess.Popen([short_form(program), "-n", "60", "127.0.0.1"], cwd=str(root),
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        yield process
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+
+
+def running_program_leaves_its_tree_alone(tool, root: pathlib.Path) -> None:
+    now = time.time()
+    make_repository(root, now)
+    program = place_program(root)
     other_name = long_form(root / "elsewhere.exe")
     expected = {"writable": "loaded by a running program (in use; nothing was removed)",
                 "read-only": "loaded by a running program (in use; nothing was removed)",
@@ -960,13 +1099,9 @@ def running_program_leaves_its_tree_alone(tool, root: pathlib.Path) -> None:
         if variant == "read-only and hard-linked":
             os.link(program, other_name)
         before = snapshot(root)
-        process = subprocess.Popen([short_form(program), "-n", "60", "127.0.0.1"], cwd=str(root),
-                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        try:
+        # The program runs for a minute, so a short watch for its release gives the answer the default one gives.
+        with running_program(program, root), replaced(tool, "IMAGE_RELEASE_SECONDS", SHORT_RELEASE_WAIT):
             code, out, _ = run(tool, root, ["old_agent", "--delete"])
-        finally:
-            process.kill()
-            process.wait()
         check(code == 1 and message in actions(out)["old_agent"]
               and actions(out)["old_agent"].endswith("; run again to retry"), f"{variant}: exit {code}: {out}")
         check(snapshot(root) == before, f"{variant}: nothing of a tree with a running program is removed")
@@ -974,9 +1109,40 @@ def running_program_leaves_its_tree_alone(tool, root: pathlib.Path) -> None:
               f"{variant}: the program keeps its read-only bit")
     os.chmod(other_name, stat.S_IWRITE)
     os.unlink(other_name)
-    code, out, _ = run(tool, root, ["old_agent", "--delete"])
+    # Right after the program has exited Windows may still refuse write access to it for a moment; the tool waits.
+    with replaced(tool, "IMAGE_RELEASE_SECONDS", LOADED_MACHINE_RELEASE_WAIT):
+        code, out, _ = run(tool, root, ["old_agent", "--delete"])
     check(code == 0 and not os.path.lexists(os.path.dirname(os.path.dirname(program))),
           f"once the program has exited the tree is removed: {out}")
+
+
+def program_that_exits_during_the_check_is_waited_for(tool, root: pathlib.Path) -> None:
+    """regression - code sweep FT4: the tool reported a tree in use although its program had exited, because Windows
+    (or a virus scanner) can refuse write access to a program's file for a moment after the program ends. Here the
+    program exits right after the tool's first check found it loaded, so the tree is removed only if the tool checks
+    again."""
+    now = time.time()
+    make_repository(root, now)
+    program = place_program(root)
+    before = snapshot(root)
+    original = tool.image_state
+    states: list[str | None] = []
+    with running_program(program, root) as process:
+
+        def exiting(path: str) -> str | None:
+            state = original(path)
+            states.append(state)
+            if len(states) == 1:
+                process.kill()
+                process.wait()
+            return state
+
+        with replaced(tool, "image_state", exiting), \
+                replaced(tool, "IMAGE_RELEASE_SECONDS", LOADED_MACHINE_RELEASE_WAIT):
+            code, out, _ = run(tool, root, ["old_agent", "--delete"])
+    check(states[:1] == [tool.IMAGE_RUNNING], f"the first check finds the program loaded: {states}")
+    check(code == 0 and actions(out)["old_agent"] == "deleted", f"exit {code}: {out}")
+    check(snapshot(root) == without(before, "old_agent"), "the tree is removed and nothing else")
 
 
 def permissions_are_repaired_inside_the_tree_only(tool, root: pathlib.Path) -> None:
@@ -1093,7 +1259,8 @@ def main() -> int:
          preset_binary_dirs_are_protected),
         ("a malformed preset file, a missing include or parent, a cycle or a duplicate name is a usage error",
          malformed_presets_are_usage_errors),
-        ("a binaryDir spelled through a link to the checkout is protected", preset_binary_dir_through_a_link_is_protected),
+        ("a binaryDir spelled through a link to the checkout is protected",
+         preset_binary_dir_through_a_link_is_protected),
         ("a preset file included twice (diamond, cycle, link) is read once", preset_files_are_read_once_by_identity),
         ("a build/ linked to another disk works", build_directory_linked_to_another_disk_works),
         ("every configure preset of the repository is protected", repository_presets_are_protected),
@@ -1112,6 +1279,8 @@ def main() -> int:
         ("CMakeCache.txt goes last, so a partial removal stays listed and can be retried",
          cache_goes_last_and_a_partial_removal_can_be_retried),
         ("names that differ by a trailing dot are separate trees", trailing_dot_names_are_separate_trees),
+        ("a program or library that looks loaded is watched until a deadline on the clock, one for the whole tree",
+         loaded_images_are_watched_until_a_deadline),
         ("paths, names, patterns and formats", paths_names_and_formats),
         ("the summary counts trees", single_tree_summary),
     ]
@@ -1119,9 +1288,16 @@ def main() -> int:
         cases.append(("a tree with a file held open is left alone until it is released", tree_in_use_is_left_alone))
         cases.append(("a tree a program runs from is left alone until it exits, also when it cannot be checked",
                       running_program_leaves_its_tree_alone))
-    elif AS_ROOT:
-        note("running as root, which ignores permissions: the permission repair cases did not run")
+        cases.append(("regression - code sweep FT4: a program that exits while the tool checks it does not keep its "
+                      "tree", program_that_exits_during_the_check_is_waited_for))
+        cases.append(("the check before the move waits for a loaded program to be released, the one after it does "
+                      "not", only_the_check_before_the_move_waits))
     else:
+        note("the tool cannot tell that a tree is in use here: the held-open file, running program and before/after "
+             "the move wait cases did not run (the watch for a program's release is checked with a fake clock)")
+    if AS_ROOT:
+        note("running as root, which ignores permissions: the permission repair cases did not run")
+    elif not WINDOWS:
         cases.append(("read-only, unreadable and unsearchable directories are repaired inside the tree only",
                       permissions_are_repaired_inside_the_tree_only))
         cases.append(("an unwritable build/ stops the tool before it removes anything",

@@ -30,10 +30,13 @@ still the directory it listed, so another process that recreates or relinks buil
 the removal; when anything stops the removal the tree is renamed back. On Windows it works through extended-length
 paths, so files past 260 characters are counted and removed, deletes read-only files (git leaves fetched pack files
 read-only) without changing the read-only bit their other hard links share, and leaves a tree untouched while a
-file in it is held open, a process works in it or a program or library runs from it. On Linux and macOS it makes
-read-only, unreadable and unsearchable directories inside the tree accessible, and it refuses to start when
-build/ itself is not writable; it cannot tell that a tree is in use there. CMakeCache.txt is removed last, so a
-tree that could not be removed completely stays listed and running the tool again retries it.
+file in it is held open, a process works in it or a program or library runs from it (before a tree is renamed,
+one that looks loaded is watched for about five seconds, so a program that has just exited does not keep its
+tree; one that looks loaded after the rename is not waited for: the tree is put back at once and running the
+tool again retries it). On Linux and
+macOS it makes read-only, unreadable and unsearchable directories inside the tree accessible, and it refuses to
+start when build/ itself is not writable; it cannot tell that a tree is in use there. CMakeCache.txt is removed
+last, so a tree that could not be removed completely stays listed and running the tool again retries it.
 
 Usage:
     python tools/prune_builds.py                                   # list the build trees
@@ -95,6 +98,12 @@ ERROR_SHARING_VIOLATION = 32
 UNSUPPORTED_ERRORS = (1, 50, 87)
 IMAGE_RUNNING = "running"
 IMAGE_UNCHECKABLE = "uncheckable"
+# How long a program or library that looks loaded is watched, checked again every RETRY_PAUSE_SECONDS, before its
+# tree is reported in use: Windows can keep refusing write access to a program's file for a moment after the program
+# has exited (longer on a loaded machine), and a virus scanner may hold a program that has just run. One wait covers
+# the whole tree in the check before it is renamed, measured on the monotonic clock; it can run over by one pause, or
+# by one oversleep on a loaded machine. The check after the rename does not wait (see after_moving).
+IMAGE_RELEASE_SECONDS = 5.0
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -256,14 +265,36 @@ def image_state(path: str) -> str | None:
         os.chmod(path, stat.S_IREAD)
 
 
-def image_refusal(tree: str) -> str | None:
+def settled_image_state(path: str, deadline: float, clock, sleep) -> str | None:
+    """The image_state of a file just found IMAGE_RUNNING, checked again every RETRY_PAUSE_SECONDS until it reads
+    otherwise or `clock()` has reached `deadline`; the check after the pause that reaches it still counts. The wait
+    is bounded by the clock, never by a number of checks: a loaded machine that oversleeps lengthens it by at most the
+    one pause that crosses the deadline, and a timer that wakes early does not shorten it. A deadline already reached
+    means no further check. Raises OSError when the file cannot be checked (it was removed meanwhile, for one)."""
+    state = IMAGE_RUNNING
+    while state == IMAGE_RUNNING and clock() < deadline:
+        sleep(RETRY_PAUSE_SECONDS)
+        state = image_state(path)
+    return state
+
+
+def image_refusal(tree: str, release_seconds: float, clock=time.monotonic, sleep=time.sleep) -> str | None:
     """Why the tree must be left alone because a running program may have loaded an executable or library in it,
-    or None."""
+    or None. A file that looks loaded is checked again until `release_seconds` after the first such finding in the
+    tree (one wait for the whole tree, on `clock`, pausing with `sleep`; 0 reports it at once), so a program that has
+    just exited does not keep its tree; one still loaded then is reported, and nothing is removed. A file that cannot
+    be checked because of its hard links is reported at once: waiting does not change that. A file that cannot be
+    checked at all (removed meanwhile) is passed over."""
+    deadline: float | None = None
     for entry in walk(tree):
         if not entry.name.lower().endswith(IMAGE_SUFFIXES) or is_link_entry(entry) or not entry.is_file():
             continue
         try:
             state = image_state(entry.path)
+            if state == IMAGE_RUNNING:
+                if deadline is None:
+                    deadline = clock() + release_seconds
+                state = settled_image_state(entry.path, deadline, clock, sleep)
         except OSError:
             continue
         if state == IMAGE_RUNNING:
@@ -750,9 +781,10 @@ def changed(path: str, identity: tuple[int, int], tree: str) -> str | None:
 def before_moving(tree: str) -> tuple[str, bool] | None:
     """(why, whether running again later can succeed) when the tree must be left where it is, found before it is
     moved aside, or None: on Windows a program or library in it that a running process has loaded (which does not
-    stop a rename); on Linux and macOS a tree that is or holds a mount point, or a build/ that is not writable."""
+    stop a rename), watched for about IMAGE_RELEASE_SECONDS first so that one that has just exited does not keep the
+    tree; on Linux and macOS a tree that is or holds a mount point, or a build/ that is not writable."""
     if os.name == "nt":
-        reason = image_refusal(tree)
+        reason = image_refusal(tree, IMAGE_RELEASE_SECONDS)
         return None if reason is None else (reason, True)
     if is_mount_point(tree) or mount_inside(tree, mount_points()) is not None:
         return f"{shown(tree)}: a file system is mounted here; nothing was removed", False
@@ -771,7 +803,11 @@ def after_moving(staging: str, identity: tuple[int, int], tree: str) -> tuple[st
     if reason is not None:
         return reason, False
     if os.name == "nt":
-        reason = image_refusal(staging)
+        # No wait here: before_moving already waited until every image it found loaded read released, so one that
+        # looks loaded now was loaded or opened after that check (a program started meanwhile, or a scanner that
+        # opened it); waiting would only keep build/NAME missing (a build that recreates it strands the tree), and
+        # the refusal says running again can succeed.
+        reason = image_refusal(staging, 0.0)
         return None if reason is None else (reason, True)
     mount = mount_inside(staging, mount_points()) or scan(staging)[2]
     if mount is not None:
