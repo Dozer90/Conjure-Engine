@@ -309,6 +309,86 @@ TEST_SUITE("physics/colliders") {
         CHECK(fixture.physics.overlap_sphere(math::vec3(10.8f, 5.0f, 0.0f), 0.05f, out) == 1);
     }
 
+    TEST_CASE("colliders - plan_collider_body says which scales the world applies and which it builds unscaled") {
+        // The editor draws a body as the plan says the world builds it: for each case the world warns
+        // INVALID_SHAPE_SCALE and builds the body unscaled exactly where the plan says the scale does not apply.
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture fixture(jobs, settings);
+        const math::quat eighth = glm::angleAxis(math::radians(45.0f), math::vec3(0.0f, 1.0f, 0.0f));
+        const math::quat quarter = glm::angleAxis(math::radians(90.0f), math::vec3(0.0f, 1.0f, 0.0f));
+        const math::quat lying = glm::angleAxis(math::radians(90.0f), math::vec3(0.0f, 0.0f, 1.0f));
+        struct scale_case {
+            const char *name = "";
+            bool box = false;
+            bool sphere = false;
+            bool capsule = false;
+            math::quat boxRotation = math::quat(1.0f, 0.0f, 0.0f, 0.0f);
+            math::quat capsuleRotation = math::quat(1.0f, 0.0f, 0.0f, 0.0f);
+            math::vec3 boxOffset = math::vec3(0.0f);
+            math::vec3 scale = math::vec3(1.0f);
+        };
+        const math::quat none(1.0f, 0.0f, 0.0f, 0.0f);
+        const math::vec3 origin(0.0f);
+        const math::vec3 wide(2.0f, 1.0f, 1.0f);
+        const std::array<scale_case, 10> cases = {{
+            {"a box stretched", true, false, false, none, none, origin, math::vec3(2.0f, 1.0f, 1.0f)},
+            {"a sphere stretched", false, true, false, none, none, origin, math::vec3(2.0f, 1.0f, 1.0f)},
+            {"a sphere grown", false, true, false, none, none, origin, math::vec3(2.0f)},
+            {"a capsule stretched", false, false, true, none, none, origin, math::vec3(1.0f, 2.0f, 1.0f)},
+            {"a box and a sphere stretched", true, true, false, none, none, origin, math::vec3(2.0f, 1.0f, 1.0f)},
+            {"a box and a sphere grown", true, true, false, none, none, origin, math::vec3(2.0f)},
+            {"a box turned an eighth, stretched", true, false, false, eighth, none, origin, wide},
+            {"a box turned a quarter, stretched", true, false, false, quarter, none, origin, wide},
+            {"an offset box stretched", true, false, false, none, none, math::vec3(1.0f), math::vec3(1.0f, 3.0f, 1.0f)},
+            {"a box and a lying capsule", true, false, true, none, lying, origin, math::vec3(2.0f, 1.0f, 1.0f)},
+        }};
+        usize applied = 0;
+        usize unscaled = 0;
+        f32 x = 0.0f;
+        for (const scale_case &each : cases) {
+            CAPTURE(each.name);
+            x += 10.0f;
+            const ecs::entity entity = fixture.create_at(math::vec3(x, 5.0f, 0.0f));
+            scene::local_transform *local = fixture.world.get<scene::local_transform>(entity);
+            REQUIRE(local != nullptr);
+            local->scale = each.scale;
+            CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(entity));
+            physics::box_collider box = {};
+            box.rotation = each.boxRotation;
+            box.offset = each.boxOffset;
+            physics::capsule_collider capsule = {};
+            capsule.rotation = each.capsuleRotation;
+            const physics::sphere_collider sphere = {};
+            if (each.box) {
+                CONJURE_REQUIRE_OK(fixture.world.add<physics::box_collider>(entity, box));
+            }
+            if (each.sphere) {
+                CONJURE_REQUIRE_OK(fixture.world.add<physics::sphere_collider>(entity, sphere));
+            }
+            if (each.capsule) {
+                CONJURE_REQUIRE_OK(fixture.world.add<physics::capsule_collider>(entity, capsule));
+            }
+            const physics::collider_set set = {
+                .box = each.box ? &box : nullptr,
+                .sphere = each.sphere ? &sphere : nullptr,
+                .capsule = each.capsule ? &capsule : nullptr,
+            };
+            const physics::collider_body_plan plan =
+              physics::plan_collider_body(set, physics::motion_type::DYNAMIC, each.scale);
+            testing::log_capture logs = {};
+            fixture.run_step();
+            CHECK(logs.contains(core::log_level::WARN, "INVALID_SHAPE_SCALE") == !plan.scaled);
+            CHECK(plan.builds());
+            applied += plan.scaled ? 1 : 0;
+            unscaled += plan.scaled ? 0 : 1;
+        }
+        // Both answers were asked.
+        CHECK(applied >= 4);
+        CHECK(unscaled >= 4);
+    }
+
     TEST_CASE("colliders - the shape cache shares one Jolt shape across 100 identical boxes") {
         core::jobs::job_system jobs = {};
         physics_fixture fixture(jobs);

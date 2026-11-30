@@ -1,6 +1,7 @@
 #include "conjure/testing/doctest.h"
 #include "physics_test_fixture.h"
 
+#include "conjure/assets/asset_ref.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/reflect/type_info.h"
@@ -10,6 +11,7 @@
 #include "conjure/ecs/serialization.h"
 #include "conjure/ecs/world.h"
 #include "conjure/ecs/world_hash.h"
+#include "conjure/physics/collision_mesh_asset.h"
 #include "conjure/physics/components.h"
 #include "conjure/physics/register.h"
 
@@ -245,6 +247,101 @@ TEST_SUITE("physics/components") {
         CHECK(ecs::world_hash(world) != before);
         body->mass = 1.0f;
         CHECK(ecs::world_hash(world) == before);
+    }
+
+    TEST_CASE("plan_collider_body - the colliders a body keeps, a pending mesh, the trigger flag of all of them") {
+        using physics::collider_body_plan;
+        using physics::motion_type;
+        const math::vec3 unit(1.0f);
+        // No collider, no body.
+        CHECK_FALSE(physics::plan_collider_body({}, motion_type::STATIC, unit).builds());
+        CHECK(physics::plan_collider_body({}, motion_type::STATIC, unit) == collider_body_plan{});
+        // Each kind kept, the plan building a body of them.
+        const physics::box_collider box = {};
+        const physics::sphere_collider sphere = {};
+        physics::capsule_collider capsule = {};
+        physics::collider_set set = {.box = &box, .sphere = &sphere, .capsule = &capsule};
+        collider_body_plan plan = physics::plan_collider_body(set, motion_type::DYNAMIC, unit);
+        CHECK(plan.builds());
+        CHECK(plan.box);
+        CHECK(plan.sphere);
+        CHECK(plan.capsule);
+        CHECK_FALSE(plan.convex);
+        CHECK_FALSE(plan.mesh);
+        CHECK_FALSE(plan.isTrigger);
+        CHECK(plan.scaled);
+        // Mixed trigger flags make no trigger; every collider a trigger makes one.
+        capsule.isTrigger = true;
+        CHECK_FALSE(physics::plan_collider_body(set, motion_type::DYNAMIC, unit).isTrigger);
+        const physics::collider_set alone = {.capsule = &capsule};
+        CHECK(physics::plan_collider_body(alone, motion_type::DYNAMIC, unit).isTrigger);
+
+        // A convex or mesh collider without a mesh is left out; one whose mesh is not loaded makes the body wait,
+        // nothing built, except a mesh collider on a DYNAMIC body, which is dropped and waits for nothing.
+        const assets::asset_ref<physics::collision_mesh_asset> unloaded(core::uuid(7, 9));
+        physics::convex_collider convex = {};
+        physics::mesh_collider mesh = {};
+        const physics::collider_set withConvex = {.box = &box, .convex = &convex};
+        plan = physics::plan_collider_body(withConvex, motion_type::DYNAMIC, unit);
+        CHECK(plan.builds());
+        CHECK_FALSE(plan.convex);
+        convex.mesh = unloaded;
+        plan = physics::plan_collider_body(withConvex, motion_type::DYNAMIC, unit);
+        CHECK(plan.pending);
+        CHECK_FALSE(plan.builds());
+        const physics::collider_set withMesh = {.box = &box, .mesh = &mesh};
+        CHECK_FALSE(physics::plan_collider_body(withMesh, motion_type::STATIC, unit).mesh);
+        mesh.mesh = unloaded;
+        CHECK(physics::plan_collider_body(withMesh, motion_type::STATIC, unit).pending);
+        CHECK(physics::plan_collider_body(withMesh, motion_type::KINEMATIC, unit).pending);
+        plan = physics::plan_collider_body(withMesh, motion_type::DYNAMIC, unit);
+        CHECK_FALSE(plan.pending);
+        CHECK_FALSE(plan.mesh);
+        CHECK(plan.box);
+        CHECK(plan.builds());
+        const physics::collider_set meshAlone = {.mesh = &mesh};
+        CHECK_FALSE(physics::plan_collider_body(meshAlone, motion_type::DYNAMIC, unit).builds());
+    }
+
+    TEST_CASE("plan_collider_body - a scale applies where every collider can carry it, as Jolt's shapes take one") {
+        using physics::motion_type;
+        const auto scaled = [](const physics::collider_set &set, const math::vec3 &scale) {
+            return physics::plan_collider_body(set, motion_type::STATIC, scale).scaled;
+        };
+        const physics::box_collider box = {};
+        const physics::sphere_collider sphere = {};
+        const physics::capsule_collider capsule = {};
+        const math::vec3 stretched(2.0f, 1.0f, 1.0f);
+        // Alone at the body's origin: a box takes any scale but a zero one, a sphere and a capsule a uniform one only
+        // (its sign aside).
+        CHECK(scaled({.box = &box}, stretched));
+        CHECK(scaled({.box = &box}, math::vec3(-1.0f, 2.0f, 3.0f)));
+        CHECK_FALSE(scaled({.box = &box}, math::vec3(1.0f, 0.0f, 1.0f)));
+        CHECK_FALSE(scaled({.sphere = &sphere}, stretched));
+        CHECK(scaled({.sphere = &sphere}, math::vec3(2.0f)));
+        CHECK(scaled({.sphere = &sphere}, math::vec3(-2.0f, 2.0f, 2.0f)));
+        CHECK_FALSE(scaled({.capsule = &capsule}, math::vec3(1.0f, 2.0f, 1.0f)));
+        CHECK(scaled({.capsule = &capsule}, math::vec3(3.0f)));
+        // A unit scale always applies, whatever the colliders.
+        CHECK(scaled({.sphere = &sphere, .capsule = &capsule}, math::vec3(1.0f)));
+        // Together (a compound): every collider must take it.
+        CHECK_FALSE(scaled({.box = &box, .sphere = &sphere}, stretched));
+        CHECK(scaled({.box = &box, .sphere = &sphere}, math::vec3(2.0f)));
+        // A box turned in the body takes a scale its turn keeps axis-aligned (a quarter turn about y swaps x and z),
+        // not one it would shear (an eighth of a turn).
+        physics::box_collider quarter = {};
+        quarter.rotation = glm::angleAxis(math::radians(90.0f), math::vec3(0.0f, 1.0f, 0.0f));
+        physics::box_collider eighth = {};
+        eighth.rotation = glm::angleAxis(math::radians(45.0f), math::vec3(0.0f, 1.0f, 0.0f));
+        CHECK(scaled({.box = &quarter}, stretched));
+        CHECK_FALSE(scaled({.box = &eighth}, stretched));
+        CHECK(scaled({.box = &eighth}, math::vec3(1.0f, 3.0f, 1.0f)));
+        CHECK(scaled({.box = &eighth}, math::vec3(2.0f)));
+        // A capsule turned a quarter about z lies along x: the scale turned into its space must be uniform too.
+        physics::capsule_collider lying = {};
+        lying.rotation = glm::angleAxis(math::radians(90.0f), math::vec3(0.0f, 0.0f, 1.0f));
+        CHECK_FALSE(scaled({.box = &box, .capsule = &lying}, stretched));
+        CHECK(scaled({.box = &box, .capsule = &lying}, math::vec3(2.0f)));
     }
 
     TEST_CASE("physics_material - defaults combine as the design states") {

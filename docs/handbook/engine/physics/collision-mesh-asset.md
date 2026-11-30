@@ -13,7 +13,11 @@ kind: header
 
 <p>Triangle geometry for mesh and convex colliders. Values are validated on construction: every index is in range, the index count is a multiple of three and degenerate triangles are dropped.</p>
 
+## Structs
 
+| File | Description |
+|---|---|
+| [`convex_hull_outline`](collision-mesh-asset/convex-hull-outline.md) | The outline of a convex hull: its corners in the mesh&#x27;s space and the edges of its faces, each once, as two indices into the corners (the lower first, sorted). |
 
 ## Classes
 
@@ -46,6 +50,18 @@ The Jolt shapes built for a loaded mesh. Opaque here: Jolt never reaches a publi
 ```cpp
 CONJURE_DECLARE_ASSET_TYPE(conjure::physics::collision_mesh_asset, "conjure.physics.collision_mesh")
 ```
+
+## Functions
+
+### Public
+
+#### `outline_convex_hull` {#function-outline-convex-hull}
+
+<div class="function-declaration" id="function-outline-convex-hull-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<a href="collision-mesh-asset/convex-hull-outline.html">convex_hull_outline</a>&gt; outline_convex_hull(
+    <span class="k">const</span> <a href="collision-mesh-asset/collision-mesh-asset.html">collision_mesh_asset</a> &amp;mesh,
+    <a href="../core/types.html#symbol-f32">f32</a> convexRadius);</code></pre></div>
+
+<p>The outline of the hull a <code><a href="components/convex-collider.html">convex_collider</a></code> of <code>mesh</code> with <code>convexRadius</code> collides with, built as the physics world builds it (a negative radius counts as 0, as there): the hull of the mesh&#x27;s points, its coplanar triangles merged into one face, a point inside it left out. For an editor&#x27;s picture of the collider; it builds a hull each call. <code>SHAPE_CREATE_FAILED</code> with Jolt&#x27;s message for points that make no hull (in one plane, too few).</p>
 
 <!-- doc-content:notes:start -->
 
@@ -95,10 +111,8 @@ CONJURE_DECLARE_ASSET_TYPE(conjure::physics::collision_mesh_asset, "conjure.phys
 <a id="detailcollision_mesh_shapes"></a>
 <a id="direct-header-dependencies"></a>
 <a id="extension-points"></a>
-<a id="functions"></a>
 <a id="internals-and-algorithms"></a>
 <a id="other-declarations"></a>
-<a id="structs"></a>
 <a id="structs-and-types"></a>
 <a id="tests"></a>
 <a id="threading-model"></a>

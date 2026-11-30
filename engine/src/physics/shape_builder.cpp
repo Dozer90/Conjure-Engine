@@ -12,6 +12,7 @@
 
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/ScaleHelpers.h>
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
@@ -314,6 +315,125 @@ namespace {
         count(input.convex != nullptr, input.convex != nullptr && input.convex->isTrigger);
         count(input.mesh != nullptr, input.mesh != nullptr && input.mesh->isTrigger);
     }
+
+    /// <summary>
+    /// True when a leaf can carry 'scale' in its own space (its Shape::IsValidScale): no zero component, and a sphere
+    /// or a capsule only a uniform one.
+    /// </summary>
+    [[nodiscard]] bool leaf_takes_scale(leaf_kind kind, JPH::Vec3Arg scale) noexcept {
+        if (JPH::ScaleHelpers::IsZeroScale(scale)) {
+            return false;
+        }
+        const bool round = kind == leaf_kind::SPHERE || kind == leaf_kind::CAPSULE;
+        return !round || JPH::ScaleHelpers::IsUniformScale(scale.Abs());
+    }
+
+    /// <summary>
+    /// True when a leaf placed by 'rotation' inside a compound can carry the compound's 'scale' (its SubShape's
+    /// IsValidScale, then the leaf's own with the scale turned into its space, as CompoundShape::IsValidScale asks).
+    /// </summary>
+    [[nodiscard]] bool compound_leaf_takes_scale(
+      leaf_kind kind,
+      const math::quat &rotation,
+      JPH::Vec3Arg scale
+    ) noexcept {
+        const JPH::Quat turn = jolt::to_jolt(glm::normalize(rotation));
+        const bool unturned = turn.IsClose(JPH::Quat::sIdentity()) || turn.IsClose(-JPH::Quat::sIdentity());
+        if (unturned || JPH::ScaleHelpers::IsUniformScale(scale)) {
+            return leaf_takes_scale(kind, scale);
+        }
+        if (!JPH::ScaleHelpers::CanScaleBeRotated(turn, scale)) {
+            return false;
+        }
+        return leaf_takes_scale(kind, JPH::ScaleHelpers::RotateScale(turn, scale));
+    }
+}
+
+collider_body_plan plan_collider_body(
+  const collider_set &colliders,
+  motion_type motion,
+  const math::vec3 &scale
+) noexcept {
+    shape_build_input input = {};
+    input.motion = motion;
+    input.scale = scale;
+    input.box = colliders.box;
+    input.sphere = colliders.sphere;
+    input.capsule = colliders.capsule;
+    input.convex = colliders.convex;
+    input.mesh = colliders.mesh;
+
+    // The decisions build_shape makes before it builds anything, in its order and from its own helpers.
+    collider_body_plan plan = {};
+    u32 triggers = 0;
+    u32 count = 0;
+    gather_trigger_flags(input, triggers, count);
+    if (count == 0) {
+        return plan;
+    }
+    plan.pending = asset_pending(input);
+    if (plan.pending) {
+        return plan;
+    }
+    plan.isTrigger = triggers == count;
+    plan.box = colliders.box != nullptr;
+    plan.sphere = colliders.sphere != nullptr;
+    plan.capsule = colliders.capsule != nullptr;
+    plan.convex = colliders.convex != nullptr && !colliders.convex->mesh.id().is_null();
+    plan.mesh = colliders.mesh != nullptr && !colliders.mesh->mesh.id().is_null() && motion != motion_type::DYNAMIC;
+    if (is_unit_scale(scale)) {
+        return plan;
+    }
+
+    // The kept leaves in the builder's order, each with its placement in the body: a sphere is never turned, and a
+    // mesh collider lies at the body's origin.
+    struct planned_leaf {
+        leaf_kind kind = leaf_kind::BOX;
+        math::vec3 offset = math::vec3(0.0f);
+        math::quat rotation = math::quat(1.0f, 0.0f, 0.0f, 0.0f);
+    };
+    std::array<planned_leaf, 5> leaves = {};
+    usize leafCount = 0;
+    const auto add = [&](leaf_kind kind, const math::vec3 &offset, const math::quat &rotation) {
+        leaves[leafCount] = planned_leaf{kind, offset, rotation};
+        ++leafCount;
+    };
+    if (plan.box) {
+        add(leaf_kind::BOX, colliders.box->offset, colliders.box->rotation);
+    }
+    if (plan.sphere) {
+        add(leaf_kind::SPHERE, colliders.sphere->offset, math::quat(1.0f, 0.0f, 0.0f, 0.0f));
+    }
+    if (plan.capsule) {
+        add(leaf_kind::CAPSULE, colliders.capsule->offset, colliders.capsule->rotation);
+    }
+    if (plan.convex) {
+        add(leaf_kind::CONVEX, colliders.convex->offset, colliders.convex->rotation);
+    }
+    if (plan.mesh) {
+        add(leaf_kind::MESH, math::vec3(0.0f), math::quat(1.0f, 0.0f, 0.0f, 0.0f));
+    }
+    if (leafCount == 0) {
+        return plan;
+    }
+
+    // As build_shape asks the shape it built: a single leaf at the origin is the shape, anything else a compound.
+    const JPH::Vec3 joltScale = jolt::to_jolt(scale);
+    if (leafCount == 1 && is_identity_placement(leaves[0].offset, leaves[0].rotation)) {
+        plan.scaled = leaf_takes_scale(leaves[0].kind, joltScale);
+        return plan;
+    }
+    if (JPH::ScaleHelpers::IsZeroScale(joltScale)) {
+        plan.scaled = false;
+        return plan;
+    }
+    for (usize index = 0; index < leafCount; ++index) {
+        if (!compound_leaf_takes_scale(leaves[index].kind, leaves[index].rotation, joltScale)) {
+            plan.scaled = false;
+            return plan;
+        }
+    }
+    return plan;
 }
 
 shape_build_result build_shape(const shape_build_input &input, shape_cache &cache) {

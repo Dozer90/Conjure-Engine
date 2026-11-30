@@ -26,16 +26,15 @@ namespace {
     constexpr f32 MIN_CAPSULE_DIMENSION = 0.01f;
 
     /// <summary>
-    /// The capsule of a character with its feet at the origin: Jolt positions a CharacterVirtual at
-    /// its base, so the capsule is lifted by half its total height.
+    /// The capsule of a character with its feet at the origin (character_capsule_of): Jolt positions a
+    /// CharacterVirtual at its base, so the capsule is lifted by half its total height.
     /// </summary>
     [[nodiscard]] JPH::RefConst<JPH::Shape> make_character_shape(const character_controller &controller) {
-        const f32 radius = std::max(std::abs(controller.radius), MIN_CAPSULE_DIMENSION);
-        const f32 halfHeight = std::max(std::abs(controller.height) * 0.5f - radius, MIN_CAPSULE_DIMENSION);
+        const character_capsule shape = character_capsule_of(controller);
         const JPH::RefConst<JPH::Shape> capsule = JPH::RefConst<JPH::Shape>(
-          JPH::CapsuleShapeSettings(halfHeight, radius).Create().Get()
+          JPH::CapsuleShapeSettings(shape.halfHeight, shape.radius).Create().Get()
         );
-        const JPH::Vec3 lift(0.0f, halfHeight + radius, 0.0f);
+        const JPH::Vec3 lift(0.0f, shape.lift, 0.0f);
         return JPH::RefConst<JPH::Shape>(
           JPH::RotatedTranslatedShapeSettings(lift, JPH::Quat::sIdentity(), capsule.GetPtr()).Create().Get()
         );
@@ -65,7 +64,7 @@ namespace {
     }
 
     void fill_settings(JPH::CharacterVirtualSettings &settings, const character_controller &controller, u8 layer) {
-        const f32 radius = std::max(std::abs(controller.radius), MIN_CAPSULE_DIMENSION);
+        const f32 radius = character_capsule_of(controller).radius;
         settings.mShape = make_character_shape(controller);
         settings.mInnerBodyShape = settings.mShape;
         settings.mInnerBodyLayer = jolt::object_layer(layer, motion_type::KINEMATIC);
@@ -75,6 +74,14 @@ namespace {
         settings.mMaxStrength = std::max(controller.maxStrength, 0.0f);
         settings.mCharacterPadding = std::max(controller.padding, 0.0f);
     }
+}
+
+character_capsule character_capsule_of(const character_controller &controller) noexcept {
+    character_capsule capsule = {};
+    capsule.radius = std::max(std::abs(controller.radius), MIN_CAPSULE_DIMENSION);
+    capsule.halfHeight = std::max(std::abs(controller.height) * 0.5f - capsule.radius, MIN_CAPSULE_DIMENSION);
+    capsule.lift = capsule.halfHeight + capsule.radius;
+    return capsule;
 }
 
 bool physics_world::state::create_character(

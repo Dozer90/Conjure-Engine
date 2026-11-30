@@ -2,6 +2,7 @@
 
 #include "physics/collision_mesh_internal.h"
 #include "physics/jolt_conversions.h"
+#include "physics/jolt_runtime.h"
 
 #include "conjure/physics/physics_error.h"
 
@@ -13,6 +14,7 @@
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -230,5 +232,52 @@ core::result<JPH::RefConst<JPH::Shape>> detail::build_convex_shape(const collisi
         return jolt_failure("convex hull", created.GetError());
     }
     return JPH::RefConst<JPH::Shape>(created.Get());
+}
+
+/*===========================================================================*/
+/*===========================================================================*/
+// The outline of a convex hull
+
+core::result<convex_hull_outline> outline_convex_hull(const collision_mesh_asset &mesh, f32 convexRadius) {
+    // Jolt is set up for the call (a caller may hold no physics world or loader), and the shape goes before it does.
+    const jolt_runtime::guard runtime = {};
+    // The radius the shape builder passes (shape_builder.cpp append_convex), so the outline is the hull it collides
+    // with.
+    CONJURE_TRY_ASSIGN(
+      const JPH::RefConst<JPH::Shape> shape,
+      detail::build_convex_shape(mesh, std::max(convexRadius, 0.0f))
+    );
+    if (shape->GetSubType() != JPH::EShapeSubType::ConvexHull) {
+        return core::make_error(physics_error::SHAPE_CREATE_FAILED, "convex hull: Jolt built no convex hull shape");
+    }
+    const JPH::ConvexHullShape &hull = static_cast<const JPH::ConvexHullShape &>(*shape);
+
+    // Jolt keeps the hull's points about its centre of mass; the mesh's space is that centre away.
+    const JPH::Vec3 centre = hull.GetCenterOfMass();
+    convex_hull_outline outline = {};
+    outline.corners.reserve(hull.GetNumPoints());
+    for (JPH::uint point = 0; point < hull.GetNumPoints(); ++point) {
+        outline.corners.push_back(jolt::from_jolt(hull.GetPoint(point) + centre));
+    }
+
+    // Each face's edges, from corner to corner around it; an edge two faces share is kept once.
+    std::vector<JPH::uint> face = {};
+    for (JPH::uint faceIndex = 0; faceIndex < hull.GetNumFaces(); ++faceIndex) {
+        face.resize(hull.GetNumVerticesInFace(faceIndex));
+        const JPH::uint written = hull.GetFaceVertices(
+          faceIndex,
+          static_cast<JPH::uint>(face.size()),
+          face.data()
+        );
+        const usize count = std::min<usize>(written, face.size());
+        for (usize vertex = 0; vertex < count; ++vertex) {
+            const u32 from = static_cast<u32>(face[vertex]);
+            const u32 to = static_cast<u32>(face[(vertex + 1) % count]);
+            outline.edges.push_back({std::min(from, to), std::max(from, to)});
+        }
+    }
+    std::sort(outline.edges.begin(), outline.edges.end());
+    outline.edges.erase(std::unique(outline.edges.begin(), outline.edges.end()), outline.edges.end());
+    return outline;
 }
 }

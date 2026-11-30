@@ -17,6 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
+| [`character_capsule`](character-controller/character-capsule.md) | The capsule a <code><a href="character-controller/character-controller.html">character_controller</a></code> collides with: its radius, the half height of the cylinder between its two half spheres, and how far above the entity&#x27;s origin its centre lies (half its total height, so its feet sit at the origin). The entity&#x27;s position and rotation place it; its scale never applies. |
 | [`character_controller`](character-controller/character-controller.md) | &quot;<code>conjure.physics.<a href="character-controller/character-controller.html">character_controller</a></code>&quot;: a capsule of the given radius and total height whose feet sit at the entity origin. 68 bytes (entity fields are 4-aligned, reflection rule). |
 
 ## Enumerations
@@ -79,6 +80,17 @@ CONJURE_REFLECT_FLAGS(conjure::physics::character_flags, "conjure.physics.charac
 CONJURE_REFLECT_STRUCT(conjure::physics::character_controller, "conjure.physics.character_controller", CONJURE_FIELD(radius, .min = 0.0), CONJURE_FIELD(height, .min = 0.0), CONJURE_FIELD(maxSlopeAngleRadians, .min = 0.0, .max = std::numbers::pi / 2.0, .unit = conjure::core::reflect::field_unit::RADIANS), CONJURE_FIELD(stepHeight, .min = 0.0), CONJURE_FIELD(mass, .min = 0.0), CONJURE_FIELD(maxStrength, .min = 0.0), CONJURE_FIELD(padding, .min = 0.0), CONJURE_FIELD(layer, .min = 0.0, .max = 31.0), CONJURE_FIELD(flags), CONJURE_FIELD(velocity), CONJURE_FIELD(ground, .readOnly = true), CONJURE_FIELD(groundNormal, .readOnly = true), CONJURE_FIELD(groundEntity, .readOnly = true))
 ```
 
+## Functions
+
+### Public
+
+#### `character_capsule_of` {#function-character-capsule-of}
+
+<div class="function-declaration" id="function-character-capsule-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="character-controller/character-capsule.html">character_capsule</a> character_capsule_of(
+    <span class="k">const</span> <a href="character-controller/character-controller.html">character_controller</a> &amp;controller) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The capsule the physics world builds for a character (its CharacterVirtual&#x27;s shape): the radius |radius| and the cylinder&#x27;s half height |height| / 2 - radius, each at least a centimetre, lifted by their sum. An editor draws the character&#x27;s collision volume from it.</p>
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
@@ -128,7 +140,6 @@ CONJURE_REFLECT_STRUCT(conjure::physics::character_controller, "conjure.physics.
 <a id="dependencies"></a>
 <a id="direct-header-dependencies"></a>
 <a id="extension-points"></a>
-<a id="functions"></a>
 <a id="ground_state"></a>
 <a id="ground_statein_air"></a>
 <a id="ground_statenot_supported"></a>

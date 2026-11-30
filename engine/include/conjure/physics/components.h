@@ -1,6 +1,7 @@
 #pragma once
 
 #include "conjure/assets/asset_ref.h"
+#include "conjure/core/api.h"
 #include "conjure/core/enum_flags.h"
 #include "conjure/core/math/glm_types.h"
 #include "conjure/core/reflect/reflect.h"
@@ -147,6 +148,60 @@ namespace conjure::physics {
     static_assert(sizeof(physics_material) == 8, "physics_material is two floats");
     static_assert(std::is_trivially_copyable_v<convex_collider>, "convex_collider must be trivially copyable");
     static_assert(std::is_trivially_copyable_v<mesh_collider>, "mesh_collider must be trivially copyable");
+
+    /// <summary>
+    /// The colliders of one entity, null for a kind it has none of (an entity holds one of each at most).
+    /// </summary>
+    struct collider_set {
+        const box_collider *box = nullptr;
+        const sphere_collider *sphere = nullptr;
+        const capsule_collider *capsule = nullptr;
+        const convex_collider *convex = nullptr;
+        const mesh_collider *mesh = nullptr;
+    };
+
+    /// <summary>
+    /// What the physics world builds of an entity's colliders (14_physics.md 3.3), as its shape builder decides it:
+    /// which colliders become part of the body; whether the body waits for a collision mesh to load (then nothing is
+    /// built); whether it is a trigger (every collider is one); and whether the entity's scale applies to it (true for
+    /// a unit scale; false where a collider cannot carry the scale, so the body is built unscaled).
+    /// </summary>
+    struct collider_body_plan {
+        bool box = false;
+        bool sphere = false;
+        bool capsule = false;
+        bool convex = false;
+        bool mesh = false;
+        bool pending = false;
+        bool isTrigger = false;
+        bool scaled = true;
+
+        /// <summary>
+        /// True when a body is built: no collision mesh is pending and at least one collider is kept.
+        /// </summary>
+        [[nodiscard]] bool builds() const noexcept {
+            return !pending && (box || sphere || capsule || convex || mesh);
+        }
+
+        [[nodiscard]] bool operator==(const collider_body_plan &) const = default;
+    };
+
+    /// <summary>
+    /// What the physics world builds of 'colliders' on a body of 'motion' (a rigid_body's motionType, STATIC without
+    /// one) at the entity's world 'scale', decided without building anything, so an editor draws the body the world
+    /// collides with. A convex or mesh collider without a mesh is left out, and so is a mesh collider on a DYNAMIC
+    /// body; one whose collision mesh is not loaded makes the body pending. With mixed trigger flags the body is no
+    /// trigger. A scale applies when every kept collider can carry it as Jolt's shapes take one: never a zero
+    /// component, a sphere or capsule only uniformly, and a collider turned within the body only by a scale its turn
+    /// keeps axis-aligned. A convex collider whose points make no hull is left out by the world but kept here (the
+    /// plan builds no hull). An entity with a character_controller has no body of its colliders at all
+    /// (character_capsule_of).
+    /// </summary>
+    [[nodiscard]] CONJURE_API collider_body_plan plan_collider_body(
+      const collider_set &colliders,
+      motion_type motion,
+      const math::vec3 &scale
+    ) noexcept;
 }
 
 CONJURE_REFLECT_ENUM(conjure::physics::motion_type, "conjure.physics.motion_type", STATIC, KINEMATIC, DYNAMIC);

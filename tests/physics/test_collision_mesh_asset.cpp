@@ -16,6 +16,7 @@
 #include "conjure/physics/physics_error.h"
 #include "conjure/physics/register.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -580,6 +581,92 @@ TEST_SUITE("physics/collision_mesh_asset") {
             // The authored winding is counter-clockwise seen from above (+y), the face Jolt collides with.
             CHECK(glm::cross(b - a, c - a).y > 0.0f);
         }
+    }
+
+    TEST_CASE("outline_convex_hull - a box off the origin: its eight corners where they lie and its twelve edges") {
+        // Jolt keeps a hull about its centre of mass: the outline is in the mesh's own space all the same.
+        const math::vec3 shift(3.0f, 1.0f, -2.0f);
+        const physics::collision_mesh_asset centred = box_mesh(math::vec3(1.0f, 0.5f, 0.25f));
+        std::vector<math::vec3> positions(centred.positions().begin(), centred.positions().end());
+        for (math::vec3 &position : positions) {
+            position += shift;
+        }
+        const core::result<physics::collision_mesh_asset> box =
+          physics::collision_mesh_asset::from_geometry(positions, centred.indices());
+        CONJURE_REQUIRE_OK(box);
+        const core::result<physics::convex_hull_outline> outline = physics::outline_convex_hull(box.value(), 0.05f);
+        CONJURE_REQUIRE_OK(outline);
+        const std::vector<math::vec3> &corners = outline.value().corners;
+        REQUIRE(corners.size() == 8);
+        for (const math::vec3 &corner : corners) {
+            CAPTURE(corner.x);
+            CAPTURE(corner.y);
+            CAPTURE(corner.z);
+            const math::vec3 local = corner - shift;
+            CHECK(std::abs(local.x) == doctest::Approx(1.0f));
+            CHECK(std::abs(local.y) == doctest::Approx(0.5f));
+            CHECK(std::abs(local.z) == doctest::Approx(0.25f));
+        }
+        // The two triangles of each side make one face: twelve edges, each along one axis, its lower index first.
+        const std::vector<std::array<u32, 2>> &edges = outline.value().edges;
+        REQUIRE(edges.size() == 12);
+        std::array<usize, 3> along = {0, 0, 0};
+        for (const std::array<u32, 2> &edge : edges) {
+            REQUIRE(edge[1] < corners.size());
+            CHECK(edge[0] < edge[1]);
+            const math::vec3 span = glm::abs(corners[edge[1]] - corners[edge[0]]);
+            const usize axis = span.x > 0.01f ? 0 : (span.y > 0.01f ? 1 : 2);
+            ++along[axis];
+            const std::array<f32, 3> lengths = {2.0f, 1.0f, 0.5f};
+            CHECK(span[static_cast<math::vec3::length_type>(axis)] == doctest::Approx(lengths[axis]));
+        }
+        CHECK(along == std::array<usize, 3>{4, 4, 4});
+        CHECK(std::is_sorted(edges.begin(), edges.end()));
+    }
+
+    TEST_CASE("outline_convex_hull - the hull of the points: a dent and a point inside are left out") {
+        // A unit cube whose +z side is pushed in to its centre: the mesh is not convex, its hull is the cube.
+        const physics::collision_mesh_asset cube = box_mesh(math::vec3(0.5f));
+        std::vector<math::vec3> positions(cube.positions().begin(), cube.positions().end());
+        positions.push_back(math::vec3(0.0f));
+        // box_mesh's other five sides, then its +z side as four triangles to the dent, index 8.
+        const std::array<u32, 42> indices = {
+            0, 2, 1, 1, 2, 3,  0, 1, 5, 0, 5, 4,  2, 6, 7, 2, 7, 3,  0, 4, 6, 0, 6, 2,
+            1, 3, 7, 1, 7, 5,  4, 5, 8, 5, 7, 8,  7, 6, 8, 6, 4, 8,
+        };
+        const core::result<physics::collision_mesh_asset> dented =
+          physics::collision_mesh_asset::from_geometry(positions, indices);
+        CONJURE_REQUIRE_OK(dented);
+        const core::result<physics::convex_hull_outline> outline = physics::outline_convex_hull(dented.value(), 0.0f);
+        CONJURE_REQUIRE_OK(outline);
+        CHECK(outline.value().corners.size() == 8);
+        CHECK(outline.value().edges.size() == 12);
+        for (const math::vec3 &corner : outline.value().corners) {
+            CHECK(glm::length(corner) == doctest::Approx(std::sqrt(0.75f)));
+        }
+        // A negative radius counts as none, as the physics world takes it.
+        const core::result<physics::convex_hull_outline> negative = physics::outline_convex_hull(dented.value(), -1.0f);
+        CONJURE_REQUIRE_OK(negative);
+        CHECK(negative.value().edges == outline.value().edges);
+    }
+
+    TEST_CASE("outline_convex_hull - points that make no hull are SHAPE_CREATE_FAILED") {
+        const physics::collision_mesh_asset empty = {};
+        CONJURE_CHECK_ERROR(physics::outline_convex_hull(empty, 0.05f), physics::physics_error::SHAPE_CREATE_FAILED);
+        // A triangle far smaller than Jolt's hull tolerance (a proper triangle to the asset).
+        const std::array<math::vec3, 3> tiny = {
+            math::vec3(0.0f),
+            math::vec3(1.0e-6f, 0.0f, 0.0f),
+            math::vec3(0.0f, 1.0e-6f, 0.0f),
+        };
+        const std::array<u32, 3> one = {0, 1, 2};
+        const core::result<physics::collision_mesh_asset> speck =
+          physics::collision_mesh_asset::from_geometry(tiny, one);
+        CONJURE_REQUIRE_OK(speck);
+        CONJURE_CHECK_ERROR(
+          physics::outline_convex_hull(speck.value(), 0.0f),
+          physics::physics_error::SHAPE_CREATE_FAILED
+        );
     }
 
     TEST_CASE("collision_mesh_asset - the loader builds the Jolt shape on load") {

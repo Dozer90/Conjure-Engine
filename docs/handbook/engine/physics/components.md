@@ -19,6 +19,8 @@ kind: header
 |---|---|
 | [`box_collider`](components/box-collider.md) | Axis-aligned box in entity space. &quot;<code>conjure.physics.<a href="components/box-collider.html">box_collider</a></code>&quot;. |
 | [`capsule_collider`](components/capsule-collider.md) | Capsule along the entity&#x27;s <code>Y</code> axis; total height 2 * (<code>halfHeight</code> + radius). &quot;<code>conjure.physics.<a href="components/capsule-collider.html">capsule_collider</a></code>&quot;. |
+| [`collider_body_plan`](components/collider-body-plan.md) | What the physics world builds of an entity&#x27;s colliders, as its shape builder decides it: which colliders become part of the body; whether the body waits for a collision mesh to load (then nothing is built); whether it is a trigger (every collider is one); and whether the entity&#x27;s scale applies to it (<code>true</code> for a unit scale; <code>false</code> where a collider cannot carry the scale, so the body is built unscaled). |
+| [`collider_set`](components/collider-set.md) | The colliders of one entity, <code>null</code> for a kind it has none of (an entity holds one of each at most). |
 | [`convex_collider`](components/convex-collider.md) | Convex hull of a collision mesh asset. &quot;<code>conjure.physics.<a href="components/convex-collider.html">convex_collider</a></code>&quot;. |
 | [`mesh_collider`](components/mesh-collider.md) | Triangle mesh of a collision mesh asset; <code>STATIC</code> and <code>KINEMATIC</code> bodies only. &quot;<code>conjure.physics.<a href="components/mesh-collider.html">mesh_collider</a></code>&quot;. |
 | [`physics_material`](components/physics-material.md) | Optional surface properties; combined as <code>sqrt(f1 * f2)</code> and <code>max(r1, r2)</code>. &quot;<code>conjure.physics.<a href="components/physics-material.html">physics_material</a></code>&quot;. |
@@ -101,6 +103,19 @@ CONJURE_REFLECT_FLAGS(conjure::physics::rigid_body_flags, "conjure.physics.rigid
 CONJURE_REFLECT_STRUCT(conjure::physics::rigid_body, "conjure.physics.rigid_body", CONJURE_FIELD(motionType), CONJURE_FIELD(layer, .min = 0.0, .max = 31.0), CONJURE_FIELD(flags), CONJURE_FIELD(mass, .min = 0.0), CONJURE_FIELD(linearDamping, .min = 0.0), CONJURE_FIELD(angularDamping, .min = 0.0), CONJURE_FIELD(gravityFactor), CONJURE_FIELD(maxLinearVelocity, .min = 0.0), CONJURE_FIELD(linearVelocity, .readOnly = true), CONJURE_FIELD(angularVelocity, .readOnly = true), CONJURE_FIELD(isSleeping, .readOnly = true))
 ```
 
+## Functions
+
+### Public
+
+#### `plan_collider_body` {#function-plan-collider-body}
+
+<div class="function-declaration" id="function-plan-collider-body-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="components/collider-body-plan.html">collider_body_plan</a> plan_collider_body(
+    <span class="k">const</span> <a href="components/collider-set.html">collider_set</a> &amp;colliders,
+    <a href="components.html#symbol-motion-type">motion_type</a> motion,
+    <span class="k">const</span> <a href="../core/math/glm-types.html#symbol-vec3">math::vec3</a> &amp;scale) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>What the physics world builds of <code>colliders</code> on a body of <code>motion</code> (a <code><a href="components/rigid-body.html">rigid_body</a></code>&#x27;s <code>motionType</code>, <code>STATIC</code> without one) at the entity&#x27;s world <code>scale</code>, decided without building anything, so an editor draws the body the world collides with. <code>A</code> convex or mesh collider without a mesh is left out, and so is a mesh collider on a <code>DYNAMIC</code> body; one whose collision mesh is not loaded makes the body pending. With mixed trigger flags the body is no trigger. <code>A</code> scale applies when every kept collider can carry it as Jolt&#x27;s shapes take one: never a zero component, a sphere or capsule only uniformly, and a collider turned within the body only by a scale its turn keeps axis-aligned. <code>A</code> convex collider whose points make no hull is left out by the world but kept here (the plan builds no hull). An entity with a <code><a href="character-controller/character-controller.html">character_controller</a></code> has no body of its colliders at all (<code>character_capsule_of</code>).</p>
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
@@ -150,7 +165,6 @@ CONJURE_REFLECT_STRUCT(conjure::physics::rigid_body, "conjure.physics.rigid_body
 <a id="dependencies"></a>
 <a id="direct-header-dependencies"></a>
 <a id="extension-points"></a>
-<a id="functions"></a>
 <a id="internals-and-algorithms"></a>
 <a id="mesh_collider"></a>
 <a id="mesh_collideristrigger"></a>

@@ -467,6 +467,53 @@ TEST_SUITE("physics/character_controller") {
         CHECK(fixture.world.has<scene::interpolated_transform>(character));
     }
 
+    TEST_CASE("character_capsule_of - the capsule the world collides with: its radius, cylinder and lift") {
+        // The defaults: radius 0.3, height 1.8, so a cylinder 1.2 tall whose capsule's feet sit at the origin.
+        const physics::character_capsule standard = physics::character_capsule_of({});
+        CHECK(standard.radius == doctest::Approx(0.3f));
+        CHECK(standard.halfHeight == doctest::Approx(0.6f));
+        CHECK(standard.lift == doctest::Approx(0.9f));
+        // Negative dimensions count by their size; a height below the diameter keeps a centimetre of cylinder, and
+        // a radius of nothing a centimetre.
+        physics::character_controller odd = {};
+        odd.radius = -0.5f;
+        odd.height = -3.0f;
+        CHECK(physics::character_capsule_of(odd) == physics::character_capsule{0.5f, 1.0f, 1.5f});
+        odd.radius = 1.0f;
+        odd.height = 1.0f;
+        CHECK(physics::character_capsule_of(odd).halfHeight == doctest::Approx(0.01f));
+        CHECK(physics::character_capsule_of(odd).lift == doctest::Approx(1.01f));
+        odd.radius = 0.0f;
+        CHECK(physics::character_capsule_of(odd).radius == doctest::Approx(0.01f));
+
+        // The world's character is that capsule: a ray along -y from above meets its top at 2 * lift, one along -z
+        // at its middle height meets its side at the radius.
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture fixture(jobs, settings);
+        physics::character_controller tall = {};
+        tall.radius = 0.5f;
+        tall.height = 3.0f;
+        tall.flags = physics::character_flags::NONE;
+        const ecs::entity character = fixture.spawn_character(math::vec3(0.0f, 0.0f, 0.0f), tall);
+        fixture.run_steps(2);
+        const physics::character_capsule capsule = physics::character_capsule_of(tall);
+        math::ray down = {};
+        down.origin = math::vec3(0.0f, 10.0f, 0.0f);
+        down.direction = math::vec3(0.0f, -1.0f, 0.0f);
+        const std::optional<physics::raycast_hit> top = fixture.physics.raycast(down, 20.0f);
+        REQUIRE(top.has_value());
+        CHECK(top->entity == character);
+        CHECK(std::abs((10.0f - top->distance) - 2.0f * capsule.lift) < 0.03f);
+        math::ray across = {};
+        across.origin = math::vec3(0.0f, capsule.lift, 5.0f);
+        across.direction = math::vec3(0.0f, 0.0f, -1.0f);
+        const std::optional<physics::raycast_hit> side = fixture.physics.raycast(across, 20.0f);
+        REQUIRE(side.has_value());
+        CHECK(std::abs((5.0f - side->distance) - capsule.radius) < 0.03f);
+    }
+
     TEST_CASE("character_controller - character_move on a non-character is NOT_A_CHARACTER and drives a character") {
         core::jobs::job_system jobs = {};
         physics_fixture fixture(jobs);

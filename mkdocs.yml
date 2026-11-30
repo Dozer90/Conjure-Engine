@@ -934,14 +934,18 @@ nav:
               # BEGIN GENERATED HEADER NAV
               - "character_controller.h":
                   - handbook/engine/physics/character-controller.md
+                  - "character_capsule": handbook/engine/physics/character-controller/character-capsule.md
                   - "character_controller": handbook/engine/physics/character-controller/character-controller.md
               - "collision_mesh_asset.h":
                   - handbook/engine/physics/collision-mesh-asset.md
                   - "collision_mesh_asset": handbook/engine/physics/collision-mesh-asset/collision-mesh-asset.md
+                  - "convex_hull_outline": handbook/engine/physics/collision-mesh-asset/convex-hull-outline.md
               - "components.h":
                   - handbook/engine/physics/components.md
                   - "box_collider": handbook/engine/physics/components/box-collider.md
                   - "capsule_collider": handbook/engine/physics/components/capsule-collider.md
+                  - "collider_body_plan": handbook/engine/physics/components/collider-body-plan.md
+                  - "collider_set": handbook/engine/physics/components/collider-set.md
                   - "convex_collider": handbook/engine/physics/components/convex-collider.md
                   - "mesh_collider": handbook/engine/physics/components/mesh-collider.md
                   - "physics_material": handbook/engine/physics/components/physics-material.md

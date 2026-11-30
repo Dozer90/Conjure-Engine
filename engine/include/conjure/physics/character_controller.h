@@ -1,5 +1,6 @@
 #pragma once
 
+#include "conjure/core/api.h"
 #include "conjure/core/enum_flags.h"
 #include "conjure/core/math/glm_types.h"
 #include "conjure/core/reflect/reflect.h"
@@ -93,6 +94,26 @@ namespace conjure::physics {
       std::is_trivially_copyable_v<character_controller>,
       "character_controller must be trivially copyable"
     );
+
+    /// <summary>
+    /// The capsule a character_controller collides with: its radius, the half height of the cylinder between its two
+    /// half spheres, and how far above the entity's origin its centre lies (half its total height, so its feet sit at
+    /// the origin). The entity's position and rotation place it; its scale never applies.
+    /// </summary>
+    struct character_capsule {
+        f32 radius = 0.0f;
+        f32 halfHeight = 0.0f;
+        f32 lift = 0.0f;
+
+        [[nodiscard]] bool operator==(const character_capsule &) const = default;
+    };
+
+    /// <summary>
+    /// The capsule the physics world builds for a character (its CharacterVirtual's shape): the radius |radius| and the
+    /// cylinder's half height |height| / 2 - radius, each at least a centimetre, lifted by their sum. An editor draws
+    /// the character's collision volume from it.
+    /// </summary>
+    [[nodiscard]] CONJURE_API character_capsule character_capsule_of(const character_controller &controller) noexcept;
 }
 
 CONJURE_REFLECT_ENUM(conjure::physics::ground_state, "conjure.physics.ground_state",

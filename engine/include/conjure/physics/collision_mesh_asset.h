@@ -7,6 +7,7 @@
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <span>
@@ -129,6 +130,27 @@ namespace conjure::physics {
             /// </summary>
             void set_shapes(std::shared_ptr<const detail::collision_mesh_shapes> shapes) noexcept;
     };
+
+    /// <summary>
+    /// The outline of a convex hull: its corners in the mesh's space and the edges of its faces, each once, as two
+    /// indices into the corners (the lower first, sorted).
+    /// </summary>
+    struct convex_hull_outline {
+        std::vector<math::vec3> corners = {};
+        std::vector<std::array<u32, 2>> edges = {};
+    };
+
+    /// <summary>
+    /// The outline of the hull a convex_collider of 'mesh' with 'convexRadius' collides with, built as the physics
+    /// world builds it (a negative radius counts as 0, as there): the hull of the mesh's points, its coplanar
+    /// triangles merged into one face, a point inside it left out. For an editor's picture of the collider; it builds
+    /// a hull each call. SHAPE_CREATE_FAILED with Jolt's message for points that make no hull (in one plane, too
+    /// few).
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<convex_hull_outline> outline_convex_hull(
+      const collision_mesh_asset &mesh,
+      f32 convexRadius
+    );
 }
 
 CONJURE_DECLARE_ASSET_TYPE(conjure::physics::collision_mesh_asset, "conjure.physics.collision_mesh");
