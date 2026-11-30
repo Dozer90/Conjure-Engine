@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -34,6 +35,10 @@ using namespace conjure;
 using namespace conjure::audio;
 
 namespace {
+    // The wall time a streamed clip of half a second may take to finish beside job-system decoding: generous,
+    // because the bound only stops a broken stream from hanging the run.
+    constexpr std::chrono::milliseconds STREAMING_TIMEOUT = std::chrono::seconds(10);
+
     play_params retained(bool loop = false) {
         play_params params = {};
         params.retain = true;
@@ -1068,14 +1073,8 @@ TEST_SUITE("audio/audio_engine") {
             const core::result<voice_id> voice = engine.play(clip, retained());
             CONJURE_REQUIRE_OK(voice);
             CHECK(engine.is_playing(voice.value()));
-            u32 frames = 0;
-            while (engine.is_playing(voice.value()) && frames < 2000) {
-                engine.update(testing::FRAME_SECONDS);
-                engine.end_frame();
-                ++frames;
-            }
+            const u32 frames = testing::step_until_ended_paced(engine, voice.value(), STREAMING_TIMEOUT, [] {});
             CHECK(frames >= 30);
-            CHECK(frames < 2000);
             CHECK(engine.voice(voice.value())->state == voice_state::FINISHED);
             CHECK(engine.voice(voice.value())->cursorFrames == 24000);
         }
@@ -1381,10 +1380,51 @@ TEST_SUITE("audio/audio_engine") {
             const core::result<voice_id> voice = engine.play(clip, retained());
             CONJURE_REQUIRE_OK(voice);
             engine.seek(voice.value(), 0.25);   // the first decode job may still be writing the ring
+            bool started = false;
+            u64 firstCursor = 0;
+            (void) testing::step_until_ended_paced(engine, voice.value(), STREAMING_TIMEOUT, [&] {
+                if (!started && engine.voice(voice.value())->state == voice_state::PLAYING) {
+                    started = true;
+                    firstCursor = engine.voice(voice.value())->cursorFrames;
+                }
+            });
+            CHECK(started);
+            CHECK(firstCursor >= 12000);
+            CHECK(firstCursor < 24000);
+            CHECK(engine.voice(voice.value())->state == voice_state::FINISHED);
+            CHECK(engine.voice(voice.value())->cursorFrames == 24000);
+        }
+        jobs.stop();
+    }
+
+    TEST_CASE("regression - audio review 5 a streamed seek right after a primed play resumes at the target") {
+        // The interleaving the paced case above meets only under load, made certain: with no workers
+        // every decode job runs inline, so the first chunk is in the ring before play() returns and the
+        // voice starts from frame 0. The seek then pauses it, refills the ring from frame 12000 and sends
+        // SEEK with RESUME. The update that reports PLAYING again must report the target, not the cursor
+        // the mixer published before it applied that SEEK, and nothing from frame 0 may be heard.
+        testing::log_capture logs = {};
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc desc = {};
+        desc.workerCount = 0;
+        CONJURE_REQUIRE_OK(jobs.start(desc));
+        const audio_clip streamed = streamed_clip(0.5);
+        std::vector<f32> heard = {};
+        {
+            audio_settings settings = testing::null_settings();
+            settings.jobs = &jobs;
+            audio_engine engine(settings);
+            null_backend &backend = *engine.null_backend_instance();
+            backend.set_capture_frames(60 * testing::FRAME_FRAMES);
+            const core::result<voice_id> voice = engine.play(streamed, retained());
+            CONJURE_REQUIRE_OK(voice);
+            REQUIRE(engine.voice(voice.value())->state == voice_state::PLAYING);   // primed inside play()
+            REQUIRE(engine.voice(voice.value())->cursorFrames == 0);
+            engine.seek(voice.value(), 0.25);
             u32 frames = 0;
             bool started = false;
             u64 firstCursor = 0;
-            while (engine.is_playing(voice.value()) && frames < 2000) {
+            while (engine.is_playing(voice.value()) && frames < 60) {
                 engine.update(testing::FRAME_SECONDS);
                 engine.end_frame();
                 ++frames;
@@ -1394,13 +1434,76 @@ TEST_SUITE("audio/audio_engine") {
                 }
             }
             CHECK(started);
-            CHECK(firstCursor >= 12000);
-            CHECK(firstCursor < 24000);
-            CHECK(frames < 2000);
+            CHECK(firstCursor == 12000);
             CHECK(engine.voice(voice.value())->state == voice_state::FINISHED);
             CHECK(engine.voice(voice.value())->cursorFrames == 24000);
+            CHECK(engine.stats().underruns == 0);
+            heard.assign(backend.captured().begin(), backend.captured().end());
         }
         jobs.stop();
+
+        audio_engine pcmEngine(testing::null_settings());
+        play_params params = retained();
+        params.startSeconds = 0.25;
+        const core::result<voice_id> pcmVoice = pcmEngine.play(pcm_clip_of(streamed), params);
+        CONJURE_REQUIRE_OK(pcmVoice);
+        const std::vector<f32> reference = render_whole(pcmEngine, pcmVoice.value(), 60);
+
+        // The first update renders PLAY and PAUSE together (silence); the voice resumes at the second.
+        const usize pausedSamples = static_cast<usize>(testing::FRAME_FRAMES) * MIX_CHANNELS;
+        const usize tailSamples = static_cast<usize>(12000) * MIX_CHANNELS;
+        REQUIRE(heard.size() >= pausedSamples + tailSamples);
+        REQUIRE(reference.size() >= tailSamples);
+        CHECK(testing::peak_of(reference) > 0.3f);
+        usize leaked = 0;
+        for (usize index = 0; index < pausedSamples; ++index) {
+            if (heard[index] != 0.0f) {
+                ++leaked;
+            }
+        }
+        CHECK(leaked == 0);
+        usize mismatches = 0;
+        for (usize index = 0; index < tailSamples; ++index) {
+            if (heard[pausedSamples + index] != reference[index]) {
+                ++mismatches;
+            }
+        }
+        CHECK(mismatches == 0);
+    }
+
+    TEST_CASE("regression - audio review 5 voice() reports a PCM seek target before the mixer applies it") {
+        testing::log_capture logs = {};
+        audio_engine engine(testing::null_settings());
+        const core::result<voice_id> voice = engine.play(testing::make_sine_pcm(440.0, 1.0), retained());
+        CONJURE_REQUIRE_OK(voice);
+        testing::step_frames(engine, 2);
+        REQUIRE(engine.voice(voice.value())->cursorFrames == 1600);
+        engine.seek(voice.value(), 0.5);
+        CHECK(engine.voice(voice.value())->cursorFrames == 24000);   // the SEEK is still in the command ring
+        testing::step_frames(engine, 1);
+        CHECK(engine.voice(voice.value())->cursorFrames == 24000 + 800);
+    }
+
+    TEST_CASE("regression - audio review 5 stop during a pending streamed seek stays stopping") {
+        // The mixer applies the seek's PAUSE but not yet the STOP behind it (a device thread between
+        // the two commands), then an update without a block runs the seek state machine: it must
+        // drop the seek instead of resetting the ring and resuming a voice that is stopping.
+        testing::log_capture logs = {};
+        audio_engine engine(testing::null_settings());
+        const core::result<voice_id> voice = engine.play(streamed_clip(0.5), retained());
+        CONJURE_REQUIRE_OK(voice);
+        testing::step_frames(engine, 1);
+        REQUIRE(engine.voice(voice.value())->state == voice_state::PLAYING);
+        engine.seek(voice.value(), 0.25);
+        engine.null_backend_instance()->render_frames(16);
+        engine.stop(voice.value());
+        REQUIRE(engine.voice(voice.value())->state == voice_state::STOPPING);
+        engine.update(0.0f);   // drains PAUSED; renders nothing, so the STOP is still in the ring
+        engine.end_frame();
+        CHECK(engine.voice(voice.value())->state == voice_state::STOPPING);
+        testing::step_frames(engine, 1);   // the STOP reaches a paused voice: it ends at once
+        CHECK(engine.voice(voice.value())->state == voice_state::STOPPED);
+        CHECK(engine.voice(voice.value())->cursorFrames < 12000);
     }
 
     TEST_CASE("regression - audio review 5 pause and seek in the same frame reset the stream after the mixer paused") {

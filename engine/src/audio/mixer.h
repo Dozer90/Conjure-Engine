@@ -30,11 +30,17 @@ namespace conjure::audio {
     /// it stores the new generation (release). A reader that loads generation (acquire) and finds
     /// the occupant it expects therefore also sees that occupant's state and cursor, never the
     /// previous occupant's FINISHED / STOPPED. Readers compare the generation first for this reason.
+    ///
+    /// SEEK stores the published cursor before it bumps seeksApplied (release). The main thread counts
+    /// the SEEKs it sends to the occupant, so a reader that finds seeksApplied caught up with that count
+    /// (acquire) knows the published cursor is past the last seek; until then the cursor still reports
+    /// where the voice stood before it, and the main thread's own record of the target is the truth.
     /// </summary>
     struct mixer_voice {
         std::atomic<u8> state = static_cast<u8>(voice_state::FREE);
         std::atomic<u64> publishedCursor = 0;       // integer cursor after the last block
         std::atomic<u32> generation = 0;            // of the occupant that PLAY installed; stored last
+        std::atomic<u32> seeksApplied = 0;          // SEEKs applied to this occupant; PLAY zeroes it
         const f32 *samples = nullptr;               // PCM storage (interleaved)
         stream_ring *stream = nullptr;              // STREAMED storage
         u64 clipFrames = 0;
@@ -156,6 +162,14 @@ namespace conjure::audio {
             /// </summary>
             [[nodiscard]] u32 slot_generation(u32 index) const noexcept {
                 return mVoices[index].generation.load(std::memory_order_acquire);
+            }
+
+            /// <summary>
+            /// How many SEEK commands the slot's current occupant has applied (atomic, wraps). Compare the
+            /// generation first: the count restarts at zero with every PLAY.
+            /// </summary>
+            [[nodiscard]] u32 slot_seeks_applied(u32 index) const noexcept {
+                return mVoices[index].seeksApplied.load(std::memory_order_acquire);
             }
 
             [[nodiscard]] f32 group_gain(u32 index) const noexcept {

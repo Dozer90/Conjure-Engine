@@ -9,6 +9,7 @@
     },
     "forbidden_in_tests": {
         "tests/support/src/test_main.cpp": "the one place that reads CONJURE_TEST_* environment variables (08_testing.md 5.1)",
+        "tests/audio/audio_test_support.h": "step_until_ended_paced paces a frame loop beside streamed-clip decode jobs on job-system workers: a millisecond between frames, as a real frame loop leaves, and a steady_clock deadline so a broken stream fails instead of hanging (a frame count is no bound: a spinning loop starves the workers on a loaded machine)",
         "tests/core/containers/test_flat_hash_map.cpp": "concurrent-reader case; the area sits below core::jobs in the dependency order (10_core.md C2), so its thread-safety contract is exercised with raw std::thread instead of dedicated_thread",
         "tests/core/containers/test_slot_map.cpp": "concurrent-reader case; the area sits below core::jobs in the dependency order (10_core.md C2), so its thread-safety contract is exercised with raw std::thread instead of dedicated_thread",
         "tests/core/foundation/test_log.cpp": "logging from several threads and log_message timestamps; the area sits below core::jobs in the dependency order (10_core.md C2), so its thread-safety contract is exercised with raw std::thread instead of dedicated_thread",

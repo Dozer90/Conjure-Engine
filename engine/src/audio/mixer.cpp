@@ -197,6 +197,9 @@ void mixer::apply_command(const voice_command &command) noexcept {
                 voice.heldLast = false;
                 voice.streamFrac = 0.0;
             }
+            // Counted even when there is nothing to move, after the cursor (see mixer_voice): the main
+            // thread counts every SEEK it sends to this occupant.
+            voice.seeksApplied.fetch_add(1, std::memory_order_release);
             return;
         case command_kind::SET_GROUP:
             voice.groupIndex = static_cast<u8>(command.groupIndex < MAX_GROUPS ? command.groupIndex : 0);
@@ -242,6 +245,7 @@ void mixer::apply_play(mixer_voice &voice, const voice_command &command) noexcep
     const u64 startFrame = voice.clipFrames > 0 ? std::min(play.startFrame, voice.clipFrames - 1) : 0;
     voice.cursor = static_cast<f64>(startFrame);
     voice.publishedCursor.store(startFrame, std::memory_order_relaxed);
+    voice.seeksApplied.store(0, std::memory_order_relaxed);
 
     set_state(voice, play.startPaused ? voice_state::PAUSED : voice_state::PLAYING);
     voice.generation.store(command.generation, std::memory_order_release);

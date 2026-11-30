@@ -85,6 +85,7 @@ namespace conjure::audio::detail {
         bool userPaused = false;
         seek_phase seekPhase = seek_phase::NONE;
         u64 seekFrame = 0;
+        u32 seeksSent = 0;                   // SEEKs pushed to the current mixer occupant (mixer_voice::seeksApplied)
         f32 lastGain = -1.0f;
         f32 lastPan = 0.0f;
         f64 lastStep = 0.0;
@@ -104,6 +105,7 @@ namespace conjure::audio::detail {
         voice_info info = {};
         u32 mixerIndex = INVALID_INDEX;
         u32 mixerGeneration = 0;
+        u32 seeksSent = 0;
         bool hasMixerSlot = false;
     };
 
@@ -216,6 +218,34 @@ struct conjure::audio::detail::audio_engine_helpers {
         return command;
     }
 
+    /// <summary>
+    /// Sends SEEK to the voice's mixer occupant, records the target as the reported cursor and
+    /// publishes the mirror. The count lets readers tell when the mixer's published cursor has caught
+    /// up (seek_landed). The mirror goes out here, before any later state change: voice() loads the
+    /// state (acquire) before the snapshot, so a reader that sees a state stored after this call
+    /// (PLAYING on the RESUME that follows a streamed seek) also sees this count and target, and
+    /// never pairs that state with the pre-seek count, which the mixer has already caught up with.
+    /// </summary>
+    static void push_seek(engine_state &state, voice_entry &entry, u64 frame) {
+        voice_slot &slot = entry.slot;
+        voice_command command = voice_message(slot, command_kind::SEEK);
+        command.payload.frame = frame;
+        push_command(state, command);
+        ++slot.seeksSent;
+        slot.info.cursorFrames = frame;
+        publish_mirror(entry);
+    }
+
+    /// <summary>
+    /// True once the mixer slot has applied every SEEK of 'seeksSent' (wrap-safe), so its published
+    /// cursor is past the last seek. Until then it still reports where the voice stood before the
+    /// seek, and the main thread's cursor (the target) is the one to report. A count ahead of
+    /// 'seeksSent' only means the caller holds an older snapshot. Compare the generation first.
+    /// </summary>
+    [[nodiscard]] static bool seek_landed(const engine_state &state, u32 mixerIndex, u32 seeksSent) noexcept {
+        return static_cast<i32>(state.mix.slot_seeks_applied(mixerIndex) - seeksSent) >= 0;
+    }
+
     /*-----------------------------------------------------------------------*/
     // Voice table
 
@@ -288,6 +318,7 @@ struct conjure::audio::detail::audio_engine_helpers {
         entry.mirror.info = entry.slot.info;
         entry.mirror.mixerIndex = entry.slot.mixerIndex;
         entry.mirror.mixerGeneration = entry.slot.mixerGeneration;
+        entry.mirror.seeksSent = entry.slot.seeksSent;
         entry.mirror.hasMixerSlot = entry.slot.hasMixerSlot;
         entry.mirrorSequence.store(sequence + 2, std::memory_order_release);
     }
@@ -551,6 +582,7 @@ struct conjure::audio::detail::audio_engine_helpers {
         state.slotOwner[mixerIndex] = entryIndex;
         slot.mixerIndex = mixerIndex;
         slot.mixerGeneration = generation;
+        slot.seeksSent = 0;                  // the mixer zeroes its count on PLAY
         slot.hasMixerSlot = true;
         slot.awaitingSlot = false;
 
@@ -691,7 +723,11 @@ struct conjure::audio::detail::audio_engine_helpers {
                 on_voice_ended(state, owner, mixerState, state.mix.slot_cursor(mixerIndex));
                 continue;
             }
-            entry.slot.info.cursorFrames = state.mix.slot_cursor(mixerIndex);
+            // A SEEK still waiting in the ring leaves the slot's cursor before the target, which is
+            // what the mirror holds already.
+            if (seek_landed(state, mixerIndex, entry.slot.seeksSent)) {
+                entry.slot.info.cursorFrames = state.mix.slot_cursor(mixerIndex);
+            }
             if (entry.slot.info.state == voice_state::PRIMING && mixerState == voice_state::PLAYING) {
                 set_mirror_state(entry, voice_state::PLAYING);
             }
@@ -766,6 +802,14 @@ struct conjure::audio::detail::audio_engine_helpers {
             if (!entry.live) {
                 continue;
             }
+            const bool ending = slot.info.state == voice_state::STOPPING || is_terminal_state(slot.info.state);
+            if (ending && slot.seekPhase != seek_phase::NONE) {
+                // stop() or a steal after the seek: the voice ends where it stands (the mixer ends a
+                // paused voice at once), so the seek is dropped. Resetting the ring and sending SEEK
+                // with RESUME now would report a stopping voice PLAYING again.
+                slot.seekPhase = seek_phase::NONE;
+                continue;
+            }
 
             const bool awaitingReset =
               slot.seekPhase == seek_phase::WAIT_PAUSE || slot.seekPhase == seek_phase::WAIT_RESET;
@@ -800,10 +844,7 @@ struct conjure::audio::detail::audio_engine_helpers {
             }
 
             if (slot.seekPhase == seek_phase::WAIT_PRIME && stream_primed(stream)) {
-                voice_command seekCommand = voice_message(slot, command_kind::SEEK);
-                seekCommand.payload.frame = slot.seekFrame;
-                push_command(state, seekCommand);
-                slot.info.cursorFrames = seekCommand.payload.frame;
+                push_seek(state, entry, slot.seekFrame);
                 if (!slot.userPaused) {
                     push_command(state, voice_message(slot, command_kind::RESUME));
                     set_mirror_state(entry, voice_state::PLAYING);
@@ -1819,11 +1860,7 @@ void audio_engine::seek(voice_id voice, f64 seconds) {
         slot.params.startSeconds = seconds;
         return;
     }
-    voice_command command = helpers::voice_message(slot, command_kind::SEEK);
-    command.payload.frame = frame;
-    helpers::push_command(engine, command);
-    slot.info.cursorFrames = frame;
-    helpers::publish_mirror(*entry);
+    helpers::push_seek(engine, *entry, frame);
 }
 
 bool audio_engine::is_valid(voice_id voice) const noexcept {
@@ -1855,15 +1892,22 @@ std::optional<voice_info> audio_engine::voice(voice_id voice) const noexcept {
         return std::nullopt;
     }
     const voice_entry &entry = mState->voices[voice.key.index];
+    // The state first: the main thread publishes the snapshot before it stores a state that depends
+    // on it (push_seek), so the snapshot read after this load is at least that new.
+    const voice_state voiceState = static_cast<voice_state>(entry.state.load(std::memory_order_acquire));
     const voice_mirror mirror = helpers::read_mirror(entry);
     if (entry.generation.load(std::memory_order_acquire) != voice.key.generation) {
         return std::nullopt;   // released while the snapshot was taken
     }
     voice_info info = mirror.info;
-    info.state = static_cast<voice_state>(entry.state.load(std::memory_order_acquire));
+    info.state = voiceState;
+    // The mixer's cursor is live, but it lags a PLAY or SEEK still travelling through the command
+    // ring; until the slot has applied both, the snapshot's cursor (the start or seek target) is
+    // the one that matches the reported state.
     const bool mixerOwnsCursor = mirror.hasMixerSlot && mirror.mixerIndex < MAX_VOICES
       && !is_terminal_state(info.state)
-      && mState->mix.slot_generation(mirror.mixerIndex) == mirror.mixerGeneration;
+      && mState->mix.slot_generation(mirror.mixerIndex) == mirror.mixerGeneration
+      && helpers::seek_landed(*mState, mirror.mixerIndex, mirror.seeksSent);
     if (mixerOwnsCursor) {
         info.cursorFrames = mState->mix.slot_cursor(mirror.mixerIndex);
     }

@@ -229,7 +229,7 @@ class CONJURE_API audio_engine
     <a href="../voice/voice-id.html">voice_id</a> voice,
     <a href="../../core/types.html#symbol-f64">f64</a> seconds);</code></pre></div>
 
-<p>Moves the cursor to <code>seconds</code> (clamped to the clip length). <code>A</code> <code>PCM</code> voice jumps at the next block; a streamed voice pauses, refills its ring from the new position and resumes a few frames later (a later seek before that lands retargets it). When the decoder cannot reach the position, the voice continues from where its decoder stands and <code><a href="#function-voice-1">voice</a>()</code> reports that frame. No-op on a stale or ended voice.</p>
+<p>Moves the cursor to <code>seconds</code> (clamped to the clip length). <code>A</code> <code>PCM</code> voice already in the mixer jumps at the next block and <code><a href="#function-voice-1">voice</a>()</code> reports the target at once; a streamed voice pauses, refills its ring from the new position and resumes a few frames later (a later seek before that lands retargets it), and <code><a href="#function-voice-1">voice</a>()</code> reports the target once the ring is reset and the seek sent to the mixer. <code>A</code> <code><a href="#function-stop-1">stop</a>()</code> before that drops the seek. When the decoder cannot reach the position, the voice continues from where its decoder stands and <code><a href="#function-voice-1">voice</a>()</code> reports that frame. No-op on a stale, stopping or ended voice.</p>
 
 #### `select_device` {#function-select-device}
 
@@ -394,7 +394,7 @@ class CONJURE_API audio_engine
 <div class="function-declaration" id="function-voice-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../voice/voice-info.html">voice_info</a>&gt; voice(
     <a href="../voice/voice-id.html">voice_id</a> voice) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The voice&#x27;s mirror, or nullopt for an invalid id. Any thread: state and cursor come from atomics the mixer writes; the other fields are a snapshot the main thread publishes (seqlock) whenever <code><a href="#function-play-1">play</a>()</code>, a setter or <code><a href="#function-update-1">update</a>()</code> changes them.</p>
+<p>The voice&#x27;s mirror, or nullopt for an invalid id. Any thread: state and cursor come from atomics the mixer writes (the cursor once the mixer has applied the voice&#x27;s last <code>PLAY</code> and seek, the start or seek target until then); the other fields are a snapshot the main thread publishes (seqlock) whenever <code><a href="#function-play-1">play</a>()</code>, a setter or <code><a href="#function-update-1">update</a>()</code> changes them.</p>
 
 <!-- doc-content:notes:start -->
 

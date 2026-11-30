@@ -439,6 +439,37 @@ TEST_SUITE("audio/mixer") {
         CHECK(events[0].frame == 1000);
     }
 
+    TEST_CASE("regression - audio review 5 SEEK counts per occupant once the cursor has moved") {
+        // The engine reports its own seek target until slot_seeks_applied() catches up with the SEEKs it
+        // sent, so the count must cover exactly the SEEKs this occupant applied: stale ones do not count
+        // and PLAY starts it again.
+        mixer mix(48000);
+        const std::shared_ptr<const pcm_buffer> pcm = testing::make_sine_pcm(440.0, 1.0);
+        REQUIRE(mix.commands().try_push(play_command(*pcm, 0, 1)));
+        static_cast<void>(render(mix, 16));
+        CHECK(mix.slot_seeks_applied(0) == 0);
+
+        voice_command seek = simple_command(command_kind::SEEK, 0, 1);
+        seek.payload.frame = 24000;
+        REQUIRE(mix.commands().try_push(seek));
+        CHECK(mix.slot_seeks_applied(0) == 0);   // still in the ring
+        static_cast<void>(render(mix, 16));
+        CHECK(mix.slot_seeks_applied(0) == 1);
+        CHECK(mix.slot_cursor(0) == 24016);
+
+        voice_command staleSeek = simple_command(command_kind::SEEK, 0, 7);
+        staleSeek.payload.frame = 100;
+        REQUIRE(mix.commands().try_push(staleSeek));
+        static_cast<void>(render(mix, 16));
+        CHECK(mix.slot_seeks_applied(0) == 1);
+        CHECK(mix.slot_cursor(0) == 24032);
+
+        REQUIRE(mix.commands().try_push(play_command(*pcm, 0, 2)));
+        static_cast<void>(render(mix, 16));
+        CHECK(mix.slot_generation(0) == 2);
+        CHECK(mix.slot_seeks_applied(0) == 0);
+    }
+
     TEST_CASE("mixer - render allocates nothing") {
         mixer mix(48000);
         const std::shared_ptr<const pcm_buffer> pcm = testing::make_sine_pcm(440.0, 1.0, 0.1f, 2);

@@ -5,6 +5,9 @@
 
 #include "conjure/core/types.h"
 
+#include <chrono>
+#include <thread>
+
 // Shared helpers of the engine-level audio tests: a null-backend settings block and frame stepping.
 
 namespace conjure::testing {
@@ -44,6 +47,31 @@ namespace conjure::testing {
             engine.update(FRAME_SECONDS);
             engine.end_frame();
             ++frames;
+        }
+        return frames;
+    }
+
+    /// <summary>
+    /// Runs frames until the voice is no longer playing or 'timeout' of wall time passed, calling 'onFrame' after
+    /// each one; returns the count. A streamed clip decodes on job-system workers, and a loop that spins can outrun
+    /// them on a loaded machine and starve the voice for any number of frames, so this loop sleeps a millisecond
+    /// between frames the way a real frame loop leaves time, and is bounded by time rather than by a frame count.
+    /// </summary>
+    template <typename OnFrame>
+    inline u32 step_until_ended_paced(
+      audio::audio_engine &engine,
+      audio::voice_id voice,
+      std::chrono::milliseconds timeout,
+      OnFrame &&onFrame
+    ) {
+        const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + timeout;
+        u32 frames = 0;
+        while (engine.is_playing(voice) && std::chrono::steady_clock::now() < deadline) {
+            engine.update(FRAME_SECONDS);
+            engine.end_frame();
+            ++frames;
+            onFrame();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         return frames;
     }

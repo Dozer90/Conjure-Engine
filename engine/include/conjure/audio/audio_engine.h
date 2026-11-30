@@ -321,11 +321,13 @@ namespace conjure::audio {
             void apply_source(voice_id voice, const audio_source &source, group_id group);
 
             /// <summary>
-            /// Moves the cursor to 'seconds' (clamped to the clip length). A PCM voice jumps at the
-            /// next block; a streamed voice pauses, refills its ring from the new position and
-            /// resumes a few frames later (a later seek before that lands retargets it). When the
+            /// Moves the cursor to 'seconds' (clamped to the clip length). A PCM voice already in the
+            /// mixer jumps at the next block and voice() reports the target at once; a streamed voice
+            /// pauses, refills its ring from the new position and resumes a few frames later (a later
+            /// seek before that lands retargets it), and voice() reports the target once the ring is
+            /// reset and the seek sent to the mixer. A stop() before that drops the seek. When the
             /// decoder cannot reach the position, the voice continues from where its decoder stands
-            /// and voice() reports that frame. No-op on a stale or ended voice.
+            /// and voice() reports that frame. No-op on a stale, stopping or ended voice.
             /// </summary>
             void seek(voice_id voice, f64 seconds);
 
@@ -342,8 +344,9 @@ namespace conjure::audio {
 
             /// <summary>
             /// The voice's mirror, or nullopt for an invalid id. Any thread: state and cursor come
-            /// from atomics the mixer writes; the other fields are a snapshot the main thread
-            /// publishes (seqlock) whenever play(), a setter or update() changes them.
+            /// from atomics the mixer writes (the cursor once the mixer has applied the voice's last
+            /// PLAY and seek, the start or seek target until then); the other fields are a snapshot
+            /// the main thread publishes (seqlock) whenever play(), a setter or update() changes them.
             /// </summary>
             [[nodiscard]] std::optional<voice_info> voice(voice_id voice) const noexcept;
 
