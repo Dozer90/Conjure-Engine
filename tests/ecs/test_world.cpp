@@ -142,7 +142,9 @@ TEST_SUITE("ecs/world") {
         commands.remove<position>(created.value());
         CHECK(world.flush(commands).applied == 1);
         CHECK(world.version() > afterAdd);
-        CHECK(world.bump_version() == world.version());
+        // Two statements: the operands of == are evaluated in an unspecified order (GCC reads version() first).
+        const u64 bumped = world.bump_version();
+        CHECK(bumped == world.version());
     }
 
     TEST_CASE("world - create_query and archetypes expose the storage") {
