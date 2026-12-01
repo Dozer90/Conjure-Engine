@@ -240,6 +240,9 @@ namespace {
         options.projectPath = mProject.path();
         options.timeoutSeconds = REPLY_TIMEOUT_SECONDS;
         options.recordRecentProjects = false;
+        // The scratch project is the benchmark's own: answered for this editor only, as --trust-project does. No
+        // trust store is named, so nothing is remembered anywhere (04_editor.md D27).
+        options.trustProject = true;
         const core::result<void> initialised = mApplication.initialise(options, {});
         if (!initialised.has_value()) {
             note_problem("the headless editor did not start: " + initialised.get_error().to_string());
