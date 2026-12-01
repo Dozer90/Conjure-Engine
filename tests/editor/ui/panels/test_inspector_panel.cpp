@@ -85,8 +85,10 @@ namespace {
     constexpr std::string_view SPRITE = "conjure.renderer.sprite";
     constexpr std::string_view LAYER = "conjure.scene.layer";
     constexpr std::string_view MIXER = "test.inspector_mixer";
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     constexpr std::string_view SCRIPT = "conjure.scripting.script_component";
     constexpr std::string_view SCRIPT_SECTION = "conjure.scripting.script_component[0]";
+#endif
     constexpr std::string_view POSITION_PATH = "conjure.scene.local_transform.position";
 
     /// <summary>
@@ -305,6 +307,7 @@ namespace {
         CONJURE_REQUIRE_OK(components->register_component<inspector_test::mixer>());
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     /// <summary>
     /// Makes a script class with integer fields known to the runtime, so play mode runs live instances of it.
     /// </summary>
@@ -332,6 +335,7 @@ namespace {
         CONJURE_REQUIRE_OK(classes.stage_class(std::move(type)));
         classes.commit_staging();
     }
+#endif
 
     void move_to(editor_test::headless_editor &editor, const std::string &guid, f32 x, f32 y, f32 z) {
         (void) editor.ok(
@@ -429,6 +433,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         const std::string guid = editor.create_entity("Inspected");
         (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "sprite"}}));
         (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "camera"}}));
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         (void) editor.ok(
           "script.attach",
           core::json::object({
@@ -439,6 +444,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         );
         register_script_class(editor, "Game.Tuned", {"speed"});
         (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Tuned"}}));
+#endif
         select(editor, guid);
         const u64 revision = editor.context().revision();
         draw(editor, panel, scope);
@@ -448,6 +454,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(text_of(*section_of(TRANSFORM)) == "Transform");
         REQUIRE(section_of(SPRITE) != nullptr);
         CHECK(text_of(*section_of(SPRITE)) == "Sprite");
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         // A class the runtime does not know has no name in the component (its hash alone): the component's title.
         REQUIRE(section_of(SCRIPT_SECTION) != nullptr);
         CHECK(text_of(*section_of(SCRIPT_SECTION)) == "Script");
@@ -461,6 +468,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(text_of(*tag) == "Game");
         CHECK(tag->role == kit::type_role::MONO);
         CHECK(tag->text == kit::colour_token::ACCENT);
+#endif
         // Drawing never edits: the revision stays.
         CHECK(editor.context().revision() == revision);
         (void) editor.ok("entity.destroy", core::json::object({{"entity", guid}}));
@@ -1298,6 +1306,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         (void) editor.ok("play.stop");
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("inspector_panel - a running script shows no dot until play changes one of its fields") {
         editor_test::headless_editor editor = {};
         register_script_class(editor, "Game.Tuned", {"speed", "count"});
@@ -1357,7 +1366,9 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(inside(kit::widget_kind::DOT, row_in(SCRIPT_SECTION, other)->bounds) == nullptr);
         (void) editor.ok("play.stop");
     }
+#endif
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("inspector_panel - a script's section shows its fields alone, each with its pin, and pins its values") {
         editor_test::headless_editor editor = {};
         register_script_class(editor, "Game.Tuned", {"speed"});
@@ -1396,7 +1407,9 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(pins(editor).empty());
         (void) editor.ok("play.stop");
     }
+#endif
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("inspector_panel - a script's Remove removes that script alone, and the component with the last") {
         editor_test::headless_editor editor = {};
         register_script_class(editor, "Game.First", {"speed"});
@@ -1426,7 +1439,9 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         click_menu_item(editor, panel, scope, inspector_panel::REMOVE_ITEM);
         CHECK_FALSE(has_component(editor, guid, SCRIPT));
     }
+#endif
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("inspector_panel - a script section's Copy as JSON copies that script alone, as a one-script component") {
         editor_test::headless_editor editor = {};
         register_script_class(editor, "Game.Mover", {"speed"});
@@ -1471,6 +1486,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         REQUIRE(first.value().root()["scripts"].size() == 1);
         CHECK(first.value().root()["scripts"][0]["class"].as_string() == "Game.Tuned");
     }
+#endif
 
     TEST_CASE("inspector_panel - the guid, parent and disabled components have no pins") {
         editor_test::headless_editor editor = {};
@@ -1804,6 +1820,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(editor.scene().layer_of(editor.scene().find_guid(uuid_of(guid))) == 2);
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("regression - phase4a data-3 a script attached in play dots its rows, a field-less one its open header") {
         editor_test::headless_editor editor = {};
         register_script_class(editor, "Game.Mover", {"speed"});
@@ -1849,6 +1866,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(inside(kit::widget_kind::DOT, section_of(THIRD)->bounds) != nullptr);
         (void) editor.ok("play.stop");
     }
+#endif
 
     /*-----------------------------------------------------------------------*/
     // Editing
@@ -2172,9 +2190,13 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
 
     TEST_CASE("inspector_panel - reveal_pin lights a component pin's header, an entity pin's block, a script's row") {
         editor_test::headless_editor editor = {};
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         register_script_class(editor, "Game.Tuned", {"speed"});
+#endif
         const std::string guid = editor.create_entity("Thing");
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Tuned"}}));
+#endif
         select(editor, guid);
         property_drawer_registry drawers = {};
         inspector_panel panel(drawers);
@@ -2201,6 +2223,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             const theme_colour band = uiKit.kit().tokens().colour(kit::colour_token::PERSIST_SOFT);
             CHECK(kit_test::count_vertices(*content_window()->DrawList, band) > 0);
         }
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         SUBCASE("a script's field: its row in the script's section") {
             (void) editor.ok(
               "play.persist",
@@ -2223,6 +2246,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             draw(editor, panel, scope);
             CHECK(panel.reveal().highlighted() == section_of(SCRIPT_SECTION)->id);
         }
+#endif
         (void) editor.ok("play.stop");
     }
 
@@ -2253,11 +2277,13 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
     TEST_CASE("inspector_panel - section_key is the registered name, a script entry's its index") {
         CHECK(inspector_panel::section_key(TRANSFORM, "/position") == TRANSFORM);
         CHECK(inspector_panel::section_key(TRANSFORM, "") == TRANSFORM);
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         CHECK(inspector_panel::section_key(SCRIPT, "/scripts/2/fields/speed") == std::string(SCRIPT) + "[2]");
         CHECK(inspector_panel::section_key(SCRIPT, "/scripts/12") == std::string(SCRIPT) + "[12]");
         // Outside every entry (the component, a malformed pointer): the first.
         CHECK(inspector_panel::section_key(SCRIPT, "") == SCRIPT_SECTION);
         CHECK(inspector_panel::section_key(SCRIPT, "/scripts/x/fields") == SCRIPT_SECTION);
+#endif
     }
 
     /*-----------------------------------------------------------------------*/
@@ -2267,13 +2293,17 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
       "[kit_conformance]") {
         editor_test::headless_editor editor = {};
         register_mixer(editor);
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         register_script_class(editor, "Game.Tuned", {"speed"});
+#endif
         const std::string root = editor.create_entity("Cell");
         (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/sweep"}}));
         for (const std::string_view type : {"sprite", "camera", "test.inspector_mixer"}) {
             (void) editor.ok("component.add", core::json::object({{"entity", root}, {"type", std::string(type)}}));
         }
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         (void) editor.ok("script.attach", core::json::object({{"entity", root}, {"className", "Game.Tuned"}}));
+#endif
         const std::string other = editor.create_entity("Other");
         (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({root, other})}}));
         (void) editor.ok("play.start");

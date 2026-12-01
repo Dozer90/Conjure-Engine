@@ -380,6 +380,7 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(std::filesystem::is_regular_file(runtime));
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("regression - follow-up FU-PDB project.export publishes managed code by default for a project that "
       "enables scripting") {
         // project.export named no bootstrap project, so step 3 only warned and no export made through the editor
@@ -399,6 +400,7 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(response.errorMessage.find(editor_test::missing_dotnet_executable()) != std::string::npos);
         CHECK_FALSE(std::filesystem::exists(output / "project.json"));
     }
+#endif
 
     TEST_CASE("regression - follow-up FU-PDB project.export publishes no managed code for a project without scripting "
       "or when told not to") {
@@ -796,6 +798,7 @@ TEST_SUITE("editor/commands_scene_project") {
         }
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("regression - F029 conjure_editor --export forwards --distribution so the runtime is copied") {
         testing::log_capture logs = {};
         testing::temp_directory directory = {};
@@ -851,6 +854,7 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(std::filesystem::is_regular_file(plain / "project.json"));
         CHECK_FALSE(hasRuntime(plain));
     }
+#endif
 
     TEST_CASE("regression - F754 scene.save_as stores a backslash path canonically and refuses a path leaving the "
       "mount") {

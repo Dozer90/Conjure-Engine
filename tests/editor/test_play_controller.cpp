@@ -75,6 +75,7 @@ TEST_SUITE("editor/play_controller") {
         CHECK(play.snapshot() == nullptr);
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("play_controller - snapshot_component_json reads a script with an entity field as the live one") {
         editor_test::headless_editor editor = {};
         scripting::script_runtime *runtime = editor.context().scripting();
@@ -117,6 +118,7 @@ TEST_SUITE("editor/play_controller") {
         CHECK(before.value() == live);
         (void) editor.ok("play.stop");
     }
+#endif
 
     TEST_CASE("play_controller - stop applies the pins only when asked to") {
         editor_test::headless_editor editor = {};

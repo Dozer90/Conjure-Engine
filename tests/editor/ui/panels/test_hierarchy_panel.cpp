@@ -1551,13 +1551,17 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         const std::string prefab = editor.create_entity("Prefab");
         (void) editor.create_entity("Inside", prefab);
         const std::string camera = editor.create_entity("Camera");
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         const std::string scripted = editor.create_entity("Scripted");
+#endif
         const std::string group = editor.create_entity("Group");
         (void) editor.create_entity("Member", group);
         const std::string plain = editor.create_entity("Plain");
         (void) editor.ok("prefab.create", core::json::object({{"entity", prefab}, {"path", "prefabs/thing"}}));
         (void) editor.ok("component.add", core::json::object({{"entity", camera}, {"type", "camera"}}));
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         (void) editor.ok("script.attach", core::json::object({{"entity", scripted}, {"className", "Game.Unknown"}}));
+#endif
         hierarchy_cache cache = {};
         selection_set selection = {};
         (void) cache.refresh_if_dirty(editor.scene(), selection);
@@ -1569,7 +1573,9 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         // A prefab instance's icon wins over its children's group.
         CHECK(icon_of(prefab) == "entity.prefab");
         CHECK(icon_of(camera) == "entity.camera");
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         CHECK(icon_of(scripted) == "entity.script");
+#endif
         CHECK(icon_of(group) == "entity.group");
         CHECK(icon_of(plain).empty());
         // A camera with children is a camera.
@@ -1583,16 +1589,22 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         editor_test::ui_kit uiKit;
         frames(editor, panel, scope, 2);
         CHECK(vertices_in(token(kit::colour_token::PREFAB), row_of("Prefab").bounds) > 0);
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         CHECK(vertices_in(token(kit::colour_token::SCRIPT), row_of("Scripted").bounds) > 0);
+#endif
         CHECK(vertices_in(token(kit::colour_token::SCRIPT), row_of("Plain").bounds) == 0);
     }
 
     TEST_CASE("hierarchy_panel - icon_components_of looks the icons' components up once, type_icon takes them") {
         editor_test::headless_editor editor = {};
         const std::string camera = editor.create_entity("Camera");
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         const std::string scripted = editor.create_entity("Scripted");
+#endif
         (void) editor.ok("component.add", core::json::object({{"entity", camera}, {"type", "camera"}}));
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         (void) editor.ok("script.attach", core::json::object({{"entity", scripted}, {"className", "Game.Unknown"}}));
+#endif
         hierarchy_cache cache = {};
         selection_set selection = {};
         (void) cache.refresh_if_dirty(editor.scene(), selection);
@@ -1600,18 +1612,24 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         CHECK(ids.camera == editor.context().components().find(core::string_id("conjure.renderer.camera")));
         CHECK(ids.script == editor.context().components().find(core::string_id("conjure.scripting.script_component")));
         REQUIRE(ids.camera.is_valid());
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         REQUIRE(ids.script.is_valid());
+#endif
         const auto row_of_entity = [&](const std::string &guid) -> const hierarchy_row & {
             const std::optional<usize> row = cache.find_row(entity_of(editor, guid));
             REQUIRE(row.has_value());
             return cache.rows()[*row];
         };
         CHECK(hierarchy_panel::type_icon(editor.context(), row_of_entity(camera), ids) == "entity.camera");
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         CHECK(hierarchy_panel::type_icon(editor.context(), row_of_entity(scripted), ids) == "entity.script");
+#endif
         // The ids given are the ones asked about: without them the type has no icon.
         const hierarchy_panel::icon_components none = {};
         CHECK(hierarchy_panel::type_icon(editor.context(), row_of_entity(camera), none).empty());
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         CHECK(hierarchy_panel::type_icon(editor.context(), row_of_entity(scripted), none).empty());
+#endif
         // Without a scene, no ids.
         editor.context().set_scene_state(false, "");
         const hierarchy_panel::icon_components closed = hierarchy_panel::icon_components_of(editor.context());

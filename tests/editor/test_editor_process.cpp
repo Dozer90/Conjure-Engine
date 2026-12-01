@@ -105,6 +105,7 @@ namespace {
 
 TEST_SUITE("editor/editor_process") {
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("editor_process - conjure_editor builds Grid Sweeper headless and saves the same scene as the in-process "
       "run [process]") {
         const std::string executable = CONJURE_EDITOR_EXECUTABLE;
@@ -149,6 +150,7 @@ TEST_SUITE("editor/editor_process") {
         );
         CHECK(editor_test::read_text_file(saved) == inProcess);
     }
+#endif
 
     TEST_CASE("editor_process - a bad flag exits 3 with the usage and a missing project exits 2 [process]") {
         const std::string executable = CONJURE_EDITOR_EXECUTABLE;

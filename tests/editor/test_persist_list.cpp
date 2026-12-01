@@ -108,6 +108,7 @@ namespace {
         return parent.is_string() ? std::string(parent.as_string()) : std::string();
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     /// <summary>
     /// A script class with these fields, each defaulting to 0 (a list or vector field to its empty or zero form).
     /// </summary>
@@ -164,6 +165,7 @@ namespace {
     ) {
         register_script_class(editor, name, {{field, kind}});
     }
+#endif
 
     [[nodiscard]] core::json::document pin(editor_test::headless_editor &editor, core::json::document pinArgs) {
         return editor.ok("play.persist", std::move(pinArgs));
@@ -517,6 +519,7 @@ TEST_SUITE("editor/persist_list") {
           doctest::Approx(0.0f));
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("persist_list - a script field path persists") {
         editor_test::headless_editor editor = {};
         const std::string guid = editor.create_entity("Scripted");
@@ -541,6 +544,7 @@ TEST_SUITE("editor/persist_list") {
           editor.ok("component.get", args({{"entity", guid}, {"path", "script.scripts[0].fields.speed"}}));
         CHECK(speed.root()["value"].as_f32() == doctest::Approx(9.0f));
     }
+#endif
 
     TEST_CASE("persist_list - the children flag keeps the subtree as it was at stop") {
         editor_test::headless_editor editor = {};
@@ -1009,6 +1013,7 @@ TEST_SUITE("editor/persist_list") {
         }
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("persist_list - a script entity field lands on the entity the restore brings back") {
         editor_test::headless_editor editor = {};
         register_script_class(editor, "Game.Follower", "target", scripting::script_field_kind::ENTITY);
@@ -1051,7 +1056,9 @@ TEST_SUITE("editor/persist_list") {
             CHECK(value_of(editor, follower, target).root().as_u64() == entity_of(editor, anchor).to_u64());
         }
     }
+#endif
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("persist_list - a script entity field follows the entity the redo restores under a new id") {
         editor_test::headless_editor editor = {};
         register_script_class(editor, "Game.Follower", "target", scripting::script_field_kind::ENTITY);
@@ -1095,6 +1102,7 @@ TEST_SUITE("editor/persist_list") {
         (void) editor.ok("history.redo");
         CHECK(value_of(editor, follower, target).root().as_u64() == entity_of(editor, spawned).to_u64());
     }
+#endif
 
     TEST_CASE("persist_list - pins a children pin took in during play go with it, applied or skipped") {
         editor_test::headless_editor editor = {};
@@ -1568,6 +1576,7 @@ TEST_SUITE("editor/persist_list") {
           .as_u64() == 4);
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("persist_list - a path that no longer resolves at stop is skipped") {
         editor_test::headless_editor editor = {};
         const std::string guid = editor.create_entity("Scripted");
@@ -1584,7 +1593,9 @@ TEST_SUITE("editor/persist_list") {
         REQUIRE(stopped.root()["skipped"].size() == 1);
         CHECK(stopped.root()["skipped"][0]["reason"].as_string() == "PATH_NOT_FOUND");
     }
+#endif
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("regression - a field pin on a script field never set while editing is applied at stop") {
         editor_test::headless_editor editor = {};
         register_script_class(
@@ -1628,7 +1639,9 @@ TEST_SUITE("editor/persist_list") {
         CHECK(value_of(editor, tuned, speed).root().as_i64() == 7);
         CHECK(value_of(editor, tuned, target).root().as_u64() == entity_of(editor, anchor).to_u64());
     }
+#endif
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("persist_list - a never-set script field and its component keep their entity references through redo") {
         editor_test::headless_editor editor = {};
         register_script_class(
@@ -1678,7 +1691,9 @@ TEST_SUITE("editor/persist_list") {
         CHECK(value_of(editor, tuned, target).root().as_u64() == entity_of(editor, spawned).to_u64());
         CHECK(value_of(editor, tuned, aim).root().as_u64() == entity_of(editor, spawned).to_u64());
     }
+#endif
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("persist_list - an element pin of a script list or vector field never set while editing is skipped") {
         editor_test::headless_editor editor = {};
         register_script_class(
@@ -1718,7 +1733,9 @@ TEST_SUITE("editor/persist_list") {
         CHECK(stopped.root()["undoLabel"].as_string().empty());
         CHECK(editor.context().undo().entries().size() == entries);
     }
+#endif
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("persist_list - a field pin of a script that play replaced by another class is skipped") {
         editor_test::headless_editor editor = {};
         constexpr scripting::script_field_kind INT32 = scripting::script_field_kind::INT32;
@@ -1762,7 +1779,9 @@ TEST_SUITE("editor/persist_list") {
         CHECK(value_of(editor, guid, "script") == before);
         CHECK(editor.context().undo().entries().size() == entries);
     }
+#endif
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("persist_list - a field pin inside a script added during play is skipped with PATH_NOT_FOUND") {
         editor_test::headless_editor editor = {};
         register_script_class(editor, "Game.Mover", "speed", scripting::script_field_kind::INT32);
@@ -1787,7 +1806,9 @@ TEST_SUITE("editor/persist_list") {
         CHECK(stopped.root()["undoLabel"].as_string().empty());
         CHECK(editor.context().undo().entries().size() == entries);
     }
+#endif
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("persist_list - a pinned script component does not come back marked as started or created") {
         editor_test::headless_editor editor = {};
         register_script_class(editor, "Game.Mover", "speed", scripting::script_field_kind::INT32);
@@ -1812,6 +1833,7 @@ TEST_SUITE("editor/persist_list") {
         CHECK_FALSE(script.root()["value"]["scripts"][0].contains("created"));
         CHECK(script.root()["value"]["scripts"][0]["fields"]["speed"].as_i64() == 2);
     }
+#endif
 
     TEST_CASE("persist_list - play.persisted reports the value now and before play") {
         editor_test::headless_editor editor = {};
@@ -1843,6 +1865,7 @@ TEST_SUITE("editor/persist_list") {
         (void) editor.ok("play.stop");
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("persist_list - play.persisted leaves the started and created flags of a running script out") {
         editor_test::headless_editor editor = {};
         register_script_class(editor, "Game.Mover", "speed", scripting::script_field_kind::INT32);
@@ -1878,6 +1901,7 @@ TEST_SUITE("editor/persist_list") {
         CHECK_FALSE(after["current"] == after["before"]);
         (void) editor.ok("play.stop");
     }
+#endif
 
     TEST_CASE("persist_list - scope names, wire forms and the dropped report") {
         CHECK(to_string(persist_scope::FIELD) == "field");

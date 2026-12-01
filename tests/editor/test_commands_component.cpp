@@ -283,6 +283,7 @@ TEST_SUITE("editor/commands_component") {
         CHECK(list.root()["count"].as_u64() == list.root()["types"].size());
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("component.set - the script component's fields are reachable by path") {
         editor_test::headless_editor editor = {};
         const std::string guid = editor.create_entity("Scripted");
@@ -318,7 +319,9 @@ TEST_SUITE("editor/commands_component") {
           core::json::object({{"entity", guid}, {"path", "script"}})
         ) == protocol_error_code::COMPONENT_NOT_FOUND);
     }
+#endif
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("component.set / add - entityRefs write the packed id of the entity carrying the guid on every run") {
         editor_test::headless_editor editor = {};
         const std::string anchor = editor.create_entity("Anchor");
@@ -402,6 +405,7 @@ TEST_SUITE("editor/commands_component") {
         CHECK(refused(core::json::array({core::json::object({{"pointer", ""}})})) == protocol_error_code::INVALID_ARGS);
         CHECK(target_of() == ecs::NULL_ENTITY.to_u64());
     }
+#endif
 
     TEST_CASE("component.set - entity references travel as guid strings") {
         editor_test::headless_editor editor = {};

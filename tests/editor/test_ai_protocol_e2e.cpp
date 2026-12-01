@@ -131,6 +131,7 @@ TEST_SUITE("editor/ai_protocol_e2e") {
         (void) editor.ok("session.hello", core::json::object({{"token", "wrong"}}));
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE(
       "ai_protocol_e2e - the Grid Sweeper command file builds the game over loopback and the saved scene reloads"
     ) {
@@ -170,6 +171,7 @@ TEST_SUITE("editor/ai_protocol_e2e") {
         CHECK(editor.world_hash() == hash);
         CHECK(editor.scene().world().entity_count() == 68);
     }
+#endif
 
     TEST_CASE("regression - code sweep F740 a TCP client reads the port and the token from the project, says hello "
       "and drives the editor") {

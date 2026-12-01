@@ -214,6 +214,7 @@ namespace {
         return persist_panel::value_summary(editor.context(), pins(editor)[index], 200);
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     /// <summary>
     /// Makes a script class known to the runtime, so play mode runs live instances of it.
     /// </summary>
@@ -241,6 +242,7 @@ namespace {
         CONJURE_REQUIRE_OK(classes.stage_class(std::move(type)));
         classes.commit_staging();
     }
+#endif
 }
 
 TEST_SUITE("editor/ui/panels/persist_panel") {
@@ -335,6 +337,7 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
         (void) editor.ok("play.stop");
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("persist_panel - a script's f32 fields show in their shortest form, by its class or as the inspector") {
         editor_test::headless_editor editor = {};
         register_script_class(editor, "Game.Tint", {
@@ -388,6 +391,7 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
         CHECK(persist_panel::target_title(editor.context(), pins(editor)[4]) == "Script > Aim");
         (void) editor.ok("play.stop");
     }
+#endif
 
     TEST_CASE("persist_panel - lists every pin with its scope, target, value and state while playing") {
         editor_test::headless_editor editor = {};
@@ -478,6 +482,7 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
         CHECK(persist_panel::before_summary(editor.context(), thingPin).empty());
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("persist_panel - a script field left at its class default reads that default before play") {
         editor_test::headless_editor editor = {};
         register_script_class(editor, "Game.Counter", {
@@ -507,6 +512,7 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
         CHECK(summary_of(editor, 1) == "0.5");
         (void) editor.ok("play.stop");
     }
+#endif
 
     TEST_CASE("persist_panel - Changed by names who changed a pinned value last, and nothing while unchanged") {
         CHECK(persist_panel::changed_by_text(edit_origin::NONE).empty());
@@ -828,6 +834,7 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
         (void) editor.ok("play.stop");
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("persist_panel - a destroyed script's field falls back to Script, a malformed path is worded as it is") {
         editor_test::headless_editor editor = {};
         register_script_class(editor, "Game.CellBehaviour", {{"revealed", scripting::script_field_kind::BOOL}});
@@ -849,6 +856,7 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
         CHECK(persist_panel::target_title(editor.context(), odd) == "Script > Scripts");
         (void) editor.ok("play.stop");
     }
+#endif
 
     TEST_CASE("persist_panel - target_text names an entity pin's keep whole, a value or component pin by its title") {
         editor_test::headless_editor editor = {};

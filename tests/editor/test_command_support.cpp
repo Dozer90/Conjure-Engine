@@ -215,10 +215,12 @@ TEST_SUITE("editor/command_support") {
         CONJURE_REQUIRE_OK(whole);
         CHECK(whole.value().reference.is_whole_component());
         CHECK(whole.value().typeName == "conjure.renderer.sprite");
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         // An unreflected component takes any field segments; only its JSON can tell.
         const core::result<resolved_path> script = resolve_path(editor.context(), "script.scripts[0].fields.speed");
         CONJURE_REQUIRE_OK(script);
         CHECK(script.value().reference.pointer == "/scripts/0/fields/speed");
+#endif
 
         core::json::document details = core::json::document::object();
         CONJURE_CHECK_ERROR(

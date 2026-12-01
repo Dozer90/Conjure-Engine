@@ -79,12 +79,14 @@ namespace conjure::editor::ui {
             "Kept when play stops by a wider pin; unpin that one to change it.",
             "Pins inside keep part of the whole component. Click to keep all of it.",
         };
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         constexpr pin_texts SCRIPT_PIN_TEXTS = {
             "Pin: keep this script's values as they are when play stops.",
             "Pinned: this script's values are kept when play stops. Click to unpin.",
             "Kept when play stops by a wider pin; unpin that one to change it.",
             "Pins inside keep part of this script's values. Click to keep all of them.",
         };
+#endif
         constexpr pin_texts ENTITY_PIN_TEXTS = {
             "Pin: keep the whole entity as it is when play stops.",
             "Pinned: the whole entity is kept when play stops. Click to unpin.",
@@ -125,6 +127,7 @@ namespace conjure::editor::ui {
             return {};
         }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         /// <summary>
         /// A script class's namespace, the tag of its section ("Game" of "Game.CellBehaviour"); "" without one.
         /// </summary>
@@ -132,6 +135,7 @@ namespace conjure::editor::ui {
             const usize dot = className.rfind('.');
             return dot == std::string_view::npos ? std::string_view() : className.substr(0, dot);
         }
+#endif
 
         /// <summary>
         /// Lines stacked down a block at explicit rectangles (take), and the kit's layout host for a widget measured

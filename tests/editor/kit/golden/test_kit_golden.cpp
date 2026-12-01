@@ -116,10 +116,12 @@ namespace {
     constexpr f32 GALLERY_BOTTOM_MARGIN = 8.0f;
     constexpr f32 GALLERY_RIGHT_MARGIN = 8.0f;
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     /// <summary>
     /// What the console's time column may draw past its 12 cells (a glyph's anti-aliased edge), masked with it.
     /// </summary>
     constexpr f32 TIME_COLUMN_BLEED = 1.0f;
+#endif
 
     /*-----------------------------------------------------------------------*/
     // Helpers of the cases
@@ -298,6 +300,7 @@ namespace {
         return sections;
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     /*-----------------------------------------------------------------------*/
     // The default layout
 
@@ -375,6 +378,7 @@ namespace {
         });
         return areas;
     }
+#endif
 }
 
 TEST_SUITE("editor/kit/golden") {
@@ -607,6 +611,7 @@ TEST_SUITE("editor/kit/golden") {
         CHECK(kit_test::content_width(core::image()) == 0);
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("kit_golden - the Grid Sweeper fixture's console holds its six lines alone, whatever the build logged") {
         editor_test::headless_editor_options options = {};
         options.projectName = "grid_sweeper";
@@ -634,6 +639,7 @@ TEST_SUITE("editor/kit/golden") {
         }
         CHECK(console.warning_count() == 3);
     }
+#endif
 
     TEST_CASE("kit_golden - capture_frame rasterises the last frame with the font atlas, one frame to the same bytes") {
         const std::filesystem::path fonts = editor_test::bundled_font_folder();
@@ -954,6 +960,7 @@ TEST_SUITE("editor/kit/golden") {
         }
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("kit_golden - the Grid Sweeper default layout in six themes at 100 and 150 % matches [kit_visual]") {
         // The structural comparison's fixture and arrangement (the mockup's tabs open, its panels in front, the tree at
         // its top), at the client area times the scale. Each render also leaves itself (render.png, masked) and its
@@ -1013,6 +1020,7 @@ TEST_SUITE("editor/kit/golden") {
             check_reference_folder("layout", compared);
         }
     }
+#endif
 
 #endif
 }

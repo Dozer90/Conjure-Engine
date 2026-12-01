@@ -27,6 +27,7 @@ using namespace conjure::editor::ui;
 
 namespace kit_test {
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     /*===========================================================================*/
     /*===========================================================================*/
     // The fixture
@@ -102,6 +103,7 @@ namespace kit_test {
         }
         return sweeper;
     }
+#endif
 
 
     /*===========================================================================*/

@@ -1395,6 +1395,7 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         }
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("toolbar_panel - a pinned script field reads under its script, a value in short, never JSON") {
         editor_test::headless_editor editor = {};
         const std::string thing = editor.create_entity("Thing");
@@ -1426,6 +1427,7 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         CHECK(rows[0].detail == "(0.2, 0.7)");
         (void) editor.ok("play.stop");
     }
+#endif
 
     TEST_CASE("toolbar_panel - the pinned list reads as the mockup: titles, a vector, a colour, an unnamed entity") {
         editor_test::headless_editor editor = {};

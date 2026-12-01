@@ -27,11 +27,13 @@ struct ImGuiWindow;
 
 namespace kit_test {
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     /// <summary>
     /// The guids build_grid_sweeper.json gives the board and the camera.
     /// </summary>
     inline constexpr std::string_view GRID_SWEEPER_BOARD = "74fcd624-2d0f-5f74-99c9-c4b8a9ed367d";
     inline constexpr std::string_view GRID_SWEEPER_CAMERA = "433b4e5a-4d2e-511f-8b6a-eb9ea80c88fe";
+#endif
 
     /// <summary>
     /// The editor's client area at 100 % (3.16.3: the mockup's artboard less the operating system's caption).
@@ -51,6 +53,7 @@ namespace kit_test {
         "viewport", "hierarchy", "inspector", "persist", "console",
     };
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     /// <summary>
     /// A line of the fixture's console.
     /// </summary>
@@ -89,6 +92,7 @@ namespace kit_test {
     /// console holding GRID_SWEEPER_CONSOLE alone, whatever the build logged on the way.
     /// </summary>
     [[nodiscard]] grid_sweeper build_grid_sweeper(editor_test::headless_editor &editor);
+#endif
 
     /// <summary>
     /// The workspace drawn as the editor layer draws it, one frame at a time, in a kit context of the test's own whose

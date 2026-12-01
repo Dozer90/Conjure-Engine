@@ -72,7 +72,9 @@ namespace {
     constexpr u32 GRID_SIDE = 100;
     constexpr u32 ASSET_LOAD_FRAME_LIMIT = 32;      // may exceed SETTLE_FRAMES: reserve() counts from size()
     constexpr u32 SETTLE_FRAMES = 30;
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     constexpr std::string_view MOVER_CLASS = "Conjure.TestScripts.Mover";
+#endif
 
     /// <summary>
     /// A headless application plus the per-phase samples read from frame_stats after every frame.

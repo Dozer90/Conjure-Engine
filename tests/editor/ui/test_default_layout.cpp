@@ -82,18 +82,23 @@ namespace {
     // The panels migrated in phase 4a, brought in front of their nodes in turn: Game (the Scene view's node), Project
     // settings (the inspector's), Assets (the bottom left's) and AI session (the bottom right's), then History (the
     // bottom left's again).
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     constexpr std::array<std::string_view, 4> PHASE_4A_PANELS = {"game", "project_settings", "assets", "ai_session"};
+#endif
     constexpr std::string_view HISTORY_PANEL = "history";
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     // The panels migrated in phase 4b, brought in front in turn: the Profiler (a mockup tab, opened by set_up) and the
     // Theme editor in their nodes, then the Widget gallery, which floats and is closed again after its frame.
     constexpr std::string_view PROFILER_PANEL = "profiler";
+#endif
 
     /// <summary>
     /// The editor's client area at 100 % (3.16.3: the mockup's artboard less the operating system's caption).
     /// </summary>
     const math::vec2 DISPLAY(1600.0f, 867.0f);
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     /*-----------------------------------------------------------------------*/
     // The reverse pass
 
@@ -135,6 +140,7 @@ namespace {
             scan(viewport->BgFgDrawLists[1]);
         }
     }
+#endif
 
     /*-----------------------------------------------------------------------*/
     // The workspace on the Grid Sweeper fixture (kit_test::build_grid_sweeper and kit_test::grid_sweeper_layout in
@@ -254,6 +260,7 @@ namespace {
         return found;
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     /// <summary>
     /// How many vertices of a window's draw list lie inside 'area' in the colour of a scrollbar grab (any of its three
     /// states, at any opacity).
@@ -526,10 +533,12 @@ namespace {
     [[nodiscard]] std::filesystem::path reference_file(std::string_view file) {
         return editor_test::fixture_directory().parent_path() / "kit_mockup" / std::format("layout_{}.json", file);
     }
+#endif
 }
 
 TEST_SUITE("editor/ui/default_layout") {
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("default_layout - the migrated panels in six themes at 100 and 150 %: no canary ink, no stock item "
       "[kit_conformance]") {
         // 3.16.7 item 5 for the whole default layout: the hierarchy with pins, changes and a dimmed row, the inspector
@@ -689,7 +698,9 @@ TEST_SUITE("editor/ui/default_layout") {
             }
         }
     }
+#endif
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("default_layout - the Grid Sweeper layout matches the mockup's structural references in six themes "
       "[kit_conformance]") {
         // 3.16.10 item 5: the frame record's rectangles within 1 px of 3.16.3 at 1600 x 867, fills and edges as token
@@ -777,6 +788,7 @@ TEST_SUITE("editor/ui/default_layout") {
         REQUIRE(line != nullptr);
         CHECK(starts_with_time(kit.record().text_of(*line)));
     }
+#endif
 
     TEST_CASE("default_layout - a panel first opened floating takes a usable size, centred in the work area") {
         // The v11 images: Edit > Preferences > Themes floated the Theme editor at (60, 60), 234 x 67, the size of its
@@ -1006,6 +1018,7 @@ TEST_SUITE("editor/ui/default_layout") {
         }
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("default_layout - an overlay scrollbar takes the pointer over its strip at panel edges, hides at rest") {
         // phase4b fix.md's open issue: ImGui's scrollbar takes the mouse only in the middle 2 px of the 6 px strip, and
         // that lay inside the 4 px a dock splitter or a floating panel's resize border hit-tests inside its edge, so a
@@ -1126,7 +1139,9 @@ TEST_SUITE("editor/ui/default_layout") {
         style.Colors[ImGuiCol_ScrollbarGrabHovered] = stock[1];
         style.Colors[ImGuiCol_ScrollbarGrabActive] = stock[2];
     }
+#endif
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("default_layout - reverse pass: every PRIMITIVE stock colour shows somewhere the editor draws "
       "[kit_conformance]") {
         // 3.16.7 item 5: the stock table cannot rot. Each PRIMITIVE colour gets a colour of its own (mark_of) and the
@@ -1323,4 +1338,5 @@ TEST_SUITE("editor/ui/default_layout") {
         kit_test::key(ImGuiKey_Escape, false);
         pointer(over, false, 2);
     }
+#endif
 }

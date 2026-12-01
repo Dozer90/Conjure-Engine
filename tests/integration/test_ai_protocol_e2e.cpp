@@ -32,6 +32,7 @@
 // scene can never equal the built one; the canonical scene text (which carries guids, not ids) is the comparison
 // that holds. An id-independent world_hash variant is requested in 09_cross_area_resolutions.md 4 item 15e.
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
 using namespace conjure;
 using namespace conjure::testing;
 
@@ -151,3 +152,4 @@ TEST_SUITE("integration/ai_protocol_e2e") {
         CHECK(reopenedText == builtText);
     }
 }
+#endif

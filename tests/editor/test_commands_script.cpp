@@ -39,6 +39,7 @@ namespace {
         output << text;
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     /// <summary>
     /// dotnet build of the generated project against the SDK built with this tree (the way script.compile
     /// runs it, without going through the editor).
@@ -59,6 +60,7 @@ namespace {
         REQUIRE_MESSAGE(run.has_value(), testing::describe_error(run));
         return std::move(run).value();
     }
+#endif
 
     /// <summary>
     /// How many times needle occurs in text, counting occurrences that do not overlap.
@@ -151,6 +153,7 @@ TEST_SUITE("editor/commands_script") {
         CHECK(behaviour.find("* 0.0f") == std::string::npos);
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("script.create - the Behaviour and Empty templates compile against Conjure.Managed [dotnet][slow]"
       * doctest::timeout(600)) {
         CONJURE_TEST_REQUIRE(testing::precondition::DOTNET_RUNTIME);
@@ -170,6 +173,7 @@ TEST_SUITE("editor/commands_script") {
         const core::json::document list = editor.ok("script.list");
         CHECK(list.root()["scripts"].size() == 2);
     }
+#endif
 
     TEST_CASE("script.create - the generated Game.csproj pins C# 14") {
         // managed/Directory.Build.props and the game template pin LangVersion 14 as well. MSBuild takes the last value
@@ -182,6 +186,7 @@ TEST_SUITE("editor/commands_script") {
         CHECK(count_occurrences(project, "<LangVersion>") == 1);
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("script.create - a script that uses C# 14 compiles in the generated Game.csproj [dotnet][slow]"
       * doctest::timeout(600)) {
         CONJURE_TEST_REQUIRE(testing::precondition::DOTNET_RUNTIME);
@@ -201,6 +206,7 @@ TEST_SUITE("editor/commands_script") {
           "the C# 14 probe did not compile (is LangVersion below 14?):\n" << built.standardOutput
         );
     }
+#endif
 
     TEST_CASE("script.write / read / delete - edit sources with undo and reject paths outside scripts/") {
         editor_test::headless_editor editor = {};
@@ -278,6 +284,7 @@ TEST_SUITE("editor/commands_script") {
         CHECK(missing.errorCode == protocol_error_code::PATH_NOT_FOUND);
         CHECK(missing.errorMessage.find("no such file") != std::string::npos);
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         // script.reload: a directory where the assembly is expected exists, so it is not "run script.compile first".
         const protocol_response reload = editor.send(
           "script.reload",
@@ -293,6 +300,7 @@ TEST_SUITE("editor/commands_script") {
         REQUIRE_FALSE(unbuilt.ok);
         CHECK(unbuilt.errorCode == protocol_error_code::PATH_NOT_FOUND);
         CHECK(unbuilt.errorMessage.find("script.compile") != std::string::npos);
+#endif
     }
 
     TEST_CASE("script.write - an absolute path differing only in drive-letter case is inside scripts/ and a symlink "
@@ -423,6 +431,7 @@ TEST_SUITE("editor/commands_script") {
         CHECK(list.root()["scripts"][2]["className"].as_string() == "Studio.Game.RealName");
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("script.compile - without a usable .NET SDK the reply is NOT_AVAILABLE naming the SDK and where to get "
       "it") {
         // Owner decision OWN-INSTALL: the message names the version global.json asks for and Microsoft's download
@@ -465,7 +474,9 @@ TEST_SUITE("editor/commands_script") {
         CHECK(response.errorMessage.find(engine::dotnet_sdk_download_page()) != std::string::npos);
         CHECK_FALSE(editor.context().script_compile_pending());
     }
+#endif
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("regression - code sweep OWN-INSTALL script.compile builds and asks dotnet for its SDK in the scripts "
       "root") {
         // dotnet picks its SDK through the global.json in or above the directory it runs in. The build used to run in
@@ -501,7 +512,9 @@ TEST_SUITE("editor/commands_script") {
         CHECK_FALSE(error);
         CHECK_FALSE(editor.context().script_compile_pending());
     }
+#endif
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("script.compile - an editor configured with no managed directory uses the SDK next to the executable") {
         // Code sweep F084: the editor is configured with no managed directory, as a shipped one is, so the SDK
         // script.compile builds against is the one next to the executable, which for this test executable is the
@@ -518,7 +531,9 @@ TEST_SUITE("editor/commands_script") {
         REQUIRE_FALSE(error);
         CHECK(used == built);
     }
+#endif
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("regression - code sweep F084 script.compile builds against the managed SDK next to the executable "
       "[dotnet][slow]" * doctest::timeout(600)) {
         CONJURE_TEST_REQUIRE(testing::precondition::DOTNET_RUNTIME);
@@ -560,7 +575,9 @@ TEST_SUITE("editor/commands_script") {
         REQUIRE_FALSE(broken.ok);
         CHECK(broken.errorCode == protocol_error_code::COMPILE_FAILED);
     }
+#endif
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("script.attach - adds the script component with fields, undo removes it or restores the previous set") {
         editor_test::headless_editor editor = {};
         const std::string guid = editor.create_entity("Scripted");
@@ -595,7 +612,9 @@ TEST_SUITE("editor/commands_script") {
           core::json::object({{"entity", guid}, {"className", ""}})
         ) == protocol_error_code::INVALID_ARGS);
     }
+#endif
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("script.reload / script.gc - answer through the null runtime") {
         editor_test::headless_editor editor = {};
         const core::json::document gc = editor.ok("script.gc");
@@ -626,7 +645,9 @@ TEST_SUITE("editor/commands_script") {
         CHECK(first.root()["assembly"].as_string() == assembly.generic_string());
         CHECK(second.root()["reloadCount"].as_u64() == first.root()["reloadCount"].as_u64() + 1);
     }
+#endif
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("script.compile - an engine that stops while a compile runs waits for it and cancels the reply") {
         // The build, and the SDK probe after a failed one, run on the engine's job system: the task waits for them
         // while that still runs, and the reply is CANCELLED instead of answered by an engine that is going away.
@@ -642,7 +663,9 @@ TEST_SUITE("editor/commands_script") {
         // The engine of a headless_editor did not stop: the next compile runs (and fails for the missing dotnet).
         CHECK(editor.fail("script.compile") == protocol_error_code::NOT_AVAILABLE);
     }
+#endif
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("regression - F511 script.compile refuses an unsafe configuration and answers BUSY while one runs") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("script.create", core::json::object({{"name", "Compiled"}}));
@@ -679,6 +702,7 @@ TEST_SUITE("editor/commands_script") {
         editor.context().unregister_response_sink(client);
         editor.context().events().unregister_client(client);
     }
+#endif
 
     TEST_CASE("regression - F188 script.read of a source that is not UTF-8 answers a parseable reply with U+FFFD") {
         editor_test::headless_editor editor = {};
@@ -721,6 +745,7 @@ TEST_SUITE("editor/commands_script") {
         CHECK_FALSE(std::filesystem::exists(scripts / "Old.cs"));
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("regression - code sweep F187 script.reload reads a relative assembly path against the project root") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path root = editor.context().project()->root_directory();
@@ -735,4 +760,5 @@ TEST_SUITE("editor/commands_script") {
         const core::json::document loaded = editor.ok("script.reload", args);
         CHECK(std::filesystem::path(std::string(loaded.root()["assembly"].as_string())) == assembly);
     }
+#endif
 }

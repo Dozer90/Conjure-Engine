@@ -17,6 +17,7 @@
 // of cell prefab instances, a game-state entity with its script, the mines and numbers as component data and an
 // orthographic camera. play.start / play.stop leaves the scene byte for byte as it was.
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
 using namespace conjure;
 using namespace conjure::editor;
 
@@ -183,3 +184,4 @@ TEST_SUITE("editor/ai_builds_grid_sweeper") {
         (void) editor.ok("scene.info");
     }
 }
+#endif
