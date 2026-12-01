@@ -736,10 +736,21 @@ TEST_SUITE("core/file_system_conformance") {
     CONJURE_VFS_CONFORMANCE_CASE(
       "file_system_conformance - readers holding handles run concurrently with atomic writers and removers"
     ) {
+        // The writer replaces the file 200 times while the reader keeps opening and reading it, and takes it
+        // away for a moment after every tenth replacement. Only the first replacement of every ten is a
+        // write_file_atomic: since atomic writes became durable (code sweep F243) each one waits for its volume to
+        // flush, and on a busy Linux ext4 volume a flush waits for a whole journal commit, other programs' data
+        // included. With 200 of them the case measured the volume's flush latency, not the race, and ran into the
+        // 120 s CTest timeout on a loaded machine (code sweep FT7). The other replacements stage the contents and
+        // rename them over the target, which on the native backend replaces it through the same platform call
+        // without a flush.
+        constexpr int REPLACEMENT_COUNT = 200;
+        constexpr int CYCLE_LENGTH = 10;
         Fixture fixture = {};
         file_system &fileSystem = fixture.get();
         REQUIRE(fileSystem.write_file("hot.bin", to_bytes("0")));
         std::atomic<bool> stop = false;
+        std::atomic<int> readerPasses = 0;
         std::atomic<int> failures = 0;
         std::mutex firstFailureMutex = {};
         std::string firstFailure = {};
@@ -754,8 +765,10 @@ TEST_SUITE("core/file_system_conformance") {
             return outcome.has_value() ? std::string("succeeded") : std::string(outcome.get_error().message());
         };
 
-        std::thread reader([&fileSystem, &stop, &fail, &message] {
+        std::thread reader([&fileSystem, &stop, &readerPasses, &fail, &message] {
             while (!stop) {
+                ++readerPasses;
+                readerPasses.notify_all();
                 const result<std::unique_ptr<file>> opened = fileSystem.open_read("hot.bin");
                 if (!opened.has_value()) {
                     // The writer may have removed the file; anything else is a failure.
@@ -776,25 +789,53 @@ TEST_SUITE("core/file_system_conformance") {
             }
         });
 
-        for (int index = 0; index < 200; ++index) {
-            const std::vector<std::byte> payload = to_bytes(std::to_string(index));
-            const result<void> written = fileSystem.write_file_atomic("hot.bin", payload);
-            if (!written.has_value()) {
-                fail("write_file_atomic: " + message(written));
+        // Writes 'payload' beside the target and renames it into place, over the target when there is one.
+        const auto stage_and_rename = [&fileSystem, &fail, &message](
+          const std::string &step,
+          const std::vector<std::byte> &payload
+        ) {
+            const result<void> staged = fileSystem.write_file("staged.bin", payload);
+            if (!staged.has_value()) {
+                fail(step + "write_file: " + message(staged));
             }
-            if (index % 10 == 9) {
+            const result<void> renamed = fileSystem.rename("staged.bin", "hot.bin");
+            if (!renamed.has_value()) {
+                fail(step + "rename: " + message(renamed));
+            }
+        };
+
+        // Blocks until the reader has run one whole pass that began after the call: the pass under way at the call
+        // may have started before it, so this waits for the start of the pass after the next one. The writer calls
+        // it at the start of every cycle. Without it, on a loaded machine the memory fixture's 200 replacements
+        // could all finish while the reader thread was not scheduled, and the case then exercised no race: 111 of
+        // 200 memory runs (8 x 25 beside 40 CPU burners on 24 cores) saw no reader pass, and waiting only for the
+        // reader's first pass to begin still left 74 of 200. Only the CTest timeout bounds the wait: the reader
+        // passes until 'stop', which the writer sets after its last replacement.
+        const auto wait_for_reader_pass = [&readerPasses] {
+            const int target = readerPasses.load() + 2;
+            for (int seen = readerPasses.load(); seen < target; seen = readerPasses.load()) {
+                readerPasses.wait(seen);
+            }
+        };
+
+        for (int index = 0; index < REPLACEMENT_COUNT; ++index) {
+            const std::string step = "replacement " + std::to_string(index) + ", ";
+            const std::vector<std::byte> payload = to_bytes(std::to_string(index));
+            if (index % CYCLE_LENGTH == 0) {
+                wait_for_reader_pass();
+                const result<void> written = fileSystem.write_file_atomic("hot.bin", payload);
+                if (!written.has_value()) {
+                    fail(step + "write_file_atomic: " + message(written));
+                }
+            } else {
+                stage_and_rename(step, payload);
+            }
+            if (index % CYCLE_LENGTH == CYCLE_LENGTH - 1) {
                 const result<void> removed = fileSystem.remove("hot.bin");
                 if (!removed.has_value()) {
-                    fail("remove: " + message(removed));
+                    fail(step + "remove: " + message(removed));
                 }
-                const result<void> staged = fileSystem.write_file("staged.bin", payload);
-                if (!staged.has_value()) {
-                    fail("write_file: " + message(staged));
-                }
-                const result<void> renamed = fileSystem.rename("staged.bin", "hot.bin");
-                if (!renamed.has_value()) {
-                    fail("rename: " + message(renamed));
-                }
+                stage_and_rename(step, payload);
             }
         }
         stop = true;
