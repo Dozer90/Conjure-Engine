@@ -29,6 +29,7 @@
 #include <string>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 // asset.* (docs/design/04_editor.md 4.4, R35): the editor-side asset database. Imports are synchronous on
 // the main thread; every destructive command captures the source and its .meta so asset.restore can undo it
@@ -570,12 +571,27 @@ namespace conjure::editor::support {
             }
             const bool startupScene = context.names_asset(startup_scene_asset_path(context), id);
             CONJURE_TRY_ASSIGN(command_inverse restore, restore_inverse_for(*database, id));
+            // The blobs the delete removes, the asset's and its sub-assets', read while the records exist.
+            std::vector<assets::asset_id> removedIds = {id};
+            for (const assets::asset_record &candidate : database->records()) {
+                if (candidate.parentId == id) {
+                    removedIds.push_back(candidate.id);
+                }
+            }
             // The delete comes before the close: removing a file can fail (a locked or read-only file, a denied
             // access), and a scene closed for a delete that then failed would have lost its unsaved changes and
             // its history for nothing (D4).
             const core::result<void> deleted = database->delete_asset(id);
             if (!deleted.has_value()) {
                 return wrap(deleted.get_error());
+            }
+            // A load of a removed blob that nothing waits for (an abandoned prefab command's) is given up: its job
+            // would otherwise log an ERROR for an asset the user deleted on purpose (code sweep FT10). A load a
+            // handle still waits for goes on and fails, as its holder must learn.
+            if (context.assets() != nullptr) {
+                for (const assets::asset_id &removed : removedIds) {
+                    context.assets()->cancel_load(removed);
+                }
             }
             if (openScene) {
                 CONJURE_TRY(close_deleted_scene(invocation, restore));

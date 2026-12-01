@@ -300,7 +300,9 @@ struct asset_manager::state {
             }
             data.jobOutstanding = false;
             data.job.reset();
-            if (shutDown) {
+            if (shutDown || data.loadCancelled) {
+                // A cancelled load's result is dropped unread, so a source that has lost the asset meanwhile
+                // (the caller deleted it on purpose) reports nothing (code sweep FT10).
                 discard_in_flight(slot, data);
                 continue;
             }
@@ -565,6 +567,7 @@ struct asset_manager::state {
         data.pendingDependencyHandles.clear();
         data.awaitingFinalise = false;
         data.queued = false;
+        data.loadCancelled = false;
         if (!data.jobOutstanding) {
             data.job.reset();
         }
@@ -644,8 +647,37 @@ struct asset_manager::state {
             }
         } else if (current == asset_state::QUEUED && priority > data.priority && data.queued) {
             enqueue(*slot, data, priority);   // the old queue entry becomes stale
+        } else if (current == asset_state::LOADING) {
+            data.loadCancelled = false;   // asked for again before the cancelled job drained: its result counts
         }
         return asset_handle(slot);
+    }
+
+    [[nodiscard]] bool cancel_load(const asset_id &id) {
+        asset_slot *slot = slots.find(id);
+        if (slot == nullptr || shutDown) {
+            return false;
+        }
+        if (slot->strongRefs.load(std::memory_order_acquire) != 0) {
+            return false;   // a handle (a caller's or a dependent's) still waits for the load
+        }
+        slot_data &data = slots.data(*slot);
+        if (data.pinned) {
+            return false;   // pin() asked for the asset to stay resident
+        }
+        const asset_state current = slot->state.load(std::memory_order_acquire);
+        if (current == asset_state::LOADING && data.jobOutstanding) {
+            // The job owns the slot until its completion drains; drain_completions() then drops the result.
+            data.loadCancelled = true;
+            return true;
+        }
+        if (current != asset_state::QUEUED && current != asset_state::LOADING && current != asset_state::FINALISING) {
+            return false;   // not in a first load: UNLOADED, LOADED, RELOADING or FAILED
+        }
+        std::erase(finalising, slot->index);
+        discard_in_flight(*slot, data);   // a queue entry left behind is stale (queued is false)
+        data.dependencyIds.clear();       // the list of a stage nothing will finalise
+        return true;
     }
 
     void reload(const asset_id &id) {
@@ -684,6 +716,7 @@ struct asset_manager::state {
         if (slot == nullptr) {
             return core::error(core::error_code::INVALID_ARGUMENT, "cannot load the null asset id");
         }
+        slots.data(*slot).loadCancelled = false;   // asked for again: a cancelled job's result counts
         if (inFrame && warning == blocking_load_warning::WARN_INSIDE_FRAME && !blockingWarnedThisFrame) {
             blockingWarnedThisFrame = true;
             CONJURE_LOG_WARN(
@@ -1189,6 +1222,11 @@ asset_load_batch asset_manager::load_batch(std::span<const asset_id> ids, asset_
 core::result<asset_handle> asset_manager::load_blocking(const asset_id &id, blocking_load_warning warning) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_manager::load_blocking is main-thread only");
     return mState->load_blocking(id, warning);
+}
+
+bool asset_manager::cancel_load(const asset_id &id) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_manager::cancel_load is main-thread only");
+    return mState->cancel_load(id);
 }
 
 void asset_manager::reload(const asset_id &id) {

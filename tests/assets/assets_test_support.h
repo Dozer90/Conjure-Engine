@@ -11,11 +11,13 @@
 #include "conjure/assets/asset_type_registry.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/assets/cooked_blob.h"
+#include "conjure/core/clock.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/vfs/memory_file_system.h"
 
 #include <atomic>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -237,6 +239,95 @@ namespace conjure::assets::testing {
     /// Runs update() until nothing is pending, bounded to 'maxUpdates' calls; returns the calls.
     /// </summary>
     u32 settle(asset_manager &manager, u32 maxUpdates = 64);
+
+    /// <summary>
+    /// How long a case waits for a job-system worker to reach a parking_source: wall time, as a loaded machine
+    /// can leave a worker unscheduled for a while.
+    /// </summary>
+    constexpr f64 PARKED_WAIT_TIMEOUT_SECONDS = 60.0;
+
+    /// <summary>
+    /// Yields until 'ready' holds or 'timeoutSeconds' have passed on 'clock' since the call. Returns the
+    /// predicate's final value, so a wait that timed out fails the case instead of hanging it. 'clock' measures
+    /// the deadline only. An empty 'ready' fails the case.
+    /// </summary>
+    [[nodiscard]] bool spin_until(
+      const std::function<bool()> &ready,
+      f64 timeoutSeconds = PARKED_WAIT_TIMEOUT_SECONDS,
+      core::clock &clock = core::default_clock()
+    );
+
+    /// <summary>
+    /// Where a parking_source holds worker threads: in contains(), which a load job asks before it reads its
+    /// blob, or in read().
+    /// </summary>
+    enum class park_point : u8 {
+        CONTAINS,
+        READ,
+    };
+
+    /// <summary>
+    /// The switches of a parking_source, shared with the case that drives it. Declared before whatever owns the
+    /// source (a fixture's manager), so they outlive it.
+    /// </summary>
+    struct parking_controls {
+        std::atomic<bool> park = false;                  // the park point holds worker threads while set
+        std::atomic<u32> callsInProgress = 0;            // calls of the park point running now, held or not
+        std::atomic<bool> destroyedDuringCall = false;   // the source died while a call of the park point ran
+    };
+
+    /// <summary>
+    /// A memory source whose park point holds every thread but the main thread while its controls say park, so
+    /// a case decides when a load job goes on and what the source holds by then. It records whether it was
+    /// destroyed while a call of the park point ran (the use-after-free swap_source() used to allow).
+    /// </summary>
+    class parking_source final : public asset_source {
+        private:
+            memory_asset_source mInner = {};
+            parking_controls *mControls = nullptr;
+            park_point mPoint = park_point::READ;
+
+        public:
+            parking_source(parking_controls &controls, park_point point);
+            ~parking_source() override;
+
+            parking_source(const parking_source &) = delete;
+            parking_source &operator=(const parking_source &) = delete;
+
+        public:
+            /// <summary>
+            /// The blobs the source serves; changing them never parks.
+            /// </summary>
+            [[nodiscard]] memory_asset_source &inner() noexcept {
+                return mInner;
+            }
+
+            [[nodiscard]] bool contains(const asset_id &id) const noexcept override;
+            [[nodiscard]] std::optional<asset_type_id> type_of(const asset_id &id) const noexcept override;
+            [[nodiscard]] std::optional<asset_id> find_by_path(std::string_view assetPath) const override;
+            [[nodiscard]] core::result<cooked_blob> read(const asset_id &id) const override;
+
+        private:
+            void begin_call(park_point point) const noexcept;
+            void end_call(park_point point) const noexcept;
+    };
+
+    /// <summary>
+    /// Stops a parking_source's controls from parking when the scope ends, so a case that stops early never
+    /// leaves a worker held while a manager's shutdown waits for its job. Declared after the fixture, so it runs
+    /// first.
+    /// </summary>
+    class park_release {
+        private:
+            parking_controls *mControls = nullptr;
+
+        public:
+            explicit park_release(parking_controls &controls);
+            ~park_release();
+
+            park_release(const park_release &) = delete;
+            park_release &operator=(const park_release &) = delete;
+    };
 
     /// <summary>
     /// A complete editor-side pipeline over a memory file system.

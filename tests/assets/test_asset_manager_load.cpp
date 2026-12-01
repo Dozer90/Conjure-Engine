@@ -923,4 +923,205 @@ TEST_SUITE("assets/asset_manager_load") {
         CHECK(fixture.manager().stats().loaded == 1000);
         CHECK(controls().loadCpuCalls.load() == 1000);
     }
+
+    TEST_CASE("cancel_load - a queued load and one waiting in FINALISING return to UNLOADED and publish nothing") {
+        load_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        fixture.add(test_id(1), "dependent", {test_id(2)});
+        fixture.add(test_id(2), "dependency");
+        event_log events(fixture.manager());
+        asset_handle handle = fixture.manager().load(test_id(1));
+
+        SUBCASE("queued: its job never runs, even once the source lost the asset") {
+            REQUIRE(handle.state() == asset_state::QUEUED);
+            handle.reset();
+            CHECK(fixture.manager().cancel_load(test_id(1)));
+            CHECK(fixture.manager().state_of(test_id(1)) == asset_state::UNLOADED);
+            CHECK(fixture.manager().stats().pending == 0);
+            CHECK(fixture.source->remove(test_id(1)));
+            fixture.manager().flush();
+            CHECK(fixture.manager().state_of(test_id(1)) == asset_state::UNLOADED);
+            CHECK(fixture.manager().last_error(test_id(1)) == nullptr);
+            CHECK(controls().loadCpuCalls.load() == 0);
+            CHECK(fixture.manager().stats().failed == 0);
+            fixture.add(test_id(1), "dependent", {test_id(2)});
+        }
+        SUBCASE("finalising: its dependency loads on and collect() unloads it") {
+            fixture.manager().update();
+            REQUIRE(handle.state() == asset_state::FINALISING);
+            REQUIRE(fixture.manager().state_of(test_id(2)) == asset_state::QUEUED);
+            handle.reset();
+            CHECK(fixture.manager().cancel_load(test_id(1)));
+            CHECK(fixture.manager().state_of(test_id(1)) == asset_state::UNLOADED);
+            fixture.manager().flush();
+            CHECK(fixture.manager().state_of(test_id(1)) == asset_state::UNLOADED);
+            CHECK(fixture.manager().state_of(test_id(2)) == asset_state::LOADED);
+            CHECK(controls().finaliseCalls.load() == 1);
+            CHECK(events.count(asset_event_kind::LOADED) == 1);
+            CHECK(fixture.manager().collect() == 1);
+            CHECK(fixture.manager().state_of(test_id(2)) == asset_state::UNLOADED);
+        }
+        // Nothing of the given-up load is left behind: loading the asset again goes through the whole pipeline.
+        asset_handle again = fixture.manager().load(test_id(1));
+        fixture.manager().flush();
+        CHECK(again.state() == asset_state::LOADED);
+        REQUIRE(again.get<test_asset>() != nullptr);
+        CHECK(again.get<test_asset>()->content == "dependent");
+        CHECK(events.count(asset_event_kind::FAILED) == 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("cancel_load - changes nothing for a load something waits for or a slot that is not in a first load") {
+        load_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        fixture.add(test_id(1), "dependent", {test_id(2)});
+        fixture.add(test_id(2), "dependency");
+        asset_id cancelled = test_id(1);
+        asset_state expected = asset_state::UNLOADED;
+        asset_handle handle = {};
+
+        SUBCASE("a queued load a handle waits for") {
+            handle = fixture.manager().load(test_id(1));
+            expected = asset_state::QUEUED;
+        }
+        SUBCASE("a queued dependency a dependent in FINALISING waits for") {
+            handle = fixture.manager().load(test_id(1));
+            fixture.manager().update();
+            REQUIRE(handle.state() == asset_state::FINALISING);
+            cancelled = test_id(2);
+            expected = asset_state::QUEUED;
+        }
+        SUBCASE("a loaded asset nothing holds") {
+            handle = fixture.manager().load(test_id(2));
+            fixture.manager().flush();
+            handle.reset();
+            cancelled = test_id(2);
+            expected = asset_state::LOADED;
+        }
+        SUBCASE("a reload nothing holds") {
+            handle = fixture.manager().load(test_id(2));
+            fixture.manager().flush();
+            handle.reset();
+            fixture.manager().reload(test_id(2));
+            cancelled = test_id(2);
+            expected = asset_state::RELOADING;
+        }
+        SUBCASE("a failed load nothing holds") {
+            controls().failLoadCpu = true;
+            handle = fixture.manager().load(test_id(2));
+            fixture.manager().flush();
+            controls().failLoadCpu = false;
+            handle.reset();
+            cancelled = test_id(2);
+            expected = asset_state::FAILED;
+        }
+        SUBCASE("a bound slot that never loaded") {
+            (void) fixture.manager().bind<test_asset>(test_id(2));
+            cancelled = test_id(2);
+            expected = asset_state::UNLOADED;
+        }
+        SUBCASE("an unknown uuid") {
+            cancelled = test_id(99);
+            expected = asset_state::UNLOADED;
+        }
+        SUBCASE("the null uuid") {
+            cancelled = asset_id{};
+            expected = asset_state::UNLOADED;
+        }
+        SUBCASE("a pinned slot whose queued load nothing holds") {
+            fixture.manager().pin(test_id(2), true);
+            (void) fixture.manager().load(test_id(2));
+            cancelled = test_id(2);
+            expected = asset_state::QUEUED;
+        }
+        SUBCASE("a load that shutdown() discarded stays UNLOADED") {
+            (void) fixture.manager().load(test_id(2));
+            REQUIRE(fixture.manager().state_of(test_id(2)) == asset_state::QUEUED);
+            fixture.manager().shutdown();
+            REQUIRE(fixture.manager().is_shut_down());
+            // shutdown() already returned the slot to UNLOADED, so nothing is left in flight to give up.
+            cancelled = test_id(2);
+            expected = asset_state::UNLOADED;
+        }
+        CHECK_FALSE(fixture.manager().cancel_load(cancelled));
+        CHECK(fixture.manager().state_of(cancelled) == expected);
+        if (!fixture.manager().is_shut_down()) {
+            fixture.manager().flush();
+            if (expected == asset_state::QUEUED || expected == asset_state::RELOADING) {
+                CHECK(fixture.manager().state_of(cancelled) == asset_state::LOADED);
+            }
+        }
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("regression - code sweep FT10 a load given up while its job runs drops the job's result, and the "
+              "asset leaving its source then logs nothing [parallel]") {
+        parking_controls parking = {};
+        load_fixture fixture(4);
+        park_release release(parking);
+        conjure::testing::log_capture logs = {};
+        auto owned = std::make_unique<parking_source>(parking, park_point::CONTAINS);
+        parking_source *source = owned.get();
+        fixture.manager().swap_source(std::move(owned));
+        source->inner().add(make_test_blob(test_id(1), "parked"));
+        event_log events(fixture.manager());
+
+        asset_handle handle = fixture.manager().load(test_id(1));
+        // The job is held in contains(), which it asks before it reads the blob: it reads only after the case
+        // gave the load up and decided what the source holds.
+        parking.park = true;
+        fixture.manager().update();
+        REQUIRE(handle.state() == asset_state::LOADING);
+        REQUIRE(spin_until([&parking]() {
+            return parking.callsInProgress.load() != 0;
+        }));
+        handle.reset();
+        CHECK(fixture.manager().cancel_load(test_id(1)));
+        // The job still owns the slot: it stays LOADING until its completion drains.
+        CHECK(fixture.manager().state_of(test_id(1)) == asset_state::LOADING);
+        CHECK(fixture.manager().stats().jobsInFlight == 1);
+
+        SUBCASE("the asset left its source before the job read it") {
+            CHECK(source->inner().remove(test_id(1)));
+            parking.park = false;
+            fixture.manager().flush();
+            CHECK(fixture.manager().state_of(test_id(1)) == asset_state::UNLOADED);
+            CHECK(fixture.manager().last_error(test_id(1)) == nullptr);
+            CHECK(fixture.manager().stats().failed == 0);
+            CHECK(events.count(asset_event_kind::FAILED) == 0);
+            CHECK_FALSE(logs.contains(core::log_level::ERR, "is not in any source"));
+        }
+        SUBCASE("the asset is still in its source") {
+            parking.park = false;
+            fixture.manager().flush();
+            CHECK(fixture.manager().state_of(test_id(1)) == asset_state::UNLOADED);
+            CHECK(controls().finaliseCalls.load() == 0);
+            CHECK(events.count(asset_event_kind::LOADED) == 0);
+            // Given up, not refused: a later load() starts a new job.
+            asset_handle again = fixture.manager().load(test_id(1));
+            fixture.manager().flush();
+            CHECK(again.state() == asset_state::LOADED);
+            CHECK(controls().loadCpuCalls.load() == 2);
+        }
+        SUBCASE("load() asks for the asset again before the job drained") {
+            asset_handle again = fixture.manager().load(test_id(1));
+            CHECK(again.state() == asset_state::LOADING);
+            parking.park = false;
+            fixture.manager().flush();
+            CHECK(again.state() == asset_state::LOADED);
+            CHECK(controls().loadCpuCalls.load() == 1);
+            CHECK(events.count(asset_event_kind::LOADED) == 1);
+        }
+        SUBCASE("load_blocking() asks for the asset again before the job drained") {
+            parking.park = false;
+            const core::result<asset_handle> again = fixture.manager().load_blocking(test_id(1));
+            CONJURE_REQUIRE_OK(again);
+            CHECK(again.value().state() == asset_state::LOADED);
+            CHECK(controls().loadCpuCalls.load() == 1);
+        }
+        CHECK(fixture.manager().stats().jobsInFlight == 0);
+        CHECK(fixture.manager().stats().pending == 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
 }

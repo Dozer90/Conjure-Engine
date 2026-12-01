@@ -180,7 +180,11 @@ namespace conjure::editor::support {
         /// The second half of a prefab command: the asset it waits for, the change it makes once the payload is
         /// there (finish re-checks its own target and leaves the scene as it found it when it fails), and what
         /// undoes the work the dispatch already did on disk (prefab.create's file), run whenever the command
-        /// fails or is abandoned without its change.
+        /// fails or is abandoned without its change. prefab.create's cleanup also gives up the pending load of the
+        /// prefab it removes (asset_manager::cancel_load, code sweep FT10), which the manager refuses while any
+        /// handle on it exists: a caller drops every handle it holds before it runs the cleanup on a load that has
+        /// not finished (the abandon and BUSY paths). finish_now runs it on a LOADED asset, where nothing is
+        /// pending; the synchronous path after a failed load_blocking and the shut-down path hold no handle.
         /// </summary>
         struct prefab_completion {
             std::string command = "";
@@ -304,14 +308,16 @@ namespace conjure::editor::support {
                 }
 
                 /// <summary>
-                /// Undoes the dispatch's work once, drops the handle and marks the task finished.
+                /// Drops the handle, then undoes the dispatch's work once and marks the task finished. The handle
+                /// goes first: prefab.create's cleanup gives up the load of the prefab it removes, which the asset
+                /// manager refuses while a handle on it exists (code sweep FT10).
                 /// </summary>
                 void abandon(editor_context &context) {
+                    mHandle.reset();
                     if (mCompletion.cleanup) {
                         mCompletion.cleanup(context);
                         mCompletion.cleanup = {};
                     }
-                    mHandle.reset();
                     mDone = true;
                 }
         };
@@ -381,7 +387,9 @@ namespace conjure::editor::support {
             const command_dispatcher &dispatcher = context.dispatcher();
             if (dispatcher.exceeds_pending_limit(invocation.clientId)) {
                 // Only a command that waits counts toward the client's cap of pending requests: this one is refused
-                // before it parks, with the dispatch's work undone.
+                // before it parks, with the dispatch's work undone. The handle goes first so the cleanup can give
+                // up the load just queued (code sweep FT10).
+                handle.reset();
                 if (completion.cleanup) {
                     completion.cleanup(context);
                 }
@@ -748,7 +756,10 @@ namespace conjure::editor::support {
             );
             // From here on every failure, and a completion that finds its world changed, removes what was written
             // (D4: a failed command leaves nothing behind). The database is looked up again when the cleanup runs:
-            // the frame task runs it on the same engine (release_engine before an engine shuts down).
+            // the frame task runs it on the same engine (release_engine before an engine shuts down). The load of
+            // the new prefab is given up before its file goes, once the caller has dropped its handle: nothing
+            // waits for it any more, and a job that read the removed file would log an ERROR for an asset the
+            // editor discarded on purpose (code sweep FT10).
             const prefab_cleanup cleanup = [path, filePath](editor_context &owner) {
                 assets::asset_database *current = owner.asset_database();
                 if (current == nullptr) {
@@ -756,6 +767,9 @@ namespace conjure::editor::support {
                 }
                 const std::optional<assets::asset_id> registered = current->find_by_path(path);
                 if (registered.has_value()) {
+                    if (owner.assets() != nullptr) {
+                        owner.assets()->cancel_load(*registered);
+                    }
                     (void) current->delete_asset(*registered);
                     return;
                 }

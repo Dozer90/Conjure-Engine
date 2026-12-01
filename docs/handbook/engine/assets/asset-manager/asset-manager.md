@@ -82,6 +82,13 @@ class CONJURE_API asset_manager
 
 <p>Untyped bind for the scene bind pass. Null for the <code>null</code> uuid.</p>
 
+#### `cancel_load` {#function-cancel-load}
+
+<div class="function-declaration" id="function-cancel-load-1"><pre><code><span class="k">bool</span> cancel_load(
+    <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id);</code></pre></div>
+
+<p>Main thread. Gives up a first load that nothing waits for any more, for a caller about to discard the asset (the editor removing a prefab file it just wrote, FT10), so the load neither publishes the asset nor reports the source losing it. <code>A</code> <code>QUEUED</code> slot, or one in <code>FINALISING</code> waiting for its dependencies, returns to <code>UNLOADED</code> at once. <code>A</code> <code>LOADING</code> slot stays <code>LOADING</code> until the manager next drains its running job (<code><a href="#function-update-1">update</a>()</code>, <code><a href="#function-flush-1">flush</a>()</code>, <code><a href="#function-shutdown-1">shutdown</a>()</code>, or a <code><a href="#function-load-blocking-1">load_blocking</a>()</code> that waits for a job); the job&#x27;s result is then dropped unread and the slot returns to <code>UNLOADED</code>, unless <code><a href="#function-load-1">load</a>()</code>, <code><a href="#function-load-batch-1">load_batch</a>()</code> or <code><a href="#function-load-blocking-1">load_blocking</a>()</code> asked for the asset again in between, which keeps the result. Dependencies the stage already queued are not cancelled: they load on, and <code><a href="#function-collect-1">collect</a>()</code> unloads them once nothing holds them. No event is fired for the given-up load. Returns <code>true</code> when the load was given up; <code>false</code>, changing nothing, while any <code><a href="../asset-ref/asset-handle.html">asset_handle</a></code> on the slot exists (a caller&#x27;s or a dependent&#x27;s), for a pinned slot (<code><a href="#function-pin-1">pin</a>()</code> asked for it to stay resident), for a slot that is not in a first load (<code>UNLOADED</code>, <code>LOADED</code>, <code>RELOADING</code>, <code>FAILED</code>), for an unknown or <code>null</code> uuid and after <code><a href="#function-shutdown-1">shutdown</a>()</code>.</p>
+
 #### `collect` {#function-collect}
 
 <div class="function-declaration" id="function-collect-1"><pre><code><a href="../../core/types.html#symbol-u32">u32</a> collect();</code></pre></div>
@@ -123,7 +130,7 @@ class CONJURE_API asset_manager
 
 <div class="function-declaration" id="function-flush-1"><pre><code><span class="k">void</span> flush();</code></pre></div>
 
-<p>Runs <code><a href="#function-update-1">update</a>()</code> until every queued load is terminal.</p>
+<p>Runs <code><a href="#function-update-1">update</a>()</code> until no load is in flight: every queued load is terminal, or <code>UNLOADED</code> when <code><a href="#function-cancel-load-1">cancel_load</a>()</code> gave it up.</p>
 
 #### `frame_index` {#function-frame-index}
 
@@ -158,7 +165,7 @@ class CONJURE_API asset_manager
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id,
     <a href="../asset-types.html#symbol-asset-load-priority">asset_load_priority</a> priority = asset_load_priority::NORMAL);</code></pre></div>
 
-<p>Queues a load (<code>UNLOADED</code> -&gt; <code>QUEUED</code>) and returns a handle. Other states are left alone (<code>FAILED</code> needs <code><a href="#function-retry-failed-1">retry_failed</a>()</code>). Unbound handle for the <code>null</code> uuid.</p>
+<p>Queues a load (<code>UNLOADED</code> -&gt; <code>QUEUED</code>) and returns a handle. Other states are left alone (<code>FAILED</code> needs <code><a href="#function-retry-failed-1">retry_failed</a>()</code>), except that a <code>LOADING</code> slot whose load <code><a href="#function-cancel-load-1">cancel_load</a>()</code> gave up keeps its job&#x27;s result again. Unbound handle for the <code>null</code> uuid.</p>
 
 #### `load_batch` {#function-load-batch}
 
@@ -187,7 +194,7 @@ class CONJURE_API asset_manager
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id,
     <span class="k">bool</span> pinned);</code></pre></div>
 
-<p><code>A</code> pinned slot is never unloaded by <code><a href="#function-collect-1">collect</a>()</code>.</p>
+<p><code>A</code> pinned slot is never unloaded by <code><a href="#function-collect-1">collect</a>()</code>, and <code><a href="#function-cancel-load-1">cancel_load</a>()</code> does not give up its first load.</p>
 
 #### `reload` {#function-reload}
 

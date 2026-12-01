@@ -21,62 +21,6 @@ using namespace conjure::assets::testing;
 
 namespace {
     /// <summary>
-    /// Switches shared between a parking_source and the test that drives it.
-    /// </summary>
-    struct parking_controls {
-        std::atomic<bool> parkReads = false;             // read() spins while set
-        std::atomic<u32> readsInProgress = 0;
-        std::atomic<bool> destroyedDuringRead = false;   // the source died while a read() was running
-    };
-
-    /// <summary>
-    /// A memory source whose read() can be parked, and which records whether it was destroyed
-    /// while a read was still running (the use-after-free swap_source() used to allow).
-    /// </summary>
-    class parking_source final : public asset_source {
-        private:
-            memory_asset_source mInner = {};
-            parking_controls *mControls = nullptr;
-
-        public:
-            explicit parking_source(parking_controls &controls) :
-                mControls(&controls) {}
-
-            ~parking_source() override {
-                if (mControls->readsInProgress.load(std::memory_order_acquire) != 0) {
-                    mControls->destroyedDuringRead.store(true, std::memory_order_release);
-                }
-            }
-
-        public:
-            void add(cooked_blob blob) {
-                mInner.add(std::move(blob));
-            }
-
-            [[nodiscard]] bool contains(const asset_id &id) const noexcept override {
-                return mInner.contains(id);
-            }
-
-            [[nodiscard]] std::optional<asset_type_id> type_of(const asset_id &id) const noexcept override {
-                return mInner.type_of(id);
-            }
-
-            [[nodiscard]] std::optional<asset_id> find_by_path(std::string_view assetPath) const override {
-                return mInner.find_by_path(assetPath);
-            }
-
-            [[nodiscard]] core::result<cooked_blob> read(const asset_id &id) const override {
-                mControls->readsInProgress.fetch_add(1, std::memory_order_acq_rel);
-                while (mControls->parkReads.load(std::memory_order_acquire)) {
-                    std::this_thread::yield();
-                }
-                core::result<cooked_blob> blob = mInner.read(id);
-                mControls->readsInProgress.fetch_sub(1, std::memory_order_acq_rel);
-                return blob;
-            }
-    };
-
-    /// <summary>
     /// The contract every source must honour for a source holding exactly 'known' (content
     /// "known", path "assets://known.ta") and nothing else.
     /// </summary>
@@ -226,26 +170,26 @@ TEST_SUITE("assets/asset_source") {
     TEST_CASE("regression - swap_source waits for a read in flight and the parked load still completes [parallel]") {
         pipeline_fixture fixture(4);
         auto shared = std::make_shared<parking_controls>();
-        auto first = std::make_unique<parking_source>(*shared);
-        first->add(make_test_blob(test_id(1), "from first"));
+        auto first = std::make_unique<parking_source>(*shared, park_point::READ);
+        first->inner().add(make_test_blob(test_id(1), "from first"));
         fixture.manager->swap_source(std::move(first));
 
         // The job enters read() and parks there; a helper job releases it once the main thread
         // has asked for the swap, so the swap either waits for the read or follows it, and in
         // both orders the old source must outlive the read.
-        shared->parkReads = true;
+        shared->park = true;
         std::atomic<bool> swapRequested = false;
         const core::jobs::job_handle release = fixture.jobs.schedule([&shared, &swapRequested]() {
             while (!swapRequested.load(std::memory_order_acquire)) {
                 std::this_thread::yield();
             }
-            shared->parkReads.store(false, std::memory_order_release);
+            shared->park.store(false, std::memory_order_release);
         });
         asset_handle handle = fixture.manager->load(test_id(1));
         fixture.manager->update();
-        while (shared->readsInProgress.load(std::memory_order_acquire) == 0) {
-            std::this_thread::yield();
-        }
+        REQUIRE(spin_until([&shared]() {
+            return shared->callsInProgress.load(std::memory_order_acquire) != 0;
+        }));
         CHECK(handle.state() == asset_state::LOADING);
 
         auto second = std::make_unique<memory_asset_source>();
@@ -253,8 +197,8 @@ TEST_SUITE("assets/asset_source") {
         swapRequested.store(true, std::memory_order_release);
         fixture.manager->swap_source(std::move(second));
         fixture.jobs.wait(release);
-        CHECK_FALSE(shared->destroyedDuringRead.load());
-        CHECK(shared->readsInProgress.load() == 0);
+        CHECK_FALSE(shared->destroyedDuringCall.load());
+        CHECK(shared->callsInProgress.load() == 0);
 
         fixture.manager->flush();
         CHECK(handle.state() == asset_state::LOADED);

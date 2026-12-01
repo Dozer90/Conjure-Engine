@@ -1,11 +1,15 @@
 #include "assets_test_support.h"
 
+#include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/path_utils.h"
 
 #include <algorithm>
 #include <array>
 #include <format>
+#include <functional>
+#include <optional>
+#include <string_view>
 #include <thread>
 #include <utility>
 
@@ -113,6 +117,85 @@ u32 conjure::assets::testing::settle(asset_manager &manager, u32 maxUpdates) {
         }
     }
     return updates;
+}
+
+bool conjure::assets::testing::spin_until(const std::function<bool()> &ready, f64 timeoutSeconds, core::clock &clock) {
+    REQUIRE_MESSAGE(static_cast<bool>(ready), "spin_until needs a predicate");
+    const f64 deadline = clock.now_seconds() + timeoutSeconds;
+    while (!ready()) {
+        if (clock.now_seconds() >= deadline) {
+            return ready();
+        }
+        std::this_thread::yield();
+    }
+    return true;
+}
+
+/*===========================================================================*/
+/*===========================================================================*/
+// parking_source
+
+parking_source::parking_source(parking_controls &controls, park_point point) :
+    mControls(&controls),
+    mPoint(point) {}
+
+parking_source::~parking_source() {
+    if (mControls->callsInProgress.load(std::memory_order_acquire) != 0) {
+        mControls->destroyedDuringCall.store(true, std::memory_order_release);
+    }
+}
+
+bool parking_source::contains(const asset_id &id) const noexcept {
+    begin_call(park_point::CONTAINS);
+    const bool found = mInner.contains(id);
+    end_call(park_point::CONTAINS);
+    return found;
+}
+
+std::optional<asset_type_id> parking_source::type_of(const asset_id &id) const noexcept {
+    return mInner.type_of(id);
+}
+
+std::optional<asset_id> parking_source::find_by_path(std::string_view assetPath) const {
+    return mInner.find_by_path(assetPath);
+}
+
+core::result<cooked_blob> parking_source::read(const asset_id &id) const {
+    begin_call(park_point::READ);
+    core::result<cooked_blob> blob = mInner.read(id);
+    end_call(park_point::READ);
+    return blob;
+}
+
+void parking_source::begin_call(park_point point) const noexcept {
+    if (point != mPoint) {
+        return;
+    }
+    mControls->callsInProgress.fetch_add(1, std::memory_order_acq_rel);
+    if (core::jobs::is_main_thread()) {
+        return;   // the main thread drives the case: holding it would hang the case
+    }
+    while (mControls->park.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+    }
+}
+
+void parking_source::end_call(park_point point) const noexcept {
+    if (point != mPoint) {
+        return;
+    }
+    mControls->callsInProgress.fetch_sub(1, std::memory_order_acq_rel);
+}
+
+/*===========================================================================*/
+/*===========================================================================*/
+// park_release
+
+park_release::park_release(parking_controls &controls) :
+    mControls(&controls) {}
+
+park_release::~park_release() {
+    mControls->park.store(false, std::memory_order_release);
 }
 
 /*===========================================================================*/

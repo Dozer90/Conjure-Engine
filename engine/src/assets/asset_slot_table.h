@@ -38,6 +38,7 @@ namespace conjure::assets::detail {
         u32 generation = 0;                                          // identifies the load in flight
         bool queued = false;                                         // has a live entry in a queue
         bool jobOutstanding = false;                                 // a job was scheduled and has not drained
+        bool loadCancelled = false;                                  // cancel_load(): drop the job's result
         bool awaitingFinalise = false;                               // stage done: dependencyIds are authoritative
         bool inFailedList = false;                                   // listed in the manager's failed slots
         bool pinned = false;

@@ -233,7 +233,8 @@ namespace conjure::assets {
 
             /// <summary>
             /// Queues a load (UNLOADED -> QUEUED) and returns a handle. Other states are left alone
-            /// (FAILED needs retry_failed()). Unbound handle for the null uuid.
+            /// (FAILED needs retry_failed()), except that a LOADING slot whose load cancel_load() gave up
+            /// keeps its job's result again. Unbound handle for the null uuid.
             /// </summary>
             [[nodiscard]] asset_handle load(
               const asset_id &id,
@@ -258,6 +259,23 @@ namespace conjure::assets {
             );
 
             /// <summary>
+            /// Main thread. Gives up a first load that nothing waits for any more, for a caller about to
+            /// discard the asset (the editor removing a prefab file it just wrote, code sweep FT10), so the
+            /// load neither publishes the asset nor reports the source losing it. A QUEUED slot, or one in
+            /// FINALISING waiting for its dependencies, returns to UNLOADED at once. A LOADING slot stays
+            /// LOADING until the manager next drains its running job (update(), flush(), shutdown(), or a
+            /// load_blocking() that waits for a job); the job's result is then dropped unread and the slot
+            /// returns to UNLOADED, unless load(), load_batch() or load_blocking() asked for the asset again in
+            /// between, which keeps the result. Dependencies the stage already queued are not cancelled: they
+            /// load on, and collect() unloads them once nothing holds them. No event is fired for the given-up
+            /// load. Returns true when the load was given up; false, changing nothing, while any
+            /// asset_handle on the slot exists (a caller's or a dependent's), for a pinned slot (pin() asked for
+            /// it to stay resident), for a slot that is not in a first load (UNLOADED, LOADED, RELOADING,
+            /// FAILED), for an unknown or null uuid and after shutdown().
+            /// </summary>
+            bool cancel_load(const asset_id &id);
+
+            /// <summary>
             /// LOADED -> RELOADING through the normal pipeline; the old payload stays published
             /// until the new one finalises. Ignored in other states.
             /// </summary>
@@ -269,7 +287,7 @@ namespace conjure::assets {
             void retry_failed(const asset_id &id);
 
             /// <summary>
-            /// A pinned slot is never unloaded by collect().
+            /// A pinned slot is never unloaded by collect(), and cancel_load() does not give up its first load.
             /// </summary>
             void pin(const asset_id &id, bool pinned);
 
@@ -336,7 +354,8 @@ namespace conjure::assets {
             u32 collect();
 
             /// <summary>
-            /// Runs update() until every queued load is terminal.
+            /// Runs update() until no load is in flight: every queued load is terminal, or UNLOADED when
+            /// cancel_load() gave it up.
             /// </summary>
             void flush();
 

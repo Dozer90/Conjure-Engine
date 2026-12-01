@@ -965,8 +965,13 @@ TEST_SUITE("editor/commands_asset_prefab") {
               client.dispatch("prefab.instantiate", core::json::object({{"prefab", uuid}}));
             REQUIRE(instantiated.has_value());
             CHECK(instantiated->errorCode == protocol_error_code::BUSY);
-            const std::optional<protocol_response> created =
-              client.dispatch("prefab.create", core::json::object({{"entity", other}, {"path", "prefabs/busy"}}));
+            // A chosen uuid names the new prefab's slot after its file and record are gone.
+            const assets::asset_id busyId = assets::asset_id::generate();
+            CAPTURE(busyId.to_string());
+            const std::optional<protocol_response> created = client.dispatch(
+              "prefab.create",
+              core::json::object({{"entity", other}, {"path", "prefabs/busy"}, {"uuid", busyId.to_string()}})
+            );
             REQUIRE(created.has_value());
             CHECK(created->errorCode == protocol_error_code::BUSY);
             // Refused before parking: no load task, and prefab.create's file is gone before the answer.
@@ -975,6 +980,13 @@ TEST_SUITE("editor/commands_asset_prefab") {
             CHECK_FALSE(std::filesystem::exists(prefab_meta_file(editor, "prefabs/busy")));
             const assets::asset_database &database = *editor.context().asset_database();
             CHECK_FALSE(database.find_by_path("assets://prefabs/busy.prefab.json").has_value());
+            // The load the refused command queued is given up with the file (code sweep FT10): one left in the queue
+            // would fail with NOT_FOUND and log an ERROR once the loads run.
+            CHECK(manager->state_of(busyId) == assets::asset_state::UNLOADED);
+            manager->flush();
+            CHECK(manager->state_of(busyId) == assets::asset_state::UNLOADED);
+            CHECK(manager->last_error(busyId) == nullptr);
+            CHECK_FALSE(editor.log().contains(core::log_level::ERR, "failed to load"));
             CHECK_FALSE(is_instance(editor, other));
             CHECK(editor.scene().world().entity_count() == entities);
             CHECK(editor.context().revision() == revision);
@@ -1020,6 +1032,85 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(editor.context().dispatcher().pending_count(client.client_id()) ==
           command_dispatcher::DEFAULT_MAX_PENDING_PER_CLIENT);
         editor.context().dispatcher().cancel_client(client.client_id());
+    }
+
+    TEST_CASE("regression - code sweep FT10 a prefab.create whose request timed out while its prefab's load was "
+              "queued gives the load up and logs no error for the prefab it removed") {
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("Cell");
+        assets::asset_manager *manager = editor.context().assets();
+        REQUIRE(manager != nullptr);
+        editor_test::parked_client client(editor);
+        // A chosen uuid names the prefab's slot after its file and record are gone.
+        const assets::asset_id id = assets::asset_id::generate();
+        CAPTURE(id.to_string());
+        editor.context().dispatcher().set_async_timeout_seconds(0.0);
+        const usize tasks = editor.context().frame_task_count();
+        REQUIRE_FALSE(client.dispatch(
+          "prefab.create",
+          core::json::object({{"entity", root}, {"path", "prefabs/given_up"}, {"uuid", id.to_string()}})
+        ).has_value());
+        REQUIRE(manager->state_of(id) == assets::asset_state::QUEUED);
+        // The editor's half of a frame without the asset update that begins a frame: the reply times out and the
+        // load task abandons the command while the load is still QUEUED. A load left in the queue would be
+        // dispatched by the next update and its job would find no file (code sweep FT10).
+        editor.context().tick();
+        const std::optional<protocol_response> answered = client.reply();
+        REQUIRE(answered.has_value());
+        CHECK(answered->errorCode == protocol_error_code::TIMEOUT);
+        CHECK(editor.context().frame_task_count() == tasks);
+        CHECK_FALSE(std::filesystem::exists(prefab_file(editor, "prefabs/given_up")));
+        CHECK_FALSE(std::filesystem::exists(prefab_meta_file(editor, "prefabs/given_up")));
+        CHECK(manager->state_of(id) == assets::asset_state::UNLOADED);
+        // Runs whatever load is left until it ends: one still queued would fail here with NOT_FOUND and log an ERROR.
+        manager->flush();
+        CHECK(manager->state_of(id) == assets::asset_state::UNLOADED);
+        CHECK(manager->last_error(id) == nullptr);
+        CHECK_FALSE(editor.log().contains(core::log_level::ERR, "failed to load"));
+        CHECK_FALSE(is_instance(editor, root));
+        editor.context().dispatcher().cancel_client(client.client_id());
+    }
+
+    TEST_CASE("regression - code sweep FT10 asset.delete gives up a load of the deleted asset or its sub-asset that "
+              "nothing waits for") {
+        editor_test::headless_editor editor = {};
+        assets::asset_manager *manager = editor.context().assets();
+        REQUIRE(manager != nullptr);
+        std::string deleted = "";
+        std::string loading = "";
+        std::filesystem::path removedFile = {};
+
+        SUBCASE("the asset itself") {
+            (void) unloaded_prefab(editor, "prefabs/orphan", deleted);
+            loading = deleted;
+            removedFile = prefab_file(editor, "prefabs/orphan");
+        }
+        SUBCASE("a sub-asset of the deleted asset") {
+            removedFile = editor.project_directory() / "assets" / "models" / "crate.gltf";
+            write_file(removedFile, TRIANGLE_GLTF);
+            const core::json::document imported = editor.ok(
+              "asset.import",
+              core::json::object({{"source", "models/crate.gltf"}})
+            );
+            deleted = std::string(imported.root()["uuid"].as_string());
+            REQUIRE(imported.root()["subAssets"].size() >= 1);
+            loading = std::string(imported.root()["subAssets"][0]["uuid"].as_string());
+            REQUIRE(loading != deleted);
+        }
+        CAPTURE(deleted);
+        CAPTURE(loading);
+        const std::optional<core::uuid> id = core::uuid::parse(loading);
+        REQUIRE(id.has_value());
+        // A load whose handle is gone at once, as an abandoned command leaves one behind.
+        (void) manager->load(*id);
+        REQUIRE(manager->state_of(*id) == assets::asset_state::QUEUED);
+        (void) editor.ok("asset.delete", core::json::object({{"asset", deleted}}));
+        CHECK_FALSE(std::filesystem::exists(removedFile));
+        CHECK(manager->state_of(*id) == assets::asset_state::UNLOADED);
+        manager->flush();
+        CHECK(manager->state_of(*id) == assets::asset_state::UNLOADED);
+        CHECK(manager->last_error(*id) == nullptr);
+        CHECK_FALSE(editor.log().contains(core::log_level::ERR, "failed to load"));
     }
 
     TEST_CASE("prefab.revert - drops the overrides, keeps the root's guid, name and place, and undo puts them back") {
