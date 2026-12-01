@@ -19,9 +19,19 @@
 // LOADED afterwards is MODULE_LOAD_FAILED; other failures warn. Module entries may add subsystems through the
 // application service during this step only. apply_pending() runs at frame step 5; modules:// is mounted
 // over the assets consumer's content file system. An EDITOR host with a project shadow-copies module binaries
-// into <project>/.conjure/module_cache (07 D9) so module.build can relink them. On Windows only one editor per
-// project can load a native game module: the folder is shared and every manager numbers its copies from 1, so a
-// second editor's copy over the first one's locked binary is BINARY_COPY_FAILED (an open item of 07 D9).
+// below <project>/.conjure/module_cache (07 D9) so module.build can relink them. That folder is the root every editor
+// on the project shares: at its first shadow copy each module manager makes its own p<pid>-<8 hex>/ folder there, holds
+// a core::file_lock on the folder's instance.lock while it lives (where the file system has locks; without them it uses
+// the folder unlocked and logs a WARN) and numbers its copies inside it, so two editors on one project (or two module
+// managers in one process) load native modules side by side. Each manager's construction removes dead instance folders
+// (their lock can be taken, or they are empty and lockless) and every other root entry that is not a real folder named
+// like an instance folder (what older builds left, or anything foreign), stopping after 8 such removals or 50 ms of
+// deleting (the rest wait for a later start; empty lockless folders still go); it keeps the folders of this process and
+// every folder it cannot prove dead. Its destruction removes its own folder; what some code still holds stays for a
+// start in a later process, or on a file system without locks until it is deleted by hand (modules/shadow_copy.h).
+// Across processes a live folder is told apart only where the file system enforces the lock (conjure/core/file_lock.h),
+// and an editor built before per-instance folders still empties the whole root when it starts. A host that loads no
+// native binary makes no folder.
 
 namespace conjure::engine {
 

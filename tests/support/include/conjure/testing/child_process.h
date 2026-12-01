@@ -7,15 +7,20 @@
 #include <string>
 
 // Helpers for tests that start a helper program as a child process and wait on the marker files it creates,
-// shared by the core/system and module suites (both run conjure_process_child's "lock-hold" mode,
+// shared by the core/system, module and engine suites (all three run conjure_process_child's "lock-hold" mode,
 // tests/core/system/process_child.cpp). Times are measured on core::clock ticks: tests may not read the
 // std::chrono clocks (tools/check_style.py).
 //
 //   result<process> holder = process::start(lock_hold_desc(childExecutable, lockPath, ready, release));
 //   CONJURE_REQUIRE_OK(holder);
-//   REQUIRE(wait_for_marker(ready, *holder, 30.0));
+//   REQUIRE(wait_for_marker(ready, *holder, CHILD_READY_TIMEOUT_SECONDS));
 
 namespace conjure::testing {
+
+    /// <summary>
+    /// How long a case waits for conjure_process_child to create its ready marker (wait_for_marker), in seconds.
+    /// </summary>
+    inline constexpr f64 CHILD_READY_TIMEOUT_SECONDS = 30.0;
 
     /// <summary>
     /// Seconds elapsed since 'startTicks', a core::ticks_now() reading.

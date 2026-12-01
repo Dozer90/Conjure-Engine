@@ -51,8 +51,6 @@ using conjure::testing::seconds_since;
 namespace {
     constexpr std::array<file_lock_open, 2> OPEN_MODES = {file_lock_open::CREATE, file_lock_open::EXISTING};
 
-    constexpr f64 CHILD_READY_TIMEOUT_SECONDS = 30.0;
-
     // The operating system releases a departed holder's lock, but Windows documents that it may take a moment, so
     // a case that expects to take over such a lock polls this long before failing.
     constexpr f64 RELEASE_TIMEOUT_SECONDS = 5.0;
@@ -87,7 +85,7 @@ namespace {
         const std::filesystem::path release = directory.file("release");
         result<process> holder = process::start(testing::lock_hold_desc(child_path(), lockPath, ready, release));
         CONJURE_REQUIRE_OK(holder);
-        REQUIRE(testing::wait_for_marker(ready, *holder, CHILD_READY_TIMEOUT_SECONDS));
+        REQUIRE(testing::wait_for_marker(ready, *holder, testing::CHILD_READY_TIMEOUT_SECONDS));
 
         const result<file_lock> whileHeld = file_lock::try_acquire(lockPath, file_lock_open::EXISTING);
         CONJURE_REQUIRE_OK(whileHeld);

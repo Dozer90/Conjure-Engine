@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/child_process.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
 #include "engine_test_support.h"
@@ -9,6 +10,11 @@
 #include "conjure/assets/asset_meta.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/clock.h"
+#include "conjure/core/event_bus.h"
+#include "conjure/core/file_lock.h"
+#include "conjure/core/process.h"
+#include "conjure/core/result.h"
+#include "conjure/core/string_id.h"
 #include "conjure/core/types.h"
 #include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/native_file_system.h"
@@ -18,13 +24,18 @@
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/engine_time.h"
 #include "conjure/engine/exit_code.h"
+#include "conjure/modules/module_error.h"
 #include "conjure/modules/module_manager.h"
+#include "conjure/modules/module_manifest.h"
+#include "conjure/modules/module_registry.h"
+#include "conjure/modules/module_types.h"
 #include "conjure/platform/null_backend.h"
 #include "conjure/platform/window.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_serializer.h"
 #include "engine/scripting_request.h"
+#include "modules/shadow_copy.h"
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
     #include "conjure/physics/collision_mesh_asset.h"
@@ -39,6 +50,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <memory>
 #include <optional>
@@ -50,8 +62,9 @@
 
 // The headless application (docs/design/06_engine_loop.md 7, 10 "test_application_headless", D8): null
 // backends everywhere, run() with a frame budget, the context pointers, the null-device render path and a
-// project booted from a temp directory with its startup scene. Also what a build without the scripting module
-// says when a configuration asks it for scripts (D12).
+// project booted from a temp directory with its startup scene, and the editor's module cache below the project
+// (one locked folder per module manager, docs/design/07_modules.md D9). Also what a build without the scripting
+// module says when a configuration asks it for scripts (D12).
 
 using namespace conjure;
 using namespace conjure::engine;
@@ -170,6 +183,92 @@ namespace {
         application_desc desc = engine_test::make_desc(config);
         desc.project = std::move(loaded);
         return desc;
+    }
+
+    /// <summary>
+    /// project_desc for an EDITOR host, which shadow-copies module binaries below the project's module cache.
+    /// </summary>
+    [[nodiscard]] application_desc editor_project_desc(project loaded) {
+        application_desc desc = project_desc(std::move(loaded), 0);
+        desc.config.editor = true;
+        return desc;
+    }
+
+    /// <summary>
+    /// The shared shadow-copy root an editor host uses for a project (07 D9).
+    /// </summary>
+    [[nodiscard]] std::filesystem::path module_cache_root(const project &loaded) {
+        return loaded.root_directory() / ".conjure" / "module_cache";
+    }
+
+    /// <summary>
+    /// True when something exists at 'path'; false when it does not or cannot be checked.
+    /// </summary>
+    [[nodiscard]] bool path_exists(const std::filesystem::path &path) {
+        std::error_code ignored = {};
+        return std::filesystem::exists(path, ignored);
+    }
+
+    /// <summary>
+    /// The names of the entries directly inside 'directory', sorted; empty when it is missing or unreadable.
+    /// </summary>
+    [[nodiscard]] std::vector<std::string> entry_names(const std::filesystem::path &directory) {
+        std::vector<std::string> names = {};
+        std::error_code failure = {};
+        std::filesystem::directory_iterator walker(directory, failure);
+        const std::filesystem::directory_iterator end = {};
+        while (!failure && walker != end) {
+            names.push_back(walker->path().filename().generic_string());
+            walker.increment(failure);
+        }
+        std::sort(names.begin(), names.end());
+        return names;
+    }
+
+    /// <summary>
+    /// True for the name of an instance folder a module manager of this process makes. The name pattern is the
+    /// modules library's own (modules/shadow_copy.h), which tests/modules pins on its own, so this suite cannot
+    /// drift from it.
+    /// </summary>
+    [[nodiscard]] bool is_own_instance_name(std::string_view name) {
+        return modules::detail::shadow_instance_pid(name) == std::optional<u32>(core::current_process_id());
+    }
+
+    constexpr std::string_view SHADOW_PROBE_NAME = "shadow_probe";
+    constexpr std::string_view SHADOW_PROBE_MANIFEST =
+      R"({"schema": 1, "name": "shadow_probe", "version": "1.0.0", "engine": "*", "binary": "shadow_probe"})";
+
+    /// <summary>
+    /// Where the host looks for shadow_probe's binary in the project 'directory' holds: the path
+    /// modules::module_binary_path derives for this host (shadow_probe.dll, libshadow_probe.so or
+    /// libshadow_probe.dylib below modules/shadow_probe).
+    /// </summary>
+    [[nodiscard]] std::filesystem::path shadow_probe_binary(const temp_directory &directory) {
+        const core::result<modules::module_manifest> manifest = modules::parse_module_manifest(SHADOW_PROBE_MANIFEST);
+        CONJURE_REQUIRE_OK(manifest);
+        return modules::module_binary_path(
+          manifest.value(),
+          directory.path() / "modules" / SHADOW_PROBE_NAME,
+          modules::host_binary_triplet()
+        );
+    }
+
+    /// <summary>
+    /// Writes a project whose search path "modules" holds one optional native plugin, shadow_probe, whose
+    /// binary (at shadow_probe_binary()) is a file that is not a library. An editor boot copies it below the
+    /// module cache, which makes the manager's instance folder, and then fails to load the copy: the optional
+    /// module stays FAILED with BINARY_LOAD_FAILED and the instance folder stays until the manager goes.
+    /// </summary>
+    [[nodiscard]] project write_native_probe_project(const temp_directory &directory, std::string_view name) {
+        project loaded =
+          engine_test::write_project(directory.path(), name, {}, R"("modules": { "search_paths": ["modules"] })");
+        CONJURE_REQUIRE_OK(
+          directory.write_text(std::format("modules/{}/module.json", SHADOW_PROBE_NAME), SHADOW_PROBE_MANIFEST)
+        );
+        const std::string relativeBinary =
+          shadow_probe_binary(directory).lexically_relative(directory.path()).generic_string();
+        CONJURE_REQUIRE_OK(directory.write_text(relativeBinary, "this is not a shared library"));
+        return loaded;
     }
 }
 
@@ -526,19 +625,20 @@ TEST_SUITE("engine/application_headless") {
         editor.shutdown();
     }
 
-    TEST_CASE("application_headless - an editor project boot shadow-copies modules into .conjure/module_cache") {
+    TEST_CASE("application_headless - an editor project boot shadow-copies modules below .conjure/module_cache") {
         log_capture logs = {};
         temp_directory directory("engine_project_shadow_copy");
         project loaded = engine_test::write_project(directory.path(), "shadow");
 
-        application_desc editorDesc = project_desc(loaded, 0);
-        editorDesc.config.editor = true;
-        application editor(std::move(editorDesc));
+        // The desc names the shared root; each manager makes its own folder below it at its first copy.
+        application editor(editor_project_desc(loaded));
         CONJURE_REQUIRE_OK(editor.initialise());
         REQUIRE(editor.context().modules != nullptr);
         const modules::module_manager_desc &shadowed = editor.context().modules->desc();
         CHECK(shadowed.shadowCopyBinaries);
-        CHECK(shadowed.shadowCopyDirectory == loaded.root_directory() / ".conjure" / "module_cache");
+        CHECK(shadowed.shadowCopyDirectory == module_cache_root(loaded));
+        // A project without native code copies nothing, so no instance folder is made.
+        CHECK(entry_names(module_cache_root(loaded)).empty());
         editor.shutdown();
 
         // The runtime loads module binaries in place (07 D9).
@@ -547,6 +647,141 @@ TEST_SUITE("engine/application_headless") {
         REQUIRE(runtime.context().modules != nullptr);
         CHECK_FALSE(runtime.context().modules->desc().shadowCopyBinaries);
         runtime.shutdown();
+    }
+
+    TEST_CASE("application_headless - an editor boot copies native modules into a locked folder of its own") {
+        log_capture logs = {};
+        logs.allow_errors();    // the probe's copy is not a library, so its load logs an error on purpose
+        temp_directory directory("engine_project_own_cache");
+        project loaded = write_native_probe_project(directory, "own_cache");
+        const std::filesystem::path root = module_cache_root(loaded);
+
+        const std::string binaryName = shadow_probe_binary(directory).filename().generic_string();
+
+        application editor(editor_project_desc(loaded));
+        CONJURE_REQUIRE_OK(editor.initialise());
+        REQUIRE(editor.context().modules != nullptr);
+        // The probe got as far as its shadow copy: it failed to load the copy below the cache, not to make it.
+        const modules::module_registry &registry = editor.context().modules->registry();
+        const modules::module_id probe = registry.find(core::string_id(SHADOW_PROBE_NAME));
+        REQUIRE(probe.is_valid());
+        CHECK(registry.state(probe) == modules::module_state::FAILED);
+        CHECK(registry.last_error(probe).is(modules::module_error::BINARY_LOAD_FAILED));
+        const std::string editorError = registry.last_error(probe).message();
+        CAPTURE(editorError);
+        CHECK(editorError.find("module_cache") != std::string::npos);
+        CHECK(editorError.find(binaryName) != std::string::npos);
+        const std::vector<std::string> editorFolders = entry_names(root);
+        REQUIRE(editorFolders.size() == 1);
+        CHECK(is_own_instance_name(editorFolders.front()));
+        // The editor holds its folder's lock, so nobody else can take it.
+        const std::filesystem::path editorLock =
+          root / editorFolders.front() / modules::detail::SHADOW_INSTANCE_LOCK_FILE_NAME;
+        const core::result<core::file_lock> taken =
+          core::file_lock::try_acquire(editorLock, core::file_lock_open::EXISTING);
+        CONJURE_REQUIRE_OK(taken);
+        CHECK_FALSE(taken.value().held());
+
+        {
+            // A second manager on the editor's desc, as a second engine's modules subsystem builds it, keeps the
+            // editor's folder and copies into one of its own. Inside one process the shared pid keeps the two
+            // apart; across processes the lock does (the regression case below).
+            core::event_bus events = {};
+            modules::module_manager second(editor.context().modules->desc(), events);
+            CHECK(entry_names(root) == editorFolders);
+            const core::result<modules::module_id> secondProbe =
+              second.add_manifest(directory.file(std::format("modules/{}/module.json", SHADOW_PROBE_NAME)));
+            CONJURE_REQUIRE_OK(secondProbe);
+            CONJURE_CHECK_ERROR(second.load(secondProbe.value()), modules::module_error::BINARY_LOAD_FAILED);
+            const std::vector<std::string> bothFolders = entry_names(root);
+            REQUIRE(bothFolders.size() == 2);
+            CHECK(std::find(bothFolders.begin(), bothFolders.end(), editorFolders.front()) != bothFolders.end());
+            for (const std::string &name : bothFolders) {
+                CAPTURE(name);
+                CHECK(is_own_instance_name(name));
+            }
+        }
+        // The second manager's destruction removed only its own folder.
+        CHECK(entry_names(root) == editorFolders);
+
+        // The editor's shutdown removes its folder; the root stays.
+        editor.shutdown();
+        CHECK(entry_names(root).empty());
+        CHECK(path_exists(root));
+
+        // The runtime loads the probe in place: its load fails on the original binary, and it makes no folder.
+        application runtime(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(runtime.initialise());
+        REQUIRE(runtime.context().modules != nullptr);
+        CHECK_FALSE(runtime.context().modules->desc().shadowCopyBinaries);
+        const modules::module_registry &runtimeRegistry = runtime.context().modules->registry();
+        const modules::module_id runtimeProbe = runtimeRegistry.find(core::string_id(SHADOW_PROBE_NAME));
+        REQUIRE(runtimeProbe.is_valid());
+        CHECK(runtimeRegistry.state(runtimeProbe) == modules::module_state::FAILED);
+        CHECK(runtimeRegistry.last_error(runtimeProbe).is(modules::module_error::BINARY_LOAD_FAILED));
+        const std::string runtimeError = runtimeRegistry.last_error(runtimeProbe).message();
+        CAPTURE(runtimeError);
+        CHECK(runtimeError.find("module_cache") == std::string::npos);
+        CHECK(runtimeError.find(binaryName) != std::string::npos);
+        CHECK(entry_names(root).empty());
+        runtime.shutdown();
+    }
+
+    TEST_CASE("regression - code sweep W3-SCL-L3 an editor boot keeps the module cache folder another engine holds") {
+        // Every module manager emptied the whole shared cache at its construction, so booting an editor on a
+        // project another engine is still running on deleted that engine's copies (on POSIX; Windows refused to
+        // delete the loaded ones, and the new copy then failed over them).
+        log_capture logs = {};
+        temp_directory directory("engine_project_held_cache");
+        temp_directory markers("engine_project_held_cache_markers");
+        project loaded = engine_test::write_project(directory.path(), "held_cache");
+        const std::filesystem::path root = module_cache_root(loaded);
+
+        // The folder of an engine in another process, held by a child that takes its lock as that engine does. No
+        // process has the id 4294967295 (Windows ids are multiples of 4, Linux's pid_max is at most 4194304 and
+        // macOS's is lower), so only the lock can keep it.
+        constexpr std::string_view HELD_FOLDER = "p4294967295-0badf00d";
+        const std::string heldFolder = std::format(".conjure/module_cache/{}", HELD_FOLDER);
+        // Its module sorts before instance.lock, so on Windows too a cleanup that deletes in listing order reaches
+        // the copy before the held lock file it cannot delete.
+        const std::string heldCopy = std::format("{}/alpha/1/copy.bin", heldFolder);
+        CONJURE_REQUIRE_OK(directory.write_text(heldCopy, "copy"));
+        // What a build before per-instance folders left: <module>/<n>/ directly in the root.
+        CONJURE_REQUIRE_OK(
+          directory.write_text(std::format(".conjure/module_cache/{}/1/legacy.bin", SHADOW_PROBE_NAME), "legacy")
+        );
+        const std::filesystem::path ready = markers.file("ready");
+        core::result<core::process> holder = core::process::start(conjure::testing::lock_hold_desc(
+          CONJURE_ENGINE_TEST_PROCESS_CHILD,
+          directory.file(heldFolder) / modules::detail::SHADOW_INSTANCE_LOCK_FILE_NAME,
+          ready,
+          markers.file("release")
+        ));
+        CONJURE_REQUIRE_OK(holder);
+        REQUIRE(
+          conjure::testing::wait_for_marker(ready, holder.value(), conjure::testing::CHILD_READY_TIMEOUT_SECONDS)
+        );
+
+        {
+            application editor(editor_project_desc(loaded));
+            CONJURE_REQUIRE_OK(editor.initialise());
+            CHECK(path_exists(directory.file(heldCopy)));
+            CHECK(logs.contains(core::log_level::WARN, "another running instance appears to use"));
+            CHECK_FALSE(path_exists(root / SHADOW_PROBE_NAME));
+            editor.shutdown();
+        }
+        CHECK(path_exists(directory.file(heldCopy)));
+
+        // Once that engine has gone (the child released the lock and exited), the next boot removes its folder.
+        CONJURE_REQUIRE_OK(markers.write_text("release", ""));
+        const core::result<core::process_result> ended = holder.value().wait();
+        CONJURE_REQUIRE_OK(ended);
+        CHECK(ended.value().exitCode == 0);
+        application editor(editor_project_desc(loaded));
+        CONJURE_REQUIRE_OK(editor.initialise());
+        CHECK_FALSE(path_exists(directory.file(heldFolder)));
+        CHECK(path_exists(root));
+        editor.shutdown();
     }
 
     TEST_CASE("application_headless - asks_for_missing_scripting_module names the requests for scripts") {

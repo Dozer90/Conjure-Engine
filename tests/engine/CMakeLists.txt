@@ -88,7 +88,8 @@ conjure_add_test_module(engine
     TIMEOUT 300
 )
 
-# The private adapters (subsystems, module consumers, frame loop) are tested through the engine/src include path.
+# The private adapters (subsystems, module consumers, frame loop) and the modules library's shadow-copy helpers
+# (modules/shadow_copy.h) are tested through the engine/src include path.
 target_include_directories(conjure_engine_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/src")
 
 # The renderer-backed cases read the index conjure_shaders built (the same arrangement as tests/renderer).
@@ -108,6 +109,8 @@ endif()
 # test_dotnet_sdk.cpp (owner decision OWN-INSTALL) compares the baked-in SDK version with global.json, and it and
 # test_export.cpp stand in for a dotnet without an SDK with conjure_process_child (tests/core/system), which answers
 # --version with its usage line and exit code 2, or with a copy of it that replays a fixed mode.
+# test_application_headless.cpp runs its lock-hold mode to hold another engine's module-cache folder (code sweep
+# W3-SCL-L3).
 file(READ "${PROJECT_SOURCE_DIR}/global.json" engineTestGlobalJson)
 string(JSON engineTestDotnetSdk GET "${engineTestGlobalJson}" sdk version)
 add_dependencies(conjure_engine_tests conjure_process_child)

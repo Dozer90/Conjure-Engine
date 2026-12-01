@@ -86,8 +86,10 @@ core::result<void> modules_subsystem::startup(engine_context &context) {
 
     modules::module_manager_desc desc = {};
     desc.host = host_kind(config);
-    // The editor loads copies so module.build can relink a binary Windows keeps locked while loaded (07 D9);
-    // the runtime loads in place.
+    // The editor loads copies so module.build can relink a binary Windows keeps locked while loaded (07 D9). The
+    // directory is the shared root: the manager copies into a p<pid>-<8 hex>/ folder of its own below it, locked
+    // where the file system allows, so editors on one project keep out of each other's copies. The runtime loads
+    // in place.
     if (desc.host == modules::module_host_kind::EDITOR && context.project != nullptr) {
         desc.shadowCopyBinaries = true;
         desc.shadowCopyDirectory = context.project->root_directory() / ".conjure" / "module_cache";

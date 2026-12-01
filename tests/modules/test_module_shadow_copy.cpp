@@ -44,8 +44,6 @@ namespace {
 
     constexpr std::string_view LOCK_FILE_NAME = "instance.lock";
 
-    constexpr f64 CHILD_READY_TIMEOUT_SECONDS = 30.0;
-
     // The operating system releases a departed holder's lock, but Windows documents that it may take a moment, so
     // a case that waits for a dead folder to go polls this long before failing.
     constexpr f64 RELEASE_TIMEOUT_SECONDS = 5.0;
@@ -715,7 +713,7 @@ TEST_SUITE("modules/module_shadow_copy") {
           CONJURE_MODULES_TEST_PROCESS_CHILD, lockPath, ready, markers.file("release")
         ));
         CONJURE_REQUIRE_OK(holder);
-        REQUIRE(conjure::testing::wait_for_marker(ready, *holder, CHILD_READY_TIMEOUT_SECONDS));
+        REQUIRE(conjure::testing::wait_for_marker(ready, *holder, conjure::testing::CHILD_READY_TIMEOUT_SECONDS));
 
         {
             conjure::testing::log_capture logs = {};
