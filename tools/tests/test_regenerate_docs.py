@@ -204,6 +204,66 @@ namespace conjure::widgets {
         detail = planned[self.root / "docs/handbook/engine/widgets/widget.md"]
         self.assertIn("Every method is main-thread only except state().", html.unescape(re.sub(r"<[^>]*>", "", detail)))
 
+    @contextlib.contextmanager
+    def received_originals(self):
+        """Fill the yielded dict with the pages the generator really read, as docs_engineering.plan received them."""
+        import docs_engineering  # importable once load_generator has put tools/ on the path
+
+        received = {}
+        engineering = docs_engineering.plan
+
+        def record(root, originals, index, helpers):
+            received.update(originals)
+            return engineering(root, originals, index, helpers)
+
+        with patch.object(docs_engineering, "plan", side_effect=record):
+            yield received
+
+    def test_api_references_and_metadata_answer_the_same_from_the_module_folder(self):
+        self.write("docs/api/widgets/usage.md", "# Widget usage\n\nInclude `conjure/widgets/widget.h`.\n")
+        self.write("docs/api/widgets/other.md", "# Other\n\nNo include here.\n")
+        self.write("docs/api/core/elsewhere.md", "# Elsewhere\n\n`conjure/widgets/widget.h`\n")
+        import docs_engineering  # importable once load_generator has put tools/ on the path
+
+        with self.received_originals() as originals:
+            self.generator.plan(self.root)
+        folders = docs_engineering.api_folders(self.root, originals)
+        widgets = folders[self.root / "docs/api/widgets"]
+        self.assertEqual(len(widgets), 4)
+        header = self.root / "engine/include/conjure/widgets/widget.h"
+        page = self.root / "docs/handbook/engine/widgets/widget.md"
+        references = self.generator.api_references(page, header, self.root, originals)
+        self.assertEqual(references, ["[Widget usage](../../../api/widgets/usage.md)",
+                                      "[Widget](../../../api/widgets/widget.md)"])
+        self.assertEqual(self.generator.api_references(page, header, self.root, widgets), references)
+        self.assertEqual(self.generator.api_references(page, header, self.root, {}), [])
+        wiki = self.root / "docs/api/widgets/widget.md"
+        values = self.generator.metadata(self.root, wiki, "Widget", "widgets", originals)
+        self.assertEqual(values["api_link"], "[Relevant API reference](index.md)")
+        self.assertEqual(self.generator.metadata(self.root, wiki, "Widget", "widgets", widgets), values)
+
+    def test_regression_code_sweep_ft8_wiki_pages_read_only_their_api_folder(self):
+        self.write("docs/api/core/elsewhere.md", "# Elsewhere\n\nCore topic.\n")
+        self.write("docs/api/notes.md", "# Notes\n\nTop-level topic.\n")
+        rendered = []
+        render = self.generator.render_wiki
+
+        def record(root, page, text, originals):
+            result = render(root, page, text, originals)
+            rendered.append((page, text, sorted(originals), result))
+            return result
+
+        with patch.object(self.generator, "render_wiki", side_effect=record), self.received_originals() as everything:
+            self.generator.plan(self.root)
+        api = self.root / "docs/api"
+        self.assertEqual(sorted(page for page, _, _, _ in rendered), sorted(page for page in everything
+                                                                             if page.is_relative_to(api)))
+        for page, text, pages, result in rendered:
+            with self.subTest(page=page.relative_to(api).as_posix()):
+                folder = api / page.relative_to(api).parts[0]
+                self.assertEqual(pages, sorted(path for path in everything if path.is_relative_to(folder)))
+                self.assertEqual(result, render(self.root, page, text, everything))
+
     def test_check_mode_does_not_write_and_becomes_clean(self):
         with patch.object(self.generator, "ROOT", self.root), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(self.generator.main(["--check"]), 1)

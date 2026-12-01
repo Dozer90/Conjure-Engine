@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import html
 from html.parser import HTMLParser
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import sys
 import tempfile
@@ -211,6 +211,85 @@ class EngineeringTests(unittest.TestCase):
         output = docs_render.inheritance(self.entity, self.page, self.model)
         self.assertIn("## Inheritance Hierarchy", output)
         self.assertNotIn("## Derived Classes", output)
+
+    def test_api_folders_group_wiki_pages_by_their_entry_under_docs_api(self):
+        root = Path("/repo")
+        pages = ["docs/api/widgets/z.md", "docs/api/index.md", "docs/handbook/engine/widgets.md",
+                 "docs/api/core/c.md", "docs/api/widgets/deep/b.md", "docs/api/widgets/a.md", "docs/apis/x.md"]
+        originals = {root / page: page for page in pages}
+        folders = docs_engineering.api_folders(root, originals)
+        self.assertEqual(list(folders), [root / "docs/api/widgets", root / "docs/api/index.md",
+                                         root / "docs/api/core"])
+        self.assertEqual(list(folders[root / "docs/api/widgets"].values()),
+                         ["docs/api/widgets/z.md", "docs/api/widgets/deep/b.md", "docs/api/widgets/a.md"])
+        self.assertEqual(folders[root / "docs/api/core"], {root / "docs/api/core/c.md": "docs/api/core/c.md"})
+        self.assertEqual(docs_engineering.api_folders(root, {}), {})
+        self.assertEqual(docs_engineering.api_folders(root, {root / "docs/handbook/index.md": ""}), {})
+
+    def test_api_folders_follow_the_path_flavour_case_rule_of_is_relative_to(self):
+        for flavour, folds_case in ((PureWindowsPath, True), (PurePosixPath, False)):
+            with self.subTest(flavour=flavour.__name__):
+                root = flavour("/repo")
+                page = root / "docs/API/Widgets/a.md"
+                folders = docs_engineering.api_folders(root, {page: "text"})
+                folder = root / "docs/api/widgets"
+                self.assertEqual(page.is_relative_to(folder), folds_case)
+                self.assertEqual(folders, {folder: {page: "text"}} if folds_case else {})
+
+    def test_derived_types_match_the_model_scan_for_every_type(self):
+        self.write("engine/include/conjure/widgets/extra.h", '''namespace conjure::widgets {
+            struct twice : public base, private base {};
+            struct forward : base;
+            enum class level : unsigned { LOW };
+            class leaf : public device, public base {};
+        }''')
+        index = docs_model.SourceIndex(self.root)
+        models = [index.model(path) for path in index.records]
+        derived = docs_engineering.derived_types(index, models[0])
+        extra = self.root.resolve() / "engine/include/conjure/widgets/extra.h"
+        widget = self.root.resolve() / "engine/include/conjure/widgets/widget.h"
+        self.assertEqual([(path, row.name) for path, row in derived["base"]],
+                         [(extra, "twice"), (extra, "leaf"), (widget, "device")])
+        self.assertEqual([row.name for _, row in derived["device"]], ["leaf"])
+        # The enum's underlying type looks like a base to bases(); only the class-or-struct filter keeps it out.
+        self.assertNotIn("level", [row.name for rows in derived.values() for _, row in rows])
+        self.assertNotIn("unsigned", derived)
+        for model in models:
+            for entity in model.types:
+                with self.subTest(header=model.header_name, type=entity.name):
+                    self.assertEqual(derived.get(entity.name, []), model.derived(entity))
+        self.assertEqual(docs_engineering.derived_types(SimpleNamespace(records={}), models[0]), {})
+
+    def test_regression_code_sweep_ft8_header_and_type_pages_search_only_their_wiki_folder(self):
+        self.write("docs/api/core/other.md", "# Core\n\n`conjure/widgets/widget.h`\n")
+        searched = []
+        original = regenerate_docs.api_references
+
+        def record(page, header, root, originals):
+            searched.append((page, sorted(originals)))
+            return original(page, header, root, originals)
+
+        with patch.object(regenerate_docs, "api_references", side_effect=record):
+            planned, _ = regenerate_docs.plan(self.root)
+        widgets = [self.root / "docs/api/widgets/example.md"]
+        self.assertEqual(len(searched), 5)
+        for page, pages in searched:
+            with self.subTest(page=page):
+                self.assertEqual(pages, widgets)
+        header_page = planned[self.root / "docs/handbook/engine/widgets/widget.md"]
+        self.assertIn("[Widgets](../../../api/widgets/example.md)", header_page)
+        self.assertNotIn("api/core/other.md", header_page)
+
+    def test_regression_code_sweep_ft8_type_pages_never_rescan_every_header_for_derived_classes(self):
+        scan = docs_model.SourceModel.derived
+        with patch.object(docs_model.SourceModel, "derived", autospec=True, side_effect=scan) as derived:
+            planned, _ = regenerate_docs.plan(self.root)
+        self.assertEqual(derived.call_count, 0)
+        base = planned[self.root / "docs/handbook/engine/widgets/base/base.md"]
+        self.assertIn("## Derived Classes", base)
+        self.assertIn('<li><a href="../widget/device.html">device</a></li>', base)
+        device = planned[self.root / "docs/handbook/engine/widgets/widget/device.md"]
+        self.assertNotIn("## Derived Classes", device)
 
     def test_dependency_graph_keeps_line_style_and_uses_filled_small_arrows(self):
         diagram, edges = docs_graph.graph(self.model)

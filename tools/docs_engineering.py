@@ -169,10 +169,44 @@ def free_functions(model, page, descriptions):
     return "## Functions\n\n" + docs_render.function_sections(SimpleNamespace(name=""), page, view, descriptions)
 
 
+def api_folders(root, originals):
+    """Group the wiki pages by the entry directly under docs/api that holds them, in the order of originals.
+
+    A key is that entry's path (docs/api/<module> for a module's pages), so a lookup with root / "docs/api" / module
+    follows the path flavour's case rule exactly as Path.is_relative_to does. Handing the generator one folder's group
+    instead of every page keeps the header and type pages from testing every page once each (code sweep FT8).
+    """
+    api = root / "docs/api"
+    folders = {}
+    for page, text in originals.items():
+        if page != api and page.is_relative_to(api):
+            folders.setdefault(api / page.relative_to(api).parts[0], {})[page] = text
+    return folders
+
+
+def derived_types(index, model):
+    """Map each base class name to the defined classes and structs that name it, in the order model.derived lists them.
+
+    model.derived scans every row of every header; asked once per type page, that made the type pages quadratic in the
+    number of types. Bases depend on the row alone, so the map is built once with any model of the index and answers
+    every page (code sweep FT8).
+    """
+    result = {}
+    for path, rows in index.records.items():
+        for row in rows:
+            if not row.defined or not docs_model.entity_kind(row):
+                continue
+            for base in dict.fromkeys(model.bases(row)):
+                result.setdefault(base, []).append((path, row))
+    return result
+
+
 def plan(root, originals, index, legacy):
     docs = root / "docs"
     result = {}
+    folders = api_folders(root, originals)
     models = {path: index.model(path) for path in index.records}
+    derived = derived_types(index, next(iter(models.values()))) if models else {}
     modules = {page: text for page, text in originals.items()
                if page.parent in (docs / "handbook/engine", docs / "handbook/editor")
                and not (page.parent.name == "editor" and page.stem in docs_components.BY_SLUG)}
@@ -283,6 +317,8 @@ def plan(root, originals, index, legacy):
                 "python tools/build.py --test -L " + module + "\n```", legacy)
         result[page] = render("module", values, old, legacy)
     for header, model in models.items():
+        hierarchy = copy.copy(model)
+        hierarchy.derived = lambda entity: list(derived.get(entity.name, ()))
         module_page = docs / model.module_page
         if module_page not in modules:
             raise ValueError("Register the module overview before regenerating: " + str(model.module_page))
@@ -296,7 +332,8 @@ def plan(root, originals, index, legacy):
         purpose = "<p>" + docs_render.prose(purpose, page, model) + "</p>"
         if notes.get("purpose") and notes["purpose"].strip() != purpose.strip():
             purpose += "\n\n" + authored("purpose", notes["purpose"], legacy)
-        apis = legacy.api_references(docs / page, header, root, originals)
+        wiki = folders.get(docs / "api" / model.module, {})
+        apis = legacy.api_references(docs / page, header, root, wiki)
         api = ", ".join(apis) or legacy.link(docs / page, root / "docs/api/index.md", "Public API")
         indexes = {"struct": [], "class": []}
         for entity in model.types:
@@ -332,9 +369,9 @@ def plan(root, originals, index, legacy):
                 "namespace": "std" if entity.name.startswith("std::") else model.namespace,
                 "include_path": header.relative_to(root).as_posix(),
                 "source_path": source_path(model), "api": ", ".join(legacy.api_references(
-                    docs / target, header, root, originals)) or legacy.link(docs / target,
+                    docs / target, header, root, wiki)) or legacy.link(docs / target,
                     root / "docs/api/index.md", "Public API"), "syntax": entity.signature,
-                "inheritance": docs_render.inheritance(entity, target, model),
+                "inheritance": docs_render.inheritance(entity, target, hierarchy),
                 "constructors": docs_render.constructor_section(regular, target, model, entity.name, descriptions,
                     [row for row in model.members(entity, "functions") if "= delete" in row.signature]),
                 "destructors": docs_render.table(destructors, target, model, entity.name, descriptions)

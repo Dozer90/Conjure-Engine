@@ -100,6 +100,11 @@ def link(page: pathlib.Path, target: pathlib.Path, label: str, fragment: str = "
 
 def api_references(page: pathlib.Path, header: pathlib.Path, root: pathlib.Path,
                    originals: dict[pathlib.Path, str]) -> list[str]:
+    """Link every wiki page under docs/api/<the header's module> that names the header's include path.
+
+    originals may be every page or only the header's wiki folder (docs_engineering.api_folders); the answer is the same
+    as long as it holds every page of that folder.
+    """
     include = header.relative_to(root / "engine/include").as_posix()
     module = header.relative_to(root / "engine/include/conjure").parts[0]
     matches = []
@@ -112,6 +117,11 @@ def api_references(page: pathlib.Path, header: pathlib.Path, root: pathlib.Path,
 
 def metadata(root: pathlib.Path, page: pathlib.Path, title: str, module: str,
              originals: dict[pathlib.Path, str]) -> dict[str, str]:
+    """Template values a wiki page of the module takes from the source tree and the module's wiki folder.
+
+    originals may be every page or only docs/api/<module>'s group (docs_engineering.api_folders); only that folder's
+    pages are read.
+    """
     scope = "editor" if module == "editor" else "engine"
     physical = root / "engine"
     if module == "runtime":
@@ -137,6 +147,11 @@ def metadata(root: pathlib.Path, page: pathlib.Path, title: str, module: str,
 
 def render_wiki(root: pathlib.Path, page: pathlib.Path, text: str,
                 originals: dict[pathlib.Path, str]) -> str:
+    """Render a wiki page in the wiki template, keeping its authored regions.
+
+    originals may be every page or only the group of the page's entry under docs/api (docs_engineering.api_folders);
+    only that folder's pages are read.
+    """
     front, title, raw = document_parts(text)
     module = page.relative_to(root / "docs/api").parts[0] if page.parent != root / "docs/api" else ""
     breadcrumbs = (link(page, root / "docs/api/index.md", "API") if page.name != "index.md" or module else "API")
@@ -217,6 +232,7 @@ def plan(root: pathlib.Path) -> tuple[dict[pathlib.Path, str], dict[str, int]]:
                               document_parts=document_parts, sections=sections, api_references=api_references,
                               link=link)
     planned = docs_engineering.plan(root, originals, index, helpers)
+    folders = docs_engineering.api_folders(root, originals)
     for page, text in originals.items():
         if page in planned:
             continue
@@ -224,7 +240,8 @@ def plan(root: pathlib.Path) -> tuple[dict[pathlib.Path, str], dict[str, int]]:
             planned[page] = text
             continue
         if page.is_relative_to(root / "docs/api"):
-            result = render_wiki(root, page, text, originals)
+            folder = root / "docs/api" / page.relative_to(root / "docs/api").parts[0]
+            result = render_wiki(root, page, text, folders[folder])
         else:
             breadcrumbs = link(page, root / "docs/handbook/index.md", "Handbook")
             handbook = root / "docs/handbook"
