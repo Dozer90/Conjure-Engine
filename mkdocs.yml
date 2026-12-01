@@ -1,6 +1,6 @@
 site_name: Conjure Engine
 site_description: Public API wiki and engineering handbook for the Conjure game engine
-repo_url: https://github.com/Dozer90/GameEngine_Claude-Assisted
+repo_url: https://github.com/Dozer90/Conjure-Engine
 edit_uri: edit/main/docs/
 docs_dir: docs
 site_dir: site
