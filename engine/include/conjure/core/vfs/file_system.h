@@ -141,8 +141,10 @@ namespace conjure::core::vfs {
             /// driver has no flush at all still takes the write, without this guarantee, and logs
             /// one warning per process; on macOS the flush is fsync, which hands the data to the
             /// drive without waiting for the drive's own write cache, so the guarantee there is
-            /// only as strong as that cache. That flush costs one device round trip per call,
-            /// typically milliseconds: use write_file for output that can be regenerated.
+            /// only as strong as that cache. That flush costs milliseconds per call on an idle
+            /// volume and far more on a busy one (on Linux ext4 each flush waits for a whole
+            /// journal commit, other programs' data included): use write_file for output that can
+            /// be regenerated.
             /// </summary>
             [[nodiscard]] virtual result<void> write_file_atomic(
               std::string_view path,
