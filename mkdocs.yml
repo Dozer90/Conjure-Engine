@@ -68,6 +68,8 @@ exclude_docs: |
   DESIGN_DOC.md
   design/
   reviews/
+  # The READMEs of asset folders describe their files to people browsing the repository; they are not site pages.
+  assets/**/README.md
 
 nav:
   - Home: index.md
