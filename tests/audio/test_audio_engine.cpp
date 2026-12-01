@@ -157,6 +157,89 @@ namespace {
         }
         testing::step_frames(engine, 1);
     }
+
+    /// <summary>
+    /// Steps frames until the voice leaves PRIMING or 'maxFrames' ran; returns the count. The job system is drained
+    /// before each frame, so the decode job the previous frame (or play()) scheduled has landed when the next frame
+    /// looks for it. A frame count alone does not bound a wait on a worker: on a loaded machine the worker can miss
+    /// any number of frames of a loop that does not wait for it (code sweep FT9). 'maxFrames' only stops a stream
+    /// that never primes from hanging the run. REQUIREs that 'voice' names a voice the engine still reports.
+    /// </summary>
+    u32 step_until_primed(audio_engine &engine, core::jobs::job_system &jobs, voice_id voice, u32 maxFrames) {
+        u32 frames = 0;
+        CAPTURE(frames);
+        while (true) {
+            const std::optional<voice_info> info = engine.voice(voice);
+            REQUIRE(info.has_value());
+            if (info->state != voice_state::PRIMING || frames >= maxFrames) {
+                return frames;
+            }
+            jobs.wait_idle();
+            testing::step_frames(engine, 1);
+            ++frames;
+        }
+    }
+
+    /// <summary>
+    /// Occupies the only worker of a running one-worker job system from construction until release(), so every job
+    /// scheduled meanwhile stays queued: the late worker a loaded machine produces now and then, made certain. The
+    /// destructor lets the worker go and then drains the whole queue, so no queued job outlives the object.
+    /// </summary>
+    class held_worker {
+        private:
+            core::jobs::job_system *mJobs = nullptr;
+            core::jobs::job_handle mHolder = {};
+            std::atomic<bool> mHeld = false;
+            std::atomic<bool> mReleased = false;
+
+        public:
+            explicit held_worker(core::jobs::job_system &jobs) :
+                mJobs(&jobs) {
+                // With no worker the holding job would run inline and never return; with two, one stays free.
+                REQUIRE(mJobs->worker_count() == 1);
+                mHolder = mJobs->schedule([this]() {
+                    mHeld.store(true, std::memory_order_release);
+                    while (!mReleased.load(std::memory_order_acquire)) {
+                        std::this_thread::yield();
+                    }
+                });
+                while (!mHeld.load(std::memory_order_acquire)) {
+                    std::this_thread::yield();
+                }
+            }
+
+            ~held_worker() {
+                // A job queued to call let_go() must not outlive the object, and an early REQUIRE can unwind past
+                // one that is still queued: waiting for the holder alone could return while it waits for the worker.
+                // wait_idle() from outside every job returns only once every queued job has run (code sweep FT9).
+                let_go();
+                mJobs->wait_idle();
+            }
+
+            held_worker(const held_worker &) = delete;
+            held_worker &operator=(const held_worker &) = delete;
+            held_worker(held_worker &&) = delete;
+            held_worker &operator=(held_worker &&) = delete;
+
+        public:
+            /// <summary>
+            /// Lets the worker go without waiting for it to leave the holding job. Safe from any thread, so a
+            /// job queued behind others can call it: the worker then stays held until a thread runs that job.
+            /// </summary>
+            void let_go() noexcept {
+                mReleased.store(true, std::memory_order_release);
+            }
+
+            /// <summary>
+            /// Lets the worker go and waits until it left the holding job; the caller helps with queued jobs
+            /// meanwhile, as job_system::wait does. A second call, or one after let_go(), returns once the
+            /// holding job has finished.
+            /// </summary>
+            void release() {
+                let_go();
+                mJobs->wait(mHolder);
+            }
+    };
 }
 
 TEST_SUITE("audio/audio_engine") {
@@ -1738,37 +1821,22 @@ TEST_SUITE("audio/audio_engine") {
             audio_engine engine(settings);
             const core::result<voice_id> voice = engine.play(streamed_clip(0.5), retained());
             CONJURE_REQUIRE_OK(voice);
-            u32 frames = 0;
-            while (engine.voice(voice.value())->state == voice_state::PRIMING && frames < 2000) {
-                testing::step_frames(engine, 1);
-                ++frames;
-            }
+            const u32 primingFrames = step_until_primed(engine, jobs, voice.value(), 2000);
+            CAPTURE(primingFrames);
             REQUIRE(engine.voice(voice.value())->state == voice_state::PLAYING);
 
             // Hold the only worker so the refill that follows the first seek stays queued: the voice
             // is then waiting for its primed chunk when the second seek arrives.
             jobs.wait_idle();
-            std::atomic<bool> workerHeld = false;
-            std::atomic<bool> workerReleased = false;
-            const core::jobs::job_handle holder = jobs.schedule([&workerHeld, &workerReleased]() {
-                workerHeld.store(true, std::memory_order_release);
-                while (!workerReleased.load(std::memory_order_acquire)) {
-                    std::this_thread::yield();
-                }
-            });
-            while (!workerHeld.load(std::memory_order_acquire)) {
-                std::this_thread::yield();
-            }
-
+            held_worker worker(jobs);
             engine.seek(voice.value(), 0.1);
             testing::step_frames(engine, 1);   // PAUSE acknowledged, ring reset to 4800, refill queued
             engine.seek(voice.value(), 0.4);
-            workerReleased.store(true, std::memory_order_release);
-            jobs.wait(holder);
+            worker.release();
             jobs.wait_idle();   // the refill from 0.1 is now in the ring
 
             // Each refill lands before the next block renders, so a late worker cannot drain the ring.
-            frames = 0;
+            u32 frames = 0;
             while (engine.is_playing(voice.value()) && frames < 2000) {
                 jobs.wait_idle();
                 testing::step_frames(engine, 1);
@@ -1779,6 +1847,50 @@ TEST_SUITE("audio/audio_engine") {
             // From 0.4 s the clip has 4800 frames left; audio refilled from 0.1 s would run 14400 past the end.
             CHECK(engine.voice(voice.value())->cursorFrames == 24000);
             CHECK(engine.stats().underruns == 0);
+        }
+        jobs.stop();
+    }
+
+    TEST_CASE("audio_engine - a streamed voice stays PRIMING for as many frames as its first decode job waits") {
+        // The interleaving a loaded machine produces now and then, made certain (code sweep FT9): the first chunk
+        // of a streamed voice is decoded on a worker that does not run for 2000 frames, so no frame count bounds
+        // the wait for it. The voice waits silently in PRIMING all that time. Then the worker is let go only by
+        // a LOW job queued behind the NORMAL decode job, so nothing runs either of them unless step_until_primed
+        // drains the queue before its frame: this pins that drain, and that the voice starts on the first frame
+        // after the chunk has landed.
+        testing::log_capture logs = {};
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc desc = {};
+        desc.workerCount = 1;
+        CONJURE_REQUIRE_OK(jobs.start(desc));
+        {
+            audio_settings settings = testing::null_settings();
+            settings.jobs = &jobs;
+            audio_engine engine(settings);
+            held_worker worker(jobs);
+            const core::result<voice_id> voice = engine.play(streamed_clip(0.5), retained());
+            CONJURE_REQUIRE_OK(voice);
+            testing::step_frames(engine, 2000);
+            std::optional<voice_info> info = engine.voice(voice.value());
+            REQUIRE(info.has_value());
+            CHECK(info->state == voice_state::PRIMING);
+            CHECK(info->cursorFrames == 0);
+            CHECK(engine.stats().underruns == 0);
+
+            const core::jobs::job_priority behindDecode = core::jobs::job_priority::LOW;
+            const core::jobs::job_handle releaser = jobs.schedule([&worker] { worker.let_go(); }, behindDecode);
+            const u32 frames = step_until_primed(engine, jobs, voice.value(), 2000);
+            CHECK(frames == 1);
+            info = engine.voice(voice.value());
+            REQUIRE(info.has_value());
+            CHECK(info->state == voice_state::PLAYING);
+            CHECK(info->cursorFrames == 0);
+            testing::step_frames(engine, 1);
+            info = engine.voice(voice.value());
+            REQUIRE(info.has_value());
+            CHECK(info->cursorFrames == testing::FRAME_FRAMES);
+            CHECK(engine.stats().underruns == 0);
+            jobs.wait(releaser);   // already complete when the drain ran it
         }
         jobs.stop();
     }
