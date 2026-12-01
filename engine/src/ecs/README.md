@@ -44,28 +44,81 @@ Private files: `entity_allocator.{h,cpp}` (id reservation, the module's only mut
 
 ## Using it
 
+This is the native API. Three kinds of code call it directly: the engine's own subsystems (the scene, physics,
+audio and renderer components and the systems over them), native modules (a module's components live in the same
+chunks as the engine's), and the bindings layer the C# scripts go through.
+
+Games are written in C#, not against this API. `Entity.Create`, `AddComponent<T>` and a struct marked
+`[EcsComponent]` reach the same `world` through the native table. At assembly load,
+`component_registry::register_dynamic` turns that struct into an ordinary component type, so its rows sit in the
+same chunks as a C++ component's. The C# side is described in [C# API](../../../docs/api/bindings/csharp-api.md)
+and [Scripts, components and the runtime](../../../docs/api/scripting/scripts-and-components.md).
+
+The example registers two components the way a native module would, under its own name prefix (the engine's own
+components are named `conjure.<module>.<name>`, such as `conjure.renderer.camera`). It then creates an entity
+and runs one system over every entity that has both components:
+
 ```cpp
-struct position { f32 x = 0.0f; f32 y = 0.0f; f32 z = 0.0f; };
-CONJURE_REFLECT_STRUCT(position, "game.position", CONJURE_FIELD(x), CONJURE_FIELD(y), CONJURE_FIELD(z));
-CONJURE_COMPONENT(position, "game.position");
+namespace example {
+    struct position {
+        f32 x = 0.0f;
+        f32 y = 0.0f;
+        f32 z = 0.0f;
+    };
 
+    struct velocity {
+        f32 x = 0.0f;
+        f32 y = 0.0f;
+        f32 z = 0.0f;
+    };
+}
+CONJURE_REFLECT_STRUCT(example::position, "example.position", CONJURE_FIELD(x), CONJURE_FIELD(y), CONJURE_FIELD(z));
+CONJURE_REFLECT_STRUCT(example::velocity, "example.velocity", CONJURE_FIELD(x), CONJURE_FIELD(y), CONJURE_FIELD(z));
+CONJURE_COMPONENT(example::position, "example.position");
+CONJURE_COMPONENT(example::velocity, "example.velocity");
+
+// In a function returning core::result<void>; jobs is a core::jobs::job_system, frame an ecs::frame_info.
 component_registry registry = {};
-CONJURE_TRY(registry.register_component<position>());
+CONJURE_TRY(registry.register_component<example::position>());
+CONJURE_TRY(registry.register_component<example::velocity>());
 world world(registry);
-CONJURE_TRY_ASSIGN(const entity player, world.create_entity());
-CONJURE_TRY(world.add<position>(player, position{0.0f, 1.0f, 0.0f}));
+CONJURE_TRY_ASSIGN(const entity body, world.create_entity());
+CONJURE_TRY(world.add<example::position>(body, example::position{0.0f, 1.0f, 0.0f}));
+CONJURE_TRY(world.add<example::velocity>(body, example::velocity{1.0f, 0.0f, 0.0f}));
 
-world.view<const velocity, position>().for_each([](entity, const velocity &v, position &p) { p.x += v.x; });
+// Direct iteration on the calling thread, outside any system.
+world.view<const example::velocity, example::position>().for_each(
+  [](entity, const example::velocity &v, example::position &p) {
+      p.x += v.x;
+  }
+);
 
+// The same work as a system: the scheduler packs it into a stage with the systems whose access does not
+// conflict and runs that stage's systems as jobs.
 scheduler scheduler(world, &jobs);
-CONJURE_TRY(scheduler.add_system(make_system<const velocity, position>(core::string_id("game.integrate"),
-    system_phase::UPDATE, [](system_context &context) { ... context.commands().destroy_entity(id); ... })));
+CONJURE_TRY(scheduler.add_system(make_system<const example::velocity, example::position>(
+  core::string_id("example.integrate"),
+  system_phase::UPDATE,
+  [](system_context &context) {
+      context.view<const example::velocity, example::position>().for_each(
+        [&](entity, const example::velocity &v, example::position &p) {
+            p.x += v.x * context.delta_time();
+        }
+      );
+  }
+)));
 CONJURE_TRY(scheduler.finalise());
 scheduler.run_phase(system_phase::UPDATE, frame);
 ```
 
+Inside a system the world is locked: structural changes such as `destroy_entity` go through
+`context.commands()` and are applied when the stage ends. `tests/benchmarks/bench_ecs.cpp` (`ecs.iterate_100k`)
+runs the same integrate system over 100,000 entities with `parallel_for_each_chunk`, which splits the matching chunks
+into grains of whole chunks and runs the grains on the job system's workers.
+
 A component type is a plain struct named with `CONJURE_COMPONENT` and described with
-`CONJURE_REFLECT_STRUCT` (required unless it is a tag, `TRANSIENT`, or registered as an empty type).
+`CONJURE_REFLECT_STRUCT` (required unless it is a tag, `TRANSIENT`, or registered as an empty type). The second
+argument of `CONJURE_REFLECT_STRUCT` is the type's reflected name; by convention it is the component name.
 Registration is explicit and per registry; ids are assigned per name in registration order and never
 reused, so a stale id can never alias another type and every world on the same registry agrees.
 
