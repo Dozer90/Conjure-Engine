@@ -49,7 +49,7 @@ Where the software ends up decides who has to pass its notice on:
 | [Material for MkDocs](#notice-mkdocs_material) | `9.6.14` | MIT | Build |
 | [material-design-color](#notice-material_design_color) | `2.3.2` | MIT | Build |
 | [Microsoft Visual C++ Runtime](#notice-msvc_runtime) |  | Microsoft Software License Terms | Runtime |
-| [miniaudio](#notice-miniaudio) | `0.11.22` | Unlicense OR MIT-0 | Runtime |
+| [miniaudio](#notice-miniaudio) | `0.11.26` | Unlicense OR MIT-0 | Runtime |
 | [Minimal AgX](#notice-agx_minimal) |  | MIT | Runtime |
 | [NVRHI](#notice-nvrhi) | `bf0bbd9b666a7297492beb1999a4ddc0dfded143` | MIT | Runtime |
 | [RxJS](#notice-rxjs) |  | Apache-2.0 | Build |
@@ -2786,12 +2786,12 @@ vcruntime140\*.dll and msvcp140\*.dll, where a Distribution build placed them ne
 
 No licence text is reproduced here: the terms are published at the source above.
 
-<!-- notice: {"hostProvided": false, "id": "miniaudio", "license": "Unlicense OR MIT-0", "name": "miniaudio", "note": "Compiled together with the stb_vorbis decoder of its extras folder, which is under the licence of stb.", "scope": "runtime", "url": "https://github.com/mackron/miniaudio", "version": "0.11.22"} -->
+<!-- notice: {"hostProvided": false, "id": "miniaudio", "license": "Unlicense OR MIT-0", "name": "miniaudio", "note": "Compiled together with the stb_vorbis decoder of its extras folder, which is under the licence of stb.", "scope": "runtime", "url": "https://github.com/mackron/miniaudio", "version": "0.11.26"} -->
 <a id="notice-miniaudio"></a>
 
 ## miniaudio
 
-- Version: `0.11.22`
+- Version: `0.11.26`
 - Licence: Unlicense OR MIT-0
 - Source: <https://github.com/mackron/miniaudio>
 - Ends up in: Runtime

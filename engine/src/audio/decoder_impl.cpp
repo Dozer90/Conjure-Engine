@@ -11,6 +11,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -29,6 +30,44 @@ namespace {
     constexpr u64 MAX_SAMPLES_PER_ENCODED_BYTE = 8;
     constexpr u64 MAX_WAV_SAMPLES_PER_BYTE = 2;
 
+    // Every MPEG audio frame starts with a 4-byte header and decodes to at most 1152 PCM frames, so an MP3
+    // of N bytes cannot hold more than N / 4 * 1152 frames, whatever its Xing or Info tag declares. The
+    // bound is loose on purpose: an 8 kbit/s MPEG-2 stream really does give 24 frames per byte.
+    constexpr u64 MP3_MIN_FRAME_BYTES = 4;
+    constexpr u64 MP3_MAX_PCM_FRAMES_PER_FRAME = 1152;
+
+    constexpr usize WAV_RIFF_HEADER_BYTES = 12;
+    constexpr usize WAV_CHUNK_HEADER_BYTES = 8;
+    constexpr usize WAV_FORMAT_BYTES = 16;
+    constexpr usize WAV_EXTENSIBLE_FORMAT_BYTES = 40;
+    constexpr usize WAV_SUB_FORMAT_OFFSET = 24;
+    constexpr u32 WAV_UNKNOWN_DATA_BYTES = 0xFFFFFFFFu;
+    constexpr u16 WAV_FORMAT_MS_ADPCM = 0x0002;
+    constexpr u16 WAV_FORMAT_IMA_ADPCM = 0x0011;
+    constexpr u16 WAV_FORMAT_EXTENSIBLE = 0xFFFE;
+
+    /// <summary>
+    /// What a WAV's own header declares about its samples, read from the bytes rather than from
+    /// miniaudio: the dr_wav of miniaudio 0.11.26 (unlike 0.11.22's) cuts the data chunk to the bytes
+    /// that exist, so the length it reports no longer shows what the header claimed.
+    /// </summary>
+    struct wav_declaration {
+        u64 dataBytes = 0;
+        u16 formatTag = 0;
+        u16 channels = 0;
+        u16 blockAlign = 0;
+        u16 bitsPerSample = 0;
+    };
+
+    /// <summary>
+    /// A probed stream: its info, and the frames its bytes really hold when that is fewer than
+    /// info.frameCount (a truncated WAV); empty otherwise.
+    /// </summary>
+    struct probed_stream {
+        clip_info info = {};
+        std::optional<u64> heldFrames = {};
+    };
+
     [[nodiscard]] bool starts_with(
       std::span<const byte> bytes,
       const char *magic,
@@ -39,6 +78,87 @@ namespace {
             return false;
         }
         return std::memcmp(bytes.data() + offset, magic, length) == 0;
+    }
+
+    [[nodiscard]] u16 read_u16_le(std::span<const byte> bytes, usize offset) noexcept {
+        return static_cast<u16>(static_cast<u32>(bytes[offset]) | (static_cast<u32>(bytes[offset + 1]) << 8));
+    }
+
+    [[nodiscard]] u32 read_u32_le(std::span<const byte> bytes, usize offset) noexcept {
+        u32 value = 0;
+        for (usize index = 0; index < 4; ++index) {
+            value |= static_cast<u32>(bytes[offset + index]) << (8 * index);
+        }
+        return value;
+    }
+
+    /// <summary>
+    /// Walks the chunks of a RIFF WAVE file the way dr_wav does (even padding, 'fmt ' before 'data')
+    /// and returns what the header declares. Empty when there is no format chunk before the data
+    /// chunk, or when the data chunk gives no size (0xFFFFFFFF, a stream written without seeking).
+    /// </summary>
+    [[nodiscard]] std::optional<wav_declaration> read_wav_declaration(std::span<const byte> encoded) noexcept {
+        if (encoded.size() < WAV_RIFF_HEADER_BYTES) {
+            return std::nullopt;
+        }
+        wav_declaration declaration = {};
+        bool hasFormat = false;
+        usize offset = WAV_RIFF_HEADER_BYTES;
+        while (encoded.size() - offset >= WAV_CHUNK_HEADER_BYTES) {
+            const u32 chunkBytes = read_u32_le(encoded, offset + 4);
+            const usize body = offset + WAV_CHUNK_HEADER_BYTES;
+            const usize available = encoded.size() - body;
+            if (starts_with(encoded, "data", 4, offset)) {
+                if (!hasFormat || chunkBytes == WAV_UNKNOWN_DATA_BYTES) {
+                    return std::nullopt;
+                }
+                declaration.dataBytes = chunkBytes;
+                return declaration;
+            }
+            if (starts_with(encoded, "fmt ", 4, offset) && chunkBytes >= WAV_FORMAT_BYTES
+              && available >= WAV_FORMAT_BYTES) {
+                declaration.formatTag = read_u16_le(encoded, body);
+                declaration.channels = read_u16_le(encoded, body + 2);
+                declaration.blockAlign = read_u16_le(encoded, body + 12);
+                declaration.bitsPerSample = read_u16_le(encoded, body + 14);
+                if (declaration.formatTag == WAV_FORMAT_EXTENSIBLE && chunkBytes >= WAV_EXTENSIBLE_FORMAT_BYTES
+                  && available >= WAV_SUB_FORMAT_OFFSET + 2) {
+                    declaration.formatTag = read_u16_le(encoded, body + WAV_SUB_FORMAT_OFFSET);
+                }
+                hasFormat = true;
+            }
+            const u64 next = static_cast<u64>(body) + chunkBytes + (chunkBytes & 1u);
+            if (next > encoded.size()) {
+                return std::nullopt;
+            }
+            offset = static_cast<usize>(next);
+        }
+        return std::nullopt;
+    }
+
+    [[nodiscard]] bool is_adpcm(const wav_declaration &declaration) noexcept {
+        return declaration.formatTag == WAV_FORMAT_MS_ADPCM || declaration.formatTag == WAV_FORMAT_IMA_ADPCM;
+    }
+
+    /// <summary>
+    /// The frames the data chunk declares, worked out as dr_wav does for an uncompressed format
+    /// (whole frames of the data size). For ADPCM it is an upper bound (two samples per byte, block
+    /// headers not taken off), used only to reject a size no file of these bytes could hold.
+    /// </summary>
+    [[nodiscard]] u64 declared_frames(const wav_declaration &declaration) noexcept {
+        if (declaration.channels == 0) {
+            return 0;
+        }
+        if (is_adpcm(declaration)) {
+            return declaration.dataBytes * 2 / declaration.channels;
+        }
+        const u64 bytesPerFrame = declaration.bitsPerSample % 8 == 0
+          ? static_cast<u64>(declaration.bitsPerSample) * declaration.channels / 8
+          : static_cast<u64>(declaration.blockAlign);
+        if (bytesPerFrame == 0) {
+            return 0;
+        }
+        return declaration.dataBytes / bytesPerFrame;
     }
 
     [[nodiscard]] ma_encoding_format to_miniaudio(clip_encoding encoding) noexcept {
@@ -122,7 +242,7 @@ namespace {
     /// reports no length (Vorbis in push mode) once to count it; 'encoded' is the span the decoder
     /// reads so a declared length can be checked against the bytes that actually exist.
     /// </summary>
-    [[nodiscard]] core::result<clip_info> info_of(
+    [[nodiscard]] core::result<probed_stream> info_of(
       ma_decoder &decoder,
       clip_encoding encoding,
       std::span<const byte> encoded,
@@ -161,29 +281,56 @@ namespace {
             length = counted;
         }
 
-        // dr_wav takes the frame count from the data chunk header without comparing it to the file
-        // size, so a forged or truncated header can declare gigabytes for a few bytes of data. Even
-        // 4-bit ADPCM needs half a byte per sample, which bounds what a WAV of this size can hold.
+        probed_stream probed = {};
         if (encoding == clip_encoding::WAV) {
+            // A forged or truncated header can declare gigabytes for a few bytes of data. The dr_wav of
+            // miniaudio 0.11.22 reported that declared length; the one of 0.11.26 cuts the data chunk to
+            // the bytes that exist and reports only those, so the declaration is read from the header
+            // itself. Even 4-bit ADPCM needs half a byte per sample, which bounds what a WAV of this
+            // size can hold (audio review 3).
+            const std::optional<wav_declaration> declaration = read_wav_declaration(encoded);
+            const u64 declared = declaration.has_value() ? declared_frames(declaration.value()) : 0;
+            const u64 claimedFrames = std::max(static_cast<u64>(length), declared);
             const u64 maxFrames = (static_cast<u64>(encoded.size()) * MAX_WAV_SAMPLES_PER_BYTE) / channels;
-            if (length > maxFrames) {
+            if (claimedFrames > maxFrames) {
                 return core::make_error(
                   audio_error::DECODE_FAILED,
                   "WAV header declares {} frames but the file holds only {} bytes",
-                  length,
+                  claimedFrames,
+                  encoded.size()
+                );
+            }
+
+            // A declaration the bytes could hold is the clip's length, as the asset recorded it; what
+            // exists is decoded, and a seek past it is refused (code sweep F325). ADPCM keeps
+            // miniaudio's count, whose block arithmetic the upper bound above does not reproduce.
+            if (declaration.has_value() && !is_adpcm(declaration.value()) && declared > length) {
+                probed.heldFrames = length;
+                length = declared;
+            }
+        } else if (encoding == clip_encoding::MP3) {
+            // The dr_mp3 of miniaudio 0.11.26 (unlike 0.11.22's, which counted the frames) takes the length
+            // from a Xing or Info tag when there is one, and a forged tag can declare billions of frames
+            // for a few bytes. A length no MP3 of this size could hold is rejected (audio review 3).
+            const u64 maxFrames =
+              (static_cast<u64>(encoded.size()) / MP3_MIN_FRAME_BYTES) * MP3_MAX_PCM_FRAMES_PER_FRAME;
+            if (static_cast<u64>(length) > maxFrames) {
+                return core::make_error(
+                  audio_error::DECODE_FAILED,
+                  "MP3 header declares {} frames but the file holds only {} bytes",
+                  static_cast<u64>(length),
                   encoded.size()
                 );
             }
         }
 
-        clip_info info = {};
-        info.format.sampleRate = sampleRate;
-        info.format.channels = static_cast<u16>(channels);
-        info.format.format = sample_format::F32;
-        info.frameCount = length;
-        info.encoding = encoding;
-        info.storage = clip_storage::STREAMED;
-        return info;
+        probed.info.format.sampleRate = sampleRate;
+        probed.info.format.channels = static_cast<u16>(channels);
+        probed.info.format.format = sample_format::F32;
+        probed.info.frameCount = length;
+        probed.info.encoding = encoding;
+        probed.info.storage = clip_storage::STREAMED;
+        return probed;
     }
 
     /// <summary>
@@ -317,21 +464,24 @@ clip_encoding conjure::audio::sniff_encoding(std::span<const byte> encoded) noex
 core::result<clip_info> conjure::audio::probe(std::span<const byte> encoded) {
     ma_decoder decoder = {};
     CONJURE_TRY_ASSIGN(const clip_encoding encoding, open_decoder(encoded, decoder));
-    core::result<clip_info> info = info_of(decoder, encoding, encoded, true);
+    core::result<probed_stream> probed = info_of(decoder, encoding, encoded, true);
     ma_decoder_uninit(&decoder);
-    return info;
+    if (!probed.has_value()) {
+        return std::move(probed).get_error();
+    }
+    return probed.value().info;
 }
 
 core::result<pcm_buffer> conjure::audio::decode_to_pcm(std::span<const byte> encoded, const decode_options &options) {
     ma_decoder decoder = {};
     CONJURE_TRY_ASSIGN(const clip_encoding encoding, open_decoder(encoded, decoder));
 
-    core::result<clip_info> probed = info_of(decoder, encoding, encoded, false);
+    core::result<probed_stream> probed = info_of(decoder, encoding, encoded, false);
     if (!probed.has_value()) {
         ma_decoder_uninit(&decoder);
         return std::move(probed).get_error();
     }
-    const clip_info info = probed.value();
+    const clip_info info = probed.value().info;
     const u32 channels = info.format.channels;
 
     // The declared length is only a reserve hint: a compressed container's header can claim any
@@ -394,6 +544,8 @@ core::result<pcm_buffer> conjure::audio::decode_to_pcm(std::span<const byte> enc
 
 struct streaming_decoder::state {
     ma_decoder decoder = {};
+    std::optional<u64> heldFrames = {};   // set when the bytes hold fewer frames than info().frameCount
+    bool stranded = false;                // a failed seek left the stream where no position is known
 };
 
 streaming_decoder::streaming_decoder() {}
@@ -433,13 +585,14 @@ core::result<void> streaming_decoder::open(std::span<const byte> encoded, u64 kn
 
     // A caller that already knows the length (a cooked clip's header carries it) spares the full decode
     // that counting a Vorbis stream costs; play() runs this on the main thread (A16).
-    core::result<clip_info> info = info_of(opened->decoder, encoding, encoded, knownFrameCount == 0);
-    if (!info.has_value()) {
+    core::result<probed_stream> probed = info_of(opened->decoder, encoding, encoded, knownFrameCount == 0);
+    if (!probed.has_value()) {
         ma_decoder_uninit(&opened->decoder);
-        return std::move(info).get_error();
+        return std::move(probed).get_error();
     }
 
-    mInfo = info.value();
+    mInfo = probed.value().info;
+    opened->heldFrames = probed.value().heldFrames;
     if (mInfo.frameCount == 0) {
         mInfo.frameCount = knownFrameCount;
     }
@@ -449,7 +602,7 @@ core::result<void> streaming_decoder::open(std::span<const byte> encoded, u64 kn
 }
 
 usize streaming_decoder::read(std::span<f32> out) noexcept {
-    if (mState == nullptr || mInfo.format.channels == 0) {
+    if (mState == nullptr || mState->stranded || mInfo.format.channels == 0) {
         return 0;
     }
     const ma_uint64 wanted = static_cast<ma_uint64>(out.size() / mInfo.format.channels);
@@ -470,10 +623,30 @@ core::result<void> streaming_decoder::seek(u64 frame) noexcept {
     if (mState == nullptr) {
         return core::make_error(core::error_code::INVALID_STATE, "streaming decoder is closed");
     }
+    // The dr_wav of miniaudio 0.11.26 knows where a truncated WAV's bytes end and moves a seek past
+    // them to that end, reporting success; the position would then claim a frame no audio comes
+    // from. The seek is refused instead and the position stays where the audio really is (F325).
+    if (mState->heldFrames.has_value() && frame > mState->heldFrames.value()) {
+        return core::make_error(
+          audio_error::DECODE_FAILED,
+          "seek to frame {} lies past the {} frames the data holds",
+          frame,
+          mState->heldFrames.value()
+        );
+    }
     const ma_result result = ma_decoder_seek_to_pcm_frame(&mState->decoder, frame);
     if (result != MA_SUCCESS) {
+        // A failed seek can still have moved the stream: dr_mp3 decodes forward to reach the frame and
+        // stops at the end of the bytes when a truncated file's Xing or Info tag declares more frames than
+        // exist (miniaudio 0.11.26), and dr_wav reads an ADPCM WAV forward the same way. The stream goes
+        // back to the position, so the audio resumes from the frame it reports (F325). Should even that fail,
+        // nothing more is read: the audio ends at the position rather than coming from elsewhere.
+        if (!mState->stranded && ma_decoder_seek_to_pcm_frame(&mState->decoder, mPosition) != MA_SUCCESS) {
+            mState->stranded = true;
+        }
         return decode_error("ma_decoder_seek_to_pcm_frame", result);
     }
+    mState->stranded = false;
     mPosition = frame;
     return {};
 }

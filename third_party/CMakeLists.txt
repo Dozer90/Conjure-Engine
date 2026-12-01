@@ -73,7 +73,7 @@ A. Zaitsev."
     FETCH cgltf USED ${cgltfLinked} LICENSE_FILES LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/licenses/jsmn.txt"
 )
 conjure_third_party_notice(miniaudio
-    NAME "miniaudio" VERSION 0.11.22 LICENSE_ID "Unlicense OR MIT-0" SCOPE RUNTIME
+    NAME "miniaudio" VERSION 0.11.26 LICENSE_ID "Unlicense OR MIT-0" SCOPE RUNTIME
     URL "https://github.com/mackron/miniaudio"
     NOTE "Compiled together with the stb_vorbis decoder of its extras folder, which is under the licence of stb."
     FETCH miniaudio LICENSE_FILES LICENSE
@@ -88,9 +88,9 @@ FetchContent_Declare(cgltf  # tag v1.14
     URL_HASH SHA256=b0d9edddaf691d903449c8a8e2c72ad564abe314531fbb49fb589b6289563eec
     SYSTEM
 )
-FetchContent_Declare(miniaudio  # tag 0.11.22
-    URL      https://github.com/mackron/miniaudio/archive/350784a9467a79d0fa65802132668e5afbcf3777.tar.gz
-    URL_HASH SHA256=28ab6d0d39c32a46d57b52d104046e8b3637bfc51d8bab07ec5ae5415dc8ee52
+FetchContent_Declare(miniaudio  # tag 0.11.26
+    URL      https://github.com/mackron/miniaudio/archive/877ea4a7c2601c7b0f2a44e83dfac42e6470fea6.tar.gz
+    URL_HASH SHA256=b142cefa199ec27cfe77c5da7514d4a82fdc208444dd0abef947efeada14b60d
     SOURCE_SUBDIR cmake_not_used     # we compile the single file ourselves; skip upstream CMake
     SYSTEM
 )

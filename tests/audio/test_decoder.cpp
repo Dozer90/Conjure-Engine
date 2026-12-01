@@ -77,7 +77,7 @@ namespace {
     constexpr u32 TONE_SAMPLE_RATE = 48000;
     constexpr u16 TONE_CHANNELS = 1;
     constexpr f64 TONE_FREQUENCY = 440.0;
-    constexpr f64 TONE_FRAMES = 24000.0;
+    constexpr u64 TONE_FRAMES = 24000;
     constexpr f32 TONE_AMPLITUDE = 0.125f;
 
     struct tone_measurement {
@@ -420,6 +420,78 @@ TEST_SUITE("audio/decoder") {
         CHECK(decoded.value().frame_count() == 16);
     }
 
+    TEST_CASE("regression - code sweep F325 a streaming_decoder seek past the bytes of a truncated WAV is refused") {
+        testing::wav_spec spec = {};
+        spec.format = testing::wav_sample_format::PCM16;
+        spec.frameCount = 1000;
+        std::vector<byte> truncated = testing::build_wav(spec);
+        REQUIRE(truncated.size() == 44 + 2000);
+        truncated.resize(44 + 500);   // the header still declares 1000 frames; the bytes hold 250
+
+        streaming_decoder decoder = {};
+        CONJURE_REQUIRE_OK(decoder.open(truncated));
+        CHECK(decoder.info().frameCount == 1000);
+        CONJURE_REQUIRE_OK(decoder.seek(200));
+        CHECK(decoder.position() == 200);
+        CONJURE_REQUIRE_OK(decoder.seek(250));   // the end of what exists is still a position
+        CHECK(decoder.position() == 250);
+
+        // A seek into the frames the header promises but the bytes lack must not move the position there.
+        CONJURE_CHECK_ERROR(decoder.seek(251), audio_error::DECODE_FAILED);
+        CONJURE_CHECK_ERROR(decoder.seek(900), audio_error::DECODE_FAILED);
+        CHECK(decoder.position() == 250);
+        std::vector<f32> chunk(64, 0.0f);
+        CHECK(decoder.read(chunk) == 0);
+        CHECK(decoder.position() == 250);
+
+        CONJURE_REQUIRE_OK(decoder.seek(0));
+        CHECK(decoder.read(chunk) == 64);
+        CHECK(decoder.position() == 64);
+    }
+
+    TEST_CASE("regression - code sweep F325 a failed seek in a truncated MP3 resumes from the frame it reports") {
+        const std::vector<byte> whole = read_whole_file(testing::repo_asset("audio/tone.mp3"));
+        REQUIRE(whole.size() > 2000);
+        const core::result<pcm_buffer> reference = decode_to_pcm(whole, decode_options{});
+        CONJURE_REQUIRE_OK(reference);
+        std::vector<byte> truncated = whole;
+        truncated.resize(whole.size() / 2);   // the Info tag still declares the whole 24000-frame tone
+
+        streaming_decoder decoder = {};
+        CONJURE_REQUIRE_OK(decoder.open(truncated));
+        std::vector<f32> chunk(1000, 0.0f);
+        REQUIRE(decoder.read(chunk) == 1000);
+
+        // The tone's last frame lies past the half that exists: dr_mp3 decodes forward to reach it and fails
+        // at the end of the bytes. The audio must then come from the frame the position still reports.
+        CONJURE_CHECK_ERROR(decoder.seek(23999), audio_error::DECODE_FAILED);
+        CHECK(decoder.position() == 1000);
+        REQUIRE(decoder.read(chunk) == 1000);
+        CHECK(max_difference(chunk, reference.value().samples().subspan(1000, 1000)) == doctest::Approx(0.0));
+        CHECK(decoder.position() == 2000);
+    }
+
+    TEST_CASE("regression - audio review 3 an MP3 Info tag declaring more frames than the file can hold is rejected") {
+        std::vector<byte> forged = read_whole_file(testing::repo_asset("audio/tone.mp3"));
+        // The LAME Info tag: "Info", four flag bytes (bit 0: a frame count follows), the big-endian MPEG frame count.
+        constexpr std::array<byte, 4> INFO_MAGIC = {byte{'I'}, byte{'n'}, byte{'f'}, byte{'o'}};
+        const auto tag = std::search(forged.begin(), forged.end(), INFO_MAGIC.begin(), INFO_MAGIC.end());
+        REQUIRE(tag != forged.end());
+        const usize tagOffset = static_cast<usize>(tag - forged.begin());
+        REQUIRE(forged.size() > tagOffset + 12);
+        REQUIRE((static_cast<u8>(forged[tagOffset + 7]) & 1u) != 0);
+        forged[tagOffset + 8] = byte{0x0F};   // 0x0FFFFFF0 MPEG frames: about 3.5 days of audio in 4 KB
+        forged[tagOffset + 9] = byte{0xFF};
+        forged[tagOffset + 10] = byte{0xFF};
+        forged[tagOffset + 11] = byte{0xF0};
+
+        CONJURE_CHECK_ERROR(probe(forged), audio_error::DECODE_FAILED);
+        CONJURE_CHECK_ERROR(decode_to_pcm(forged, decode_options{}), audio_error::DECODE_FAILED);
+        streaming_decoder decoder = {};
+        CONJURE_CHECK_ERROR(decoder.open(forged), audio_error::DECODE_FAILED);
+        CHECK_FALSE(decoder.is_open());
+    }
+
     TEST_CASE("streaming_decoder - open with a known frame count uses it only when the container reports none") {
         const std::vector<byte> wav = testing::build_wav(testing::wav_spec{});
         streaming_decoder decoder = {};
@@ -451,15 +523,14 @@ TEST_SUITE("audio/decoder") {
         struct tone_case {
             const char *name = "";
             clip_encoding encoding = clip_encoding::UNKNOWN;
-            u64 paddingFrames = 0;   // frames the codec may add to the 24000 the tone holds
         };
-        // Vorbis and FLAC keep the exact length. miniaudio's MP3 decoder does not strip LAME's encoder delay and
-        // final-frame padding, which together stay under three 1152-frame MPEG frames (the file decodes to 23 MPEG
-        // frames, 26496 PCM frames).
+        // Every codec keeps the exact length. For MP3 that rests on the LAME tag: miniaudio's MP3 decoder strips
+        // the encoder delay and final-frame padding the tag records (0.11.26 does; 0.11.22 kept them and gave 26496
+        // frames, 23 MPEG frames), so the 22 MPEG frames the Info tag counts decode to exactly 24000.
         const std::array<tone_case, 3> cases = {{
-            {"audio/tone.ogg", clip_encoding::OGG_VORBIS, 0},
-            {"audio/tone.mp3", clip_encoding::MP3, 3 * 1152},
-            {"audio/tone.flac", clip_encoding::FLAC, 0},
+            {"audio/tone.ogg", clip_encoding::OGG_VORBIS},
+            {"audio/tone.mp3", clip_encoding::MP3},
+            {"audio/tone.flac", clip_encoding::FLAC},
         }};
         testing::log_capture logs = {};
         for (const tone_case &item : cases) {
@@ -479,8 +550,7 @@ TEST_SUITE("audio/decoder") {
             CHECK(pcm.format().sampleRate == TONE_SAMPLE_RATE);
             CHECK(pcm.format().channels == TONE_CHANNELS);
             CHECK(pcm.frame_count() == info.value().frameCount);
-            CHECK(static_cast<f64>(pcm.frame_count()) >= TONE_FRAMES);
-            CHECK(static_cast<f64>(pcm.frame_count()) <= TONE_FRAMES + static_cast<f64>(item.paddingFrames));
+            CHECK(pcm.frame_count() == TONE_FRAMES);
             // 220 cycles give 219 rising edges: an edge is counted only after a trough, and the last trough has none.
             const tone_measurement tone = measure_tone(pcm.samples(), pcm.format().sampleRate);
             CHECK(tone.peak == doctest::Approx(TONE_AMPLITUDE).epsilon(0.1));
