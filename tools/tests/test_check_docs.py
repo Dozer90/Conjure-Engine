@@ -159,6 +159,82 @@ class CheckerTests(unittest.TestCase):
         self.checker.check_module_handbook_pages(problems)
         self.assertEqual(problems, [])
 
+    def test_every_published_page_is_checked_and_excluded_pages_are_not(self):
+        self.write("mkdocs.yml", "site_name: Probe\nexclude_docs: |\n  design/\n  # internal notes\n\n  NOTES.md\n"
+                                 "draft_docs: |\n  drafts/\nnav:\n  - Home: index.md\n")
+        planning = "# Page\n\nSee docs/design/12_audio.md.\n"
+        for name in ("docs/assets/mockup/README.md", "docs/assets/notes.markdown", "docs/design/plan.md",
+                     "docs/api/design/inner.md", "docs/NOTES.md", "docs/guide/NOTES.md", "docs/.drafts/draft.md",
+                     "docs/templates/page.md", "docs/assets/upper.MD", "docs/drafts/next.md"):
+            self.write(name, planning)
+        problems = "\n".join(self.checker.collect_problems())
+        # Pages outside the API wiki and the handbook are published too, so they are checked.
+        self.assertIn("docs/assets/mockup/README.md:3: internal planning metadata", problems)
+        self.assertIn("docs/assets/notes.markdown:3: internal planning metadata", problems)
+        # exclude_docs patterns match at any depth unless anchored; drafts are not built; dot folders and
+        # templates/ are never published, and MkDocs reads only lower-case page suffixes.
+        for name in ("docs/design/plan.md", "docs/api/design/inner.md", "docs/NOTES.md", "docs/guide/NOTES.md",
+                     "docs/.drafts/draft.md", "docs/templates/page.md", "docs/assets/upper.MD",
+                     "docs/drafts/next.md"):
+            self.assertNotIn(name, problems)
+
+    def test_exclude_docs_is_read_from_its_literal_block(self):
+        text = ("\ufeffsite_name: Probe\nexclude_docs: |-\n    design/\n\n    # a comment\n    /templates/  \n"
+                "    a b.md\nnav:\n  - x.md\n")
+        self.assertEqual(self.checker.config_patterns(text, "exclude_docs"), ["design/", "/templates/", "a b.md"])
+        self.assertEqual(self.checker.config_patterns(text, "draft_docs"), [])
+        # A tab after the indentation stays in the pattern, as YAML keeps it, and the pattern is refused.
+        self.assertEqual(self.checker.config_patterns("exclude_docs: |\n  \tdesign/\n", "exclude_docs"),
+                         ["\tdesign/"])
+        with self.assertRaises(ValueError):
+            self.checker.exclude_regex("\tdesign/")
+        for form in ("exclude_docs: design/\n", "exclude_docs: >\n  design/\n", "exclude_docs:\n  - design/\n",
+                     "exclude_docs: |2\n  design/\n", "exclude_docs: |  # note\n  design/\n",
+                     "exclude_docs: |\n  a/\nexclude_docs: |\n  b/\n", "\"exclude_docs\": |\n  design/\n",
+                     "INHERIT: base.yml\n", "<<: *base\n", "exclude_docs: |\n    a/\n  b/\n",
+                     "exclude_docs: |\n\tdesign/\n"):
+            with self.subTest(form=form), self.assertRaises(ValueError):
+                self.checker.config_patterns(form, "exclude_docs")
+
+    def test_exclude_patterns_follow_gitignore_rules(self):
+        cases = {
+            "design/": (["design/a.md", "api/design/a.md", "design/x/y.md"], ["design.md", "designs/a.md", "a/design"]),
+            "ARCHITECTURE.md": (["ARCHITECTURE.md", "x/ARCHITECTURE.md"], ["ARCHITECTURE.mdx", "xARCHITECTURE.md"]),
+            "/templates/": (["templates/a.md"], ["x/templates/a.md", "templates.md"]),
+            ".*": ([".hidden.md", "a/.b.md", ".git/x.md"], ["a.md", "a/b.c.md"]),
+            "api/*.md": (["api/a.md"], ["api/x/a.md", "x/api/a.md"]),
+            "a/**/b.md": (["a/b.md", "a/x/b.md", "a/x/y/b.md"], ["b.md", "x/a/b.md"]),
+            "**/b.md": (["b.md", "x/b.md"], ["xb.md"]),
+            "notes/**": (["notes/a.md", "notes/x/y.md"], ["notes.md"]),
+            "draft-?.md": (["draft-1.md", "x/draft-a.md"], ["draft-10.md", "draft-.md"]),
+            "[ab].md": (["a.md", "x/b.md"], ["c.md", "ab.md"]),
+            "[!ab].md": (["c.md"], ["a.md"]),
+            "a?b": (["axb", "x/a-b"], ["a/b"]),
+            "**/": (["a/b.md", "x/y/z.md"], ["a.md"]),
+            "/**/": (["a/b.md"], ["a.md"]),
+            "**/**": (["a.md", "a/b.md"], []),
+            "**/**/a": (["a", "x/a", "x/y/a"], ["xa"]),
+            "a/**/**/b.md": (["a/b.md", "a/x/b.md"], ["b.md", "x/a/b.md"]),
+            "trailing.md  ": (["trailing.md", "x/trailing.md"], ["trailing.md  "]),
+        }
+        for pattern, (matching, other) in cases.items():
+            regex = self.checker.exclude_regex(pattern)
+            for path in matching:
+                self.assertTrue(regex.match(path), f"{pattern} should match {path}")
+            for path in other:
+                self.assertFalse(regex.match(path), f"{pattern} should not match {path}")
+        # Refused rather than guessed at: negation, escapes, comments, other whitespace, leading spaces, empty
+        # segments, an unclosed '[' (git and MkDocs drop that pattern), an invalid range and '--' in a class.
+        for pattern in ("!keep.md", "a\\b.md", "#note", "a\tb.md", "a b.md", " lead.md", "/", "a//b.md",
+                        "notes[1.md", "[", "[]", "[!]", "[z-a].md", "[+--].md"):
+            with self.subTest(pattern=pattern), self.assertRaises(ValueError):
+                self.checker.exclude_regex(pattern)
+
+    def test_an_unreadable_exclude_pattern_is_a_problem(self):
+        self.write("mkdocs.yml", "site_name: Probe\nexclude_docs: |\n  !keep.md\n")
+        problems = self.checker.collect_problems()
+        self.assertTrue(any("exclude_docs pattern not supported" in problem for problem in problems))
+
     def test_editor_libraries_belong_to_editor_scope(self):
         self.write("engine/src/editor/CMakeLists.txt", "")
         problems = []

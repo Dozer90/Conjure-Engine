@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Check the documentation contract in .claude/skills/write-docs/SKILL.md.
 
-Checks relative documentation links and anchors, wiki boundaries, alert syntax,
-unfinished markers, include-path code spans for every public header, and
+Checks every page the site publishes (each Markdown file under docs/ that MkDocs's own exclusions and the
+exclude_docs patterns of mkdocs.yml leave in): relative documentation links and anchors, wiki boundaries, alert
+syntax, unfinished markers and planning metadata. Also checks include-path code spans for every public header and
 scope/module handbook coverage. Badges and page-length limits are not required.
 Exit 0 when clean, or 1 with one line per problem. No documentation packages are needed.
 """
@@ -10,6 +11,7 @@ Exit 0 when clean, or 1 with one line per problem. No documentation packages are
 from __future__ import annotations
 
 import html
+import os
 import pathlib
 import re
 import sys
@@ -35,6 +37,13 @@ FENCE_OPENING = re.compile(r"^[ \t]*(`{3,}(?!.*`)|~{3,})")
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)((?:[^\n]|\n(?![ \t]*\n))+?)(?<!`)\1(?!`)")
 CODE_LINK = re.compile(r"\[([^\]\n]+)\]\(([^\s)]+)\)")
 ALERT_KINDS = {"NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"}
+# The file endings MkDocs treats as pages (mkdocs.utils.markdown_extensions; matched case-sensitively, as it does).
+MARKDOWN_SUFFIXES = (".markdown", ".mdown", ".mkdn", ".mkd", ".md")
+# What MkDocs leaves out of every site before the exclude_docs patterns: dot files and folders, and templates/.
+DEFAULT_EXCLUDES = (".*", "/templates/")
+# The mkdocs.yml keys whose pages `mkdocs build` leaves out: excluded pages, and drafts (only `mkdocs serve`
+# shows them).
+SKIPPED_PAGE_KEYS = ("exclude_docs", "draft_docs")
 
 
 def blank(text: str) -> str:
@@ -87,6 +96,158 @@ def iter_pages(directory: pathlib.Path):
 
 def is_within(path: pathlib.Path, directory: pathlib.Path) -> bool:
     return path == directory or directory in path.parents
+
+
+def config_patterns(config_text: str, key: str) -> list[str]:
+    """The gitignore patterns of one mkdocs.yml key that takes them (exclude_docs, draft_docs): one a line of its
+    top-level literal block ('key: |'), without blank and comment lines; none when the key is absent. It reads the
+    text, not YAML, so every form it can tell it does not follow (an inline, folded or indicated value, uneven
+    indentation, a repeated or quoted key, a merge key, INHERIT) raises ValueError instead of yielding another list
+    than MkDocs reads."""
+    lines = config_text.removeprefix("\ufeff").splitlines()
+    if any(re.match(r"(?:INHERIT|<<)[ \t]*:", line) for line in lines):
+        raise ValueError("mkdocs.yml: INHERIT and merge keys are not supported by tools/check_docs.py")
+    if any(re.match(rf"[\"']{key}[\"'][ \t]*:", line) for line in lines):
+        raise ValueError(f"mkdocs.yml: write {key} as a plain key; tools/check_docs.py does not read quoted keys")
+    starts = [index for index, line in enumerate(lines) if re.match(rf"{key}[ \t]*:", line)]
+    if not starts:
+        return []
+    if len(starts) > 1:
+        raise ValueError(f"mkdocs.yml: {key} appears more than once")
+    if not re.fullmatch(rf"{key}:[ \t]*\|[-+]?[ \t]*", lines[starts[0]]):
+        raise ValueError(f"mkdocs.yml: {key} must be a literal block ('{key}: |'), one pattern a line")
+    entries = []
+    for entry in lines[starts[0] + 1:]:
+        if entry.strip() and not entry[:1].isspace():
+            break
+        if entry.strip():
+            entries.append(entry)
+    if not entries:
+        return []
+    # YAML indents with spaces only, and the block's first line sets the indentation of all of them.
+    indent = len(entries[0]) - len(entries[0].lstrip(" "))
+    patterns = []
+    for entry in entries:
+        if indent == 0 or len(entry) - len(entry.lstrip(" ")) < indent:
+            raise ValueError(f"mkdocs.yml: the lines of {key} must be indented alike, with spaces")
+        pattern = entry[indent:].rstrip(" ")
+        if not pattern.startswith("#"):
+            patterns.append(pattern)
+    return patterns
+
+
+def glob_regex(segment: str) -> str:
+    """One path segment of a gitignore pattern as a regular expression: '*' is any run of characters but '/', '?'
+    one such character, '[...]' a character class ('[!...]' or '[^...]' negated); everything else is literal.
+    Raises ValueError for an unclosed '[' (git and MkDocs drop such a pattern) and for '--' in a class."""
+    parts = []
+    index = 0
+    while index < len(segment):
+        character = segment[index]
+        if character == "*":
+            parts.append("[^/]*")
+        elif character == "?":
+            parts.append("[^/]")
+        elif character == "[":
+            end = index + 1
+            if end < len(segment) and segment[end] in "!^":
+                end += 1
+            if end < len(segment) and segment[end] == "]":
+                end += 1
+            end = segment.find("]", end)
+            if end < 0:
+                raise ValueError("an unclosed '['")
+            content = segment[index + 1:end]
+            negated = content[:1] in ("!", "^")
+            content = content[1:] if negated else content
+            if "--" in content:
+                raise ValueError("'--' in a character class")
+            # Characters Python's sets would read as nested sets or set operations stay literal.
+            content = "".join("\\" + item if item in "[&~|" else item for item in content)
+            parts.append("[" + ("^" if negated else "") + content + "]")
+            index = end
+        else:
+            parts.append(re.escape(character))
+        index += 1
+    return "".join(parts)
+
+
+def exclude_regex(pattern: str, key: str = "exclude_docs") -> re.Pattern:
+    """A gitignore pattern as MkDocs matches it against a file's path under docs/ (git's wildmatch rules): a pattern
+    with no slash but a trailing one matches a name at any depth, a leading or inner slash anchors it at docs/, a
+    trailing slash takes a folder's whole content, and '**' spans folders (a run of them counts as one); trailing
+    spaces are ignored. Negation ('!'), escapes, comments, whitespace other than inner spaces and invalid classes
+    raise ValueError instead of being guessed at."""
+    refused = f"mkdocs.yml: {key} pattern not supported by tools/check_docs.py: {pattern!r}"
+    pattern = pattern.rstrip(" ")
+    if (pattern[:1] in ("!", "#", " ", "") or "\\" in pattern
+            or any(character.isspace() and character != " " for character in pattern)):
+        raise ValueError(refused)
+    segments = pattern.split("/")
+    if not segments[0]:
+        del segments[0]
+    elif len(segments) == 1 or (len(segments) == 2 and not segments[1]):
+        if segments[0] != "**":
+            segments.insert(0, "**")
+    folder = len(segments) > 1 and not segments[-1]
+    if folder:
+        segments[-1] = "**"
+    if not segments or not all(segments):
+        raise ValueError(refused)
+    segments = [segment for index, segment in enumerate(segments)
+                if not (segment == "**" and index > 0 and segments[index - 1] == "**")]
+    if segments == ["**"] and folder:
+        # '**/' alone: everything inside any folder.
+        return re.compile(r"^[^/]+/.*$")
+    parts = ["^"]
+    needs_slash = False
+    last = len(segments) - 1
+    try:
+        for index, segment in enumerate(segments):
+            if segment == "**":
+                if index == 0 and index == last:
+                    parts.append("[^/]+(?:/.*)?")
+                elif index == 0:
+                    parts.append("(?:.+/)?")
+                    needs_slash = False
+                elif index == last:
+                    parts.append("/.*")
+                else:
+                    parts.append("(?:/.+)?")
+                    needs_slash = True
+                continue
+            if needs_slash:
+                parts.append("/")
+            parts.append("[^/]+" if segment == "*" else glob_regex(segment))
+            if index == last:
+                parts.append("(?:/.*)?")
+            needs_slash = True
+        parts.append("$")
+        return re.compile("".join(parts))
+    except (ValueError, re.error) as error:
+        raise ValueError(f"{refused} ({error})") from error
+
+
+def published_pages() -> list[pathlib.Path]:
+    """Every Markdown page under docs/ that `mkdocs build` publishes: no default exclusion of MkDocs and no
+    exclude_docs or draft_docs pattern of mkdocs.yml (when it exists) matches it. Folders are walked as MkDocs walks
+    them, following links. Raises ValueError for a form or pattern it cannot read."""
+    skipped = [exclude_regex(pattern) for pattern in DEFAULT_EXCLUDES]
+    config = ROOT / "mkdocs.yml"
+    if config.is_file():
+        text = config.read_text(encoding="utf-8")
+        for key in SKIPPED_PAGE_KEYS:
+            skipped += [exclude_regex(pattern, key) for pattern in config_patterns(text, key)]
+    pages = []
+    for folder, folders, files in os.walk(DOCS, followlinks=True):
+        folders.sort()
+        for name in files:
+            if not name.endswith(MARKDOWN_SUFFIXES):
+                continue
+            path = pathlib.Path(folder) / name
+            if not any(regex.match(path.relative_to(DOCS).as_posix()) for regex in skipped):
+                pages.append(path)
+    return sorted(pages)
 
 
 def resolve_target(page: pathlib.Path, target: str) -> tuple[pathlib.Path | None, str, str]:
@@ -246,11 +407,13 @@ def check_module_handbook_pages(problems: list[str]) -> None:
 
 def collect_problems() -> list[str]:
     problems: list[str] = []
-    if (DOCS / "index.md").is_file():
-        check_page(DOCS / "index.md", problems)
-    for directory in (API_DOCS, HANDBOOK_DOCS):
-        for page in iter_pages(directory):
-            check_page(page, problems)
+    try:
+        pages = published_pages()
+    except ValueError as error:
+        problems.append(str(error))
+        pages = []
+    for page in pages:
+        check_page(page, problems)
     check_header_coverage(problems)
     check_module_handbook_pages(problems)
     return problems

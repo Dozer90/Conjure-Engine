@@ -404,5 +404,71 @@ class RenderingTests(unittest.TestCase):
             self.assertIn("wiki link must use the handbook", result.stdout + result.stderr)
 
 
+class PublishedPageTests(unittest.TestCase):
+    """check_docs.py runs without MkDocs, so it reads exclude_docs itself; these hold it to MkDocs's own reading."""
+
+    PATTERNS = ("design/", "ARCHITECTURE.md", "/templates/", ".*", "api/*.md", "a/**/b.md", "**/b.md", "notes/**",
+                "draft-?.md", "[ab].md", "[!ab].md", "[a-c].md", "*.markdown", "x/*", "*", "**", "/top.md",
+                "deep/er/", "a b.md", "*.md", "**/", "/**/", "**/**", "**/**/a", "**/**/x/", "a?b", "a/**/**/b.md",
+                "a.md  ")
+    PATHS = ("design/a.md", "api/design/a.md", "design.md", "designs/a.md", "a/design", "ARCHITECTURE.md",
+             "x/ARCHITECTURE.md", "ARCHITECTURE.mdx", "templates/a.md", "x/templates/a.md", ".hidden.md", "a/.b.md",
+             ".git/x.md", "api/a.md", "api/x/a.md", "a/b.md", "a/x/y/b.md", "b.md", "x/a/b.md", "notes/a.md",
+             "notes.md", "draft-1.md", "draft-10.md", "a.md", "c.md", "d.md", "ab.md", "page.markdown", "x/y.md",
+             "top.md", "sub/top.md", "deep/er/a.md", "deep/a.md", "a b.md", "x/a b.md", "a", "x/a", "axb", "a/b",
+             "x/y/a")
+
+    def test_each_exclude_pattern_matches_the_paths_mkdocs_matches(self):
+        import check_docs
+        from mkdocs.config import config_options
+        for pattern in self.PATTERNS:
+            spec = config_options.PathSpec().run_validation(pattern)
+            regex = check_docs.exclude_regex(pattern)
+            for path in self.PATHS:
+                with self.subTest(pattern=pattern, path=path):
+                    self.assertEqual(bool(regex.match(path)), spec.match_file(path))
+
+    def published_by_mkdocs(self, config_file):
+        from mkdocs.config import load_config
+        from mkdocs.structure.files import get_files
+        config = load_config(str(config_file))
+        # What `mkdocs build` builds: drafts only appear under `mkdocs serve`.
+        return {file.src_uri for file in get_files(config)
+                if file.is_documentation_page() and file.inclusion.is_included()}
+
+    def test_a_fixture_site_checks_exactly_the_pages_mkdocs_publishes(self):
+        import check_docs
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / "mkdocs.yml").write_text(
+                "site_name: Probe\nexclude_docs: |\n  design/\n  NOTES.md\n  /private/\ndraft_docs: |\n  drafts/\n"
+                "not_in_nav: |\n  hidden-from-nav.md\n", encoding="utf-8")
+            for name in ("index.md", "api/a.md", "api/design/b.md", "design/c.md", "assets/x/README.md",
+                         "assets/y.markdown", "NOTES.md", "deep/NOTES.md", "private/p.md", "pub/private/q.md",
+                         ".hidden/h.md", "templates/t.md", "assets/upper.MD", "assets/image.png", "drafts/d.md",
+                         "hidden-from-nav.md"):
+                path = root / "docs" / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("# Page\n", encoding="utf-8")
+            expected = self.published_by_mkdocs(root / "mkdocs.yml")
+            saved = (check_docs.ROOT, check_docs.DOCS)
+            check_docs.ROOT, check_docs.DOCS = root, root / "docs"
+            try:
+                actual = {page.relative_to(root / "docs").as_posix() for page in check_docs.published_pages()}
+            finally:
+                check_docs.ROOT, check_docs.DOCS = saved
+        self.assertEqual(actual, expected)
+        self.assertIn("assets/x/README.md", actual)
+        self.assertIn("pub/private/q.md", actual)
+        self.assertIn("hidden-from-nav.md", actual)
+        self.assertNotIn("drafts/d.md", actual)
+
+    def test_the_repository_checks_every_page_its_site_publishes(self):
+        import check_docs
+        expected = self.published_by_mkdocs(TOOLS.parent / "mkdocs.yml")
+        actual = {page.relative_to(check_docs.DOCS).as_posix() for page in check_docs.published_pages()}
+        self.assertEqual(actual, expected)
+
+
 if __name__ == "__main__":
     unittest.main()
