@@ -3,10 +3,12 @@
 #include "conjure/core/platform_detect.h"
 
 // The frame statistics overlay (docs/design/06_engine_loop.md 2.8): compiled in Debug and Development
-// only; the header is empty in Distribution so it still compiles alone. Every frame it formats the latest
-// frame_sample (frame time, phase times, fixed steps, frame memory, dropped time) into text(); in editor
-// builds with an ImGui frame open it also draws that text in a small window, and it logs the text at INFO
-// every log_interval_frames() frames (0 disables) so a headless run still shows its timing.
+// only; the header is empty in Distribution so it still compiles alone. Every frame it formats the frame
+// time, the latest frame_sample (cpu, submit and sleep times, jobs, the managed allocation, heap and
+// collections, phase times), fixed steps, frame memory, checks and dropped time into text(), reusing the
+// buffer of the last frame; in editor builds with an ImGui frame open it also draws that text in a small
+// window, and it logs the text at INFO every log_interval_frames() frames (0 disables) so a headless run
+// still shows its timing.
 
 #if !CONJURE_DISTRIBUTION
 
