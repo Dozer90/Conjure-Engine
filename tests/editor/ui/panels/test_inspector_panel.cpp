@@ -1767,9 +1767,12 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         // The asset reloads (another tool wrote the file, a hot reload): its version moves, no command runs.
         REQUIRE(editor.context().assets() != nullptr);
         editor.context().assets()->reload(instance->prefab.id());
-        for (int frame = 0; frame < 50 && instance->prefab.version() == version; ++frame) {
-            editor.pump(1);
-        }
+        // The reload runs on a job-system worker and is published by a later frame: the wait is bounded by time, not
+        // by frames (code sweep FT2).
+        (void) editor_test::pump_until(
+          editor,
+          [instance, version]() { return instance->prefab.version() != version; }
+        );
         REQUIRE(instance->prefab.version() != version);
         REQUIRE(editor.context().revision() == revision);
         draw(editor, panel, scope);

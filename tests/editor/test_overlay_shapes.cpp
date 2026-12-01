@@ -216,9 +216,10 @@ namespace {
     }
 
     /// <summary>
-    /// Saves the scene and opens it again, then pumps until a walk draws 'wanted' colliders (at most 2000 frames: a
-    /// collision mesh is loaded on the jobs with the scene that names it, scene_manager's batch, which a busy machine
-    /// may take a few hundred frames over; the loop ends as soon as they are drawn). The last walk's lines.
+    /// Saves the scene and opens it again, then pumps frames, walking the colliders after each, until a walk draws
+    /// 'wanted' colliders. A collision mesh is loaded on the jobs with the scene that names it (scene_manager's batch),
+    /// which a loaded machine may take many frames over, so the wait is paced and bounded by time, never by a frame
+    /// count (code sweep FT2). The last walk's lines.
     /// </summary>
     [[nodiscard]] std::vector<recorded_line> reopen_until_drawn(
       editor_test::headless_editor &editor,
@@ -229,13 +230,15 @@ namespace {
         (void) editor.ok("scene.open", core::json::object({{"path", std::string(editor_test::TEST_SCENE)}}));
         std::vector<recorded_line> lines = {};
         u32 shapes = 0;
-        for (int frame = 0; frame < 2000 && shapes < wanted; ++frame) {
+        const auto walk = [&editor, &hulls, &lines, &shapes]() {
             editor.pump(1);
             hulls.begin_frame();
             recording_sink sink = {};
             shapes = emit_colliders(editor.scene(), hulls, sink).shapes;
             lines = sink.lines();
-        }
+        };
+        const bool drawnInTime = editor_test::step_until(walk, [&shapes, wanted]() { return shapes >= wanted; });
+        CAPTURE(drawnInTime);
         CAPTURE(lines.size());
         CAPTURE(hulls.builds());
         CAPTURE(hulls.size());

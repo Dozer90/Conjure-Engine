@@ -27,7 +27,6 @@
 #include <sstream>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -222,8 +221,10 @@ namespace {
     };
 
     /// <summary>
-    /// Polls the server until the predicate holds (the sockets are non-blocking on both ends, so a connect, a line or
-    /// a close reaches it after a few polls), keeping every request it parsed; false when the predicate never held.
+    /// Polls the server with editor_test::step_until until the predicate holds, keeping every request it parsed; false
+    /// when it did not hold within editor_test::PACED_WAIT_TIMEOUT_SECONDS. A connect, a line or a close crosses the
+    /// operating system's socket layer and reaches the server on the system's own time, so the wait is bounded by
+    /// time, not by attempts (code sweep FT2).
     /// </summary>
     template <typename PredicateType>
     [[nodiscard]] bool poll_until(
@@ -231,14 +232,10 @@ namespace {
       std::vector<protocol_request> &outRequests,
       PredicateType &&predicate
     ) {
-        for (u32 attempt = 0; attempt < 20000; ++attempt) {
-            server.poll(outRequests);
-            if (predicate()) {
-                return true;
-            }
-            std::this_thread::yield();
-        }
-        return false;
+        return editor_test::step_until(
+          [&server, &outRequests]() { server.poll(outRequests); },
+          [&predicate]() { return predicate(); }
+        );
     }
 
     /// <summary>

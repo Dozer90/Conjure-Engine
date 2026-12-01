@@ -566,9 +566,9 @@ TEST_SUITE("editor/ui/panels/game_panel") {
         CHECK(waitingFrames >= 1);
         REQUIRE(context.screenshots().pending_count() == 0);
         CHECK(cameras() == std::vector<long>{10, 4});
-        for (u32 extra = 0; extra < 200 && !answer.has_value(); ++extra) {
-            frame(false);
-        }
+        // The PNG is written on a job-system worker, and a later frame hands the reply over: the wait is bounded by
+        // time, not by frames (code sweep FT2).
+        (void) editor_test::step_until([&frame]() { frame(false); }, [&answer]() { return answer.has_value(); });
         REQUIRE(answer.has_value());
         CHECK_MESSAGE(answer->ok, answer->errorMessage);
         CHECK(cameras() == std::vector<long>{10, 4});

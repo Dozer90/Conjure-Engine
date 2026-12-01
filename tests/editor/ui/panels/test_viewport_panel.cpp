@@ -38,6 +38,11 @@
 #include "conjure/editor/undo_stack.h"
 #include "conjure/scene/scene.h"
 
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    #include "conjure/assets/asset_types.h"
+    #include "conjure/physics/components.h"
+#endif
+
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/render_scene.h"
     #include "conjure/renderer/render_target.h"
@@ -53,6 +58,7 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -424,6 +430,56 @@ namespace {
         }
         return hash;
     }
+
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    /// <summary>
+    /// The load state of the collision mesh that the entity's convex or mesh collider names; UNLOADED for an entity
+    /// with neither. Read through the const world, so the read marks no component changed.
+    /// </summary>
+    [[nodiscard]] assets::asset_state collision_mesh_state(const scene::scene &scene, ecs::entity entity) {
+        const ecs::world &world = scene.world();
+        const physics::convex_collider *convex = world.get<physics::convex_collider>(entity);
+        if (convex != nullptr) {
+            return convex->mesh.state();
+        }
+        const physics::mesh_collider *mesh = world.get<physics::mesh_collider>(entity);
+        return mesh != nullptr ? mesh->mesh.state() : assets::asset_state::UNLOADED;
+    }
+
+    /// <summary>
+    /// Pumps frames until the collision mesh of the convex or mesh collider of each entity with one of the guids has
+    /// loaded or failed, then fails the case unless every one loaded. A collision mesh loads on the jobs with the scene
+    /// that names it (the scene_manager's batch), which a loaded machine may take many frames over, so the wait is
+    /// paced and bounded by time, never by a frame count (code sweep FT2).
+    /// </summary>
+    void wait_for_collision_meshes(editor_test::headless_editor &editor, std::span<const std::string> guids) {
+        // The entities, found once before the wait: its frames load assets and neither create nor destroy an entity.
+        const scene::scene &scene = editor.scene();
+        std::vector<ecs::entity> entities = {};
+        for (const std::string &guid : guids) {
+            CAPTURE(guid);
+            const std::optional<core::uuid> parsed = core::uuid::parse(guid);
+            REQUIRE(parsed.has_value());
+            const ecs::entity entity = scene.find_guid(*parsed);
+            REQUIRE_FALSE(entity.is_null());
+            entities.push_back(entity);
+        }
+        const auto settled = [&scene, &entities]() {
+            return std::all_of(entities.begin(), entities.end(), [&scene](ecs::entity entity) {
+                return assets::is_terminal(collision_mesh_state(scene, entity));
+            });
+        };
+        const bool settledInTime = editor_test::pump_until(editor, settled);
+        CHECK_MESSAGE(
+          settledInTime,
+          "a collision mesh had neither loaded nor failed when the paced wait ran out of time"
+        );
+        for (usize index = 0; index < entities.size(); ++index) {
+            CAPTURE(guids[index]);
+            REQUIRE(collision_mesh_state(scene, entities[index]) == assets::asset_state::LOADED);
+        }
+    }
+#endif
 }
 
 TEST_SUITE("editor/ui/panels/viewport_panel") {
@@ -2707,6 +2763,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         const std::filesystem::path models = editor.project_directory() / "assets" / "models";
         std::filesystem::create_directories(models);
         constexpr usize ROCKS = MAX_HULL_BUILDS_PER_FRAME + 1;
+        std::vector<std::string> rockGuids = {};
         for (usize index = 0; index < ROCKS; ++index) {
             const std::string file = "rock" + std::to_string(index) + ".obj";
             {
@@ -2730,11 +2787,13 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
                 {"value", core::json::object({{"mesh", std::string(imported.root()["uuid"].as_string())}})},
               })
             );
+            rockGuids.push_back(rock);
         }
-        // A collision mesh loads with the scene that names it.
+        // A collision mesh loads with the scene that names it, on the jobs: every rock's is loaded before the first
+        // frame, so the frames below count only hull builds.
         (void) editor.ok("scene.save");
         (void) editor.ok("scene.open", core::json::object({{"path", std::string(editor_test::TEST_SCENE)}}));
-        editor.pump(30);
+        wait_for_collision_meshes(editor, rockGuids);
         (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
         editor.context().debug_draw().grid = false;
         editor.context().debug_draw().physics = true;
@@ -2930,9 +2989,11 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
             {"value", core::json::object({{"mesh", std::string(imported.root()["uuid"].as_string())}})},
           })
         );
+        // A collision mesh loads with the scene that names it, on the jobs: the strip's is loaded before the first
+        // frame, so the frames below see its edges at once.
         (void) editor.ok("scene.save");
         (void) editor.ok("scene.open", core::json::object({{"path", std::string(editor_test::TEST_SCENE)}}));
-        editor.pump(30);
+        wait_for_collision_meshes(editor, std::array{ground});
         (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
         editor.context().debug_draw().grid = false;
         viewport_panel panel = {};
@@ -2946,13 +3007,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         // Nothing on: no such line.
         CHECK(chip().find("left out") == std::string::npos);
         // Physics: the strip's edges run past the budget, so the walk is cut short and the chip says so.
-        // (A collision mesh loads with the scene that names it, on the jobs: a few frames may pass first.)
         editor.context().debug_draw().physics = true;
-        std::string physics = chip();
-        for (int frame = 0; frame < 2000 && physics.find("left out") == std::string::npos; ++frame) {
-            editor.pump(1);
-            physics = chip();
-        }
+        const std::string physics = chip();
         CAPTURE(physics);
         CHECK(physics.find("some colliders left out") != std::string::npos);
         CHECK(panel.colliders_drawn() == 0);
