@@ -133,7 +133,10 @@ namespace conjure::editor::kit {
         }
         const usize capacity = unbounded ? mBuffer.size() - 1 : EDIT_BUFFER_SIZE - 1;
         const usize length = whole_characters(text, capacity);
-        std::memcpy(mBuffer.data(), text.data(), length);
+        if (length != 0) {
+            // An empty view may hold a null pointer (a MIXED field's), and memcpy from null is undefined even for 0.
+            std::memcpy(mBuffer.data(), text.data(), length);
+        }
         mBuffer[length] = '\0';
         mInitialText.assign(text.substr(0, length));
         mCut = length < text.size();
