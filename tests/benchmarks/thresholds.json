@@ -78,6 +78,11 @@
             "ci": { "p50_ms": 9.00 },
             "allocs": 0
         },
+        "renderer.null_frame_10k_aa": {
+            "desktop": { "p50_ms": 3.15 },
+            "ci": { "p50_ms": 9.45 },
+            "allocs": 0
+        },
         "renderer.null_frame_10k_two_views": {
             "desktop": { "p50_ms": 2.55 },
             "ci": { "p50_ms": 7.65 },

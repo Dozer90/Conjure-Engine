@@ -31,6 +31,7 @@ struct renderer_desc
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">antiAliasing</code></td><td><code class="signature"><a href="../render-settings/anti-aliasing-settings.html">anti_aliasing_settings</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">atlas<wbr>Resolution</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">4096</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">cascade<wbr>Resolution</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">2048</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">device</code></td><td><code class="signature"><a href="../../rhi/device/device.html">rhi::device</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>

@@ -15,6 +15,7 @@
 #include "conjure/renderer/material_asset.h"
 #include "conjure/renderer/mesh_asset.h"
 #include "conjure/renderer/render_scene.h"
+#include "conjure/renderer/render_settings.h"
 #include "conjure/renderer/renderer.h"
 #include "conjure/renderer/texture_asset.h"
 
@@ -30,6 +31,7 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -37,7 +39,7 @@
 // The whole frame on the null device (docs/design/02_renderer.md 10 "test_renderer_null_frame"):
 // 10k instances, 64 lights with shadow casters, every pass of the graph, the view flags that cull
 // passes, sprites, debug lines, the environment, blended materials, the blit for non-sRGB targets, a view's
-// own settings groups and the ambient-occlusion debug view.
+// own settings groups, the ambient-occlusion debug view and the graph under MSAA and FXAA.
 // The null device records what was submitted (null_device_stats), the renderer what it did
 // (render_stats). The allocation gates at the end are the test counterparts of the benchmark rows
 // renderer.null_frame_10k and renderer.extract_10k (08_testing.md 7.1, allocs 0): after two warm-up
@@ -219,12 +221,19 @@ namespace {
     /// size the view states, draw regions, graph entries, cull scratch, atlas candidates and null device
     /// trackers; from then on the whole frame, device bookkeeping included, stays off the heap. Shared by the
     /// serial cases and the [parallel] ones (culling and the instance fill on 'jobs'), with the views
-    /// 'addViews' sets up, which render the atlas 'atlasRenders' times a frame. The raw null device keeps
-    /// NVRHI's validation layer, whose own bookkeeping is not under test, out of the measurement.
+    /// 'addViews' sets up, which render the atlas 'atlasRenders' times a frame, under 'antiAliasing' (the first
+    /// frame also creates the pipelines of its MSAA sample count). The raw null device keeps NVRHI's validation
+    /// layer, whose own bookkeeping is not under test, out of the measurement.
     /// </summary>
-    void check_frame_allocation_gate(core::jobs::job_system *jobs, gate_views addViews, u32 atlasRenders) {
+    void check_frame_allocation_gate(
+      core::jobs::job_system *jobs,
+      gate_views addViews,
+      u32 atlasRenders,
+      const anti_aliasing_settings &antiAliasing = {}
+    ) {
         log_capture logs = {};
         headless_renderer fixture = make_raw_headless_renderer(jobs);
+        fixture->set_anti_aliasing(antiAliasing);
         const scene_assets assets = upload_assets(*fixture);
         const render_target_id target = make_target(*fixture, math::uvec2(320, 180));
         render_scene scene = {};
@@ -249,6 +258,11 @@ namespace {
         CHECK(fixture->stats().executed("forward_opaque"));
         CHECK(fixture->stats().executed("tonemap"));
         CHECK(fixture->stats().transientTexturesCreated == 0);
+        CHECK(fixture->stats().msaaSampleCount == antiAliasing.msaaSampleCount);
+        const bool multisampled = antiAliasing.msaaSampleCount > 1;
+        CHECK(fixture->stats().executed("msaa_depth_resolve") == multisampled);
+        CHECK(fixture->stats().executed("msaa_hdr_resolve") == multisampled);
+        CHECK(fixture->stats().executed("fxaa") == (antiAliasing.post == post_anti_aliasing::FXAA));
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
@@ -306,7 +320,7 @@ namespace {
 
     /// <summary>
     /// The passes the view at 'viewOrdinal' (among the views drawn, in scene order) executed in the last
-    /// frame: every view's graph ends with its tonemap and the screen sprites and blit that may follow it.
+    /// frame: every view's graph ends with its tonemap and the fxaa, screen sprites and blit that may follow it.
     /// </summary>
     [[nodiscard]] std::vector<std::string_view> view_passes(const render_stats &stats, u32 viewOrdinal) {
         std::vector<std::string_view> passes = {};
@@ -314,7 +328,7 @@ namespace {
         bool afterTonemap = false;
         for (const char *name : stats.passNames) {
             const std::string_view pass = name;
-            const bool tail = pass == "screen_sprites" || pass == "blit";
+            const bool tail = pass == "fxaa" || pass == "screen_sprites" || pass == "blit";
             if (afterTonemap && !tail) {
                 ++ordinal;
                 afterTonemap = false;
@@ -436,6 +450,50 @@ namespace {
             CHECK(frame.instancesDrawn == 2 * aloneA.instancesDrawn + aloneB.instancesDrawn);
         }
         CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    /// <summary>
+    /// Fills a scene with which a lit view's graph runs every pass it has: the 10 x 10 grid with a blended sphere
+    /// among it, the shadowing sun and three local lights (one a shadow caster), the environment, a world and a
+    /// screen sprite and a debug line. The caller adds the view, with DRAW_DEBUG for the debug lines.
+    /// </summary>
+    void fill_every_pass_scene(render_scene &scene, const scene_assets &assets) {
+        fill_grid(scene, assets, 10);
+        scene.meshes.push_back(
+          instance_at(assets.sphere, assets.blended, math::vec3(0.0f, 2.0f, -20.0f), assets.sphereBounds)
+        );
+        scene.lights.push_back(sun_light(true));
+        add_local_lights(scene, 3, 1);
+        scene.environment.environment = assets.environment;
+        for (const sprite_space space : {sprite_space::WORLD, sprite_space::SCREEN}) {
+            sprite value = {};
+            value.texture = assets.texture;
+            value.space = space;
+            value.size = math::vec2(32.0f);
+            scene.sprites.push_back(value);
+        }
+        scene.debugDraw.line(math::vec3(0.0f), math::vec3(1.0f), math::vec4(1.0f));
+    }
+
+    /// <summary>
+    /// The passes the last frame executed, in order.
+    /// </summary>
+    [[nodiscard]] std::vector<std::string_view> executed_passes(const render_stats &stats) {
+        return std::vector<std::string_view>(stats.passNames.begin(), stats.passNames.end());
+    }
+
+    /// <summary>
+    /// 'passes' with 'pass' inserted right after the first 'after', which the case requires to be there.
+    /// </summary>
+    [[nodiscard]] std::vector<std::string_view> with_pass_after(
+      std::vector<std::string_view> passes,
+      std::string_view after,
+      std::string_view pass
+    ) {
+        const auto position = std::find(passes.begin(), passes.end(), after);
+        REQUIRE(position != passes.end());
+        passes.insert(position + 1, pass);
+        return passes;
     }
 }
 
@@ -1275,21 +1333,7 @@ TEST_SUITE("renderer/null_frame") {
         const scene_assets assets = upload_assets(*fixture);
         const render_target_id target = make_target(*fixture, math::uvec2(96, 64));
         render_scene scene = {};
-        fill_grid(scene, assets, 10);
-        scene.meshes.push_back(
-          instance_at(assets.sphere, assets.blended, math::vec3(0.0f, 2.0f, -20.0f), assets.sphereBounds)
-        );
-        scene.lights.push_back(sun_light(true));
-        add_local_lights(scene, 3, 1);
-        scene.environment.environment = assets.environment;
-        for (const sprite_space space : {sprite_space::WORLD, sprite_space::SCREEN}) {
-            sprite value = {};
-            value.texture = assets.texture;
-            value.space = space;
-            value.size = math::vec2(32.0f);
-            scene.sprites.push_back(value);
-        }
-        scene.debugDraw.line(math::vec3(0.0f), math::vec3(1.0f), math::vec4(1.0f));
+        fill_every_pass_scene(scene, assets);
         render_view view = grid_view(target);
         view.flags = view_flags::DRAW_DEBUG;
 
@@ -1324,11 +1368,17 @@ TEST_SUITE("renderer/null_frame") {
             view.flags = view_flags::NONE;
             expected.erase(std::find(expected.begin(), expected.end(), "debug_draw"));
         }
+        SUBCASE("under MSAA 4x with FXAA: the two resolves, no FXAA (the view does not post-process)") {
+            fixture->set_anti_aliasing(
+              anti_aliasing_settings{.msaaSampleCount = 4, .post = post_anti_aliasing::FXAA}
+            );
+            expected = with_pass_after(expected, "depth_prepass", "msaa_depth_resolve");
+            expected = with_pass_after(expected, "debug_draw", "msaa_hdr_resolve");
+        }
         scene.views[0] = view;
         CONJURE_REQUIRE_OK(fixture->render(scene));
         const render_stats &stats = fixture->stats();
-        const std::vector<std::string_view> executed(stats.passNames.begin(), stats.passNames.end());
-        CHECK(executed == expected);
+        CHECK(executed_passes(stats) == expected);
         CHECK(stats.viewsRendered == 1);
         CHECK(stats.shadowCascadesRendered == 0);
         CHECK(stats.spritesDrawn == 0);
@@ -1540,5 +1590,273 @@ TEST_SUITE("renderer/null_frame") {
         CHECK(last.atlasRenders == 1);
         CHECK_FALSE(ran(view_passes(fixture->stats(), 1), "shadow_atlas"));
         CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("null_frame - MSAA and FXAA add their passes, and with both off the graph is the single-sample one") {
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer();
+        const scene_assets assets = upload_assets(*fixture);
+        const render_target_id target = make_target(*fixture, math::uvec2(96, 64));
+        render_scene scene = {};
+        fill_every_pass_scene(scene, assets);
+        render_view view = grid_view(target);
+        view.flags = view_flags::DRAW_DEBUG;
+        scene.views.push_back(view);
+
+        // The graph of a renderer that never set anti-aliasing, pinned pass by pass: anti-aliasing is off by default
+        // and adds nothing to it.
+        const std::vector<std::string_view> singleSample = {
+          "shadow_cascade_0", "shadow_cascade_1", "shadow_cascade_2", "shadow_cascade_3", "shadow_atlas",
+          "depth_prepass",    "light_cull",       "ssao_gtao",        "ssao_blur_h",      "ssao_blur_v",
+          "forward_opaque",   "skybox",           "forward_blend",    "world_sprites",    "debug_draw",
+          "exposure_histogram", "exposure_adapt", "bloom_down_0",     "bloom_down_1",     "bloom_down_2",
+          "bloom_down_3",     "bloom_down_4",     "bloom_down_5",     "bloom_up_4",       "bloom_up_3",
+          "bloom_up_2",       "bloom_up_1",       "bloom_up_0",       "tonemap",          "screen_sprites",
+        };
+        CHECK(fixture->anti_aliasing() == anti_aliasing_settings{});
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(executed_passes(fixture->stats()) == singleSample);
+        CHECK(fixture->stats().msaaSampleCount == 1);
+
+        // Under MSAA the depth resolve follows the prepass and the HDR resolve the last pass in the multisampled HDR
+        // (here the debug lines), before exposure reads it; FXAA follows tonemap, before the screen sprites.
+        const std::vector<std::string_view> multisampled = with_pass_after(
+          with_pass_after(singleSample, "depth_prepass", "msaa_depth_resolve"),
+          "debug_draw",
+          "msaa_hdr_resolve"
+        );
+        anti_aliasing_settings settings = {};
+        std::vector<std::string_view> expected = singleSample;
+        SUBCASE("MSAA 2x") {
+            settings.msaaSampleCount = 2;
+            expected = multisampled;
+        }
+        SUBCASE("MSAA 4x") {
+            settings.msaaSampleCount = 4;
+            expected = multisampled;
+        }
+        SUBCASE("MSAA 8x") {
+            settings.msaaSampleCount = 8;
+            expected = multisampled;
+        }
+        SUBCASE("FXAA") {
+            settings.post = post_anti_aliasing::FXAA;
+            expected = with_pass_after(singleSample, "tonemap", "fxaa");
+        }
+        SUBCASE("MSAA 4x and FXAA") {
+            settings.msaaSampleCount = 4;
+            settings.post = post_anti_aliasing::FXAA;
+            expected = with_pass_after(multisampled, "tonemap", "fxaa");
+        }
+        SUBCASE("both off again after a frame with both on: set_anti_aliasing changes the next frame") {
+            fixture->set_anti_aliasing(
+              anti_aliasing_settings{.msaaSampleCount = 4, .post = post_anti_aliasing::FXAA}
+            );
+            CONJURE_REQUIRE_OK(fixture->render(scene));
+            CHECK(fixture->stats().executed("fxaa"));
+            CHECK(fixture->stats().msaaSampleCount == 4);
+        }
+        fixture->set_anti_aliasing(settings);
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(executed_passes(fixture->stats()) == expected);
+        CHECK(fixture->stats().msaaSampleCount == settings.msaaSampleCount);
+        CHECK(fixture->stats().passesCulled == 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("null_frame - NO_POST_PROCESS skips FXAA and keeps MSAA, and FXAA into a non-sRGB target is blitted") {
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer();
+        const scene_assets assets = upload_assets(*fixture);
+        const math::uvec2 size(64, 64);
+        const render_target_id processed = make_target(*fixture, size);
+        const render_target_id unprocessed = make_target(*fixture, size);
+        const render_target_id half = make_target(*fixture, size, true, rhi::texture_format::RGBA16_FLOAT);
+        render_scene scene = {};
+        fill_grid(scene, assets, 4);
+        scene.views.push_back(grid_view(processed));
+        scene.views.push_back(grid_view(unprocessed));
+        scene.views[1].flags = view_flags::NO_POST_PROCESS;   // camera_component::postProcess off
+        scene.views.push_back(grid_view(half));
+        fixture->set_anti_aliasing(anti_aliasing_settings{.msaaSampleCount = 4, .post = post_anti_aliasing::FXAA});
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        const render_stats &stats = fixture->stats();
+        REQUIRE(stats.viewsRendered == 3);
+        CHECK(stats.msaaSampleCount == 4);
+
+        const std::array<std::vector<std::string_view>, 3> passesOfView = {
+          view_passes(stats, 0), view_passes(stats, 1), view_passes(stats, 2)
+        };
+        for (usize viewIndex = 0; viewIndex < passesOfView.size(); ++viewIndex) {
+            CAPTURE(viewIndex);
+            CHECK(ran(passesOfView[viewIndex], "msaa_depth_resolve"));
+            CHECK(ran(passesOfView[viewIndex], "msaa_hdr_resolve"));
+        }
+        const std::vector<std::string_view> &processedPasses = passesOfView[0];
+        const std::vector<std::string_view> &unprocessedPasses = passesOfView[1];
+        const std::vector<std::string_view> &halfPasses = passesOfView[2];
+        REQUIRE(processedPasses.size() >= 2);
+        CHECK(std::vector<std::string_view>(processedPasses.end() - 2, processedPasses.end()) ==
+          std::vector<std::string_view>{"tonemap", "fxaa"});
+        REQUIRE_FALSE(unprocessedPasses.empty());
+        CHECK(unprocessedPasses.back() == "tonemap");
+        CHECK_FALSE(ran(unprocessedPasses, "fxaa"));
+        REQUIRE(halfPasses.size() >= 3);
+        CHECK(std::vector<std::string_view>(halfPasses.end() - 3, halfPasses.end()) ==
+          std::vector<std::string_view>{"tonemap", "fxaa", "blit"});
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("null_frame - under MSAA a view resolves only the multisampled targets its passes drew into") {
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer();
+        const scene_assets assets = upload_assets(*fixture);
+        const render_target_id withDepth = make_target(*fixture, math::uvec2(64, 64), true);
+        const render_target_id withoutDepth = make_target(*fixture, math::uvec2(64, 64), false);
+        fixture->set_anti_aliasing(anti_aliasing_settings{.msaaSampleCount = 4});
+        // No exposure, bloom, SSAO or shadow passes: the lists below are the scene passes and the resolves alone.
+        render_scene scene = {};
+        scene.postProcess.exposure = exposure_mode::MANUAL;
+        scene.postProcess.bloomEnabled = false;
+        scene.ssao.enabled = false;
+        scene.shadows.enabled = false;
+        render_view view = look_at_view(math::vec3(0.0f, 0.0f, 6.0f), math::vec3(0.0f), withDepth);
+        std::vector<std::string_view> expected = {};
+        u32 culled = 0;
+
+        SUBCASE("blended geometry alone, with the environment") {
+            scene.meshes.push_back(instance_at(assets.sphere, assets.blended, math::vec3(0.0f), assets.sphereBounds));
+            scene.environment.environment = assets.environment;
+            add_local_lights(scene, 2, 0);
+            expected = {
+              "skybox", "depth_prepass", "msaa_depth_resolve", "light_cull", "forward_blend", "msaa_hdr_resolve",
+              "tonemap"
+            };
+        }
+        SUBCASE("blended geometry alone into a target without depth: nothing reads the resolved depth") {
+            scene.meshes.push_back(instance_at(assets.sphere, assets.blended, math::vec3(0.0f), assets.sphereBounds));
+            view.target = withoutDepth;
+            expected = {"depth_prepass", "forward_blend", "msaa_hdr_resolve", "tonemap"};
+            culled = 1;
+        }
+        SUBCASE("the sky alone") {
+            scene.environment.environment = assets.environment;
+            expected = {"skybox", "msaa_hdr_resolve", "tonemap"};
+        }
+        SUBCASE("sprites alone, a 2D view") {
+            for (const sprite_space space : {sprite_space::WORLD, sprite_space::SCREEN}) {
+                sprite value = {};
+                value.texture = assets.texture;
+                value.space = space;
+                value.size = math::vec2(16.0f);
+                scene.sprites.push_back(value);
+            }
+            expected = {"world_sprites", "msaa_hdr_resolve", "tonemap", "screen_sprites"};
+        }
+        SUBCASE("nothing: tonemap creates and clears the single-sample HDR as without MSAA") {
+            expected = {"tonemap"};
+        }
+        scene.views.push_back(view);
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(executed_passes(fixture->stats()) == expected);
+        CHECK(fixture->stats().passesCulled == culled);
+        CHECK(fixture->stats().msaaSampleCount == 4);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("null_frame - under MSAA the owned target depth is resolved, or cleared when no resolve wrote it") {
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer();
+        const scene_assets assets = upload_assets(*fixture);
+        const render_target_id target = make_target(*fixture, math::uvec2(64, 64), true);
+        fixture->set_anti_aliasing(anti_aliasing_settings{.msaaSampleCount = 4});
+        render_scene scene = {};
+        scene.ssao.enabled = false;
+        scene.shadows.enabled = false;
+        scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 6.0f), math::vec3(0.0f), target));
+        const mesh_instance cube = instance_at(assets.cube, assets.opaque, math::vec3(0.0f), assets.cubeBounds);
+        sprite worldSprite = {};
+        worldSprite.texture = assets.texture;
+        worldSprite.space = sprite_space::WORLD;
+        worldSprite.size = math::vec2(16.0f);
+
+        // Each frame starts its view state over. With geometry the prepass clears the multisampled depth and the
+        // resolve writes the target's. With the sky or world sprites alone a pass clears the multisampled depth but
+        // no resolve runs, so the target's depth is cleared to the far plane at the end of the view: whether a pass
+        // cleared the multisampled depth says nothing about the target's. With nothing at all only that clear runs.
+        enum class frame_content : u8 {
+            CUBE,
+            NOTHING,
+            SKY,
+            WORLD_SPRITE
+        };
+        struct frame_row {
+            const char *name = "";
+            frame_content content = frame_content::NOTHING;
+            bool resolved = false;
+            u32 depthClears = 0;
+        };
+        const std::array<frame_row, 6> frames = {{
+          {"a cube", frame_content::CUBE, true, 2},
+          {"nothing after the cube", frame_content::NOTHING, false, 1},
+          {"the sky alone", frame_content::SKY, false, 2},
+          {"a cube after the sky", frame_content::CUBE, true, 2},
+          {"a world sprite alone", frame_content::WORLD_SPRITE, false, 2},
+          {"nothing after the sprite", frame_content::NOTHING, false, 1},
+        }};
+        for (const frame_row &frame : frames) {
+            const std::string frameName = frame.name;   // doctest prints a const char * member as its address
+            CAPTURE(frameName);
+            scene.meshes.clear();
+            scene.sprites.clear();
+            scene.environment.environment = {};
+            switch (frame.content) {
+                case frame_content::CUBE:
+                    scene.meshes.push_back(cube);
+                    break;
+                case frame_content::SKY:
+                    scene.environment.environment = assets.environment;
+                    break;
+                case frame_content::WORLD_SPRITE:
+                    scene.sprites.push_back(worldSprite);
+                    break;
+                case frame_content::NOTHING:
+                    break;
+            }
+            fixture.device->reset_null_stats();
+            CONJURE_REQUIRE_OK(fixture->render(scene));
+            CHECK(fixture->stats().executed("msaa_depth_resolve") == frame.resolved);
+            CHECK(fixture->stats().executed("skybox") == (frame.content == frame_content::SKY));
+            CHECK(fixture->stats().executed("world_sprites") == (frame.content == frame_content::WORLD_SPRITE));
+            const std::optional<rhi::null_device_stats> nullStats = fixture.device->null_stats();
+            REQUIRE(nullStats.has_value());
+            CHECK(nullStats->depthClears == frame.depthClears);
+        }
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("null_frame - render_stats::msaaSampleCount is the count the views rendered with, 1 without a view") {
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer();
+        const render_target_id target = make_target(*fixture, math::uvec2(32, 32));
+        render_scene scene = {};
+        fixture->set_anti_aliasing(anti_aliasing_settings{.msaaSampleCount = 8});
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().viewsRendered == 0);
+        CHECK(fixture->stats().msaaSampleCount == 1);
+
+        scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 6.0f), math::vec3(0.0f), target));
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().msaaSampleCount == 8);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("null_frame - 10k instances with MSAA 4x and FXAA: frames 3 to 10 allocate nothing") {
+        check_frame_allocation_gate(
+          nullptr,
+          one_grid_view,
+          1,
+          anti_aliasing_settings{.msaaSampleCount = 4, .post = post_anti_aliasing::FXAA}
+        );
     }
 }

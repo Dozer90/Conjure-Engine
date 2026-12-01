@@ -33,9 +33,9 @@
 #include <string_view>
 #include <utility>
 
-// The renderer (docs/design/02_renderer.md 3.1): begin_frame (acquire, the back-buffer clear, uploads),
-// prepare (resolve ids, cull, sort, fill instances, lights, shadow tiles), one render graph per view, ImGui,
-// present.
+// The renderer (docs/design/02_renderer.md 3.1): the frame's MSAA sample count (anti-aliasing design 3.4),
+// begin_frame (acquire, the back-buffer clear, uploads), prepare (resolve ids, cull, sort, fill instances,
+// lights, shadow tiles), one render graph per view, ImGui, present.
 
 namespace conjure::renderer {
 
@@ -291,6 +291,22 @@ core::result<std::unique_ptr<renderer>> renderer::create(const renderer_desc &de
     }
     CONJURE_TRY_ASSIGN(state.layouts, binding_layouts::create(device));
     CONJURE_TRY_ASSIGN(state.pipelines, pipeline_cache::create(device, *desc.shaders, state.layouts));
+    // Anti-aliasing: the configured value, sanitised, and the multisampled pipelines of the count the device gives
+    // for it, created here so a refusal fails creation (R7); other counts are created by render() (step 0).
+    state.antiAliasing = desc.antiAliasing;
+    const std::string_view clampedField = sanitise(state.antiAliasing);
+    if (state.antiAliasingSanitizeWarning.update(!clampedField.empty())) {
+        CONJURE_LOG_WARN(
+          LOG_RENDERER,
+          "renderer_desc::antiAliasing: {} is out of range and was clamped",
+          clampedField
+        );
+    }
+    const u32 createdSampleCount = effective_msaa_sample_count(
+      state.antiAliasing.msaaSampleCount,
+      desc.device->capabilities().msaaSampleCounts
+    );
+    CONJURE_TRY(state.pipelines->ensure_sample_count(createdSampleCount));
     state.framebuffers = std::make_unique<framebuffer_cache>(device);
     state.pool = std::make_unique<transient_pool>(device, state.framebuffers.get());
     state.bindingSets = std::make_unique<binding_set_cache>(device);
@@ -411,6 +427,7 @@ core::result<std::unique_ptr<renderer>> renderer::create(const renderer_desc &de
     }
     state.atlasPass = std::make_unique<shadow_atlas_pass>(shared);
     state.prepass = std::make_unique<depth_prepass>(shared);
+    state.msaaDepthResolve = std::make_unique<msaa_depth_resolve_pass>(shared);
     state.lightCull = std::make_unique<light_cull_pass>(shared);
     state.ssao = std::make_unique<ssao_gtao_pass>(shared);
     state.ssaoBlurH = std::make_unique<ssao_blur_pass>(shared, false);
@@ -420,6 +437,7 @@ core::result<std::unique_ptr<renderer>> renderer::create(const renderer_desc &de
     state.forwardBlend = std::make_unique<forward_pass>(shared, true);
     state.worldSprites = std::make_unique<sprite_pass>(shared, sprite_space::WORLD);
     state.debugDraw = std::make_unique<debug_draw_pass>(shared);
+    state.msaaHdrResolve = std::make_unique<msaa_hdr_resolve_pass>(shared);
     state.exposureHistogram = std::make_unique<exposure_histogram_pass>(shared);
     state.exposureAdapt = std::make_unique<exposure_adapt_pass>(shared);
     for (u32 mip = 0; mip < BLOOM_MIP_COUNT; ++mip) {
@@ -429,6 +447,7 @@ core::result<std::unique_ptr<renderer>> renderer::create(const renderer_desc &de
         state.bloomUp[mip] = std::make_unique<bloom_up_pass>(shared, mip);
     }
     state.tonemap = std::make_unique<tonemap_pass>(shared);
+    state.fxaa = std::make_unique<fxaa_pass>(shared);
     state.screenSprites = std::make_unique<sprite_pass>(shared, sprite_space::SCREEN);
     state.blit = std::make_unique<blit_pass>(shared);
 
@@ -1294,6 +1313,11 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
     stateOfView.ssao = debugAmbientOcclusion || (settings.ssao.enabled && !noPostProcess);
     stateOfView.shadows = shadowSettings.enabled && shadowing_view(view);
     stateOfView.drawDebug = has_flag(view.flags, view_flags::DRAW_DEBUG);
+    // Anti-aliasing is the renderer's, one value for every view (step 0 of render() settled the sample count).
+    // FXAA is post-processing, so a view without it (NO_POST_PROCESS: camera_component::postProcess off, the
+    // ambient-occlusion debug view) skips it; MSAA applies to every view.
+    stateOfView.msaaSampleCount = state.frameMsaaSampleCount;
+    stateOfView.fxaa = state.antiAliasing.post == post_anti_aliasing::FXAA && stateOfView.postProcess;
     if (scene.environment.environment.is_valid()) {
         stateOfView.environment = &state.resources->resolve_environment(scene.environment.environment);
         stateOfView.hasEnvironment = true;
@@ -1642,6 +1666,104 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
       detail::srgb_to_linear(static_cast<f32>(view.background.g) / 255.0f),
       detail::srgb_to_linear(static_cast<f32>(view.background.b) / 255.0f)
     );
+    // The viewport in target pixels (x1, y1 exclusive), which the MSAA resolves and FXAA address pixels against,
+    // and the anti-aliasing the view renders with.
+    const math::urect &rect = stateOfView.viewport;
+    constants.viewportRect = math::vec4(
+      static_cast<f32>(rect.x),
+      static_cast<f32>(rect.y),
+      static_cast<f32>(rect.x + rect.width),
+      static_cast<f32>(rect.y + rect.height)
+    );
+    constants.antiAliasingParams = math::vec4(
+      static_cast<f32>(stateOfView.msaaSampleCount),
+      state.antiAliasing.fxaaSubpixel,
+      0.0f,
+      0.0f
+    );
+}
+
+/// <summary>
+/// Every MSAA sample count above one up to 'count' (a power of two), as a mask whose bit value is the count.
+/// </summary>
+[[nodiscard]] constexpr u32 msaa_counts_up_to(u32 count) noexcept {
+    return (2u * count - 1u) & ~1u;
+}
+
+/// <summary>
+/// Step 0 of render(), before the back buffer is acquired and so before the frame's command list opens
+/// (anti-aliasing design 3.4): the MSAA sample count of every view of the frame. The requested count is lowered
+/// to the largest the device supports and the renderer has not refused; a count whose pipelines do not exist yet
+/// is created here, and one the device refuses is refused for the renderer's lifetime with one ERROR and the next
+/// lower count tried, down to one sample, which always exists. One WARN when the frame starts rendering fewer
+/// samples than requested, armed again by a frame that renders the requested count (R19).
+/// </summary>
+[[nodiscard]] u32 settle_msaa_sample_count(renderer_state &state) {
+    const u32 requested = state.antiAliasing.msaaSampleCount;
+    const u32 deviceCounts = state.desc.device->capabilities().msaaSampleCounts;
+    u32 count = effective_msaa_sample_count(requested, deviceCounts & ~state.refusedMsaaCounts);
+    while (count > 1 && !state.pipelines->has_sample_count(count)) {
+        const core::result<void> created = state.pipelines->ensure_sample_count(count);
+        if (created.has_value()) {
+            break;
+        }
+        CONJURE_LOG_ERROR(
+          LOG_RENDERER,
+          "MSAA {}x is refused for the rest of this renderer's life: {}",
+          count,
+          created.get_error().message()
+        );
+        state.refusedMsaaCounts |= count;
+        count = effective_msaa_sample_count(requested, deviceCounts & ~state.refusedMsaaCounts);
+    }
+    if (state.msaaFallbackWarning.update(count != requested)) {
+        CONJURE_LOG_WARN(
+          LOG_RENDERER,
+          "MSAA {}x was requested but the views render with {}x: the device lacks the count or the renderer refused "
+          "it (logged once until the requested count renders, render_stats::msaaSampleCount has every frame's)",
+          requested,
+          count
+        );
+    }
+    return count;
+}
+
+/// <summary>
+/// After a multisampled view's graph compiled: when a multisampled target it uses is live without a texture (the
+/// pool or the device refused it, and the graph skips the passes that need it with an ERROR of its own), the
+/// view's sample count and every lower count above one are refused for the renderer's lifetime, with one ERROR,
+/// so the next frame renders single-sample (anti-aliasing design 3.4, 7).
+/// </summary>
+void refuse_unavailable_msaa_targets(renderer_state &state, const frame_view_state &stateOfView) {
+    const u32 count = stateOfView.msaaSampleCount;
+    if (count <= 1) {
+        return;
+    }
+    const view_graph_resources &resources = state.shared.graph;
+    const std::array<graph_resource, 3> targets = {resources.msaaDepth, resources.msaaNormals, resources.msaaHdr};
+    bool refused = false;
+    for (const graph_resource resource : targets) {
+        usize firstPass = 0;
+        usize lastPass = 0;
+        if (!state.graph.lifetime(resource, firstPass, lastPass)) {
+            continue;
+        }
+        refused = refused || state.graph.texture(resource) == nullptr;
+    }
+    const u32 counts = msaa_counts_up_to(count);
+    // A later view of the same frame may find its targets refused too: the counts are refused once.
+    if (!refused || (state.refusedMsaaCounts & counts) == counts) {
+        return;
+    }
+    state.refusedMsaaCounts |= counts;
+    CONJURE_LOG_ERROR(
+      LOG_RENDERER,
+      "view {}: a {}x multisampled target was refused; MSAA up to {}x is refused for the rest of this renderer's "
+      "life and the next frame renders single-sample",
+      stateOfView.viewIndex,
+      count,
+      count
+    );
 }
 
 // A pass added to this graph must be counted in MAX_PASSES_PER_VIEW (limits.h), which sizes render_stats::passNames.
@@ -1654,6 +1776,7 @@ void render_view_graph(renderer_state &state, frame_view_state &stateOfView, con
     shared.frameIndex = state.frameIndex;
     stateOfView.hdrCleared = false;
     stateOfView.depthCleared = false;
+    stateOfView.resolvedDepthWritten = false;
 
     state.commandList->writeBuffer(state.frame.view_constants(), &stateOfView.constants, sizeof(stateOfView.constants));
 
@@ -1682,6 +1805,17 @@ void render_view_graph(renderer_state &state, frame_view_state &stateOfView, con
     // term: the depth prepass, SSAO, the opaque surfaces, the debug lines, the tonemap and the blit. Its
     // shadows, exposure and bloom are already off (prepare_view).
     const bool lit = !stateOfView.debugAmbientOcclusion;
+    // Under MSAA the scene passes render into multisampled targets: msaa_depth_resolve follows the prepass and
+    // msaa_hdr_resolve the last pass that drew into the multisampled HDR (anti-aliasing design 2.3). Without MSAA
+    // neither is added and the graph is the single-sample one.
+    const bool multisampled = stateOfView.msaaSampleCount > 1;
+    bool multisampledHdr = false;
+    const auto addPrepass = [&]() {
+        graph.add_pass(*state.prepass);
+        if (multisampled) {
+            graph.add_pass(*state.msaaDepthResolve);
+        }
+    };
 
     for (u32 cascade = 0; cascade < stateOfView.cascadeCount; ++cascade) {
         graph.add_pass(*state.cascadePasses[cascade]);
@@ -1690,7 +1824,7 @@ void render_view_graph(renderer_state &state, frame_view_state &stateOfView, con
         graph.add_pass(*state.atlasPass);
     }
     if (hasOpaque) {
-        graph.add_pass(*state.prepass);
+        addPrepass();
         if (lit && stateOfView.localLightCount > 0) {
             graph.add_pass(*state.lightCull);
         }
@@ -1700,26 +1834,35 @@ void render_view_graph(renderer_state &state, frame_view_state &stateOfView, con
             graph.add_pass(*state.ssaoBlurV);
         }
         graph.add_pass(*state.forwardOpaque);
+        multisampledHdr = true;
     }
     if (lit && stateOfView.hasEnvironment) {
         graph.add_pass(*state.skybox);
+        multisampledHdr = true;
     }
     if (lit && hasBlended) {
         if (!hasOpaque) {
             // Blended geometry alone still needs a depth buffer and lights: the prepass lays down
             // nothing but clears depth, and the culler builds list B.
-            graph.add_pass(*state.prepass);
+            addPrepass();
             if (stateOfView.localLightCount > 0) {
                 graph.add_pass(*state.lightCull);
             }
         }
         graph.add_pass(*state.forwardBlend);
+        multisampledHdr = true;
     }
     if (lit && stateOfView.worldSprites) {
         graph.add_pass(*state.worldSprites);
+        multisampledHdr = true;
     }
     if (stateOfView.drawDebug && (stateOfView.debugDepthTestedVertices + stateOfView.debugOverlayVertices) > 0) {
         graph.add_pass(*state.debugDraw);
+        multisampledHdr = true;
+    }
+    // With no pass in the multisampled HDR, tonemap creates and clears the single-sample hdr as without MSAA.
+    if (multisampled && multisampledHdr) {
+        graph.add_pass(*state.msaaHdrResolve);
     }
     if (stateOfView.autoExposure) {
         graph.add_pass(*state.exposureHistogram);
@@ -1734,6 +1877,9 @@ void render_view_graph(renderer_state &state, frame_view_state &stateOfView, con
         }
     }
     graph.add_pass(*state.tonemap);
+    if (stateOfView.fxaa) {
+        graph.add_pass(*state.fxaa);
+    }
     if (lit && stateOfView.screenSprites) {
         graph.add_pass(*state.screenSprites);
     }
@@ -1744,6 +1890,7 @@ void render_view_graph(renderer_state &state, frame_view_state &stateOfView, con
     }
 
     graph.compile(*state.pool, state.frameIndex);
+    refuse_unavailable_msaa_targets(state, stateOfView);
     // The view's own share of the frame: the draw calls its graph records, and the target its passes are timed
     // under (resolved into its view_stats when the frame ends).
     const render_target_id target = stateOfView.view != nullptr ? stateOfView.view->target : render_target_id();
@@ -1755,8 +1902,10 @@ void render_view_graph(renderer_state &state, frame_view_state &stateOfView, con
 
     // The owned target depth holds this frame's scene depth even when no pass bound it (a view with
     // nothing to draw, or a pass that skipped itself): cleared to the far plane (reverse-Z: 0) instead of
-    // keeping an earlier frame's contents.
-    if (stateOfView.targetDepth != nullptr && !stateOfView.depthCleared) {
+    // keeping an earlier frame's contents. Under MSAA only msaa_depth_resolve binds it (depthCleared then tells
+    // of the multisampled depth), and it says so in resolvedDepthWritten.
+    const bool targetDepthWritten = multisampled ? stateOfView.resolvedDepthWritten : stateOfView.depthCleared;
+    if (stateOfView.targetDepth != nullptr && !targetDepthWritten) {
         state.commandList->clearDepthStencilTexture(
           stateOfView.targetDepth,
           nvrhi::AllSubresources,
@@ -1765,7 +1914,11 @@ void render_view_graph(renderer_state &state, frame_view_state &stateOfView, con
           false,
           0
         );
-        stateOfView.depthCleared = true;
+        if (multisampled) {
+            stateOfView.resolvedDepthWritten = true;
+        } else {
+            stateOfView.depthCleared = true;
+        }
     }
     ++state.stats.viewsRendered;
     if (state.stats.views.size() < state.stats.views.INLINE_CAPACITY) {
@@ -1841,6 +1994,10 @@ core::result<void> renderer::render(const render_scene &scene) {
         state.timers->begin_frame();
     }
 
+    // 0. Anti-aliasing, before the acquire and so before the command list opens: a sample count whose pipelines
+    //    are created now, or refused, never leaves a half-recorded frame (anti-aliasing design 2.2 decision 3).
+    state.frameMsaaSampleCount = settle_msaa_sample_count(state);
+
     // 1. begin_frame.
     nvrhi::ITexture *backBuffer = nullptr;
     if (swapchain != nullptr) {
@@ -1895,6 +2052,7 @@ core::result<void> renderer::render(const render_scene &scene) {
     for (frame_view_state &view : state.prepared_views()) {
         render_view_graph(state, view, scene);
     }
+    state.stats.msaaSampleCount = state.stats.viewsRendered > 0 ? state.frameMsaaSampleCount : 1u;
 
     // 4. ImGui into the swapchain.
 #if defined(CONJURE_BUILD_EDITOR) && CONJURE_BUILD_EDITOR
@@ -2009,6 +2167,39 @@ void renderer::set_back_buffer_clear(std::optional<math::vec4> colour) noexcept 
     if (colour.has_value()) {
         state.backBufferClearValue = display_clear_value(*colour, swapchain_format(state.desc.swapchain));
     }
+}
+
+void renderer::set_anti_aliasing(const anti_aliasing_settings &settings) noexcept {
+    impl &state = *mImpl;
+    CONJURE_ASSERT(
+      state.renderThread == std::this_thread::get_id(),
+      "renderer::set_anti_aliasing from a foreign thread"
+    );
+    anti_aliasing_settings value = settings;
+    const std::string_view clampedField = sanitise(value);
+    if (state.antiAliasingSanitizeWarning.update(!clampedField.empty())) {
+        CONJURE_LOG_WARN(
+          LOG_RENDERER,
+          "set_anti_aliasing: {} is out of range and was clamped (logged once until a call gives a valid value)",
+          clampedField
+        );
+    }
+    state.antiAliasing = value;
+}
+
+const anti_aliasing_settings &renderer::anti_aliasing() const noexcept {
+    const impl &state = *mImpl;
+    CONJURE_ASSERT(state.renderThread == std::this_thread::get_id(), "renderer::anti_aliasing from a foreign thread");
+    return state.antiAliasing;
+}
+
+u32 renderer::supported_msaa_sample_counts() const noexcept {
+    const impl &state = *mImpl;
+    CONJURE_ASSERT(
+      state.renderThread == std::this_thread::get_id(),
+      "renderer::supported_msaa_sample_counts from a foreign thread"
+    );
+    return (state.desc.device->capabilities().msaaSampleCounts & ~state.refusedMsaaCounts) | 1u;
 }
 
 std::optional<math::vec4> renderer::back_buffer_clear() const noexcept {

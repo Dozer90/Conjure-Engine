@@ -6,6 +6,7 @@
 #include "conjure/renderer/material_asset.h"
 #include "conjure/renderer/mesh_asset.h"
 #include "conjure/renderer/render_scene.h"
+#include "conjure/renderer/render_settings.h"
 #include "conjure/renderer/render_target.h"
 #include "conjure/renderer/texture_asset.h"
 
@@ -30,10 +31,11 @@
 // turns a render_scene into one command list per frame. Owns the render_scene_pair (R8), every GPU
 // mirror of the renderer asset types (R10), the render targets and the ImGui backend (R16).
 //
-// Threading: create, render, destroy, find_*, create_render_target, read_back, read_back_depth and the
-// extract calls belong to the render thread (the main thread in v1). upload_* and release_* may be called
-// from any thread: the payload is copied at enqueue time and the GPU objects are created at the start of
-// the next render(). Culling, sorting and instance filling run on jobs inside render().
+// Threading: create, render, destroy, find_*, create_render_target, read_back, read_back_depth, set_anti_aliasing,
+// anti_aliasing, supported_msaa_sample_counts and the extract calls belong to the render thread (the main thread
+// in v1). upload_* and release_* may be called from any thread: the payload is copied at enqueue time and the GPU
+// objects are created at the start of the next render(). Culling, sorting and instance filling run on jobs inside
+// render().
 
 struct ImDrawData;
 
@@ -50,6 +52,11 @@ namespace conjure::renderer {
         // Edge of the local-light shadow atlas; clamped to [256, 16384] and rounded down to a power of
         // two (WARN when changed). desc() reports the value given here.
         u32 atlasResolution = 4096;
+        // The anti-aliasing every view renders with until set_anti_aliasing() changes it. create() sanitises it (WARN
+        // when changed) and builds the MSAA pipelines of the count the device gives for it (effective_msaa_sample_count
+        // over rhi::device_capabilities::msaaSampleCounts, so a count the device lacks creates at the largest supported
+        // one below it without failing). desc() reports the value given here.
+        anti_aliasing_settings antiAliasing = {};
         bool enableImGui = true;                    // ignored outside editor builds
     };
 
@@ -118,6 +125,9 @@ namespace conjure::renderer {
         u32 transientTexturesLive = 0;
         u32 transientTexturesCreated = 0;
         u64 uploadBytes = 0;
+        // The MSAA sample count the frame's views rendered with: the requested count lowered to what the device
+        // supports and the renderer has not refused (renderer::render); 1 when no view rendered.
+        u32 msaaSampleCount = 1;
         bool backBufferCleared = false;     // set_back_buffer_clear's colour was cleared into the back buffer
         // Executed passes in order (every view); holds the largest frame, MAX_VIEWS full view graphs.
         core::small_vector<const char *, MAX_VIEWS * MAX_PASSES_PER_VIEW> passNames = {};
@@ -169,10 +179,12 @@ namespace conjure::renderer {
 
         public:
             /// <summary>
-            /// Creates every pipeline, binding layout, fallback resource and the BRDF LUT up front. A
-            /// missing shader permutation fails creation with renderer_error::SHADER_NOT_FOUND naming the
-            /// key; a device refusal with PIPELINE_CREATION_FAILED or RESOURCE_CREATION_FAILED; a missing
-            /// device or shader library with INVALID_ARGUMENT.
+            /// Creates every pipeline, binding layout, fallback resource and the BRDF LUT up front, the
+            /// multisampled pipelines of the MSAA sample count desc.antiAliasing comes to on this device included
+            /// (a count the device lacks is lowered, never a failure). A missing shader permutation fails creation
+            /// with renderer_error::SHADER_NOT_FOUND naming the key; a device refusal with PIPELINE_CREATION_FAILED
+            /// (naming the variant and, for a multisampled pipeline, the sample count) or RESOURCE_CREATION_FAILED;
+            /// a missing device or shader library with INVALID_ARGUMENT.
             /// </summary>
             [[nodiscard]] static core::result<std::unique_ptr<renderer>> create(const renderer_desc &desc);
 
@@ -283,6 +295,17 @@ namespace conjure::renderer {
             /// (as SKIP_SHADOWS).
             /// A view targeting the swapchain of a renderer without one is logged once per renderer.
             /// stats() counts what every frame clamped.
+            /// Anti-aliasing (set_anti_aliasing) is settled before the back buffer is acquired, for every view of the
+            /// frame alike: the requested MSAA sample count is lowered to the largest the device supports and the
+            /// renderer has not refused (one WARN when that starts, armed again by a frame that renders the
+            /// requested count), and a count whose pipelines do not exist yet is created then. Refusals are kept for
+            /// the renderer's lifetime and never retried, and the renderer logs each once: a count the device refuses
+            /// a pipeline of falls back to the next lower count in the same frame (one ERROR); a multisampled frame
+            /// target the device refuses skips the passes that need it in that frame (the render graph logs that
+            /// skip with an ERROR of its own) and refuses its count and every lower count above one (one ERROR from
+            /// the renderer), so the next frame renders at one sample. FXAA runs on every view that post-processes (not
+            /// NO_POST_PROCESS, not the ambient-occlusion debug view); MSAA on every view.
+            /// render_stats::msaaSampleCount reports the count used.
             /// </summary>
             [[nodiscard]] core::result<void> render(const render_scene &scene);
 
@@ -328,6 +351,30 @@ namespace conjure::renderer {
             /// The colour given to set_back_buffer_clear, as given (display-referred), or std::nullopt.
             /// </summary>
             [[nodiscard]] std::optional<math::vec4> back_buffer_clear() const noexcept;
+
+            /// <summary>
+            /// Sets the anti-aliasing of every view from the next render() on (renderer state, not scene state:
+            /// one value for every view and target). The value is sanitised first (the sanitise() of
+            /// anti_aliasing_settings: the sample count becomes the largest of 1, 2, 4 or 8 not above it (0 becomes
+            /// 1), a post filter outside the enum NONE, and the FXAA sub-pixel amount is clamped to [0, 1]), with
+            /// one WARN when a call changes it, armed again by a call whose value is already valid. A sample count
+            /// the device cannot give is lowered by render(), not here. Render thread.
+            /// </summary>
+            void set_anti_aliasing(const anti_aliasing_settings &settings) noexcept;
+
+            /// <summary>
+            /// The anti-aliasing last set (renderer_desc::antiAliasing until set_anti_aliasing is called), as
+            /// sanitised, not lowered to what the device supports: render_stats::msaaSampleCount reports the
+            /// count a frame used. Render thread.
+            /// </summary>
+            [[nodiscard]] const anti_aliasing_settings &anti_aliasing() const noexcept;
+
+            /// <summary>
+            /// The MSAA sample counts this renderer can render with, as a mask whose bit value is the count (4 =
+            /// 4x): those the device supports (rhi::device_capabilities::msaaSampleCounts) that no refusal has
+            /// removed (render). Bit 1 is always set. Render thread: render() adds the refusals.
+            /// </summary>
+            [[nodiscard]] u32 supported_msaa_sample_counts() const noexcept;
 
             /// <summary>
             /// Registers this module's asset types (mesh, texture, material, model, environment) and

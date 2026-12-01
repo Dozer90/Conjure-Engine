@@ -56,6 +56,12 @@ class CONJURE_API renderer
 
 ### Public
 
+#### `anti_aliasing` {#function-anti-aliasing}
+
+<div class="function-declaration" id="function-anti-aliasing-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../render-settings/anti-aliasing-settings.html">anti_aliasing_settings</a> &amp;anti_aliasing() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The anti-aliasing last set (<code>renderer_desc::antiAliasing</code> until <code>set_anti_aliasing</code> is called), as sanitised, not lowered to what the device supports: <code>render_stats::msaaSampleCount</code> reports the count a frame used. Render thread.</p>
+
 #### `back_buffer_clear` {#function-back-buffer-clear}
 
 <div class="function-declaration" id="function-back-buffer-clear-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../../core/math/glm-types.html#symbol-vec4">math::vec4</a>&gt; back_buffer_clear() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -73,7 +79,7 @@ class CONJURE_API renderer
 <div class="function-declaration" id="function-create-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/result/result.html">core::result</a>&lt;std::unique_ptr&lt;<a href="renderer.html">renderer</a>&gt;&gt; create(
     <span class="k">const</span> <a href="renderer-desc.html">renderer_desc</a> &amp;desc);</code></pre></div>
 
-<p>Creates every pipeline, binding layout, fallback resource and the BRDF LUT up front. <code>A</code> missing shader permutation fails creation with <code>renderer_error::SHADER_NOT_FOUND</code> naming the key; a device refusal with <code>PIPELINE_CREATION_FAILED</code> or <code>RESOURCE_CREATION_FAILED</code>; a missing device or shader library with <code>INVALID_ARGUMENT</code>.</p>
+<p>Creates every pipeline, binding layout, fallback resource and the BRDF LUT up front, the multisampled pipelines of the MSAA sample count <code>desc.antiAliasing</code> comes to on this device included (a count the device lacks is lowered, never a failure). <code>A</code> missing shader permutation fails creation with <code>renderer_error::SHADER_NOT_FOUND</code> naming the key; a device refusal with <code>PIPELINE_CREATION_FAILED</code> (naming the variant and, for a multisampled pipeline, the sample count) or <code>RESOURCE_CREATION_FAILED</code>; a missing device or shader library with <code>INVALID_ARGUMENT</code>.</p>
 
 #### `create_render_target` {#function-create-render-target}
 
@@ -216,7 +222,7 @@ class CONJURE_API renderer
 <div class="function-declaration" id="function-render-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; render(
     <span class="k">const</span> <a href="../render-scene/render-scene.html">render_scene</a> &amp;scene);</code></pre></div>
 
-<p>Renders one scene. Render thread only. Fails only with <code>rhi_error::DEVICE_LOST</code>; everything else is clamped and logged so a bad scene never aborts a frame. <code>A</code> problem that lasts is logged (<code>WARN</code>) by the frame in which it starts and not again until a frame has seen it end, whatever its size does in between: more views than <code>MAX_VIEWS</code>, more lights than <code>MAX_LIGHTS_PER_VIEW</code>, more sprites than <code>MAX_SPRITES_PER_FRAME</code>; per settings group, a scene group (<code>render_scene::postProcess</code>, shadows, ssao) out of its range; per view index and group, a camera that had to be clamped, an override group out of its range (<code>render_view::settingsOverride</code>) or a render target the <code><a href="renderer.html">renderer</a></code> does not know; a swapchain that refuses the acquire (the frame is skipped) or the present. Out-of-range settings are clamped (sanitise): the scene&#x27;s groups once per frame, a view&#x27;s override groups once per view. Only a frame that looks at a problem can see it end: a frame skipped by a refused acquire looks at nothing else, the per-view problems are looked at only while the scene has a view at that index (the camera and the override groups only when that view is drawn), and the light budget only when a view is drawn. <code>A</code> view with debugMode <code>AMBIENT_OCCLUSION</code> renders the <code>SSAO</code> term instead of its lit output; a view with any debugMode but <code>NONE</code> draws no shadows (as <code>SKIP_SHADOWS</code>). <code>A</code> view targeting the swapchain of a <code><a href="renderer.html">renderer</a></code> without one is logged once per <code><a href="renderer.html">renderer</a></code>. <code><a href="#function-stats-1">stats</a>()</code> counts what every frame clamped.</p>
+<p>Renders one scene. Render thread only. Fails only with <code>rhi_error::DEVICE_LOST</code>; everything else is clamped and logged so a bad scene never aborts a frame. <code>A</code> problem that lasts is logged (<code>WARN</code>) by the frame in which it starts and not again until a frame has seen it end, whatever its size does in between: more views than <code>MAX_VIEWS</code>, more lights than <code>MAX_LIGHTS_PER_VIEW</code>, more sprites than <code>MAX_SPRITES_PER_FRAME</code>; per settings group, a scene group (<code>render_scene::postProcess</code>, shadows, ssao) out of its range; per view index and group, a camera that had to be clamped, an override group out of its range (<code>render_view::settingsOverride</code>) or a render target the <code><a href="renderer.html">renderer</a></code> does not know; a swapchain that refuses the acquire (the frame is skipped) or the present. Out-of-range settings are clamped (sanitise): the scene&#x27;s groups once per frame, a view&#x27;s override groups once per view. Only a frame that looks at a problem can see it end: a frame skipped by a refused acquire looks at nothing else, the per-view problems are looked at only while the scene has a view at that index (the camera and the override groups only when that view is drawn), and the light budget only when a view is drawn. <code>A</code> view with debugMode <code>AMBIENT_OCCLUSION</code> renders the <code>SSAO</code> term instead of its lit output; a view with any debugMode but <code>NONE</code> draws no shadows (as <code>SKIP_SHADOWS</code>). <code>A</code> view targeting the swapchain of a <code><a href="renderer.html">renderer</a></code> without one is logged once per <code><a href="renderer.html">renderer</a></code>. <code><a href="#function-stats-1">stats</a>()</code> counts what every frame clamped. Anti-aliasing (<code>set_anti_aliasing</code>) is settled before the back buffer is acquired, for every view of the frame alike: the requested MSAA sample count is lowered to the largest the device supports and the <code><a href="renderer.html">renderer</a></code> has not refused (one <code>WARN</code> when that starts, armed again by a frame that renders the requested count), and a count whose pipelines do not exist yet is created then. Refusals are kept for the <code><a href="renderer.html">renderer</a></code>&#x27;s lifetime and never retried, and the <code><a href="renderer.html">renderer</a></code> logs each once: a count the device refuses a pipeline of falls back to the next lower count in the same frame (one ERROR); a multisampled frame target the device refuses skips the passes that need it in that frame (the render graph logs that skip with an ERROR of its own) and refuses its count and every lower count above one (one ERROR from the <code><a href="renderer.html">renderer</a></code>), so the next frame renders at one sample. <code>FXAA</code> runs on every view that post-processes (not <code>NO_POST_PROCESS</code>, not the ambient-occlusion debug view); MSAA on every view. <code>render_stats::msaaSampleCount</code> reports the count used.</p>
 
 #### `render_frame` {#function-render-frame}
 
@@ -238,6 +244,13 @@ class CONJURE_API renderer
     <a href="../../core/math/glm-types.html#symbol-uvec2">math::uvec2</a> size);</code></pre></div>
 
 <p>Resizes the swapchain the <code><a href="renderer.html">renderer</a></code> presents to; the engine calls it for a framebuffer resize instead of <code>swapchain::resize</code>. The <code><a href="renderer.html">renderer</a></code> holds framebuffers over the back buffers (the view targets and the ImGui pass), and a swapchain cannot recreate buffers that are still referenced, so this waits for the GPU, drops those framebuffers and the binding sets and only then resizes. Fails with <code>INVALID_ARGUMENT</code> without a swapchain and otherwise with what <code>swapchain::resize</code> reports; after a failure the caches are empty and refill on the next frame.</p>
+
+#### `set_anti_aliasing` {#function-set-anti-aliasing}
+
+<div class="function-declaration" id="function-set-anti-aliasing-1"><pre><code><span class="k">void</span> set_anti_aliasing(
+    <span class="k">const</span> <a href="../render-settings/anti-aliasing-settings.html">anti_aliasing_settings</a> &amp;settings) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Sets the anti-aliasing of every view from the next <code><a href="#function-render-1">render</a>()</code> on (<code><a href="renderer.html">renderer</a></code> state, not scene state: one value for every view and target). The value is sanitised first (the <code>sanitise()</code> of <code><a href="../render-settings/anti-aliasing-settings.html">anti_aliasing_settings</a></code>: the sample count becomes the largest of 1, 2, 4 or 8 not above it (0 becomes 1), a post filter outside the enum <code>NONE</code>, and the <code>FXAA</code> sub-pixel amount is clamped to [0, 1]), with one <code>WARN</code> when a call changes it, armed again by a call whose value is already valid. <code>A</code> sample count the device cannot give is lowered by <code><a href="#function-render-1">render</a>()</code>, not here. Render thread.</p>
 
 #### `set_back_buffer_clear` {#function-set-back-buffer-clear}
 
@@ -271,6 +284,12 @@ class CONJURE_API renderer
 <div class="function-declaration" id="function-submitted-view-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> submitted_view_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Views queued by <code><a href="#function-submit-view-1">submit_view</a>()</code> that no <code><a href="#function-end-extract-1">end_extract</a>()</code> has taken yet.</p>
+
+#### `supported_msaa_sample_counts` {#function-supported-msaa-sample-counts}
+
+<div class="function-declaration" id="function-supported-msaa-sample-counts-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> supported_msaa_sample_counts() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The MSAA sample counts this <code><a href="renderer.html">renderer</a></code> can render with, as a mask whose bit value is the count (4 = 4x): those the device supports (<code>rhi::device_capabilities::msaaSampleCounts</code>) that no refusal has removed (render). Bit 1 is always set. Render thread: <code><a href="#function-render-1">render</a>()</code> adds the refusals.</p>
 
 #### `upload_environment` {#function-upload-environment}
 

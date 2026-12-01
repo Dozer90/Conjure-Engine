@@ -4,8 +4,9 @@
 // closest sample, the largest reverse-Z depth, and writes that same sample's octahedral normal, so
 // depth and normal always describe one surface. Sky samples (depth 0) lose to any geometry; a pixel
 // that is sky on every sample keeps depth 0 and the first sample's normal. Ties keep the lower sample
-// index. The pass that draws this (anti-aliasing lane L4) must clear both outputs over the whole attachment
-// first, so nothing outside the viewport is left stale: this shader writes only the pixels it covers.
+// index. The pass that draws this, msaa_depth_resolve_pass (renderer/passes/msaa_resolve_pass.cpp), must clear
+// both outputs over the whole attachment first, so nothing outside the viewport is left stale: this shader
+// writes only the pixels it covers.
 //
 // Bindings (fullscreen layout): t0 = msaa_depth (D32 viewed as R32_FLOAT), t1 = msaa_normals
 // (RG16_SNORM). Depth test Always with writes on.

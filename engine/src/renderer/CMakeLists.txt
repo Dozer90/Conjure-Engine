@@ -117,7 +117,9 @@ set(CONJURE_RENDERER_SOURCES
     passes/depth_prepass.cpp
     passes/exposure_pass.cpp
     passes/forward_pass.cpp
+    passes/fxaa_pass.cpp
     passes/light_cull_pass.cpp
+    passes/msaa_resolve_pass.cpp
     passes/passes.h
     passes/shadow_passes.cpp
     passes/skybox_pass.cpp

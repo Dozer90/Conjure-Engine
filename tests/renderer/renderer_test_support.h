@@ -32,6 +32,7 @@
 //   const render_target_id target = make_target(*fixture, math::uvec2(64, 64), false);   // a target without depth
 //   open_written_shaders(device, directory, stages);                // a hand-written index: missing shaders
 //   CHECK(warning_count(logs, "exceed MAX_VIEWS") == 1);            // how often one warning was logged
+//   CHECK(error_count(logs, "was refused") == 1);                   // the same for an ERROR
 //   CONJURE_CHECK_APPROX(unpacked_tangent(vertex), math::vec4(1.0f, 0.0f, 0.0f, 1.0f));   // a packed vertex
 //
 // The null device runs under NVRHI's validation layer (enableDebugLayer), so command-list misuse such
@@ -175,6 +176,17 @@ namespace conjure::testing::renderer_support {
     /// count how often one warning of the frame was logged while others are logged around it.
     /// </summary>
     [[nodiscard]] u32 warning_count(const log_capture &logs, std::string_view text);
+
+    /// <summary>
+    /// Number of ERROR messages 'logs' captured so far whose text contains 'text' (warning_count's twin).
+    /// </summary>
+    [[nodiscard]] u32 error_count(const log_capture &logs, std::string_view text);
+
+    /// <summary>
+    /// Graphics pipelines the null device 'device' has created since its stats were last reset; fails the case
+    /// on another backend.
+    /// </summary>
+    [[nodiscard]] u32 graphics_pipelines_created(const rhi::device &device);
 
     /// <summary>
     /// A deterministic asset id for tests: {0x7E57, index}.

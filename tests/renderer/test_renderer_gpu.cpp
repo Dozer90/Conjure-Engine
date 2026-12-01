@@ -9,6 +9,7 @@
 #include "conjure/renderer/material_asset.h"
 #include "conjure/renderer/mesh_asset.h"
 #include "conjure/renderer/render_scene.h"
+#include "conjure/renderer/render_settings.h"
 #include "conjure/renderer/render_target.h"
 #include "conjure/renderer/renderer.h"
 #include "conjure/renderer/sprite_batch.h"
@@ -32,13 +33,15 @@
 #include <limits>
 #include <memory>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // [gpu] cases (docs/design/02_renderer.md 10): the frame on the WARP D3D12 device with analytic
 // expectations read back from an off-screen target. Skipped (exit 77) where no software adapter
 // exists. Most cases disable post-processing, or set a manual exposure without bloom or a tonemap curve, so
 // the read-back is the linear shading (times that exposure) encoded as sRGB; the ambient-occlusion debug view
-// reads back the AO term the same way.
+// reads back the AO term the same way. The anti-aliasing cases compare a frame with MSAA or FXAA against the same
+// frame without, over unlit shapes whose edges cross the pixel grid at a slant.
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -312,6 +315,129 @@ namespace {
         core::result<core::image> readBack = instance.read_back(target);
         CONJURE_REQUIRE_OK(readBack);
         return std::move(readBack).value();
+    }
+
+    /// <summary>
+    /// An unlit material that shows 'emissive' times 'strength' (linear) whatever the light: its base colour is black.
+    /// </summary>
+    [[nodiscard]] material_asset unlit_emissive(const math::vec3 &emissive, f32 strength) {
+        material_asset material = {};
+        material.desc().unlit = true;
+        material.desc().baseColourFactor = math::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+        material.desc().emissiveFactor = emissive;
+        material.desc().emissiveStrength = strength;
+        return material;
+    }
+
+    /// <summary>
+    /// mesh_asset::quad(halfSize) (in the XY plane, facing +Z) turned 'radians' about Z and moved to depth 'z', so
+    /// its edges cross the pixel rows and columns at a slant.
+    /// </summary>
+    [[nodiscard]] mesh_instance slanted_quad(
+      gpu_mesh_id quad,
+      gpu_material_id material,
+      f32 halfSize,
+      f32 radians,
+      f32 z
+    ) {
+        mesh_instance instance = instance_at(quad, material, math::vec3(0.0f), mesh_asset::quad(halfSize).bounds());
+        const math::mat4 moved = glm::translate(math::mat4(1.0f), math::vec3(0.0f, 0.0f, z));
+        instance.worldFromLocal = glm::rotate(moved, radians, math::vec3(0.0f, 0.0f, 1.0f));
+        const f32 reach = halfSize * 1.5f;   // the turned quad's corners stay within sqrt(2) half sizes
+        instance.worldBounds.min = math::vec3(-reach, -reach, z - 0.01f);
+        instance.worldBounds.max = math::vec3(reach, reach, z + 0.01f);
+        return instance;
+    }
+
+    /// <summary>
+    /// The camera of the edge cases: 3 m in front of the origin along +Z looking at it, into 'target'.
+    /// </summary>
+    [[nodiscard]] render_view edge_view(render_target_id target) {
+        return look_at_view(math::vec3(0.0f, 0.0f, 3.0f), math::vec3(0.0f), target, 0.9f);
+    }
+
+    /// <summary>
+    /// The post-processing of the anti-aliasing cases whose view keeps it (FXAA runs only there): a manual exposure
+    /// at EV100 0 (exposure 1 / 1.2), no bloom, no tonemap curve, no SSAO, no shadows. An emissive strength of 2 or
+    /// more then reads back as 255.
+    /// </summary>
+    void plain_post_processing(render_scene &scene) {
+        scene.postProcess.exposure = exposure_mode::MANUAL;
+        scene.postProcess.manualEv100 = 0.0f;
+        scene.postProcess.bloomEnabled = false;
+        scene.postProcess.tonemap = tonemap_operator::NONE;
+        scene.ssao.enabled = false;
+        scene.shadows.enabled = false;
+    }
+
+    /// <summary>
+    /// Number of pixels whose red channel lies strictly between 0 and 255: the blended edge pixels of an image of a
+    /// white shape on black.
+    /// </summary>
+    [[nodiscard]] u32 intermediate_pixel_count(const core::image &image) {
+        u32 count = 0;
+        for (u32 y = 0; y < image.height(); ++y) {
+            for (u32 x = 0; x < image.width(); ++x) {
+                const u8 red = image.pixel(x, y).r;
+                if (red != 0 && red != 255) {
+                    ++count;
+                }
+            }
+        }
+        return count;
+    }
+
+    /// <summary>
+    /// True when no colour channel of the 3 x 3 neighbourhood of (x, y), clamped to the image, differs from the
+    /// centre by more than 'tolerance' levels. With 0, no edge crosses the pixel, so the anti-aliasing filters leave
+    /// it as it is.
+    /// </summary>
+    [[nodiscard]] bool smooth_at(const core::image &image, u32 x, u32 y, i32 tolerance) {
+        const core::rgba8 centre = image.pixel(x, y);
+        const i32 maxX = static_cast<i32>(image.width()) - 1;
+        const i32 maxY = static_cast<i32>(image.height()) - 1;
+        for (i32 dy = -1; dy <= 1; ++dy) {
+            for (i32 dx = -1; dx <= 1; ++dx) {
+                const u32 nx = static_cast<u32>(std::clamp(static_cast<i32>(x) + dx, 0, maxX));
+                const u32 ny = static_cast<u32>(std::clamp(static_cast<i32>(y) + dy, 0, maxY));
+                const core::rgba8 neighbour = image.pixel(nx, ny);
+                const bool close = std::abs(static_cast<i32>(neighbour.r) - static_cast<i32>(centre.r)) <= tolerance &&
+                  std::abs(static_cast<i32>(neighbour.g) - static_cast<i32>(centre.g)) <= tolerance &&
+                  std::abs(static_cast<i32>(neighbour.b) - static_cast<i32>(centre.b)) <= tolerance;
+                if (!close) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// What an image filter changed against the image it filtered: the pixels with no edge across them
+    /// (smooth_at(unfiltered, x, y, 0)), how many of those changed, and how many pixels' alpha changed.
+    /// </summary>
+    struct filter_changes {
+        u32 flatPixels = 0;
+        u32 changedFlatPixels = 0;
+        u32 changedAlpha = 0;
+    };
+
+    /// <summary>
+    /// The filter_changes of 'filtered' against 'unfiltered' (the same size).
+    /// </summary>
+    [[nodiscard]] filter_changes changes_of_filter(const core::image &filtered, const core::image &unfiltered) {
+        filter_changes changes = {};
+        for (u32 y = 0; y < unfiltered.height(); ++y) {
+            for (u32 x = 0; x < unfiltered.width(); ++x) {
+                changes.changedAlpha += filtered.pixel(x, y).a != unfiltered.pixel(x, y).a ? 1u : 0u;
+                if (!smooth_at(unfiltered, x, y, 0)) {
+                    continue;
+                }
+                ++changes.flatPixels;
+                changes.changedFlatPixels += filtered.pixel(x, y) != unfiltered.pixel(x, y) ? 1u : 0u;
+            }
+        }
+        return changes;
     }
 }
 
@@ -1786,6 +1912,448 @@ TEST_SUITE("renderer/gpu") {
             CHECK(corner == core::rgba8{0, 0, 0, 0});
             CHECK(centre == opaqueCentre);
         }
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("gpu - MSAA 4x gives a slanted edge of an unlit quad intermediate pixels and leaves interior and "
+              "exterior exact [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        const gpu_mesh_id quad = fixture->upload_mesh(test_asset_id(1), mesh_asset::quad(1.0f));
+        const gpu_material_id white = fixture->upload_material(
+          test_asset_id(2),
+          unlit_emissive(math::vec3(1.0f), 1.0f)
+        );
+        // Without post-processing the read-back is the unlit colour as it is: white on black.
+        render_scene scene = {};
+        render_view view = edge_view(target);
+        view.flags = view_flags::NO_POST_PROCESS;
+        scene.views.push_back(view);
+        scene.meshes.push_back(slanted_quad(quad, white, 1.0f, 0.3f, 0.0f));
+        scene.shadows.enabled = false;
+
+        // The 1x control: every pixel is the quad or the background.
+        const core::image single = render_and_read(*fixture, scene, target);
+        CHECK(intermediate_pixel_count(single) == 0);
+
+        fixture->set_anti_aliasing(anti_aliasing_settings{.msaaSampleCount = 4});
+        const core::image multisampled = render_and_read(*fixture, scene, target);
+        CHECK(fixture->stats().msaaSampleCount == 4);
+        CHECK(intermediate_pixel_count(multisampled) > 32);
+        const math::mat4 clipFromWorld = clip_from_world_of(view);
+        CHECK(pixel_at(multisampled, clipFromWorld, math::vec3(0.0f)).r == 255);
+        CHECK(multisampled.pixel(1, 1).r == 0);
+        // Wherever no edge crosses the pixel the resolve is exact: the image is the single-sample one.
+        const filter_changes changes = changes_of_filter(multisampled, single);
+        CHECK(changes.flatPixels > TARGET_SIZE.x * TARGET_SIZE.y / 2);
+        CHECK(changes.changedFlatPixels == 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("gpu - FXAA blends a hard diagonal edge and returns flat regions and alpha bit-identical to the "
+              "unfiltered frame [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        const gpu_mesh_id quad = fixture->upload_mesh(test_asset_id(1), mesh_asset::quad(1.0f));
+        const gpu_material_id white = fixture->upload_material(
+          test_asset_id(2),
+          unlit_emissive(math::vec3(1.0f), 2.0f)
+        );
+        render_scene scene = {};
+        plain_post_processing(scene);
+        scene.views.push_back(edge_view(target));
+        scene.meshes.push_back(slanted_quad(quad, white, 1.0f, 0.3f, 0.0f));
+
+        const core::image unfiltered = render_and_read(*fixture, scene, target);
+        CHECK_FALSE(fixture->stats().executed("fxaa"));
+        CHECK(intermediate_pixel_count(unfiltered) == 0);
+
+        // The default sub-pixel amount (0.75), none (edges only) and the most (softest): each blends the edge and
+        // leaves flat regions and alpha bit-identical, and the amount reaches the shader, so none and the most
+        // filter some edge pixel differently.
+        const std::array<f32, 3> subpixelAmounts = {anti_aliasing_settings{}.fxaaSubpixel, 0.0f, 1.0f};
+        std::array<core::image, 3> filtered = {};
+        for (usize index = 0; index < subpixelAmounts.size(); ++index) {
+            CAPTURE(subpixelAmounts[index]);
+            fixture->set_anti_aliasing(
+              anti_aliasing_settings{.post = post_anti_aliasing::FXAA, .fxaaSubpixel = subpixelAmounts[index]}
+            );
+            filtered[index] = render_and_read(*fixture, scene, target);
+            CHECK(fixture->stats().executed("fxaa"));
+            CHECK(intermediate_pixel_count(filtered[index]) > 16);
+            const filter_changes changes = changes_of_filter(filtered[index], unfiltered);
+            CHECK(changes.flatPixels > TARGET_SIZE.x * TARGET_SIZE.y / 2);
+            CHECK(changes.changedFlatPixels == 0);
+            CHECK(changes.changedAlpha == 0);
+        }
+        u32 subpixelDifferences = 0;
+        for (u32 y = 0; y < TARGET_SIZE.y; ++y) {
+            for (u32 x = 0; x < TARGET_SIZE.x; ++x) {
+                subpixelDifferences += filtered[1].pixel(x, y) != filtered[2].pixel(x, y) ? 1u : 0u;
+            }
+        }
+        CHECK(subpixelDifferences > 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("gpu - FXAA leaves screen sprites untouched [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        // An untextured (white) screen sprite turned 0.5 rad about its centre: hard slanted edges FXAA would blend.
+        render_scene scene = {};
+        plain_post_processing(scene);
+        scene.views.push_back(edge_view(target));
+        sprite hud = {};
+        hud.space = sprite_space::SCREEN;
+        hud.size = math::vec2(48.0f);
+        const math::mat4 centred = glm::translate(math::mat4(1.0f), math::vec3(64.0f, 64.0f, 0.0f));
+        hud.worldFromLocal = glm::rotate(centred, 0.5f, math::vec3(0.0f, 0.0f, 1.0f));
+        scene.sprites.push_back(hud);
+
+        const core::image unfiltered = render_and_read(*fixture, scene, target);
+        CHECK(fixture->stats().spritesDrawn == 1);
+        CHECK(unfiltered.pixel(64, 64).r == 255);
+        fixture->set_anti_aliasing(anti_aliasing_settings{.post = post_anti_aliasing::FXAA});
+        const core::image filtered = render_and_read(*fixture, scene, target);
+        const render_stats &stats = fixture->stats();
+        const std::vector<std::string_view> passes(stats.passNames.begin(), stats.passNames.end());
+        CHECK(passes == std::vector<std::string_view>{"tonemap", "fxaa", "screen_sprites"});
+        u32 changed = 0;
+        for (u32 y = 0; y < TARGET_SIZE.y; ++y) {
+            for (u32 x = 0; x < TARGET_SIZE.x; ++x) {
+                changed += filtered.pixel(x, y) != unfiltered.pixel(x, y) ? 1u : 0u;
+            }
+        }
+        CHECK(changed == 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("regression - code sweep W3-AA-L4 [gpu] under MSAA a target's depth read-back equals the 1x read-back "
+              "away from edges and holds the nearer surface on edges") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        // Under MSAA the scene passes draw into a multisampled depth buffer; the target's own depth is written by
+        // msaa_depth_resolve, with the closest sample of each pixel. Without it the read-back would hold the far
+        // plane everywhere (the end-of-view clear of a depth no pass wrote).
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        const gpu_mesh_id quad = fixture->upload_mesh(test_asset_id(1), mesh_asset::quad(1.0f));
+        const gpu_material_id white = fixture->upload_material(
+          test_asset_id(2),
+          unlit_emissive(math::vec3(1.0f), 1.0f)
+        );
+        render_scene scene = {};
+        render_view view = edge_view(target);
+        view.flags = view_flags::NO_POST_PROCESS;
+        scene.views.push_back(view);
+        // A slanted quad at z = 0 in front of one at z = -2 that fills the view: both face the camera, so each has
+        // one depth over all its pixels and samples.
+        scene.meshes.push_back(slanted_quad(quad, white, 0.6f, 0.3f, 0.0f));
+        scene.meshes.push_back(slanted_quad(quad, white, 4.0f, 0.0f, -2.0f));
+        scene.shadows.enabled = false;
+        const math::mat4 clipFromWorld = clip_from_world_of(view);
+        const math::vec4 nearClip = clipFromWorld * math::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+        const math::vec4 farClip = clipFromWorld * math::vec4(0.0f, 0.0f, -2.0f, 1.0f);
+        const f32 nearDepth = nearClip.z / nearClip.w;
+        const f32 farDepth = farClip.z / farClip.w;
+        REQUIRE(nearDepth > farDepth);   // reverse-Z: nearer is larger
+        const auto readDepth = [&]() {
+            CONJURE_REQUIRE_OK(fixture->render(scene));
+            CONJURE_REQUIRE_OK(fixture->render(scene));
+            core::result<depth_read_back> depth = fixture->read_back_depth(target);
+            CONJURE_REQUIRE_OK(depth);
+            REQUIRE(depth.value().size == TARGET_SIZE);
+            return std::move(depth).value().depth;
+        };
+        const auto isNear = [nearDepth, farDepth](f32 depth) {
+            return std::abs(depth - nearDepth) < std::abs(depth - farDepth);
+        };
+
+        const std::vector<f32> single = readDepth();
+        fixture->set_anti_aliasing(anti_aliasing_settings{.msaaSampleCount = 4});
+        const std::vector<f32> multisampled = readDepth();
+        CHECK(fixture->stats().executed("msaa_depth_resolve"));
+        u32 nearSingle = 0;
+        u32 nearMultisampled = 0;
+        u32 flatPixels = 0;
+        u32 changedFlatPixels = 0;
+        u32 fartherPixels = 0;
+        for (u32 y = 0; y < TARGET_SIZE.y; ++y) {
+            for (u32 x = 0; x < TARGET_SIZE.x; ++x) {
+                const usize index = static_cast<usize>(y) * TARGET_SIZE.x + x;
+                nearSingle += isNear(single[index]) ? 1u : 0u;
+                nearMultisampled += isNear(multisampled[index]) ? 1u : 0u;
+                // A pixel the 1x read-back places on the far quad while the 4x one gives it the near one is an edge
+                // pixel whose closest sample lies on the near quad; the reverse would be a farther surface.
+                fartherPixels += isNear(single[index]) && !isNear(multisampled[index]) ? 1u : 0u;
+                bool flat = true;
+                for (i32 dy = -1; dy <= 1; ++dy) {
+                    for (i32 dx = -1; dx <= 1; ++dx) {
+                        const i32 nx = std::clamp(static_cast<i32>(x) + dx, 0, static_cast<i32>(TARGET_SIZE.x) - 1);
+                        const i32 ny = std::clamp(static_cast<i32>(y) + dy, 0, static_cast<i32>(TARGET_SIZE.y) - 1);
+                        const usize neighbour = static_cast<usize>(ny) * TARGET_SIZE.x + static_cast<usize>(nx);
+                        flat = flat && isNear(single[neighbour]) == isNear(single[index]);
+                    }
+                }
+                if (!flat) {
+                    continue;
+                }
+                ++flatPixels;
+                changedFlatPixels += multisampled[index] == doctest::Approx(single[index]).epsilon(1.0e-5) ? 0u : 1u;
+            }
+        }
+        CAPTURE(nearSingle);
+        CAPTURE(nearMultisampled);
+        CHECK(nearSingle > 200);
+        CHECK(flatPixels > TARGET_SIZE.x * TARGET_SIZE.y / 2);
+        CHECK(changedFlatPixels == 0);
+        CHECK(fartherPixels == 0);
+        CHECK(nearMultisampled > nearSingle);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("gpu - a lit, AO-shaded floor under MSAA 4x matches 1x within 1/255 away from edges [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        // Inside a surface every sample of a pixel is the same, so the HDR resolve is exact, and the light lists
+        // and the AO see equivalent inputs (every depth sample, the closest-sample depth and normal).
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        const mesh_asset floorMesh = floor_mesh();
+        const gpu_mesh_id floor = fixture->upload_mesh(test_asset_id(1), floorMesh);
+        const gpu_mesh_id cube = fixture->upload_mesh(test_asset_id(2), mesh_asset::unit_cube());
+        const gpu_material_id material = fixture->upload_material(test_asset_id(3), white_rough());
+        render_scene scene = {};
+        plain_post_processing(scene);
+        scene.ssao.enabled = true;
+        scene.shadows.enabled = true;
+        const render_view view = look_at_view(math::vec3(0.0f, 4.0f, 6.0f), math::vec3(0.0f), target, 0.9f);
+        scene.views.push_back(view);
+        scene.meshes.push_back(instance_at(floor, material, math::vec3(0.0f), floorMesh.bounds()));
+        scene.meshes.push_back(pillar_at(cube, material, math::vec3(0.0f)));
+        light sun = {};
+        sun.type = light_type::DIRECTIONAL;
+        sun.direction = glm::normalize(math::vec3(0.4f, -1.0f, -0.3f));
+        sun.intensity = 2.0f;
+        sun.castsShadows = true;
+        scene.lights.push_back(sun);
+        light lamp = {};
+        lamp.type = light_type::POINT;
+        lamp.position = math::vec3(-1.5f, 1.0f, 1.0f);
+        lamp.range = 4.0f;
+        lamp.intensity = 4.0f;
+        scene.lights.push_back(lamp);
+
+        const core::image single = render_and_read(*fixture, scene, target);
+        CHECK(fixture->stats().executed("ssao_gtao"));
+        CHECK(fixture->stats().executed("light_cull"));
+        core::result<depth_read_back> singleDepth = fixture->read_back_depth(target);
+        CONJURE_REQUIRE_OK(singleDepth);
+        const std::vector<f32> &depth = singleDepth.value().depth;
+        fixture->set_anti_aliasing(anti_aliasing_settings{.msaaSampleCount = 4});
+        const core::image multisampled = render_and_read(*fixture, scene, target);
+        CHECK(fixture->stats().executed("msaa_depth_resolve"));
+        CHECK(fixture->stats().executed("ssao_gtao"));
+
+        // Away from edges: pixels whose 3 x 3 neighbourhood at 1x varies by at most 2 levels per channel (no edge
+        // between surfaces, such as the crease at the pillar's foot, which MSAA rightly blends), at least EDGE_MARGIN
+        // pixels from the image border and from every depth discontinuity of the 1x frame (the pillar's silhouette,
+        // the floor's far end against the empty background). Nearer a discontinuity than that, the AO differs by
+        // design: the resolved depth is each pixel's closest sample, which moves a silhouette in the AO input by up
+        // to a pixel, and the half-resolution AO with its blur and depth-aware upsample carries that onto the floor
+        // around it (measured on WARP: up to 5 levels).
+        constexpr i32 EDGE_MARGIN = 8;
+        constexpr i32 width = static_cast<i32>(TARGET_SIZE.x);
+        constexpr i32 height = static_cast<i32>(TARGET_SIZE.y);
+        const auto depthAt = [&depth](i32 x, i32 y) {
+            return depth[static_cast<usize>(y) * static_cast<usize>(width) + static_cast<usize>(x)];
+        };
+        std::vector<u8> nearEdge(static_cast<usize>(width) * static_cast<usize>(height), 0);
+        for (i32 y = 0; y < height; ++y) {
+            for (i32 x = 0; x < width; ++x) {
+                const bool border = x < EDGE_MARGIN || y < EDGE_MARGIN || x >= width - EDGE_MARGIN ||
+                  y >= height - EDGE_MARGIN;
+                // Reverse-Z depth is 1 / distance up to a scale: neighbours on one surface differ by a few percent at
+                // most here, a silhouette or the background (0) by far more.
+                const f32 here = depthAt(x, y);
+                const f32 right = depthAt(std::min(x + 1, width - 1), y);
+                const f32 below = depthAt(x, std::min(y + 1, height - 1));
+                const f32 largest = std::max({here, right, below});
+                const f32 smallest = std::min({here, right, below});
+                const bool discontinuity = largest > 0.0f && smallest < largest * 0.9f;
+                if (!border && !discontinuity) {
+                    continue;
+                }
+                for (i32 dy = -EDGE_MARGIN; dy <= EDGE_MARGIN; ++dy) {
+                    for (i32 dx = -EDGE_MARGIN; dx <= EDGE_MARGIN; ++dx) {
+                        const i32 nx = std::clamp(x + dx, 0, width - 1);
+                        const i32 ny = std::clamp(y + dy, 0, height - 1);
+                        nearEdge[static_cast<usize>(ny) * static_cast<usize>(width) + static_cast<usize>(nx)] = 1;
+                    }
+                }
+            }
+        }
+        u32 compared = 0;
+        u32 differing = 0;
+        i32 largestDifference = 0;
+        for (u32 y = 0; y < TARGET_SIZE.y; ++y) {
+            for (u32 x = 0; x < TARGET_SIZE.x; ++x) {
+                if (nearEdge[static_cast<usize>(y) * TARGET_SIZE.x + x] != 0 || !smooth_at(single, x, y, 2)) {
+                    continue;
+                }
+                ++compared;
+                const core::rgba8 centre = single.pixel(x, y);
+                const core::rgba8 resolved = multisampled.pixel(x, y);
+                const i32 difference = std::max({
+                  std::abs(static_cast<i32>(resolved.r) - static_cast<i32>(centre.r)),
+                  std::abs(static_cast<i32>(resolved.g) - static_cast<i32>(centre.g)),
+                  std::abs(static_cast<i32>(resolved.b) - static_cast<i32>(centre.b)),
+                });
+                largestDifference = std::max(largestDifference, difference);
+                differing += difference > 1 ? 1u : 0u;
+            }
+        }
+        CAPTURE(compared);
+        CAPTURE(largestDifference);
+        CHECK(compared > TARGET_SIZE.x * TARGET_SIZE.y / 4);
+        CHECK(differing == 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("gpu - the HDR resolve keeps a bright-on-dark edge from aliasing [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        // A quad 50 times brighter than white on black, without post-processing (exposure 1, values clipped at 1).
+        // A box resolve makes a pixel with one covered sample of four 12.5: still white, so the edge would be as
+        // hard as at 1x. Weighting each sample by 1 / (1 + its exposed brightness) gives that pixel about a third.
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        const gpu_mesh_id quad = fixture->upload_mesh(test_asset_id(1), mesh_asset::quad(1.0f));
+        const gpu_material_id bright = fixture->upload_material(
+          test_asset_id(2),
+          unlit_emissive(math::vec3(1.0f), 50.0f)
+        );
+        render_scene scene = {};
+        render_view view = edge_view(target);
+        view.flags = view_flags::NO_POST_PROCESS;
+        scene.views.push_back(view);
+        scene.meshes.push_back(slanted_quad(quad, bright, 1.0f, 0.3f, 0.0f));
+        scene.shadows.enabled = false;
+        fixture->set_anti_aliasing(anti_aliasing_settings{.msaaSampleCount = 4});
+        const core::image resolved = render_and_read(*fixture, scene, target);
+        CHECK(fixture->stats().executed("msaa_hdr_resolve"));
+        u32 softEdgePixels = 0;
+        for (u32 y = 0; y < TARGET_SIZE.y; ++y) {
+            for (u32 x = 0; x < TARGET_SIZE.x; ++x) {
+                const u8 red = resolved.pixel(x, y).r;
+                softEdgePixels += red > 0 && red < 230 ? 1u : 0u;
+            }
+        }
+        CAPTURE(softEdgePixels);
+        CHECK(softEdgePixels > 16);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("regression - code sweep W3-AA-L4 [gpu] a sub-viewport view under MSAA with bloom has zero HDR and no "
+              "bloom outside its viewport") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        // The HDR resolve writes the single-sample HDR of the whole target, 0 outside the view's viewport, as the
+        // single-sample path's whole-attachment clear does. The pooled HDR texture is first filled by a full-size
+        // view of a bright quad; a resolve of the viewport alone would leave that light outside it, for bloom (and
+        // tonemap, whose uv spans the whole texture) to carry into the dark view.
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        const gpu_mesh_id quad = fixture->upload_mesh(test_asset_id(1), mesh_asset::quad(1.0f));
+        const gpu_material_id bright = fixture->upload_material(
+          test_asset_id(2),
+          unlit_emissive(math::vec3(1.0f), 20.0f)
+        );
+        const gpu_material_id black = fixture->upload_material(
+          test_asset_id(3),
+          unlit_emissive(math::vec3(0.0f), 0.0f)
+        );
+        render_scene scene = {};
+        plain_post_processing(scene);
+        scene.postProcess.bloomEnabled = true;
+        fixture->set_anti_aliasing(anti_aliasing_settings{.msaaSampleCount = 4});
+
+        scene.views.push_back(edge_view(target));
+        scene.meshes.push_back(slanted_quad(quad, bright, 4.0f, 0.0f, 0.0f));
+        const core::image full = render_and_read(*fixture, scene, target);
+        CHECK(full.pixel(100, 64).r == 255);
+
+        // The left half of the target, with a black quad only: everything it shows is black.
+        render_view left = edge_view(target);
+        left.viewport = math::urect{0, 0, TARGET_SIZE.x / 2, TARGET_SIZE.y};
+        scene.views = {left};
+        scene.meshes = {slanted_quad(quad, black, 0.2f, 0.0f, 0.0f)};
+        const core::image dark = render_and_read(*fixture, scene, target);
+        CHECK(fixture->stats().executed("msaa_hdr_resolve"));
+        CHECK(fixture->stats().executed("bloom_down_0"));
+        u32 lit = 0;
+        for (u32 y = 0; y < TARGET_SIZE.y; ++y) {
+            for (u32 x = 0; x < TARGET_SIZE.x / 2; ++x) {
+                const core::rgba8 pixel = dark.pixel(x, y);
+                lit += (pixel.r | pixel.g | pixel.b) != 0 ? 1u : 0u;
+            }
+        }
+        CHECK(lit == 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("gpu - a split-screen view's FXAA does not read across its viewport [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        // The left view's ldr_scene is the pooled texture a full-size view of a white quad filled the frame before,
+        // white where the left view's tonemap does not write. FXAA clamps its taps to the view's viewport, so the
+        // left view stays black up to its edge, next to the right view's white. The right view's own image is not
+        // checked pixel by pixel: its tonemap samples the whole HDR texture into the viewport (a known sub-viewport
+        // problem of tonemap.hlsl, anti-aliasing design 1.4, logged for a separate split-screen check).
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        const gpu_mesh_id quad = fixture->upload_mesh(test_asset_id(1), mesh_asset::quad(1.0f));
+        const gpu_material_id white = fixture->upload_material(
+          test_asset_id(2),
+          unlit_emissive(math::vec3(1.0f), 2.0f)
+        );
+        render_scene scene = {};
+        plain_post_processing(scene);
+        scene.meshes.push_back(slanted_quad(quad, white, 4.0f, 0.0f, 0.0f));
+        fixture->set_anti_aliasing(anti_aliasing_settings{.post = post_anti_aliasing::FXAA});
+        scene.views.push_back(edge_view(target));
+        const core::image full = render_and_read(*fixture, scene, target);
+        CHECK(full.pixel(32, 64).r == 255);
+
+        const u32 half = TARGET_SIZE.x / 2;
+        render_view left = edge_view(target);
+        left.viewport = math::urect{0, 0, half, TARGET_SIZE.y};
+        left.layerMask = 0;   // sees nothing: black
+        render_view right = edge_view(target);
+        right.viewport = math::urect{half, 0, half, TARGET_SIZE.y};
+        scene.views = {left, right};
+        const core::image split = render_and_read(*fixture, scene, target);
+        CHECK(fixture->stats().count("fxaa") == 2);
+        u32 litOnLeft = 0;
+        u32 whiteOnRight = 0;
+        for (u32 y = 0; y < TARGET_SIZE.y; ++y) {
+            for (u32 x = 0; x < TARGET_SIZE.x; ++x) {
+                const core::rgba8 pixel = split.pixel(x, y);
+                if (x < half) {
+                    litOnLeft += (pixel.r | pixel.g | pixel.b) != 0 ? 1u : 0u;
+                } else {
+                    whiteOnRight += pixel.r == 255 ? 1u : 0u;
+                }
+            }
+        }
+        CHECK(litOnLeft == 0);
+        CHECK(whiteOnRight > 0);
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 }

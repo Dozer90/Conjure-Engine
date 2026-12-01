@@ -1,7 +1,7 @@
 #include "renderer/passes/passes.h"
 
 // Skybox (docs/design/02_renderer.md 3.3): a fullscreen triangle at the far depth into the HDR
-// target; added only when the view has an environment.
+// target (the multisampled one under MSAA); added only when the view has an environment.
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -16,26 +16,10 @@ const char *skybox_pass::name() const noexcept {
 }
 
 void skybox_pass::setup(pass_builder &builder) {
-    if (mShared.graph.hdr == INVALID_GRAPH_RESOURCE) {
-        graph_texture_desc hdr = {};
-        hdr.width = mShared.view->targetSize.x;
-        hdr.height = mShared.view->targetSize.y;
-        hdr.format = rhi::texture_format::RGBA16_FLOAT;
-        hdr.isRenderTarget = true;
-        hdr.debugName = "hdr";
-        mShared.graph.hdr = builder.create_texture(hdr);
-    }
-    if (mShared.graph.depth == INVALID_GRAPH_RESOURCE) {
-        graph_texture_desc depth = {};
-        depth.width = mShared.view->targetSize.x;
-        depth.height = mShared.view->targetSize.y;
-        depth.format = rhi::texture_format::D32_FLOAT;
-        depth.isRenderTarget = true;
-        depth.debugName = "depth";
-        mShared.graph.depth = builder.create_texture(depth);
-    }
-    builder.colour_target(mShared.graph.hdr, 0);
-    builder.depth_target(mShared.graph.depth);
+    const graph_resource colour = mShared.scene_colour_attachment(builder);
+    const graph_resource depth = mShared.scene_depth_attachment(builder);
+    builder.colour_target(colour, 0);
+    builder.depth_target(depth);
 }
 
 void skybox_pass::execute(pass_context &context) {
@@ -54,8 +38,16 @@ void skybox_pass::execute(pass_context &context) {
     if (set == nullptr) {
         return;
     }
+    nvrhi::IGraphicsPipeline *pipeline = mShared.graphics_pipeline(
+      graphics_variant::SKYBOX,
+      false,
+      mShared.view->msaaSampleCount
+    );
+    if (pipeline == nullptr) {
+        return;
+    }
     nvrhi::GraphicsState state = {};
-    state.pipeline = mShared.pipelines->graphics(graphics_variant::SKYBOX);
+    state.pipeline = pipeline;
     state.framebuffer = framebuffer;
     state.viewport = mShared.viewport_state();
     state.addBindingSet(set);

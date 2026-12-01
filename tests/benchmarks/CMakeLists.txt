@@ -88,6 +88,7 @@ if(CONJURE_WITH_RENDERER AND TARGET conjure::renderer)
     list(APPEND CONJURE_BENCHMARK_SCENARIOS
         renderer.extract_10k
         renderer.null_frame_10k
+        renderer.null_frame_10k_aa
         renderer.null_frame_10k_two_views
         renderer.null_frame_10k_isolated
         engine.full_frame_10k_transform_render

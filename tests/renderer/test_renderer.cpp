@@ -13,6 +13,7 @@
 #include "conjure/renderer/mesh_asset.h"
 #include "conjure/renderer/model_asset.h"
 #include "conjure/renderer/render_scene.h"
+#include "conjure/renderer/render_settings.h"
 #include "conjure/renderer/renderer.h"
 #include "conjure/renderer/texture_asset.h"
 
@@ -24,6 +25,7 @@
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
 #include "conjure/core/types.h"
+#include "conjure/rhi/backend.h"
 #include "conjure/rhi/device.h"
 #include "conjure/rhi/null_device_stats.h"
 #include "conjure/rhi/rhi_error.h"
@@ -33,12 +35,15 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 
 // renderer.h (docs/design/02_renderer.md 1, 3, 5, 6): creation, the upload / find / release
-// contract of the GPU mirrors, the extraction pair, read-back, statistics and asset registration.
+// contract of the GPU mirrors, the extraction pair, read-back, statistics, the anti-aliasing state and asset
+// registration.
 // The frame itself is covered by test_renderer_null_frame.cpp and the failure paths by
 // test_renderer_failures.cpp.
 
@@ -357,7 +362,9 @@ TEST_SUITE("renderer/renderer") {
         CHECK(stats.viewsSkipped == 0);
         CHECK(stats.lightsDropped == 0);
         CHECK(stats.spritesDropped == 0);
+        CHECK(stats.msaaSampleCount == 1);
         stats.drawCalls = 4;
+        stats.msaaSampleCount = 4;
         stats.uploadBytes = 10;
         stats.viewsSkipped = 1;
         stats.lightsDropped = 2;
@@ -382,6 +389,7 @@ TEST_SUITE("renderer/renderer") {
         CHECK(stats.viewsSkipped == 0);
         CHECK(stats.lightsDropped == 0);
         CHECK(stats.spritesDropped == 0);
+        CHECK(stats.msaaSampleCount == 1);
         CHECK(stats.passNames.empty());
         CHECK(stats.passTimings.empty());
         CHECK_FALSE(stats.executed("depth_prepass"));
@@ -920,6 +928,118 @@ TEST_SUITE("renderer/renderer") {
         scene.meshes[0].mesh = second;
         CONJURE_REQUIRE_OK(fixture->render(scene));
         CHECK(fixture->stats().drawCalls < expectedDrawCalls);
+    }
+
+    TEST_CASE("renderer - anti_aliasing is the description's value until set_anti_aliasing replaces it, sanitised") {
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer();
+        CHECK(fixture->desc().antiAliasing == anti_aliasing_settings{});
+        CHECK(fixture->anti_aliasing() == anti_aliasing_settings{});
+
+        struct sanitise_row {
+            const char *name = "";
+            anti_aliasing_settings given = {};
+            anti_aliasing_settings expected = {};
+        };
+        const f32 nan = std::numeric_limits<f32>::quiet_NaN();
+        const f32 infinity = std::numeric_limits<f32>::infinity();
+        const post_anti_aliasing unknownPost = static_cast<post_anti_aliasing>(7);
+        const std::array<sanitise_row, 10> rows = {{
+          {"4x with FXAA, kept", {4, post_anti_aliasing::FXAA, 0.5f}, {4, post_anti_aliasing::FXAA, 0.5f}},
+          {"8x, kept", {8, post_anti_aliasing::NONE, 0.0f}, {8, post_anti_aliasing::NONE, 0.0f}},
+          {"3 rounds down to 2", {3, post_anti_aliasing::NONE, 0.75f}, {2, post_anti_aliasing::NONE, 0.75f}},
+          {"0 becomes 1", {0, post_anti_aliasing::NONE, 0.75f}, {1, post_anti_aliasing::NONE, 0.75f}},
+          {"above 8 becomes 8", {64, post_anti_aliasing::NONE, 0.75f}, {8, post_anti_aliasing::NONE, 0.75f}},
+          {"sub-pixel above 1", {1, post_anti_aliasing::FXAA, 2.0f}, {1, post_anti_aliasing::FXAA, 1.0f}},
+          {"negative sub-pixel", {1, post_anti_aliasing::FXAA, -1.0f}, {1, post_anti_aliasing::FXAA, 0.0f}},
+          {"NaN sub-pixel", {1, post_anti_aliasing::FXAA, nan}, {1, post_anti_aliasing::FXAA, 0.75f}},
+          {"infinite sub-pixel", {1, post_anti_aliasing::FXAA, infinity}, {1, post_anti_aliasing::FXAA, 1.0f}},
+          {"post filter outside its enum", {2, unknownPost, 0.75f}, {2, post_anti_aliasing::NONE, 0.75f}},
+        }};
+        for (const sanitise_row &row : rows) {
+            const std::string rowName = row.name;   // doctest prints a const char * member as its address
+            CAPTURE(rowName);
+            fixture->set_anti_aliasing(row.given);
+            CHECK(fixture->anti_aliasing() == row.expected);
+        }
+        CHECK(fixture->desc().antiAliasing == anti_aliasing_settings{});   // the description as given
+    }
+
+    TEST_CASE("renderer - set_anti_aliasing warns once when it clamps, until a call gives a valid value") {
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer();
+        anti_aliasing_settings outOfRange = {};
+        outOfRange.msaaSampleCount = 3;
+        fixture->set_anti_aliasing(outOfRange);
+        CHECK(warning_count(logs, "set_anti_aliasing") == 1);
+        CHECK(logs.contains(core::log_level::WARN, "msaa_sample_count"));
+
+        // Still out of range, by another field: the same condition, no new WARN.
+        outOfRange.msaaSampleCount = 4;
+        outOfRange.fxaaSubpixel = 5.0f;
+        fixture->set_anti_aliasing(outOfRange);
+        CHECK(warning_count(logs, "set_anti_aliasing") == 1);
+
+        fixture->set_anti_aliasing(anti_aliasing_settings{});
+        fixture->set_anti_aliasing(outOfRange);
+        CHECK(warning_count(logs, "set_anti_aliasing") == 2);
+        CHECK(logs.contains(core::log_level::WARN, "fxaa_subpixel"));
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("renderer - supported_msaa_sample_counts is the device's counts, with one sample always among them") {
+        headless_renderer fixture = make_headless_renderer();
+        const u32 supported = fixture->supported_msaa_sample_counts();
+        CHECK((supported & 1u) != 0);
+        CHECK(supported == fixture->device().capabilities().msaaSampleCounts);
+        CHECK(supported == rhi::MSAA_SAMPLE_COUNTS_ALL);   // the null device's default report
+    }
+
+    TEST_CASE("renderer - renderer_desc::antiAliasing creates the pipelines of its MSAA sample count at create") {
+        log_capture logs = {};
+        std::unique_ptr<rhi::device> device = make_device();
+        std::unique_ptr<rhi::shader_library> shaders = open_shaders(*device);
+        renderer_desc desc = headless_desc(*device, *shaders);
+        core::result<std::unique_ptr<renderer_type>> single = renderer_type::create(desc);
+        CONJURE_REQUIRE_OK(single);
+        const u32 singleSamplePipelines = graphics_pipelines_created(*device);
+        single.value().reset();
+
+        // The configured count's pipelines exist straight after create. A count out of range is sanitised first,
+        // with one WARN (3 is not a sample count: 2x is created), and the description keeps it as given.
+        u32 requested = 1;
+        u32 created = 1;
+        SUBCASE("4x") {
+            requested = 4;
+            created = 4;
+        }
+        SUBCASE("3, rounded down to 2x") {
+            requested = 3;
+            created = 2;
+        }
+        desc.antiAliasing.msaaSampleCount = requested;
+        desc.antiAliasing.post = post_anti_aliasing::FXAA;
+        device->reset_null_stats();
+        core::result<std::unique_ptr<renderer_type>> multisampled = renderer_type::create(desc);
+        CONJURE_REQUIRE_OK(multisampled);
+        renderer_type &instance = *multisampled.value();
+        // Nine multisampled variants, the five mesh ones in both cull modes.
+        CHECK(graphics_pipelines_created(*device) == singleSamplePipelines + 14);
+        CHECK(instance.desc().antiAliasing.msaaSampleCount == requested);
+        CHECK(instance.anti_aliasing().msaaSampleCount == created);
+        CHECK(instance.anti_aliasing().post == post_anti_aliasing::FXAA);
+        CHECK(warning_count(logs, "renderer_desc::antiAliasing") == (requested == created ? 0u : 1u));
+
+        // The first frame renders at that count without creating a pipeline.
+        const render_target_id target = make_target(instance, math::uvec2(32, 32));
+        render_scene scene = {};
+        scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 5.0f), math::vec3(0.0f), target));
+        device->reset_null_stats();
+        CONJURE_REQUIRE_OK(instance.render(scene));
+        CHECK(graphics_pipelines_created(*device) == 0);
+        CHECK(instance.stats().msaaSampleCount == created);
+        CHECK(instance.stats().executed("fxaa"));
+        CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
     TEST_CASE("register_asset_types - registers the five types and four importers once") {

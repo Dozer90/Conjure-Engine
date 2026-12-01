@@ -11,6 +11,9 @@
 // their masks; in isolated the atlas is rendered again for the second view from the per-tile candidates of the
 // first render. The views draw the same meshes in both, so the difference of the two is what isolation adds to
 // such a frame: the second atlas render plus the caster-layer key scan (shadow-atlas design budget 0.15 ms).
+// renderer.null_frame_10k_aa is renderer.null_frame_10k with MSAA 4x and FXAA: the difference of the two is the CPU
+// cost of anti-aliasing on one view (the two resolve passes, the FXAA pass and the multisampled targets; anti-aliasing
+// design 6: within 5 % of renderer.null_frame_10k, at most 15 us per view, no steady-state allocation).
 
 #include "bench_support.h"
 
@@ -25,6 +28,7 @@
 #include "conjure/renderer/material_asset.h"
 #include "conjure/renderer/mesh_asset.h"
 #include "conjure/renderer/render_scene.h"
+#include "conjure/renderer/render_settings.h"
 #include "conjure/renderer/render_target.h"
 #include "conjure/renderer/renderer.h"
 #include "conjure/rhi/device.h"
@@ -316,6 +320,87 @@ namespace {
             context.fail(std::format("{} frame(s) returned an error in the warm-up or measured loop", failedFrames));
         }
     }
+
+    /// <summary>
+    /// The body of renderer.null_frame_10k and renderer.null_frame_10k_aa: the grid of renderer.extract_10k with a
+    /// shadow-casting sun, through one view into a TARGET_WIDTH x TARGET_HEIGHT target with depth, rendered with
+    /// 'antiAliasing'. One frame before the measured loop creates the pipelines of its MSAA sample count and checks
+    /// the layout: when it errs the scenario fails; when the frame did not render the view at that sample count with
+    /// the anti-aliasing passes it asks for (both resolves under MSAA, fxaa with FXAA), the scenario skips with a
+    /// message naming what it rendered, and the renderer's null-frame unit tests own the verdict on that. A frame
+    /// that errs in the warm-up or measured loop fails the scenario too (measured all the same, see
+    /// measure_two_view_frame).
+    /// </summary>
+    void measure_one_view_frame(bench_context &context, const renderer::anti_aliasing_settings &antiAliasing) {
+        headless_renderer fixture = {};
+        if (!fixture.create(context.jobs())) {
+            context.skip(fixture.failure);
+            return;
+        }
+        renderer::renderer &instance = *fixture.instance;
+        instance.set_anti_aliasing(antiAliasing);
+
+        const renderer::mesh_asset cube = renderer::mesh_asset::unit_cube();
+        const renderer::gpu_mesh_id mesh = instance.upload_mesh(bench_asset_id(1), cube);
+        const renderer::material_asset material = {};
+        const renderer::gpu_material_id opaque = instance.upload_material(bench_asset_id(2), material);
+
+        renderer::render_target_desc targetDesc = {};
+        targetDesc.size = math::uvec2(TARGET_WIDTH, TARGET_HEIGHT);
+        const core::result<renderer::render_target_id> target = instance.create_render_target(targetDesc);
+        if (!target.has_value()) {
+            context.skip("render target: " + target.get_error().to_string());
+            return;
+        }
+
+        renderer::render_scene scene = {};
+        scene.views.push_back(make_view(CAMERA_EYE, CAMERA_TARGET, target.value()));
+        fill_grid(scene, mesh, opaque, cube.bounds());
+        renderer::light sun = {};
+        sun.type = renderer::light_type::DIRECTIONAL;
+        sun.direction = glm::normalize(math::vec3(0.3f, -1.0f, 0.2f));
+        sun.intensity = 3.0f;
+        sun.castsShadows = true;
+        scene.lights.push_back(sun);
+
+        ++scene.frameIndex;
+        const core::result<void> layoutFrame = instance.render(scene);
+        if (!layoutFrame.has_value()) {
+            context.fail("the layout frame failed: " + layoutFrame.get_error().to_string());
+        } else {
+            const renderer::render_stats &stats = instance.stats();
+            const bool multisampled = antiAliasing.msaaSampleCount > 1;
+            const bool filtered = antiAliasing.post == renderer::post_anti_aliasing::FXAA;
+            const bool resolved = stats.executed("msaa_depth_resolve") && stats.executed("msaa_hdr_resolve");
+            if (stats.viewsRendered != 1 || stats.msaaSampleCount != antiAliasing.msaaSampleCount ||
+                resolved != multisampled || stats.executed("fxaa") != filtered) {
+                context.skip(std::format(
+                  "the frame is not the scenario's: {} views rendered (1 expected) at {} samples ({} expected), "
+                  "resolves {} (expected {}), fxaa {} (expected {})",
+                  stats.viewsRendered,
+                  stats.msaaSampleCount,
+                  antiAliasing.msaaSampleCount,
+                  resolved,
+                  multisampled,
+                  stats.executed("fxaa"),
+                  filtered
+                ));
+                return;
+            }
+        }
+
+        u32 failedFrames = 0;
+        context.set_items(GRID_SIDE * GRID_SIDE);
+        context.measure([&]() {
+            ++scene.frameIndex;
+            if (!instance.render(scene).has_value()) {
+                ++failedFrames;
+            }
+        });
+        if (failedFrames != 0) {
+            context.fail(std::format("{} frame(s) returned an error in the warm-up or measured loop", failedFrames));
+        }
+    }
 }
 
 CONJURE_BENCHMARK(renderer.extract_10k) {
@@ -361,41 +446,14 @@ CONJURE_BENCHMARK(renderer.extract_10k) {
 }
 
 CONJURE_BENCHMARK(renderer.null_frame_10k) {
-    headless_renderer fixture = {};
-    if (!fixture.create(context.jobs())) {
-        context.skip(fixture.failure);
-        return;
-    }
-    renderer::renderer &instance = *fixture.instance;
+    measure_one_view_frame(context, renderer::anti_aliasing_settings{});
+}
 
-    const renderer::mesh_asset cube = renderer::mesh_asset::unit_cube();
-    const renderer::gpu_mesh_id mesh = instance.upload_mesh(bench_asset_id(1), cube);
-    const renderer::material_asset material = {};
-    const renderer::gpu_material_id opaque = instance.upload_material(bench_asset_id(2), material);
-
-    renderer::render_target_desc targetDesc = {};
-    targetDesc.size = math::uvec2(TARGET_WIDTH, TARGET_HEIGHT);
-    const core::result<renderer::render_target_id> target = instance.create_render_target(targetDesc);
-    if (!target.has_value()) {
-        context.skip("render target: " + target.get_error().to_string());
-        return;
-    }
-
-    renderer::render_scene scene = {};
-    scene.views.push_back(make_view(CAMERA_EYE, CAMERA_TARGET, target.value()));
-    fill_grid(scene, mesh, opaque, cube.bounds());
-    renderer::light sun = {};
-    sun.type = renderer::light_type::DIRECTIONAL;
-    sun.direction = glm::normalize(math::vec3(0.3f, -1.0f, 0.2f));
-    sun.intensity = 3.0f;
-    sun.castsShadows = true;
-    scene.lights.push_back(sun);
-
-    context.set_items(GRID_SIDE * GRID_SIDE);
-    context.measure([&]() {
-        ++scene.frameIndex;
-        CONJURE_UNUSED(instance.render(scene));
-    });
+CONJURE_BENCHMARK(renderer.null_frame_10k_aa) {
+    measure_one_view_frame(
+      context,
+      renderer::anti_aliasing_settings{.msaaSampleCount = 4, .post = renderer::post_anti_aliasing::FXAA}
+    );
 }
 
 CONJURE_BENCHMARK(renderer.null_frame_10k_two_views) {

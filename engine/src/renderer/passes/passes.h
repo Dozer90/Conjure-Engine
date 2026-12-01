@@ -114,9 +114,17 @@ namespace conjure::renderer {
         bool screenSprites = false;
         u32 debugDepthTestedVertices = 0;
         u32 debugOverlayVertices = 0;
+        // Anti-aliasing, the same for every view of a frame (renderer::render step 0): the MSAA sample count the HDR,
+        // depth and normal targets of the view have (1: single-sample, the graph of a renderer without MSAA), and
+        // whether FXAA filters the tonemapped image (the post filter is FXAA and the view post-processes).
+        u32 msaaSampleCount = 1;
+        bool fxaa = false;
 
+        // Whether the HDR and depth attachments the scene passes bind (the multisampled ones under MSAA) have been
+        // cleared this frame, and, under MSAA, whether msaa_depth_resolve wrote the single-sample depth.
         bool hdrCleared = false;
         bool depthCleared = false;
+        bool resolvedDepthWritten = false;
 
         /// <summary>
         /// The atlas tiles this frame renders through the view (shadow_atlas_pass).
@@ -177,8 +185,11 @@ namespace conjure::renderer {
             screenSprites = false;
             debugDepthTestedVertices = 0;
             debugOverlayVertices = 0;
+            msaaSampleCount = 1;
+            fxaa = false;
             hdrCleared = false;
             depthCleared = false;
+            resolvedDepthWritten = false;
         }
     };
 
@@ -187,10 +198,18 @@ namespace conjure::renderer {
     /// </summary>
     struct view_graph_resources {
         // The target's depth, imported before the passes when the view owns it (frame_view_state::targetDepth);
-        // otherwise a transient created by the first pass that needs a depth buffer.
+        // otherwise a transient created by the first pass that needs a depth buffer (msaa_depth_resolve under MSAA).
+        // depth, viewNormals and hdr are always single-sample: under MSAA the resolves write them.
         graph_resource depth = INVALID_GRAPH_RESOURCE;
         graph_resource viewNormals = INVALID_GRAPH_RESOURCE;
         graph_resource hdr = INVALID_GRAPH_RESOURCE;
+        // Under MSAA (frame_view_state::msaaSampleCount above 1): the multisampled depth, normals and HDR the prepass,
+        // forward, skybox, world sprite and debug passes render into.
+        graph_resource msaaDepth = INVALID_GRAPH_RESOURCE;
+        graph_resource msaaNormals = INVALID_GRAPH_RESOURCE;
+        graph_resource msaaHdr = INVALID_GRAPH_RESOURCE;
+        // With FXAA: the tonemapped image the fxaa pass filters into ldr.
+        graph_resource ldrScene = INVALID_GRAPH_RESOURCE;
         graph_resource ldr = INVALID_GRAPH_RESOURCE;
         graph_resource target = INVALID_GRAPH_RESOURCE;
         graph_resource aoHalf = INVALID_GRAPH_RESOURCE;
@@ -281,9 +300,66 @@ namespace conjure::renderer {
         ) const;
 
         /// <summary>
-        /// Clears the HDR / depth attachments the first time a pass of the view renders into them.
+        /// Clears the whole HDR / depth attachments of the framebuffer (the multisampled ones under MSAA) the first
+        /// time a pass of the view renders into them, HDR to the view's hdrClear and depth to the far plane (0).
         /// </summary>
         void clear_targets_once(pass_context &context, nvrhi::IFramebuffer *framebuffer, bool hdr, bool depth) const;
+
+        /// <summary>
+        /// The description of a render or depth target of the view's target size in 'format' with 'sampleCount'
+        /// samples (1: single-sample), named 'debugName': the shape of every scene, resolve and LDR target.
+        /// </summary>
+        [[nodiscard]] graph_texture_desc target_desc(
+          rhi::texture_format format,
+          u32 sampleCount,
+          const char *debugName
+        ) const noexcept;
+
+        /// <summary>
+        /// The graphics pipeline of 'variant' at 'sampleCount' samples (pipeline_cache::graphics). renderer::create
+        /// builds every single-sample pipeline and step 0 of renderer::render the multisampled ones of the frame's
+        /// count, so nullptr means the frame wiring asked for a count that was never settled: it asserts, and a
+        /// build without asserts gets nullptr, on which the pass skips its draw.
+        /// </summary>
+        [[nodiscard]] nvrhi::IGraphicsPipeline *graphics_pipeline(
+          graphics_variant variant,
+          bool doubleSided = false,
+          u32 sampleCount = 1
+        ) const noexcept;
+
+        /// <summary>
+        /// The colour attachment of the scene passes, created by the first pass that asks: the single-sample hdr
+        /// (RGBA16_FLOAT, at the target size) for a view without MSAA, msaaHdr with the view's sample count under
+        /// MSAA.
+        /// </summary>
+        [[nodiscard]] graph_resource scene_colour_attachment(pass_builder &builder);
+
+        /// <summary>
+        /// The depth attachment of the scene passes, created by the first pass that asks: depth (the imported
+        /// target depth when the view owns one, else a D32 transient) for a view without MSAA, msaaDepth with the
+        /// view's sample count under MSAA, so an imported target depth is never a multisampled attachment.
+        /// </summary>
+        [[nodiscard]] graph_resource scene_depth_attachment(pass_builder &builder);
+
+        /// <summary>
+        /// The view normals the prepass writes, created by the first pass that asks: viewNormals (RG16_SNORM) for a
+        /// view without MSAA, msaaNormals with the view's sample count under MSAA.
+        /// </summary>
+        [[nodiscard]] graph_resource normals_attachment(pass_builder &builder);
+
+        /// <summary>
+        /// The LDR image the view's last full-screen pass (tonemap, or fxaa with FXAA) writes and the screen sprites
+        /// and the blit use: the target itself when ldrIsTarget, else an RGBA8_SRGB transient of the target size.
+        /// Sets graph.ldr.
+        /// </summary>
+        [[nodiscard]] graph_resource ldr_output(pass_builder &builder);
+
+        /// <summary>
+        /// True when the view renders its scene passes multisampled (frame_view_state::msaaSampleCount above 1).
+        /// </summary>
+        [[nodiscard]] bool multisampled() const noexcept {
+            return view->msaaSampleCount > 1;
+        }
 
         /// <summary>
         /// Binding sets from the cache for a compute pass.
@@ -306,7 +382,10 @@ namespace conjure::renderer {
 
     /// <summary>
     /// Issues the batches of a region: one drawIndexed per batch with the mesh's buffers and the
-    /// material's binding set (set 1). The draw flags go into the push constants.
+    /// material's binding set (set 1). The draw flags go into the push constants. SHADOW draws with the
+    /// single-sample pipelines, every other kind with those of the view's msaaSampleCount (created by step 0 of
+    /// renderer::render); a batch whose pipeline is missing asserts (pass_shared::graphics_pipeline) and is
+    /// skipped.
     /// </summary>
     void draw_mesh_region(
       pass_context &context,
@@ -359,6 +438,25 @@ namespace conjure::renderer {
         public:
             explicit depth_prepass(pass_shared &shared);
             ~depth_prepass() override;
+
+        public:
+            [[nodiscard]] const char *name() const noexcept override;
+            void setup(pass_builder &builder) override;
+            void execute(pass_context &context) override;
+    };
+
+    /// <summary>
+    /// Under MSAA, right after the prepass: the closest sample of the multisampled depth and that sample's normal
+    /// into the single-sample depth (the imported target depth or a transient) and view_normals that SSAO and the
+    /// render-target depth read-back use.
+    /// </summary>
+    class msaa_depth_resolve_pass final : public render_pass {
+        private:
+            pass_shared &mShared;
+
+        public:
+            explicit msaa_depth_resolve_pass(pass_shared &shared);
+            ~msaa_depth_resolve_pass() override;
 
         public:
             [[nodiscard]] const char *name() const noexcept override;
@@ -467,6 +565,24 @@ namespace conjure::renderer {
             void execute(pass_context &context) override;
     };
 
+    /// <summary>
+    /// Under MSAA, after the last pass that draws into the multisampled HDR: the exposure-weighted resolve into
+    /// the single-sample hdr every later pass reads, dispatched over the whole target (0 outside the viewport).
+    /// </summary>
+    class msaa_hdr_resolve_pass final : public render_pass {
+        private:
+            pass_shared &mShared;
+
+        public:
+            explicit msaa_hdr_resolve_pass(pass_shared &shared);
+            ~msaa_hdr_resolve_pass() override;
+
+        public:
+            [[nodiscard]] const char *name() const noexcept override;
+            void setup(pass_builder &builder) override;
+            void execute(pass_context &context) override;
+    };
+
     class exposure_histogram_pass final : public render_pass {
         private:
             pass_shared &mShared;
@@ -534,6 +650,24 @@ namespace conjure::renderer {
         public:
             explicit tonemap_pass(pass_shared &shared);
             ~tonemap_pass() override;
+
+        public:
+            [[nodiscard]] const char *name() const noexcept override;
+            void setup(pass_builder &builder) override;
+            void execute(pass_context &context) override;
+    };
+
+    /// <summary>
+    /// FXAA of a post-processing view: the tonemapped ldr_scene filtered into ldr (the target itself when it is
+    /// RGBA8_SRGB), before the screen sprites, so the HUD stays sharp.
+    /// </summary>
+    class fxaa_pass final : public render_pass {
+        private:
+            pass_shared &mShared;
+
+        public:
+            explicit fxaa_pass(pass_shared &shared);
+            ~fxaa_pass() override;
 
         public:
             [[nodiscard]] const char *name() const noexcept override;

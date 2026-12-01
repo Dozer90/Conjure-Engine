@@ -1,8 +1,9 @@
 #include "renderer/passes/passes.h"
 
-// Sprites (docs/design/02_renderer.md R12, 3.9): WORLD runs draw into the HDR target after the
-// blended meshes (depth-tested, premultiplied alpha), SCREEN runs after tonemapping into the LDR
-// target in pixel space. One drawIndexed per run; the sampler follows the texture's filter.
+// Sprites (docs/design/02_renderer.md R12, 3.9): WORLD runs draw into the HDR target (the
+// multisampled one under MSAA) after the blended meshes (depth-tested, premultiplied alpha), SCREEN runs
+// after tonemapping (and FXAA) into the LDR target in pixel space. One drawIndexed per run; the sampler
+// follows the texture's filter.
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -20,26 +21,10 @@ const char *sprite_pass::name() const noexcept {
 void sprite_pass::setup(pass_builder &builder) {
     builder.read(mShared.graph.spriteVertices);
     if (mSpace == sprite_space::WORLD) {
-        if (mShared.graph.hdr == INVALID_GRAPH_RESOURCE) {
-            graph_texture_desc hdr = {};
-            hdr.width = mShared.view->targetSize.x;
-            hdr.height = mShared.view->targetSize.y;
-            hdr.format = rhi::texture_format::RGBA16_FLOAT;
-            hdr.isRenderTarget = true;
-            hdr.debugName = "hdr";
-            mShared.graph.hdr = builder.create_texture(hdr);
-        }
-        if (mShared.graph.depth == INVALID_GRAPH_RESOURCE) {
-            graph_texture_desc depth = {};
-            depth.width = mShared.view->targetSize.x;
-            depth.height = mShared.view->targetSize.y;
-            depth.format = rhi::texture_format::D32_FLOAT;
-            depth.isRenderTarget = true;
-            depth.debugName = "depth";
-            mShared.graph.depth = builder.create_texture(depth);
-        }
-        builder.colour_target(mShared.graph.hdr, 0);
-        builder.depth_target(mShared.graph.depth);
+        const graph_resource colour = mShared.scene_colour_attachment(builder);
+        const graph_resource depth = mShared.scene_depth_attachment(builder);
+        builder.colour_target(colour, 0);
+        builder.depth_target(depth);
     } else {
         builder.colour_target(mShared.graph.ldr, 0);
     }
@@ -55,6 +40,12 @@ void sprite_pass::execute(pass_context &context) {
     }
     const graphics_variant variant = mSpace == sprite_space::WORLD ? graphics_variant::WORLD_SPRITES
       : graphics_variant::SCREEN_SPRITES;
+    // World sprites draw into the view's scene targets (multisampled under MSAA), screen sprites into ldr.
+    const u32 sampleCount = mSpace == sprite_space::WORLD ? mShared.view->msaaSampleCount : 1u;
+    nvrhi::IGraphicsPipeline *pipeline = mShared.graphics_pipeline(variant, false, sampleCount);
+    if (pipeline == nullptr) {
+        return;
+    }
     const nvrhi::ViewportState viewport = mShared.viewport_state();
     for (const sprite_run &run : mShared.spriteRuns) {
         if (run.space != mSpace || run.indexCount == 0) {
@@ -72,7 +63,7 @@ void sprite_pass::execute(pass_context &context) {
             continue;
         }
         nvrhi::GraphicsState state = {};
-        state.pipeline = mShared.pipelines->graphics(variant);
+        state.pipeline = pipeline;
         state.framebuffer = framebuffer;
         state.viewport = viewport;
         state.addBindingSet(set);

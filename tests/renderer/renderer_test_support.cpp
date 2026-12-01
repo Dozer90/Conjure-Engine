@@ -13,6 +13,7 @@
 #include "conjure/core/math.h"
 #include "conjure/rhi/backend.h"
 #include "conjure/rhi/device.h"
+#include "conjure/rhi/null_device_stats.h"
 #include "conjure/rhi/shader_library.h"
 #include "conjure/rhi/texture_format.h"
 
@@ -20,6 +21,7 @@
 #include <filesystem>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -37,6 +39,19 @@ using namespace conjure::testing;
 using namespace conjure::testing::renderer_support;
 
 namespace {
+
+    /// <summary>
+    /// Number of messages of 'level' that 'logs' captured so far whose text contains 'text'.
+    /// </summary>
+    [[nodiscard]] u32 message_count(const log_capture &logs, core::log_level level, std::string_view text) {
+        u32 count = 0;
+        for (const std::string &message : logs.messages(level)) {
+            if (message.find(text) != std::string::npos) {
+                ++count;
+            }
+        }
+        return count;
+    }
 
     /// <summary>
     /// Tries the software adapter once per process (the same probe tests/rhi installs).
@@ -205,13 +220,17 @@ renderer::render_target_id conjure::testing::renderer_support::make_target(
 }
 
 u32 conjure::testing::renderer_support::warning_count(const log_capture &logs, std::string_view text) {
-    u32 count = 0;
-    for (const std::string &message : logs.messages(core::log_level::WARN)) {
-        if (message.find(text) != std::string::npos) {
-            ++count;
-        }
-    }
-    return count;
+    return message_count(logs, core::log_level::WARN, text);
+}
+
+u32 conjure::testing::renderer_support::error_count(const log_capture &logs, std::string_view text) {
+    return message_count(logs, core::log_level::ERR, text);
+}
+
+u32 conjure::testing::renderer_support::graphics_pipelines_created(const rhi::device &device) {
+    const std::optional<rhi::null_device_stats> stats = device.null_stats();
+    REQUIRE(stats.has_value());
+    return stats->graphicsPipelinesCreated;
 }
 
 math::vec3 conjure::testing::renderer_support::unpacked_normal(

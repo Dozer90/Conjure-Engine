@@ -125,12 +125,21 @@ namespace conjure::renderer {
         // settings groups only from here, never from the render_scene. Holds the clamp warnings of R19.
         frame_settings frameSettings = {};
         bool warnedNoSwapchain = false;                           // once: a headless renderer stays headless
+        // Anti-aliasing (renderer state, set_anti_aliasing): the value in effect, sanitised; the sample counts
+        // refused for the renderer's lifetime (bit value = count; a refused pipeline or multisampled frame target,
+        // never retried, bit 1 never set); and the count step 0 of render() settled for this frame's views.
+        anti_aliasing_settings antiAliasing = {};
+        u32 refusedMsaaCounts = 0;
+        u32 frameMsaaSampleCount = 1;
+        warn_latch msaaFallbackWarning = {};                      // the frame renders fewer samples than requested
+        warn_latch antiAliasingSanitizeWarning = {};              // set_anti_aliasing was given a value out of range
 
         pass_shared shared = {};
         render_graph graph = {};
         std::array<std::unique_ptr<shadow_cascade_pass>, MAX_SHADOW_CASCADES> cascadePasses = {};
         std::unique_ptr<shadow_atlas_pass> atlasPass = nullptr;
         std::unique_ptr<depth_prepass> prepass = nullptr;
+        std::unique_ptr<msaa_depth_resolve_pass> msaaDepthResolve = nullptr;
         std::unique_ptr<light_cull_pass> lightCull = nullptr;
         std::unique_ptr<ssao_gtao_pass> ssao = nullptr;
         std::unique_ptr<ssao_blur_pass> ssaoBlurH = nullptr;
@@ -140,11 +149,13 @@ namespace conjure::renderer {
         std::unique_ptr<forward_pass> forwardBlend = nullptr;
         std::unique_ptr<sprite_pass> worldSprites = nullptr;
         std::unique_ptr<debug_draw_pass> debugDraw = nullptr;
+        std::unique_ptr<msaa_hdr_resolve_pass> msaaHdrResolve = nullptr;
         std::unique_ptr<exposure_histogram_pass> exposureHistogram = nullptr;
         std::unique_ptr<exposure_adapt_pass> exposureAdapt = nullptr;
         std::array<std::unique_ptr<bloom_down_pass>, BLOOM_MIP_COUNT> bloomDown = {};
         std::array<std::unique_ptr<bloom_up_pass>, BLOOM_MIP_COUNT - 1> bloomUp = {};
         std::unique_ptr<tonemap_pass> tonemap = nullptr;
+        std::unique_ptr<fxaa_pass> fxaa = nullptr;
         std::unique_ptr<sprite_pass> screenSprites = nullptr;
         std::unique_ptr<blit_pass> blit = nullptr;
 

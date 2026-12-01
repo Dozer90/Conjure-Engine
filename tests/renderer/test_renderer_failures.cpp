@@ -8,6 +8,7 @@
 #include "conjure/renderer/gpu_ids.h"
 #include "conjure/renderer/light.h"
 #include "conjure/renderer/limits.h"
+#include "conjure/renderer/material_asset.h"
 #include "conjure/renderer/mesh_asset.h"
 #include "conjure/renderer/render_scene.h"
 #include "conjure/renderer/render_settings.h"
@@ -21,8 +22,10 @@
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
 #include "conjure/core/types.h"
+#include "conjure/rhi/backend.h"
 #include "conjure/rhi/device.h"
 #include "conjure/rhi/native_window.h"
+#include "conjure/rhi/null_device_stats.h"
 #include "conjure/rhi/rhi_error.h"
 #include "conjure/rhi/shader_library.h"
 #include "conjure/rhi/swapchain.h"
@@ -32,13 +35,15 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 
 // The failure paths (docs/design/02_renderer.md 6, 10 "test_renderer_failures"): creation refusals
 // name their cause, bad arguments are rejected before any GPU work, device loss stops rendering
-// for good, and a bad scene never aborts a frame.
+// for good, a bad scene never aborts a frame, and an MSAA sample count the device lacks or refuses falls
+// back to a lower one (anti-aliasing design 7).
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -81,6 +86,43 @@ namespace {
         CONJURE_REQUIRE_OK(instance);
         created.instance = std::move(instance).value();
         return created;
+    }
+
+    /// <summary>
+    /// A headless renderer on a validated null device that reports 'msaaSampleCounts' as its MSAA sample counts
+    /// (device_desc::nullMsaaSampleCounts, a device with fewer counts than the default all four), created with
+    /// 'antiAliasing' as renderer_desc::antiAliasing, or fails the case.
+    /// </summary>
+    [[nodiscard]] headless_renderer make_msaa_renderer(
+      u32 msaaSampleCounts,
+      const anti_aliasing_settings &antiAliasing
+    ) {
+        headless_renderer created = {};
+        rhi::device_desc deviceDesc = null_device_desc(true);
+        deviceDesc.nullMsaaSampleCounts = msaaSampleCounts;
+        core::result<std::unique_ptr<rhi::device>> device = rhi::device::create(deviceDesc);
+        CONJURE_REQUIRE_OK(device);
+        created.device = std::move(device).value();
+        created.shaders = open_shaders(*created.device);
+        renderer_desc desc = headless_desc(*created.device, *created.shaders);
+        desc.antiAliasing = antiAliasing;
+        core::result<std::unique_ptr<renderer_type>> instance = renderer_type::create(desc);
+        CONJURE_REQUIRE_OK(instance);
+        created.instance = std::move(instance).value();
+        return created;
+    }
+
+    /// <summary>
+    /// One unit cube in front of a view into a new 32 x 32 target with depth of 'instance', so every frame runs
+    /// the multisampled passes and both resolves.
+    /// </summary>
+    void fill_cube_scene(renderer_type &instance, render_scene &scene) {
+        const mesh_asset cube = mesh_asset::unit_cube();
+        const gpu_mesh_id mesh = instance.upload_mesh(test_asset_id(1), cube);
+        const gpu_material_id material = instance.upload_material(test_asset_id(2), material_asset());
+        const render_target_id target = make_target(instance, math::uvec2(32, 32));
+        scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 4.0f), math::vec3(0.0f), target));
+        scene.meshes.push_back(instance_at(mesh, material, math::vec3(0.0f), cube.bounds()));
     }
 }
 
@@ -856,5 +898,205 @@ TEST_SUITE("renderer/failures") {
         std::unique_ptr<rhi::shader_library> shaders = open_shaders(*device);
         device->simulate_device_loss();
         CONJURE_CHECK_ERROR(renderer_type::create(headless_desc(*device, *shaders)), rhi::rhi_error::DEVICE_LOST);
+    }
+
+    TEST_CASE("failures - an MSAA sample count the device lacks renders the largest one below it, with one WARN") {
+        log_capture logs = {};
+        headless_renderer fixture = make_msaa_renderer(1u | 4u, anti_aliasing_settings{});
+        CHECK(fixture->supported_msaa_sample_counts() == (1u | 4u));
+        render_scene scene = {};
+        fill_cube_scene(*fixture, scene);
+
+        // 8x on a device with 1x and 4x only (a Vulkan device may guarantee no more): 4x, one WARN that lasts.
+        fixture->set_anti_aliasing(anti_aliasing_settings{.msaaSampleCount = 8});
+        for (u32 frame = 0; frame < 2; ++frame) {
+            CAPTURE(frame);
+            CONJURE_REQUIRE_OK(fixture->render(scene));
+            CHECK(fixture->stats().msaaSampleCount == 4);
+            CHECK(fixture->stats().executed("msaa_hdr_resolve"));
+            CHECK(warning_count(logs, "MSAA 8x was requested") == 1);
+        }
+        CHECK(fixture->anti_aliasing().msaaSampleCount == 8);   // the request, not what the device gave
+
+        // A frame that renders the requested count arms the WARN again.
+        fixture->set_anti_aliasing(anti_aliasing_settings{.msaaSampleCount = 4});
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().msaaSampleCount == 4);
+        CHECK(warning_count(logs, "was requested") == 1);
+        fixture->set_anti_aliasing(anti_aliasing_settings{.msaaSampleCount = 8});
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(warning_count(logs, "MSAA 8x was requested") == 2);
+
+        // 2x has no supported count below it but one sample; the fallback goes on, so no new WARN.
+        fixture->set_anti_aliasing(anti_aliasing_settings{.msaaSampleCount = 2});
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().msaaSampleCount == 1);
+        CHECK_FALSE(fixture->stats().executed("msaa_hdr_resolve"));
+        CHECK(warning_count(logs, "was requested") == 2);
+        CHECK(fixture->supported_msaa_sample_counts() == (1u | 4u));
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("failures - renderer_desc::antiAliasing with a count the device lacks creates without failing") {
+        log_capture logs = {};
+        // 4x on a device with 1x and 8x: nothing between 1 and 4 qualifies, so the renderer creates at one sample.
+        headless_renderer fixture = make_msaa_renderer(1u | 8u, anti_aliasing_settings{.msaaSampleCount = 4});
+        CHECK(fixture->desc().antiAliasing.msaaSampleCount == 4);
+        CHECK(fixture->anti_aliasing().msaaSampleCount == 4);
+        const u32 pipelinesAtCreate = graphics_pipelines_created(*fixture.device);
+        fixture.device->reset_null_stats();
+        core::result<std::unique_ptr<renderer_type>> plain = renderer_type::create(
+          headless_desc(*fixture.device, *fixture.shaders)
+        );
+        CONJURE_REQUIRE_OK(plain);
+        CHECK(graphics_pipelines_created(*fixture.device) == pipelinesAtCreate);   // no multisampled pipeline
+        plain.value().reset();
+
+        render_scene scene = {};
+        fill_cube_scene(*fixture, scene);
+        fixture.device->reset_null_stats();
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().msaaSampleCount == 1);
+        CHECK(graphics_pipelines_created(*fixture.device) == 0);
+        CHECK(warning_count(logs, "MSAA 4x was requested") == 1);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("failures - an MSAA pipeline the device refuses falls back with one ERROR and is never retried") {
+        log_capture logs = {};
+        logs.allow_errors();
+        headless_renderer fixture = make_msaa_renderer(rhi::MSAA_SAMPLE_COUNTS_ALL, anti_aliasing_settings{});
+        render_scene scene = {};
+        fill_cube_scene(*fixture, scene);
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        u32 requested = 1;
+        u32 fallback = 1;
+        SUBCASE("2x falls back to one sample") {
+            requested = 2;
+            fallback = 1;
+        }
+        SUBCASE("4x falls back to 2x in the same frame") {
+            requested = 4;
+            fallback = 2;
+        }
+        const std::string refusal = "MSAA " + std::to_string(requested) + "x is refused";
+
+        // The device refuses the first pipeline of the count, before the frame's command list opens.
+        fixture.device->inject_null_fault(rhi::null_fault::GRAPHICS_PIPELINE);
+        fixture->set_anti_aliasing(anti_aliasing_settings{.msaaSampleCount = requested});
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().msaaSampleCount == fallback);
+        CHECK(fixture->stats().viewsRendered == 1);
+        CHECK(error_count(logs, refusal) == 1);
+        CHECK(fixture->supported_msaa_sample_counts() == (rhi::MSAA_SAMPLE_COUNTS_ALL & ~requested));
+        CHECK(warning_count(logs, "was requested") == 1);
+
+        // Never retried: later frames ask the device for no pipeline and log nothing new.
+        fixture.device->reset_null_stats();
+        for (u32 frame = 0; frame < 2; ++frame) {
+            CAPTURE(frame);
+            CONJURE_REQUIRE_OK(fixture->render(scene));
+            CHECK(fixture->stats().msaaSampleCount == fallback);
+        }
+        CHECK(graphics_pipelines_created(*fixture.device) == 0);
+        CHECK(error_count(logs, refusal) == 1);
+
+        // Another count is still created and used, and asking for the refused one again falls back at once.
+        fixture->set_anti_aliasing(anti_aliasing_settings{.msaaSampleCount = 8});
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().msaaSampleCount == 8);
+        fixture.device->reset_null_stats();
+        fixture->set_anti_aliasing(anti_aliasing_settings{.msaaSampleCount = requested});
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().msaaSampleCount == fallback);
+        CHECK(graphics_pipelines_created(*fixture.device) == 0);
+        CHECK(error_count(logs, refusal) == 1);
+    }
+
+    TEST_CASE(
+      "failures - a refused multisampled target refuses its count and every lower one, with one ERROR, and the next "
+      "frame renders single-sample"
+    ) {
+        log_capture logs = {};
+        logs.allow_errors();
+        headless_renderer fixture = make_msaa_renderer(rhi::MSAA_SAMPLE_COUNTS_ALL, anti_aliasing_settings{});
+        render_scene scene = {};
+        fill_cube_scene(*fixture, scene);
+        // The multisampled textures each view creates (depth, normals, HDR); the createTexture calls the fault lets
+        // through first, so it refuses the first multisampled target of view 'refusedView'.
+        constexpr u32 MSAA_TARGETS_PER_VIEW = 3;
+        u32 refusedView = 0;
+        SUBCASE("one view") {
+            refusedView = 0;
+        }
+        SUBCASE("two views, the second one's target refused") {
+            scene.views.push_back(scene.views.front());
+            scene.views.back().target = make_target(*fixture, math::uvec2(32, 32));
+            refusedView = 1;
+        }
+
+        // Every transient of a 4x frame is pooled; single-sample frames then evict only the multisampled ones
+        // (TRANSIENT_MSAA_EVICTION_FRAMES), so the next 4x frame creates exactly its multisampled targets.
+        fixture->set_anti_aliasing(anti_aliasing_settings{.msaaSampleCount = 4});
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().msaaSampleCount == 4);
+        fixture->set_anti_aliasing(anti_aliasing_settings{});
+        for (u32 frame = 0; frame <= TRANSIENT_MSAA_EVICTION_FRAMES; ++frame) {
+            CONJURE_REQUIRE_OK(fixture->render(scene));
+        }
+        REQUIRE(logs.count(core::log_level::ERR) == 0);
+
+        fixture.device->reset_null_stats();
+        fixture.device->inject_null_fault(rhi::null_fault::TEXTURE, refusedView * MSAA_TARGETS_PER_VIEW);
+        fixture->set_anti_aliasing(anti_aliasing_settings{.msaaSampleCount = 4});
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().msaaSampleCount == 4);
+        CHECK(fixture->stats().viewsRendered == static_cast<u32>(scene.views.size()));
+        CHECK(fixture.device->null_stats()->texturesCreated == (refusedView + 1) * MSAA_TARGETS_PER_VIEW - 1);
+        const std::string refusal = "view " + std::to_string(refusedView) + ": a 4x multisampled target was refused";
+        CHECK(error_count(logs, "multisampled target was refused") == 1);
+        CHECK(error_count(logs, refusal) == 1);
+        CHECK(error_count(logs, "4 samples") == 1);   // the pool names the refused texture's sample count
+        CHECK(fixture->supported_msaa_sample_counts() == (rhi::MSAA_SAMPLE_COUNTS_ALL & ~6u));
+
+        // The next frames render single-sample, ask the device for no texture and log no new ERROR.
+        fixture.device->reset_null_stats();
+        for (u32 frame = 0; frame < 2; ++frame) {
+            CAPTURE(frame);
+            CONJURE_REQUIRE_OK(fixture->render(scene));
+            CHECK(fixture->stats().msaaSampleCount == 1);
+            CHECK_FALSE(fixture->stats().executed("msaa_hdr_resolve"));
+        }
+        CHECK(fixture.device->null_stats()->texturesCreated == 0);
+        CHECK(error_count(logs, "multisampled target was refused") == 1);
+        CHECK(warning_count(logs, "MSAA 4x was requested") == 1);
+
+        // A count above the refused ones is still created and used.
+        fixture->set_anti_aliasing(anti_aliasing_settings{.msaaSampleCount = 8});
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().msaaSampleCount == 8);
+        CHECK(error_count(logs, "multisampled target was refused") == 1);
+    }
+
+    TEST_CASE("failures - an MSAA pipeline refused at create fails creation with PIPELINE_CREATION_FAILED") {
+        log_capture logs = {};
+        logs.allow_errors();
+        std::unique_ptr<rhi::device> device = make_device();
+        std::unique_ptr<rhi::shader_library> shaders = open_shaders(*device);
+        renderer_desc desc = headless_desc(*device, *shaders);
+        u32 singleSamplePipelines = 0;
+        {
+            core::result<std::unique_ptr<renderer_type>> plain = renderer_type::create(desc);
+            CONJURE_REQUIRE_OK(plain);
+            singleSamplePipelines = graphics_pipelines_created(*device);
+        }
+        REQUIRE(singleSamplePipelines > 0);
+
+        // The configured count's pipelines are created at create (R7): the first one refused fails it.
+        device->inject_null_fault(rhi::null_fault::GRAPHICS_PIPELINE, singleSamplePipelines);
+        desc.antiAliasing = anti_aliasing_settings{.msaaSampleCount = 4};
+        const core::result<std::unique_ptr<renderer_type>> refused = renderer_type::create(desc);
+        CONJURE_CHECK_ERROR(refused, renderer_error::PIPELINE_CREATION_FAILED);
+        CHECK(refused.get_error().message().find("at 4 samples") != std::string::npos);
     }
 }

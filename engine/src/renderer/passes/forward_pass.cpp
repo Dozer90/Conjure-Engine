@@ -4,7 +4,8 @@
 
 // Forward shading (docs/design/02_renderer.md R1, 3.3): the opaque pass creates the HDR target and
 // draws the opaque and masked batches with an Equal depth test against the prepass; the blended
-// pass draws the blended batches back to front with depth writes off.
+// pass draws the blended batches back to front with depth writes off. Under MSAA both draw into the
+// multisampled HDR and depth (the Equal test runs per sample) with the pipelines of the view's count.
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -20,19 +21,12 @@ const char *forward_pass::name() const noexcept {
 }
 
 void forward_pass::setup(pass_builder &builder) {
-    if (mShared.graph.hdr == INVALID_GRAPH_RESOURCE) {
-        graph_texture_desc hdr = {};
-        hdr.width = mShared.view->targetSize.x;
-        hdr.height = mShared.view->targetSize.y;
-        hdr.format = rhi::texture_format::RGBA16_FLOAT;
-        hdr.isRenderTarget = true;
-        hdr.debugName = "hdr";
-        mShared.graph.hdr = builder.create_texture(hdr);
-    }
+    const graph_resource colour = mShared.scene_colour_attachment(builder);
+    const graph_resource depth = mShared.scene_depth_attachment(builder);
     builder.read(mShared.graph.instances);
     builder.read(mShared.graph.lights);
     builder.read(mShared.graph.shadowTiles);
-    builder.read(mShared.graph.depth);
+    builder.read(depth);
     if (mShared.view->localLightCount > 0) {
         builder.read(mShared.graph.tileLists);
     }
@@ -44,8 +38,8 @@ void forward_pass::setup(pass_builder &builder) {
         builder.read(mShared.graph.aoBlurred);
         builder.read(mShared.graph.aoDepthHalf);
     }
-    builder.colour_target(mShared.graph.hdr, 0);
-    builder.depth_target(mShared.graph.depth);
+    builder.colour_target(colour, 0);
+    builder.depth_target(depth);
 }
 
 void forward_pass::execute(pass_context &context) {

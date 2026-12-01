@@ -1,11 +1,14 @@
 #include "renderer/passes/passes.h"
 
+#include "conjure/core/assert.h"
+
 #include <nvrhi/utils.h>
 
 #include <algorithm>
 
 // Helpers every pass uses: viewport state, the cached binding sets of the mesh and fullscreen
-// layouts, lazy clears and the mesh region draw loop.
+// layouts, lazy clears, the scene attachments (single-sample, or multisampled under MSAA) and the mesh
+// region draw loop.
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -141,6 +144,90 @@ void pass_shared::clear_targets_once(
     }
 }
 
+graph_texture_desc pass_shared::target_desc(
+  rhi::texture_format format,
+  u32 sampleCount,
+  const char *debugName
+) const noexcept {
+    graph_texture_desc desc = {};
+    desc.width = view->targetSize.x;
+    desc.height = view->targetSize.y;
+    desc.sampleCount = sampleCount;
+    desc.format = format;
+    desc.isRenderTarget = true;
+    desc.debugName = debugName;
+    return desc;
+}
+
+nvrhi::IGraphicsPipeline *pass_shared::graphics_pipeline(
+  graphics_variant variant,
+  bool doubleSided,
+  u32 sampleCount
+) const noexcept {
+    nvrhi::IGraphicsPipeline *pipeline = pipelines->graphics(variant, doubleSided, sampleCount);
+    CONJURE_ASSERT(
+      pipeline != nullptr,
+      "{} has no pipeline at {} samples: the frame's MSAA sample count was not settled",
+      to_string(variant),
+      sampleCount
+    );
+    return pipeline;
+}
+
+graph_resource pass_shared::scene_colour_attachment(pass_builder &builder) {
+    if (multisampled()) {
+        if (graph.msaaHdr == INVALID_GRAPH_RESOURCE) {
+            graph.msaaHdr = builder.create_texture(
+              target_desc(rhi::texture_format::RGBA16_FLOAT, view->msaaSampleCount, "msaa_hdr")
+            );
+        }
+        return graph.msaaHdr;
+    }
+    if (graph.hdr == INVALID_GRAPH_RESOURCE) {
+        graph.hdr = builder.create_texture(target_desc(rhi::texture_format::RGBA16_FLOAT, 1, "hdr"));
+    }
+    return graph.hdr;
+}
+
+graph_resource pass_shared::scene_depth_attachment(pass_builder &builder) {
+    if (multisampled()) {
+        if (graph.msaaDepth == INVALID_GRAPH_RESOURCE) {
+            graph.msaaDepth = builder.create_texture(
+              target_desc(rhi::texture_format::D32_FLOAT, view->msaaSampleCount, "msaa_depth")
+            );
+        }
+        return graph.msaaDepth;
+    }
+    if (graph.depth == INVALID_GRAPH_RESOURCE) {
+        graph.depth = builder.create_texture(target_desc(rhi::texture_format::D32_FLOAT, 1, "depth"));
+    }
+    return graph.depth;
+}
+
+graph_resource pass_shared::normals_attachment(pass_builder &builder) {
+    if (multisampled()) {
+        if (graph.msaaNormals == INVALID_GRAPH_RESOURCE) {
+            graph.msaaNormals = builder.create_texture(
+              target_desc(rhi::texture_format::RG16_SNORM, view->msaaSampleCount, "msaa_normals")
+            );
+        }
+        return graph.msaaNormals;
+    }
+    if (graph.viewNormals == INVALID_GRAPH_RESOURCE) {
+        graph.viewNormals = builder.create_texture(target_desc(rhi::texture_format::RG16_SNORM, 1, "view_normals"));
+    }
+    return graph.viewNormals;
+}
+
+graph_resource pass_shared::ldr_output(pass_builder &builder) {
+    if (graph.ldrIsTarget) {
+        graph.ldr = graph.target;
+        return graph.ldr;
+    }
+    graph.ldr = builder.create_texture(target_desc(rhi::texture_format::RGBA8_SRGB, 1, "ldr"));
+    return graph.ldr;
+}
+
 void conjure::renderer::draw_mesh_region(
   pass_context &context,
   const pass_shared &shared,
@@ -153,6 +240,8 @@ void conjure::renderer::draw_mesh_region(
 ) {
     nvrhi::ICommandList &commandList = context.command_list();
     render_stats &stats = context.stats();
+    // Shadow maps are single-sample; the prepass and forward passes draw into the view's (multisampled) targets.
+    const u32 sampleCount = kind == mesh_pass_kind::SHADOW ? 1u : shared.view->msaaSampleCount;
     for (usize index = 0; index < region.batches.size(); ++index) {
         const draw_batch &batch = region.batches[index];
         const gpu_mesh *mesh = region.meshes[index];
@@ -199,7 +288,10 @@ void conjure::renderer::draw_mesh_region(
         }
 
         nvrhi::GraphicsState state = {};
-        state.pipeline = shared.pipelines->graphics(variant, batch.doubleSided);
+        state.pipeline = shared.graphics_pipeline(variant, batch.doubleSided, sampleCount);
+        if (state.pipeline == nullptr) {
+            continue;
+        }
         state.framebuffer = framebuffer;
         state.viewport = viewport;
         state.addBindingSet(viewSet);

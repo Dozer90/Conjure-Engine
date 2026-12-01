@@ -1,7 +1,7 @@
 #include "renderer/passes/passes.h"
 
 // Debug lines (docs/design/02_renderer.md 3.10): the depth-tested list then the overlay list, two
-// draws from one vertex buffer uploaded per frame.
+// draws from one vertex buffer uploaded per frame, into the view's HDR and depth (multisampled under MSAA).
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -17,26 +17,10 @@ const char *debug_draw_pass::name() const noexcept {
 
 void debug_draw_pass::setup(pass_builder &builder) {
     builder.read(mShared.graph.debugVertices);
-    if (mShared.graph.hdr == INVALID_GRAPH_RESOURCE) {
-        graph_texture_desc hdr = {};
-        hdr.width = mShared.view->targetSize.x;
-        hdr.height = mShared.view->targetSize.y;
-        hdr.format = rhi::texture_format::RGBA16_FLOAT;
-        hdr.isRenderTarget = true;
-        hdr.debugName = "hdr";
-        mShared.graph.hdr = builder.create_texture(hdr);
-    }
-    if (mShared.graph.depth == INVALID_GRAPH_RESOURCE) {
-        graph_texture_desc depth = {};
-        depth.width = mShared.view->targetSize.x;
-        depth.height = mShared.view->targetSize.y;
-        depth.format = rhi::texture_format::D32_FLOAT;
-        depth.isRenderTarget = true;
-        depth.debugName = "depth";
-        mShared.graph.depth = builder.create_texture(depth);
-    }
-    builder.colour_target(mShared.graph.hdr, 0);
-    builder.depth_target(mShared.graph.depth);
+    const graph_resource colour = mShared.scene_colour_attachment(builder);
+    const graph_resource depth = mShared.scene_depth_attachment(builder);
+    builder.colour_target(colour, 0);
+    builder.depth_target(depth);
 }
 
 void debug_draw_pass::execute(pass_context &context) {
@@ -52,12 +36,17 @@ void debug_draw_pass::execute(pass_context &context) {
     const u32 depthTested = mShared.view->debugDepthTestedVertices;
     const u32 overlay = mShared.view->debugOverlayVertices;
     const nvrhi::ViewportState viewport = mShared.viewport_state();
+    const u32 sampleCount = mShared.view->msaaSampleCount;
     const auto drawLines = [&](graphics_variant variant, u32 first, u32 count) {
         if (count < 2) {
             return;
         }
+        nvrhi::IGraphicsPipeline *pipeline = mShared.graphics_pipeline(variant, false, sampleCount);
+        if (pipeline == nullptr) {
+            return;
+        }
         nvrhi::GraphicsState state = {};
-        state.pipeline = mShared.pipelines->graphics(variant);
+        state.pipeline = pipeline;
         state.framebuffer = framebuffer;
         state.viewport = viewport;
         state.addBindingSet(set);

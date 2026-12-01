@@ -507,6 +507,28 @@ TEST_SUITE("rhi/null_device") {
         CHECK(stats_of(*created).computePipelinesCreated == 1);
     }
 
+    TEST_CASE("null_device - an armed texture fault lets the counted calls through and refuses one") {
+        log_capture logs = {};
+        logs.allow_errors();
+        const std::unique_ptr<device> created = make_null_device();
+        nvrhi::IDevice &native = *created->native_device();
+
+        created->inject_null_fault(null_fault::TEXTURE, 1);
+        // Neither a call refused for its own reason nor a staging texture counts.
+        CHECK(native.createTexture(colour_texture_desc(0, 8)) == nullptr);
+        CHECK(native.createStagingTexture(colour_texture_desc(8, 8), nvrhi::CpuAccessMode::Read) != nullptr);
+        CHECK(native.createTexture(colour_texture_desc(8, 8)) != nullptr);
+        CHECK(native.createTexture(colour_texture_desc(8, 8)) == nullptr);
+        // Disarmed by the refusal.
+        CHECK(native.createTexture(colour_texture_desc(8, 8)) != nullptr);
+
+        CHECK(logs.count(core::log_level::ERR) == 2);
+        CHECK(logs.contains(core::log_level::ERR, "createTexture: refused by the injected null_fault::TEXTURE"));
+        CHECK_FALSE(created->is_lost());
+        CHECK(stats_of(*created).texturesCreated == 2);
+        CHECK(stats_of(*created).stagingTexturesCreated == 1);
+    }
+
     TEST_CASE("null_device - arming a fault replaces the armed one and the count applies to every fault") {
         log_capture logs = {};
         logs.allow_errors();

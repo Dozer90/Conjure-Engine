@@ -122,6 +122,10 @@ nvrhi::TextureHandle null_device::createTexture(const nvrhi::TextureDesc &d) {
         report_error("createTexture: a texture needs a non-zero size and a known format");
         return nullptr;
     }
+    if (consume_fault(null_fault::TEXTURE)) {
+        report_error("createTexture: refused by the injected null_fault::TEXTURE");
+        return nullptr;
+    }
     record([](null_device_stats &stats) {
         ++stats.texturesCreated;
     });

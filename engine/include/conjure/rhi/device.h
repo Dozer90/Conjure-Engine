@@ -33,7 +33,9 @@ namespace conjure::rhi {
     /// or advances the back-buffer index, the way a real swapchain refuses without device loss.
     /// GRAPHICS_PIPELINE makes the next createGraphicsPipeline return null and report an error, the way a
     /// driver refuses a pipeline, without marking the device lost (a call the null device refuses for a
-    /// missing vertex shader does not count).
+    /// missing vertex shader does not count). TEXTURE does the same to the next createTexture, the way a device
+    /// out of memory refuses a texture (a call refused for a zero size or an unknown format does not count, nor
+    /// do staging textures or handles for native textures).
     /// </summary>
     enum class null_fault : u8 {
         NONE = 0,
@@ -41,7 +43,8 @@ namespace conjure::rhi {
         PRESENT,
         ACQUIRE_OUT_OF_DATE,
         PRESENT_FAILED,
-        GRAPHICS_PIPELINE
+        GRAPHICS_PIPELINE,
+        TEXTURE
     };
 
     struct device_desc {

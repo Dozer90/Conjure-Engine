@@ -23,10 +23,10 @@
 //
 // anti_aliasing_settings is the exception: its layout (a u32, a u8, three padding bytes, an f32) is pinned
 // for the scripting record of the same values the anti-aliasing design adds (lane L5), so one C# struct can
-// mirror both, and reordering it would not make it smaller. It is meant to be renderer state
-// (renderer_desc::antiAliasing and renderer::set_anti_aliasing, which the renderer's frame wiring, lane L4,
-// adds); no renderer reads it yet. It is not a render_settings_group, has no member in render_settings and no
-// project.json "rendering.defaults" key, and the reader and writers below do not know it.
+// mirror both, and reordering it would not make it smaller. It is renderer state: renderer_desc::antiAliasing
+// gives it at create, renderer::set_anti_aliasing changes it, and renderer::render reads it every frame (step 0).
+// It is not a render_settings_group, has no member in render_settings and no project.json "rendering.defaults"
+// key, and the reader and writers below do not know it.
 
 namespace conjure::renderer {
 
@@ -53,7 +53,7 @@ namespace conjure::renderer {
 
     /// <summary>
     /// The edge filter to run on the tonemapped image of every view that post-processes (anti_aliasing_settings
-    /// ::post), once the renderer takes the settings (anti-aliasing lane L4).
+    /// ::post).
     /// </summary>
     enum class post_anti_aliasing : u8 {
         NONE = 0,
@@ -153,8 +153,7 @@ namespace conjure::renderer {
     /// Anti-aliasing settings for every view the renderer draws: msaaSampleCount is the sample count of the HDR,
     /// depth and normal targets; post is the filter for the tonemapped image before the screen sprites (views
     /// without post-processing skip it). The two are independent: either, both or neither can be on. 12 bytes,
-    /// align 4: msaaSampleCount at 0, post at 4, three padding bytes, fxaaSubpixel at 8. Nothing renders with
-    /// them until the renderer takes them (anti-aliasing lane L4).
+    /// align 4: msaaSampleCount at 0, post at 4, three padding bytes, fxaaSubpixel at 8.
     /// </summary>
     struct anti_aliasing_settings {
         u32 msaaSampleCount = 1;                        // 1 (off), 2, 4 or 8; the device may lower it [1, 8]

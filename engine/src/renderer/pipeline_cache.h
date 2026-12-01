@@ -26,9 +26,9 @@
 //   per format too; renderer::create builds the swapchain's.
 // - Multisampled pipelines: ensure_sample_count(n) creates, for one MSAA sample count, the variants that
 //   draw into the multisampled targets (is_multisampled_variant), both cull modes of the mesh ones:
-//   multisampled_pipeline_count() pipelines per count. The renderer is to create its configured count at
-//   create and any other count before a frame's command list opens (anti-aliasing design 2.2 decision 3);
-//   nothing calls ensure_sample_count until the frame wiring (lane L4) does.
+//   multisampled_pipeline_count() pipelines per count. renderer::create creates its configured count (a refusal
+//   fails create, R7) and step 0 of renderer::render any other count, before the frame's command list opens
+//   (anti-aliasing design 2.2 decision 3); a count refused there is never asked for again.
 //
 // The cache names no shader blob of its own (R18, code sweep F395): every variant maps to one program
 // of shader_asset's built-in table (program_of), the blits to blit_program() and encoding_blit_program(),

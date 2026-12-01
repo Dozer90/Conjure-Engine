@@ -1,7 +1,10 @@
 #include "renderer/passes/passes.h"
 
 // Tonemap (docs/design/02_renderer.md R11, 3.8): HDR (plus bloom and the exposure state) into the
-// LDR target, which is the view's target itself when that is RGBA8_SRGB and a transient otherwise.
+// LDR target, which is the view's target itself when that is RGBA8_SRGB and a transient otherwise. With
+// FXAA it writes the transient ldr_scene (RGBA8_SRGB) instead, which the fxaa pass filters into the LDR
+// target. The HDR it reads is always single-sample: under MSAA, msaa_hdr_resolve wrote it, and with no
+// scene pass at all this pass creates and clears it as without MSAA.
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -18,13 +21,7 @@ const char *tonemap_pass::name() const noexcept {
 void tonemap_pass::setup(pass_builder &builder) {
     if (mShared.graph.hdr == INVALID_GRAPH_RESOURCE) {
         // Nothing rendered into HDR: a cleared target still needs tonemapping to a defined colour.
-        graph_texture_desc hdr = {};
-        hdr.width = mShared.view->targetSize.x;
-        hdr.height = mShared.view->targetSize.y;
-        hdr.format = rhi::texture_format::RGBA16_FLOAT;
-        hdr.isRenderTarget = true;
-        hdr.debugName = "hdr";
-        mShared.graph.hdr = builder.create_texture(hdr);
+        mShared.graph.hdr = builder.create_texture(mShared.target_desc(rhi::texture_format::RGBA16_FLOAT, 1, "hdr"));
         builder.write(mShared.graph.hdr);
     }
     builder.read(mShared.graph.hdr);
@@ -34,18 +31,14 @@ void tonemap_pass::setup(pass_builder &builder) {
     if (mShared.view->autoExposure) {
         builder.read(mShared.graph.exposureState);
     }
-    if (mShared.graph.ldrIsTarget) {
-        mShared.graph.ldr = mShared.graph.target;
-    } else {
-        graph_texture_desc ldr = {};
-        ldr.width = mShared.view->targetSize.x;
-        ldr.height = mShared.view->targetSize.y;
-        ldr.format = rhi::texture_format::RGBA8_SRGB;
-        ldr.isRenderTarget = true;
-        ldr.debugName = "ldr";
-        mShared.graph.ldr = builder.create_texture(ldr);
+    if (mShared.view->fxaa) {
+        mShared.graph.ldrScene = builder.create_texture(
+          mShared.target_desc(rhi::texture_format::RGBA8_SRGB, 1, "ldr_scene")
+        );
+        builder.colour_target(mShared.graph.ldrScene, 0);
+        return;
     }
-    builder.colour_target(mShared.graph.ldr, 0);
+    builder.colour_target(mShared.ldr_output(builder), 0);
 }
 
 void tonemap_pass::execute(pass_context &context) {

@@ -17,7 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`anti_aliasing_settings`](render-settings/anti-aliasing-settings.md) | Anti-aliasing settings for every view the renderer draws: <code>msaaSampleCount</code> is the sample count of the HDR, depth and normal targets; post is the filter for the tonemapped image before the screen sprites (views without post-processing skip it). The two are independent: either, both or neither can be on. 12 bytes, align 4: <code>msaaSampleCount</code> at 0, post at 4, three padding bytes, <code>fxaaSubpixel</code> at 8. Nothing renders with them until the renderer takes them (anti-aliasing lane L4). |
+| [`anti_aliasing_settings`](render-settings/anti-aliasing-settings.md) | Anti-aliasing settings for every view the renderer draws: <code>msaaSampleCount</code> is the sample count of the HDR, depth and normal targets; post is the filter for the tonemapped image before the screen sprites (views without post-processing skip it). The two are independent: either, both or neither can be on. 12 bytes, align 4: <code>msaaSampleCount</code> at 0, post at 4, three padding bytes, <code>fxaaSubpixel</code> at 8. |
 | [`environment_settings`](render-settings/environment-settings.md) | The image-based lighting environment of the scene. |
 | [`post_process_settings`](render-settings/post-process-settings.md) | HDR chain settings: exposure, bloom and the tonemap operator. 36 bytes. |
 | [`render_settings`](render-settings/render-settings.md) | What the project and scene layers resolve, one member per <code><a href="render-settings.html#symbol-render-settings-group">render_settings_group</a></code> (80 bytes). Not <code><a href="../engine/engine-config/engine-config.html">engine_config</a>.h</code>&#x27;s <code><a href="../engine/engine-config/rendering-settings.html">rendering_settings</a></code>, which holds the backend and validation choices. |
@@ -64,7 +64,7 @@ enum class post_anti_aliasing : u8 {
 };
 ```
 
-The edge filter to run on the tonemapped image of every view that post-processes (<code>anti_aliasing_settings::post</code>), once the renderer takes the settings (anti-aliasing lane L4).
+The edge filter to run on the tonemapped image of every view that post-processes (<code>anti_aliasing_settings::post</code>).
 
 ### `render_settings_group` {#symbol-render-settings-group}
 
