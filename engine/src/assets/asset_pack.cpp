@@ -427,7 +427,11 @@ core::result<void> pack_reader::read_range(u64 offset, std::span<std::byte> out)
         if (!range_fits(offset, out.size(), mBuffer.size())) {
             return corrupt("read past the end of the pack buffer");
         }
-        std::memcpy(out.data(), mBuffer.data() + offset, out.size());
+        // An empty span (the body of an empty pack, an empty payload) may have a null data(), and
+        // memcpy with a null pointer is undefined even for zero bytes.
+        if (!out.empty()) {
+            std::memcpy(out.data(), mBuffer.data() + offset, out.size());
+        }
         return core::status::success();
     }
     core::result<usize> read = mFile->read_at(offset, out);

@@ -5,6 +5,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/vfs/memory_file_system.h"
 
+#include <array>
 #include <cstddef>
 #include <span>
 #include <string>
@@ -212,6 +213,32 @@ TEST_SUITE("assets/asset_pack") {
         CONJURE_REQUIRE_OK(reader.open_bytes(bytes));
         CHECK(reader.toc().empty());
         CHECK(reader.find(test_id(1)) == nullptr);
+    }
+
+    TEST_CASE("regression - linux sanitize: an entry with an empty payload reads back from memory and from a file") {
+        // An empty payload is an empty destination span whose data() is null: copying its zero bytes
+        // with memcpy was undefined behaviour that UBSan reports.
+        pack_writer writer = {};
+        CONJURE_REQUIRE_OK(writer.add(make_test_blob(test_id(1), ""), "assets://empty.ta"));
+        pack_stats stats = {};
+        std::vector<std::byte> bytes = writer.build(stats);
+        core::vfs::memory_file_system fileSystem = {};
+        CONJURE_REQUIRE_OK(writer.write(fileSystem, "out/empty.cpak"));
+
+        pack_reader fromBytes = {};
+        CONJURE_REQUIRE_OK(fromBytes.open_bytes(std::move(bytes)));
+        pack_reader fromFile = {};
+        CONJURE_REQUIRE_OK(fromFile.open(fileSystem, "out/empty.cpak"));
+        const std::array<const pack_reader *, 2> readers = {&fromBytes, &fromFile};
+        for (const pack_reader *reader : readers) {
+            const pack_toc_entry *entry = reader->find(test_id(1));
+            REQUIRE(entry != nullptr);
+            CHECK(entry->blobSize == 0);
+            core::result<cooked_blob> blob = reader->read(*entry);
+            CONJURE_REQUIRE_OK(blob);
+            CHECK(blob.value().payload.empty());
+            CHECK(blob.value().header.id == test_id(1));
+        }
     }
 
     TEST_CASE("pack_writer - the manifest lists every entry sorted by uuid with its fields") {
