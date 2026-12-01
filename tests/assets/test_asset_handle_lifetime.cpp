@@ -15,6 +15,22 @@ using namespace conjure;
 using namespace conjure::assets;
 using namespace conjure::assets::testing;
 
+namespace {
+    /// <summary>
+    /// Stack storage for a handle whose destructor must never run (its slot dies first). A union
+    /// neither constructs nor destroys its member; the case constructs it with std::construct_at.
+    /// </summary>
+    union never_destroyed_handle {
+        asset_handle handle;
+
+        never_destroyed_handle() noexcept {}
+        ~never_destroyed_handle() {}
+
+        never_destroyed_handle(const never_destroyed_handle &) = delete;
+        never_destroyed_handle &operator=(const never_destroyed_handle &) = delete;
+    };
+}
+
 TEST_SUITE("assets/asset_handle_lifetime") {
 
     TEST_CASE("asset_handle - default is unbound, terminal and reports no asset") {
@@ -132,8 +148,9 @@ TEST_SUITE("assets/asset_handle_lifetime") {
         desc.jobs = &jobs;
         desc.source = std::make_unique<memory_asset_source>();
         auto manager = std::make_unique<asset_manager>(std::move(desc));
-        auto escaped = std::make_unique<asset_handle>(manager->make_handle(test_id(4)));
-        REQUIRE(escaped->is_bound());
+        never_destroyed_handle escaped = {};
+        std::construct_at(&escaped.handle, manager->make_handle(test_id(4)));
+        REQUIRE(escaped.handle.is_bound());
 
         {
             conjure::testing::expect_assert guard = {};
@@ -144,8 +161,7 @@ TEST_SUITE("assets/asset_handle_lifetime") {
         CHECK(logs.contains(core::log_level::ERR, "live asset_handle"));
 
         // The slot the handle points at died with the manager: running its destructor would touch
-        // freed memory, so this programmer-error simulation deliberately leaks the one handle.
-        static_cast<void>(escaped.release());
+        // freed memory, so 'escaped' ends its scope without it (and without a heap block to leak).
         jobs.stop();
     }
 }
