@@ -928,7 +928,10 @@ TEST_SUITE("core/job_system") {
         gate blocker = {};
         std::atomic<int> ran = 0;
 
-        static_cast<void>(fixture->schedule(blocker.job()));
+        // The gate's handle is kept and waited for: the fence does not cover the gate, and this thread can run
+        // the two queued jobs itself while the worker is still in the gate reading 'blocker' (regression - linux
+        // sanitize: stack-use-after-scope of the gate once the case returned).
+        const job_handle blockerHandle = fixture->schedule(blocker.job());
         REQUIRE(testing::spin_until([&blocker] { return blocker.entered.load(); }));
 
         std::vector<std::function<void()>> jobs = {};
@@ -949,6 +952,7 @@ TEST_SUITE("core/job_system") {
         fixture->wait(fence);
         CHECK(ran.load() == 5);
         CHECK(fence.is_complete());
+        fixture->wait(blockerHandle);
     }
 
     TEST_CASE("job_system - a fenced batch scheduled from inside a job can be waited for there [parallel]") {
@@ -980,7 +984,8 @@ TEST_SUITE("core/job_system") {
         gate blocker = {};
         std::atomic<int> ran = 0;
 
-        static_cast<void>(fixture->schedule(blocker.job()));
+        // Kept and waited for, as in the fenced case above: the batch's handle does not cover the gate.
+        const job_handle blockerHandle = fixture->schedule(blocker.job());
         REQUIRE(testing::spin_until([&blocker] { return blocker.entered.load(); }));
 
         std::vector<std::function<void()>> jobs = {};
@@ -1000,6 +1005,7 @@ TEST_SUITE("core/job_system") {
         fixture->wait(handle);
         CHECK(ran.load() == 5);
         CHECK(handle.is_complete());
+        fixture->wait(blockerHandle);
     }
 
     /*-----------------------------------------------------------------------*/
