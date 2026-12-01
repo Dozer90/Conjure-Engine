@@ -32,14 +32,16 @@
 // engine_context::renderDefaults, also when rendering is disabled), the renderer over the device, swapchain and
 // shader library (RENDERER_INIT_FAILED), renderer::register_asset_types, the renderer component types registered
 // into the ECS (even when rendering is disabled, so scenes with cameras still load) and the asset event
-// subscription that drives upload_* (LOADED / RELOADED) and release_* (UNLOADED).
+// subscription that drives upload_* (LOADED / RELOADED) and release_* (UNLOADED), and the debug drawer, published
+// as engine_context::debugDraw (not in Distribution builds; cleared at shutdown).
 // Owns the two systems the renderer cannot own because it has no ecs dependency:
 //   engine.render_sync (SYNC, MAIN_THREAD | RUNS_WHILE_PAUSED): ticks the timed debug draw;
 //   engine.render_extract (EXTRACT, MAIN_THREAD | RUNS_WHILE_PAUSED): cameras (with their post_process
 //     overrides) -> views, the project defaults with the per-group winners of the render_settings components ->
 //     the scene's settings groups, mesh renderers -> instances (render_world_transform, R3), lights, sprites,
-//     the environment and the debug draw buffer into the write render_scene the frame loop obtained from
-//     begin_extract().
+//     the environment and the debug draw buffer (debug text expanded against the main camera's view: the window's
+//     framebuffer height, 720 pixels while that is 0, and its monitor's UI scale) into the write render_scene the
+//     frame loop obtained from begin_extract().
 // The editor (engine_config::editor) owns its window: no scene camera is presented to the swapchain, where its
 // picture would sit behind the panels (04_editor.md 3.10), and the back buffer is cleared every frame
 // (04_editor.md 3.14, code sweep F374). The runtime presents its cameras and clears nothing, as before.

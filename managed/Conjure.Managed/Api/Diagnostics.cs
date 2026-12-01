@@ -148,10 +148,17 @@ public static unsafe class Diagnostics
     }
 
     /// <summary>
-    /// Debug drawing in world space; 'seconds' of 0 means this frame only. Colours are packed RGBA8.
+    /// Debug drawing in world space through the engine's debug lines; 'seconds' of 0 means this frame only, a
+    /// positive value keeps the shape for that long. Colours are packed RGBA8. Every call is validated (an
+    /// invalid argument throws) and then drawn in Debug and Development builds, the editor included, when a
+    /// renderer runs; it is a silent no-op in Distribution and without a renderer (rendering disabled or
+    /// compiled out).
     /// </summary>
     public static class Draw
     {
+        /// <summary>
+        /// A line from a to b, hidden behind geometry. Silent no-op in Distribution and without a renderer.
+        /// </summary>
         public static void Line(Vector3 a, Vector3 b, Color color, float seconds = 0.0f)
         {
             NativeApi* api = NativeBridge.RequireApi();
@@ -159,6 +166,10 @@ public static unsafe class Diagnostics
             NativeCheck.ThrowIfFailed(api->DiagnosticsDrawLine(&a, &b, Pack(color), seconds), NativeFunction.DiagnosticsDrawLine);
         }
 
+        /// <summary>
+        /// The twelve edges of a box of halfExtents around center, rotated by rotation, hidden behind geometry.
+        /// Silent no-op in Distribution and without a renderer.
+        /// </summary>
         public static void Box(Vector3 center, Vector3 halfExtents, Quaternion rotation, Color color, float seconds = 0.0f)
         {
             NativeApi* api = NativeBridge.RequireApi();
@@ -168,6 +179,10 @@ public static unsafe class Diagnostics
                 NativeFunction.DiagnosticsDrawBox);
         }
 
+        /// <summary>
+        /// Three great circles of a sphere (radius finite and at least 0), hidden behind geometry. Silent no-op in
+        /// Distribution and without a renderer.
+        /// </summary>
         public static void Sphere(Vector3 center, float radius, Color color, float seconds = 0.0f)
         {
             NativeApi* api = NativeBridge.RequireApi();
@@ -177,6 +192,17 @@ public static unsafe class Diagnostics
                 NativeFunction.DiagnosticsDrawSphere);
         }
 
+        /// <summary>
+        /// Debug text drawn as lines of a small built-in stroke font, facing the main camera and drawn on top of
+        /// the scene: each line centred horizontally on position with the first baseline through it, a new line
+        /// below for each '\n'. It is 14 pixels high times the monitor's UI scale (21 at 150 %) at any distance,
+        /// measured against the window's height: a picture smaller than the window, such as the editor's Game
+        /// panel, shows it smaller in proportion, and the editor's Scene view shows it facing the main camera, not
+        /// the Scene view's own. Printable ASCII only: lowercase is drawn as uppercase and any other character as
+        /// '?'. Text over 1024 UTF-8 bytes is cut. Text at or behind the main camera is not drawn; this-frame text
+        /// while no enabled camera exists, and text beyond 64 KiB of queued text, is dropped. Silent no-op in
+        /// Distribution and without a renderer.
+        /// </summary>
         public static void Text(Vector3 position, string text, Color color, float seconds = 0.0f)
         {
             NativeApi* api = NativeBridge.RequireApi();

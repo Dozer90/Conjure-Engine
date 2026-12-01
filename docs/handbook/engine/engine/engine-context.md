@@ -51,6 +51,12 @@ class audio_engine;
 class component_registry;
 ```
 
+### `debug_draw` {#symbol-debug-draw}
+
+```cpp
+class debug_draw;
+```
+
 ### `device` {#symbol-device}
 
 ```cpp

@@ -15,11 +15,13 @@
 #endif
 
 #include <array>
+#include <limits>
 #include <string>
 #include <vector>
 
 // diagnostics_* (docs/design/15_bindings.md 10, B14): checks land in the registry with the frame index, the
-// last-error protocol, debug drawing with and without a drawer, the frame stats block and the counters.
+// last-error protocol, debug drawing with and without a drawer (text included, wave 3 GAP-CSHARP 2.5), the frame
+// stats block and the counters.
 
 using namespace conjure;
 using namespace conjure::bindings;
@@ -177,6 +179,93 @@ TEST_SUITE("bindings/diagnostics_bindings") {
         REQUIRE(frame.depth_tested().size() == 48);
         CHECK(frame.depth_tested()[0].position.x == doctest::Approx(-0.5f));
         CHECK(frame.depth_tested()[24].position.x == doctest::Approx(4.5f));
+        fixture.context.debugDraw = nullptr;
+        fixture.fill();
+    }
+
+    TEST_CASE("regression - code sweep W3-CS-L5 draw_text draws the text through the drawer") {
+        // diagnostics_draw_text used to validate and count the call and draw nothing.
+        bare_fixture fixture = {};
+        renderer::debug_draw drawer = {};
+        fixture.context.debugDraw = &drawer;
+        fixture.fill();
+        conjure_native_api &api = fixture.api();
+        const conjure_vec3 position = {1.0f, 2.0f, 0.0f};
+        const utf8_argument label = utf8("hp 10\nok");
+        const renderer::debug_text_view view =
+          camera_text_view(math::vec3(0.0f, 0.0f, 10.0f), renderer::camera(), 720.0f, 1.0f);
+
+        // What the drawer itself draws for the same call: OVERLAY, the unpacked colour, the same anchor.
+        renderer::debug_draw reference = {};
+        reference.text(math::vec3(1.0f, 2.0f, 0.0f), "hp 10\nok", math::vec4(1.0f, 0.0f, 0.0f, 1.0f));
+        renderer::debug_draw_buffer expected = {};
+        reference.append_to(expected, view);
+        REQUIRE_FALSE(expected.overlay().empty());
+
+        CHECK(api.diagnostics_draw_text(&position, label.data, label.length, 0xFF0000FFu, 0.0f) == 0);
+        renderer::debug_draw_buffer frame = {};
+        drawer.append_to(frame, view);
+        CHECK(frame.depth_tested().empty());
+        REQUIRE(frame.overlay().size() == expected.overlay().size());
+        for (usize index = 0; index < expected.overlay().size(); ++index) {
+            CAPTURE(index);
+            CHECK(frame.overlay()[index] == expected.overlay()[index]);
+        }
+        CHECK(drawer.stats().textQueued == 1);
+        CHECK(drawer.stats().lastAppendVertices == expected.overlay().size());
+        fixture.context.debugDraw = nullptr;
+        fixture.fill();
+    }
+
+    TEST_CASE("diagnostics - draw_text keeps timed text and queues nothing for a refused call") {
+        bare_fixture fixture = {};
+        renderer::debug_draw drawer = {};
+        fixture.context.debugDraw = &drawer;
+        fixture.fill();
+        conjure_native_api &api = fixture.api();
+        const conjure_vec3 position = {0.0f, 0.0f, 0.0f};
+        const utf8_argument label = utf8("timed");
+        const renderer::debug_text_view view =
+          camera_text_view(math::vec3(0.0f, 0.0f, 10.0f), renderer::camera(), 720.0f, 1.0f);
+        renderer::debug_draw_buffer frame = {};
+
+        SUBCASE("a duration keeps the text for that long") {
+            CHECK(api.diagnostics_draw_text(&position, label.data, label.length, 0xFFFFFFFFu, 2.0f) == 0);
+            drawer.append_to(frame, view);
+            const usize drawn = frame.overlay().size();
+            CHECK(drawn > 0);
+            drawer.tick(1.0f);
+            frame.clear();
+            drawer.append_to(frame, view);
+            CHECK(frame.overlay().size() == drawn);
+            drawer.tick(1.5f);
+            frame.clear();
+            drawer.append_to(frame, view);
+            CHECK(frame.empty());
+        }
+        SUBCASE("this frame's text without a camera is dropped and counted") {
+            CHECK(api.diagnostics_draw_text(&position, label.data, label.length, 0xFFFFFFFFu, 0.0f) == 0);
+            drawer.append_to(frame, renderer::debug_text_view{});
+            CHECK(frame.empty());
+            CHECK(drawer.stats().textDroppedWithoutView == 1);
+        }
+        SUBCASE("a refused call queues nothing") {
+            const int32_t refused = to_status(bindings_error::INVALID_ARGUMENT);
+            const float infinite = std::numeric_limits<float>::infinity();
+            CHECK(api.diagnostics_draw_text(nullptr, label.data, label.length, 0, 0.0f) == refused);
+            CHECK(api.diagnostics_draw_text(&position, nullptr, 3, 0, 0.0f) == refused);
+            CHECK(api.diagnostics_draw_text(&position, label.data, label.length, 0, -1.0f) == refused);
+            CHECK(api.diagnostics_draw_text(&position, label.data, label.length, 0, infinite) == refused);
+            drawer.append_to(frame, view);
+            CHECK(frame.empty());
+            CHECK(drawer.stats().textQueued == 0);
+        }
+        SUBCASE("an empty string is a success that draws nothing") {
+            CHECK(api.diagnostics_draw_text(&position, nullptr, 0, 0xFFFFFFFFu, 0.0f) == 0);
+            drawer.append_to(frame, view);
+            CHECK(frame.empty());
+            CHECK(drawer.stats().textQueued == 0);
+        }
         fixture.context.debugDraw = nullptr;
         fixture.fill();
     }

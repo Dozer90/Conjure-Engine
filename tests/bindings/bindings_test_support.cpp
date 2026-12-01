@@ -109,6 +109,20 @@ renderer::render_settings bindings_test::custom_render_defaults() noexcept {
     settings.ssao.radius = 0.75f;
     return settings;
 }
+
+renderer::debug_text_view bindings_test::camera_text_view(
+  const math::vec3 &eye,
+  const renderer::camera &lens,
+  f32 height,
+  f32 uiScale
+) {
+    renderer::debug_text_view view = {};
+    view.worldFromView = glm::translate(math::mat4(1.0f), eye);
+    view.cameraData = lens;
+    view.viewportHeightPixels = height;
+    view.uiScale = uiScale;
+    return view;
+}
 #endif
 
 bindings_test::utf8_argument bindings_test::utf8(std::string_view text) noexcept {

@@ -163,29 +163,38 @@ namespace {
     /// application per distinct configuration is started and destroyed before a fixture takes its
     /// memory baseline. Under CTest (one case per process) that is one warm-up per case.
     /// </summary>
-    void warm_up_process(const engine::application_desc &warmDesc, register_systems_fn registerSystems) {
+    void warm_up_process(
+      const engine::application_desc &warmDesc,
+      register_systems_fn registerSystems,
+      add_subsystems_fn addSubsystems
+    ) {
         struct warmed_start {
             engine::engine_config config = {};
             register_systems_fn registerSystems = nullptr;
+            add_subsystems_fn addSubsystems = nullptr;
         };
         static std::mutex sMutex = {};
         static std::vector<warmed_start> sWarmed = {};
 
         const std::scoped_lock lock(sMutex);
         const auto same = [&](const warmed_start &entry) {
-            return entry.registerSystems == registerSystems && entry.config == warmDesc.config;
+            return entry.registerSystems == registerSystems && entry.addSubsystems == addSubsystems
+              && entry.config == warmDesc.config;
         };
         if (std::find_if(sWarmed.begin(), sWarmed.end(), same) != sWarmed.end()) {
             return;
         }
-        sWarmed.push_back(warmed_start{warmDesc.config, registerSystems});
+        sWarmed.push_back(warmed_start{warmDesc.config, registerSystems, addSubsystems});
 
         // The whole descriptor, project included: a project's modules load only with the project present
         // (modules_subsystem allows shared libraries for a headless host with a project), so the warm-up
-        // must start the same thing the fixture starts; the test's systems are registered too, so the
-        // per-type caches their component types fill on first use are paid here.
+        // must start the same thing the fixture starts; the test's subsystems are added and its systems
+        // registered too, so the per-type caches they fill on first use are paid here.
         engine::application_desc desc = warmDesc;
         engine::application throwaway(std::move(desc));
+        if (addSubsystems != nullptr) {
+            addSubsystems(throwaway);
+        }
         if (registerSystems != nullptr) {
             throwaway.add_subsystem(std::make_unique<test_systems_subsystem>(registerSystems));
         }
@@ -500,7 +509,7 @@ void headless_engine::start() {
         mCheckMemory = mOptions.checkMemory && !(scripting.enabled && !scripting.useNullHost);
         measure_interned_name_cost();
         warm_up_native_file_io();
-        warm_up_process(*warmDesc, mOptions.registerSystems);
+        warm_up_process(*warmDesc, mOptions.registerSystems, mOptions.addSubsystems);
     }
     mMemoryGuard.reset_baseline();
     mInternedAtBaseline = core::string_id::interned_count();
@@ -520,6 +529,9 @@ void headless_engine::start() {
         return;
     }
     mApplication = std::make_unique<engine::application>(std::move(desc).value());
+    if (mOptions.addSubsystems != nullptr) {
+        mOptions.addSubsystems(*mApplication);
+    }
     if (mOptions.registerSystems != nullptr) {
         mApplication->add_subsystem(std::make_unique<test_systems_subsystem>(mOptions.registerSystems));
     }

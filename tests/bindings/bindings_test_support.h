@@ -49,6 +49,9 @@
     #include "conjure/audio/audio_engine.h"
 #endif
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/core/math.h"
+    #include "conjure/renderer/camera.h"
+    #include "conjure/renderer/debug_draw.h"
     #include "conjure/renderer/render_settings.h"
 #endif
 
@@ -79,6 +82,17 @@ namespace bindings_test {
     /// Project defaults that differ from the engine defaults in every group.
     /// </summary>
     [[nodiscard]] conjure::renderer::render_settings custom_render_defaults() noexcept;
+
+    /// <summary>
+    /// The view the engine's extraction should build for a camera at 'eye' looking down -Z through 'lens', in a
+    /// picture 'height' pixels high at 'uiScale' (renderer_subsystem.cpp, text_view_of).
+    /// </summary>
+    [[nodiscard]] conjure::renderer::debug_text_view camera_text_view(
+      const conjure::math::vec3 &eye,
+      const conjure::renderer::camera &lens,
+      conjure::f32 height,
+      conjure::f32 uiScale
+    );
 #endif
 
     /// <summary>

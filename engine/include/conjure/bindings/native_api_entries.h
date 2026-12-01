@@ -234,8 +234,9 @@ namespace conjure::bindings {
         const renderer::render_defaults *renderDefaults = nullptr;
 
         /// <summary>
-        /// The view of an engine_context (every pointer copied; debugDraw stays null because the
-        /// engine does not publish it, so debug drawing is a silent success there).
+        /// The view of an engine_context (every pointer copied). debugDraw is the engine's drawer, which
+        /// the renderer subsystem publishes when a renderer exists, outside Distribution builds; where it
+        /// is null (no renderer, Distribution) every diagnostics_draw_* call is a silent success.
         /// </summary>
         [[nodiscard]] static binding_context from(const engine::engine_context &context) noexcept;
     };

@@ -44,14 +44,16 @@ TEST_SUITE("engine/engine_context") {
         CHECK(context.checks == nullptr);
         CHECK(context.stats == nullptr);
         CHECK(context.renderDefaults == nullptr);
+        CHECK(context.debugDraw == nullptr);
     }
 
-    TEST_CASE("engine_context - renderDefaults is appended after stats, the former last member") {
-        // Plugins built against the table before renderDefaults existed read every earlier member at its old
-        // offset, so the new pointer comes after all of them and nothing else moved.
+    TEST_CASE("engine_context - renderDefaults and then debugDraw are appended after stats, the former last member") {
+        // Plugins built against the table before renderDefaults or debugDraw existed read every earlier member at
+        // its old offset, so each new pointer comes after all of them and nothing else moved.
         static_assert(std::is_standard_layout_v<engine_context>);
         CHECK(offsetof(engine_context, renderDefaults) == offsetof(engine_context, stats) + sizeof(void *));
-        CHECK(sizeof(engine_context) == offsetof(engine_context, renderDefaults) + sizeof(void *));
+        CHECK(offsetof(engine_context, debugDraw) == offsetof(engine_context, renderDefaults) + sizeof(void *));
+        CHECK(sizeof(engine_context) == offsetof(engine_context, debugDraw) + sizeof(void *));
     }
 
     TEST_CASE("engine_context - is a module service with a stable id") {
@@ -74,7 +76,8 @@ TEST_SUITE("engine/engine_context") {
         CHECK(context.stats == &app.stats());
         CHECK(context.project == nullptr);
         CHECK(context.world == nullptr);
-        // The renderer subsystem publishes the rendering defaults during initialise, not before.
+        // The renderer subsystem publishes the rendering defaults and the debug drawer during initialise, not before.
         CHECK(context.renderDefaults == nullptr);
+        CHECK(context.debugDraw == nullptr);
     }
 }

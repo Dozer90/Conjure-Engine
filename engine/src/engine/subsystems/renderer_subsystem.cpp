@@ -7,6 +7,7 @@
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/engine_time.h"
+#include "conjure/engine/game_screen.h"
 #include "conjure/engine/log_category.h"
 #include "conjure/engine/project.h"
 
@@ -18,6 +19,7 @@
 #include "conjure/core/uuid.h"
 #include "conjure/ecs/scheduler.h"
 #include "conjure/ecs/view.h"
+#include "conjure/renderer/debug_draw.h"
 #include "conjure/renderer/environment_asset.h"
 #include "conjure/renderer/material_asset.h"
 #include "conjure/renderer/mesh_asset.h"
@@ -39,6 +41,35 @@ namespace {
 
     [[nodiscard]] core::error renderer_error(std::string_view what, const core::error &cause) {
         return core::make_error(engine_error::RENDERER_INIT_FAILED, std::format("{}: {}", what, cause.to_string()));
+    }
+
+    // The picture height debug text is sized against while the window reports no framebuffer (minimised).
+    constexpr f32 FALLBACK_TEXT_VIEW_HEIGHT = 720.0f;
+
+    /// <summary>
+    /// The camera debug text faces this frame: the main camera's view (the first one extraction selects, which
+    /// is the camera engine::find_main_camera names), sized against the game screen of 'window' (its
+    /// framebuffer height, FALLBACK_TEXT_VIEW_HEIGHT while that is 0) and its monitor's UI scale. Without a
+    /// camera it is the empty view, so the frame's text is dropped and counted. The height is the window's, not
+    /// that of the picture a view is shown in: a picture smaller than the window (the editor's Game panel) shows
+    /// the text smaller in proportion, and every view that draws debug lines (the editor's Scene view too) shows
+    /// it facing this camera.
+    /// </summary>
+    [[nodiscard]] renderer::debug_text_view text_view_of(
+      const renderer::render_view *mainView,
+      const platform::window *window
+    ) noexcept {
+        renderer::debug_text_view result = {};
+        if (mainView == nullptr) {
+            return result;
+        }
+        const game_screen screen = game_screen_of(window);
+        result.worldFromView = glm::inverse(mainView->viewFromWorld);
+        result.cameraData = mainView->cameraData;
+        result.viewportHeightPixels =
+          screen.pixels.y > 0 ? static_cast<f32>(screen.pixels.y) : FALLBACK_TEXT_VIEW_HEIGHT;
+        result.uiScale = screen.uiScale;
+        return result;
     }
 
     [[nodiscard]] math::vec3 rotate_direction(const math::mat4 &matrix, const math::vec3 &local) noexcept {
@@ -196,6 +227,10 @@ core::result<void> renderer_subsystem::startup(engine_context &context) {
     mServices->renderer = std::move(created).value();
     mServices->renderer->set_back_buffer_clear(default_back_buffer_clear(config));
     mServices->debugDraw = std::make_unique<renderer::debug_draw>();
+#if !CONJURE_DISTRIBUTION
+    // Distribution never publishes the drawer: every Diagnostics.Draw call stays a silent no-op there (15 B14).
+    context.debugDraw = mServices->debugDraw.get();
+#endif
     mPresentCameras = presents_cameras(config, mServices->swapchain != nullptr);
 
     mSubscription = mServices->assetManager->subscribe([this](const assets::asset_event &event) {
@@ -249,6 +284,7 @@ void renderer_subsystem::begin_frame(engine_context &context) {
 void renderer_subsystem::shutdown(engine_context &context) {
     context.renderer = nullptr;
     context.renderDefaults = nullptr;
+    context.debugDraw = nullptr;
     if (mSubscription.is_valid() && mServices->assetManager != nullptr) {
         mServices->assetManager->unsubscribe(mSubscription);
     }
@@ -373,10 +409,15 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
     });
     // Views target the swapchain. Without one (headless tests) they have nowhere to go, and in the editor they
     // would sit behind the panels (presents_cameras), so they are counted but not submitted instead of being
-    // warned about every frame.
+    // warned about every frame. The first selected camera is the main one, which debug text faces whether or
+    // not its view is submitted.
+    const renderer::render_view *mainView = nullptr;
     for (const camera_candidate &candidate : cameras) {
         if (anyMain && !candidate.isMain) {
             continue;
+        }
+        if (mainView == nullptr) {
+            mainView = &candidate.view;
         }
         ++mStats.views;
         if (candidate.view.settingsOverride != renderer::view_settings_override_flags::NONE) {
@@ -498,7 +539,7 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
       });
 
     if (mServices->debugDraw != nullptr) {
-        mServices->debugDraw->append_to(target.debugDraw);
+        mServices->debugDraw->append_to(target.debugDraw, text_view_of(mainView, mServices->window.get()));
     }
 }
 

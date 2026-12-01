@@ -60,7 +60,7 @@ struct CONJURE_API binding_context
 <div class="function-declaration" id="function-from-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="binding-context.html">binding_context</a> from(
     <span class="k">const</span> engine::engine_context &amp;context) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The view of an <code><a href="../../engine/engine-context/engine-context.html">engine_context</a></code> (every pointer copied; <code>debugDraw</code> stays <code>null</code> because the engine does not publish it, so debug drawing is a silent success there).</p>
+<p>The view of an <code><a href="../../engine/engine-context/engine-context.html">engine_context</a></code> (every pointer copied). <code>debugDraw</code> is the engine&#x27;s drawer, which the renderer subsystem publishes when a renderer exists, outside Distribution builds; where it is <code>null</code> (no renderer, Distribution) every <code>diagnostics_draw_</code>* call is a silent success.</p>
 
 <!-- doc-content:notes:start -->
 

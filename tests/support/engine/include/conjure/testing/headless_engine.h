@@ -63,6 +63,14 @@ namespace conjure::testing {
     /// </summary>
     using register_systems_fn = void (*)(ecs::scheduler &scheduler, engine::engine_context &context);
 
+    /// <summary>
+    /// Adds a test's user subsystems to the application before it starts (engine::application::add_subsystem),
+    /// such as the scripting bindings the editor and the runtime add: they start after every built-in subsystem,
+    /// in the order added, and shut down before them. Called for the fixture's application and for the
+    /// process warm-up's throwaway one, so it must add the same subsystems every time.
+    /// </summary>
+    using add_subsystems_fn = void (*)(engine::application &application);
+
     struct headless_engine_options {
         u32 jobThreadCount = std::numeric_limits<u32>::max();   // max = environment().jobThreadCount; 0 = inline
         f64 fixedDeltaSeconds = 1.0 / 60.0;
@@ -78,12 +86,14 @@ namespace conjure::testing {
         const std::filesystem::path *gameAssembly = nullptr;       // non-owning; with enableScripting: the game
                                                                    // assembly the runtime loads (absolute path)
         register_systems_fn registerSystems = nullptr;             // the test's systems (step 18), or null
+        add_subsystems_fn addSubsystems = nullptr;                 // the test's user subsystems, or null
     };
 
     // The fixture is usually built from a temporary options object (headless_engine engine(make_options())),
     // which the caller destroys after the constructor has taken the memory baseline. Heap-owning members
     // (a std::string or std::filesystem::path allocates its iterator proxy in Debug builds even when empty)
-    // would then read as a negative allocation delta, so the options stay trivially copyable.
+    // would then read as a negative allocation delta, so the options stay trivially copyable (the hooks are plain
+    // function pointers, not std::function, for the same reason).
     static_assert(std::is_trivially_copyable_v<headless_engine_options>);
 
     class headless_engine {

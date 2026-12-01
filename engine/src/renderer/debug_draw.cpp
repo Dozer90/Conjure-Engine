@@ -1,7 +1,13 @@
 #include "conjure/renderer/debug_draw.h"
 
+#include "renderer/debug_font.h"
+
+#include "conjure/core/platform_detect.h"
+
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
 #include <utility>
 
 using namespace conjure;
@@ -29,6 +35,68 @@ namespace {
 
     [[nodiscard]] u8 to_unorm8(f32 value) noexcept {
         return static_cast<u8>(std::lround(math::saturate(value) * 255.0f));
+    }
+
+    /// <summary>
+    /// True when text can be expanded against the view: its picture has a positive finite height.
+    /// </summary>
+    [[nodiscard]] bool has_text_view(const debug_text_view &view) noexcept {
+        return std::isfinite(view.viewportHeightPixels) && view.viewportHeightPixels > 0.0f;
+    }
+
+    /// <summary>
+    /// The view's UI scale, or 1 when it is not a positive finite number.
+    /// </summary>
+    [[nodiscard]] f32 text_ui_scale(const debug_text_view &view) noexcept {
+        if (!std::isfinite(view.uiScale) || !(view.uiScale > 0.0f)) {
+            return 1.0f;
+        }
+        return view.uiScale;
+    }
+
+    /// <summary>
+    /// The world size of one framebuffer pixel at 'anchor' seen through the view: 2 d tan(fov / 2) / H at the
+    /// view depth d for a perspective camera, orthographicHeight / H for an orthographic one. 0 when the anchor
+    /// is at or behind a perspective camera's eye, or when the camera gives no positive finite size.
+    /// </summary>
+    [[nodiscard]] f32 world_per_pixel(const debug_text_view &view, const math::vec3 &anchor) noexcept {
+        const camera &lens = view.cameraData;
+        f32 size = 0.0f;
+        if (lens.projection == projection_type::ORTHOGRAPHIC) {
+            size = lens.orthographicHeight / view.viewportHeightPixels;
+        } else {
+            const math::vec3 eye = math::vec3(view.worldFromView[3]);
+            const math::vec3 backAxis = math::vec3(view.worldFromView[2]);
+            const math::vec3 back = math::safe_normalize(backAxis, math::vec3(0.0f, 0.0f, 1.0f));
+            const f32 depth = glm::dot(eye - anchor, back);
+            if (!(depth > 0.0f)) {
+                return 0.0f;
+            }
+            size = 2.0f * depth * std::tan(lens.verticalFovRadians * 0.5f) / view.viewportHeightPixels;
+        }
+        if (!std::isfinite(size) || !(size > 0.0f)) {
+            return 0.0f;
+        }
+        return size;
+    }
+
+    /// <summary>
+    /// Code points on the line of 'text' that starts at 'offset': up to the next line feed or the end.
+    /// </summary>
+    [[nodiscard]] u32 line_glyph_count(std::string_view text, usize offset) noexcept {
+        u32 count = 0;
+        while (offset < text.size() && text[offset] != '\n') {
+            CONJURE_UNUSED(next_utf8_code_point(text, offset));
+            ++count;
+        }
+        return count;
+    }
+
+    /// <summary>
+    /// The bytes of a text record in its arena.
+    /// </summary>
+    [[nodiscard]] std::string_view arena_text(const std::vector<char> &arena, u32 offset, u32 length) noexcept {
+        return std::string_view(arena.data() + offset, length);
     }
 }
 
@@ -185,8 +253,9 @@ void debug_draw::line(
   f32 durationSeconds,
   debug_depth depth
 ) {
-    // Immediate shapes go straight into the frame list, without a temporary buffer per call.
-    if (durationSeconds <= 0.0f) {
+    // Immediate shapes go straight into the frame list, without a temporary buffer per call. A duration that is not
+    // positive, NaN included, makes a shape immediate in every call: as a timed entry a NaN could never expire.
+    if (!(durationSeconds > 0.0f)) {
         const std::scoped_lock lock(mMutex);
         mImmediate.line(a, b, colour, depth);
         return;
@@ -197,7 +266,7 @@ void debug_draw::line(
 }
 
 void debug_draw::box(const math::aabb &box, const math::vec4 &colour, f32 durationSeconds, debug_depth depth) {
-    if (durationSeconds <= 0.0f) {
+    if (!(durationSeconds > 0.0f)) {
         const std::scoped_lock lock(mMutex);
         mImmediate.box(box, colour, depth);
         return;
@@ -214,7 +283,7 @@ void debug_draw::sphere(
   f32 durationSeconds,
   debug_depth depth
 ) {
-    if (durationSeconds <= 0.0f) {
+    if (!(durationSeconds > 0.0f)) {
         const std::scoped_lock lock(mMutex);
         mImmediate.sphere(centre, radius, colour, depth);
         return;
@@ -225,7 +294,7 @@ void debug_draw::sphere(
 }
 
 void debug_draw::axes(const math::mat4 &worldFromLocal, f32 length, f32 durationSeconds, debug_depth depth) {
-    if (durationSeconds <= 0.0f) {
+    if (!(durationSeconds > 0.0f)) {
         const std::scoped_lock lock(mMutex);
         mImmediate.axes(worldFromLocal, length, depth);
         return;
@@ -235,8 +304,49 @@ void debug_draw::axes(const math::mat4 &worldFromLocal, f32 length, f32 duration
     add_timed(std::move(shape), durationSeconds);
 }
 
+void debug_draw::text(
+  const math::vec3 &anchor,
+  std::string_view utf8,
+  const math::vec4 &colour,
+  f32 durationSeconds,
+  debug_depth depth
+) {
+    if (utf8.empty()) {
+        return;
+    }
+    const usize kept = utf8_prefix_length(utf8, MAX_DEBUG_TEXT_BYTES);
+    const std::string_view bytes = utf8.substr(0, kept);
+    // A NaN duration counts as this frame's text, as it does for the shapes: as timed text it could never expire.
+    const bool timed = durationSeconds > 0.0f;
+    text_record record = {};
+    record.anchor = anchor;
+    record.colour = pack_debug_colour(colour);
+    record.depth = depth;
+    record.length = static_cast<u32>(bytes.size());
+    record.remainingSeconds = timed ? durationSeconds : 0.0f;
+
+    const std::scoped_lock lock(mMutex);
+    const usize queuedBytes = mImmediateTextBytes.size() + mTimedTextBytes.size();
+    if (queuedBytes + bytes.size() > MAX_DEBUG_TEXT_ARENA_BYTES) {
+        ++mStats.textDroppedArenaFull;
+        return;
+    }
+    std::vector<char> &arena = timed ? mTimedTextBytes : mImmediateTextBytes;
+    record.offset = static_cast<u32>(arena.size());
+    arena.insert(arena.end(), bytes.begin(), bytes.end());
+    if (timed) {
+        mTimedText.push_back(record);
+    } else {
+        mImmediateText.push_back(record);
+    }
+    ++mStats.textQueued;
+    if (kept < utf8.size()) {
+        ++mStats.textTruncated;
+    }
+}
+
 void debug_draw::submit(const debug_draw_buffer &shape, f32 durationSeconds) {
-    if (durationSeconds <= 0.0f) {
+    if (!(durationSeconds > 0.0f)) {
         const std::scoped_lock lock(mMutex);
         mImmediate.append(shape);
         return;
@@ -261,15 +371,58 @@ void debug_draw::tick(f32 deltaSeconds) {
     std::erase_if(mTimed, [](const timed_entry &entry) {
         return entry.remainingSeconds <= 0.0f;
     });
+
+    // The live text records move to the front of their list and their bytes to the front of the arena, in
+    // order, so the arena never holds the bytes of expired text and keeps its capacity.
+    usize liveRecords = 0;
+    u32 liveBytes = 0;
+    for (usize index = 0; index < mTimedText.size(); ++index) {
+        text_record record = mTimedText[index];
+        record.remainingSeconds -= deltaSeconds;
+        if (record.remainingSeconds <= 0.0f) {
+            continue;
+        }
+        if (record.offset != liveBytes) {
+            std::memmove(mTimedTextBytes.data() + liveBytes, mTimedTextBytes.data() + record.offset, record.length);
+            record.offset = liveBytes;
+        }
+        liveBytes += record.length;
+        mTimedText[liveRecords] = record;
+        ++liveRecords;
+    }
+    mTimedText.resize(liveRecords);
+    mTimedTextBytes.resize(liveBytes);
 }
 
 void debug_draw::append_to(debug_draw_buffer &target) {
+    append_to(target, debug_text_view{});
+}
+
+void debug_draw::append_to(debug_draw_buffer &target, const debug_text_view &view) {
     const std::scoped_lock lock(mMutex);
+    const usize verticesBefore = target.depth_tested().size() + target.overlay().size();
     target.append(mImmediate);
     mImmediate.clear();
     for (const timed_entry &entry : mTimed) {
         target.append(entry.shape);
     }
+
+    if (has_text_view(view)) {
+        for (const text_record &record : mImmediateText) {
+            expand_text(target, record, arena_text(mImmediateTextBytes, record.offset, record.length), view);
+        }
+        for (const text_record &record : mTimedText) {
+            expand_text(target, record, arena_text(mTimedTextBytes, record.offset, record.length), view);
+        }
+    } else {
+        mStats.textDroppedWithoutView += mImmediateText.size();
+    }
+    mImmediateText.clear();
+    mImmediateTextBytes.clear();
+
+    // Appending only adds, and both lists are capped at MAX_DEBUG_VERTICES, so the difference fits.
+    const usize verticesAfter = target.depth_tested().size() + target.overlay().size();
+    mStats.lastAppendVertices = static_cast<u32>(verticesAfter - verticesBefore);
 }
 
 usize debug_draw::timed_entry_count() const {
@@ -277,8 +430,64 @@ usize debug_draw::timed_entry_count() const {
     return mTimed.size();
 }
 
+debug_draw_stats debug_draw::stats() const {
+    const std::scoped_lock lock(mMutex);
+    return mStats;
+}
+
 void debug_draw::clear() {
     const std::scoped_lock lock(mMutex);
     mImmediate.clear();
     mTimed.clear();
+    mImmediateText.clear();
+    mImmediateTextBytes.clear();
+    mTimedText.clear();
+    mTimedTextBytes.clear();
+}
+
+void debug_draw::expand_text(
+  debug_draw_buffer &target,
+  const text_record &record,
+  std::string_view utf8,
+  const debug_text_view &view
+) {
+    const f32 pixelSize = world_per_pixel(view, record.anchor);
+    if (pixelSize <= 0.0f) {
+        return;
+    }
+    // One font unit in world space along the camera's right and up axes: the cap height of
+    // DEBUG_TEXT_PIXEL_HEIGHT * uiScale pixels spans DEBUG_FONT_CELL_HEIGHT units.
+    const f32 capHeight = DEBUG_TEXT_PIXEL_HEIGHT * text_ui_scale(view) * pixelSize;
+    const f32 unit = capHeight / static_cast<f32>(DEBUG_FONT_CELL_HEIGHT);
+    const math::vec3 right = math::safe_normalize(math::vec3(view.worldFromView[0]), math::vec3(1.0f, 0.0f, 0.0f));
+    const math::vec3 up = math::safe_normalize(math::vec3(view.worldFromView[1]), math::vec3(0.0f, 1.0f, 0.0f));
+    const math::vec3 unitRight = right * unit;
+    const math::vec3 unitUp = up * unit;
+
+    usize offset = 0;
+    f32 baseline = 0.0f;
+    while (true) {
+        // Centred on the anchor; the last glyph of a line has no gap after it.
+        const i32 glyphs = static_cast<i32>(line_glyph_count(utf8, offset));
+        const f32 width = glyphs == 0
+          ? 0.0f
+          : static_cast<f32>(glyphs * DEBUG_FONT_ADVANCE - (DEBUG_FONT_ADVANCE - DEBUG_FONT_CELL_WIDTH));
+        f32 pen = -0.5f * width;
+        while (offset < utf8.size() && utf8[offset] != '\n') {
+            const char32_t codePoint = next_utf8_code_point(utf8, offset);
+            for (const debug_glyph_segment &segment : debug_glyph(codePoint)) {
+                const math::vec3 from = record.anchor + unitRight * (pen + static_cast<f32>(segment.from_x()))
+                  + unitUp * (baseline + static_cast<f32>(segment.from_y()));
+                const math::vec3 to = record.anchor + unitRight * (pen + static_cast<f32>(segment.to_x()))
+                  + unitUp * (baseline + static_cast<f32>(segment.to_y()));
+                target.push_line(from, to, record.colour, record.depth);
+            }
+            pen += static_cast<f32>(DEBUG_FONT_ADVANCE);
+        }
+        if (offset >= utf8.size()) {
+            return;
+        }
+        ++offset;                                           // the line feed
+        baseline -= static_cast<f32>(DEBUG_FONT_LINE_HEIGHT);
+    }
 }

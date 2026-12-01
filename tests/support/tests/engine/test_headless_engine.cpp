@@ -19,8 +19,12 @@
 #include "conjure/core/types.h"
 #include "conjure/core/uuid.h"
 #include "conjure/ecs/entity.h"
+#include "conjure/ecs/scheduler.h"
+#include "conjure/ecs/system.h"
+#include "conjure/ecs/system_phase.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_context.h"
+#include "conjure/engine/engine_subsystem.h"
 #include "conjure/engine/engine_time.h"
 #include "conjure/engine/project.h"
 #include "conjure/platform/input.h"
@@ -43,6 +47,7 @@
 #include <array>
 #include <filesystem>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <span>
 #include <sstream>
@@ -75,6 +80,93 @@ namespace {
         options.enableRenderer = false;
         options.enableAudio = false;
         return options;
+    }
+
+    /// <summary>
+    /// What the addSubsystems case records, in order: the recording subsystem's startup, register_systems and
+    /// shutdown, the test's registerSystems hook and one run of the system that hook adds.
+    /// </summary>
+    enum class hook_event : u8 {
+        SUBSYSTEM_STARTED,
+        SUBSYSTEM_REGISTERED,
+        TEST_SYSTEMS_REGISTERED,
+        TEST_SYSTEM_RAN,
+        SUBSYSTEM_SHUT_DOWN
+    };
+
+    /// <summary>
+    /// The process-wide record of the addSubsystems case: fixed storage, so recording never allocates inside a
+    /// fixture's memory_guard window. Events past the capacity are counted but not kept.
+    /// </summary>
+    struct hook_log {
+        std::array<hook_event, 16> events = {};
+        u32 count = 0;
+        u32 starts = 0;     // recording subsystem startups over the process, warm-ups included
+
+        void record(hook_event event) noexcept {
+            if (count < events.size()) {
+                events[count] = event;
+            }
+            ++count;
+        }
+
+        void clear_events() noexcept {
+            count = 0;
+        }
+
+        [[nodiscard]] bool equals(std::span<const hook_event> expected) const noexcept {
+            return count == expected.size() && std::equal(expected.begin(), expected.end(), events.begin());
+        }
+    };
+
+    hook_log sHookLog = {};
+
+    constexpr core::string_id HOOK_PROBE_SYSTEM("testing.headless_engine.hook_probe");
+
+    /// <summary>
+    /// The user subsystem headless_engine_options::addSubsystems adds in the hook case: records its startup,
+    /// register_systems and shutdown in sHookLog and owns nothing.
+    /// </summary>
+    class recording_subsystem final : public engine::engine_subsystem {
+        public:
+            [[nodiscard]] std::string_view name() const noexcept override {
+                return "recording";
+            }
+
+            [[nodiscard]] core::result<void> startup(engine::engine_context &) override {
+                ++sHookLog.starts;
+                sHookLog.record(hook_event::SUBSYSTEM_STARTED);
+                return core::result<void>::success();
+            }
+
+            void register_systems(ecs::scheduler &, engine::engine_context &) override {
+                sHookLog.record(hook_event::SUBSYSTEM_REGISTERED);
+            }
+
+            void shutdown(engine::engine_context &) override {
+                sHookLog.record(hook_event::SUBSYSTEM_SHUT_DOWN);
+            }
+    };
+
+    void add_recording_subsystem(engine::application &application) {
+        application.add_subsystem(std::make_unique<recording_subsystem>());
+    }
+
+    /// <summary>
+    /// The registerSystems hook of the hook case: records its call and adds a MAIN_THREAD system that records
+    /// each run.
+    /// </summary>
+    void register_hook_probe(ecs::scheduler &scheduler, engine::engine_context &) {
+        sHookLog.record(hook_event::TEST_SYSTEMS_REGISTERED);
+        // Built by hand: the system touches no component, so it declares no access.
+        ecs::system_desc probe = {};
+        probe.name = HOOK_PROBE_SYSTEM;
+        probe.phase = ecs::system_phase::UPDATE;
+        probe.flags = ecs::system_flags::MAIN_THREAD;
+        probe.run = [](ecs::system_context &) {
+            sHookLog.record(hook_event::TEST_SYSTEM_RAN);
+        };
+        CONJURE_REQUIRE_OK(scheduler.add_system(std::move(probe)));
     }
 
     /// <summary>
@@ -623,6 +715,53 @@ TEST_SUITE("testing/headless_engine") {
         CHECK(engine.audio_stats().virtualTimeSeconds == doctest::Approx(0.0));
 #endif
         CHECK(engine.frame_index() == 3);
+    }
+
+    TEST_CASE("headless_engine - addSubsystems adds before startup, ahead of registerSystems, warm-up included") {
+        headless_engine_options options = quiet_options();
+        options.registerSystems = &register_hook_probe;
+        {
+            // The same configuration and systems without the hook: warms that start, so the fixture below must
+            // tell the two apart by addSubsystems to warm its own (headless_engine.cpp, warm_up_process).
+            headless_engine unhooked(options);
+        }
+        sHookLog.clear_events();
+        options.addSubsystems = &add_recording_subsystem;
+
+        const u32 startsBefore = sHookLog.starts;
+        {
+            headless_engine engine(options);
+            // The warm-up's throwaway application ran the hook too (started, registered, shut down), then the
+            // fixture's: the recording subsystem starts before startup step 18 and registers ahead of the
+            // registerSystems subsystem added after it.
+            constexpr std::array<hook_event, 7> STARTED = {
+              hook_event::SUBSYSTEM_STARTED,
+              hook_event::SUBSYSTEM_REGISTERED,
+              hook_event::TEST_SYSTEMS_REGISTERED,
+              hook_event::SUBSYSTEM_SHUT_DOWN,
+              hook_event::SUBSYSTEM_STARTED,
+              hook_event::SUBSYSTEM_REGISTERED,
+              hook_event::TEST_SYSTEMS_REGISTERED
+            };
+            CHECK(sHookLog.equals(STARTED));
+            CHECK(sHookLog.starts == startsBefore + 2);
+
+            engine.step_frames(1);
+            REQUIRE(sHookLog.count == STARTED.size() + 1);
+            CHECK(sHookLog.events[STARTED.size()] == hook_event::TEST_SYSTEM_RAN);
+        }
+        CHECK(sHookLog.events[sHookLog.count - 1] == hook_event::SUBSYSTEM_SHUT_DOWN);
+
+        // The same options again: the warm-up is cached, so only the fixture's own application starts.
+        sHookLog.clear_events();
+        headless_engine again(options);
+        constexpr std::array<hook_event, 3> STARTED_AGAIN = {
+          hook_event::SUBSYSTEM_STARTED,
+          hook_event::SUBSYSTEM_REGISTERED,
+          hook_event::TEST_SYSTEMS_REGISTERED
+        };
+        CHECK(sHookLog.equals(STARTED_AGAIN));
+        CHECK(sHookLog.starts == startsBefore + 3);
     }
 
     TEST_CASE("headless_engine - renderer_enabled reports whether a requested renderer is running") {

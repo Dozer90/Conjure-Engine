@@ -211,9 +211,14 @@ int32_t conjure::bindings::entries::diagnostics_draw_text(
     if (!finite_seconds(ID, seconds, status)) {
         return status;
     }
-    // World-space debug text has no renderer in v1 (15_bindings.md 11): the call is validated and counted
-    // so feature_test's DebugDrawProbe reaches it, and it draws nothing.
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    // Debug text facing the main camera, drawn as lines of the renderer's stroke font (debug_draw::text, OVERLAY).
+    if (drawer() != nullptr) {
+        drawer()->text(marshal::to_vec3(*position), *text, marshal::rgba_to_color(rgba), seconds);
+    }
+#else
     CONJURE_UNUSED(rgba);
+#endif
     return 0;
 }
 

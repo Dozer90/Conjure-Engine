@@ -49,6 +49,7 @@ namespace conjure::scene {
 namespace conjure::renderer {
     class renderer;
     class render_defaults;
+    class debug_draw;
 }
 
 namespace conjure::physics {
@@ -111,5 +112,12 @@ namespace conjure::engine {
         // renderer is compiled out, before that startup, after its shutdown and when a runtime's startup refused
         // invalid defaults. Main thread only.
         conjure::renderer::render_defaults *renderDefaults = nullptr;
+        // Appended after renderDefaults for the same reason. The engine's debug drawer (lines, shapes and debug
+        // text, drawn into the frame by the render extraction), owned by the renderer subsystem: set at its
+        // startup once the renderer exists, cleared at its shutdown. nullptr without a renderer (compiled out,
+        // rendering disabled or no rhi device), before that startup, after that shutdown, and always in
+        // Distribution builds, so every Diagnostics.Draw call is a silent no-op there. Thread-safe
+        // (renderer::debug_draw).
+        conjure::renderer::debug_draw *debugDraw = nullptr;
     };
 }

@@ -158,6 +158,7 @@ binding_context binding_context::from(const engine::engine_context &context) noe
     result.input = context.input;
     result.window = context.window;
     result.renderer = context.renderer;
+    result.debugDraw = context.debugDraw;
     result.checks = context.checks;
     result.modules = context.modules != nullptr ? &context.modules->registry() : nullptr;
     result.scripting = context.scripting;

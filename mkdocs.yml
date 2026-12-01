@@ -1058,8 +1058,11 @@ nav:
               - "debug_draw.h":
                   - handbook/engine/renderer/debug-draw.md
                   - "debug_draw": handbook/engine/renderer/debug-draw/debug-draw.md
+                  - "debug_draw::text_record": handbook/engine/renderer/debug-draw/debug-draw-text-record.md
                   - "debug_draw::timed_entry": handbook/engine/renderer/debug-draw/debug-draw-timed-entry.md
                   - "debug_draw_buffer": handbook/engine/renderer/debug-draw/debug-draw-buffer.md
+                  - "debug_draw_stats": handbook/engine/renderer/debug-draw/debug-draw-stats.md
+                  - "debug_text_view": handbook/engine/renderer/debug-draw/debug-text-view.md
                   - "debug_vertex": handbook/engine/renderer/debug-draw/debug-vertex.md
               - "environment_asset.h":
                   - handbook/engine/renderer/environment-asset.md
