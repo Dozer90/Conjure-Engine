@@ -287,6 +287,18 @@ namespace conjure::widgets {
         self.assertTrue(planned[path].startswith("---\ntitle: Custom\n---\n"))
         self.assertIn("```markdown\n## Literal heading\n```", planned[path])
 
+    def test_a_type_page_whose_type_was_removed_fails_until_it_redirects(self):
+        # The generator's page of a type that no longer exists would be kept as an empty chapter, out of the
+        # navigation, and fail the strict site build; regeneration names it instead.
+        orphan = self.root / "docs/handbook/engine/widgets/widget/removed-type.md"
+        self.write(orphan.relative_to(self.root).as_posix(), "---\nkind: struct\n---\n\n# removed_type\n")
+        with self.assertRaisesRegex(ValueError, "removed-type.md"):
+            self.generator.plan(self.root)
+        self.write(orphan.relative_to(self.root).as_posix(),
+                   "---\nredirect_to: ../widget.md\nsearch: {exclude: true}\n---\n\n# removed_type\n")
+        planned, _ = self.generator.plan(self.root)
+        self.assertIn("redirect_to: ../widget.md", planned[orphan])
+
     def test_missing_navigation_and_path_collisions_fail_before_writes(self):
         self.write("mkdocs.yml", "site_name: Test\nnav:\n  - API: api/index.md\n")
         with self.assertRaisesRegex(ValueError, "Register the module overview"):

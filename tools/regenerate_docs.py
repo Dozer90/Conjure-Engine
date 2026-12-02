@@ -45,6 +45,21 @@ def heading_id(title: str) -> str:
     return next(iter(check_docs.heading_anchors("# " + title)))
 
 
+# The front-matter kinds the generator writes on a header or type page. Such a page that no header or type of the
+# source plans any more is an orphan: kept as a chapter it would leave the navigation and fail the strict site build,
+# so regeneration refuses it and names it.
+ORPHAN_KINDS = frozenset({"header", "struct", "class"})
+
+
+def generated_kind(text: str) -> str:
+    """The "kind" of a page's front matter ("struct", "header", ...), or "" when it has none."""
+    match = re.match(r"---\n(.*?)\n---\n", text, re.DOTALL)
+    if not match:
+        return ""
+    kind = re.search(r"(?m)^kind:[ \t]*([\w-]+)[ \t]*$", match.group(1))
+    return kind.group(1) if kind else ""
+
+
 def document_parts(text: str) -> tuple[str, str, str]:
     front = ""
     if text.startswith("---\n"):
@@ -253,11 +268,15 @@ def plan(root: pathlib.Path) -> tuple[dict[pathlib.Path, str], dict[str, int]]:
                               link=link)
     planned = docs_engineering.plan(root, originals, index, helpers)
     folders = docs_engineering.api_folders(root, originals)
+    orphans = []
     for page, text in originals.items():
         if page in planned:
             continue
         if docs_redirects.metadata(text):
             planned[page] = text
+            continue
+        if generated_kind(text) in ORPHAN_KINDS:
+            orphans.append(page.relative_to(root).as_posix())
             continue
         if page.is_relative_to(root / "docs/api"):
             folder = root / "docs/api" / page.relative_to(root / "docs/api").parts[0]
@@ -275,6 +294,9 @@ def plan(root: pathlib.Path) -> tuple[dict[pathlib.Path, str], dict[str, int]]:
                         breadcrumbs += " → " + link(page, overview, label)
             result = render_chapter(root, page, text, breadcrumbs, "chapter")
         planned[page] = result
+    if orphans:
+        raise ValueError("Generated pages whose header or type no longer exists (delete each, or make it a redirect "
+                         "page with redirect_to): " + ", ".join(orphans))
     # Preserve legacy section URLs after canonical heading names/layouts change.
     for page, text in list(planned.items()):
         old_anchors = check_docs.heading_anchors(originals.get(page, ""))
