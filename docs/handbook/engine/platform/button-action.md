@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/platform/button_action.h` |
 | API ↗ | [Input](../../../api/platform/input.md) |
 
-<p>What happened to a key or button. The values are <code>GLFW</code>&#x27;s <code>GLFW_RELEASE</code> / <code>GLFW_PRESS</code> / <code>GLFW_REPEAT</code> and travel unchanged through the <code>C</code> ABI (<code><a href="../scripting/native-api.html#symbol-conjure-button-action">conjure_button_action</a></code>).</p>
+<p>What happened to a key or button. The values are <code>GLFW</code>&#x27;s <code>GLFW_RELEASE</code> / <code>GLFW_PRESS</code> / <code>GLFW_REPEAT</code> and travel unchanged through the C ABI (<code><a href="../scripting/native-api.html#symbol-conjure-button-action">conjure_button_action</a></code>).</p>
 
 ## Enumerations
 

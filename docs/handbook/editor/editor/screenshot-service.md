@@ -24,7 +24,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`memory_screenshot_backend`](screenshot-service/memory-screenshot-backend.md) | <code>A</code> backend that paints every pixel one colour (tests, documentation runs). |
+| [`memory_screenshot_backend`](screenshot-service/memory-screenshot-backend.md) | A backend that paints every pixel one colour (tests, documentation runs). |
 | [`screenshot_backend`](screenshot-service/screenshot-backend.md) | Produces the pixels. <code>begin()</code> runs when the request is accepted and arranges for the picture to be drawn in the frame being built; <code>prepare_frame()</code> runs on every later frame the request still waits, to have it drawn again; <code>frame_rendered()</code> says whether a frame has been drawn since it was last asked; <code>capture()</code> runs once enough frames were. |
 | [`screenshot_service`](screenshot-service/screenshot-service.md) |  |
 

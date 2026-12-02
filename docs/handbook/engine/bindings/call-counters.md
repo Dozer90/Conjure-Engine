@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/bindings/call_counters.h` |
 | API ↗ | [The C# API](../../../api/bindings/csharp-api.md), [Scripting from C#: the bindings](../../../api/bindings/index.md), [The native table](../../../api/bindings/native-table.md) |
 
-<p>Call counters of the native table (3.5, B6). Every entry of <code>native_api.inl</code>, core and bindings alike, has an index (<code><a href="call-counters.html#symbol-native-function-id">native_function_id</a></code>, its .inl line order, the same value as the <code>C</code># NativeFunction enum and the manifest&#x27;s &quot;index&quot;) and a descriptor. When !<code>CONJURE_DISTRIBUTION</code> the subsystem replaces every filled slot with <code><a href="call-counters/counting-thunk-id-ret-args.html">counting_thunk</a>&lt;Id, Fn&gt;</code>::invoke, a forwarding function that increments sCounters[Id] and calls the original; in Distribution the raw pointers stay and <code>call_counters()</code> is empty. Counters are plain <code><a href="../core/types.html#symbol-u32">u32</a></code> because every entry is main-thread.</p>
+<p>Call counters of the native table. Every entry of <code>native_api.inl</code>, core and bindings alike, has an index (<code><a href="call-counters.html#symbol-native-function-id">native_function_id</a></code>, its .inl line order, the same value as the C# NativeFunction enum and the manifest&#x27;s &quot;index&quot;) and a descriptor. When !<code>CONJURE_DISTRIBUTION</code> the subsystem replaces every filled slot with <code><a href="call-counters/counting-thunk-id-ret-args.html">counting_thunk</a>&lt;Id, Fn&gt;</code>::invoke, a forwarding function that increments sCounters[Id] and calls the original; in Distribution the raw pointers stay and <code>call_counters()</code> is empty. Counters are plain <code><a href="../core/types.html#symbol-u32">u32</a></code> because every entry is main-thread.</p>
 
 ## Structs
 
@@ -51,7 +51,7 @@ using function_pointer = Ret (*)(Args...);
 template <native_function_id Id, typename Fn> struct counting_thunk;
 ```
 
-The forwarding function installed over an entry&#x27;s slot (B6): one unique instantiation per entry, increments the entry&#x27;s counter and calls the original pointer kept in <code>sTarget</code>. Specialised on the function type <code>Ret(Args...)</code> that the .inl&#x27;s return and argument lists form.
+The forwarding function installed over an entry&#x27;s slot: one unique instantiation per entry, increments the entry&#x27;s counter and calls the original pointer kept in <code>sTarget</code>. Specialised on the function type <code>Ret(Args...)</code> that the .inl&#x27;s return and argument lists form.
 
 ## Constants
 
@@ -94,7 +94,7 @@ The forwarding function installed over an entry&#x27;s slot (B6): one unique ins
 <div class="function-declaration" id="function-function-name-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string_view function_name(
     <a href="call-counters.html#symbol-native-function-id">native_function_id</a> id) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>&quot;<code>transform_set_local</code>&quot;: the <code>C</code> name of an entry; &quot;&quot; for an out-of-range id.</p>
+<p>&quot;<code>transform_set_local</code>&quot;: the C name of an entry; &quot;&quot; for an out-of-range id.</p>
 
 #### `is_bindings_owned` {#function-is-bindings-owned}
 

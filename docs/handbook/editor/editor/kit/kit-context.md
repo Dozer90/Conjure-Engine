@@ -2,7 +2,7 @@
 kind: header
 ---
 
-[Editor](../../../editor.md) → [User Interface](../../user-interface.md)
+[Editor](../../../editor.md) → [Widget Kit](../../widget-kit.md)
 
 # kit_context.h
 <!-- doc-template:header -->
@@ -11,14 +11,14 @@ kind: header
 | File Path | `engine/include/conjure/editor/kit/kit_context.h` |
 | API ↗ | [The editor](../../../../api/editor/index.md) |
 
-<p>The kit context: what every kit widget draws with. It owns the tokens of the shown theme, the typography of the ten type roles, the icon registry with its mesh cache, the one edit session text fields share and the frame record. <code><a href="../ui/editor-layer/ui-editor-layer.html">editor_layer</a></code> owns one and makes it current while it draws (<code>set_current</code>, <code><a href="kit-context/kit-current-kit-scope.html">current_kit_scope</a></code>); modules reach the same one through the shared library (3.16.9).</p>
+<p>The kit context: what every kit widget draws with. It owns the tokens of the shown theme, the typography of the ten type roles, the icon registry with its mesh cache, the one edit session text fields share and the frame record. <code><a href="../ui/editor-layer/ui-editor-layer.html">editor_layer</a></code> owns one and makes it current while it draws (<code>set_current</code>, <code><a href="kit-context/kit-current-kit-scope.html">current_kit_scope</a></code>); modules reach the same one through the shared library.</p>
 
 ## Structs
 
 | File | Description |
 |---|---|
 | [`kit::canary_report`](kit-context/kit-canary-report.md) | What one <code>end_frame()</code> found. |
-| [`kit::stock_colour`](kit-context/kit-stock-colour.md) | One row of the stock colour table: the ImGui colour, its group and its colour. <code>A</code> <code>PRIMITIVE</code> row is <code>token</code>; a <code>STOCK_WIDGET</code> row&#x27;s <code>COMPAT</code> look is <code>token</code> moved towards <code>mixWith</code> by <code>mix</code> (<code>readable_mix</code> with the text token when <code>readable</code>, so ImGui&#x27;s one text colour stays legible on it); either is then faded by <code>alpha</code>. Two rows are stepped instead (3.16.12): HeaderHovered and HeaderActive are the hovered and held steps of Header&#x27;s colour through <code>derive_state_steps</code>, so they stay <code>MIN_STATE_STEP</code> apart and move as the kit&#x27;s families do. HeaderHovered&#x27;s <code>mix</code> gives the part of the way left after Header&#x27;s mix that its step asks for (0.6 is a third of the way on from Header&#x27;s 0.4); HeaderActive&#x27;s row holds Header&#x27;s own mix, and its step is the selected family&#x27;s held step, <code>SELECTED_HELD_MIX</code> towards the pole away from the text. |
+| [`kit::stock_colour`](kit-context/kit-stock-colour.md) | One row of the stock colour table: the ImGui colour, its group and its colour. A <code>PRIMITIVE</code> row is <code>token</code>; a <code>STOCK_WIDGET</code> row&#x27;s <code>COMPAT</code> look is <code>token</code> moved towards <code>mixWith</code> by <code>mix</code> (<code>readable_mix</code> with the text token when <code>readable</code>, so ImGui&#x27;s one text colour stays legible on it); either is then faded by <code>alpha</code>. Two rows are stepped instead: HeaderHovered and HeaderActive are the hovered and held steps of Header&#x27;s colour through <code>derive_state_steps</code>, so they stay <code>MIN_STATE_STEP</code> apart and move as the kit&#x27;s families do. HeaderHovered&#x27;s <code>mix</code> gives the part of the way left after Header&#x27;s mix that its step asks for (0.6 is a third of the way on from Header&#x27;s 0.4); HeaderActive&#x27;s row holds Header&#x27;s own mix, and its step is the selected family&#x27;s held step, <code>SELECTED_HELD_MIX</code> towards the pole away from the text. |
 
 ## Classes
 
@@ -97,7 +97,7 @@ class typography_metrics;
 |---|---|---|---|
 | <a id="variable-kit::CANARY_COLOUR"></a><code>kit::CANARY_COLOUR</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../theme/theme-colour.html">theme_<wbr>colour</a></code> | <code class="signature">{<span class="mi">255</span>, <span class="mi">0</span>, <span class="mi">255</span>, <span class="mi">254</span>}</code> | The canary: magenta with alpha 254, so a deliberate opaque magenta is never mistaken for it. |
 | <a id="variable-kit::DEFAULT_STOCK_STYLE"></a><code>kit::DEFAULT_STOCK_STYLE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="kit-context.html#symbol-kit-stock-style">stock_<wbr>style</a></code> | <code class="signature"><span class="na">CONJURE_<wbr>DEBUG</span> != <span class="mi">0</span> ? stock_<wbr>style::<wbr>CANARY : stock_<wbr>style::<wbr>COMPAT</code> | The global style a kit context starts with (<code>kit_context::stock()</code>): <code>CANARY</code> in Debug builds, so a stock widget anywhere outside a legacy module panel shows magenta and is counted, <code>COMPAT</code> in the others. |
-| <a id="variable-kit::DOCKING_PREVIEW_ALPHA"></a><code>kit::DOCKING_PREVIEW_ALPHA</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">0.625</span>f</code> | The alpha the docking preview colour gets: ImGui multiplies it by 0.4 for the target area, so the area shows accent at 25 % (phase 0 memo, correction 3). |
+| <a id="variable-kit::DOCKING_PREVIEW_ALPHA"></a><code>kit::DOCKING_PREVIEW_ALPHA</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">0.625</span>f</code> | The alpha the docking preview colour gets: ImGui multiplies it by 0.4 for the target area, so the area shows accent at 25 %. |
 
 ## Functions
 
@@ -107,7 +107,7 @@ class typography_metrics;
 
 <div class="function-declaration" id="function-kit-apply-stock-style-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> apply_stock_style(<span class="k">const</span> <a href="../theme/theme.html">theme</a> &amp;value, <a href="../../../engine/core/types.html#symbol-f32">f32</a> uiScale, <a href="kit-context.html#symbol-kit-stock-style">stock_style</a> style, <a href="kit-context.html">ImGuiStyle</a> &amp;target);</code></pre></div>
 
-<p>Replaces <code>target</code> with the theme&#x27;s ImGui style: a fresh ImGuiStyle scaled by the kit&#x27;s scale (<code>kit_scale(fonts.size, &#x27;uiScale&#x27;)</code>), its paddings, spacings and indent multiplied by the density&#x27;s factor and rounded to whole pixels, the window, child, popup, frame and grab rounding at <code>metrics.rounding</code> times the scale, square tabs, the 6 px scrollbar (rounded fully), 1 px dock splitters (3.16.3), no tab borders, and neither ImGui&#x27;s tab-bar line nor its tab overline (the dock chrome paints its own, 3.16.8), and every colour from <code>stock_colours()</code> in <code>style</code>. Nothing of the old style survives, so the result depends on the arguments alone.</p>
+<p>Replaces <code>target</code> with the theme&#x27;s ImGui style: a fresh ImGuiStyle scaled by the kit&#x27;s scale (<code>kit_scale(fonts.size, &#x27;uiScale&#x27;)</code>), its paddings, spacings and indent multiplied by the density&#x27;s factor and rounded to whole pixels, the window, child, popup, frame and grab rounding at <code>metrics.rounding</code> times the scale, square tabs, the 6 px scrollbar (rounded fully), 1 px dock splitters, no tab borders, and neither ImGui&#x27;s tab-bar line nor its tab overline (the dock chrome paints its own), and every colour from <code>stock_colours()</code> in <code>style</code>. Nothing of the old style survives, so the result depends on the arguments alone.</p>
 
 #### `kit::current` {#function-kit-current}
 

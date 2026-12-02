@@ -17,7 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`editor_context::debug_draw_flags`](editor-context/editor-context-debug-draw-flags.md) | What the Scene view draws besides the scene (<code>view.<a href="../../engine/renderer/debug-draw/debug-draw.html">debug_draw</a></code>, the options strip&#x27;s checkboxes): the colliders&#x27; shapes, each entity&#x27;s bounds, the grid (on by default), and its gizmos (the transform gizmo and the game camera&#x27;s frame; the selection outline shows either way). The editor&#x27;s own overlays: the Scene panel paints them, never the renderer&#x27;s debug draw, so no game view shows them (04b 3.16.12). |
+| [`editor_context::debug_draw_flags`](editor-context/editor-context-debug-draw-flags.md) | What the Scene view draws besides the scene (<code>view.<a href="../../engine/renderer/debug-draw/debug-draw.html">debug_draw</a></code>, the options strip&#x27;s checkboxes): the colliders&#x27; shapes, each entity&#x27;s bounds, the grid (on by default), and its gizmos (the transform gizmo and the game camera&#x27;s frame; the selection outline shows either way). The editor&#x27;s own overlays: the Scene panel paints them, never the renderer&#x27;s debug draw, so no game view shows them. |
 
 ## Classes
 
@@ -25,7 +25,7 @@ kind: header
 |---|---|
 | [`editor_context`](editor-context/editor-context.md) |  |
 | [`editor_host`](editor-context/editor-host.md) | What the owning executable does for the context: operations that outlive one <code><a href="../../engine/engine/application/application.html">engine::application</a></code>. |
-| [`frame_task`](editor-context/frame-task.md) | Work the editor advances once per frame (<code>editor.wait_frames</code>, <code>editor.exec_file</code>, the prefab commands that wait for their asset): <code>tick()</code> returns <code>true</code> when the task finished and may be destroyed. <code>A</code> task destroyed before it finished (engine restart, shutdown) releases what it registered on the context and fails its reply with <code>CANCELLED</code> when that is still pending. The engine a task works on is shut down before the task is destroyed, so a task that holds something of the engine (an asset handle) lets go of it in <code>release_engine()</code>, which the context calls while the engine&#x27;s asset manager and database still exist. |
+| [`frame_task`](editor-context/frame-task.md) | Work the editor advances once per frame (<code>editor.wait_frames</code>, <code>editor.exec_file</code>, the prefab commands that wait for their asset): <code>tick()</code> returns <code>true</code> when the task finished and may be destroyed. A task destroyed before it finished (engine restart, shutdown) releases what it registered on the context and fails its reply with <code>CANCELLED</code> when that is still pending. The engine a task works on is shut down before the task is destroyed, so a task that holds something of the engine (an asset handle) lets go of it in <code>release_engine()</code>, which the context calls while the engine&#x27;s asset manager and database still exist. |
 
 ## Enumerations
 

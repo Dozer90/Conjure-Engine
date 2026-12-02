@@ -2,7 +2,7 @@
 kind: struct
 ---
 
-[Editor](../../../../editor.md) → [User Interface](../../../user-interface.md) → [record.h](../record.md)
+[Editor](../../../../editor.md) → [Widget Kit](../../../widget-kit.md) → [record.h](../record.md)
 
 # kit::record_item
 <!-- doc-template:type -->

@@ -179,7 +179,7 @@ class CONJURE_API audio_engine
 <div class="function-declaration" id="function-pause-1"><pre><code><span class="k">void</span> pause(
     <a href="../voice/voice-id.html">voice_id</a> voice);</code></pre></div>
 
-<p>Holds the cursor (the voice stays <code><a href="#function-is-playing-1">is_playing</a>()</code>); no-op on an invalid id or a voice that is not <code>PLAYING</code>. <code>A</code> <code>PRIMING</code> voice starts paused.</p>
+<p>Holds the cursor (the voice stays <code><a href="#function-is-playing-1">is_playing</a>()</code>); no-op on an invalid id or a voice that is not <code>PLAYING</code>. A <code>PRIMING</code> voice starts paused.</p>
 
 #### `play` {#function-play}
 
@@ -214,7 +214,7 @@ class CONJURE_API audio_engine
 <div class="function-declaration" id="function-remove-group-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; remove_group(
     <a href="../mix-groups/group-id.html">group_id</a> group);</code></pre></div>
 
-<p>Reparents children and moves voices to the parent before retiring the id. <code>A</code> pause the group held goes with it: its children and voices follow the parent&#x27;s effective paused flag from then on. <code>INVALID_GROUP</code> for <code>MASTER_GROUP</code> or a stale id.</p>
+<p>Reparents children and moves voices to the parent before retiring the id. A pause the group held goes with it: its children and voices follow the parent&#x27;s effective paused flag from then on. <code>INVALID_GROUP</code> for <code>MASTER_GROUP</code> or a stale id.</p>
 
 #### `resume` {#function-resume}
 
@@ -229,7 +229,7 @@ class CONJURE_API audio_engine
     <a href="../voice/voice-id.html">voice_id</a> voice,
     <a href="../../core/types.html#symbol-f64">f64</a> seconds);</code></pre></div>
 
-<p>Moves the cursor to <code>seconds</code> (clamped to the clip length). <code>A</code> <code>PCM</code> voice already in the mixer jumps at the next block and <code><a href="#function-voice-1">voice</a>()</code> reports the target at once; a streamed voice pauses, refills its ring from the new position and resumes a few frames later (a later seek before that lands retargets it), and <code><a href="#function-voice-1">voice</a>()</code> reports the target once the ring is reset and the seek sent to the mixer. <code>A</code> <code><a href="#function-stop-1">stop</a>()</code> before that drops the seek. When the decoder cannot reach the position, the voice continues from where its decoder stands and <code><a href="#function-voice-1">voice</a>()</code> reports that frame. No-op on a stale, stopping or ended voice.</p>
+<p>Moves the cursor to <code>seconds</code> (clamped to the clip length). A <code>PCM</code> voice already in the mixer jumps at the next block and <code><a href="#function-voice-1">voice</a>()</code> reports the target at once; a streamed voice pauses, refills its ring from the new position and resumes a few frames later (a later seek before that lands retargets it), and <code><a href="#function-voice-1">voice</a>()</code> reports the target once the ring is reset and the seek sent to the mixer. A <code><a href="#function-stop-1">stop</a>()</code> before that drops the seek. When the decoder cannot reach the position, the voice continues from where its decoder stands and <code><a href="#function-voice-1">voice</a>()</code> reports that frame. No-op on a stale, stopping or ended voice.</p>
 
 #### `select_device` {#function-select-device}
 
@@ -373,7 +373,7 @@ class CONJURE_API audio_engine
     <a href="../voice/voice-id.html">voice_id</a> voice,
     <a href="../../core/types.html#symbol-f32">f32</a> fadeSeconds = DEFAULT_RAMP_SECONDS);</code></pre></div>
 
-<p>Fades the voice out over <code>fadeSeconds</code>, then it reports <code>STOPPED</code>. No-op for an invalid id or an already ended voice. <code>A</code> voice that is paused, or whose group is frozen (paused itself or through an ancestor group, <code>group_info::effectivePaused</code>), or while the master is paused, ends at once without a fade.</p>
+<p>Fades the voice out over <code>fadeSeconds</code>, then it reports <code>STOPPED</code>. No-op for an invalid id or an already ended voice. A voice that is paused, or whose group is frozen (paused itself or through an ancestor group, <code>group_info::effectivePaused</code>), or while the master is paused, ends at once without a fade.</p>
 
 #### `stop_all` {#function-stop-all}
 

@@ -20,7 +20,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`result`](result/result.md) | Either a value or an error. The engine&#x27;s replacement for exceptions. Check with <code>has_value()</code> (or operator bool) before calling <code>value()</code>. |
-| [`result<void>`](result/result-void.md) | <code>A</code> <code><a href="result/result.html">result</a></code> that carries no value: success, or an error. |
+| [`result<void>`](result/result-void.md) | A <code><a href="result/result.html">result</a></code> that carries no value: success, or an error. |
 
 ## Type Aliases
 

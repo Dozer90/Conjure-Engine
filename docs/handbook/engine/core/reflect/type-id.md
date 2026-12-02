@@ -29,7 +29,7 @@ kind: header
 template <typename T> concept has_kind_override = requires { { reflect_kind_override<std::remove_cvref_t<T>>::NAME } -> std::convertible_to<std::string_view>; };
 ```
 
-True when <code><a href="../../assets/asset-ref/conjure-core-reflect-reflect-kind-override-conjure-assets-asset-ref-assettype.html">reflect_kind_override</a></code> is specialised for <code>T</code> with a <code>NAME</code>.
+True when <code><a href="../../assets/asset-ref/conjure-core-reflect-reflect-kind-override-conjure-assets-asset-ref-assettype.html">reflect_kind_override</a></code> is specialised for T with a <code>NAME</code>.
 
 ### `reflect::has_reflect_name` {#symbol-reflect-has-reflect-name}
 
@@ -37,7 +37,7 @@ True when <code><a href="../../assets/asset-ref/conjure-core-reflect-reflect-kin
 template <typename T> concept has_reflect_name = requires { { reflect_traits<std::remove_cvref_t<T>>::NAME } -> std::convertible_to<std::string_view>; };
 ```
 
-True when <code><a href="field-info/reflect-reflect-traits-bool.html">reflect_traits</a></code> is specialised for <code>T</code> with a <code>NAME</code>.
+True when <code><a href="field-info/reflect-reflect-traits-bool.html">reflect_traits</a></code> is specialised for T with a <code>NAME</code>.
 
 ### `reflect::reflect_named` {#symbol-reflect-reflect-named}
 
@@ -45,7 +45,7 @@ True when <code><a href="field-info/reflect-reflect-traits-bool.html">reflect_tr
 template <typename T> concept reflect_named = has_reflect_name<T> || has_kind_override<T>;
 ```
 
-True when a registered name is known for <code>T</code> through either customisation point.
+True when a registered name is known for T through either customisation point.
 
 ## Forward Declarations
 
@@ -73,13 +73,13 @@ Compile-time description of a reflected type. Specialisations provide at least <
 
 <div class="function-declaration" id="function-reflect-reflect-name-of-1"><pre><code><span class="k">template</span> &lt;<a href="type-id.html#symbol-reflect-reflect-named">reflect_named</a> T&gt; [[<span class="na">nodiscard</span>]] <span class="k">constexpr</span> std::string_view reflect_name_of() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The registered name of <code>T</code>. The kind override wins so a module may rename a type it reflects.</p>
+<p>The registered name of T. The kind override wins so a module may rename a type it reflects.</p>
 
 #### `reflect::type_id_of` {#function-reflect-type-id-of}
 
 <div class="function-declaration" id="function-reflect-type-id-of-1"><pre><code><span class="k">template</span> &lt;<a href="type-id.html#symbol-reflect-reflect-named">reflect_named</a> T&gt; [[<span class="na">nodiscard</span>]] <span class="k">constexpr</span> <a href="type-id/reflect-type-id.html">type_id</a> type_id_of() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The <code><a href="type-id/reflect-type-id.html">type_id</a></code> of <code>T</code>, computed at compile time from its registered name.</p>
+<p>The <code><a href="type-id/reflect-type-id.html">type_id</a></code> of T, computed at compile time from its registered name.</p>
 
 <!-- doc-content:notes:start -->
 

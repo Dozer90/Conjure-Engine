@@ -27,7 +27,7 @@ class CONJURE_API iteration_scope
 <table class="member-table">
 <thead><tr><th>Access</th><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td>public</td><td><code class="signature">iteration_scope() <span class="k">noexcept</span> = <span class="k">default</span>;</code></td><td><code>A</code> scope that locks nothing.</td></tr>
+<tr><td>public</td><td><code class="signature">iteration_scope() <span class="k">noexcept</span> = <span class="k">default</span>;</code></td><td>A scope that locks nothing.</td></tr>
 <tr><td>public</td><td><code class="signature"><span class="k">explicit</span> iteration_scope(
     <a href="world.html">world</a> &amp;target) <span class="k">noexcept</span>;</code></td><td>Locks <code>target</code> until destruction. Used by <code>world::lock_iteration()</code>.</td></tr>
 <tr><td>public</td><td><code class="signature">iteration_scope(

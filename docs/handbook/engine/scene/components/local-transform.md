@@ -46,7 +46,7 @@ struct CONJURE_API local_transform
 <div class="function-declaration" id="function-from-transform-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="local-transform.html">local_transform</a> from_transform(
     <span class="k">const</span> <a href="../../core/math/transform/transform.html">math::transform</a> &amp;value) <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>A</code> <code><a href="local-transform.html">local_transform</a></code> holding the values of a <code><a href="../../core/math/transform/transform.html">math::transform</a></code>.</p>
+<p>A <code><a href="local-transform.html">local_transform</a></code> holding the values of a <code><a href="../../core/math/transform/transform.html">math::transform</a></code>.</p>
 
 #### `to_transform` {#function-to-transform}
 

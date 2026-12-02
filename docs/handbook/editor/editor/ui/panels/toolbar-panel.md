@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/panels/toolbar_panel.h` |
 | API ↗ | [The workspace UI](../../../../../api/editor/workspace-ui.md) |
 
-<p>The toolbar (drawn with the widget kit: 04b_editor_widget_kit.md 3.16.3, 3.16.11): a fixed bar under the main menu bar, not a dock node and not a panel, so it cannot be closed, undocked or lost. It is the mockup&#x27;s toolbar strip (40 px, the theme&#x27;s toolbar fill, a line2 edge below), left to right:</p>
+<p>The toolbar (drawn with the widget kit): a fixed bar under the main menu bar, not a dock node and not a panel, so it cannot be closed, undocked or lost. It is the mockup&#x27;s toolbar strip (40 px, the theme&#x27;s toolbar fill, a line2 edge below), left to right:</p>
 
 ## Structs
 

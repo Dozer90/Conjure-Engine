@@ -82,7 +82,7 @@ class CONJURE_API imgui_renderer
 
 <div class="function-declaration" id="function-invalidate-font-atlas-1"><pre><code><span class="k">void</span> invalidate_font_atlas() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Marks the font atlas as changed so the next <code><a href="#function-render-1">render</a>()</code> re-uploads it (ImGui 1.91: call it after <code>io.Fonts-&gt;Build()</code>, or reset <code>io.Fonts-&gt;TexID</code> to 0, which has the same effect). <code>A</code> no-op under the 1.92 texture protocol, where ImGui reports the change itself.</p>
+<p>Marks the font atlas as changed so the next <code><a href="#function-render-1">render</a>()</code> re-uploads it (ImGui 1.91: call it after <code>io.Fonts-&gt;Build()</code>, or reset <code>io.Fonts-&gt;TexID</code> to 0, which has the same effect). A no-op under the 1.92 texture protocol, where ImGui reports the change itself.</p>
 
 #### `register_texture` {#function-register-texture}
 
@@ -98,7 +98,7 @@ class CONJURE_API imgui_renderer
     nvrhi::IFramebuffer *target,
     nvrhi::ICommandList &amp;commandList);</code></pre></div>
 
-<p>Draws one frame of ImGui output into <code>target</code> (whose colour format matches the one given at creation). Handles the texture requests carried by the draw data first (ImGui &gt;= 1.92) or the font atlas (1.91). Declares the backend in the current context first when that context has no renderer backend yet. <code>A</code> <code>null</code> <code>drawData</code> or an empty frame draws nothing.</p>
+<p>Draws one frame of ImGui output into <code>target</code> (whose colour format matches the one given at creation). Handles the texture requests carried by the draw data first (ImGui &gt;= 1.92) or the font atlas (1.91). Declares the backend in the current context first when that context has no renderer backend yet. A <code>null</code> <code>drawData</code> or an empty frame draws nothing.</p>
 
 #### `stats` {#function-stats}
 

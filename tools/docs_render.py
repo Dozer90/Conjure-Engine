@@ -14,6 +14,10 @@ import docs_cpp
 
 IDENTIFIER = re.compile(r"\b[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*\b")
 PROSE_IDENTIFIER = re.compile(r"\b[A-Za-z_]\w*(?:(?:::|->|\.)[A-Za-z_]\w*)*\b")
+# Capitals that read as English words in prose even where an enumeration declares the same name. Prose names
+# them as code only when they are quoted or backticked, as it does a single capital letter (the article "A",
+# the "C" of "C++").
+PROSE_CAPITALS = frozenset({"API", "CPU", "GPU", "HDR", "JSON", "SVG", "TCP", "UI"})
 
 
 def href(page, target, rendered=False):
@@ -210,7 +214,10 @@ def prose(text, page, model, current_type="", methods=None):
         if call:
             end = index + call[1]
         literal = name in {"null", "nullptr", "true", "false"}
-        if call or template or literal or is_code_name(name, model):
+        # A word inside a hyphenated word or a path ("non-null", "widget-kit.md", "src/kit.h") stays prose.
+        inside_word = index > 0 and text[index - 1] in "-/"
+        english = not (call or template) and ((len(name) == 1 and name.isupper()) or name in PROSE_CAPITALS)
+        if not inside_word and not english and (call or template or literal or is_code_name(name, model)):
             pieces.append(html.escape(text[cursor:index]))
             pieces.append(inline_code(text[index:end], page, model, current_type, methods))
             cursor = end

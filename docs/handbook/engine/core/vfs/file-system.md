@@ -23,7 +23,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`vfs::file`](file-system/vfs-file.md) | <code>A</code> file opened for random-access reads. The size is fixed at open time; <code>read_at</code> may be called from several threads at once. An open handle never blocks other callers: the file can be rewritten, replaced, renamed over or removed meanwhile on every backend. |
+| [`vfs::file`](file-system/vfs-file.md) | A file opened for random-access reads. The size is fixed at open time; <code>read_at</code> may be called from several threads at once. An open handle never blocks other callers: the file can be rewritten, replaced, renamed over or removed meanwhile on every backend. |
 | [`vfs::file_system`](file-system/vfs-file-system.md) | One storage backend. See the header comment for the path and error contract. |
 
 ## Enumerations

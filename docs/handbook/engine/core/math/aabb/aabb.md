@@ -102,7 +102,7 @@ struct CONJURE_API aabb
     <a href="../glm-types.html#symbol-vec3">vec3</a> centerPoint,
     <a href="../glm-types.html#symbol-vec3">vec3</a> halfExtents) <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>A</code> box with the given center and half-size on each axis (negative extents are made positive).</p>
+<p>A box with the given center and half-size on each axis (negative extents are made positive).</p>
 
 #### `from_points` {#function-from-points}
 
@@ -110,7 +110,7 @@ struct CONJURE_API aabb
     <a href="../glm-types.html#symbol-vec3">vec3</a> a,
     <a href="../glm-types.html#symbol-vec3">vec3</a> b) <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>A</code> box from two arbitrary corners (they need not be ordered).</p>
+<p>A box from two arbitrary corners (they need not be ordered).</p>
 
 #### `inflated` {#function-inflated}
 

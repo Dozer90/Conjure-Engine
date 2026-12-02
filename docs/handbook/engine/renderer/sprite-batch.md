@@ -18,14 +18,14 @@ kind: header
 | File | Description |
 |---|---|
 | [`sprite`](sprite-batch/sprite.md) | One <code><a href="sprite-batch/sprite.html">sprite</a></code> as the extraction contract carries it (<code>render_scene::sprites</code>). |
-| [`sprite_run`](sprite-batch/sprite-run.md) | <code>A</code> run of consecutive sprites sharing a space and a texture: one drawIndexed each. |
+| [`sprite_run`](sprite-batch/sprite-run.md) | A run of consecutive sprites sharing a space and a texture: one drawIndexed each. |
 | [`sprite_vertex`](sprite-batch/sprite-vertex.md) | One quad vertex as the GPU consumes it (<code>gpu_sprite_vertex</code>, 32 bytes). |
 
 ## Classes
 
 | File | Description |
 |---|---|
-| [`sprite_batcher`](sprite-batch/sprite-batcher.md) | Sorts sprites by (space, layer, order, texture), emits 4 vertices and 6 indices per <code><a href="sprite-batch/sprite.html">sprite</a></code> and splits the result into runs. The capacity is <code>MAX_SPRITES_PER_FRAME</code> and <code>SCREEN</code> sprites (the HUD) take their slots first: beyond it the <code>WORLD</code> sprites last in sort order (the front-most) are dropped, then, only when <code>SCREEN</code> sprites alone exceed the cap, the last <code>SCREEN</code> sprites. Dropped sprites are counted by every build (<code>dropped_count()</code>). <code>A</code> <code>WARN</code> naming the count per space is logged by the build in which the overflow starts: the builds that follow stay silent while they drop sprites, whatever the count becomes, and a build that drops none (an empty one included) arms the warning again. <code>clear()</code> does not arm it. |
+| [`sprite_batcher`](sprite-batch/sprite-batcher.md) | Sorts sprites by (space, layer, order, texture), emits 4 vertices and 6 indices per <code><a href="sprite-batch/sprite.html">sprite</a></code> and splits the result into runs. The capacity is <code>MAX_SPRITES_PER_FRAME</code> and <code>SCREEN</code> sprites (the HUD) take their slots first: beyond it the <code>WORLD</code> sprites last in sort order (the front-most) are dropped, then, only when <code>SCREEN</code> sprites alone exceed the cap, the last <code>SCREEN</code> sprites. Dropped sprites are counted by every build (<code>dropped_count()</code>). A <code>WARN</code> naming the count per space is logged by the build in which the overflow starts: the builds that follow stay silent while they drop sprites, whatever the count becomes, and a build that drops none (an empty one included) arms the warning again. <code>clear()</code> does not arm it. |
 
 ## Enumerations
 

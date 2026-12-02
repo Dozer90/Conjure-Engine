@@ -18,7 +18,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`play_params`](voice/play-params.md) | Everything <code>play()</code> needs. Values outside the documented ranges are clamped at the API boundary; NaN becomes the default. |
-| [`voice_id`](voice/voice-id.md) | Handle of a voice: the slot key of the engine&#x27;s voice table. 8 bytes, trivially copyable, mirrored by the <code>C</code># AudioSource struct. <code>A</code> stale id is rejected by every engine call. |
+| [`voice_id`](voice/voice-id.md) | Handle of a voice: the slot key of the engine&#x27;s voice table. 8 bytes, trivially copyable, mirrored by the C# AudioSource struct. A stale id is rejected by every engine call. |
 | [`voice_info`](voice/voice-info.md) | Main-thread mirror of a voice, refreshed by <code>audio_engine::update()</code> and <code>end_frame()</code>. |
 
 ## Functions

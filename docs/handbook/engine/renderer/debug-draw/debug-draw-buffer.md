@@ -73,7 +73,7 @@ class CONJURE_API debug_draw_buffer
     <a href="../../core/types.html#symbol-f32">f32</a> length = <span class="mi">1.0</span>f,
     <a href="../debug-draw.html#symbol-debug-depth">debug_depth</a> depth = debug_depth::TESTED);</code></pre></div>
 
-<p>Three axis lines (red <code>X</code>, green <code>Y</code>, blue <code>Z</code>) of <code>length</code> from the origin of a transform.</p>
+<p>Three axis lines (red X, green Y, blue Z) of <code>length</code> from the origin of a transform.</p>
 
 #### `box` {#function-box}
 
@@ -122,7 +122,7 @@ class CONJURE_API debug_draw_buffer
     <span class="k">const</span> <a href="../../core/math/glm-types.html#symbol-vec4">math::vec4</a> &amp;colour,
     <a href="../debug-draw.html#symbol-debug-depth">debug_depth</a> depth = debug_depth::TESTED);</code></pre></div>
 
-<p><code>A</code> grid in the XZ plane centred on <code>centre</code>: (2 * <code>halfLines</code> + 1) lines along each axis, <code>spacing</code> apart.</p>
+<p>A grid in the XZ plane centred on <code>centre</code>: (2 * <code>halfLines</code> + 1) lines along each axis, <code>spacing</code> apart.</p>
 
 #### `line` {#function-line}
 

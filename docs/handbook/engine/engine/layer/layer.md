@@ -80,7 +80,7 @@ class CONJURE_API layer
 <div class="function-declaration" id="function-on-attach-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; on_attach(
     <a href="../engine-context/engine-context.html">engine_context</a> &amp;context);</code></pre></div>
 
-<p>Startup step 19 (or <code>layer_stack::apply_pending</code> for a <code><a href="layer.html">layer</a></code> pushed later). <code>A</code> failure fails <code>initialise()</code> with <code>LAYER_ATTACH_FAILED</code>.</p>
+<p>Startup step 19 (or <code>layer_stack::apply_pending</code> for a <code><a href="layer.html">layer</a></code> pushed later). A failure fails <code>initialise()</code> with <code>LAYER_ATTACH_FAILED</code>.</p>
 
 #### `on_close_request` {#function-on-close-request}
 

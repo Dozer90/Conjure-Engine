@@ -18,7 +18,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`memory::allocation_counters`](allocation-counters/memory-allocation-counters.md) | The three cumulative counters. Relaxed atomics: readers only need eventual, monotonic values. |
-| [`memory::memory_snapshot`](allocation-counters/memory-memory-snapshot.md) | <code>A</code> plain copy of the counters taken at one point in time. |
+| [`memory::memory_snapshot`](allocation-counters/memory-memory-snapshot.md) | A plain copy of the counters taken at one point in time. |
 
 ## Functions
 

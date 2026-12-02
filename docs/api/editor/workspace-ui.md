@@ -18,7 +18,7 @@ state the panels write directly; they are not commands.
 | Name | The workspace UI |
 | Module | Editor |
 | `#include` | `conjure/editor/ui/editor_icon.h`, `conjure/editor/ui/editor_layer.h`, `conjure/editor/ui/editor_panel.h`, `conjure/editor/ui/editor_workspace.h`, `conjure/editor/ui/gizmo_controller.h`, `conjure/editor/ui/hierarchy_cache.h`, `conjure/editor/ui/imgui_frame_scope.h`, `conjure/editor/ui/panels/*.h`, `conjure/editor/ui/panels/ai_session_panel.h`, `conjure/editor/ui/panels/asset_browser_panel.h`, `conjure/editor/ui/panels/console_panel.h`, `conjure/editor/ui/panels/export_dialog.h`, `conjure/editor/ui/panels/hierarchy_panel.h`, `conjure/editor/ui/panels/history_panel.h`, `conjure/editor/ui/panels/inspector_panel.h`, `conjure/editor/ui/panels/profiler_panel.h`, `conjure/editor/ui/panels/toolbar_panel.h`, `conjure/editor/ui/panels/viewport_panel.h`, `conjure/editor/ui/property_drawer.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/editor/editor.md) |
+| Engineering Handbook | [User Interface](../../handbook/editor/user-interface.md) |
 
 ## Syntax
 

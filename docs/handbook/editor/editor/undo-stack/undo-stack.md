@@ -182,7 +182,7 @@ class CONJURE_API undo_stack
 
 <div class="function-declaration" id="function-revision-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u64">u64</a> revision() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Counts every change of the entries or the cursor: a push, a record coalesced into the top entry, an undo, a redo, a discard, an eviction and <code><a href="#function-clear-1">clear</a>()</code>. <code>A</code> view that follows the stack compares it, as the cursor and the size alone stay the same when an edit at the depth cap evicts the oldest entry.</p>
+<p>Counts every change of the entries or the cursor: a push, a record coalesced into the top entry, an undo, a redo, a discard, an eviction and <code><a href="#function-clear-1">clear</a>()</code>. A view that follows the stack compares it, as the cursor and the size alone stay the same when an edit at the depth cap evicts the oldest entry.</p>
 
 #### `set_byte_budget` {#function-set-byte-budget}
 

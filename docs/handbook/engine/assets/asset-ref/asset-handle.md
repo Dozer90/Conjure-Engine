@@ -85,7 +85,7 @@ class CONJURE_API asset_handle
 
 <div class="function-declaration" id="function-ref-1"><pre><code><span class="k">template</span> &lt;<a href="../asset-types.html#symbol-declared-asset-type">declared_asset_type</a> AssetType&gt; [[<span class="na">nodiscard</span>]] <a href="asset-ref.html">asset_ref</a>&lt;AssetType&gt; ref() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>A</code> typed reference to the same slot. <code>A</code> type mismatch logs an ERROR once per uuid and yields an unbound reference that still carries the uuid; a slot whose type is not known yet (never bound typed, never loaded) yields an unbound reference quietly.</p>
+<p>A typed reference to the same slot. A type mismatch logs an ERROR once per uuid and yields an unbound reference that still carries the uuid; a slot whose type is not known yet (never bound typed, never loaded) yields an unbound reference quietly.</p>
 
 #### `reset` {#function-reset}
 

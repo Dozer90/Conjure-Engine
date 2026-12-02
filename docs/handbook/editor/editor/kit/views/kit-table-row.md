@@ -2,7 +2,7 @@
 kind: class
 ---
 
-[Editor](../../../../editor.md) → [User Interface](../../../user-interface.md) → [views.h](../views.md)
+[Editor](../../../../editor.md) → [Widget Kit](../../../widget-kit.md) → [views.h](../views.md)
 
 # kit::table_row
 <!-- doc-template:type -->
@@ -72,7 +72,7 @@ class CONJURE_API table_row final
 
 <div class="function-declaration" id="function-activated-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> activated() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True in the frame the row was double-clicked (as the second click went down), or Enter (or the keypad&#x27;s) went down while the keyboard is on the row: ImGui&#x27;s activation while its keyboard cursor shows, or an Enter it left unclaimed while the row holds the focus a click gave it. <code>A</code> selectable table&#x27;s row only, never while disabled. The caller opens what the row stands for.</p>
+<p>True in the frame the row was double-clicked (as the second click went down), or Enter (or the keypad&#x27;s) went down while the keyboard is on the row: ImGui&#x27;s activation while its keyboard cursor shows, or an Enter it left unclaimed while the row holds the focus a click gave it. A selectable table&#x27;s row only, never while disabled. The caller opens what the row stands for.</p>
 
 #### `bounds` {#function-bounds}
 
@@ -118,7 +118,7 @@ class CONJURE_API table_row final
     <a href="../tokens.html#symbol-kit-type-role">type_role</a> role = type_role::BODY,
     <a href="../tokens.html#symbol-kit-colour-token">colour_token</a> colour = colour_token::BODY_TEXT) <span class="k">const</span>;</code></pre></div>
 
-<p><code>A</code> text in cell <code>column</code>, centred vertically, aligned as its column, with an ellipsis where it does not fit. On a selected row it takes <code>ACCENT_TEXT</code>; faint turns muted on a stepped fill; disabled, <code>DISABLED_TEXT</code>.</p>
+<p>A text in cell <code>column</code>, centred vertically, aligned as its column, with an ellipsis where it does not fit. On a selected row it takes <code>ACCENT_TEXT</code>; faint turns muted on a stepped fill; disabled, <code>DISABLED_TEXT</code>.</p>
 
 ### Private
 

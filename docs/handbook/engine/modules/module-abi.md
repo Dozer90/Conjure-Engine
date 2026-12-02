@@ -11,13 +11,13 @@ kind: header
 | File Path | `engine/include/conjure/modules/module_abi.h` |
 | API ↗ | [Loading and managing modules](../../../api/modules/loading-and-managing.md) |
 
-<p>The <code>C</code> front door of a shared module.</p>
+<p>The C front door of a shared module.</p>
 
 ## Structs
 
 | File | Description |
 |---|---|
-| [`conjure_module_abi_signature`](module-abi/conjure-module-abi-signature.md) | Everything that must match exactly between a module binary and the host before any <code>C</code>++ object crosses the boundary. Pure <code>C</code> layout; compared field by field by <code>compare_abi()</code>. |
+| [`conjure_module_abi_signature`](module-abi/conjure-module-abi-signature.md) | Everything that must match exactly between a module binary and the host before any C++ object crosses the boundary. Pure C layout; compared field by field by <code>compare_abi()</code>. |
 | [`conjure_module_info`](module-abi/conjure-module-info.md) | What <code>conjure_module_describe()</code> returns: the signature plus the module name, which must equal the manifest name. |
 
 ## Type Aliases

@@ -61,7 +61,7 @@ struct CONJURE_API scene_component_ids
 <div class="function-declaration" id="function-depth-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u8">u8</a> depth_of(
     <span class="k">const</span> ecs::component_mask &amp;mask) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The depth encoded in a component mask: the <code>D</code> of the <code><a href="depth-tag.html">depth_tag</a></code> it carries, 0 for none.</p>
+<p>The depth encoded in a component mask: the D of the <code><a href="depth-tag.html">depth_tag</a></code> it carries, 0 for none.</p>
 
 #### `has_transform_companions` {#function-has-transform-companions}
 

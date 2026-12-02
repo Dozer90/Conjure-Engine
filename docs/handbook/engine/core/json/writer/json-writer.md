@@ -125,7 +125,7 @@ class CONJURE_API writer
 <div class="function-declaration" id="function-value-1"><pre><code><span class="k">void</span> value(
     <span class="k">bool</span> item);</code></pre></div>
 
-<p>Writes a scalar as the root, an array element or the value of the pending key. Non-finite reals assert and are written as <code>null</code>; a <code>null</code> <code>C</code> string writes <code>null</code>, as in the document API. Strings must be valid UTF-8 (asserted in Debug, written as-is otherwise). Integral types without an overload of their own widen to <code><a href="../../types.html#symbol-i64">i64</a></code> or <code><a href="../../types.html#symbol-u64">u64</a></code>.</p>
+<p>Writes a scalar as the root, an array element or the value of the pending key. Non-finite reals assert and are written as <code>null</code>; a <code>null</code> C string writes <code>null</code>, as in the document API. Strings must be valid UTF-8 (asserted in Debug, written as-is otherwise). Integral types without an overload of their own widen to <code><a href="../../types.html#symbol-i64">i64</a></code> or <code><a href="../../types.html#symbol-u64">u64</a></code>.</p>
 
 <div class="function-declaration" id="function-value-2"><pre><code><span class="k">void</span> value(
     <a href="../../types.html#symbol-i32">i32</a> item);</code></pre></div>

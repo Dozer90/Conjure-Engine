@@ -11,14 +11,14 @@ kind: header
 | File Path | `engine/include/conjure/ecs/entity.h` |
 | API ↗ | [Entities and components](../../../api/ecs/entities-and-components.md) |
 
-<p>Handle of one <code><a href="entity/entity.html">entity</a></code>: record index plus generation. Trivially copyable, 8 bytes, mirrored by the <code>C</code># Entity struct through <code>to_u64()</code>/<code>from_u64()</code>. Alignment is 4 ({<code><a href="../core/types.html#symbol-u32">u32</a></code>, <code><a href="../core/types.html#symbol-u32">u32</a></code>}); <code>core::reflect</code> caps a handle field&#x27;s expected alignment at the owning type&#x27;s alignment, so a reflected component may place <code><a href="entity/entity.html">entity</a></code> fields at any 4-<code><a href="../core/types.html#symbol-byte">byte</a></code> aligned offset without <code>alignas(8)</code>.</p>
+<p>Handle of one <code><a href="entity/entity.html">entity</a></code>: record index plus generation. Trivially copyable, 8 bytes, mirrored by the C# Entity struct through <code>to_u64()</code>/from_u64(). Alignment is 4 ({<code><a href="../core/types.html#symbol-u32">u32</a></code>, <code><a href="../core/types.html#symbol-u32">u32</a></code>}); <code>core::reflect</code> caps a handle field&#x27;s expected alignment at the owning type&#x27;s alignment, so a reflected component may place <code><a href="entity/entity.html">entity</a></code> fields at any 4-byte aligned offset without <code>alignas(8)</code>.</p>
 
 ## Structs
 
 | File | Description |
 |---|---|
 | [`conjure::core::reflect::reflect_kind_override<conjure::ecs::entity>`](entity/conjure-core-reflect-reflect-kind-override-conjure-ecs-entity.md) |  |
-| [`entity`](entity/entity.md) | Handle of one <code><a href="entity/entity.html">entity</a></code>: record index plus generation. Trivially copyable, 8 bytes, mirrored by the <code>C</code># Entity struct through <code>to_u64()</code>/<code>from_u64()</code>. Alignment is 4 ({<code><a href="../core/types.html#symbol-u32">u32</a></code>, <code><a href="../core/types.html#symbol-u32">u32</a></code>}); <code>core::reflect</code> caps a handle field&#x27;s expected alignment at the owning type&#x27;s alignment, so a reflected component may place <code><a href="entity/entity.html">entity</a></code> fields at any 4-<code><a href="../core/types.html#symbol-byte">byte</a></code> aligned offset without <code>alignas(8)</code>. |
+| [`entity`](entity/entity.md) | Handle of one <code><a href="entity/entity.html">entity</a></code>: record index plus generation. Trivially copyable, 8 bytes, mirrored by the C# Entity struct through <code>to_u64()</code>/from_u64(). Alignment is 4 ({<code><a href="../core/types.html#symbol-u32">u32</a></code>, <code><a href="../core/types.html#symbol-u32">u32</a></code>}); <code>core::reflect</code> caps a handle field&#x27;s expected alignment at the owning type&#x27;s alignment, so a reflected component may place <code><a href="entity/entity.html">entity</a></code> fields at any 4-byte aligned offset without <code>alignas(8)</code>. |
 | [`std::formatter<conjure::ecs::entity>`](entity/std-formatter-conjure-ecs-entity.md) |  |
 | [`std::hash<conjure::ecs::entity>`](entity/std-hash-conjure-ecs-entity.md) |  |
 

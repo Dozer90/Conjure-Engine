@@ -82,7 +82,7 @@ class CONJURE_API headless_runner
 <div class="function-declaration" id="function-parse-command-file-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../../engine/core/result/result.html">core::result</a>&lt;std::vector&lt;<a href="../protocol/protocol-message/protocol-request.html">protocol_request</a>&gt;&gt; parse_command_file(
     std::string_view text);</code></pre></div>
 
-<p>Parses a command file: a JSON array of request objects, or NDJSON. <code>A</code> leading UTF-8 <code><a href="../../../engine/core/types.html#symbol-byte">byte</a></code> order mark is skipped, as are blank lines; a missing id becomes the index. <code>INVALID_ARGS</code> names the offending line.</p>
+<p>Parses a command file: a JSON array of request objects, or NDJSON. A leading UTF-8 <code><a href="../../../engine/core/types.html#symbol-byte">byte</a></code> order mark is skipped, as are blank lines; a missing id becomes the index. <code>INVALID_ARGS</code> names the offending line.</p>
 
 #### `run` {#function-run}
 
@@ -101,7 +101,7 @@ class CONJURE_API headless_runner
     std::ostream &amp;out,
     <span class="k">bool</span> keepGoing);</code></pre></div>
 
-<p>Runs already parsed requests, writing NDJSON lines to <code>out</code>. When the running engine kept a startup-scene failure (<code>engine::application::startup_scene_failure</code>), the first line is the event <code>warning {code: &quot;STARTUP_SCENE_FAILED&quot;, message}</code>, written before any request runs; it changes neither the counts nor the exit code. ${project} expands to the root of the project open when each request runs. An asynchronous request is waited for until it answers; the dispatcher&#x27;s --timeout-seconds answers it with <code>TIMEOUT</code>, and should it never answer, the runner gives up after twice that plus five seconds and ends the run. <code>editor.quit</code> ends the run after its reply. <code>A</code> response that cannot be written (the stream failed) ends the run after that request, which is still counted, with <code>exitCode</code> <code>RUNTIME_FAILURE</code> (2). <code>A</code> non-zero quit code the application holds at the end (<code>editor.quit</code>&#x27;s <code>exitCode</code>, or <code>INIT_FAILURE</code> from a failed project restart) becomes <code>exitCode</code>.</p>
+<p>Runs already parsed requests, writing NDJSON lines to <code>out</code>. When the running engine kept a startup-scene failure (<code>engine::application::startup_scene_failure</code>), the first line is the event <code>warning {code: &quot;STARTUP_SCENE_FAILED&quot;, message}</code>, written before any request runs; it changes neither the counts nor the exit code. ${project} expands to the root of the project open when each request runs. An asynchronous request is waited for until it answers; the dispatcher&#x27;s --timeout-seconds answers it with <code>TIMEOUT</code>, and should it never answer, the runner gives up after twice that plus five seconds and ends the run. <code>editor.quit</code> ends the run after its reply. A response that cannot be written (the stream failed) ends the run after that request, which is still counted, with <code>exitCode</code> <code>RUNTIME_FAILURE</code> (2). A non-zero quit code the application holds at the end (<code>editor.quit</code>&#x27;s <code>exitCode</code>, or <code>INIT_FAILURE</code> from a failed project restart) becomes <code>exitCode</code>.</p>
 
 <!-- doc-content:notes:start -->
 

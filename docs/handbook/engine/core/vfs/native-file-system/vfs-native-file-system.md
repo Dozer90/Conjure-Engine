@@ -32,7 +32,7 @@ class CONJURE_API native_file_system final : public file_system
 <tbody>
 <tr><td>public</td><td><code class="signature"><span class="k">explicit</span> native_file_system(
     std::filesystem::path rootPath,
-    <span class="k">bool</span> readOnly = false);</code></td><td>Wraps <code>rootPath</code>. The directory does not have to exist yet: the first write creates it. <code>A</code> read-only instance rejects every mutating call.</td></tr>
+    <span class="k">bool</span> readOnly = false);</code></td><td>Wraps <code>rootPath</code>. The directory does not have to exist yet: the first write creates it. A read-only instance rejects every mutating call.</td></tr>
 </tbody>
 </table>
 
@@ -117,7 +117,7 @@ class CONJURE_API native_file_system final : public file_system
 <div class="function-declaration" id="function-to-native-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../result/result.html">result</a>&lt;std::filesystem::path&gt; to_native(
     std::string_view path) <span class="k">const</span>;</code></pre></div>
 
-<p>The on-disk path a backend-relative path maps to; &quot;&quot; and &quot;/&quot; map to the root itself. Checked exactly like every file method: a path that would leave the root (&quot;../x&quot;, &quot;/../x&quot;, &quot;<code>C</code>:/x&quot;, &quot;//server/x&quot;) is <code>PERMISSION_DENIED</code>, so the result is always the root or below it and is safe to hand to code outside the file system (a process, a dynamic library). Purely lexical: the path does not have to exist, and a read-only instance maps paths like any other. On Windows a path beyond the classic length limit, or one with a name that is not portable (<code>path_utils::is_portable_name</code>), comes back in the extended-length form, the one that addresses it.</p>
+<p>The on-disk path a backend-relative path maps to; &quot;&quot; and &quot;/&quot; map to the root itself. Checked exactly like every file method: a path that would leave the root (&quot;../x&quot;, &quot;/../x&quot;, &quot;C:/x&quot;, &quot;//server/x&quot;) is <code>PERMISSION_DENIED</code>, so the result is always the root or below it and is safe to hand to code outside the file system (a process, a dynamic library). Purely lexical: the path does not have to exist, and a read-only instance maps paths like any other. On Windows a path beyond the classic length limit, or one with a name that is not portable (<code>path_utils::is_portable_name</code>), comes back in the extended-length form, the one that addresses it.</p>
 
 #### `write_file` {#function-write-file}
 

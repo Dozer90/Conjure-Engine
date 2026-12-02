@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/editor_camera.h` |
 | API ↗ | [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md) |
 
-<p>The editor viewport camera: lives in core so <code>view.pick</code>, <code>view.set_camera</code> and <code>view.focus</code> work headless. An orbit camera (position, target, up) with perspective or orthographic projection; the reverse-<code>Z</code> convention of the renderer is used for the projection matrix so gizmos and picking agree with what the renderer draws.</p>
+<p>The editor viewport camera: lives in core so <code>view.pick</code>, <code>view.set_camera</code> and <code>view.focus</code> work headless. An orbit camera (position, target, up) with perspective or orthographic projection; the reverse-Z convention of the renderer is used for the projection matrix so gizmos and picking agree with what the renderer draws.</p>
 
 
 

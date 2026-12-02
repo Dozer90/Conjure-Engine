@@ -69,7 +69,7 @@ class CONJURE_API editor_ui_host
 
 <div class="function-declaration" id="function-request-theme-refresh-1"><pre><code><span class="k">virtual</span> <span class="k">void</span> request_theme_refresh() = <span class="mi">0</span>;</code></pre></div>
 
-<p>Tells the <code>UI</code> that the active theme or its contents changed; the <code>UI</code> reads the active theme from the <code><a href="../editor-context/editor-context.html">editor_context</a></code> and applies it at its next safe point.</p>
+<p>Tells the UI that the active theme or its contents changed; the UI reads the active theme from the <code><a href="../editor-context/editor-context.html">editor_context</a></code> and applies it at its next safe point.</p>
 
 <!-- doc-content:notes:start -->
 

@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/core/event.h` |
 | API ↗ | [Time, events and random](../../../api/core/time-and-events.md) |
 
-<p><code>A</code> multicast callback list. Handlers run synchronously on the emitting thread in subscription order. Movable (subscriptions follow the moved state), not copyable, and not thread-safe.</p>
+<p>A multicast callback list. Handlers run synchronously on the emitting thread in subscription order. Movable (subscriptions follow the moved state), not copyable, and not thread-safe.</p>
 
 ## Structs
 
@@ -24,7 +24,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`detail::subscription_target`](event/detail-subscription-target.md) | What an <code><a href="event/event-subscription.html">event_subscription</a></code> talks to. Events implement it through their shared state so a subscription outliving its <code><a href="event/event.html">event</a></code> finds the state gone and becomes inert. |
-| [`event`](event/event.md) | <code>A</code> multicast callback list. Handlers run synchronously on the emitting thread in subscription order. Movable (subscriptions follow the moved state), not copyable, and not thread-safe. |
+| [`event`](event/event.md) | A multicast callback list. Handlers run synchronously on the emitting thread in subscription order. Movable (subscriptions follow the moved state), not copyable, and not thread-safe. |
 | [`event::state`](event/event-state.md) |  |
 | [`event_subscription`](event/event-subscription.md) | Owns one subscription to an <code><a href="event/event.html">event</a></code> (or an <code><a href="event-bus/event-bus.html">event_bus</a></code> channel). Move-only; destroying or releasing it unsubscribes. When the <code><a href="event/event.html">event</a></code> is destroyed first the subscription becomes inert and <code>release()</code> is a no-op. |
 

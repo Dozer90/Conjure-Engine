@@ -86,13 +86,13 @@ class CONJURE_API application
 <div class="function-declaration" id="function-add-subsystem-1"><pre><code><span class="k">void</span> add_subsystem(
     std::unique_ptr&lt;<a href="../engine-subsystem/engine-subsystem.html">engine_subsystem</a>&gt; subsystem);</code></pre></div>
 
-<p>Executables and plugins add subsystems before <code><a href="#function-initialise-1">initialise</a>()</code> only (a module entry may add one during startup step 15, through the <code><a href="application.html">application</a></code> service); afterwards the call asserts and is ignored. <code>A</code> <code>null</code> pointer asserts and is ignored. Startup order: the built-in adapters, then the subsystems module entries added (step 15), then the ones added here in push order (step 16); shutdown reverses it.</p>
+<p>Executables and plugins add subsystems before <code><a href="#function-initialise-1">initialise</a>()</code> only (a module entry may add one during startup step 15, through the <code><a href="application.html">application</a></code> service); afterwards the call asserts and is ignored. A <code>null</code> pointer asserts and is ignored. Startup order: the built-in adapters, then the subsystems module entries added (step 15), then the ones added here in push order (step 16); shutdown reverses it.</p>
 
 #### `cancel_fixed_steps` {#function-cancel-fixed-steps}
 
 <div class="function-declaration" id="function-cancel-fixed-steps-1"><pre><code><span class="k">void</span> cancel_fixed_steps() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Drops a <code>step_fixed</code> request the next frame has not consumed yet, so that frame runs as the simulation mode says. Editor <code>play.stop</code> calls it: a forced step overrides <code>PAUSED</code>, and a step left behind would run the simulation over the restored editing scene. <code>A</code> no-op without a request.</p>
+<p>Drops a <code>step_fixed</code> request the next frame has not consumed yet, so that frame runs as the simulation mode says. Editor <code>play.stop</code> calls it: a forced step overrides <code>PAUSED</code>, and a step left behind would run the simulation over the restored editing scene. A no-op without a request.</p>
 
 #### `clock` {#function-clock}
 
@@ -132,7 +132,7 @@ class CONJURE_API application
 
 <div class="function-declaration" id="function-initialise-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; initialise();</code></pre></div>
 
-<p>Starts every subsystem in the documented order (3.4). On the first failure the already-started subsystems are shut down in reverse and the error is returned; the object is then reusable. <code>ALREADY_INITIALISED</code> when the state is not <code>CREATED</code> or <code>STOPPED</code>. Step 1 holds <code>engine_config::logFile</code> with <code>core::log::hold_log_file</code> until the failure or <code><a href="#function-shutdown-1">shutdown</a>()</code>: a file a host holds as well (the editor across a project restart) goes on through the host&#x27;s sink, and a file the process held before (an earlier start of this or another <code><a href="application.html">application</a></code>) is appended to instead of emptied.</p>
+<p>Starts every subsystem in the documented order. On the first failure the already-started subsystems are shut down in reverse and the error is returned; the object is then reusable. <code>ALREADY_INITIALISED</code> when the state is not <code>CREATED</code> or <code>STOPPED</code>. Step 1 holds <code>engine_config::logFile</code> with <code>core::log::hold_log_file</code> until the failure or <code><a href="#function-shutdown-1">shutdown</a>()</code>: a file a host holds as well (the editor across a project restart) goes on through the host&#x27;s sink, and a file the process held before (an earlier start of this or another <code><a href="application.html">application</a></code>) is appended to instead of emptied.</p>
 
 #### `inject_render_failure` {#function-inject-render-failure}
 
@@ -198,13 +198,13 @@ class CONJURE_API application
 
 <div class="function-declaration" id="function-shutdown-1"><pre><code><span class="k">void</span> shutdown();</code></pre></div>
 
-<p>Shutdown in the documented order (3.5). Idempotent; a <code>CREATED</code> <code><a href="application.html">application</a></code> has nothing to do.</p>
+<p>Shutdown in the documented order. Idempotent; a <code>CREATED</code> <code><a href="application.html">application</a></code> has nothing to do.</p>
 
 #### `startup_scene_failure` {#function-startup-scene-failure}
 
 <div class="function-declaration" id="function-startup-scene-failure-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::optional&lt;<a href="../../core/error/error.html">core::error</a>&gt; &amp;startup_scene_failure() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Why the startup scene of the last <code><a href="#function-initialise-1">initialise</a>()</code> did not load: <code>STARTUP_SCENE_FAILED</code> with the reason (not a known asset, a source that no longer imports, a load failure). nullopt when it loaded, when none was named, or when startup failed before step 20. <code>A</code> runtime fails <code><a href="#function-initialise-1">initialise</a>()</code> with this error. An editor (<code>engine_config::editor</code>) starts with an empty world instead, so the failure is kept here for whoever reports it: the editor&#x27;s --exec output opens with it. It survives <code><a href="#function-shutdown-1">shutdown</a>()</code> and is cleared by the next <code><a href="#function-initialise-1">initialise</a>()</code>.</p>
+<p>Why the startup scene of the last <code><a href="#function-initialise-1">initialise</a>()</code> did not load: <code>STARTUP_SCENE_FAILED</code> with the reason (not a known asset, a source that no longer imports, a load failure). nullopt when it loaded, when none was named, or when startup failed before step 20. A runtime fails <code><a href="#function-initialise-1">initialise</a>()</code> with this error. An editor (<code>engine_config::editor</code>) starts with an empty world instead, so the failure is kept here for whoever reports it: the editor&#x27;s --exec output opens with it. It survives <code><a href="#function-shutdown-1">shutdown</a>()</code> and is cleared by the next <code><a href="#function-initialise-1">initialise</a>()</code>.</p>
 
 #### `state` {#function-state}
 
@@ -225,7 +225,7 @@ class CONJURE_API application
 
 <div class="function-declaration" id="function-step-frame-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; step_frame();</code></pre></div>
 
-<p>Runs exactly one frame (3.1). Public so tests, the editor step button and the AI command server drive the same code as <code><a href="#function-run-1">run</a>()</code>. Returns an error only for unrecoverable runtime failures; <code>NOT_INITIALISED</code> (asserted) when the <code><a href="application.html">application</a></code> is not <code>RUNNING</code>.</p>
+<p>Runs exactly one frame. Public so tests, the editor step button and the AI command server drive the same code as <code><a href="#function-run-1">run</a>()</code>. Returns an error only for unrecoverable runtime failures; <code>NOT_INITIALISED</code> (asserted) when the <code><a href="application.html">application</a></code> is not <code>RUNNING</code>.</p>
 
 <div class="function-declaration" id="function-step-frame-2"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; step_frame(
     <a href="../../core/types.html#symbol-f64">f64</a> deltaSeconds);</code></pre></div>

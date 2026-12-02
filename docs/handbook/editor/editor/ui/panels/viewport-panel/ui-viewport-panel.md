@@ -126,7 +126,7 @@ class CONJURE_API viewport_panel final : public editor_panel
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <a href="../../../kit/containers/kit-panel-shell.html">kit::panel_shell</a> &amp;shell) <span class="k">override</span>;</code></pre></div>
 
-<p>Begins the window flush and fixed (<code>panel_shell::set_flush</code>, <code>set_scrollable(false)</code>): the options strip and the picture fill the panel to its edges (3.16.3), and the wheel is the camera&#x27;s, never a scroll.</p>
+<p>Begins the window flush and fixed (<code>panel_shell::set_flush</code>, <code>set_scrollable(false)</code>): the options strip and the picture fill the panel to its edges, and the wheel is the camera&#x27;s, never a scroll.</p>
 
 #### `draw_contents` {#function-draw-contents}
 

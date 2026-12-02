@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/persist_list.h` |
 | API ↗ | [The editor](../../../api/editor/index.md) |
 
-<p>Play-mode persist. While playing or paused a user or a protocol client pins a field, a whole component or a whole entity; <code>play.stop</code> reads the pinned values before the snapshot restore and applies them after it as one undo entry, &quot;Persist from play (<code>N</code>)&quot;. Pins are <code>UI</code> state like the selection: not undoable, cleared at <code>play.start</code> and after <code>play.stop</code>, never saved. The <code><a href="play-controller/play-controller.html">play_controller</a></code> owns the list (main thread only) and announces every change with the <code>persist.changed</code> event.</p>
+<p>Play-mode persist. While playing or paused a user or a protocol client pins a field, a whole component or a whole entity; <code>play.stop</code> reads the pinned values before the snapshot restore and applies them after it as one undo entry, &quot;Persist from play (N)&quot;. Pins are UI state like the selection: not undoable, cleared at <code>play.start</code> and after <code>play.stop</code>, never saved. The <code><a href="play-controller/play-controller.html">play_controller</a></code> owns the list (main thread only) and announces every change with the <code>persist.changed</code> event.</p>
 
 ## Structs
 
@@ -27,7 +27,7 @@ kind: header
 | [`persist_request`](persist-list/persist-request.md) | What <code>play.persist</code> asks for: no component and no path is <code>ENTITY</code>, a component without a path <code>COMPONENT</code>, a path <code>FIELD</code> (the component then is the path&#x27;s first segment; one given as well must name the same type). |
 | [`persist_skip`](persist-list/persist-skip.md) | One pin <code>play.stop</code> did not apply. |
 | [`persist_unpin_request`](persist-list/persist-unpin-request.md) | What <code>play.unpersist</code> asks for: all without an entity removes every pin, all with an entity every pin on it; otherwise the entity&#x27;s <code>ENTITY</code>, <code>COMPONENT</code> or <code>FIELD</code> pin as for <code><a href="persist-list/persist-request.html">persist_request</a></code>. |
-| [`persist_value`](persist-list/persist-value.md) | One component as <code>play.stop</code> read it. <code>A</code> reflected component is in the protocol form (entity references are guid strings, resolved again when the value is written). <code>A</code> component whose serializer owns its form (the script component) holds the packed entity ids of the play session: <code>retarget</code> is set, and the value is written with its references as <code>component.set</code> / add entityRefs, which rewrite them to the entities that carry their guids each time the command runs (the apply and every redo). |
+| [`persist_value`](persist-list/persist-value.md) | One component as <code>play.stop</code> read it. A reflected component is in the protocol form (entity references are guid strings, resolved again when the value is written). A component whose serializer owns its form (the script component) holds the packed entity ids of the play session: <code>retarget</code> is set, and the value is written with its references as <code>component.set</code> / add entityRefs, which rewrite them to the entities that carry their guids each time the command runs (the apply and every redo). |
 
 ## Classes
 

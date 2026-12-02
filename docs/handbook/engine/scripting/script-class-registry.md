@@ -36,7 +36,7 @@ kind: header
 <div class="function-declaration" id="function-script-name-hash-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/types.html#symbol-u64">u64</a> script_name_hash(
     std::string_view fullName) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Hash of a <code>C</code># type or field name as the managed side computes it (<code>core::hash::fnv1a64</code> of UTF-8).</p>
+<p>Hash of a C# type or field name as the managed side computes it (<code>core::hash::fnv1a64</code> of UTF-8).</p>
 
 <!-- doc-content:notes:start -->
 

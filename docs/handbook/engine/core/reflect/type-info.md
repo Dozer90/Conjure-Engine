@@ -45,19 +45,19 @@ True for structs described with <code><a href="../../audio/components.html#symbo
 
 <div class="function-declaration" id="function-reflect-build-type-info-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../result/result.html">result</a>&lt;<a href="type-info/reflect-type-info.html">type_info</a>&gt; build_type_info( std::string name, <a href="../types.html#symbol-u32">u32</a> size, <a href="../types.html#symbol-u32">u32</a> alignment, std::span&lt;<span class="k">const</span> <a href="field-info/reflect-field-info.html">field_info</a>&gt; fields );</code></pre></div>
 
-<p>Builds and validates a description at runtime (dynamic <code>C</code># components). The type id is derived from the name, <code>isTriviallyCopyable</code> from the fields. Fails with <code>INVALID_ARGUMENT</code> when the layout is inconsistent (see <code>validate_layout</code>).</p>
+<p>Builds and validates a description at runtime (dynamic C# components). The type id is derived from the name, <code>isTriviallyCopyable</code> from the fields. Fails with <code>INVALID_ARGUMENT</code> when the layout is inconsistent (see <code>validate_layout</code>).</p>
 
 #### `reflect::describe_enum` {#function-reflect-describe-enum}
 
 <div class="function-declaration" id="function-reflect-describe-enum-1"><pre><code><span class="k">template</span> &lt;<a href="type-info.html#symbol-reflect-reflected-enum">reflected_enum</a> T&gt; [[<span class="na">nodiscard</span>]] <a href="field-info/reflect-enum-info.html">enum_info</a> describe_enum();</code></pre></div>
 
-<p><code>A</code> fresh description of a macro-reflected enumeration, without registering it.</p>
+<p>A fresh description of a macro-reflected enumeration, without registering it.</p>
 
 #### `reflect::describe_struct` {#function-reflect-describe-struct}
 
 <div class="function-declaration" id="function-reflect-describe-struct-1"><pre><code><span class="k">template</span> &lt;<a href="type-info.html#symbol-reflect-reflected-struct">reflected_struct</a> T&gt; [[<span class="na">nodiscard</span>]] <a href="type-info/reflect-type-info.html">type_info</a> describe_struct();</code></pre></div>
 
-<p><code>A</code> fresh description of a macro-reflected struct, without registering it. Nested struct and enum fields still point at the registered descriptions of their types.</p>
+<p>A fresh description of a macro-reflected struct, without registering it. Nested struct and enum fields still point at the registered descriptions of their types.</p>
 
 #### `reflect::validate_layout` {#function-reflect-validate-layout}
 

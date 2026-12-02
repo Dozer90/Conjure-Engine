@@ -50,25 +50,25 @@ kind: header
 
 <div class="function-declaration" id="function-str-format-bytes-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string format_bytes(<a href="types.html#symbol-u64">u64</a> bytes);</code></pre></div>
 
-<p>Human readable <code><a href="types.html#symbol-byte">byte</a></code> count with binary units: &quot;512 <code>B</code>&quot;, &quot;1.0 KiB&quot;, &quot;1.5 MiB&quot;, &quot;2.0 GiB&quot;. Values below 1 KiB print as whole bytes; larger values print one decimal.</p>
+<p>Human readable <code><a href="types.html#symbol-byte">byte</a></code> count with binary units: &quot;512 B&quot;, &quot;1.0 KiB&quot;, &quot;1.5 MiB&quot;, &quot;2.0 GiB&quot;. Values below 1 KiB print as whole bytes; larger values print one decimal.</p>
 
 #### `str::from_utf16` {#function-str-from-utf16}
 
 <div class="function-declaration" id="function-str-from-utf16-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string from_utf16(std::u16string_view utf16);</code></pre></div>
 
-<p>Encodes UTF-16 as UTF-8. Unpaired surrogates become <code>U</code>+FFFD; the function never fails.</p>
+<p>Encodes UTF-16 as UTF-8. Unpaired surrogates become U+FFFD; the function never fails.</p>
 
 #### `str::from_utf32` {#function-str-from-utf32}
 
 <div class="function-declaration" id="function-str-from-utf32-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string from_utf32(std::u32string_view utf32);</code></pre></div>
 
-<p>Encodes UTF-32 as UTF-8. Surrogate code points and values above <code>U</code>+10FFFF become <code>U</code>+FFFD; the function never fails.</p>
+<p>Encodes UTF-32 as UTF-8. Surrogate code points and values above U+10FFFF become U+FFFD; the function never fails.</p>
 
 #### `str::from_wide` {#function-str-from-wide}
 
 <div class="function-declaration" id="function-str-from-wide-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string from_wide(std::wstring_view wide);</code></pre></div>
 
-<p>Platform wide string to UTF-8. Inverse of <code>to_wide()</code>; unpaired surrogates and invalid UTF-32 code points become <code>U</code>+FFFD, as in <code>from_utf16()</code>/<code>from_utf32()</code>.</p>
+<p>Platform wide string to UTF-8. Inverse of <code>to_wide()</code>; unpaired surrogates and invalid UTF-32 code points become U+FFFD, as in <code>from_utf16()</code>/from_utf32().</p>
 
 #### `str::iends_with` {#function-str-iends-with}
 
@@ -110,13 +110,13 @@ kind: header
 
 <div class="function-declaration" id="function-str-is-valid-identifier-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">constexpr</span> <span class="k">bool</span> is_valid_identifier(std::string_view text) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True when <code>text</code> is a <code>C</code>-style identifier: non-empty, starts with an ASCII letter or <code>&#x27;_&#x27;</code>, and continues with ASCII letters, digits or <code>&#x27;_&#x27;</code>.</p>
+<p>True when <code>text</code> is a C-style identifier: non-empty, starts with an ASCII letter or <code>&#x27;_&#x27;</code>, and continues with ASCII letters, digits or <code>&#x27;_&#x27;</code>.</p>
 
 #### `str::is_valid_utf8` {#function-str-is-valid-utf8}
 
 <div class="function-declaration" id="function-str-is-valid-utf8-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> is_valid_utf8(std::string_view text) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True when <code>text</code> is a valid UTF-8 <code><a href="types.html#symbol-byte">byte</a></code> sequence (no overlong forms, surrogates or code points above <code>U</code>+10FFFF). The empty string is valid.</p>
+<p>True when <code>text</code> is a valid UTF-8 <code><a href="types.html#symbol-byte">byte</a></code> sequence (no overlong forms, surrogates or code points above U+10FFFF). The empty string is valid.</p>
 
 #### `str::istarts_with` {#function-str-istarts-with}
 
@@ -158,7 +158,7 @@ kind: header
 
 <div class="function-declaration" id="function-str-parse-integer-1"><pre><code><span class="k">template</span> &lt;std::integral T&gt; <span class="k">requires</span>(!std::same_as&lt;T, <span class="k">bool</span>&gt;) [[<span class="na">nodiscard</span>]] std::optional&lt;T&gt; parse_integer(std::string_view text, <span class="k">int</span> base = <span class="mi">10</span>) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Parses the whole of <code>text</code> as an integer of type <code>T</code> in <code>base</code> (2..36). Accepts an optional leading &#x27;+&#x27; or (for signed types) &#x27;-&#x27;, and for base 16 an optional &quot;0x&quot;/&quot;0X&quot; prefix. No whitespace, no trailing characters, no digits outside the base; out-of-range values fail.</p>
+<p>Parses the whole of <code>text</code> as an integer of type T in <code>base</code> (2..36). Accepts an optional leading &#x27;+&#x27; or (for signed types) &#x27;-&#x27;, and for base 16 an optional &quot;0x&quot;/&quot;0X&quot; prefix. No whitespace, no trailing characters, no digits outside the base; out-of-range values fail.</p>
 
 <div class="function-declaration" id="function-str-parse-integer-2"><pre><code><span class="k">template</span> &lt;std::integral T&gt; <span class="k">requires</span>(!std::same_as&lt;T, <span class="k">bool</span>&gt;) std::optional&lt;T&gt; parse_integer(std::string_view text, <span class="k">int</span> base) <span class="k">noexcept</span>;</code></pre></div>
 
@@ -166,7 +166,7 @@ kind: header
 
 <div class="function-declaration" id="function-str-parse-uint-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::optional&lt;<a href="types.html#symbol-u64">u64</a>&gt; parse_uint(std::string_view text, <span class="k">int</span> base = <span class="mi">10</span>) <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>parse_integer&lt;<a href="types.html#symbol-u64">u64</a>&gt;</code>. <code>A</code> leading &#x27;-&#x27; is rejected.</p>
+<p><code>parse_integer&lt;<a href="types.html#symbol-u64">u64</a>&gt;</code>. A leading &#x27;-&#x27; is rejected.</p>
 
 #### `str::replace_all` {#function-str-replace-all}
 
@@ -232,7 +232,7 @@ kind: header
 
 <div class="function-declaration" id="function-str-to-utf16-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::u16string to_utf16(std::string_view utf8);</code></pre></div>
 
-<p>Decodes UTF-8 to UTF-16. Malformed bytes (truncated sequences, overlong forms, encoded surrogates, code points above <code>U</code>+10FFFF) each become <code>U</code>+FFFD; the function never fails.</p>
+<p>Decodes UTF-8 to UTF-16. Malformed bytes (truncated sequences, overlong forms, encoded surrogates, code points above U+10FFFF) each become U+FFFD; the function never fails.</p>
 
 #### `str::to_utf32` {#function-str-to-utf32}
 
@@ -244,7 +244,7 @@ kind: header
 
 <div class="function-declaration" id="function-str-to-wide-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::wstring to_wide(std::string_view utf8);</code></pre></div>
 
-<p>UTF-8 to the platform wide string: UTF-16 where <code>wchar_t</code> is 16 bits (Windows paths and Win32 calls), UTF-32 where it is 32 bits. Same error handling as <code>to_utf16()</code>/<code>to_utf32()</code>.</p>
+<p>UTF-8 to the platform wide string: UTF-16 where <code>wchar_t</code> is 16 bits (Windows paths and Win32 calls), UTF-32 where it is 32 bits. Same error handling as <code>to_utf16()</code>/to_utf32().</p>
 
 #### `str::trim` {#function-str-trim}
 

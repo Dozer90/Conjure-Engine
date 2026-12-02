@@ -17,9 +17,9 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`audio_engine_stats`](audio-engine/audio-engine-stats.md) | <code>A</code> snapshot of voice, command, event, rendering, and device-recovery counters for diagnostics and profiling. |
+| [`audio_engine_stats`](audio-engine/audio-engine-stats.md) | A snapshot of voice, command, event, rendering, and device-recovery counters for diagnostics and profiling. |
 | [`audio_settings`](audio-engine/audio-settings.md) | Construction settings for the audio engine, including backend selection, mix format, recovery policy, initial groups, and optional decoding jobs. |
-| [`voice_transform`](audio-engine/voice-transform.md) | <code>A</code> voice identifier with its world-space position and velocity, used to submit several spatial updates together. |
+| [`voice_transform`](audio-engine/voice-transform.md) | A voice identifier with its world-space position and velocity, used to submit several spatial updates together. |
 
 ## Classes
 

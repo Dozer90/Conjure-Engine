@@ -2,7 +2,7 @@
 kind: struct
 ---
 
-[Editor](../../../../editor.md) → [User Interface](../../../user-interface.md) → [colour_picker.h](../colour-picker.md)
+[Editor](../../../../editor.md) → [Widget Kit](../../../widget-kit.md) → [colour_picker.h](../colour-picker.md)
 
 # kit::colour_picker_props
 <!-- doc-template:type -->

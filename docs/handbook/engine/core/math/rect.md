@@ -11,13 +11,13 @@ kind: header
 | File Path | `engine/include/conjure/core/math/rect.h` |
 | API ↗ | [Math](../../../../api/core/math.md) |
 
-<p><code>A</code> float rectangle given by its min and max corners (y may point either way; the struct only assumes min &lt;= max). The default rectangle is empty at the origin. Containment and intersection are inclusive: touching counts.</p>
+<p>A float rectangle given by its min and max corners (y may point either way; the struct only assumes min &lt;= max). The default rectangle is empty at the origin. Containment and intersection are inclusive: touching counts.</p>
 
 ## Structs
 
 | File | Description |
 |---|---|
-| [`rect`](rect/rect.md) | <code>A</code> float rectangle given by its min and max corners (y may point either way; the struct only assumes min &lt;= max). The default rectangle is empty at the origin. Containment and intersection are inclusive: touching counts. |
+| [`rect`](rect/rect.md) | A float rectangle given by its min and max corners (y may point either way; the struct only assumes min &lt;= max). The default rectangle is empty at the origin. Containment and intersection are inclusive: touching counts. |
 | [`std::formatter<conjure::math::rect>`](rect/std-formatter-conjure-math-rect.md) |  |
 | [`std::formatter<conjure::math::urect>`](rect/std-formatter-conjure-math-urect.md) |  |
 | [`urect`](rect/urect.md) | An unsigned pixel rectangle (viewports, scissors, texture regions): top-left origin plus size. Pixel (x, y) is covered when x &lt; <code>right()</code> and y &lt; <code>bottom()</code>, so the right and bottom edges are exclusive. Invariant: x + width and y + height must not exceed 0xFFFFFFFF (the edges must be representable); <code>right()</code> and <code>bottom()</code> assert when they would wrap. |

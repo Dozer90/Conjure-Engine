@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/scene/scene_manager.h` |
 | API ↗ | [Scenes, hierarchy and prefabs](../../../api/scene/index.md), [Scene files, prefabs and snapshots](../../../api/scene/scene-files-and-prefabs.md) |
 
-<p>Scene residency (4.7, S11): the one scene over the world, the loaded scene records with their <code><a href="../assets/asset-manager/asset-load-batch.html">asset_load_batch</a></code>, synchronous and deferred loads (replace or additive), unloads that cascade through the scene and release the assets, the layer names and the transform system the engine registers. Main thread only.</p>
+<p>Scene residency: the one scene over the world, the loaded scene records with their <code><a href="../assets/asset-manager/asset-load-batch.html">asset_load_batch</a></code>, synchronous and deferred loads (replace or additive), unloads that cascade through the scene and release the assets, the layer names and the transform system the engine registers. Main thread only.</p>
 
 ## Structs
 
@@ -40,7 +40,7 @@ enum class load_mode : u8 {
 };
 ```
 
-Whether a load replaces the current content or adds to it. Every load (load, <code>load_file</code>, <code>request_load</code> and <code>C</code># <code>Scene.Load</code>) replaces unless <code>ADDITIVE</code> is asked for.
+Whether a load replaces the current content or adds to it. Every load (load, <code>load_file</code>, <code>request_load</code> and C# <code>Scene.Load</code>) replaces unless <code>ADDITIVE</code> is asked for.
 
 <!-- doc-content:notes:start -->
 

@@ -17,13 +17,13 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`physics_layer_mask`](physics-layers/physics-layer-mask.md) | <code>A</code> set of layers as one bit per layer index. The default mask includes every layer. |
+| [`physics_layer_mask`](physics-layers/physics-layer-mask.md) | A set of layers as one bit per layer index. The default mask includes every layer. |
 
 ## Classes
 
 | File | Description |
 |---|---|
-| [`physics_layer_table`](physics-layers/physics-layer-table.md) | The named layers and their symmetric collision matrix. <code>A</code> value type; immutable once a <code><a href="physics-world/physics-world.html">physics_world</a></code> was constructed from it (the world keeps its own copy). |
+| [`physics_layer_table`](physics-layers/physics-layer-table.md) | The named layers and their symmetric collision matrix. A value type; immutable once a <code><a href="physics-world/physics-world.html">physics_world</a></code> was constructed from it (the world keeps its own copy). |
 
 ## Constants
 

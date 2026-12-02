@@ -82,7 +82,7 @@ class CONJURE_API audio_backend
 <div class="function-declaration" id="function-start-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; start(
     <span class="k">const</span> <a href="../audio-device/backend-desc.html">backend_desc</a> &amp;desc) = <span class="mi">0</span>;</code></pre></div>
 
-<p>Opens the device and starts driving <code>desc.callback</code>. Fails with <code>INVALID_SETTINGS</code> for a <code>null</code> callback or an unsupported sample rate, <code>BACKEND_INIT_FAILED</code> when the device cannot be opened and <code>DEVICE_START_FAILED</code> when it cannot be started; an unknown <code>desc.deviceName</code> is not an error (<code>WARN</code>, default device). <code>A</code> running backend is stopped first, and a failed start leaves the backend <code>STOPPED</code>.</p>
+<p>Opens the device and starts driving <code>desc.callback</code>. Fails with <code>INVALID_SETTINGS</code> for a <code>null</code> callback or an unsupported sample rate, <code>BACKEND_INIT_FAILED</code> when the device cannot be opened and <code>DEVICE_START_FAILED</code> when it cannot be started; an unknown <code>desc.deviceName</code> is not an error (<code>WARN</code>, default device). A running backend is stopped first, and a failed start leaves the backend <code>STOPPED</code>.</p>
 
 #### `state` {#function-state}
 

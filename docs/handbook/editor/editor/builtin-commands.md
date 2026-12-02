@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/builtin_commands.h` |
 | API ↗ | [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md) |
 
-<p>The built-in command catalogue: every command of the session, editor, history, console, project, scene, entity, component, asset, prefab, script, play, input, view, physics, selection, reflection, module and profiler groups. Implementations live in engine/src/editor/core/commands/<code>commands_&lt;group&gt;</code>.cpp, one free function per command plus its schema.</p>
+<p>The built-in command catalogue: every command of the session, editor, history, console, project, scene, entity, component, asset, prefab, script, play, input, view, physics, selection, reflection, module and profiler groups. Implementations live in engine/src/editor/core/commands/commands_&lt;group&gt;.cpp, one free function per command plus its schema.</p>
 
 ## Functions
 

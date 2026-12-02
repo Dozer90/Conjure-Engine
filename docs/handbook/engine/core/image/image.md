@@ -30,7 +30,7 @@ class CONJURE_API image
 <tr><td>public</td><td><code class="signature">image();</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">image(
     <a href="../types.html#symbol-u32">u32</a> width,
-    <a href="../types.html#symbol-u32">u32</a> height);</code></td><td><code>A</code> zero-filled <code><a href="image.html">image</a></code> (transparent black). <code>A</code> zero width or height yields the empty <code><a href="image.html">image</a></code>. Dimensions above <code>MAX_DIMENSION</code>, or whose pixel data would exceed <code>MAX_PIXEL_BYTES</code>, are a programmer error and yield the empty <code><a href="image.html">image</a></code> too.</td></tr>
+    <a href="../types.html#symbol-u32">u32</a> height);</code></td><td>A zero-filled <code><a href="image.html">image</a></code> (transparent black). A zero width or height yields the empty <code><a href="image.html">image</a></code>. Dimensions above <code>MAX_DIMENSION</code>, or whose pixel data would exceed <code>MAX_PIXEL_BYTES</code>, are a programmer error and yield the empty <code><a href="image.html">image</a></code> too.</td></tr>
 <tr><td>public</td><td><code class="signature">image(
     <span class="k">const</span> <a href="image.html">image</a> &amp;) = <span class="k">default</span>;</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">image(
@@ -71,7 +71,7 @@ class CONJURE_API image
 <div class="function-declaration" id="function-compare-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../types.html#symbol-f64">f64</a> compare(
     <span class="k">const</span> <a href="image.html">image</a> &amp;other) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Mean absolute difference over every channel of every pixel, normalised to 0 (identical) .. 1 (every <code><a href="../types.html#symbol-byte">byte</a></code> differs by 255). Images of different dimensions compare as 1. Two empty images compare as 0. Used by golden-<code><a href="image.html">image</a></code> tests.</p>
+<p>Mean absolute difference over every channel of every pixel, normalised to 0 (identical) .. 1 (every <code><a href="../types.html#symbol-byte">byte</a></code> differs by 255). Images of different dimensions compare as 1. Two empty images compare as 0. Used by golden-image tests.</p>
 
 #### `encode_png` {#function-encode-png}
 

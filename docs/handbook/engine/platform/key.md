@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/platform/key.h` |
 | API ↗ | [Input](../../../api/platform/input.md) |
 
-<p>Keyboard keys and modifier flags. Key codes use <code>GLFW</code>&#x27;s numbering so the glfw backend maps with a range check, and the <code>null</code> backend, the <code>C</code># Key enum and the editor protocol share one stable numbering. <code>key::UNKNOWN</code> (0) replaces <code>GLFW_KEY_UNKNOWN</code> (-1); <code>key::DEL</code> is spelled that way because DELETE is a Windows macro.</p>
+<p>Keyboard keys and modifier flags. Key codes use <code>GLFW</code>&#x27;s numbering so the glfw backend maps with a range check, and the <code>null</code> backend, the C# Key enum and the editor protocol share one stable numbering. <code>key::UNKNOWN</code> (0) replaces <code>GLFW_KEY_UNKNOWN</code> (-1); <code>key::DEL</code> is spelled that way because DELETE is a Windows macro.</p>
 
 ## Enumerations
 

@@ -110,7 +110,7 @@ class CONJURE_API audit_log
 <div class="function-declaration" id="function-format-time-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> std::string format_time(
     std::chrono::system_clock::time_point time);</code></pre></div>
 
-<p><code>A</code> point in time as the log writes it: UTC, to the second, &quot;2026-11-17T09:15:02Z&quot;.</p>
+<p>A point in time as the log writes it: UTC, to the second, &quot;2026-11-17T09:15:02Z&quot;.</p>
 
 #### `is_open` {#function-is-open}
 
@@ -154,7 +154,7 @@ class CONJURE_API audit_log
 <div class="function-declaration" id="function-set-max-file-bytes-1"><pre><code><span class="k">void</span> set_max_file_bytes(
     <a href="../../../../engine/core/types.html#symbol-usize">usize</a> bytes);</code></pre></div>
 
-<p>The size a file is allowed to reach (<code>DEFAULT_MAX_FILE_BYTES</code> unless changed). <code>A</code> value below <code>MAX_LINE_BYTES</code> is raised to it, so that every line fits a file. The log is closed; the next record opens it under the new limit, which removes a file that is larger.</p>
+<p>The size a file is allowed to reach (<code>DEFAULT_MAX_FILE_BYTES</code> unless changed). A value below <code>MAX_LINE_BYTES</code> is raised to it, so that every line fits a file. The log is closed; the next record opens it under the new limit, which removes a file that is larger.</p>
 
 ### Private
 

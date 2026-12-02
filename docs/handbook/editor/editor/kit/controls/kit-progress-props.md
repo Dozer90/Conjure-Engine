@@ -2,7 +2,7 @@
 kind: struct
 ---
 
-[Editor](../../../../editor.md) → [User Interface](../../../user-interface.md) → [controls.h](../controls.md)
+[Editor](../../../../editor.md) → [Widget Kit](../../../widget-kit.md) → [controls.h](../controls.md)
 
 # kit::progress_props
 <!-- doc-template:type -->

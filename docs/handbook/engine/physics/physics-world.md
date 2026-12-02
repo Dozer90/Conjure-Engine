@@ -33,7 +33,7 @@ kind: header
 struct body_command;
 ```
 
-<code>A</code> queued body mutation. Opaque to users.
+A queued body mutation. Opaque to users.
 
 ### `physics_world::state` {#symbol-physics-world-state}
 

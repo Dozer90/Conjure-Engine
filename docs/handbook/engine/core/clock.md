@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/core/clock.h` |
 | API ↗ | [Time, events and random](../../../api/core/time-and-events.md) |
 
-<p><code>A</code> monotonic time source measured in seconds. The epoch is implementation defined: only differences between two readings of the same <code><a href="clock/clock.html">clock</a></code> are meaningful.</p>
+<p>A monotonic time source measured in seconds. The epoch is implementation defined: only differences between two readings of the same <code><a href="clock/clock.html">clock</a></code> are meaningful.</p>
 
 
 
@@ -19,8 +19,8 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`clock`](clock/clock.md) | <code>A</code> monotonic time source measured in seconds. The epoch is implementation defined: only differences between two readings of the same <code><a href="clock/clock.html">clock</a></code> are meaningful. |
-| [`manual_clock`](clock/manual-clock.md) | <code>A</code> <code><a href="clock/clock.html">clock</a></code> that only moves when told to. Starts at zero. Used by tests and by tools that step the engine deterministically. |
+| [`clock`](clock/clock.md) | A monotonic time source measured in seconds. The epoch is implementation defined: only differences between two readings of the same <code><a href="clock/clock.html">clock</a></code> are meaningful. |
+| [`manual_clock`](clock/manual-clock.md) | A <code><a href="clock/clock.html">clock</a></code> that only moves when told to. Starts at zero. Used by tests and by tools that step the engine deterministically. |
 | [`steady_clock`](clock/steady-clock.md) | Real time from <code>std::chrono::steady_clock</code>. Seconds count from the first use of any <code><a href="clock/steady-clock.html">steady_clock</a></code> in the process, so readings start near zero and keep full double precision. Every instance reads the same underlying time. |
 | [`stopwatch`](clock/stopwatch.md) | Measures elapsed time on a <code><a href="clock/clock.html">clock</a></code>. Runs from construction; <code>start()</code> and <code>restart()</code> reset the origin. The <code><a href="clock/clock.html">clock</a></code> is referenced, not owned, and must outlive the <code><a href="clock/stopwatch.html">stopwatch</a></code>. |
 
@@ -38,7 +38,7 @@ kind: header
 
 <div class="function-declaration" id="function-ticks-now-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="types.html#symbol-u64">u64</a> ticks_now() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Raw steady-<code><a href="clock/clock.html">clock</a></code> ticks for profiling. Convert differences with <code>ticks_to_seconds</code>.</p>
+<p>Raw steady-clock ticks for profiling. Convert differences with <code>ticks_to_seconds</code>.</p>
 
 #### `ticks_per_second` {#function-ticks-per-second}
 

@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/engine/engine_phase.h` |
 | API ↗ | [The frame, layers and time](../../../api/engine/frame-layers-and-time.md), [Engine: the application and the frame](../../../api/engine/index.md) |
 
-<p>Helpers over the frame phases. The list itself lives in conjure/ecs/<code><a href="../ecs/system-phase.html#symbol-system-phase">system_phase</a>.h</code>; the engine owns its order and the fixed-step grouping.</p>
+<p>Helpers over the frame phases. The list itself lives in conjure/ecs/system_phase.h; the engine owns its order and the fixed-step grouping.</p>
 
 ## Constants
 

@@ -2,7 +2,7 @@
 kind: struct
 ---
 
-[Editor](../../../../editor.md) → [User Interface](../../../user-interface.md) → [views.h](../views.md)
+[Editor](../../../../editor.md) → [Widget Kit](../../../widget-kit.md) → [views.h](../views.md)
 
 # kit::tree_view_events
 <!-- doc-template:type -->

@@ -129,7 +129,7 @@ class CONJURE_API hierarchy_cache
     <a href="../../../../engine/ecs/entity/entity.html">ecs::entity</a> entity,
     <span class="k">bool</span> expanded);</code></pre></div>
 
-<p>Expands or collapses an entity&#x27;s row. The state is keyed by the entity&#x27;s guid, so it follows the entity through a snapshot restore and is never inherited by an entity that reuses the index. <code>A</code> <code>null</code> entity or one without a guid is ignored.</p>
+<p>Expands or collapses an entity&#x27;s row. The state is keyed by the entity&#x27;s guid, so it follows the entity through a snapshot restore and is never inherited by an entity that reuses the index. A <code>null</code> entity or one without a guid is ignored.</p>
 
 #### `set_filter` {#function-set-filter}
 

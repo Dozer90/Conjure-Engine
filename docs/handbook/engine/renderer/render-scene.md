@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/renderer/render_scene.h` |
 | API ↗ | [Rendering](../../../api/renderer/index.md), [Rendering a frame](../../../api/renderer/rendering-a-frame.md) |
 
-<p>The extraction contract: the engine&#x27;s <code>EXTRACT</code> systems fill a <code><a href="render-scene/render-scene.html">render_scene</a></code>, the renderer renders it. The renderer owns a <code><a href="render-scene/render-scene-pair.html">render_scene_pair</a></code>; <code>begin_extract</code> clears and returns the write slot, <code>end_extract</code> swaps, <code>render_frame</code> renders the read slot. The pair is not internally synchronised: the engine loop guarantees extraction of frame <code>N</code> and rendering of frame <code>N</code>-1 never touch the same slot (asserted by owner thread in Debug).</p>
+<p>The extraction contract: the engine&#x27;s <code>EXTRACT</code> systems fill a <code><a href="render-scene/render-scene.html">render_scene</a></code>, the renderer renders it. The renderer owns a <code><a href="render-scene/render-scene-pair.html">render_scene_pair</a></code>; <code>begin_extract</code> clears and returns the write slot, <code>end_extract</code> swaps, <code>render_frame</code> renders the read slot. The pair is not internally synchronised: the engine loop guarantees extraction of frame N and rendering of frame N-1 never touch the same slot (asserted by owner thread in Debug).</p>
 
 ## Structs
 
@@ -39,7 +39,7 @@ enum class view_debug_mode : u8 {
 };
 ```
 
-<code>A</code> debug visualisation that replaces a view&#x27;s output. <code>A</code> property of the view only (editor views, screenshots and tests), never stored in a scene or project.
+A debug visualisation that replaces a view&#x27;s output. A property of the view only (editor views, screenshots and tests), never stored in a scene or project.
 
 ### `view_flags` {#symbol-view-flags}
 

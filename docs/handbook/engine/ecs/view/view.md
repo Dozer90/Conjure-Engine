@@ -28,7 +28,7 @@ template <typename... ComponentTypes> class view
 <thead><tr><th>Access</th><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature"><span class="k">explicit</span> view(
-    <a href="../world/world.html">world</a> &amp;target);</code></td><td><code>A</code> <code><a href="view.html">view</a></code> over every entity of <code>target</code> holding the required components of the pack.</td></tr>
+    <a href="../world/world.html">world</a> &amp;target);</code></td><td>A <code><a href="view.html">view</a></code> over every entity of <code>target</code> holding the required components of the pack.</td></tr>
 <tr><td>public</td><td><code class="signature">view(
     <span class="k">const</span> <a href="view.html">view</a> &amp;) = <span class="k">default</span>;</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">view(
@@ -50,7 +50,7 @@ template <typename... ComponentTypes> class view
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td>private</td><td><code class="signature">MATCH_<wbr>NOTHING</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../component/component-mask.html">component_<wbr>mask</a></code></td><td><code class="signature">~<a href="../component/component-mask.html">component_<wbr>mask</a>{}</code></td><td><code>A</code> <code>with</code> mask no archetype satisfies: the match set of a <code><a href="view.html">view</a></code> over an unregistered type.</td></tr>
+<tr><td>private</td><td><code class="signature">MATCH_<wbr>NOTHING</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../component/component-mask.html">component_<wbr>mask</a></code></td><td><code class="signature">~<a href="../component/component-mask.html">component_<wbr>mask</a>{}</code></td><td>A <code>with</code> mask no archetype satisfies: the match set of a <code><a href="view.html">view</a></code> over an unregistered type.</td></tr>
 <tr><td>private</td><td><code class="signature">mIds</code></td><td><code class="signature">std::<wbr>array&lt;<wbr>component_<wbr>id,<wbr> PACK_<wbr>SIZE&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mQuery</code></td><td><code class="signature"><a href="../query/query.html">query</a></code></td><td>—</td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mValid</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
@@ -91,7 +91,7 @@ template <typename... ComponentTypes> class view
 <div class="function-declaration" id="function-for-each-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> Callable&gt; <span class="k">void</span> for_each(
     Callable &amp;&amp;callable);</code></pre></div>
 
-<p>Invokes <code>callable(entity, ComponentTypes&amp;...)</code> for every matching entity (<code><a href="maybe.html">maybe</a>&lt;T&gt;</code> as <code>T</code> *).</p>
+<p>Invokes <code>callable(entity, ComponentTypes&amp;...)</code> for every matching entity (<code><a href="maybe.html">maybe</a>&lt;T&gt;</code> as T *).</p>
 
 #### `for_each_chunk` {#function-for-each-chunk}
 

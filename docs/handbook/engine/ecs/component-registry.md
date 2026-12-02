@@ -17,8 +17,8 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`dynamic_component_desc`](component-registry/dynamic-component-desc.md) | <code>A</code> runtime-described component type. <code>DYNAMIC</code> \| <code>TRIVIAL</code> are forced on; the alignment must be a power of two in [1, 16]. |
-| [`dynamic_field_desc`](component-registry/dynamic-field-desc.md) | One field of a runtime-described (<code>C</code>#) component. |
+| [`dynamic_component_desc`](component-registry/dynamic-component-desc.md) | A runtime-described component type. <code>DYNAMIC</code> \| <code>TRIVIAL</code> are forced on; the alignment must be a power of two in [1, 16]. |
+| [`dynamic_field_desc`](component-registry/dynamic-field-desc.md) | One field of a runtime-described (C#) component. |
 
 ## Classes
 

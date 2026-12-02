@@ -69,7 +69,7 @@ class CONJURE_API protocol_server
 <tr><td>private</td><td><code class="signature">m<wbr>Token<wbr>Explicit</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTokenFile</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTransports</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../protocol-transport/protocol-transport.html">protocol_<wbr>transport</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">TOKEN_<wbr>SEARCH_<wbr>BYTES</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature">KIB</code></td><td>The longest text <code>contains_token()</code> searches. <code>A</code> longer one is answered with <code>true</code> unsearched.</td></tr>
+<tr><td>public</td><td><code class="signature">TOKEN_<wbr>SEARCH_<wbr>BYTES</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature">KIB</code></td><td>The longest text <code>contains_token()</code> searches. A longer one is answered with <code>true</code> unsearched.</td></tr>
 </tbody>
 </table>
 
@@ -83,7 +83,7 @@ class CONJURE_API protocol_server
     <a href="../../../../engine/core/types.html#symbol-u32">u32</a> clientId,
     std::string_view presented) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Decides the <code>session.hello</code> of a client that already passed the handshake (the command handler calls it); the last accepted hello decides what the client may do. On a transport that requires a token: <code>false</code> when <code>presented</code> is neither token, and the client keeps the access it had; otherwise the client gets what the token grants, which lowers a full-control client that presents the inspect token and raises an inspect-only one that presents the other. On a transport that requires none: always <code>true</code>, and a client that presents one of the tokens all the same gets what it grants, so a client can restrict itself; any other text leaves it as it was. True for a client id no transport knows: an in-process client (an --exec file, the <code>UI</code>) is trusted with any token or none.</p>
+<p>Decides the <code>session.hello</code> of a client that already passed the handshake (the command handler calls it); the last accepted hello decides what the client may do. On a transport that requires a token: <code>false</code> when <code>presented</code> is neither token, and the client keeps the access it had; otherwise the client gets what the token grants, which lowers a full-control client that presents the inspect token and raises an inspect-only one that presents the other. On a transport that requires none: always <code>true</code>, and a client that presents one of the tokens all the same gets what it grants, so a client can restrict itself; any other text leaves it as it was. True for a client id no transport knows: an in-process client (an --exec file, the UI) is trusted with any token or none.</p>
 
 #### `access_of` {#function-access-of}
 
@@ -104,13 +104,13 @@ class CONJURE_API protocol_server
 <div class="function-declaration" id="function-add-transport-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; add_transport(
     std::unique_ptr&lt;<a href="../protocol-transport/protocol-transport.html">protocol_transport</a>&gt; transport);</code></pre></div>
 
-<p>Adds and starts a transport (tests add a <code><a href="../loopback-transport/loopback-transport.html">loopback_transport</a></code>). <code>A</code> <code>TCP</code> transport added while no token is set gets generated ones, as in <code><a href="#function-start-1">start</a>()</code>.</p>
+<p>Adds and starts a transport (tests add a <code><a href="../loopback-transport/loopback-transport.html">loopback_transport</a></code>). A TCP transport added while no token is set gets generated ones, as in <code><a href="#function-start-1">start</a>()</code>.</p>
 
 #### `agent_count` {#function-agent-count}
 
 <div class="function-declaration" id="function-agent-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-usize">usize</a> agent_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Connected agents: the <code>TCP</code> and stdio clients from the <code><a href="#function-poll-1">poll</a>()</code> that accepted them until the <code><a href="#function-poll-1">poll</a>()</code> that reports them closed, less any the server is disconnecting (an oversized line, a failed handshake, a backlog past the limit). <code>A</code> client that must present a token (every <code>TCP</code> client, a stdio one when a token was set) counts only once its <code>session.hello</code> carried one (<code>client_state::authenticated</code>), so a connection that sends nothing is not an agent. In-process loopback clients (the AI session panel, tests) are not agents. The status bar shows it (&quot;Connected&quot;, &quot;AI port 47820, 1 client&quot;), <code>editor.state</code> as &quot;agents&quot;.</p>
+<p>Connected agents: the TCP and stdio clients from the <code><a href="#function-poll-1">poll</a>()</code> that accepted them until the <code><a href="#function-poll-1">poll</a>()</code> that reports them closed, less any the server is disconnecting (an oversized line, a failed handshake, a backlog past the limit). A client that must present a token (every TCP client, a stdio one when a token was set) counts only once its <code>session.hello</code> carried one (<code>client_state::authenticated</code>), so a connection that sends nothing is not an agent. In-process loopback clients (the AI session panel, tests) are not agents. The status bar shows it (&quot;Connected&quot;, &quot;AI port 47820, 1 client&quot;), <code>editor.state</code> as &quot;agents&quot;.</p>
 
 #### `audit` {#function-audit}
 
@@ -128,7 +128,7 @@ class CONJURE_API protocol_server
 
 <div class="function-declaration" id="function-bound-port-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-u16">u16</a> bound_port() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The <code>TCP</code> port in use, 0 without a <code>TCP</code> transport.</p>
+<p>The TCP port in use, 0 without a TCP transport.</p>
 
 #### `client` {#function-client}
 
@@ -209,14 +209,14 @@ class CONJURE_API protocol_server
 <div class="function-declaration" id="function-requires-token-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> requires_token(
     <a href="../protocol-transport.html#symbol-transport-kind">transport_kind</a> kind) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True when a client of this kind has to present a token before anything else: <code>TCP</code> whenever tokens exist (always, once a <code>TCP</code> transport runs), stdio and loopback only when a token of either level was set explicitly.</p>
+<p>True when a client of this kind has to present a token before anything else: TCP whenever tokens exist (always, once a TCP transport runs), stdio and loopback only when a token of either level was set explicitly.</p>
 
 #### `send` {#function-send}
 
 <div class="function-declaration" id="function-send-1"><pre><code><span class="k">void</span> send(
     <span class="k">const</span> <a href="../protocol-message/protocol-response.html">protocol_response</a> &amp;response);</code></pre></div>
 
-<p>Queues a response for its client (<code>clientId</code> 0 is the local <code>UI</code>: nothing is sent).</p>
+<p>Queues a response for its client (<code>clientId</code> 0 is the local UI: nothing is sent).</p>
 
 #### `set_inspect_token` {#function-set-inspect-token}
 
@@ -230,14 +230,14 @@ class CONJURE_API protocol_server
 <div class="function-declaration" id="function-set-project-root-1"><pre><code><span class="k">void</span> set_project_root(
     <span class="k">const</span> std::filesystem::path &amp;projectRoot);</code></pre></div>
 
-<p>Follows a project switch: removes the current session files and, while a <code>TCP</code> transport is bound (<code><a href="#function-bound-port-1">bound_port</a>()</code> != 0), writes three files under &lt;<code>projectRoot</code>&gt;/.conjure: first <code>ai_token</code> and <code>ai_token_inspect</code>, each a token and a newline, through <code>core::vfs::write_private_file</code> so that only the user running the editor can read them, then <code>ai_port</code>, the port and a newline. <code>A</code> client that finds <code>ai_port</code> therefore finds the tokens beside it. When a token file cannot be written (a FAT or exFAT volume keeps no owner-only files, or something is in the way) a <code>WARN</code> says so, its accessor is empty, a file of that name left by an earlier session is removed if it can be, and <code>TCP</code> clients need a token given with --ai-token or --ai-inspect-token. An empty root only removes the files. The files are not shared: a second editor on the same project overwrites them, and whichever editor stops first removes them. The audit log moves with the project as well, whatever the transports: later commands are recorded under &lt;<code>projectRoot</code>&gt;/.conjure, or nowhere for an empty root.</p>
+<p>Follows a project switch: removes the current session files and, while a TCP transport is bound (<code><a href="#function-bound-port-1">bound_port</a>()</code> != 0), writes three files under &lt;<code>projectRoot</code>&gt;/.conjure: first <code>ai_token</code> and <code>ai_token_inspect</code>, each a token and a newline, through <code>core::vfs::write_private_file</code> so that only the user running the editor can read them, then <code>ai_port</code>, the port and a newline. A client that finds <code>ai_port</code> therefore finds the tokens beside it. When a token file cannot be written (a FAT or exFAT volume keeps no owner-only files, or something is in the way) a <code>WARN</code> says so, its accessor is empty, a file of that name left by an earlier session is removed if it can be, and TCP clients need a token given with --ai-token or --ai-inspect-token. An empty root only removes the files. The files are not shared: a second editor on the same project overwrites them, and whichever editor stops first removes them. The audit log moves with the project as well, whatever the transports: later commands are recorded under &lt;<code>projectRoot</code>&gt;/.conjure, or nowhere for an empty root.</p>
 
 #### `set_token` {#function-set-token}
 
 <div class="function-declaration" id="function-set-token-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; set_token(
     std::string token);</code></pre></div>
 
-<p>Sets the full-control token explicitly, as --ai-token does: clients of every transport must then present a token in <code>session.hello</code>. An empty token returns to the default: a new token is generated if one is needed (a <code>TCP</code> transport runs, or the inspect token was set explicitly), and unless the inspect token was set explicitly stdio and loopback clients present nothing again. <code>INVALID_ARGS</code>, with nothing changed, when the token is not empty and equals the inspect token: one text cannot grant two levels. Clients that are connected keep the access they have. The token files of the session are written again with the tokens that now hold, also in a session whose port file could not be written.</p>
+<p>Sets the full-control token explicitly, as --ai-token does: clients of every transport must then present a token in <code>session.hello</code>. An empty token returns to the default: a new token is generated if one is needed (a TCP transport runs, or the inspect token was set explicitly), and unless the inspect token was set explicitly stdio and loopback clients present nothing again. <code>INVALID_ARGS</code>, with nothing changed, when the token is not empty and equals the inspect token: one text cannot grant two levels. Clients that are connected keep the access they have. The token files of the session are written again with the tokens that now hold, also in a session whose port file could not be written.</p>
 
 #### `start` {#function-start}
 
@@ -245,13 +245,13 @@ class CONJURE_API protocol_server
     <span class="k">const</span> <a href="../../editor-options/editor-options.html">editor_options</a> &amp;options,
     <span class="k">const</span> std::filesystem::path &amp;projectRoot);</code></pre></div>
 
-<p>Starts the transports the options ask for: <code>TCP</code> on <code>options.first_port()</code> (nine fallback ports when the port was not explicit) and stdio with --ai-stdio. The tokens are <code>options.aiToken</code> and <code>options.aiInspectToken</code>; either one, when given, gates every transport. <code>A</code> token that was not given is generated (<code>generate_access_token</code>) as soon as one is needed, that is, when a <code>TCP</code> transport starts or the other token was given; tokens that are both generated gate the <code>TCP</code> transport alone. With a <code>TCP</code> transport and a project directory the session files are written as <code>set_project_root</code> describes, and the audit log follows the project directory whatever the transports. Fails with <code>INVALID_ARGS</code>, before anything starts, when the two options name the same token, and with <code>IO_ERROR</code> when an explicit port is busy or stdio cannot start. Without any transport the server runs for the local client.</p>
+<p>Starts the transports the options ask for: TCP on <code>options.first_port()</code> (nine fallback ports when the port was not explicit) and stdio with --ai-stdio. The tokens are <code>options.aiToken</code> and <code>options.aiInspectToken</code>; either one, when given, gates every transport. A token that was not given is generated (<code>generate_access_token</code>) as soon as one is needed, that is, when a TCP transport starts or the other token was given; tokens that are both generated gate the TCP transport alone. With a TCP transport and a project directory the session files are written as <code>set_project_root</code> describes, and the audit log follows the project directory whatever the transports. Fails with <code>INVALID_ARGS</code>, before anything starts, when the two options name the same token, and with <code>IO_ERROR</code> when an explicit port is busy or stdio cannot start. Without any transport the server runs for the local client.</p>
 
 #### `stdio_closed` {#function-stdio-closed}
 
 <div class="function-declaration" id="function-stdio-closed-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> stdio_closed() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True once a stdio transport reported its client closed (standard input ended, or the client was disconnected). <code>A</code> headless --ai-stdio editor without a <code>TCP</code> server quits on it.</p>
+<p>True once a stdio transport reported its client closed (standard input ended, or the client was disconnected). A headless --ai-stdio editor without a TCP server quits on it.</p>
 
 #### `stop` {#function-stop}
 
@@ -276,7 +276,7 @@ class CONJURE_API protocol_server
 
 <div class="function-declaration" id="function-token-file-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::filesystem::path &amp;token_file() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The file the full-control token was written to (empty when none: no <code>TCP</code> transport, no project, or a volume that cannot restrict a file to its owner).</p>
+<p>The file the full-control token was written to (empty when none: no TCP transport, no project, or a volume that cannot restrict a file to its owner).</p>
 
 #### `transport_count` {#function-transport-count}
 

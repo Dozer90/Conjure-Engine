@@ -11,14 +11,14 @@ kind: header
 | File Path | `engine/include/conjure/editor/user_settings.h` |
 | API ↗ | [The editor](../../../api/editor/index.md) |
 
-<p>Per-user editor preferences (3.14, 3.15, 04b_editor_widget_kit.md 3.16.2): the active theme, the recent projects, the <code>UI</code> scale and the code ligatures switch, kept in &lt;user config&gt;/<code>editor_settings.json</code>, never in a project. The file is UTF-8 JSON:</p>
+<p>Per-user editor preferences: the active theme, the recent projects, the UI scale and the code ligatures switch, kept in &lt;user config&gt;/editor_settings.json, never in a project. The file is UTF-8 JSON:</p>
 
 ## Structs
 
 | File | Description |
 |---|---|
 | [`editor_user_settings`](user-settings/editor-user-settings.md) | The per-user preferences of the editor. |
-| [`recent_project`](user-settings/recent-project.md) | <code>A</code> project the editor opened. |
+| [`recent_project`](user-settings/recent-project.md) | A project the editor opened. |
 | [`user_settings_load`](user-settings/user-settings-load.md) | The result of <code>load_user_settings</code>: the settings to use and where they came from. |
 
 ## Enumerations
@@ -50,8 +50,8 @@ Changes the settings in place (<code>update_user_settings</code> hands them to i
 
 | Name | Type | Value | Description |
 |---|---|---|---|
-| <a id="variable-DEFAULT_THEME_NAME"></a><code>DEFAULT_THEME_NAME</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"Midnight"</span></code> | The theme of a user who never chose one (the first of the built-in themes, 3.15). |
-| <a id="variable-DEFAULT_UI_SCALE"></a><code>DEFAULT_UI_SCALE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../engine/core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">100</span></code> | The <code>UI</code> scale in percent (04b 3.16.2: the kit&#x27;s sizes and text scale by <code>fonts.size</code> / 13 times <code>ui::editor_ui_scale</code>, which is <code>uiScale</code> times the OS <code>UI</code> scale of the window&#x27;s monitor over its framebuffer scale, clamped to <code>kit::MIN_KIT_SCALE</code> to <code>kit::MAX_KIT_SCALE</code>; the panels the kit has not taken over yet ignore it): the default and the range a file may hold. |
+| <a id="variable-DEFAULT_THEME_NAME"></a><code>DEFAULT_THEME_NAME</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"Midnight"</span></code> | The theme of a user who never chose one (the first of the built-in themes). |
+| <a id="variable-DEFAULT_UI_SCALE"></a><code>DEFAULT_UI_SCALE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../engine/core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">100</span></code> | The UI scale in percent (the kit&#x27;s sizes and text scale by <code>fonts.size</code> / 13 times <code>ui::editor_ui_scale</code>, which is <code>uiScale</code> times the OS UI scale of the window&#x27;s monitor over its framebuffer scale, clamped to <code>kit::MIN_KIT_SCALE</code> to <code>kit::MAX_KIT_SCALE</code>; the panels the kit has not taken over yet ignore it): the default and the range a file may hold. |
 | <a id="variable-MAX_RECENT_PROJECTS"></a><code>MAX_RECENT_PROJECTS</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../engine/core/types.html#symbol-usize">usize</a></code> | <code class="signature"><span class="mi">10</span></code> | How many recent projects are remembered; the oldest falls off the end. |
 | <a id="variable-MAX_UI_SCALE"></a><code>MAX_UI_SCALE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../engine/core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">300</span></code> |  |
 | <a id="variable-MIN_UI_SCALE"></a><code>MIN_UI_SCALE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../engine/core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">50</span></code> |  |
@@ -77,7 +77,7 @@ Changes the settings in place (<code>update_user_settings</code> hands them to i
 <div class="function-declaration" id="function-load-user-settings-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="user-settings/user-settings-load.html">user_settings_load</a> load_user_settings(
     <span class="k">const</span> std::filesystem::path &amp;configDirectory);</code></pre></div>
 
-<p>Reads &lt;<code>configDirectory</code>&gt;/<code>editor_settings.json</code>. Never fails: a missing folder or file gives the defaults (<code>MISSING</code>); a file that is not usable gives the defaults and one <code>WARN</code> (<code>INVALID</code>, <code>UNREADABLE</code>). An empty <code>configDirectory</code> (none could be resolved) is <code>MISSING</code> without a message.</p>
+<p>Reads &lt;<code>configDirectory</code>&gt;/editor_settings.json. Never fails: a missing folder or file gives the defaults (<code>MISSING</code>); a file that is not usable gives the defaults and one <code>WARN</code> (<code>INVALID</code>, <code>UNREADABLE</code>). An empty <code>configDirectory</code> (none could be resolved) is <code>MISSING</code> without a message.</p>
 
 #### `normalise_recent_root` {#function-normalise-recent-root}
 
@@ -116,7 +116,7 @@ Changes the settings in place (<code>update_user_settings</code> hands them to i
     <span class="k">const</span> std::filesystem::path &amp;configDirectory,
     <span class="k">const</span> <a href="user-settings/editor-user-settings.html">editor_user_settings</a> &amp;settings);</code></pre></div>
 
-<p>Writes the settings to &lt;<code>configDirectory</code>&gt;/<code>editor_settings.json</code> atomically, creating the folder, and keeps the members of the existing file this version does not know. An existing file that is not usable (<code>INVALID</code>) is first copied, <code><a href="../../engine/core/types.html#symbol-byte">byte</a></code> for <code><a href="../../engine/core/types.html#symbol-byte">byte</a></code> as it was read, to <code>editor_settings.json.bak</code> with a <code>WARN</code>. <code>INVALID_ARGUMENT</code> for an empty <code>configDirectory</code>; the file system&#x27;s error when the existing file cannot be read or the copy cannot be written (nothing is saved then), or the new file cannot be written.</p>
+<p>Writes the settings to &lt;<code>configDirectory</code>&gt;/editor_settings.json atomically, creating the folder, and keeps the members of the existing file this version does not know. An existing file that is not usable (<code>INVALID</code>) is first copied, <code><a href="../../engine/core/types.html#symbol-byte">byte</a></code> for <code><a href="../../engine/core/types.html#symbol-byte">byte</a></code> as it was read, to <code>editor_settings.json.bak</code> with a <code>WARN</code>. <code>INVALID_ARGUMENT</code> for an empty <code>configDirectory</code>; the file system&#x27;s error when the existing file cannot be read or the copy cannot be written (nothing is saved then), or the new file cannot be written.</p>
 
 #### `serialise_user_settings` {#function-serialise-user-settings}
 

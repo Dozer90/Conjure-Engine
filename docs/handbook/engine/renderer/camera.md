@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/renderer/camera.h` |
 | API ↗ | [Rendering](../../../api/renderer/index.md), [Rendering a frame](../../../api/renderer/rendering-a-frame.md) |
 
-<p>Cameras and projection helpers. Every projection is reverse-<code>Z</code>: the near plane maps to depth 1 and the far plane to depth 0, for perspective and orthographic cameras alike, so a single GreaterOrEqual depth test serves every pass.</p>
+<p>Cameras and projection helpers. Every projection is reverse-Z: the near plane maps to depth 1 and the far plane to depth 0, for perspective and orthographic cameras alike, so a single GreaterOrEqual depth test serves every pass.</p>
 
 ## Structs
 
@@ -40,14 +40,14 @@ enum class projection_type : u8 {
     <span class="k">const</span> <a href="camera/camera.html">camera</a> &amp;camera,
     <a href="../core/types.html#symbol-f32">f32</a> aspectRatio) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Reverse-<code>Z</code> projection: near maps to depth 1, far to depth 0, for both projection types. <code>A</code> non-positive aspect ratio, near plane or field of view, or a far plane at or before the near plane, asserts and yields the identity.</p>
+<p>Reverse-Z projection: near maps to depth 1, far to depth 0, for both projection types. A non-positive aspect ratio, near plane or field of view, or a far plane at or before the near plane, asserts and yields the identity.</p>
 
 #### `frustum_from_clip` {#function-frustum-from-clip}
 
 <div class="function-declaration" id="function-frustum-from-clip-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/math/frustum/frustum.html">math::frustum</a> frustum_from_clip(
     <span class="k">const</span> <a href="../core/math/glm-types.html#symbol-mat4">math::mat4</a> &amp;clipFromWorld) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The inward-facing frustum planes of a clip-from-world matrix (reverse-<code>Z</code> aware: the near plane is the one at depth 1).</p>
+<p>The inward-facing frustum planes of a clip-from-world matrix (reverse-Z aware: the near plane is the one at depth 1).</p>
 
 #### `ray_from_viewport` {#function-ray-from-viewport}
 

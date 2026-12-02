@@ -169,7 +169,7 @@ As implemented by `scripting_module_consumer` (`engine/src/engine/module_consume
   records filling an existing null slot of the fixed native table; a new slot needs an `.inl` line in the engine
   tree. This part is not implemented: `scripting::native_binding_desc` is not defined and no consumer reads it.
   A slot filled before the bindings run is overridden by `bindings::fill_native_table` with a WARN when its group
-  is compiled in (B3).
+  is compiled in.
 - `export_layout()` copies every listed assembly into `<out>/modules/<name>/managed/` and writes the full list
   into the exported manifest's `"managed"` array, so the exported tree describes itself; a missing assembly at
   export time is `EXPORT_FAILED`.

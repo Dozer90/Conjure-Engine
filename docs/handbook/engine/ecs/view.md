@@ -19,7 +19,7 @@ kind: header
 |---|---|
 | [`detail::view_arg_traits`](view/detail-view-arg-traits.md) |  |
 | [`detail::view_arg_traits<maybe<ComponentType>>`](view/detail-view-arg-traits-maybe-componenttype.md) |  |
-| [`maybe`](view/maybe.md) | Marks an optional component in a <code><a href="view/view.html">view</a></code> pack. The callback receives <code>T</code> * (<code>null</code> when absent). |
+| [`maybe`](view/maybe.md) | Marks an optional component in a <code><a href="view/view.html">view</a></code> pack. The callback receives T * (<code>null</code> when absent). |
 | [`view_access`](view/view-access.md) | The component sets a <code><a href="view/view.html">view</a></code> reads and writes, derived from its pack. |
 
 ## Classes

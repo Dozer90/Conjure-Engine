@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/status_bar.h` |
 | API ↗ | [The editor](../../../../api/editor/index.md) |
 
-<p>The status bar (drawn with the widget kit: 04b_editor_widget_kit.md 3.16.3, 3.16.11): a fixed bar along the bottom of the editor window, not a dock node. It is the mockup&#x27;s status strip (24 px on the theme&#x27;s status fill, no separators): the leading segments from the left, the trailing ones from the right, 16 px apart.</p>
+<p>The status bar (drawn with the widget kit): a fixed bar along the bottom of the editor window, not a dock node. It is the mockup&#x27;s status strip (24 px on the theme&#x27;s status fill, no separators): the leading segments from the left, the trailing ones from the right, 16 px apart.</p>
 
 
 

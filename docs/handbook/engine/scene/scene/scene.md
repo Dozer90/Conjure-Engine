@@ -83,13 +83,13 @@ class CONJURE_API scene
     <a href="../../ecs/entity/entity.html">ecs::entity</a> target,
     <span class="k">const</span> <a href="../components/local-transform.html">local_transform</a> &amp;value = {});</code></pre></div>
 
-<p>Adds <code><a href="../components/local-transform.html">local_transform</a></code> and its companions (world, render, state) plus <code><a href="../components/transform-dirty.html">transform_dirty</a></code> in one move. <code>A</code> present <code><a href="../components/local-transform.html">local_transform</a></code> is overwritten. <code>INVALID_ENTITY</code> for a dead entity.</p>
+<p>Adds <code><a href="../components/local-transform.html">local_transform</a></code> and its companions (world, render, state) plus <code><a href="../components/transform-dirty.html">transform_dirty</a></code> in one move. A present <code><a href="../components/local-transform.html">local_transform</a></code> is overwritten. <code>INVALID_ENTITY</code> for a dead entity.</p>
 
 #### `apply_hierarchy_changes` {#function-apply-hierarchy-changes}
 
 <div class="function-declaration" id="function-apply-hierarchy-changes-1"><pre><code><span class="k">void</span> apply_hierarchy_changes();</code></pre></div>
 
-<p>Body of <code><a href="scene.html">scene</a>.apply_hierarchy_changes</code>: repairs raw and deferred parent edits (3.7), one flush per repaired entity so every retag reads live depth tags. Costs nothing when no repair is queued.</p>
+<p>Body of <code><a href="scene.html">scene</a>.apply_hierarchy_changes</code>: repairs raw and deferred parent edits, one flush per repaired entity so every retag reads live depth tags. Costs nothing when no repair is queued.</p>
 
 #### `assets` {#function-assets}
 
@@ -118,7 +118,7 @@ class CONJURE_API scene
     <a href="../../ecs/entity/entity.html">ecs::entity</a> parent,
     std::span&lt;<a href="../../ecs/entity/entity.html">ecs::entity</a>&gt; out);</code></pre></div>
 
-<p>Creates <code>count</code> copies of the template&#x27;s subtree under <code>parent</code> (fresh guids). <code>A</code> <code>null</code> template creates plain entities exactly like <code>create_entity</code>, as one structural operation. <code>out</code> receives the roots and must hold at least <code>count</code> entries. Fails atomically: on an error no entity created by the call remains.</p>
+<p>Creates <code>count</code> copies of the template&#x27;s subtree under <code>parent</code> (fresh guids). A <code>null</code> template creates plain entities exactly like <code>create_entity</code>, as one structural operation. <code>out</code> receives the roots and must hold at least <code>count</code> entries. Fails atomically: on an error no entity created by the call remains.</p>
 
 #### `create_entity` {#function-create-entity}
 
@@ -138,7 +138,7 @@ class CONJURE_API scene
     <a href="../scene.html#symbol-reparent-mode">reparent_mode</a> mode = reparent_mode::KEEP_WORLD,
     <a href="../../core/types.html#symbol-u32">u32</a> index = APPEND_CHILD);</code></pre></div>
 
-<p>The same contract recorded into a command buffer while the world is locked: the parent change is applied at the flush, children and depth tags are repaired by the first <code><a href="scene.html">scene</a>.apply_hierarchy_changes</code> that runs after that flush, without a <code>WARN</code>. The repair entry waits (<code>pending_repair_count</code>) while the buffer is still unflushed. <code>A</code> <code>KEEP_WORLD</code> local transform is computed from the live poses at the time of this call.</p>
+<p>The same contract recorded into a command buffer while the world is locked: the parent change is applied at the flush, children and depth tags are repaired by the first <code><a href="scene.html">scene</a>.apply_hierarchy_changes</code> that runs after that flush, without a <code>WARN</code>. The repair entry waits (<code>pending_repair_count</code>) while the buffer is still unflushed. A <code>KEEP_WORLD</code> local transform is computed from the live poses at the time of this call.</p>
 
 #### `destroy` {#function-destroy}
 
@@ -167,7 +167,7 @@ class CONJURE_API scene
     std::optional&lt;<a href="../../ecs/entity/entity.html">ecs::entity</a>&gt; parent = std::nullopt,
     <a href="../../core/types.html#symbol-u32">u32</a> index = APPEND_CHILD);</code></pre></div>
 
-<p>Copies a subtree (fresh guids, scripts deep-copied by their own ops) and returns the new root. Without <code>parent</code> the copy lands under the source root&#x27;s own parent (a root copy for a root source); <code>NULL_ENTITY</code> makes it a <code><a href="scene.html">scene</a></code> root; any other entity becomes its parent. <code>index</code> is the sibling position (the root position for a root copy). <code>A</code> root copy belongs to the loaded <code><a href="scene.html">scene</a></code> asset that owns the source&#x27;s tree. <code>INVALID_ENTITY</code> for a dead source or a dead parent, <code>HIERARCHY_TOO_DEEP</code> when the copy would pass depth 31, <code>BAD_FORMAT</code> for a layer index of 32 or more in the subtree; on an error nothing is created.</p>
+<p>Copies a subtree (fresh guids, scripts deep-copied by their own ops) and returns the new root. Without <code>parent</code> the copy lands under the source root&#x27;s own parent (a root copy for a root source); <code>NULL_ENTITY</code> makes it a <code><a href="scene.html">scene</a></code> root; any other entity becomes its parent. <code>index</code> is the sibling position (the root position for a root copy). A root copy belongs to the loaded <code><a href="scene.html">scene</a></code> asset that owns the source&#x27;s tree. <code>INVALID_ENTITY</code> for a dead source or a dead parent, <code>HIERARCHY_TOO_DEEP</code> when the copy would pass depth 31, <code>BAD_FORMAT</code> for a layer index of 32 or more in the subtree; on an error nothing is created.</p>
 
 #### `ensure_guid` {#function-ensure-guid}
 
@@ -237,7 +237,7 @@ class CONJURE_API scene
     <span class="k">const</span> <a href="instantiate-options.html">instantiate_options</a> &amp;options,
     std::span&lt;<a href="../../ecs/entity/entity.html">ecs::entity</a>&gt; outRoots);</code></pre></div>
 
-<p>Instantiates <code>count</code> copies of an archive (3.9): validates guids, creates every entity in its final archetype, links children, depth tags, companions, dirty and inactive tags in one flush, applies the root overrides and binds asset references. <code>outRoots</code> receives the root (entry 0) of every copy and must hold at least <code>count</code> entries. Nothing is created on failure (<code>DUPLICATE_GUID</code>, <code>HIERARCHY_TOO_DEEP</code>, <code>HIERARCHY_CYCLE</code>, <code>BAD_FORMAT</code>, <code>ARCHIVE_CORRUPT</code>).</p>
+<p>Instantiates <code>count</code> copies of an archive: validates guids, creates every entity in its final archetype, links children, depth tags, companions, dirty and inactive tags in one flush, applies the root overrides and binds asset references. <code>outRoots</code> receives the root (entry 0) of every copy and must hold at least <code>count</code> entries. Nothing is created on failure (<code>DUPLICATE_GUID</code>, <code>HIERARCHY_TOO_DEEP</code>, <code>HIERARCHY_CYCLE</code>, <code>BAD_FORMAT</code>, <code>ARCHIVE_CORRUPT</code>).</p>
 
 #### `is_active` {#function-is-active}
 
@@ -364,7 +364,7 @@ class CONJURE_API scene
     <a href="../../ecs/entity/entity.html">ecs::entity</a> target,
     <span class="k">const</span> <a href="../../core/math/transform/transform.html">math::transform</a> &amp;value);</code></pre></div>
 
-<p>The same write from a <code><a href="../../core/math/transform/transform.html">math::transform</a></code> (through <code>local_transform::from_transform</code>), so the result of <code>local_transform_of</code> feeds it directly. <code>A</code> bare {} argument is ambiguous between the two overloads: name the type.</p>
+<p>The same write from a <code><a href="../../core/math/transform/transform.html">math::transform</a></code> (through <code>local_transform::from_transform</code>), so the result of <code>local_transform_of</code> feeds it directly. A bare {} argument is ambiguous between the two overloads: name the type.</p>
 
 #### `set_name` {#function-set-name}
 
@@ -471,7 +471,7 @@ class CONJURE_API scene
 
 <div class="function-declaration" id="function-validate-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; validate() <span class="k">const</span>;</code></pre></div>
 
-<p>Checks every invariant of section 6: parent/children agreement, root uniqueness, depth tags, inactive tags and the guid index bijection. <code>A</code> parentless entity must be a listed root only when it carries at least one <code><a href="scene.html">scene</a></code> component; raw ECS entities that never entered the <code><a href="scene.html">scene</a></code> are ignored. The message names the first violation.</p>
+<p>Checks every invariant of section 6: parent/children agreement, root uniqueness, depth tags, inactive tags and the guid index bijection. A parentless entity must be a listed root only when it carries at least one <code><a href="scene.html">scene</a></code> component; raw ECS entities that never entered the <code><a href="scene.html">scene</a></code> are ignored. The message names the first violation.</p>
 
 #### `world` {#function-world}
 

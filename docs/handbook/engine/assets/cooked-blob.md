@@ -11,13 +11,13 @@ kind: header
 | File Path | `engine/include/conjure/assets/cooked_blob.h` |
 | API ↗ | [Cooking, caches and packs](../../../api/assets/cooking-and-packs.md) |
 
-<p><code>A</code> blob with its bytes. Owns everything it holds.</p>
+<p>A blob with its bytes. Owns everything it holds.</p>
 
 ## Structs
 
 | File | Description |
 |---|---|
-| [`cooked_blob`](cooked-blob/cooked-blob.md) | <code>A</code> blob with its bytes. Owns everything it holds. |
+| [`cooked_blob`](cooked-blob/cooked-blob.md) | A blob with its bytes. Owns everything it holds. |
 | [`cooked_blob_header`](cooked-blob/cooked-blob-header.md) | Fixed header of a cooked blob. |
 
 ## Functions

@@ -19,7 +19,7 @@ kind: header
 |---|---|
 | [`ui::editor_workspace::panel_instance`](editor-workspace/ui-editor-workspace-panel-instance.md) |  |
 | [`ui::editor_workspace::pending_action`](editor-workspace/ui-editor-workspace-pending-action.md) |  |
-| [`ui::menu_request`](editor-workspace/ui-menu-request.md) | <code>A</code> command the menu bar fires with a fixed argument set. |
+| [`ui::menu_request`](editor-workspace/ui-menu-request.md) | A command the menu bar fires with a fixed argument set. |
 
 ## Classes
 
@@ -81,7 +81,7 @@ An answer to the unsaved-changes prompt.
 |---|---|---|---|
 | <a id="variable-ui::DEFAULT_BOTTOM_HEIGHT"></a><code>ui::DEFAULT_BOTTOM_HEIGHT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">236.0</span>f</code> |  |
 | <a id="variable-ui::DEFAULT_BOTTOM_LEFT_SHARE"></a><code>ui::DEFAULT_BOTTOM_LEFT_SHARE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">1.45</span>f / <span class="mi">2.45</span>f</code> |  |
-| <a id="variable-ui::DEFAULT_LEFT_WIDTH"></a><code>ui::DEFAULT_LEFT_WIDTH</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">262.0</span>f</code> | The default layout&#x27;s sizes at 100 % <code>UI</code> scale (3.14): the left column (Hierarchy), the right column (Inspector, Project settings), the bottom row and the share of its width the left half takes (Assets, Persist, Profiler, History; Console and AI session take the rest), the mockup&#x27;s &quot;1.45fr 1fr&quot; either side of the 1 px splitter (946 of the 1599 px a 1600 px row leaves). They scale with the <code>UI</code> (the font size over 13 px). |
+| <a id="variable-ui::DEFAULT_LEFT_WIDTH"></a><code>ui::DEFAULT_LEFT_WIDTH</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">262.0</span>f</code> | The default layout&#x27;s sizes at 100 % UI scale: the left column (Hierarchy), the right column (Inspector, Project settings), the bottom row and the share of its width the left half takes (Assets, Persist, Profiler, History; Console and AI session take the rest), the mockup&#x27;s &quot;1.45fr 1fr&quot; either side of the 1 px splitter (946 of the 1599 px a 1600 px row leaves). They scale with the UI (the font size over 13 px). |
 | <a id="variable-ui::DEFAULT_RIGHT_WIDTH"></a><code>ui::DEFAULT_RIGHT_WIDTH</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">340.0</span>f</code> |  |
 | <a id="variable-ui::LAYOUT_FILE"></a><code>ui::LAYOUT_FILE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"project://.conjure/editor_<wbr>layout.ini"</span></code> | The project&#x27;s layout file, through the project:// mount. |
 

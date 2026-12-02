@@ -17,7 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`static_module_desc`](module-entry/static-module-desc.md) | <code>A</code> module compiled into the host: its manifest as JSON text and its entry (or <code>nullptr</code>). The manager keeps a pointer to the descriptor, so it must outlive the manager; the macro below returns a function-local static. |
+| [`static_module_desc`](module-entry/static-module-desc.md) | A module compiled into the host: its manifest as JSON text and its entry (or <code>nullptr</code>). The manager keeps a pointer to the descriptor, so it must outlive the manager; the macro below returns a function-local static. |
 
 ## Type Aliases
 
@@ -27,7 +27,7 @@ kind: header
 using module_entry_function = module_entry_status (*)(module_context &context);
 ```
 
-The entry signature module authors write; the <code>C</code> thunk adapts it to <code><a href="module-abi.html#symbol-conjure-module-entry-fn">conjure_module_entry_fn</a></code>.
+The entry signature module authors write; the C thunk adapts it to <code><a href="module-abi.html#symbol-conjure-module-entry-fn">conjure_module_entry_fn</a></code>.
 
 ## Forward Declarations
 
@@ -45,13 +45,13 @@ class module_context;
 
 <div class="function-declaration" id="function-detail-entry-thunk-1"><pre><code><span class="k">template</span> &lt;<span class="k">auto</span> EntryFunction&gt; std::uint32_t entry_thunk(<a href="module-context/module-context.html">module_context</a> *context);</code></pre></div>
 
-<p>Adapts a <code>C</code>++ entry function to the <code>C</code> ABI.</p>
+<p>Adapts a C++ entry function to the C ABI.</p>
 
 #### `detail::static_entry` {#function-detail-static-entry}
 
 <div class="function-declaration" id="function-detail-static-entry-1"><pre><code><span class="k">template</span> &lt;<span class="k">auto</span> EntryFunction&gt; [[<span class="na">nodiscard</span>]] <span class="k">constexpr</span> <a href="module-abi.html#symbol-conjure-module-entry-fn">conjure_module_entry_fn</a> static_entry() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The <code>C</code> entry for a <code>C</code>++ entry function, or <code>nullptr</code> for a manifest-only module.</p>
+<p>The C entry for a C++ entry function, or <code>nullptr</code> for a manifest-only module.</p>
 
 <!-- doc-content:notes:start -->
 

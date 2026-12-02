@@ -86,7 +86,7 @@ class CONJURE_API dotnet_script_host final : public script_host
 
 <div class="function-declaration" id="function-managed-directory-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::filesystem::path &amp;managed_directory() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The managed directory the process runtime was started from (meaningful once <code>READY</code>). <code>A</code> later host asking for another directory attaches to this one with a <code>WARN</code>.</p>
+<p>The managed directory the process runtime was started from (meaningful once <code>READY</code>). A later host asking for another directory attaches to this one with a <code>WARN</code>.</p>
 
 #### `mode` {#function-mode}
 

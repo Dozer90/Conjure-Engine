@@ -76,7 +76,7 @@ class CONJURE_API error
 
 <div class="function-declaration" id="function-category-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../types.html#symbol-u32">u32</a> category() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>FNV-1a 32 hash of the category name. <code>A</code> default-constructed <code><a href="error.html">error</a></code> carries the core category (<code><a href="error-category-traits-error-code.html">error_category_traits</a>&lt;<a href="../error.html#symbol-error-code">error_code</a>&gt;</code>::<code>ID</code>) with code <code>NONE</code>; test for &quot;no <code><a href="error.html">error</a></code>&quot; with <code><a href="#function-is-1">is</a>(error_code::NONE)</code>, not with <code><a href="#function-category-1">category</a>()</code> == 0.</p>
+<p>FNV-1a 32 hash of the category name. A default-constructed <code><a href="error.html">error</a></code> carries the core category (<code><a href="error-category-traits-error-code.html">error_category_traits</a>&lt;<a href="../error.html#symbol-error-code">error_code</a>&gt;</code>::<code>ID</code>) with code <code>NONE</code>; test for &quot;no <code><a href="error.html">error</a></code>&quot; with <code><a href="#function-is-1">is</a>(error_code::NONE)</code>, not with <code><a href="#function-category-1">category</a>()</code> == 0.</p>
 
 #### `category_name` {#function-category-name}
 

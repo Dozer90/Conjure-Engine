@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/rhi/native_window.h` |
 | API ↗ | [Devices and swapchains](../../../api/rhi/devices-and-swapchains.md) |
 
-<p>The operating-system window a swapchain presents to, as opaque handles. The fields mirror <code><a href="../platform/native-handle/native-window-handle.html">platform::native_window_handle</a></code> one to one so the engine copies <code>window.native_handle()</code> into this struct; the rhi module itself never includes a platform header. <code>A</code> handle of kind <code>NONE</code> means headless: the <code>null</code> device ignores it and the <code>D3D12</code> backend creates a composition swapchain that is never attached to a visual, which lets GPU tests exercise the real present path without a window.</p>
+<p>The operating-system window a swapchain presents to, as opaque handles. The fields mirror <code><a href="../platform/native-handle/native-window-handle.html">platform::native_window_handle</a></code> one to one so the engine copies <code>window.native_handle()</code> into this struct; the rhi module itself never includes a platform header. A handle of kind <code>NONE</code> means headless: the <code>null</code> device ignores it and the <code>D3D12</code> backend creates a composition swapchain that is never attached to a visual, which lets GPU tests exercise the real present path without a window.</p>
 
 ## Structs
 

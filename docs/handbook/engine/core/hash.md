@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/core/hash.h` |
 | API ↗ | [Strings and identifiers](../../../api/core/strings-and-identifiers.md) |
 
-<p>FNV-1a hashing. These are the engine&#x27;s canonical content hashes: <code><a href="string-id/string-id.html">string_id</a></code>, error categories, asset identity and the <code>C</code># NameHash all use them, so the constants and the exact <code><a href="types.html#symbol-byte">byte</a></code> order are part of the ABI and must never change. Test vectors live in tests/core/foundation/<code>test_hash.cpp</code> and are mirrored by <code>Conjure.Managed</code>.</p>
+<p>FNV-1a hashing. These are the engine&#x27;s canonical content hashes: <code><a href="string-id/string-id.html">string_id</a></code>, error categories, asset identity and the C# NameHash all use them, so the constants and the exact <code><a href="types.html#symbol-byte">byte</a></code> order are part of the ABI and must never change. Test vectors live in tests/core/foundation/test_hash.cpp and are mirrored by <code>Conjure.Managed</code>.</p>
 
 ## Constants
 

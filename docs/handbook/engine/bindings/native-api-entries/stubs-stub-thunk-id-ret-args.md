@@ -37,7 +37,7 @@ template <native_function_id Id, typename Ret, typename... Args> struct stub_thu
 <div class="function-declaration" id="function-invoke-1"><pre><code><span class="k">static</span> Ret invoke(
     Args...) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The failure value of the entry: -<code>NOT_SUPPORTED</code> for <code>int32_t</code>, 0 (<code>NULL_ENTITY</code>) for <code>uint64_t</code>.</p>
+<p>The failure value of the entry: -NOT_SUPPORTED for <code>int32_t</code>, 0 (<code>NULL_ENTITY</code>) for <code>uint64_t</code>.</p>
 
 <!-- doc-content:notes:start -->
 

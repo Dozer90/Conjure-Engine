@@ -2,7 +2,7 @@
 kind: class
 ---
 
-[Editor](../../../../editor.md) → [User Interface](../../../user-interface.md) → [paint.h](../paint.md)
+[Editor](../../../../editor.md) → [Widget Kit](../../../widget-kit.md) → [paint.h](../paint.md)
 
 # kit::painter
 <!-- doc-template:type -->
@@ -30,7 +30,7 @@ class CONJURE_API painter final
 <tr><td>public</td><td><code class="signature">painter(
     <a href="../paint.html">ImDrawList</a> &amp;drawList,
     <a href="../kit-context/kit-kit-context.html">kit_context</a> &amp;kit,
-    <a href="../../../../engine/core/types.html#symbol-u32">u32</a> recordItem = NO_RECORD_ITEM) <span class="k">noexcept</span>;</code></td><td><code>A</code> painter over a draw list with a kit context&#x27;s tokens, typography and icons; texts are recorded to the frame record&#x27;s item <code>recordItem</code> (<code>NO_RECORD_ITEM</code>: none).</td></tr>
+    <a href="../../../../engine/core/types.html#symbol-u32">u32</a> recordItem = NO_RECORD_ITEM) <span class="k">noexcept</span>;</code></td><td>A painter over a draw list with a kit context&#x27;s tokens, typography and icons; texts are recorded to the frame record&#x27;s item <code>recordItem</code> (<code>NO_RECORD_ITEM</code>: none).</td></tr>
 <tr><td>private</td><td><code class="signature">painter() <span class="k">noexcept</span>;</code></td><td></td></tr>
 </tbody>
 </table>
@@ -60,7 +60,7 @@ class CONJURE_API painter final
     <a href="../tokens.html#symbol-kit-colour-token">colour_token</a> colour,
     <a href="../../../../engine/core/types.html#symbol-f32">f32</a> thickness = <span class="mi">0.0</span>f) <span class="k">const</span>;</code></pre></div>
 
-<p><code>A</code> circle&#x27;s outline drawn inside the disc <code><a href="#function-dot-1">dot</a>()</code> fills for the same centre and diameter: <code>thickness</code> pixels (0: <code>LINE_WIDTH</code>) wide, so a ring drawn over a dot edges it exactly (a hovered ball of the Scene view&#x27;s view-axes disc). Nothing for a diameter at or below the thickness, or one that is not finite.</p>
+<p>A circle&#x27;s outline drawn inside the disc <code><a href="#function-dot-1">dot</a>()</code> fills for the same centre and diameter: <code>thickness</code> pixels (0: <code>LINE_WIDTH</code>) wide, so a ring drawn over a dot edges it exactly (a hovered ball of the Scene view&#x27;s view-axes disc). Nothing for a diameter at or below the thickness, or one that is not finite.</p>
 
 #### `dashed` {#function-dashed}
 
@@ -72,7 +72,7 @@ class CONJURE_API painter final
     <a href="../../../../engine/core/types.html#symbol-f32">f32</a> thickness = <span class="mi">0.0</span>f,
     <a href="../../../../engine/core/types.html#symbol-f32">f32</a> radius = <span class="mi">0.0</span>f) <span class="k">const</span>;</code></pre></div>
 
-<p><code>A</code> dashed outline drawn inside the rectangle (snapped): dashes of <code>dash</code> pixels with gaps of <code>gap</code> (each scaled by nothing: pass metric values), <code>thickness</code> pixels (0: <code>LINE_WIDTH</code>). With a <code>radius</code> the corners are solid quarter arcs and the dashes run along the straight edges between them, each edge&#x27;s pattern starting after its arc; without one the corners are square. <code>A</code> dash is at least one pixel and neither a dash nor a gap is longer than the rectangle; only the dashes inside the draw list&#x27;s clip rectangle are written.</p>
+<p>A dashed outline drawn inside the rectangle (snapped): dashes of <code>dash</code> pixels with gaps of <code>gap</code> (each scaled by nothing: pass metric values), <code>thickness</code> pixels (0: <code>LINE_WIDTH</code>). With a <code>radius</code> the corners are solid quarter arcs and the dashes run along the straight edges between them, each edge&#x27;s pattern starting after its arc; without one the corners are square. A dash is at least one pixel and neither a dash nor a gap is longer than the rectangle; only the dashes inside the draw list&#x27;s clip rectangle are written.</p>
 
 #### `dashed_line` {#function-dashed-line}
 
@@ -85,7 +85,7 @@ class CONJURE_API painter final
     <a href="../../../../engine/core/types.html#symbol-f32">f32</a> thickness = <span class="mi">0.0</span>f,
     <a href="../../../../engine/core/types.html#symbol-f32">f32</a> phase = <span class="mi">0.0</span>f) <span class="k">const</span>;</code></pre></div>
 
-<p><code>A</code> dashed line from <code>from</code> to <code>to</code>, <code>thickness</code> pixels (0: <code>LINE_WIDTH</code>): dashes of <code>dash</code> pixels with gaps of <code>gap</code> (pass metric values), the first dash starting at <code>from</code> (an outline whose corners a projection turned, such as a camera&#x27;s frame in the Scene view). <code>A</code> horizontal or vertical line is filled as snapped rectangles, as <code><a href="#function-line-1">line</a>()</code> fills it, so it is crisp; any other is stroked dash by dash. <code>A</code> dash is at least one pixel and neither a dash nor a gap is longer than the line; only the dashes inside the draw list&#x27;s clip rectangle are written, at most 32768. Nothing for a line without length or a coordinate that is not finite. With a <code>phase</code> the pattern starts that many pixels before <code>from</code> (a dash in its first <code>dash</code> pixels, then a gap) and its dashes and gaps keep their length however short the line: an outline drawn line by line passes on the length it has drawn so far, so its dashes run on across its joins, where each short line would start with a dash and read solid.</p>
+<p>A dashed line from <code>from</code> to <code>to</code>, <code>thickness</code> pixels (0: <code>LINE_WIDTH</code>): dashes of <code>dash</code> pixels with gaps of <code>gap</code> (pass metric values), the first dash starting at <code>from</code> (an outline whose corners a projection turned, such as a camera&#x27;s frame in the Scene view). A horizontal or vertical line is filled as snapped rectangles, as <code><a href="#function-line-1">line</a>()</code> fills it, so it is crisp; any other is stroked dash by dash. A dash is at least one pixel and neither a dash nor a gap is longer than the line; only the dashes inside the draw list&#x27;s clip rectangle are written, at most 32768. Nothing for a line without length or a coordinate that is not finite. With a <code>phase</code> the pattern starts that many pixels before <code>from</code> (a dash in its first <code>dash</code> pixels, then a gap) and its dashes and gaps keep their length however short the line: an outline drawn line by line passes on the length it has drawn so far, so its dashes run on across its joins, where each short line would start with a dash and read solid.</p>
 
 #### `dot` {#function-dot}
 
@@ -94,7 +94,7 @@ class CONJURE_API painter final
     <a href="../../../../engine/core/types.html#symbol-f32">f32</a> diameter,
     <a href="../tokens.html#symbol-kit-colour-token">colour_token</a> colour) <span class="k">const</span>;</code></pre></div>
 
-<p><code>A</code> filled circle of <code>diameter</code> whose bounding square starts at the whole pixel nearest to <code>centre</code> less half the diameter.</p>
+<p>A filled circle of <code>diameter</code> whose bounding square starts at the whole pixel nearest to <code>centre</code> less half the diameter.</p>
 
 #### `draw_list` {#function-draw-list}
 
@@ -147,7 +147,7 @@ class CONJURE_API painter final
     <a href="../../../../engine/core/types.html#symbol-f32">f32</a> pixelSize,
     <a href="../tokens.html#symbol-kit-colour-token">colour_token</a> colour) <span class="k">const</span>;</code></pre></div>
 
-<p>An icon of the kit context&#x27;s registry as a square of <code>pixelSize</code> at <code>position</code> (rounded); currentColor becomes the token&#x27;s colour. Inside a disabled scope every paint becomes it, token and literal paints included, so the icon is wholly in the token the caller passes (the kit&#x27;s widgets pass <code>DISABLED_TEXT</code> there). <code>A</code> missing icon draws a crossed box in the error token (one <code>WARN</code> per name).</p>
+<p>An icon of the kit context&#x27;s registry as a square of <code>pixelSize</code> at <code>position</code> (rounded); currentColor becomes the token&#x27;s colour. Inside a disabled scope every paint becomes it, token and literal paints included, so the icon is wholly in the token the caller passes (the kit&#x27;s widgets pass <code>DISABLED_TEXT</code> there). A missing icon draws a crossed box in the error token (one <code>WARN</code> per name).</p>
 
 <div class="function-declaration" id="function-icon-2"><pre><code><span class="k">void</span> icon(
     std::string_view name,
@@ -166,7 +166,7 @@ class CONJURE_API painter final
     <span class="k">const</span> <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;uvMin = <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a>(<span class="mi">0.0</span>f, <span class="mi">0.0</span>f),
     <span class="k">const</span> <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;uvMax = <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a>(<span class="mi">1.0</span>f, <span class="mi">1.0</span>f)) <span class="k">const</span>;</code></pre></div>
 
-<p><code>A</code> texture of the ImGui renderer (an ImTextureID, such as a scene picture&#x27;s render target) stretched over the rectangle (snapped), from <code>uvMin</code> to <code>uvMax</code> of the texture, untinted. Pictures are data: no token colours them. Nothing for texture 0 or an empty rectangle.</p>
+<p>A texture of the ImGui renderer (an ImTextureID, such as a scene picture&#x27;s render target) stretched over the rectangle (snapped), from <code>uvMin</code> to <code>uvMax</code> of the texture, untinted. Pictures are data: no token colours them. Nothing for texture 0 or an empty rectangle.</p>
 
 #### `kit` {#function-kit}
 
@@ -182,7 +182,7 @@ class CONJURE_API painter final
     <a href="../tokens.html#symbol-kit-colour-token">colour_token</a> colour,
     <a href="../../../../engine/core/types.html#symbol-f32">f32</a> thickness = <span class="mi">0.0</span>f) <span class="k">const</span>;</code></pre></div>
 
-<p><code>A</code> line from <code>from</code> to <code>to</code>, <code>thickness</code> pixels (0: <code>LINE_WIDTH</code>). <code>A</code> horizontal or vertical line is filled as a snapped rectangle, so it is crisp.</p>
+<p>A line from <code>from</code> to <code>to</code>, <code>thickness</code> pixels (0: <code>LINE_WIDTH</code>). A horizontal or vertical line is filled as a snapped rectangle, so it is crisp.</p>
 
 #### `packed` {#function-packed}
 
@@ -210,7 +210,7 @@ class CONJURE_API painter final
     <a href="../../../../engine/core/types.html#symbol-f32">f32</a> offset = <span class="mi">0.0</span>f,
     <a href="../paint.html#symbol-kit-corner-flags">corner_flags</a> corners = corner_flags::ALL) <span class="k">const</span>;</code></pre></div>
 
-<p><code>A</code> ring drawn outside the rectangle (snapped): <code>offset</code> pixels away from its edge and <code>thickness</code> wide (0: <code>LINE_WIDTH</code>), covering exactly those pixels, its corners following <code>radius</code> at <code>corners</code> (the focus ring, the persisted field&#x27;s mark; a vector component joined to its axis tag rounds its outer side only).</p>
+<p>A ring drawn outside the rectangle (snapped): <code>offset</code> pixels away from its edge and <code>thickness</code> wide (0: <code>LINE_WIDTH</code>), covering exactly those pixels, its corners following <code>radius</code> at <code>corners</code> (the focus ring, the persisted field&#x27;s mark; a vector component joined to its axis tag rounds its outer side only).</p>
 
 #### `shadow` {#function-shadow}
 
@@ -219,7 +219,7 @@ class CONJURE_API painter final
     <a href="../../../../engine/core/types.html#symbol-f32">f32</a> radius,
     <a href="../../../../engine/core/types.html#symbol-f32">f32</a> size) <span class="k">const</span>;</code></pre></div>
 
-<p><code>A</code> soft shadow under a rectangle (popups, menus): <code>SHADOW_LAYERS</code> widening rounded rectangles of <code>SHADE</code> (black), <code>size</code> pixels beyond it and half of that lower, deepest at its edge; nothing for a shade without opacity.</p>
+<p>A soft shadow under a rectangle (popups, menus): <code>SHADOW_LAYERS</code> widening rounded rectangles of <code>SHADE</code> (black), <code>size</code> pixels beyond it and half of that lower, deepest at its edge; nothing for a shade without opacity.</p>
 
 #### `stroke` {#function-stroke}
 
@@ -240,7 +240,7 @@ class CONJURE_API painter final
     <a href="../tokens.html#symbol-kit-colour-token">colour_token</a> colour,
     std::string_view text) <span class="k">const</span>;</code></pre></div>
 
-<p><code>A</code> text in a role with its top-left corner at <code>position</code> (rounded); it goes to ImGui&#x27;s log when logging is on and to the recorded item. Returns its measured size.</p>
+<p>A text in a role with its top-left corner at <code>position</code> (rounded); it goes to ImGui&#x27;s log when logging is on and to the recorded item. Returns its measured size.</p>
 
 #### `text_in` {#function-text-in}
 
@@ -251,7 +251,7 @@ class CONJURE_API painter final
     std::string_view text,
     <a href="../paint.html#symbol-kit-text-align">text_align</a> align = text_align::LEFT) <span class="k">const</span>;</code></pre></div>
 
-<p><code>A</code> text in a role inside a rectangle: centred vertically, placed along it by <code>align</code>, and cut with an ellipsis when it is more than 1/16 px wider than the rectangle (a rectangle measured for the text can come out a few ulps narrower); a rectangle without width (0 or less) shows none of it. The full text is still logged and recorded.</p>
+<p>A text in a role inside a rectangle: centred vertically, placed along it by <code>align</code>, and cut with an ellipsis when it is more than 1/16 px wider than the rectangle (a rectangle measured for the text can come out a few ulps narrower); a rectangle without width (0 or less) shows none of it. The full text is still logged and recorded.</p>
 
 #### `tokens` {#function-tokens}
 
@@ -264,7 +264,7 @@ class CONJURE_API painter final
 <div class="function-declaration" id="function-window-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="kit-painter.html">painter</a> window(
     <a href="../../../../engine/core/types.html#symbol-u32">u32</a> recordItem = NO_RECORD_ITEM);</code></pre></div>
 
-<p><code>A</code> painter over the current ImGui window&#x27;s draw list with the current kit context. Asserts that both exist; without them (a build without asserts) it is a painter that draws nothing. It reads the window without marking it written, so painting right after <code>Begin()</code> leaves <code>IsItemHovered()</code> working for the title bar or tab.</p>
+<p>A painter over the current ImGui window&#x27;s draw list with the current kit context. Asserts that both exist; without them (a build without asserts) it is a painter that draws nothing. It reads the window without marking it written, so painting right after <code>Begin()</code> leaves <code>IsItemHovered()</code> working for the title bar or tab.</p>
 
 ### Private
 

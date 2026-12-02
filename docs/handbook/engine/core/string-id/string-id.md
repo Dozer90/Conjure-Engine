@@ -29,7 +29,7 @@ class CONJURE_API string_id
 <tbody>
 <tr><td>public</td><td><code class="signature"><span class="k">constexpr</span> string_id() <span class="k">noexcept</span> = <span class="k">default</span>;</code></td><td>The <code>null</code> id: hash 0, no name.</td></tr>
 <tr><td>public</td><td><code class="signature"><span class="k">constexpr</span> <span class="k">explicit</span> string_id(
-    std::string_view name);</code></td><td>Hashes <code>name</code>. When constant-evaluated (constexpr variables, static or namespace- scope ids with a literal name) the id is only hashed; otherwise the name is also interned so <code>view()</code>/<code>c_str()</code> can resolve it later. See the header comment for the exact rules; use <code>intern()</code> where interning must be guaranteed.</td></tr>
+    std::string_view name);</code></td><td>Hashes <code>name</code>. When constant-evaluated (constexpr variables, static or namespace- scope ids with a literal name) the id is only hashed; otherwise the name is also interned so <code>view()</code>/c_str() can resolve it later. See the header comment for the exact rules; use <code>intern()</code> where interning must be guaranteed.</td></tr>
 </tbody>
 </table>
 
@@ -59,7 +59,7 @@ class CONJURE_API string_id
 <div class="function-declaration" id="function-from-hash-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <span class="k">constexpr</span> <a href="string-id.html">string_id</a> from_hash(
     <a href="../types.html#symbol-u64">u64</a> hash) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Wraps an already computed hash (deserialisation, <code>C</code># interop). Nothing is interned.</p>
+<p>Wraps an already computed hash (deserialisation, C# interop). Nothing is interned.</p>
 
 #### `hash` {#function-hash}
 

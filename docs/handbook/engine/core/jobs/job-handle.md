@@ -24,7 +24,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`jobs::job_fence`](job-handle/jobs-job-fence.md) | Caller-owned completion state of one or more batches: the allocation-free counterpart of a <code><a href="job-handle/jobs-job-handle.html">job_handle</a></code> for code that dispatches the same batch every frame (the ECS scheduler&#x27;s stages). <code>job_system::schedule(jobs, fence)</code> adds a batch, <code>job_system::wait(fence)</code> returns once every job added so far has run. Queued jobs hold the fence&#x27;s address, so the owner keeps it alive and in place until it is complete; it can then be reused. Neither copyable nor movable for that reason. |
-| [`jobs::job_handle`](job-handle/jobs-job-handle.md) | Reference to the completion state of one scheduled job or of a batch scheduled together. Handles are cheap to copy; every copy observes the same counter. <code>A</code> default-constructed handle is invalid and reports itself complete, so waiting on it is a no-op. |
+| [`jobs::job_handle`](job-handle/jobs-job-handle.md) | Reference to the completion state of one scheduled job or of a batch scheduled together. Handles are cheap to copy; every copy observes the same counter. A default-constructed handle is invalid and reports itself complete, so waiting on it is a no-op. |
 
 ## Forward Declarations
 

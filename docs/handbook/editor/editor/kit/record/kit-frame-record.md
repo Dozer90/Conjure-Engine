@@ -2,7 +2,7 @@
 kind: class
 ---
 
-[Editor](../../../../editor.md) → [User Interface](../../../user-interface.md) → [record.h](../record.md)
+[Editor](../../../../editor.md) → [Widget Kit](../../../widget-kit.md) → [record.h](../record.md)
 
 # kit::frame_record
 <!-- doc-template:type -->
@@ -141,7 +141,7 @@ class CONJURE_API frame_record
 <div class="function-declaration" id="function-text-of-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string_view text_of(
     <span class="k">const</span> <a href="kit-record-item.html">record_item</a> &amp;item) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The texts the widget drew, joined by one space (&quot;Snap 0.5&quot;); empty when it drew none. <code>A</code> view, valid and read as <code><a href="#function-key-of-1">key_of</a>()</code>&#x27;s.</p>
+<p>The texts the widget drew, joined by one space (&quot;Snap 0.5&quot;); empty when it drew none. A view, valid and read as <code><a href="#function-key-of-1">key_of</a>()</code>&#x27;s.</p>
 
 #### `update` {#function-update}
 

@@ -23,7 +23,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`binary_importer`](binary-asset/binary-importer.md) | Imports .dat / .bytes / .raw files verbatim; raw data files use .bytes. It does not claim .bin, the extension of glTF&#x27;s external buffers, which are side files of the .gltf that reads them. So a .bin file whose .meta names no importer is recorded <code>NO_IMPORTER</code> when no other registered importer claims .bin: it gets a meta and a browser row, but no import and no blob. <code>A</code> .meta that names this importer (one written while it still claimed .bin, or set through <code>asset_database::set_importer</code>) still imports the file. |
+| [`binary_importer`](binary-asset/binary-importer.md) | Imports .dat / .bytes / .raw files verbatim; raw data files use .bytes. It does not claim .bin, the extension of glTF&#x27;s external buffers, which are side files of the .gltf that reads them. So a .bin file whose .meta names no importer is recorded <code>NO_IMPORTER</code> when no other registered importer claims .bin: it gets a meta and a browser row, but no import and no blob. A .meta that names this importer (one written while it still claimed .bin, or set through <code>asset_database::set_importer</code>) still imports the file. |
 | [`binary_loader`](binary-asset/binary-loader.md) | Copies the payload bytes; finalise is trivial. The fallback is an empty asset. |
 
 ## Macros

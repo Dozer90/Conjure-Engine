@@ -103,7 +103,7 @@ class CONJURE_API editor_workspace
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">bool</span> trust);</code></pre></div>
 
-<p>Answers the question the context&#x27;s <code>trust_prompt()</code> asks; <code>false</code>, and nothing happens, when it asks none. With <code>trust</code> (the &quot;Trust and open&quot; button) the project is trusted through <code>project.trust</code> and then opened through <code>project.open</code>, the same two requests a protocol client sends: <code>true</code> when both were accepted. <code>A</code> <code>project.trust</code> that fails leaves the question open and its error in <code><a href="#function-trust-prompt-error-1">trust_prompt_error</a>()</code>; a <code>project.open</code> that fails afterwards (playing, say) is logged like any menu command, and the project stays trusted. Without <code>trust</code> (&quot;Don&#x27;t open&quot;) the question is closed, nothing is recorded and the editor stays as it is: <code>true</code>.</p>
+<p>Answers the question the context&#x27;s <code>trust_prompt()</code> asks; <code>false</code>, and nothing happens, when it asks none. With <code>trust</code> (the &quot;Trust and open&quot; button) the project is trusted through <code>project.trust</code> and then opened through <code>project.open</code>, the same two requests a protocol client sends: <code>true</code> when both were accepted. A <code>project.trust</code> that fails leaves the question open and its error in <code><a href="#function-trust-prompt-error-1">trust_prompt_error</a>()</code>; a <code>project.open</code> that fails afterwards (playing, say) is logged like any menu command, and the project stays trusted. Without <code>trust</code> (&quot;Don&#x27;t open&quot;) the question is closed, nothing is recorded and the editor stays as it is: <code>true</code>.</p>
 
 #### `close_panel` {#function-close-panel}
 
@@ -148,7 +148,7 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-draw-1"><pre><code><span class="k">void</span> draw(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>Draws the workspace: with a project the dockspace, the menu bar, the toolbar, the status bar, every open panel, the tab&#x27;s context menu and the dialogs; without one the menu bar, the status bar, the start screen and the Themes panel when it is open, with its tab&#x27;s context menu. Either way the project trust question while the context&#x27;s <code>trust_prompt()</code> asks it. <code>A</code> module that came, went or was reloaded since <code><a href="#function-update-1">update</a>()</code> has its panels made again before any panel draws. Call inside an ImGui frame (nothing happens outside one).</p>
+<p>Draws the workspace: with a project the dockspace, the menu bar, the toolbar, the status bar, every open panel, the tab&#x27;s context menu and the dialogs; without one the menu bar, the status bar, the start screen and the Themes panel when it is open, with its tab&#x27;s context menu. Either way the project trust question while the context&#x27;s <code>trust_prompt()</code> asks it. A module that came, went or was reloaded since <code><a href="#function-update-1">update</a>()</code> has its panels made again before any panel draws. Call inside an ImGui frame (nothing happens outside one).</p>
 
 #### `drawers` {#function-drawers}
 
@@ -182,7 +182,7 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-load-layout-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; load_layout(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>Loads the layout file into the current ImGui context (ImGui&#x27;s ini text plus the open panels) and decides whether the default layout is due: when there is no file, or it holds no dock state for the dockspace. <code>A</code> file that cannot be read is one <code>WARN</code> and the default layout. Without a project or a layout file only that decision is taken. <code>INVALID_STATE</code> without an ImGui context.</p>
+<p>Loads the layout file into the current ImGui context (ImGui&#x27;s ini text plus the open panels) and decides whether the default layout is due: when there is no file, or it holds no dock state for the dockspace. A file that cannot be read is one <code>WARN</code> and the default layout. Without a project or a layout file only that decision is taken. <code>INVALID_STATE</code> without an ImGui context.</p>
 
 #### `menu_requests` {#function-menu-requests}
 
@@ -218,7 +218,7 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-request-close-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> request_close(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>The window was asked to close (its close button, Alt+<code>F4</code>; the <code>UI</code> layer&#x27;s <code>layer::on_close_request</code>). True when the window stays open: the scene has unsaved changes, so the unsaved-changes prompt now holds a quit, or that prompt or Save scene as is up already and the user answers it first. False when nothing needs asking (no scene, or no unsaved changes): nothing is done and the caller quits as it would.</p>
+<p>The window was asked to close (its close button, Alt+<code>F4</code>; the UI layer&#x27;s <code>layer::on_close_request</code>). True when the window stays open: the scene has unsaved changes, so the unsaved-changes prompt now holds a quit, or that prompt or Save scene as is up already and the user answers it first. False when nothing needs asking (no scene, or no unsaved changes): nothing is done and the caller quits as it would.</p>
 
 #### `request_create_project` {#function-request-create-project}
 
@@ -233,7 +233,7 @@ class CONJURE_API editor_workspace
 
 <div class="function-declaration" id="function-request-layout-reset-1"><pre><code><span class="k">void</span> request_layout_reset() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Asks for the default layout: at the start of the next draw, before the dockspace is submitted, the dock state is rebuilt as 3.14 draws it, the default panels are opened and the others hidden, and the result is saved. What Window &gt; Reset layout and <code>editor.layout.reset</code> do.</p>
+<p>Asks for the default layout: at the start of the next draw, before the dockspace is submitted, the dock state is rebuilt as the default layout draws it, the default panels are opened and the others hidden, and the result is saved. What Window &gt; Reset layout and <code>editor.layout.reset</code> do.</p>
 
 #### `request_new_scene` {#function-request-new-scene}
 
@@ -270,7 +270,7 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-request-save-scene-1"><pre><code><span class="k">void</span> request_save_scene(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>What File &gt; Save scene and Ctrl+<code>S</code> do: <code>scene.save</code> when the scene has a path, otherwise the Save scene as dialog (a scene made with New scene has no path yet). No-op without a scene and while playing or paused: saving is an editing-state command, the playing scene is not the one to keep.</p>
+<p>What File &gt; Save scene and Ctrl+S do: <code>scene.save</code> when the scene has a path, otherwise the Save scene as dialog (a scene made with New scene has no path yet). No-op without a scene and while playing or paused: saving is an editing-state command, the playing scene is not the one to keep.</p>
 
 #### `request_save_scene_as` {#function-request-save-scene-as}
 
@@ -285,7 +285,7 @@ class CONJURE_API editor_workspace
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <a href="../editor-workspace.html#symbol-ui-unsaved-choice">unsaved_choice</a> choice);</code></pre></div>
 
-<p>Answers the unsaved-changes prompt. <code>SAVE</code> saves the scene and carries out the held action; while playing or paused it first stops play through <code>play.stop</code>, which keeps the values pinned during play. <code>A</code> scene without a file goes through Save scene as first, and the action follows that save (it is dropped when the dialog is cancelled or loses its scene); a failed stop or save keeps the prompt up with the error in <code><a href="#function-dialog-problem-1">dialog_problem</a>()</code>. <code>DISCARD</code> carries the action out at once; <code>CANCEL</code> drops it. <code>INVALID_STATE</code> without a prompt; otherwise the stop&#x27;s, the save&#x27;s or the action&#x27;s error.</p>
+<p>Answers the unsaved-changes prompt. <code>SAVE</code> saves the scene and carries out the held action; while playing or paused it first stops play through <code>play.stop</code>, which keeps the values pinned during play. A scene without a file goes through Save scene as first, and the action follows that save (it is dropped when the dialog is cancelled or loses its scene); a failed stop or save keeps the prompt up with the error in <code><a href="#function-dialog-problem-1">dialog_problem</a>()</code>. <code>DISCARD</code> carries the action out at once; <code>CANCEL</code> drops it. <code>INVALID_STATE</code> without a prompt; otherwise the stop&#x27;s, the save&#x27;s or the action&#x27;s error.</p>
 
 #### `save_as_error` {#function-save-as-error}
 
@@ -332,7 +332,7 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-show-panel-1"><pre><code><span class="k">bool</span> show_panel(
     std::string_view name);</code></pre></div>
 
-<p>Brings a registered panel to the front: opens it as <code><a href="#function-open-panel-1">open_panel</a>()</code> does and, when it next draws, gives its window the focus, which shows its tab in its dock node (from the frame after). What the Persist pill&#x27;s pinned list does with the Inspector. False when unknown. <code>A</code> later request replaces one not carried out yet.</p>
+<p>Brings a registered panel to the front: opens it as <code><a href="#function-open-panel-1">open_panel</a>()</code> does and, when it next draws, gives its window the focus, which shows its tab in its dock node (from the frame after). What the Persist pill&#x27;s pinned list does with the Inspector. False when unknown. A later request replaces one not carried out yet.</p>
 
 #### `start` {#function-start}
 
@@ -347,7 +347,7 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-sync-module-panels-1"><pre><code><span class="k">void</span> sync_module_panels(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>Makes the module panels of the registry those of the loaded modules. On the first call, and after the context&#x27;s module consumer reported a module that came, went or was reloaded (<code>on_records_changed</code>), every module panel&#x27;s descriptor and instance is removed and made again from the consumer&#x27;s entries, so no panel keeps the draw function of an unloaded binary (a <code>FULL</code> reload detaches and attaches again in one call); otherwise it does nothing. <code>A</code> module panel&#x27;s open state comes from the layout file when it names the panel, otherwise from its openByDefault; a panel whose module leaves or reloads keeps the state it had, for the module&#x27;s next load and for the layout file. Every call also points the property drawers (<code><a href="#function-drawers-1">drawers</a>()</code>) at the consumer, whose modules&#x27; drawers draw their types&#x27; values.</p>
+<p>Makes the module panels of the registry those of the loaded modules. On the first call, and after the context&#x27;s module consumer reported a module that came, went or was reloaded (<code>on_records_changed</code>), every module panel&#x27;s descriptor and instance is removed and made again from the consumer&#x27;s entries, so no panel keeps the draw function of an unloaded binary (a <code>FULL</code> reload detaches and attaches again in one call); otherwise it does nothing. A module panel&#x27;s open state comes from the layout file when it names the panel, otherwise from its openByDefault; a panel whose module leaves or reloads keeps the state it had, for the module&#x27;s next load and for the layout file. Every call also points the property drawers (<code><a href="#function-drawers-1">drawers</a>()</code>) at the consumer, whose modules&#x27; drawers draw their types&#x27; values.</p>
 
 #### `take_asset_scene_request` {#function-take-asset-scene-request}
 

@@ -63,7 +63,7 @@ template <typename Return, typename... Args> class delegate<Return(Args...)>
 <div class="function-declaration" id="function-bind-3"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="delegate-return-args.html">delegate</a> bind(
     <a href="../delegate.html#symbol-delegate-return-args-function-pointer">function_pointer</a> function) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Binds a function pointer chosen at runtime. <code>A</code> <code>null</code> pointer yields an unbound delegate.</p>
+<p>Binds a function pointer chosen at runtime. A <code>null</code> pointer yields an unbound delegate.</p>
 
 <div class="function-declaration" id="function-bind-4"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> Callable&gt; <span class="k">requires</span> (!std::is_same_v&lt;std::remove_cvref_t&lt;Callable&gt;, <a href="delegate-return-args.html">delegate</a>&gt;) &amp;&amp; (!std::is_same_v&lt;std::remove_cvref_t&lt;Callable&gt;, <a href="../delegate.html#symbol-delegate-return-args-function-pointer">function_pointer</a>&gt;) [[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="delegate-return-args.html">delegate</a> bind(
     Callable callable) <span class="k">noexcept</span>;</code></pre></div>
@@ -130,7 +130,7 @@ template <typename Return, typename... Args> class delegate<Return(Args...)>
 <div class="function-declaration" id="operator-3d--3d-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> <span class="k">operator</span>==(
     <span class="k">const</span> <a href="delegate-return-args.html">delegate</a> &amp;other) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Two delegates are equal when they invoke the same target on the same instance (or the same captured state). Unbound delegates are equal to each other. The comparison is of the invoker and the raw inline storage, which is exact for free-function, member, function-pointer and stateless-lambda bindings. <code>A</code> capturing lambda is copied whole, padding included, so its equality is exact only when the closure has no padding (<code>std::has_unique_object_representations_v</code>); otherwise two bindings with equal captures (a bool next to a pointer, say) may compare unequal.</p>
+<p>Two delegates are equal when they invoke the same target on the same instance (or the same captured state). Unbound delegates are equal to each other. The comparison is of the invoker and the raw inline storage, which is exact for free-function, member, function-pointer and stateless-lambda bindings. A capturing lambda is copied whole, padding included, so its equality is exact only when the closure has no padding (<code>std::has_unique_object_representations_v</code>); otherwise two bindings with equal captures (a bool next to a pointer, say) may compare unequal.</p>
 
 <!-- doc-content:notes:start -->
 

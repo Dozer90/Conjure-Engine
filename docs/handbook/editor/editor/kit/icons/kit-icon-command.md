@@ -2,7 +2,7 @@
 kind: struct
 ---
 
-[Editor](../../../../editor.md) → [User Interface](../../../user-interface.md) → [icons.h](../icons.md)
+[Editor](../../../../editor.md) → [Widget Kit](../../../widget-kit.md) → [icons.h](../icons.md)
 
 # kit::icon_command
 <!-- doc-template:type -->

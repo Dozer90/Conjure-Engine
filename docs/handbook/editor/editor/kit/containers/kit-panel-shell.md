@@ -2,7 +2,7 @@
 kind: class
 ---
 
-[Editor](../../../../editor.md) → [User Interface](../../../user-interface.md) → [containers.h](../containers.md)
+[Editor](../../../../editor.md) → [Widget Kit](../../../widget-kit.md) → [containers.h](../containers.md)
 
 # kit::panel_shell
 <!-- doc-template:type -->
@@ -92,7 +92,7 @@ class CONJURE_API panel_shell final
     std::string_view start,
     std::string_view end = {});</code></pre></div>
 
-<p>The panel&#x27;s footer (3.16.3): 24 px with a 1 px line2 line above, padding 0 10, <code>start</code> at the left and <code>end</code> at the right in <code>CAPTION</code> faint, ellipsised. Drawn when the shell ends, under the content child (<code>begin_content</code>), so call it before <code><a href="#function-begin-content-1">begin_content</a>()</code> in the frame it first appears; the texts are copied.</p>
+<p>The panel&#x27;s footer: 24 px with a 1 px line2 line above, padding 0 10, <code>start</code> at the left and <code>end</code> at the right in <code>CAPTION</code> faint, ellipsised. Drawn when the shell ends, under the content child (<code>begin_content</code>), so call it before <code><a href="#function-begin-content-1">begin_content</a>()</code> in the frame it first appears; the texts are copied.</p>
 
 #### `header_action` {#function-header-action}
 
@@ -101,7 +101,7 @@ class CONJURE_API panel_shell final
     std::string_view icon,
     std::string_view label);</code></pre></div>
 
-<p><code>A</code> header action: a 22 px icon button at the trailing edge of the panel&#x27;s bar (from the edge inwards in the order they are added, the first one outermost), its icon 12 px, <code>label</code> its accessible name and its tooltip (shown while the pointer rests on it, also when it is disabled). It is registered in the dock host&#x27;s tab bar after the bar&#x27;s own items, so it wins the hover over them, and painted with the decoration. Shown while the panel&#x27;s tab is the one its node shows; a panel without the dock chrome gets an icon button at the layout cursor instead (with the same tooltip), and a panel loose for its undock frame none. True in the frame it is pressed (never while disabled). After a visible <code><a href="#function-begin-1">begin</a>()</code>, before <code><a href="#function-begin-content-1">begin_content</a>()</code>; a key is unique within the panel.</p>
+<p>A header action: a 22 px icon button at the trailing edge of the panel&#x27;s bar (from the edge inwards in the order they are added, the first one outermost), its icon 12 px, <code>label</code> its accessible name and its tooltip (shown while the pointer rests on it, also when it is disabled). It is registered in the dock host&#x27;s tab bar after the bar&#x27;s own items, so it wins the hover over them, and painted with the decoration. Shown while the panel&#x27;s tab is the one its node shows; a panel without the dock chrome gets an icon button at the layout cursor instead (with the same tooltip), and a panel loose for its undock frame none. True in the frame it is pressed (never while disabled). After a visible <code><a href="#function-begin-1">begin</a>()</code>, before <code><a href="#function-begin-content-1">begin_content</a>()</code>; a key is unique within the panel.</p>
 
 #### `set_badge` {#function-set-badge}
 
@@ -109,21 +109,21 @@ class CONJURE_API panel_shell final
     std::string_view text,
     <a href="../tokens.html#symbol-kit-tone">tone</a> emphasis = tone::PERSIST);</code></pre></div>
 
-<p><code>A</code> badge pill after the title in a tone&#x27;s soft fill and text (&quot;&quot; for none): a count, such as the Persist panel&#x27;s pins. Before <code><a href="#function-begin-1">begin</a>()</code>.</p>
+<p>A badge pill after the title in a tone&#x27;s soft fill and text (&quot;&quot; for none): a count, such as the Persist panel&#x27;s pins. Before <code><a href="#function-begin-1">begin</a>()</code>.</p>
 
 #### `set_floating_size` {#function-set-floating-size}
 
 <div class="function-declaration" id="function-set-floating-size-1"><pre><code><span class="k">void</span> set_floating_size(
     <span class="k">const</span> <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;size) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The size, in pixels at 100 %, the panel&#x27;s window takes when it is first opened floating (no layout file places it): <code>FLOATING_PANEL_WIDTH</code> by <code>FLOATING_PANEL_HEIGHT</code> unless set, held to the work area and centred in it (<code>first_floating_place</code>). <code>A</code> window the caller already sized or placed this frame keeps that, and a window the layout knows keeps its place. Before <code><a href="#function-begin-1">begin</a>()</code>, as the decoration (it asserts after, and is ignored).</p>
+<p>The size, in pixels at 100 %, the panel&#x27;s window takes when it is first opened floating (no layout file places it): <code>FLOATING_PANEL_WIDTH</code> by <code>FLOATING_PANEL_HEIGHT</code> unless set, held to the work area and centred in it (<code>first_floating_place</code>). A window the caller already sized or placed this frame keeps that, and a window the layout knows keeps its place. Before <code><a href="#function-begin-1">begin</a>()</code>, as the decoration (it asserts after, and is ignored).</p>
 
 #### `set_flush` {#function-set-flush}
 
 <div class="function-declaration" id="function-set-flush-1"><pre><code><span class="k">void</span> set_flush(
     <span class="k">bool</span> flush) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Begins the window without ImGui&#x27;s window padding, so the body (<code>begin_content</code>) spans the panel from edge to edge: a panel drawn with the kit alone, whose containers keep their own padding (the Inspector&#x27;s sections fill their headers across the panel, 3.16.3). With the dock chrome the body starts under the 1 px line the chrome paints below the tab bar or header, as the window&#x27;s first row. <code>A</code> flush body&#x27;s scrollbar takes no gutter: it lies over the body&#x27;s right edge, in the padding its containers keep, its grab painted over them, as a tree view&#x27;s does (3.16.12), so the body keeps the panel&#x27;s whole width while it scrolls (a 340 px inspector&#x27;s rows keep the mockup&#x27;s 198 px values slot, scrolled or not). The padding ImGui would add to unmigrated stock widgets stays for every other panel. Before <code><a href="#function-begin-1">begin</a>()</code>, as the decoration (it asserts after, and is ignored).</p>
+<p>Begins the window without ImGui&#x27;s window padding, so the body (<code>begin_content</code>) spans the panel from edge to edge: a panel drawn with the kit alone, whose containers keep their own padding (the Inspector&#x27;s sections fill their headers across the panel). With the dock chrome the body starts under the 1 px line the chrome paints below the tab bar or header, as the window&#x27;s first row. A flush body&#x27;s scrollbar takes no gutter: it lies over the body&#x27;s right edge, in the padding its containers keep, its grab painted over them, as a tree view&#x27;s does, so the body keeps the panel&#x27;s whole width while it scrolls (a 340 px inspector&#x27;s rows keep the mockup&#x27;s 198 px values slot, scrolled or not). The padding ImGui would add to unmigrated stock widgets stays for every other panel. Before <code><a href="#function-begin-1">begin</a>()</code>, as the decoration (it asserts after, and is ignored).</p>
 
 #### `set_icon` {#function-set-icon}
 

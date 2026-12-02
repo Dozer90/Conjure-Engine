@@ -19,7 +19,7 @@ kind: header
 |---|---|
 | [`gamepad_state`](input-state/gamepad-state.md) | One gamepad slot: connection, button masks (bit i = <code><a href="gamepad.html#symbol-gamepad-button">gamepad_button</a>(i)</code>) and axes. |
 | [`input_state`](input-state/input-state.md) | Everything a frame may ask about input. Published by <code>input::end_frame()</code>; readers never see a partially updated snapshot. |
-| [`key_bitset`](input-state/key-bitset.md) | <code>A</code> fixed 512-bit set indexed by key code, laid out as eight <code><a href="../core/types.html#symbol-u64">u64</a></code> words (bit i of word w is key 64 * w + i). Codes outside [0, <code>KEY_COUNT</code>) are ignored by set/reset and test <code>false</code>. |
+| [`key_bitset`](input-state/key-bitset.md) | A fixed 512-bit set indexed by key code, laid out as eight <code><a href="../core/types.html#symbol-u64">u64</a></code> words (bit i of word w is key 64 * w + i). Codes outside [0, <code>KEY_COUNT</code>) are ignored by set/reset and test <code>false</code>. |
 
 ## Constants
 

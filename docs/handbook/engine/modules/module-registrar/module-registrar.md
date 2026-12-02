@@ -75,7 +75,7 @@ class CONJURE_API module_registrar
 <div class="function-declaration" id="function-register-managed-assembly-1"><pre><code><span class="k">void</span> register_managed_assembly(
     std::string_view relativePath);</code></pre></div>
 
-<p>Adds a managed assembly path relative to the module root. Duplicates are ignored. <code>A</code> path that leaves the root (a &quot;..&quot; segment, a leading separator, a drive) asserts and is recorded as a failure, like <code><a href="#function-fail-1">fail</a>()</code>, so the load is rejected.</p>
+<p>Adds a managed assembly path relative to the module root. Duplicates are ignored. A path that leaves the root (a &quot;..&quot; segment, a leading separator, a drive) asserts and is recorded as a failure, like <code><a href="#function-fail-1">fail</a>()</code>, so the load is rejected.</p>
 
 #### `registrations` {#function-registrations}
 

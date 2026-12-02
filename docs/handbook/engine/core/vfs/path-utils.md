@@ -27,7 +27,7 @@ kind: header
 
 <div class="function-declaration" id="function-vfs-path-utils-filename-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string_view filename(std::string_view path) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The last segment (&quot;a/b/<code>c.txt</code>&quot; -&gt; &quot;<code>c.txt</code>&quot;). Empty when the path ends with a separator.</p>
+<p>The last segment (&quot;a/b/c.txt&quot; -&gt; &quot;<code>c.txt</code>&quot;). Empty when the path ends with a separator.</p>
 
 #### `vfs::path_utils::has_extension` {#function-vfs-path-utils-has-extension}
 
@@ -39,13 +39,13 @@ kind: header
 
 <div class="function-declaration" id="function-vfs-path-utils-is-absolute-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> is_absolute(std::string_view path) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True for paths starting with a separator, a drive letter (&quot;<code>C</code>:&quot;) or a UNC prefix.</p>
+<p>True for paths starting with a separator, a drive letter (&quot;C:&quot;) or a UNC prefix.</p>
 
 #### `vfs::path_utils::is_portable_name` {#function-vfs-path-utils-is-portable-name}
 
 <div class="function-declaration" id="function-vfs-path-utils-is-portable-name-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> is_portable_name(std::string_view name) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True when <code>name</code> (one path segment, not a path) may be given to a new file or directory: the rule every <code><a href="file-system/vfs-file-system.html">file_system</a></code> applies wherever it creates an entry, on every platform, so that content authored on one opens on all of them. <code>A</code> name is not portable when it is empty, holds a path separator, a control character (<code>U</code>+0000 to <code>U</code>+001F, <code>U</code>+007F) or one of: * ? &quot; &lt; &gt; |, ends with a dot or a space, or is a Windows device name in any case and with any extension (CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9: &quot;nul&quot;, &quot;<code>Aux.txt</code>&quot;). Check a name the user typed with this before creating the entry; <code><a href="file-system/vfs-file-system.html">file_system</a></code> reports the same verdict as <code>INVALID_ARGUMENT</code>.</p>
+<p>True when <code>name</code> (one path segment, not a path) may be given to a new file or directory: the rule every <code><a href="file-system/vfs-file-system.html">file_system</a></code> applies wherever it creates an entry, on every platform, so that content authored on one opens on all of them. A name is not portable when it is empty, holds a path separator, a control character (U+0000 to U+001F, U+007F) or one of: * ? &quot; &lt; &gt; |, ends with a dot or a space, or is a Windows device name in any case and with any extension (CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9: &quot;nul&quot;, &quot;<code>Aux.txt</code>&quot;). Check a name the user typed with this before creating the entry; <code><a href="file-system/vfs-file-system.html">file_system</a></code> reports the same verdict as <code>INVALID_ARGUMENT</code>.</p>
 
 #### `vfs::path_utils::join` {#function-vfs-path-utils-join}
 
@@ -57,19 +57,19 @@ kind: header
 
 <div class="function-declaration" id="function-vfs-path-utils-normalize-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string normalize(std::string_view path);</code></pre></div>
 
-<p>Produces the canonical spelling of a path: forward slashes only, no empty or &quot;.&quot; segments, &quot;..&quot; resolved against the preceding segment (a leading &quot;..&quot; of a relative path is kept, a &quot;..&quot; at the root of an absolute path is dropped) and no trailing slash. Drive letters (&quot;<code>C</code>:/x&quot;) and UNC prefixes (&quot;//server/share&quot;) are preserved. &quot;.&quot; and &quot;&quot; both become &quot;&quot;.</p>
+<p>Produces the canonical spelling of a path: forward slashes only, no empty or &quot;.&quot; segments, &quot;..&quot; resolved against the preceding segment (a leading &quot;..&quot; of a relative path is kept, a &quot;..&quot; at the root of an absolute path is dropped) and no trailing slash. Drive letters (&quot;C:/x&quot;) and UNC prefixes (&quot;//server/share&quot;) are preserved. &quot;.&quot; and &quot;&quot; both become &quot;&quot;.</p>
 
 #### `vfs::path_utils::parent` {#function-vfs-path-utils-parent}
 
 <div class="function-declaration" id="function-vfs-path-utils-parent-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string_view <a href="../../scene/components/parent.html">parent</a>(std::string_view path) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Everything before the last separator (&quot;a/b/<code>c.txt</code>&quot; -&gt; &quot;a/b&quot;). <code>A</code> single segment has the empty parent; the parent of &quot;/a&quot; is &quot;/&quot; and of &quot;<code>C</code>:/a&quot; is &quot;<code>C</code>:/&quot;: a root keeps its separator (in the spelling the input used), so a root is its own parent. <code>A</code> trailing separator is ignored.</p>
+<p>Everything before the last separator (&quot;a/b/c.txt&quot; -&gt; &quot;a/b&quot;). A single segment has the empty parent; the parent of &quot;/a&quot; is &quot;/&quot; and of &quot;C:/a&quot; is &quot;C:/&quot;: a root keeps its separator (in the spelling the input used), so a root is its own parent. A trailing separator is ignored.</p>
 
 #### `vfs::path_utils::relative_to` {#function-vfs-path-utils-relative-to}
 
 <div class="function-declaration" id="function-vfs-path-utils-relative-to-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string relative_to(std::string_view path, std::string_view base);</code></pre></div>
 
-<p>Expresses <code>path</code> relative to <code>base</code> lexically (&quot;a/b/c&quot; relative to &quot;a/x&quot; -&gt; &quot;../b/c&quot;). Both inputs are normalised first. Equal paths yield &quot;&quot;. When one side is absolute and the other is not, or the roots differ, the normalised <code>path</code> is returned unchanged. Only the root prefix (a drive letter) is compared ignoring case; segments are compared exactly, so &quot;<code>C</code>:/Users/x&quot; relative to &quot;c:/users&quot; is &quot;../Users/x&quot;. <code>A</code> lexical helper cannot know the case rules of the volume a path will be used on.</p>
+<p>Expresses <code>path</code> relative to <code>base</code> lexically (&quot;a/b/c&quot; relative to &quot;a/x&quot; -&gt; &quot;../b/c&quot;). Both inputs are normalised first. Equal paths yield &quot;&quot;. When one side is absolute and the other is not, or the roots differ, the normalised <code>path</code> is returned unchanged. Only the root prefix (a drive letter) is compared ignoring case; segments are compared exactly, so &quot;C:/Users/x&quot; relative to &quot;c:/users&quot; is &quot;../Users/x&quot;. A lexical helper cannot know the case rules of the volume a path will be used on.</p>
 
 #### `vfs::path_utils::stem` {#function-vfs-path-utils-stem}
 

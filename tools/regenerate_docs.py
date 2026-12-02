@@ -145,6 +145,22 @@ def metadata(root: pathlib.Path, page: pathlib.Path, title: str, module: str,
     }
 
 
+def editor_component_of(includes: list[str]):
+    """The editor component that owns most of a topic's headers (ties go to the earlier component), or None."""
+    import docs_components
+    counts = {}
+    for include in includes:
+        try:
+            component = docs_components.editor_component(pathlib.PurePosixPath(include).relative_to("conjure/editor"))
+        except ValueError:
+            continue
+        counts[component] = counts.get(component, 0) + 1
+    if not counts:
+        return None
+    order = list(docs_components.EDITOR_COMPONENTS)
+    return max(counts, key=lambda component: (counts[component], -order.index(component)))
+
+
 def render_wiki(root: pathlib.Path, page: pathlib.Path, text: str,
                 originals: dict[pathlib.Path, str]) -> str:
     """Render a wiki page in the wiki template, keeping its authored regions.
@@ -205,6 +221,10 @@ def render_wiki(root: pathlib.Path, page: pathlib.Path, text: str,
     includes = sorted(set(re.findall(r"`(conjure/" + re.escape(module) + r"/[^`\n]+\.h)`", authored)))
     # Include paths are derived from the preserved topic text, never guessed from its filename.
     values["include_path"] = "`, `".join(includes) if includes else "See the header references below"
+    if module == "editor":
+        component = editor_component_of(includes)
+        if component is not None:
+            values["handbook_link"] = link(page, root / "docs" / component.page, component.title)
     result = create_doc.render_template("wiki", values)
     return front + result.replace("\n", "\n<!-- doc-template:wiki -->\n", 1)
 
@@ -225,7 +245,7 @@ def plan(root: pathlib.Path) -> tuple[dict[pathlib.Path, str], dict[str, int]]:
     from types import SimpleNamespace
     import docs_engineering
     import docs_model
-    originals = {page: docs_policy.sanitize(page.read_text(encoding="utf-8")) for directory in ("api", "handbook")
+    originals = {page: page.read_text(encoding="utf-8") for directory in ("api", "handbook")
                  for page in sorted((root / "docs" / directory).rglob("*.md"))}
     index = docs_model.SourceIndex(root)
     helpers = SimpleNamespace(content_region=content_region, existing_region=existing_region,

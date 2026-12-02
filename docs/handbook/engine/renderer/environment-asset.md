@@ -17,16 +17,16 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`cubemap_data`](environment-asset/cubemap-data.md) | <code>A</code> cubemap with a mip chain, RGBA16F texels stored as packed halves. Faces follow the +<code>X</code>, -<code>X</code>, +<code>Y</code>, -<code>Y</code>, +<code>Z</code>, -<code>Z</code> convention; texels are stored mip-major then face-major, rows top to bottom. |
+| [`cubemap_data`](environment-asset/cubemap-data.md) | A cubemap with a mip chain, RGBA16F texels stored as packed halves. Faces follow the +X, -X, +Y, -Y, +Z, -Z convention; texels are stored mip-major then face-major, rows top to bottom. |
 | [`environment_bake_options`](environment-asset/environment-bake-options.md) | Bake sizes and their defaults. Tests use small sizes. |
-| [`equirect_image`](environment-asset/equirect-image.md) | <code>A</code> linear RGB equirectangular image (the decoded .hdr or JPEG XL). |
+| [`equirect_image`](environment-asset/equirect-image.md) | A linear RGB equirectangular image (the decoded .hdr or JPEG XL). |
 
 ## Classes
 
 | File | Description |
 |---|---|
 | [`environment_asset`](environment-asset/environment-asset.md) |  |
-| [`environment_importer`](environment-asset/environment-importer.md) | The .hdr importer: decodes the equirect image and bakes it (settings: <code><a href="environment-asset/environment-bake-options.html">environment_bake_options</a></code>). <code>A</code> JPEG XL equirect (float, PQ or HLG; <code>equirect_image::decode_hdr</code>) bakes too when its .meta names this importer; the .jxl extension itself belongs to the texture importer. |
+| [`environment_importer`](environment-asset/environment-importer.md) | The .hdr importer: decodes the equirect image and bakes it (settings: <code><a href="environment-asset/environment-bake-options.html">environment_bake_options</a></code>). A JPEG XL equirect (float, PQ or HLG; <code>equirect_image::decode_hdr</code>) bakes too when its .meta names this importer; the .jxl extension itself belongs to the texture importer. |
 | [`environment_loader`](environment-asset/environment-loader.md) | The <code>conjure.renderer.environment</code> loader; the fallback is the uniform grey environment of <code>FALLBACK_ENVIRONMENT_RADIANCE</code>, the same grey the renderer lights a scene without an environment by. |
 
 ## Type Aliases
@@ -80,7 +80,7 @@ CONJURE_DECLARE_ASSET_TYPE(conjure::renderer::environment_asset, "conjure.render
     <a href="../core/types.html#symbol-u32">u32</a> y,
     <a href="../core/types.html#symbol-u32">u32</a> size) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The direction through the centre of a cubemap texel, for a face index in the +<code>X</code>..-<code>Z</code> order and texel coordinates in [0, size).</p>
+<p>The direction through the centre of a cubemap texel, for a face index in the +X..-Z order and texel coordinates in [0, size).</p>
 
 #### `evaluate_sh9_irradiance` {#function-evaluate-sh9-irradiance}
 

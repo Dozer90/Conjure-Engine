@@ -32,7 +32,7 @@ template <typename AssetType> class asset_ref
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id) <span class="k">noexcept</span>;</code></td><td>An unbound reference: carries the uuid, reads <code>nullptr</code> until bound by the manager.</td></tr>
 <tr><td>public</td><td><code class="signature"><span class="k">constexpr</span> asset_ref(
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id,
-    <span class="k">const</span> <a href="../asset-slot/asset-slot.html">asset_slot</a> *slot) <span class="k">noexcept</span>;</code></td><td><code>A</code> bound reference. The slot must belong to <code>id</code>.</td></tr>
+    <span class="k">const</span> <a href="../asset-slot/asset-slot.html">asset_slot</a> *slot) <span class="k">noexcept</span>;</code></td><td>A bound reference. The slot must belong to <code>id</code>.</td></tr>
 </tbody>
 </table>
 

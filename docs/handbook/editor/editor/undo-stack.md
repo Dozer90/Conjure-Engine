@@ -38,7 +38,7 @@ enum class undo_source : u8 {
 };
 ```
 
-Who made an undo entry, told when the entry is pushed (a client that disconnects later keeps its kind): the editor&#x27;s own <code>UI</code> (client 0), an agent (a <code>TCP</code> or stdio client of the AI protocol), or another client (an in-process one: the AI session panel, a test, a command file).
+Who made an undo entry, told when the entry is pushed (a client that disconnects later keeps its kind): the editor&#x27;s own UI (client 0), an agent (a TCP or stdio client of the AI protocol), or another client (an in-process one: the AI session panel, a test, a command file).
 
 <!-- doc-content:notes:start -->
 

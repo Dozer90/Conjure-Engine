@@ -29,7 +29,7 @@ kind: header
 using engine = std::mt19937_64;
 ```
 
-The engine type used throughout Conjure. Its output sequence is fixed by the <code>C</code>++ standard, so seeded sequences are portable.
+The engine type used throughout Conjure. Its output sequence is fixed by the C++ standard, so seeded sequences are portable.
 
 ### `random::random_engine::result_type` {#symbol-random-random-engine-result-type}
 
@@ -109,7 +109,7 @@ using result_type = engine::result_type;
 
 <div class="function-declaration" id="function-random-unit-vector3-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> Vector3 = std::array&lt;f32, <span class="mi">3</span>&gt;, std::uniform_random_bit_generator Generator&gt; [[<span class="na">nodiscard</span>]] Vector3 unit_vector3(Generator &amp;generator);</code></pre></div>
 
-<p><code>A</code> uniformly distributed point on the unit sphere, built as Vector3{x, y, z}. The default is a plain array; pass <code><a href="math/glm-types.html#symbol-vec3">math::vec3</a></code> (or any type constructible from three floats) to get it. Consumes two 64-bit draws (two calls of <code><a href="random.html#symbol-random-engine">random::engine</a></code>). x and y come from <code>std::cos</code> / <code>std::sin</code> and are not bit-identical across platforms; do not hash or compare them bit for bit across machines.</p>
+<p>A uniformly distributed point on the unit sphere, built as Vector3{x, y, z}. The default is a plain array; pass <code><a href="math/glm-types.html#symbol-vec3">math::vec3</a></code> (or any type constructible from three floats) to get it. Consumes two 64-bit draws (two calls of <code><a href="random.html#symbol-random-engine">random::engine</a></code>). x and y come from <code>std::cos</code> / <code>std::sin</code> and are not bit-identical across platforms; do not hash or compare them bit for bit across machines.</p>
 
 <!-- doc-content:notes:start -->
 

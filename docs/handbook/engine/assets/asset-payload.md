@@ -39,7 +39,7 @@ An owned, type-erased payload: the object pointer plus the deleter that knows it
 
 <div class="function-declaration" id="function-make-null-payload-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">inline</span> <a href="asset-payload.html#symbol-asset-payload">asset_payload</a> make_null_payload() <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>A</code> payload that owns nothing. Destroying it does nothing.</p>
+<p>A payload that owns nothing. Destroying it does nothing.</p>
 
 #### `make_payload` {#function-make-payload}
 

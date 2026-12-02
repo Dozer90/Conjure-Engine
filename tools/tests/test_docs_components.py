@@ -25,6 +25,7 @@ class EditorComponentTests(unittest.TestCase):
                              ("command_registry.h", "command_registry"),
                              ("protocol/access_token.h", "token"),
                              ("ui/editor_workspace.h", "workspace"),
+                             ("kit/widget.h", "widget"),
                              ("ui/panels/console_panel.h", "console_panel")):
             self.write("engine/include/conjure/editor/" + header,
                        "namespace conjure::editor { struct " + name + " {}; }\n")
@@ -61,6 +62,16 @@ class EditorComponentTests(unittest.TestCase):
         self.assertNotIn("[Editor](../../editor.md)", planned[page])
         detail = planned[page.with_suffix("") / "token.md"]
         self.assertIn("[Protocol](../../../protocol.md)", detail)
+        kit_header = planned[self.root / "docs/handbook/editor/editor/kit/widget.md"]
+        self.assertIn("[Widget Kit](../../widget-kit.md)", kit_header)
+        self.assertNotIn("[User Interface](../../user-interface.md)", kit_header)
+        kit = planned[self.root / "docs/handbook/editor/widget-kit.md"]
+        self.assertIn("| Namespace | `conjure::editor::kit` |", kit)
+        self.assertIn("| Include Folder Path | `engine/include/conjure/editor/kit` |", kit)
+        self.assertIn("| Source Folder Path | `engine/src/editor/kit` |", kit)
+        interface = planned[self.root / "docs/handbook/editor/user-interface.md"]
+        self.assertIn("| Namespace | `conjure::editor` |", interface)
+        self.assertIn("| Include Folder Path | `engine/include/conjure/editor` |", interface)
         for component in docs_components.EDITOR_COMPONENTS:
             overview = planned[self.root / "docs" / component.page]
             self.assertIn("kind: component", overview)
@@ -79,6 +90,23 @@ class EditorComponentTests(unittest.TestCase):
         for path, text in planned.items():
             self.write(path.relative_to(self.root).as_posix(), text)
         self.assertEqual(planned, regenerate_docs.plan(self.root)[0])
+
+    def test_editor_wiki_pages_link_the_component_that_owns_their_headers(self):
+        self.write("docs/api/editor/shell-topic.md", "# Shell topic\n\nUses `conjure/editor/ui/editor_workspace.h`.\n")
+        self.write("docs/api/editor/kit-topic.md", "# Kit topic\n\nUses `conjure/editor/kit/widget.h` and "
+                   "`conjure/editor/ui/editor_workspace.h`.\n")
+        planned, _ = regenerate_docs.plan(self.root)
+        shell = planned[self.root / "docs/api/editor/shell-topic.md"]
+        self.assertIn("| Engineering Handbook | [User Interface](../../handbook/editor/user-interface.md) |", shell)
+        # One header each: the tie goes to the component listed first, User Interface before Widget Kit.
+        kit = planned[self.root / "docs/api/editor/kit-topic.md"]
+        self.assertIn("| Engineering Handbook | [User Interface](../../handbook/editor/user-interface.md) |", kit)
+        self.write("engine/include/conjure/editor/kit/layout.h", "namespace conjure::editor::kit { struct rect {}; }\n")
+        self.write("docs/api/editor/kit-topic.md", "# Kit topic\n\nUses `conjure/editor/kit/widget.h`, "
+                   "`conjure/editor/kit/layout.h`, and `conjure/editor/ui/editor_workspace.h`.\n")
+        planned, _ = regenerate_docs.plan(self.root)
+        kit = planned[self.root / "docs/api/editor/kit-topic.md"]
+        self.assertIn("| Engineering Handbook | [Widget Kit](../../handbook/editor/widget-kit.md) |", kit)
 
     def test_new_editor_headers_require_deliberate_component_ownership(self):
         path = self.write("engine/include/conjure/editor/new_service.h", "struct service {};\n")

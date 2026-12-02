@@ -50,7 +50,7 @@ kind: header
 <div class="function-declaration" id="function-parse-version-range-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<a href="module-version/version-range.html">version_range</a>&gt; parse_version_range(
     std::string_view text);</code></pre></div>
 
-<p>Parses the range grammar described in the header comment. <code>A</code> reversed or empty range (&quot;&gt;=2.0.0 &lt;1.0.0&quot;) is <code>PARSE_FAILURE</code>.</p>
+<p>Parses the range grammar described in the header comment. A reversed or empty range (&quot;&gt;=2.0.0 &lt;1.0.0&quot;) is <code>PARSE_FAILURE</code>.</p>
 
 #### `to_string` {#function-to-string}
 

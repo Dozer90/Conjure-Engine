@@ -56,14 +56,14 @@ struct CONJURE_API frustum
 <div class="function-declaration" id="function-corners-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> std::array&lt;vec3, <span class="mi">8</span>&gt; corners(
     <span class="k">const</span> <a href="../glm-types.html#symbol-mat4">mat4</a> &amp;inverseViewProjection) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The eight corners of the volume described by an inverse view-projection matrix, in the order near bottom-left, near bottom-right, near top-right, near top-left, then the same for the far plane. Requires a finite projection: an infinite projection has no finite far corners, so the call asserts once and leaves the affected corners at their undivided clip-space value. With a reverse-<code>Z</code> matrix the first four corners lie on the far plane and the last four on the near plane.</p>
+<p>The eight corners of the volume described by an inverse view-projection matrix, in the order near bottom-left, near bottom-right, near top-right, near top-left, then the same for the far plane. Requires a finite projection: an infinite projection has no finite far corners, so the call asserts once and leaves the affected corners at their undivided clip-space value. With a reverse-Z matrix the first four corners lie on the far plane and the last four on the near plane.</p>
 
 #### `from_view_projection` {#function-from-view-projection}
 
 <div class="function-declaration" id="function-from-view-projection-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="frustum.html">frustum</a> from_view_projection(
     <span class="k">const</span> <a href="../glm-types.html#symbol-mat4">mat4</a> &amp;viewProjection) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Extracts the planes from a view-projection (or projection) matrix using the Gribb-Hartmann method for clip space -w &lt;= x &lt;= w, -w &lt;= y &lt;= w, 0 &lt;= z &lt;= w (<code>GLM_FORCE_DEPTH_ZERO_TO_ONE</code>). Works for perspective, infinite and orthographic projections; planes are normalised. With a reverse-<code>Z</code> matrix the planes still bound the same volume, but <code>NEAR_PLANE</code> and <code>FAR_PLANE</code> are swapped; <code>renderer::frustum_from_clip</code> corrects the labels.</p>
+<p>Extracts the planes from a view-projection (or projection) matrix using the Gribb-Hartmann method for clip space -w &lt;= x &lt;= w, -w &lt;= y &lt;= w, 0 &lt;= z &lt;= w (<code>GLM_FORCE_DEPTH_ZERO_TO_ONE</code>). Works for perspective, infinite and orthographic projections; planes are normalised. With a reverse-Z matrix the planes still bound the same volume, but <code>NEAR_PLANE</code> and <code>FAR_PLANE</code> are swapped; <code>renderer::frustum_from_clip</code> corrects the labels.</p>
 
 #### `get` {#function-get}
 

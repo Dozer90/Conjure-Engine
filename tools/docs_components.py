@@ -10,6 +10,10 @@ class Component:
     title: str
     description: str
     libraries: tuple[str, ...]
+    # The overview's metadata; a component whose headers share a namespace and folders of their own names them.
+    namespace: str = "conjure::editor"
+    include_path: str = "engine/include/conjure/editor"
+    source_path: str = "engine/src/editor"
 
     @property
     def page(self):
@@ -18,7 +22,8 @@ class Component:
 
 EDITOR_COMPONENTS = (
     Component("applications", "Applications",
-              "Editor startup, application state, project trust, play mode, and headless execution.",
+              "Editor startup, application state, per-user settings, project trust, play mode, Persist, the play "
+              "edit log, and headless execution.",
               ("conjure_editor", "conjure::editor_core")),
     Component("commands-and-undo", "Commands and Undo",
               "Command registration, validation, dispatch, entity and property references, and undo history.",
@@ -27,8 +32,14 @@ EDITOR_COMPONENTS = (
               "Editor requests, responses, events, transports, access tokens, and audit records.",
               ("conjure::editor_core",)),
     Component("user-interface", "User Interface",
-              "The docking workspace, panels, selection, camera, picking, screenshots, and property editing.",
+              "The docking workspace and its shell (menus, toolbar, status bar, and start screen), panels, themes, "
+              "selection, camera, picking, screenshots, and property editing.",
               ("conjure::editor_core", "conjure::editor_ui")),
+    Component("widget-kit", "Widget Kit",
+              "The widget kit every panel and module draws with: tokens, typography, icons, painting, layout, "
+              "controls, fields, containers, and views.",
+              ("conjure::editor_kit", "conjure::editor_kit_hooks"), namespace="conjure::editor::kit",
+              include_path="engine/include/conjure/editor/kit", source_path="engine/src/editor/kit"),
 )
 BY_SLUG = {item.slug: item for item in EDITOR_COMPONENTS}
 APPLICATION_HEADERS = {
@@ -51,7 +62,9 @@ def editor_component(relative):
     path = Path(relative)
     if path.parts[0] == "protocol" or path.as_posix() == "event_broadcaster.h":
         return BY_SLUG["protocol"]
-    if path.parts[0] in ("ui", "kit") or path.as_posix() in UI_HEADERS:
+    if path.parts[0] == "kit":
+        return BY_SLUG["widget-kit"]
+    if path.parts[0] == "ui" or path.as_posix() in UI_HEADERS:
         return BY_SLUG["user-interface"]
     if path.as_posix() in COMMAND_HEADERS:
         return BY_SLUG["commands-and-undo"]

@@ -73,7 +73,7 @@ class CONJURE_API game_layer final : public layer
     <a href="../engine-context/engine-context.html">engine_context</a> &amp;context,
     <span class="k">const</span> <a href="../../platform/event.html#symbol-event">platform::event</a> &amp;event) <span class="k">override</span>;</code></pre></div>
 
-<p><code>A</code> <code><a href="../../platform/event/close-event.html">close_event</a></code> requests <code>exit_code::OK</code> through the application; nothing else is consumed.</p>
+<p>A <code><a href="../../platform/event/close-event.html">close_event</a></code> requests <code>exit_code::OK</code> through the application; nothing else is consumed.</p>
 
 <!-- doc-content:notes:start -->
 

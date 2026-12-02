@@ -113,7 +113,6 @@ def create_component_page(page, args):
     import docs_components
     import docs_engineering
     import docs_model
-    import docs_policy
     import regenerate_docs
 
     component = docs_components.BY_SLUG.get(getattr(args, "component", ""))
@@ -123,7 +122,7 @@ def create_component_page(page, args):
         raise ValueError("use docs/" + component.page.as_posix() + " for this component")
     if page.exists():
         raise FileExistsError("Page already exists: " + str(page))
-    originals = {path: docs_policy.sanitize(path.read_text(encoding="utf-8"))
+    originals = {path: path.read_text(encoding="utf-8")
                  for folder in ("api", "handbook") for path in (ROOT / "docs" / folder).rglob("*.md")}
     planned = docs_engineering.plan(ROOT, originals, docs_model.SourceIndex(ROOT), regenerate_docs)
     if page not in planned:
@@ -210,9 +209,8 @@ def create_page(args) -> pathlib.Path:
             raise FileExistsError("Page already exists: " + str(page))
         from types import SimpleNamespace
         import docs_engineering
-        import docs_policy
         import regenerate_docs
-        originals = {path: docs_policy.sanitize(path.read_text(encoding="utf-8"))
+        originals = {path: path.read_text(encoding="utf-8")
                      for directory in ("api", "handbook") for path in (ROOT / "docs" / directory).rglob("*.md")}
         helpers = SimpleNamespace(content_region=regenerate_docs.content_region,
             existing_region=regenerate_docs.existing_region, document_parts=regenerate_docs.document_parts,

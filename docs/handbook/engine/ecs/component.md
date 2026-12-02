@@ -18,17 +18,17 @@ kind: header
 | File | Description |
 |---|---|
 | [`component_id`](component/component-id.md) | Dense index of a component type within one registry. <code>INVALID</code> means &quot;no component&quot;. |
-| [`component_info`](component/component-info.md) | Everything the registry knows about one component type. <code>A</code> registered <code><a href="component/component-info.html">component_info</a></code> stays at a stable address for the registry&#x27;s lifetime. |
+| [`component_info`](component/component-info.md) | Everything the registry knows about one component type. A registered <code><a href="component/component-info.html">component_info</a></code> stays at a stable address for the registry&#x27;s lifetime. |
 | [`component_mask::hasher`](component/component-mask-hasher.md) | Hasher for <code>std::unordered_map</code> keys. |
-| [`component_ops`](component/component-ops.md) | Lifecycle hooks of a non-trivial component. <code>A</code> <code>null</code> pointer selects the trivial path: zero-fill or the registered default bytes for construction, no-op destruction, memcpy for relocation and copy. |
-| [`component_serializer`](component/component-serializer.md) | Serialisation hooks of a component type. Null hooks select the reflection-driven default, which walks <code>component_info::reflection</code> (<code>serialization.h</code>). <code>remapEntities</code> is consulted only when a type stores entity references that reflection cannot see: <code>entity_archive::capture</code> calls it with a table whose targets are the captured entities (real -&gt; archive-local) and <code>world::instantiate</code> with the table of the created copy (archive-local -&gt; real). <code>A</code> hook rewrites each reference through <code>entity_remap::remap</code>, which serves both directions; references to entities outside the archive are left as they are (<code>archive_options::keepExternalReferences</code> only governs reflected fields). |
-| [`component_type_cache`](component/component-type-cache.md) | The per-type lookup cache behind <code>component_registry::id_of</code>: one atomic word packing (registrySerial &lt;&lt; 16) \| id. <code>A</code> serial mismatch means &quot;look the name up again&quot;. The static lives per shared library but only caches a lookup result, so every library agrees. |
+| [`component_ops`](component/component-ops.md) | Lifecycle hooks of a non-trivial component. A <code>null</code> pointer selects the trivial path: zero-fill or the registered default bytes for construction, no-op destruction, memcpy for relocation and copy. |
+| [`component_serializer`](component/component-serializer.md) | Serialisation hooks of a component type. Null hooks select the reflection-driven default, which walks <code>component_info::reflection</code> (<code>serialization.h</code>). <code>remapEntities</code> is consulted only when a type stores entity references that reflection cannot see: <code>entity_archive::capture</code> calls it with a table whose targets are the captured entities (real -&gt; archive-local) and <code>world::instantiate</code> with the table of the created copy (archive-local -&gt; real). A hook rewrites each reference through <code>entity_remap::remap</code>, which serves both directions; references to entities outside the archive are left as they are (<code>archive_options::keepExternalReferences</code> only governs reflected fields). |
+| [`component_type_cache`](component/component-type-cache.md) | The per-type lookup cache behind <code>component_registry::id_of</code>: one atomic word packing (registrySerial &lt;&lt; 16) \| id. A serial mismatch means &quot;look the name up again&quot;. The static lives per shared library but only caches a lookup result, so every library agrees. |
 
 ## Classes
 
 | File | Description |
 |---|---|
-| [`component_mask`](component/component-mask.md) | <code>A</code> set of component ids: one bit per id. Archetype matching is a handful of 64-bit operations. |
+| [`component_mask`](component/component-mask.md) | A set of component ids: one bit per id. Archetype matching is a handful of 64-bit operations. |
 
 ## Enumerations
 
@@ -65,7 +65,7 @@ True when <code><a href="../physics/character-controller.html#symbol-conjure-com
 template <typename ComponentType> struct component_name;
 ```
 
-The registered name of a <code>C</code>++ component type. Specialised by <code><a href="../physics/character-controller.html#symbol-conjure-component">CONJURE_COMPONENT</a></code>; the name&#x27;s <code><a href="../core/string-id/string-id.html">string_id</a></code> is the registry key, so the same name yields the same id in every registry.
+The registered name of a C++ component type. Specialised by <code><a href="../physics/character-controller.html#symbol-conjure-component">CONJURE_COMPONENT</a></code>; the name&#x27;s <code><a href="../core/string-id/string-id.html">string_id</a></code> is the registry key, so the same name yields the same id in every registry.
 
 ### `json::value` {#symbol-json-value}
 
@@ -116,7 +116,7 @@ CONJURE_ENUM_FLAGS(component_flags)
 <div class="function-declaration" id="function-derive-component-flags-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> ComponentType&gt; [[<span class="na">nodiscard</span>]] <span class="k">constexpr</span> <a href="component.html#symbol-component-flags">component_flags</a> derive_component_flags(
     <a href="component.html#symbol-component-flags">component_flags</a> extra) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The flags a <code>C</code>++ type implies: <code>TAG</code> for empty types, <code>TRIVIAL</code> for trivially copyable ones, combined with the caller&#x27;s extra flags.</p>
+<p>The flags a C++ type implies: <code>TAG</code> for empty types, <code>TRIVIAL</code> for trivially copyable ones, combined with the caller&#x27;s extra flags.</p>
 
 #### `detail::construct_default_components` {#function-detail-construct-default-components}
 
@@ -138,7 +138,7 @@ CONJURE_ENUM_FLAGS(component_flags)
 
 <div class="function-declaration" id="function-make-component-ops-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> ComponentType&gt; [[<span class="na">nodiscard</span>]] <a href="component/component-ops.html">component_ops</a> make_component_ops() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The lifecycle hooks of a <code>C</code>++ type: all <code>null</code> for trivially copyable types (the memcpy path), otherwise the type&#x27;s special members.</p>
+<p>The lifecycle hooks of a C++ type: all <code>null</code> for trivially copyable types (the memcpy path), otherwise the type&#x27;s special members.</p>
 
 <!-- doc-content:notes:start -->
 

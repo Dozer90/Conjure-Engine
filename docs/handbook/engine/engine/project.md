@@ -18,7 +18,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`project_description`](project/project-description.md) |  |
-| [`project_module_entry`](project/project-module-entry.md) | <code>A</code> module manifest the <code><a href="project/project.html">project</a></code> refers to: the root <code>module.json</code> (the single game module, required) or one found under <code>modules.search_paths</code>. |
+| [`project_module_entry`](project/project-module-entry.md) | A module manifest the <code><a href="project/project.html">project</a></code> refers to: the root <code>module.json</code> (the single game module, required) or one found under <code>modules.search_paths</code>. |
 
 ## Classes
 
@@ -41,13 +41,13 @@ kind: header
 
 <div class="function-declaration" id="function-detail-generic-path-text-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string generic_path_text(<span class="k">const</span> std::filesystem::path &amp;path);</code></pre></div>
 
-<p><code>A</code> <code><a href="project/project.html">project</a></code> path as text in generic form (&#x27;/&#x27; separators). <code>A</code> scheme-qualified path (&quot;assets://scenes/<code>x.scene.json</code>&quot;, a scheme <code>core::vfs::mount_table::split</code> accepts) keeps its &quot;//&quot;, which the generic form of the whole text collapses on POSIX (libstdc++ gives &quot;assets:/scenes/<code>x.scene.json</code>&quot;), and the part after the scheme is made lexically normal (&quot;assets://a//b&quot; gives &quot;assets://a/b&quot;). Any other path is <code>path.generic_string()</code>.</p>
+<p>A <code><a href="project/project.html">project</a></code> path as text in generic form (&#x27;/&#x27; separators). A scheme-qualified path (&quot;assets://scenes/x.scene.json&quot;, a scheme <code>core::vfs::mount_table::split</code> accepts) keeps its &quot;//&quot;, which the generic form of the whole text collapses on POSIX (libstdc++ gives &quot;assets:/scenes/x.scene.json&quot;), and the part after the scheme is made lexically normal (&quot;assets://a//b&quot; gives &quot;assets://a/b&quot;). Any other path is <code>path.generic_string()</code>.</p>
 
 #### `detail::startup_scene_asset_path` {#function-detail-startup-scene-asset-path}
 
 <div class="function-declaration" id="function-detail-startup-scene-asset-path-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string startup_scene_asset_path(<span class="k">const</span> std::filesystem::path &amp;scene);</code></pre></div>
 
-<p>The asset path the engine loads a startup scene from: a scheme-qualified path as <code>generic_path_text()</code> spells it, anything else lexically normal and relative to the assets root (&quot;levels/<code>main.scene.json</code>&quot; and &quot;/levels/<code>main.scene.json</code>&quot; both give &quot;assets://levels/<code>main.scene.json</code>&quot;).</p>
+<p>The asset path the engine loads a startup scene from: a scheme-qualified path as <code>generic_path_text()</code> spells it, anything else lexically normal and relative to the assets root (&quot;levels/main.scene.json&quot; and &quot;/levels/main.scene.json&quot; both give &quot;assets://levels/main.scene.json&quot;).</p>
 
 <!-- doc-content:notes:start -->
 

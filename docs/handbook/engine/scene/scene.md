@@ -20,7 +20,7 @@ kind: header
 | [`instantiate_options`](scene/instantiate-options.md) | Placement and guid handling of an archive instantiation. |
 | [`instantiate_report`](scene/instantiate-report.md) | What an instantiation produced. |
 | [`root_entry`](scene/root-entry.md) | One root of the <code><a href="scene/scene.html">scene</a></code> and the loaded <code><a href="scene/scene.html">scene</a></code> asset it belongs to. |
-| [`scene::repair_entry`](scene/scene-repair-entry.md) | One hierarchy repair scheduled for <code><a href="scene/scene.html">scene</a>.apply_hierarchy_changes</code> (3.7). <code>A</code> <code>deferred_set_parent</code> entry carries the parent the caller&#x27;s command buffer installs at its flush (<code>hasIntent</code>): the repair waits until the live parent component agrees, since the flush may land after the <code>TRANSFORM</code> phase that first sees the entry. |
+| [`scene::repair_entry`](scene/scene-repair-entry.md) | One hierarchy repair scheduled for <code><a href="scene/scene.html">scene</a>.apply_hierarchy_changes</code>. A <code>deferred_set_parent</code> entry carries the parent the caller&#x27;s command buffer installs at its flush (<code>hasIntent</code>): the repair waits until the live parent component agrees, since the flush may land after the <code>TRANSFORM</code> phase that first sees the entry. |
 | [`scene_id`](scene/scene-id.md) | Identity of a loaded <code><a href="scene/scene.html">scene</a></code> asset inside a <code><a href="scene-manager/scene-manager.html">scene_manager</a></code>. Generation 0 means &quot;none&quot;. |
 
 ## Classes

@@ -53,7 +53,7 @@ class CONJURE_API audio_clip_loader final : public assets::typed_asset_loader<au
 
 <div class="function-declaration" id="function-create-fallback-typed-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../clip/audio-clip.html">audio_clip</a>&gt; create_fallback_typed() <span class="k">const</span> <span class="k">override</span>;</code></pre></div>
 
-<p><code>A</code> 0.1 s silent mono 48 kHz clip (the &quot;silent clip&quot; fallback of).</p>
+<p>A 0.1 s silent mono 48 kHz clip (the &quot;silent clip&quot; fallback of).</p>
 
 #### `finalise_typed` {#function-finalise-typed}
 

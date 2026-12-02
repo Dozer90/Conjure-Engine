@@ -42,7 +42,7 @@ enum class shadow_filter : u8 {
 };
 ```
 
-Per-<code><a href="light/light.html">light</a></code> shadow filter. <code>DEFAULT</code> resolves to <code>shadow_settings::defaultFilter</code> at render time so the editor can flip every <code><a href="light/light.html">light</a></code> at once.
+Per-light shadow filter. <code>DEFAULT</code> resolves to <code>shadow_settings::defaultFilter</code> at render time so the editor can flip every <code><a href="light/light.html">light</a></code> at once.
 
 ## Constants
 

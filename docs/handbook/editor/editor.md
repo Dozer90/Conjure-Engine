@@ -10,7 +10,7 @@ kind: application
 |---|---|
 | Type | Application |
 | Executable | `conjure_editor` |
-| Libraries | `conjure::editor_core`, `conjure::editor_ui` |
+| Libraries | `conjure::editor_core`, `conjure::editor_kit`, `conjure::editor_kit_hooks`, `conjure::editor_ui` |
 | Namespace | `conjure::editor` |
 | Include Folder Path | `engine/include/conjure/editor` |
 | Source Folder Path | `engine/src/editor` |
@@ -81,11 +81,11 @@ per-user state folder of section 5.1).
    `MESSAGE_TOO_LARGE` answered at once) and caps requests per frame, carrying the backlog over. `line_splitter`
    frames the bytes with the 16 MiB limit and reports an oversized line as a marker; the server marks the client
    `closing` on `MESSAGE_TOO_LARGE`, on a failed token handshake and on a first line that is not a request
-   (section 4.1). After a client's first request a line that is not valid UTF-8 is a `PARSE_ERROR` that keeps
+   ([The gate](#41-the-gate-tokens-and-first-line)). After a client's first request a line that is not valid UTF-8 is a `PARSE_ERROR` that keeps
    the client connected; the robustness tests verify this behavior.
 2. `command_dispatcher::dispatch`: unknown name -> `UNKNOWN_COMMAND` with `didYouMean` (none for a name over 128
    bytes, whose edit distance would stall the frame; the message quotes at most 128 bytes, cut on a code point
-   boundary); `required_access(flags)` above what the client was granted -> `UNAUTHORISED` (section 4.2); the
+   boundary); `required_access(flags)` above what the client was granted -> `UNAUTHORISED` ([Scoped tokens](#42-scoped-tokens-and-the-audit-log)); the
    compiled JSON schema
    (`schema_validator`: `type`, `properties`, `required`, `additionalProperties`, `enum`, `items`, bounds) ->
    `INVALID_ARGS` naming the path; `REQUIRES_PROJECT`, `REQUIRES_SCENE`, `EDITING_ONLY`, `PLAYING_ONLY` -> the

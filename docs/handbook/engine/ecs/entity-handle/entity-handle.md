@@ -27,7 +27,7 @@ class entity_handle
 <table class="member-table">
 <thead><tr><th>Access</th><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td>public</td><td><code class="signature">entity_handle() <span class="k">noexcept</span> = <span class="k">default</span>;</code></td><td><code>A</code> handle to nothing.</td></tr>
+<tr><td>public</td><td><code class="signature">entity_handle() <span class="k">noexcept</span> = <span class="k">default</span>;</code></td><td>A handle to nothing.</td></tr>
 <tr><td>public</td><td><code class="signature">entity_handle(
     <a href="../world/world.html">world</a> &amp;target,
     <a href="../entity/entity.html">entity</a> id) <span class="k">noexcept</span>;</code></td><td></td></tr>
@@ -70,7 +70,7 @@ class entity_handle
 
 <div class="function-declaration" id="function-component-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> ComponentType&gt; [[<span class="na">nodiscard</span>]] <a href="component-ref.html">component_ref</a>&lt;ComponentType&gt; component() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>A</code> reference to a component; <code>is_valid()</code> tells whether it exists.</p>
+<p>A reference to a component; <code>is_valid()</code> tells whether it exists.</p>
 
 #### `destroy` {#function-destroy}
 

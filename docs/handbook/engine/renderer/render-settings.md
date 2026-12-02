@@ -152,14 +152,14 @@ CONJURE_REFLECT_STRUCT(conjure::renderer::post_process_settings, "conjure.render
     <a href="../core/types.html#symbol-u32">u32</a> requested,
     <a href="../core/types.html#symbol-u32">u32</a> supportedMask) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The sample count a device can give for a request: the largest of 1, 2, 4 and 8 that is at most <code>requested</code> and whose bit is set in <code>supportedMask</code> (bit value = sample count, as <code>rhi::device_capabilities::msaaSampleCounts</code>); 1 for a request of 0 or 1, and when no larger count qualifies. <code>A</code> request above 8 is treated as 8. Bit 1 of the mask is not needed: 1 is always possible.</p>
+<p>The sample count a device can give for a request: the largest of 1, 2, 4 and 8 that is at most <code>requested</code> and whose bit is set in <code>supportedMask</code> (bit value = sample count, as <code>rhi::device_capabilities::msaaSampleCounts</code>); 1 for a request of 0 or 1, and when no larger count qualifies. A request above 8 is treated as 8. Bit 1 of the mask is not needed: 1 is always possible.</p>
 
 #### `read_render_settings` {#function-read-render-settings}
 
 <div class="function-declaration" id="function-read-render-settings-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="render-settings/render-settings-reading.html">render_settings_reading</a> read_render_settings(
     <span class="k">const</span> <a href="../core/json/value/json-value.html">core::json::value</a> &amp;defaults);</code></pre></div>
 
-<p>Reads a <code>project.json</code> &quot;<code>rendering.defaults</code>&quot; value: an object with the optional members &quot;<code>post_process</code>&quot;, &quot;shadows&quot; and &quot;ssao&quot;, each an object of <code>snake_case</code> keys (<code>render_settings_to_json</code> lists them all). Numbers must be finite and inside the field&#x27;s range, whole for <code>cascade_count</code>; booleans are <code>true</code> or <code>false</code>; enumerators are strings matched without regard to ASCII case. Never fails: a bad leaf keeps its engine default and is listed in errors, a group that is not an object keeps all its defaults, and <code>max_ev100</code> below <code>min_ev100</code> (after the leaves are read) puts both back to their defaults with one error at <code>max_ev100</code> (at <code>min_ev100</code> when only that key is present). Unknown keys are listed, never errors. <code>A</code> <code>null</code> or absent (invalid) value means engine defaults; any other non-object is an error at &quot;rendering/defaults&quot;. The result always passes <code><a href="#function-sanitise-1">sanitise</a>()</code> unchanged.</p>
+<p>Reads a <code>project.json</code> &quot;<code>rendering.defaults</code>&quot; value: an object with the optional members &quot;<code>post_process</code>&quot;, &quot;shadows&quot; and &quot;ssao&quot;, each an object of <code>snake_case</code> keys (<code>render_settings_to_json</code> lists them all). Numbers must be finite and inside the field&#x27;s range, whole for <code>cascade_count</code>; booleans are <code>true</code> or <code>false</code>; enumerators are strings matched without regard to ASCII case. Never fails: a bad leaf keeps its engine default and is listed in errors, a group that is not an object keeps all its defaults, and <code>max_ev100</code> below <code>min_ev100</code> (after the leaves are read) puts both back to their defaults with one error at <code>max_ev100</code> (at <code>min_ev100</code> when only that key is present). Unknown keys are listed, never errors. A <code>null</code> or absent (invalid) value means engine defaults; any other non-object is an error at &quot;rendering/defaults&quot;. The result always passes <code><a href="#function-sanitise-1">sanitise</a>()</code> unchanged.</p>
 
 #### `render_setting_leaf_to_json` {#function-render-setting-leaf-to-json}
 
@@ -168,7 +168,7 @@ CONJURE_REFLECT_STRUCT(conjure::renderer::post_process_settings, "conjure.render
     std::string_view camelField,
     <span class="k">const</span> <a href="../core/json/value/json-value.html">core::json::value</a> &amp;reflectedValue);</code></pre></div>
 
-<p>One leaf in <code>project.json</code> form, the edit payload of the project settings panel: the group&#x27;s key holding one member, the field&#x27;s <code>snake_case</code> key, with the value as reflection JSON gives it (&quot;<code>bloomIntensity</code>&quot;, 0.06 gives {&quot;<code>post_process</code>&quot;: {&quot;<code>bloom_intensity</code>&quot;: 0.06}}). An enumerator string is written lower case; every other value, <code>null</code> included (a merge patch that removes the key), is copied as it is, and an invalid value is written as <code>null</code>. <code>A</code> group outside the enum or a field the group does not have asserts and gives an empty object.</p>
+<p>One leaf in <code>project.json</code> form, the edit payload of the project settings panel: the group&#x27;s key holding one member, the field&#x27;s <code>snake_case</code> key, with the value as reflection JSON gives it (&quot;<code>bloomIntensity</code>&quot;, 0.06 gives {&quot;<code>post_process</code>&quot;: {&quot;<code>bloom_intensity</code>&quot;: 0.06}}). An enumerator string is written lower case; every other value, <code>null</code> included (a merge patch that removes the key), is copied as it is, and an invalid value is written as <code>null</code>. A group outside the enum or a field the group does not have asserts and gives an empty object.</p>
 
 #### `render_settings_from_json` {#function-render-settings-from-json}
 
@@ -194,7 +194,7 @@ CONJURE_REFLECT_STRUCT(conjure::renderer::post_process_settings, "conjure.render
 <div class="function-declaration" id="function-sanitise-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string_view sanitise(
     <a href="render-settings/shadow-settings.html">shadow_settings</a> &amp;value) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>As the post-process form; <code>defaultFilter</code> <code>DEFAULT</code> (a per-light choice, 02) also becomes <code>PCF</code>, so it never survives.</p>
+<p>As the post-process form; <code>defaultFilter</code> <code>DEFAULT</code> (a per-light choice) also becomes <code>PCF</code>, so it never survives.</p>
 
 <div class="function-declaration" id="function-sanitise-3"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string_view sanitise(
     <a href="render-settings/ssao-settings.html">ssao_settings</a> &amp;value) <span class="k">noexcept</span>;</code></pre></div>

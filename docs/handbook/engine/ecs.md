@@ -38,11 +38,11 @@ See `engine/src/ecs/README.md` for additional implementation notes.
 | [command_buffer.h](ecs/command-buffer.md) | Deferred structural changes. | [`command_buffer`](ecs/command-buffer/command-buffer.md)<br>[`command_buffer::instantiate_entry`](ecs/command-buffer/command-buffer-instantiate-entry.md)<br>[`command_buffer::record`](ecs/command-buffer/command-buffer-record.md)<br>[`flush_report`](ecs/command-buffer/flush-report.md) |
 | [component.h](ecs/component.md) | Components. | [`component_id`](ecs/component/component-id.md)<br>[`component_info`](ecs/component/component-info.md)<br>[`component_mask`](ecs/component/component-mask.md)<br>[`component_mask::hasher`](ecs/component/component-mask-hasher.md)<br>[`component_ops`](ecs/component/component-ops.md)<br>[`component_serializer`](ecs/component/component-serializer.md)<br>[`component_type_cache`](ecs/component/component-type-cache.md) |
 | [component_registry.h](ecs/component-registry.md) | Owns the <code><a href="ecs/component/component-info.html">component_info</a></code> of every registered type. | [`component_registry`](ecs/component-registry/component-registry.md)<br>[`dynamic_component_desc`](ecs/component-registry/dynamic-component-desc.md)<br>[`dynamic_field_desc`](ecs/component-registry/dynamic-field-desc.md) |
-| [component_type_desc.h](ecs/component-type-desc.md) | <code>A</code> component type exported by a module. | [`component_type_desc`](ecs/component-type-desc/component-type-desc.md)<br>[`system_extension_desc`](ecs/component-type-desc/system-extension-desc.md) |
+| [component_type_desc.h](ecs/component-type-desc.md) | A component type exported by a module. | [`component_type_desc`](ecs/component-type-desc/component-type-desc.md)<br>[`system_extension_desc`](ecs/component-type-desc/system-extension-desc.md) |
 | [ecs.h](ecs/ecs.md) | Umbrella header of the ecs module. |  |
 | [ecs_error.h](ecs/ecs-error.md) | Failure conditions reported by the ecs module. |  |
 | [entity.h](ecs/entity.md) | Handle of one <code><a href="ecs/entity/entity.html">entity</a></code>: record index plus generation. | [`conjure::core::reflect::reflect_kind_override<conjure::ecs::entity>`](ecs/entity/conjure-core-reflect-reflect-kind-override-conjure-ecs-entity.md)<br>[`entity`](ecs/entity/entity.md)<br>[`entity_remap`](ecs/entity/entity-remap.md)<br>[`std::formatter<conjure::ecs::entity>`](ecs/entity/std-formatter-conjure-ecs-entity.md)<br>[`std::hash<conjure::ecs::entity>`](ecs/entity/std-hash-conjure-ecs-entity.md) |
-| [entity_archive.h](ecs/entity-archive.md) | <code>A</code> typed copy of a set of entities, bound to the registry whose ids it uses. | [`archive_component`](ecs/entity-archive/archive-component.md)<br>[`archive_entry`](ecs/entity-archive/archive-entry.md)<br>[`archive_options`](ecs/entity-archive/archive-options.md)<br>[`entity_archive`](ecs/entity-archive/entity-archive.md) |
+| [entity_archive.h](ecs/entity-archive.md) | A typed copy of a set of entities, bound to the registry whose ids it uses. | [`archive_component`](ecs/entity-archive/archive-component.md)<br>[`archive_entry`](ecs/entity-archive/archive-entry.md)<br>[`archive_options`](ecs/entity-archive/archive-options.md)<br>[`entity_archive`](ecs/entity-archive/entity-archive.md) |
 | [entity_handle.h](ecs/entity-handle.md) | An entity plus its world. | [`component_ref`](ecs/entity-handle/component-ref.md)<br>[`entity_handle`](ecs/entity-handle/entity-handle.md) |
 | [log_category.h](ecs/log-category.md) | Declarations for <code><a href="core/log/log-category.html">log_category</a>.h</code>. |  |
 | [observer.h](ecs/observer.md) | Observers. | [`observer_id`](ecs/observer/observer-id.md) |
@@ -173,14 +173,14 @@ source, stamps the destination chunk and fires `ADDED` for the added columns. `a
 `mask.contains_all(with) && !mask.contains_any(without)`: O(new archetypes). `chunk_count`, `entity_count` and
 `matches` call it first, so they (and `view::entity_count`) are non-const on purpose: `mMatches` and
 `mSeenArchetypeCount` are not `mutable`, because a const accessor that refreshed would race when two threads read
-one query (`scheduler::stages` follows the same rule, 3.4). Iteration skips empty archetypes and chunks,
+one query (`scheduler::stages` follows the same rule). Iteration skips empty archetypes and chunks,
 holds an `iteration_scope` and, with a `changed` mask, visits a chunk only when one listed column's
 version exceeds `sinceVersion` (`chunk_passes`). The world version starts at 1 and is bumped at the start of
 every structural call, flush and system run. Non-const `chunk_view::get<T>`, `column_data(id, true)`,
 `world::get<T>()`, `get_raw(.., true)`, `component_ref::write()`, `set` and `component_from_json` stamp the
 column with the version current when the view was created (`stamp_version`); a row moving in or out stamps all
 columns of the chunks involved. A system's `since_version()` is the version observed at the start of its previous
-run, so it never sees its own previous writes made through its views (3.4); writes through `world().get<T>()`,
+run, so it never sees its own previous writes made through its views; writes through `world().get<T>()`,
 `set` or `component_ref` stamp the current world version and may pass it. Granularity is the chunk: no false negatives, at most one chunk of
 false positives per write. A `view` whose pack or builder call names an unregistered type asserts and sets
 `with = ~component_mask{}` so it matches nothing; an unregistered `maybe<T>` is simply absent.
@@ -226,7 +226,7 @@ then greedy append-only packing: a system joins the current stage when no predec
 `EXCLUSIVE`, the stage is not exclusive, and for every member `s`: `(writes & (s.reads | s.writes)).none() &&
 (reads & s.writes).none()`. Stages are rebuilt lazily after `add_system`, `remove_system` and `set_enabled`;
 `finalise()` builds every phase now. `stages(phase)` rebuilds a dirty phase before returning it (an empty span
-when that fails), which allocates, so it is non-const like the query counters (3.2).
+when that fails), which allocates, so it is non-const like the query counters.
 `system_desc::resolveAccess` (filled by `make_system`) is called at `add_system` to merge pack-derived masks into
 `reads` / `writes`, so a `system_desc` needs no registry at construction.
 
@@ -415,7 +415,7 @@ non-owning values that re-validate on use. `std::shared_ptr` appears only for ar
 |---|---|
 | C++ component types | `CONJURE_COMPONENT` + `CONJURE_REFLECT_STRUCT`, `register_component<T>(flags)`; non-trivial types get ops from their special members |
 | Custom lifecycle or serialisation | `component_ops` / `component_serializer` function pointers in `component_info` (today filled by the registry; a custom-hook registration path is additive) |
-| Module extension records | `component_type_desc` (`"ecs.component"`, `describe_component<T>()`, applied by `register_described`, reflection deep-copied so the module may unload) and `system_extension_desc` (`"ecs.system"`, read and write name lists copied by the engine's `ecs_module_consumer` into the system's `resolveAccess` hook, which the scheduler resolves at `add_system` and after every registry growth (3.4)); detach uses `remove_system` / `remove_from_all` ([Module system](../extensions/module-system.md)) |
+| Module extension records | `component_type_desc` (`"ecs.component"`, `describe_component<T>()`, applied by `register_described`, reflection deep-copied so the module may unload) and `system_extension_desc` (`"ecs.system"`, read and write name lists copied by the engine's `ecs_module_consumer` into the system's `resolveAccess` hook, which the scheduler resolves at `add_system` and after every registry growth); detach uses `remove_system` / `remove_from_all` ([Module system](../extensions/module-system.md)) |
 | Script-defined types | `register_dynamic` (always `DYNAMIC \| TRIVIAL`, alignment 1..16, fields of primitive, math or `entity` kinds, the registry owns the `type_info`); `redefine_dynamic` keeps the id, refuses while `has_instances` (`COMPONENT_IN_USE`) or on a name change, and re-lays out the now empty archetypes containing the type (an archetype whose rows no longer fit gets capacity 0). Hot reload: serialise (`component_to_json`) -> `remove_from_all` -> `redefine_dynamic` -> `add_raw` -> `component_from_json` |
 | Bindings | `add_raw` / `set_raw` / `get_raw` / `remove_raw` / `has_raw`, `query::chunk(i)` + `chunk_view::column_data` under `lock_iteration()`, `version()` to invalidate cached spans, `entity::to_u64` / `from_u64` |
 | Frame integration | `system_phase` (phase list defined by the engine loop, header by this module), `frame_info`, `run_phase_filtered` with `RUNS_WHILE_PAUSED`, `scheduler::finalise()` at startup and after module loads |

@@ -24,7 +24,7 @@ kind: header
 | [`json::json_converter<math::vec3>`](json-conversion/json-json-converter-math-vec3.md) |  |
 | [`json::json_converter<math::vec4>`](json-conversion/json-json-converter-math-vec4.md) |  |
 | [`json::json_converter<string_id>`](json-conversion/json-json-converter-string-id.md) |  |
-| [`reflect::field_ref`](json-conversion/reflect-field-ref.md) | <code>A</code> resolved field inside an object: the data address plus its description. When the path ended in an array index the reference designates one element and <code>kind()</code> is the element kind. <code>path</code> is the normalised path <code>resolve_path()</code> followed (&quot;parts[1].weight&quot;); error messages of <code>write_json</code>/<code>set_from_json</code>/<code>get_as_json</code> use it, falling back to the field name when it is empty. |
+| [`reflect::field_ref`](json-conversion/reflect-field-ref.md) | A resolved field inside an object: the data address plus its description. When the path ended in an array index the reference designates one element and <code>kind()</code> is the element kind. <code>path</code> is the normalised path <code>resolve_path()</code> followed (&quot;parts[1].weight&quot;); error messages of <code>write_json</code>/set_from_json/get_as_json use it, falling back to the field name when it is empty. |
 
 ## Functions
 
@@ -62,7 +62,7 @@ kind: header
 
 <div class="function-declaration" id="function-reflect-to-json-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../result/result.html">result</a>&lt;<span class="k">void</span>&gt; to_json(<span class="k">const</span> <a href="type-info/reflect-type-info.html">type_info</a> &amp;type, <span class="k">const</span> <span class="k">void</span> *object, <a href="../json/writer/json-writer.html">json::writer</a> &amp;out);</code></pre></div>
 
-<p>Serialises <code>object</code> (an instance of <code>type</code>) as a JSON object into <code>out</code>, fields in declaration order. Fails with <code>INVALID_STATE</code> for a <code>STRUCT</code>/<code>ENUM</code> field without its description and <code>UNSUPPORTED</code> for a custom kind of unsupported size; the writer may then be left mid-object.</p>
+<p>Serialises <code>object</code> (an instance of <code>type</code>) as a JSON object into <code>out</code>, fields in declaration order. Fails with <code>INVALID_STATE</code> for a <code>STRUCT</code>/ENUM field without its description and <code>UNSUPPORTED</code> for a custom kind of unsupported size; the writer may then be left mid-object.</p>
 
 <div class="function-declaration" id="function-reflect-to-json-2"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> T&gt; [[<span class="na">nodiscard</span>]] <a href="../result/result.html">result</a>&lt;<span class="k">void</span>&gt; to_json(<span class="k">const</span> T &amp;object, <a href="../json/writer/json-writer.html">json::writer</a> &amp;out);</code></pre></div>
 

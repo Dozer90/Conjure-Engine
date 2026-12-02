@@ -87,20 +87,20 @@ class CONJURE_API project
 
 <div class="function-declaration" id="function-file-path-1"><pre><code>[[<span class="na">nodiscard</span>]] std::filesystem::path file_path() <span class="k">const</span>;</code></pre></div>
 
-<p>&lt;root&gt;/<code><a href="project.html">project</a>.json</code>.</p>
+<p>&lt;root&gt;/project.json.</p>
 
 #### `load` {#function-load}
 
 <div class="function-declaration" id="function-load-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/result/result.html">core::result</a>&lt;<a href="project.html">project</a>&gt; load(
     <span class="k">const</span> std::filesystem::path &amp;directory);</code></pre></div>
 
-<p>Reads &lt;directory&gt;/<code><a href="project.html">project</a>.json</code>. <code>PROJECT_NOT_FOUND</code> when the directory or file is missing, then as <code><a href="#function-parse-1">parse</a>()</code>.</p>
+<p>Reads &lt;directory&gt;/project.json. <code>PROJECT_NOT_FOUND</code> when the directory or file is missing, then as <code><a href="#function-parse-1">parse</a>()</code>.</p>
 
 #### `module_manifests` {#function-module-manifests}
 
 <div class="function-declaration" id="function-module-manifests-1"><pre><code>[[<span class="na">nodiscard</span>]] std::vector&lt;<a href="project-module-entry.html">project_module_entry</a>&gt; module_manifests() <span class="k">const</span>;</code></pre></div>
 
-<p>The module manifests this <code><a href="project.html">project</a></code> names: &lt;root&gt;/<code>module.json</code> when it exists (required, the game module) and every &lt;searchPath&gt;/*/<code>module.json</code> found on disk, in path order; <code>required</code> follows <code>modules.required</code> by directory name.</p>
+<p>The module manifests this <code><a href="project.html">project</a></code> names: &lt;root&gt;/module.json when it exists (required, the game module) and every &lt;searchPath&gt;/*/module.json found on disk, in path order; <code>required</code> follows <code>modules.required</code> by directory name.</p>
 
 #### `parse` {#function-parse}
 
@@ -118,7 +118,7 @@ class CONJURE_API project
 
 <div class="function-declaration" id="function-save-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; save() <span class="k">const</span>;</code></pre></div>
 
-<p>Writes &lt;root&gt;/<code><a href="project.html">project</a>.json</code> (pretty printed) from <code><a href="#function-to-json-1">to_json</a>()</code>. <code>IO_FAILURE</code> from the file system.</p>
+<p>Writes &lt;root&gt;/project.json (pretty printed) from <code><a href="#function-to-json-1">to_json</a>()</code>. <code>IO_FAILURE</code> from the file system.</p>
 
 #### `to_json` {#function-to-json}
 

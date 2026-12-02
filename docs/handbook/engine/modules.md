@@ -33,7 +33,7 @@ See `engine/src/modules/README.md` for additional implementation notes.
 
 | File | Description | Provides |
 |---|---|---|
-| [module_abi.h](modules/module-abi.md) | The <code>C</code> front door of a shared module. | [`conjure_module_abi_signature`](modules/module-abi/conjure-module-abi-signature.md)<br>[`conjure_module_info`](modules/module-abi/conjure-module-info.md) |
+| [module_abi.h](modules/module-abi.md) | The C front door of a shared module. | [`conjure_module_abi_signature`](modules/module-abi/conjure-module-abi-signature.md)<br>[`conjure_module_info`](modules/module-abi/conjure-module-info.md) |
 | [module_consumer.h](modules/module-consumer.md) | One area&#x27;s view of module registrations. | [`module_consumer`](modules/module-consumer/module-consumer.md)<br>[`reload_context`](modules/module-consumer/reload-context.md) |
 | [module_context.h](modules/module-context.md) | What a module sees of the host. | [`module_context`](modules/module-context/module-context.md) |
 | [module_entry.h](modules/module-entry.md) | Declaring a module. | [`static_module_desc`](modules/module-entry/static-module-desc.md) |
@@ -112,7 +112,7 @@ Private (`engine/src/modules/`): `log_category.{h,cpp}` (`LOG_MODULES`), `module
 
 `make_abi_signature()` is `constexpr` and reads no compiler-defined macro itself: compiler and standard library ids
 come from `conjure/core/platform_detect.h`; the compiler major, the runtime facts (dynamic CRT, ASan, UBSan) and
-the public-header hash come from the generated `conjure/modules/abi_identity.h` (section 7.1). `module_abi.h`
+the public-header hash come from the generated `conjure/modules/abi_identity.h`. `module_abi.h`
 prefers `CONJURE_COMPILER_VERSION_MAJOR`, `CONJURE_RUNTIME_DYNAMIC_CRT` and `CONJURE_SANITIZER_ADDRESS` when core
 defines them (so a module built against the installed SDK describes *its* translation unit rather than the engine
 build's) and falls back to the generated values until then. `CONJURE_DECLARE_MODULE` bakes the signature into a

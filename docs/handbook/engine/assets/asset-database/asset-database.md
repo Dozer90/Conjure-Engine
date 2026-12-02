@@ -168,7 +168,7 @@ class CONJURE_API asset_database
 <div class="function-declaration" id="function-find-by-file-path-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; find_by_file_path(
     std::string_view filePath) <span class="k">const</span>;</code></pre></div>
 
-<p>The primary whose source is the given file-system path (&quot;assets/<code>a.png</code>&quot;).</p>
+<p>The primary whose source is the given file-system path (&quot;assets/a.png&quot;).</p>
 
 #### `find_by_path` {#function-find-by-path}
 
@@ -181,7 +181,7 @@ class CONJURE_API asset_database
     std::span&lt;<span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; ids,
     <a href="../../core/jobs/job-system/jobs-job-system.html">core::jobs::job_system</a> &amp;jobs);</code></pre></div>
 
-<p>Imports the sources of the given ids (sub-asset ids import their primary), one job per source, writes blobs into the cache and merges the results. <code>A</code> failing source is recorded <code>IMPORT_FAILED</code> and keeps its previous blob; the call itself fails only with <code>INVALID_STATE</code> before <code><a href="#function-open-1">open</a>()</code>.</p>
+<p>Imports the sources of the given ids (sub-asset ids import their primary), one job per source, writes blobs into the cache and merges the results. A failing source is recorded <code>IMPORT_FAILED</code> and keeps its previous blob; the call itself fails only with <code>INVALID_STATE</code> before <code><a href="#function-open-1">open</a>()</code>.</p>
 
 #### `import_stale` {#function-import-stale}
 
@@ -256,13 +256,13 @@ class CONJURE_API asset_database
 
 <div class="function-declaration" id="function-save-snapshot-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; save_snapshot() <span class="k">const</span>;</code></pre></div>
 
-<p>Persists the records to &lt;<code>cacheRoot</code>&gt;/<code>db.bin</code>. Purely a cache; rebuilt when missing.</p>
+<p>Persists the records to &lt;<code>cacheRoot</code>&gt;/db.bin. Purely a cache; rebuilt when missing.</p>
 
 #### `scan` {#function-scan}
 
 <div class="function-declaration" id="function-scan-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="scan-report.html">scan_report</a>&gt; scan();</code></pre></div>
 
-<p>Walks every mount in sorted order, creates missing .meta files, applies the duplicate-uuid policy, hashes changed sources, marks removed sources <code>MISSING_SOURCE</code>, computes the stale set, deletes leftover *.tmp blobs and saves the snapshot. <code>A</code> .meta that cannot be written leaves its record <code>META_INVALID</code> (retried by the next scan) instead of failing the scan. <code>INVALID_STATE</code> before <code><a href="#function-open-1">open</a>()</code>.</p>
+<p>Walks every mount in sorted order, creates missing .meta files, applies the duplicate-uuid policy, hashes changed sources, marks removed sources <code>MISSING_SOURCE</code>, computes the stale set, deletes leftover *.tmp blobs and saves the snapshot. A .meta that cannot be written leaves its record <code>META_INVALID</code> (retried by the next scan) instead of failing the scan. <code>INVALID_STATE</code> before <code><a href="#function-open-1">open</a>()</code>.</p>
 
 #### `set_importer` {#function-set-importer}
 
@@ -302,7 +302,7 @@ class CONJURE_API asset_database
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id,
     <span class="k">const</span> <a href="../asset-meta/asset-meta.html">asset_meta</a> &amp;meta);</code></pre></div>
 
-<p>Writes the .meta of a primary and refreshes the record (settings hash, importer). <code>A</code> changed uuid is refused with <code>INVALID_ARGUMENT</code> and logged: it would orphan references. <code>A</code> sub-asset the last import dropped (no blob) gets no record back from the meta. An imported primary switched to another importer is stale until its next import, even when both importers share a version and settings.</p>
+<p>Writes the .meta of a primary and refreshes the record (settings hash, importer). A changed uuid is refused with <code>INVALID_ARGUMENT</code> and logged: it would orphan references. A sub-asset the last import dropped (no blob) gets no record back from the meta. An imported primary switched to another importer is stale until its next import, even when both importers share a version and settings.</p>
 
 ### Private
 

@@ -63,7 +63,7 @@ class CONJURE_API dynamic_library
 <div class="function-declaration" id="function-decorate-name-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> std::string decorate_name(
     std::string_view baseName);</code></pre></div>
 
-<p>The platform file name of a library: &quot;<code>conjure_foo</code>&quot; becomes &quot;<code>conjure_foo.dll</code>&quot;, &quot;<code>libconjure_foo.so</code>&quot; or &quot;<code>libconjure_foo.dylib</code>&quot;. <code>A</code> name that already ends in the platform extension is returned unchanged.</p>
+<p>The platform file name of a library: &quot;<code>conjure_foo</code>&quot; becomes &quot;<code>conjure_foo.dll</code>&quot;, &quot;<code>libconjure_foo.so</code>&quot; or &quot;<code>libconjure_foo.dylib</code>&quot;. A name that already ends in the platform extension is returned unchanged.</p>
 
 #### `extension` {#function-extension}
 
@@ -82,7 +82,7 @@ class CONJURE_API dynamic_library
 <div class="function-declaration" id="function-load-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../result/result.html">result</a>&lt;<a href="dynamic-library.html">dynamic_library</a>&gt; load(
     <span class="k">const</span> std::filesystem::path &amp;path);</code></pre></div>
 
-<p>Loads a library (LoadLibraryW / dlopen with <code>RTLD_NOW</code> | <code>RTLD_LOCAL</code>). <code>A</code> bare file name is resolved through the operating system&#x27;s library search path. Fails with <code>INVALID_ARGUMENT</code> for an empty path, <code>NOT_FOUND</code> when the file does not exist and <code>BACKEND_FAILURE</code> otherwise; the message carries the operating system&#x27;s error text.</p>
+<p>Loads a library (LoadLibraryW / dlopen with <code>RTLD_NOW</code> | <code>RTLD_LOCAL</code>). A bare file name is resolved through the operating system&#x27;s library search path. Fails with <code>INVALID_ARGUMENT</code> for an empty path, <code>NOT_FOUND</code> when the file does not exist and <code>BACKEND_FAILURE</code> otherwise; the message carries the operating system&#x27;s error text.</p>
 
 #### `path` {#function-path}
 

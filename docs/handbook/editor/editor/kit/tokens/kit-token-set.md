@@ -2,7 +2,7 @@
 kind: struct
 ---
 
-[Editor](../../../../editor.md) → [User Interface](../../../user-interface.md) → [tokens.h](../tokens.md)
+[Editor](../../../../editor.md) → [Widget Kit](../../../widget-kit.md) → [tokens.h](../tokens.md)
 
 # kit::token_set
 <!-- doc-template:type -->
@@ -55,14 +55,14 @@ struct CONJURE_API token_set
 <div class="function-declaration" id="function-fill-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../../theme/theme-fill.html">theme_fill</a> &amp;fill(
     <a href="../tokens.html#symbol-kit-fill-token">fill_token</a> token) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>A</code> chrome fill (the title fill for values outside the enumeration).</p>
+<p>A chrome fill (the title fill for values outside the enumeration).</p>
 
 #### `px` {#function-px}
 
 <div class="function-declaration" id="function-px-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-f32">f32</a> px(
     <a href="../tokens.html#symbol-kit-metric">metric</a> size) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>A</code> metric in pixels at this scale (0 for values outside the enumeration).</p>
+<p>A metric in pixels at this scale (0 for values outside the enumeration).</p>
 
 ## Operator Overloads
 

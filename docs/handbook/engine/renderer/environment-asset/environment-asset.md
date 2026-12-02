@@ -105,7 +105,7 @@ class CONJURE_API environment_asset
     <span class="k">const</span> <a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a> &amp;radiance,
     <a href="../../core/types.html#symbol-u32">u32</a> size = <span class="mi">8</span>);</code></pre></div>
 
-<p><code>A</code> uniform grey environment (the fallback): constant sky and prefiltered chains of the given radiance, SH band 0 matching, tiny cubemaps.</p>
+<p>A uniform grey environment (the fallback): constant sky and prefiltered chains of the given radiance, SH band 0 matching, tiny cubemaps.</p>
 
 #### `write_blob` {#function-write-blob}
 

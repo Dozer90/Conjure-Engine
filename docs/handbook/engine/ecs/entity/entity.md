@@ -70,7 +70,7 @@ struct entity
 
 <div class="function-declaration" id="function-to-u64-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">constexpr</span> <a href="../../core/types.html#symbol-u64">u64</a> to_u64() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>(generation &lt;&lt; 32) | index, the packed form handed to <code>C</code>#.</p>
+<p>(generation &lt;&lt; 32) | index, the packed form handed to C#.</p>
 
 ## Operator Overloads
 

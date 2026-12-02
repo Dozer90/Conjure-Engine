@@ -2,7 +2,7 @@
 kind: class
 ---
 
-[Editor](../../../../editor.md) → [User Interface](../../../user-interface.md) → [paint.h](../paint.md)
+[Editor](../../../../editor.md) → [Widget Kit](../../../widget-kit.md) → [paint.h](../paint.md)
 
 # kit::fixed_text_metrics
 <!-- doc-template:type -->

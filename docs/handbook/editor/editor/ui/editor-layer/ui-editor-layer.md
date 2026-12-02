@@ -42,7 +42,7 @@ class CONJURE_API editor_layer final : public engine::layer, public editor_ui_ho
 <table class="member-table">
 <thead><tr><th>Access</th><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td>public</td><td><code class="signature">~editor_layer() <span class="k">override</span>;</code></td><td><code>A</code> layer destroyed while still the context&#x27;s <code>UI</code> host (attached, never detached) unregisters itself; the context must then still be alive, as it is whenever the engine detaches its layers first.</td></tr>
+<tr><td>public</td><td><code class="signature">~editor_layer() <span class="k">override</span>;</code></td><td>A layer destroyed while still the context&#x27;s UI host (attached, never detached) unregisters itself; the context must then still be alive, as it is whenever the engine detaches its layers first.</td></tr>
 </tbody>
 </table>
 
@@ -93,7 +93,7 @@ class CONJURE_API editor_layer final : public engine::layer, public editor_ui_ho
 <div class="function-declaration" id="function-on-attach-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; on_attach(
     engine::engine_context &amp;engineContext) <span class="k">override</span>;</code></pre></div>
 
-<p>Creates the workspace and its default panels, points it at the project&#x27;s layout file, loads that file and applies the theme (colours, metrics and fonts) when an ImGui context exists (otherwise the first draw and the first frame end do) and registers the layer as the context&#x27;s <code>UI</code> host.</p>
+<p>Creates the workspace and its default panels, points it at the project&#x27;s layout file, loads that file and applies the theme (colours, metrics and fonts) when an ImGui context exists (otherwise the first draw and the first frame end do) and registers the layer as the context&#x27;s UI host.</p>
 
 #### `on_close_request` {#function-on-close-request}
 
@@ -107,7 +107,7 @@ class CONJURE_API editor_layer final : public engine::layer, public editor_ui_ho
 <div class="function-declaration" id="function-on-detach-1"><pre><code><span class="k">void</span> on_detach(
     engine::engine_context &amp;engineContext) <span class="k">override</span>;</code></pre></div>
 
-<p>Saves the layout (unless the context moved on to another project meanwhile), destroys the workspace, ends a theme preview and unregisters the <code>UI</code> host when it is still this layer.</p>
+<p>Saves the layout (unless the context moved on to another project meanwhile), destroys the workspace, ends a theme preview and unregisters the UI host when it is still this layer.</p>
 
 #### `on_event` {#function-on-event}
 
@@ -120,7 +120,7 @@ class CONJURE_API editor_layer final : public engine::layer, public editor_ui_ho
 <div class="function-declaration" id="function-on-frame-end-1"><pre><code><span class="k">void</span> on_frame_end(
     engine::engine_context &amp;engineContext) <span class="k">override</span>;</code></pre></div>
 
-<p>Reloads the fonts when the shown theme&#x27;s fonts are not the loaded ones, or were loaded at another <code>UI</code> scale, framebuffer scale or texture limit (<code>theme_applier::fonts_due</code>; the ImGui frame is closed here).</p>
+<p>Reloads the fonts when the shown theme&#x27;s fonts are not the loaded ones, or were loaded at another UI scale, framebuffer scale or texture limit (<code>theme_applier::fonts_due</code>; the ImGui frame is closed here).</p>
 
 #### `on_imgui` {#function-on-imgui}
 

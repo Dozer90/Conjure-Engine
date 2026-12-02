@@ -2,7 +2,7 @@
 kind: header
 ---
 
-[Editor](../../../editor.md) → [User Interface](../../user-interface.md)
+[Editor](../../../editor.md) → [Widget Kit](../../widget-kit.md)
 
 # controls.h
 <!-- doc-template:header -->
@@ -11,27 +11,27 @@ kind: header
 | File Path | `engine/include/conjure/editor/kit/controls.h` |
 | API ↗ | [The editor](../../../../api/editor/index.md) |
 
-<p>The kit&#x27;s controls: buttons, icon buttons, toggles, the segmented control, the checkbox, the pin toggle, badges, dots, labels, separators and the dropdown, at the mockup&#x27;s sizes (3.16.3) and in its tokens.</p>
+<p>The kit&#x27;s controls: buttons, icon buttons, toggles, the segmented control, the checkbox, the pin toggle, badges, dots, labels, separators and the dropdown, at the mockup&#x27;s sizes and in its tokens.</p>
 
 ## Structs
 
 | File | Description |
 |---|---|
-| [`kit::badge_props`](controls/kit-badge-props.md) | <code>A</code> badge (a tab&#x27;s count): <code>BADGE</code> text with <code>PAD_FIELD</code> on each side, 15 tall, radius <code>RADIUS_BADGE</code>, in the tone&#x27;s soft fill and text colour (<code>NONE</code>: control and muted). |
-| [`kit::button_props`](controls/kit-button-props.md) | <code>A</code> button: an optional leading icon, the label (<code>CONTROL</code>), a muted detail (&quot;Local&quot;, &quot;Default&quot;; <code>MONO</code> when it is a number, as Snap&#x27;s &quot;0.5&quot;), a shortcut hint (&quot;<code>F</code>&quot;) and a trailing chevron, in that order with <code>GAP_ROW</code> between them. The hint is faint at rest; hovered or held, and on a tone, it takes the detail&#x27;s colour, which those fills keep readable (3.16.12). <code>A</code> tone recolours a <code>FRAMED</code> or <code>GHOST</code> button (<code>PERSIST</code>: the Persist pill). |
-| [`kit::checkbox_props`](controls/kit-checkbox-props.md) | <code>A</code> checkbox (.chk): a 14 px box (radius <code>RADIUS_CHECKBOX</code>, controlLine edge, sunken fill), ticked when checked: the accent fill (<code>ACCENT_FILL</code>) as fill and edge with a <code>check.tick</code> in its ink, <code>ACCENT_FILL_TEXT</code> (3.16.12: the tick, so High contrast does not rest on the fill alone). An optional label follows at <code>GAP_CHECK</code> (<code>BODY</code>, text) and the whole row (22 tall) takes the click. It takes a field&#x27;s marks (a bool row of the inspector): <code>PERSISTED</code> a persist edge and a persistSoft ring outside, <code>INVALID</code> an error edge, <code>READ_ONLY</code> no fill and a muted tick (it never presses), <code>MIXED</code> a faint dash in a clear box instead of the tick (pressing it reports the press: the caller sets every value). |
-| [`kit::dot_props`](controls/kit-dot-props.md) | <code>A</code> dot: the 6 px change dot (<code>DOT</code>, play) or the 7 px connected dot (<code>STATUS_DOT</code>, online). |
-| [`kit::dropdown_props`](controls/kit-dropdown-props.md) | <code>A</code> dropdown: the label (<code>BUTTON</code>: <code>CONTROL</code> text; <code>FIELD</code>: unused), the current value (<code>BUTTON</code>: the muted detail; <code>FIELD</code>: <code>BODY</code> in strong) and a <code>chevron.down</code>. While <code>open</code> it has a look of its own (3.16.12): the hovered fill (<code>BUTTON</code>: <code>CONTROL_HOVERED</code>; <code>FIELD</code>: <code>GHOST_HOVERED</code>, the hover a borderless control takes, where the closed field keeps sunken) inside an edge in <code>FOCUS_RING</code>, the accent, its chevron turned to point up, so it differs from a closed one at rest, under the pointer and with the keyboard&#x27;s focus ring. Pressed, open or not, it takes the held fill (<code>BUTTON</code>: <code>CONTROL_HELD</code>; <code>FIELD</code>: <code>SUNKEN_HELD</code>, as a clear checkbox&#x27;s box). The menu it opens is the caller&#x27;s. |
-| [`kit::icon_button_props`](controls/kit-icon-button-props.md) | <code>A</code> borderless icon button (.ib): transparent at rest, the icon centred. <code>label</code> is its accessible name (&quot;Undo (Ctrl+<code>Z</code>)&quot;): never drawn, it is recorded as the widget&#x27;s text in the frame record, where tests find it (no protocol command reads the frame record yet). |
-| [`kit::label_props`](controls/kit-label-props.md) | <code>A</code> text in a type role and a colour token (<code>widget_kind::LABEL</code>, passive): the kit&#x27;s replacement for ImGui&#x27;s text widgets. In a rectangle narrower than the text it ends in an ellipsis; the whole text is recorded and logged. |
-| [`kit::pin_toggle_props`](controls/kit-pin-toggle-props.md) | The pin toggle (.pin): 20 x 20, radius <code>RADIUS_FIELD</code>, a 13 px <code>persist.pin.outline</code> in faint when off, a filled <code>persist.pin</code> in persist on persistSoft when on. <code>icon</code> replaces both (the Persist table&#x27;s <code>action.remove</code>). Two more looks show what wider or narrower pins keep (the inspector&#x27;s, 3.16.12): <code>partial</code> (pins inside keep part of the target) is the outline pin in persist with no fill, pressed and stepped as when off; <code>covered</code> (a wider pin keeps the target) is the outline pin in persist on persistSoft, never stepped and never pressed, as only the wider pin&#x27;s toggle changes it. covered wins over on, and on over partial. <code>highlighted</code> is a pin drawn over a highlight band (a revealed row&#x27;s persistSoft, 3.16.12): its faint outline, a hint that does not read on the band (2.4:1 in Synthwave), takes muted, as under the pointer. |
+| [`kit::badge_props`](controls/kit-badge-props.md) | A badge (a tab&#x27;s count): <code>BADGE</code> text with <code>PAD_FIELD</code> on each side, 15 tall, radius <code>RADIUS_BADGE</code>, in the tone&#x27;s soft fill and text colour (<code>NONE</code>: control and muted). |
+| [`kit::button_props`](controls/kit-button-props.md) | A button: an optional leading icon, the label (<code>CONTROL</code>), a muted detail (&quot;Local&quot;, &quot;Default&quot;; <code>MONO</code> when it is a number, as Snap&#x27;s &quot;0.5&quot;), a shortcut hint (&quot;F&quot;) and a trailing chevron, in that order with <code>GAP_ROW</code> between them. The hint is faint at rest; hovered or held, and on a tone, it takes the detail&#x27;s colour, which those fills keep readable. A tone recolours a <code>FRAMED</code> or <code>GHOST</code> button (<code>PERSIST</code>: the Persist pill). |
+| [`kit::checkbox_props`](controls/kit-checkbox-props.md) | A checkbox (.chk): a 14 px box (radius <code>RADIUS_CHECKBOX</code>, controlLine edge, sunken fill), ticked when checked: the accent fill (<code>ACCENT_FILL</code>) as fill and edge with a <code>check.tick</code> in its ink, <code>ACCENT_FILL_TEXT</code> (the tick, so High contrast does not rest on the fill alone). An optional label follows at <code>GAP_CHECK</code> (<code>BODY</code>, text) and the whole row (22 tall) takes the click. It takes a field&#x27;s marks (a bool row of the inspector): <code>PERSISTED</code> a persist edge and a persistSoft ring outside, <code>INVALID</code> an error edge, <code>READ_ONLY</code> no fill and a muted tick (it never presses), <code>MIXED</code> a faint dash in a clear box instead of the tick (pressing it reports the press: the caller sets every value). |
+| [`kit::dot_props`](controls/kit-dot-props.md) | A dot: the 6 px change dot (<code>DOT</code>, play) or the 7 px connected dot (<code>STATUS_DOT</code>, online). |
+| [`kit::dropdown_props`](controls/kit-dropdown-props.md) | A dropdown: the label (<code>BUTTON</code>: <code>CONTROL</code> text; <code>FIELD</code>: unused), the current value (<code>BUTTON</code>: the muted detail; <code>FIELD</code>: <code>BODY</code> in strong) and a <code>chevron.down</code>. While <code>open</code> it has a look of its own: the hovered fill (<code>BUTTON</code>: <code>CONTROL_HOVERED</code>; <code>FIELD</code>: <code>GHOST_HOVERED</code>, the hover a borderless control takes, where the closed field keeps sunken) inside an edge in <code>FOCUS_RING</code>, the accent, its chevron turned to point up, so it differs from a closed one at rest, under the pointer and with the keyboard&#x27;s focus ring. Pressed, open or not, it takes the held fill (<code>BUTTON</code>: <code>CONTROL_HELD</code>; <code>FIELD</code>: <code>SUNKEN_HELD</code>, as a clear checkbox&#x27;s box). The menu it opens is the caller&#x27;s. |
+| [`kit::icon_button_props`](controls/kit-icon-button-props.md) | A borderless icon button (.ib): transparent at rest, the icon centred. <code>label</code> is its accessible name (&quot;Undo (Ctrl+Z)&quot;): never drawn, it is recorded as the widget&#x27;s text in the frame record, where tests find it (no protocol command reads the frame record yet). |
+| [`kit::label_props`](controls/kit-label-props.md) | A text in a type role and a colour token (<code>widget_kind::LABEL</code>, passive): the kit&#x27;s replacement for ImGui&#x27;s text widgets. In a rectangle narrower than the text it ends in an ellipsis; the whole text is recorded and logged. |
+| [`kit::pin_toggle_props`](controls/kit-pin-toggle-props.md) | The pin toggle (.pin): 20 x 20, radius <code>RADIUS_FIELD</code>, a 13 px <code>persist.pin.outline</code> in faint when off, a filled <code>persist.pin</code> in persist on persistSoft when on. <code>icon</code> replaces both (the Persist table&#x27;s <code>action.remove</code>). Two more looks show what wider or narrower pins keep (the inspector&#x27;s): <code>partial</code> (pins inside keep part of the target) is the outline pin in persist with no fill, pressed and stepped as when off; <code>covered</code> (a wider pin keeps the target) is the outline pin in persist on persistSoft, never stepped and never pressed, as only the wider pin&#x27;s toggle changes it. covered wins over on, and on over partial. <code>highlighted</code> is a pin drawn over a highlight band (a revealed row&#x27;s persistSoft): its faint outline, a hint that does not read on the band (2.4:1 in Synthwave), takes muted, as under the pointer. |
 | [`kit::progress_parts`](controls/kit-progress-parts.md) | Where a progress bar&#x27;s parts land: the track (the bounds less the label and its gap), the part done (from the track&#x27;s left by the fraction, in whole pixels; indeterminate, the segment where the clock puts it, a triangle wave of period twice <code>PROGRESS_SWEEP_SECONDS</code>) and the label (its measured width at the end; empty without one). |
-| [`kit::progress_props`](controls/kit-progress-props.md) | <code>A</code> progress bar (3.16.4, the Export dialog&#x27;s): a sunken track with a controlLine edge, <code>ROW</code> tall and radius <code>RADIUS_FIELD</code>, filled in the accent from its left by the fraction done, and an optional label after it, <code>GAP_ROW</code> apart (<code>BODY</code> muted: &quot;42 %&quot;, &quot;3 of 8 files&quot;). Without a fraction the progress is indeterminate: an accent segment <code>PROGRESS_SEGMENT_SHARE</code> of the track long sweeps it to and fro. Passive: it takes no pointer and no keyboard. Disabled, the track is the control fill inside <code>DISABLED_LINE</code>, and the part done and the label <code>DISABLED_TEXT</code>. |
+| [`kit::progress_props`](controls/kit-progress-props.md) | A progress bar (the Export dialog&#x27;s): a sunken track with a controlLine edge, <code>ROW</code> tall and radius <code>RADIUS_FIELD</code>, filled in the accent from its left by the fraction done, and an optional label after it, <code>GAP_ROW</code> apart (<code>BODY</code> muted: &quot;42 %&quot;, &quot;3 of 8 files&quot;). Without a fraction the progress is indeterminate: an accent segment <code>PROGRESS_SEGMENT_SHARE</code> of the track long sweeps it to and fro. Passive: it takes no pointer and no keyboard. Disabled, the track is the control fill inside <code>DISABLED_LINE</code>, and the part done and the label <code>DISABLED_TEXT</code>. |
 | [`kit::segment_item`](controls/kit-segment-item.md) | One choice of a segmented control: an icon, a label, or both (the label is drawn when there is no icon, and is the accessible name otherwise). |
-| [`kit::segmented_props`](controls/kit-segmented-props.md) | <code>A</code> row of exclusive choices on a sunken track (radius <code>RADIUS_GROUP</code>, padding <code>PAD_SEGMENT</code>, gap <code>GAP_SEGMENT</code>, 30 tall): each item a toggle, the selected one on. Icon items are <code><a href="controls.html#symbol-kit-icon-button-size">icon_button_size</a></code> wide; labelled items fit their label. |
-| [`kit::separator_props`](controls/kit-separator-props.md) | <code>A</code> separator: which way it runs. |
-| [`kit::sparkline_props`](controls/kit-sparkline-props.md) | <code>A</code> sparkline (3.16.4, replacing ImGui&#x27;s PlotLines): a line through <code>values</code> (oldest first, left to right) in <code>colour</code> on a sunken box with a controlLine edge and radius <code>RADIUS_FIELD</code>, the values between <code>minimum</code> (the bottom) and <code>maximum</code> (the top) inside <code>PAD_FIELD</code>; a value past the range is held to its edge. <code>label</code> (<code>CAPTION</code> muted) names the line at the box&#x27;s top left. While the pointer rests on it, the sample under the pointer is marked with a dot and its value shows in a tooltip (&quot;16.67 ms&quot;). Disabled, the line and the label take <code>DISABLED_TEXT</code> and the edge <code>DISABLED_LINE</code>. |
-| [`kit::toggle_props`](controls/kit-toggle-props.md) | An icon button with an on state (.ib-on): on, it takes the tone&#x27;s soft fill and its text colour (<code>ACCENT</code>: accentSoft and accentText; <code>PLAY</code>: playSoft and playText, the Pause button; <code>PERSIST</code>: persistSoft and persist). <code>A</code> label is drawn after the icon only when <code>showLabel</code> is set; otherwise it is the accessible name. |
+| [`kit::segmented_props`](controls/kit-segmented-props.md) | A row of exclusive choices on a sunken track (radius <code>RADIUS_GROUP</code>, padding <code>PAD_SEGMENT</code>, gap <code>GAP_SEGMENT</code>, 30 tall): each item a toggle, the selected one on. Icon items are <code><a href="controls.html#symbol-kit-icon-button-size">icon_button_size</a></code> wide; labelled items fit their label. |
+| [`kit::separator_props`](controls/kit-separator-props.md) | A separator: which way it runs. |
+| [`kit::sparkline_props`](controls/kit-sparkline-props.md) | A sparkline (replacing ImGui&#x27;s PlotLines): a line through <code>values</code> (oldest first, left to right) in <code>colour</code> on a sunken box with a controlLine edge and radius <code>RADIUS_FIELD</code>, the values between <code>minimum</code> (the bottom) and <code>maximum</code> (the top) inside <code>PAD_FIELD</code>; a value past the range is held to its edge. <code>label</code> (<code>CAPTION</code> muted) names the line at the box&#x27;s top left. While the pointer rests on it, the sample under the pointer is marked with a dot and its value shows in a tooltip (&quot;16.67 ms&quot;). Disabled, the line and the label take <code>DISABLED_TEXT</code> and the edge <code>DISABLED_LINE</code>. |
+| [`kit::toggle_props`](controls/kit-toggle-props.md) | An icon button with an on state (.ib-on): on, it takes the tone&#x27;s soft fill and its text colour (<code>ACCENT</code>: accentSoft and accentText; <code>PLAY</code>: playSoft and playText, the Pause button; <code>PERSIST</code>: persistSoft and persist). A label is drawn after the icon only when <code>showLabel</code> is set; otherwise it is the accessible name. |
 
 ## Enumerations
 
@@ -46,7 +46,7 @@ enum class button_look : u8 {
 };
 ```
 
-How a button is drawn: <code>FRAMED</code> is the value button (.tb: control fill, controlLine edge), <code>GHOST</code> the menu bar&#x27;s borderless one, <code>DASHED</code> Add component&#x27;s unfilled dashed controlLine outline (a ghost inside it: clear at rest, the ghost&#x27;s steps under the pointer and pressed), <code>PRIMARY</code> the accent-filled call to action: <code>ACCENT_FILL</code>, accent with the lightness its ink reads on, and its content in that ink, <code>ACCENT_FILL_TEXT</code> (the theme&#x27;s accentText; white or black only where no fill of the accent&#x27;s hue lets it read, 3.16.12).
+How a button is drawn: <code>FRAMED</code> is the value button (.tb: control fill, controlLine edge), <code>GHOST</code> the menu bar&#x27;s borderless one, <code>DASHED</code> Add component&#x27;s unfilled dashed controlLine outline (a ghost inside it: clear at rest, the ghost&#x27;s steps under the pointer and pressed), <code>PRIMARY</code> the accent-filled call to action: <code>ACCENT_FILL</code>, accent with the lightness its ink reads on, and its content in that ink, <code>ACCENT_FILL_TEXT</code> (the theme&#x27;s accentText; white or black only where no fill of the accent&#x27;s hue lets it read).
 
 ### `kit::control_height` {#symbol-kit-control-height}
 
@@ -70,7 +70,7 @@ enum class dropdown_look : u8 {
 };
 ```
 
-How a dropdown is drawn: <code>BUTTON</code> is a <code>FRAMED</code> button with a chevron (&quot;Layout Default&quot;, &quot;All levels&quot;); <code>FIELD</code> is a value field with a chevron at its end (an enum property, 3.16.12).
+How a dropdown is drawn: <code>BUTTON</code> is a <code>FRAMED</code> button with a chevron (&quot;Layout Default&quot;, &quot;All levels&quot;); <code>FIELD</code> is a value field with a chevron at its end (an enum property).
 
 ### `kit::icon_button_size` {#symbol-kit-icon-button-size}
 
@@ -102,7 +102,7 @@ Which way a separator runs.
 | <a id="variable-kit::MAX_SPARKLINE_POINTS"></a><code>kit::MAX_SPARKLINE_POINTS</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-usize">usize</a></code> | <code class="signature"><span class="mi">1024</span></code> | The most points a sparkline draws: past it (or past one point per pixel column), each column draws the largest value of the samples it covers, so a spike is never lost. |
 | <a id="variable-kit::PROGRESS_SEGMENT_SHARE"></a><code>kit::PROGRESS_SEGMENT_SHARE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">0.3</span>f</code> | The share of an indeterminate progress bar&#x27;s track its moving segment covers. |
 | <a id="variable-kit::PROGRESS_SWEEP_SECONDS"></a><code>kit::PROGRESS_SWEEP_SECONDS</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">1.2</span>f</code> | How long an indeterminate progress bar&#x27;s segment takes to sweep its track one way, in seconds of ImGui&#x27;s clock (it comes back over the next sweep). |
-| <a id="variable-kit::SPARKLINE_HEIGHT"></a><code>kit::SPARKLINE_HEIGHT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">80.0</span>f</code> | <code>A</code> sparkline&#x27;s height when its props give none, in pixels at 100 % (the Profiler&#x27;s frame-time history). |
+| <a id="variable-kit::SPARKLINE_HEIGHT"></a><code>kit::SPARKLINE_HEIGHT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">80.0</span>f</code> | A sparkline&#x27;s height when its props give none, in pixels at 100 % (the Profiler&#x27;s frame-time history). |
 
 ## Functions
 
@@ -124,25 +124,25 @@ Which way a separator runs.
 
 <div class="function-declaration" id="function-kit-badge-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> badge(<span class="k">const</span> <a href="controls/kit-badge-props.html">badge_props</a> &amp;props, <span class="k">const</span> std::optional&lt;<a href="layout/kit-rect.html">rect</a>&gt; &amp;bounds = std::nullopt);</code></pre></div>
 
-<p><code>A</code> badge (<code>widget_kind::BADGE</code>, passive).</p>
+<p>A badge (<code>widget_kind::BADGE</code>, passive).</p>
 
 #### `kit::button` {#function-kit-button}
 
 <div class="function-declaration" id="function-kit-button-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> button( std::string_view key, <span class="k">const</span> <a href="controls/kit-button-props.html">button_props</a> &amp;props, <span class="k">const</span> std::optional&lt;<a href="layout/kit-rect.html">rect</a>&gt; &amp;bounds = std::nullopt );</code></pre></div>
 
-<p><code>A</code> button (<code>widget_kind::BUTTON</code>); <code>true</code> in the frame it is pressed (by the mouse, or by keyboard or gamepad activation while it has the navigation focus).</p>
+<p>A button (<code>widget_kind::BUTTON</code>); <code>true</code> in the frame it is pressed (by the mouse, or by keyboard or gamepad activation while it has the navigation focus).</p>
 
 #### `kit::checkbox` {#function-kit-checkbox}
 
 <div class="function-declaration" id="function-kit-checkbox-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> checkbox( std::string_view key, <span class="k">const</span> <a href="controls/kit-checkbox-props.html">checkbox_props</a> &amp;props, <span class="k">const</span> std::optional&lt;<a href="layout/kit-rect.html">rect</a>&gt; &amp;bounds = std::nullopt );</code></pre></div>
 
-<p><code>A</code> checkbox (<code>widget_kind::CHECKBOX</code>); <code>true</code> in the frame it is pressed (the caller turns <code>checked</code> over).</p>
+<p>A checkbox (<code>widget_kind::CHECKBOX</code>); <code>true</code> in the frame it is pressed (the caller turns <code>checked</code> over).</p>
 
 #### `kit::dot` {#function-kit-dot}
 
 <div class="function-declaration" id="function-kit-dot-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> dot(<span class="k">const</span> <a href="controls/kit-dot-props.html">dot_props</a> &amp;props, <span class="k">const</span> std::optional&lt;<a href="layout/kit-rect.html">rect</a>&gt; &amp;bounds = std::nullopt);</code></pre></div>
 
-<p><code>A</code> dot (<code>widget_kind::DOT</code>, passive), centred in its rectangle.</p>
+<p>A dot (<code>widget_kind::DOT</code>, passive), centred in its rectangle.</p>
 
 #### `kit::draw` {#function-kit-draw}
 
@@ -190,13 +190,13 @@ Which way a separator runs.
 
 <div class="function-declaration" id="function-kit-dropdown-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> dropdown( std::string_view key, <span class="k">const</span> <a href="controls/kit-dropdown-props.html">dropdown_props</a> &amp;props, <span class="k">const</span> std::optional&lt;<a href="layout/kit-rect.html">rect</a>&gt; &amp;bounds = std::nullopt );</code></pre></div>
 
-<p><code>A</code> dropdown (<code>widget_kind::DROPDOWN</code>); <code>true</code> in the frame it is pressed (the caller opens or closes its menu).</p>
+<p>A dropdown (<code>widget_kind::DROPDOWN</code>); <code>true</code> in the frame it is pressed (the caller opens or closes its menu).</p>
 
 #### `kit::height_of` {#function-kit-height-of}
 
 <div class="function-declaration" id="function-kit-height-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a> height_of(<a href="controls.html#symbol-kit-control-height">control_height</a> height, <span class="k">const</span> <a href="tokens/kit-token-set.html">token_set</a> &amp;tokens) <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>A</code> control height in pixels at the tokens&#x27; scale.</p>
+<p>A control height in pixels at the tokens&#x27; scale.</p>
 
 #### `kit::icon_button` {#function-kit-icon-button}
 
@@ -208,7 +208,7 @@ Which way a separator runs.
 
 <div class="function-declaration" id="function-kit-label-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> label(<span class="k">const</span> <a href="controls/kit-label-props.html">label_props</a> &amp;props, <span class="k">const</span> std::optional&lt;<a href="layout/kit-rect.html">rect</a>&gt; &amp;bounds = std::nullopt);</code></pre></div>
 
-<p><code>A</code> label (<code>widget_kind::LABEL</code>, passive). Inside a <code><a href="widget/kit-disabled-scope.html">disabled_scope</a></code> it is drawn in <code>DISABLED_TEXT</code>.</p>
+<p>A label (<code>widget_kind::LABEL</code>, passive). Inside a <code><a href="widget/kit-disabled-scope.html">disabled_scope</a></code> it is drawn in <code>DISABLED_TEXT</code>.</p>
 
 #### `kit::measure` {#function-kit-measure}
 
@@ -222,7 +222,7 @@ Which way a separator runs.
 
 <div class="function-declaration" id="function-kit-measure-3"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> measure( <span class="k">const</span> <a href="controls/kit-toggle-props.html">toggle_props</a> &amp;props, <span class="k">const</span> <a href="paint/kit-text-metrics.html">text_metrics</a> &amp;metrics, <span class="k">const</span> <a href="tokens/kit-token-set.html">token_set</a> &amp;tokens );</code></pre></div>
 
-<p><code>A</code> toggle&#x27;s size: its <code><a href="controls.html#symbol-kit-icon-button-size">icon_button_size</a></code> or, with <code>showLabel</code> and a label, the label (<code>CONTROL</code>) with <code>PAD_CONTROL</code> on each side, plus the icon and <code>GAP_ROW</code> when it has one, by that size&#x27;s height. Pure.</p>
+<p>A toggle&#x27;s size: its <code><a href="controls.html#symbol-kit-icon-button-size">icon_button_size</a></code> or, with <code>showLabel</code> and a label, the label (<code>CONTROL</code>) with <code>PAD_CONTROL</code> on each side, plus the icon and <code>GAP_ROW</code> when it has one, by that size&#x27;s height. Pure.</p>
 
 <div class="function-declaration" id="function-kit-measure-4"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> measure( <span class="k">const</span> <a href="controls/kit-segmented-props.html">segmented_props</a> &amp;props, <span class="k">const</span> <a href="paint/kit-text-metrics.html">text_metrics</a> &amp;metrics, <span class="k">const</span> <a href="tokens/kit-token-set.html">token_set</a> &amp;tokens );</code></pre></div>
 
@@ -258,35 +258,35 @@ Which way a separator runs.
 
 <div class="function-declaration" id="function-kit-measure-12"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> measure( <span class="k">const</span> <a href="controls/kit-progress-props.html">progress_props</a> &amp;props, <span class="k">const</span> <a href="paint/kit-text-metrics.html">text_metrics</a> &amp;metrics, <span class="k">const</span> <a href="tokens/kit-token-set.html">token_set</a> &amp;tokens );</code></pre></div>
 
-<p><code>A</code> progress bar&#x27;s size: <code>width</code> (0 when it fills) by <code>ROW</code>. Pure.</p>
+<p>A progress bar&#x27;s size: <code>width</code> (0 when it fills) by <code>ROW</code>. Pure.</p>
 
 <div class="function-declaration" id="function-kit-measure-13"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> measure( <span class="k">const</span> <a href="controls/kit-sparkline-props.html">sparkline_props</a> &amp;props, <span class="k">const</span> <a href="paint/kit-text-metrics.html">text_metrics</a> &amp;metrics, <span class="k">const</span> <a href="tokens/kit-token-set.html">token_set</a> &amp;tokens );</code></pre></div>
 
-<p><code>A</code> sparkline&#x27;s size: <code>width</code> (0 when it fills) by its height. Pure.</p>
+<p>A sparkline&#x27;s size: <code>width</code> (0 when it fills) by its height. Pure.</p>
 
 #### `kit::pin_toggle` {#function-kit-pin-toggle}
 
 <div class="function-declaration" id="function-kit-pin-toggle-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> pin_toggle( std::string_view key, <span class="k">const</span> <a href="controls/kit-pin-toggle-props.html">pin_toggle_props</a> &amp;props, <span class="k">const</span> std::optional&lt;<a href="layout/kit-rect.html">rect</a>&gt; &amp;bounds = std::nullopt );</code></pre></div>
 
-<p><code>A</code> pin toggle (<code>widget_kind::PIN_TOGGLE</code>); <code>true</code> in the frame it is pressed.</p>
+<p>A pin toggle (<code>widget_kind::PIN_TOGGLE</code>); <code>true</code> in the frame it is pressed.</p>
 
 #### `kit::progress` {#function-kit-progress}
 
 <div class="function-declaration" id="function-kit-progress-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> progress(<span class="k">const</span> <a href="controls/kit-progress-props.html">progress_props</a> &amp;props, <span class="k">const</span> std::optional&lt;<a href="layout/kit-rect.html">rect</a>&gt; &amp;bounds = std::nullopt);</code></pre></div>
 
-<p><code>A</code> progress bar (<code>widget_kind::PROGRESS</code>, passive, recorded with its label) in <code>bounds</code>, or at the layout cursor across the width left on the line (or where the layout host puts it).</p>
+<p>A progress bar (<code>widget_kind::PROGRESS</code>, passive, recorded with its label) in <code>bounds</code>, or at the layout cursor across the width left on the line (or where the layout host puts it).</p>
 
 #### `kit::segmented` {#function-kit-segmented}
 
 <div class="function-declaration" id="function-kit-segmented-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::optional&lt;<a href="../../../engine/core/types.html#symbol-usize">usize</a>&gt; segmented( std::string_view key, <span class="k">const</span> <a href="controls/kit-segmented-props.html">segmented_props</a> &amp;props, <span class="k">const</span> std::optional&lt;<a href="layout/kit-rect.html">rect</a>&gt; &amp;bounds = std::nullopt );</code></pre></div>
 
-<p><code>A</code> segmented control (<code>widget_kind::SEGMENTED</code>; its items are <code>TOGGLE</code> widgets keyed by their index under the control&#x27;s key); the index of the item pressed this frame, if any.</p>
+<p>A segmented control (<code>widget_kind::SEGMENTED</code>; its items are <code>TOGGLE</code> widgets keyed by their index under the control&#x27;s key); the index of the item pressed this frame, if any.</p>
 
 #### `kit::separator` {#function-kit-separator}
 
 <div class="function-declaration" id="function-kit-separator-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> separator(<span class="k">const</span> <a href="controls/kit-separator-props.html">separator_props</a> &amp;props = {}, <span class="k">const</span> std::optional&lt;<a href="layout/kit-rect.html">rect</a>&gt; &amp;bounds = std::nullopt);</code></pre></div>
 
-<p><code>A</code> separator (<code>widget_kind::SEPARATOR</code>, passive). <code>A</code> horizontal one at the cursor spans the width left on the line.</p>
+<p>A separator (<code>widget_kind::SEPARATOR</code>, passive). A horizontal one at the cursor spans the width left on the line.</p>
 
 #### `kit::size_of` {#function-kit-size-of}
 
@@ -298,7 +298,7 @@ Which way a separator runs.
 
 <div class="function-declaration" id="function-kit-sparkline-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> sparkline( std::string_view key, <span class="k">const</span> <a href="controls/kit-sparkline-props.html">sparkline_props</a> &amp;props, <span class="k">const</span> std::optional&lt;<a href="layout/kit-rect.html">rect</a>&gt; &amp;bounds = std::nullopt );</code></pre></div>
 
-<p><code>A</code> sparkline (<code>widget_kind::SPARKLINE</code>, passive and hoverable, recorded with its label) in <code>bounds</code>, or at the layout cursor across the width left on the line. <code>key</code> identifies it for its hover and tooltip.</p>
+<p>A sparkline (<code>widget_kind::SPARKLINE</code>, passive and hoverable, recorded with its label) in <code>bounds</code>, or at the layout cursor across the width left on the line. <code>key</code> identifies it for its hover and tooltip.</p>
 
 #### `kit::sparkline_points` {#function-kit-sparkline-points}
 
@@ -322,7 +322,7 @@ Which way a separator runs.
 
 <div class="function-declaration" id="function-kit-toggle-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> toggle( std::string_view key, <span class="k">const</span> <a href="controls/kit-toggle-props.html">toggle_props</a> &amp;props, <span class="k">const</span> std::optional&lt;<a href="layout/kit-rect.html">rect</a>&gt; &amp;bounds = std::nullopt );</code></pre></div>
 
-<p><code>A</code> toggle (<code>widget_kind::TOGGLE</code>); <code>true</code> in the frame it is pressed (the caller turns its state over).</p>
+<p>A toggle (<code>widget_kind::TOGGLE</code>); <code>true</code> in the frame it is pressed (the caller turns its state over).</p>
 
 <!-- doc-content:notes:start -->
 

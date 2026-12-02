@@ -62,7 +62,7 @@ struct CONJURE_API ray
     <a href="../glm-types.html#symbol-uvec2">uvec2</a> viewportSize,
     <span class="k">const</span> <a href="../glm-types.html#symbol-mat4">mat4</a> &amp;inverseViewProjection) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The world-space pick <code><a href="ray.html">ray</a></code> through a viewport pixel (origin top-left, y down; pixel centres are at +0.5). The origin lies on the near plane (depth 0). Works for perspective, infinite and orthographic projections. <code>A</code> zero-sized viewport asserts and uses the viewport centre. Assumes forward depth (near plane at depth 0, far plane at 1, as <code>math::perspective</code> builds). The renderer&#x27;s matrices are reverse-<code>Z</code>: use <code>renderer::ray_from_viewport</code> for them.</p>
+<p>The world-space pick <code><a href="ray.html">ray</a></code> through a viewport pixel (origin top-left, y down; pixel centres are at +0.5). The origin lies on the near plane (depth 0). Works for perspective, infinite and orthographic projections. A zero-sized viewport asserts and uses the viewport centre. Assumes forward depth (near plane at depth 0, far plane at 1, as <code>math::perspective</code> builds). The renderer&#x27;s matrices are reverse-Z: use <code>renderer::ray_from_viewport</code> for them.</p>
 
 #### `intersect` {#function-intersect}
 

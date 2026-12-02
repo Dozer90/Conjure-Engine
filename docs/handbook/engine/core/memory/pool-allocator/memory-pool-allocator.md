@@ -86,7 +86,7 @@ class CONJURE_API pool_allocator
 
 <div class="function-declaration" id="function-allocate-as-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> T&gt; [[<span class="na">nodiscard</span>]] T *allocate_as() <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code><a href="#function-allocate-1">allocate</a>()</code> typed as a pointer to uninitialised storage for a <code>T</code>. Asserts (and returns <code>nullptr</code>) when a <code>T</code> does not fit a block or needs more alignment than the pool gives.</p>
+<p><code><a href="#function-allocate-1">allocate</a>()</code> typed as a pointer to uninitialised storage for a T. Asserts (and returns <code>nullptr</code>) when a T does not fit a block or needs more alignment than the pool gives.</p>
 
 #### `block_size` {#function-block-size}
 
@@ -111,14 +111,14 @@ class CONJURE_API pool_allocator
 <div class="function-declaration" id="function-construct-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> T, <span class="k">typename</span>... Args&gt; [[<span class="na">nodiscard</span>]] T *construct(
     Args &amp;&amp;...args);</code></pre></div>
 
-<p>Allocates a block and constructs a <code>T</code> in it. Returns <code>nullptr</code> when allocation fails or a <code>T</code> does not fit a block. Pair with <code><a href="#function-destroy-1">destroy</a>()</code>.</p>
+<p>Allocates a block and constructs a T in it. Returns <code>nullptr</code> when allocation fails or a T does not fit a block. Pair with <code><a href="#function-destroy-1">destroy</a>()</code>.</p>
 
 #### `deallocate` {#function-deallocate}
 
 <div class="function-declaration" id="function-deallocate-1"><pre><code><span class="k">void</span> deallocate(
     <span class="k">void</span> *block) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Returns a block to the pool. <code>nullptr</code> is ignored. <code>A</code> pointer the pool does not own, one that is not the start of a block, or a block that is already free asserts and is ignored.</p>
+<p>Returns a block to the pool. <code>nullptr</code> is ignored. A pointer the pool does not own, one that is not the start of a block, or a block that is already free asserts and is ignored.</p>
 
 #### `destroy` {#function-destroy}
 

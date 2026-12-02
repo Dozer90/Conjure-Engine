@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/editor_command.h` |
 | API ↗ | [Access tokens and the audit log](../../../api/editor/access-and-audit.md), [The AI control protocol](../../../api/editor/ai-protocol.md), [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md) |
 
-<p>Commands are data. Every mutation of the editor, whether it comes from a panel, a protocol client, an --exec file or the undo stack, is a <code><a href="editor-command/command-request.html">command_request</a></code> handed to the <code><a href="command-dispatcher/command-dispatcher.html">command_dispatcher</a></code>. <code>A</code> mutating handler returns the inverse request that undoes it and, when the forward request is not deterministic (assigned guids), a normalised replay request for redo.</p>
+<p>Commands are data. Every mutation of the editor, whether it comes from a panel, a protocol client, an --exec file or the undo stack, is a <code><a href="editor-command/command-request.html">command_request</a></code> handed to the <code><a href="command-dispatcher/command-dispatcher.html">command_dispatcher</a></code>. A mutating handler returns the inverse request that undoes it and, when the forward request is not deterministic (assigned guids), a normalised replay request for redo.</p>
 
 ## Structs
 
@@ -19,7 +19,7 @@ kind: header
 |---|---|
 | [`command_descriptor`](editor-command/command-descriptor.md) |  |
 | [`command_inverse`](editor-command/command-inverse.md) |  |
-| [`command_invocation`](editor-command/command-invocation.md) | What a handler receives. <code>A</code> handler that fails with a detailed error (candidates, failedIndex) fills <code>errorDetails</code> before returning the error; the dispatcher copies it into the response. |
+| [`command_invocation`](editor-command/command-invocation.md) | What a handler receives. A handler that fails with a detailed error (candidates, failedIndex) fills <code>errorDetails</code> before returning the error; the dispatcher copies it into the response. |
 | [`command_outcome`](editor-command/command-outcome.md) |  |
 | [`command_request`](editor-command/command-request.md) |  |
 
@@ -27,7 +27,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`async_reply`](editor-command/async-reply.md) | The handle an <code>ASYNC</code> handler keeps to answer later. Copyable (a job completion captures it by value); the completion itself runs on the main thread. <code>A</code> second completion is a programmer error (asserted, ignored). |
+| [`async_reply`](editor-command/async-reply.md) | The handle an <code>ASYNC</code> handler keeps to answer later. Copyable (a job completion captures it by value); the completion itself runs on the main thread. A second completion is a programmer error (asserted, ignored). |
 
 ## Type Aliases
 

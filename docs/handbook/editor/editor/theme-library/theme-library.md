@@ -117,7 +117,7 @@ class CONJURE_API theme_library
 
 <div class="function-declaration" id="function-rescan-1"><pre><code><span class="k">bool</span> rescan();</code></pre></div>
 
-<p>The watch: lists the folder and, when a theme file appeared, vanished or changed size or write time since the last read, reads the user themes again and resolves the active theme. True when it did. <code>A</code> cheap directory listing otherwise; the <code><a href="../editor-context/editor-context.html">editor_context</a></code> calls it every few frames.</p>
+<p>The watch: lists the folder and, when a theme file appeared, vanished or changed size or write time since the last read, reads the user themes again and resolves the active theme. True when it did. A cheap directory listing otherwise; the <code><a href="../editor-context/editor-context.html">editor_context</a></code> calls it every few frames.</p>
 
 #### `revision` {#function-revision}
 
@@ -130,7 +130,7 @@ class CONJURE_API theme_library
 <div class="function-declaration" id="function-save-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;std::string&gt; save(
     <span class="k">const</span> <a href="../theme/theme.html">theme</a> &amp;value);</code></pre></div>
 
-<p>Writes a user theme atomically to the themes folder (creating it) and reads the folder again; returns the file name. <code>A</code> user theme of the same name keeps its file (a file that gives that name); a file that cannot be read or parsed or gives no name is never replaced, whatever its stem. Otherwise the file is <code>theme_file_name()</code> of the name, numbered (&quot;-2&quot;, &quot;-3&quot;, ...) when another file has it. <code>INVALID_STATE</code> without a themes folder; <code>INVALID_ARGUMENT</code> for the name of a built-in theme (&quot;built-in themes are read-only&quot;) or a theme that breaks a rule of <code>validate_theme</code> (the message lists the problems); the file system&#x27;s error when the file cannot be written; <code>ALREADY_EXISTS</code> in the unlikely case that a thousand numbered file names are all taken.</p>
+<p>Writes a user theme atomically to the themes folder (creating it) and reads the folder again; returns the file name. A user theme of the same name keeps its file (a file that gives that name); a file that cannot be read or parsed or gives no name is never replaced, whatever its stem. Otherwise the file is <code>theme_file_name()</code> of the name, numbered (&quot;-2&quot;, &quot;-3&quot;, ...) when another file has it. <code>INVALID_STATE</code> without a themes folder; <code>INVALID_ARGUMENT</code> for the name of a built-in theme (&quot;built-in themes are read-only&quot;) or a theme that breaks a rule of <code>validate_theme</code> (the message lists the problems); the file system&#x27;s error when the file cannot be written; <code>ALREADY_EXISTS</code> in the unlikely case that a thousand numbered file names are all taken.</p>
 
 #### `set_directory` {#function-set-directory}
 

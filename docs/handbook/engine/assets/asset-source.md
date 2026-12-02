@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/assets/asset_source.h` |
 | API ↗ | [Cooking, caches and packs](../../../api/assets/cooking-and-packs.md), [Database, importers and hot reload](../../../api/assets/database-and-import.md), [Assets](../../../api/assets/index.md) |
 
-<p><code>A</code> provider of validated cooked blobs. <code>read()</code> may be called from any thread.</p>
+<p>A provider of validated cooked blobs. <code>read()</code> may be called from any thread.</p>
 
 ## Structs
 
@@ -23,8 +23,8 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`asset_source`](asset-source/asset-source.md) | <code>A</code> provider of validated cooked blobs. <code>read()</code> may be called from any thread. |
-| [`cache_asset_source`](asset-source/cache-asset-source.md) | Editor/dev source: identities from the database, blobs from the cache. <code>A</code> record whose status prevents loading (<code>META_INVALID</code>, <code>NO_IMPORTER</code>, <code>CYCLIC_DEPENDENCY</code>, <code>MISSING_SOURCE</code>) fails <code>read()</code> with that code; a missing blob is <code>CACHE_MISS</code>. |
+| [`asset_source`](asset-source/asset-source.md) | A provider of validated cooked blobs. <code>read()</code> may be called from any thread. |
+| [`cache_asset_source`](asset-source/cache-asset-source.md) | Editor/dev source: identities from the database, blobs from the cache. A record whose status prevents loading (<code>META_INVALID</code>, <code>NO_IMPORTER</code>, <code>CYCLIC_DEPENDENCY</code>, <code>MISSING_SOURCE</code>) fails <code>read()</code> with that code; a missing blob is <code>CACHE_MISS</code>. |
 | [`composite_asset_source`](asset-source/composite-asset-source.md) | Resolves through several sources in insertion order (the project pack first, then plugin packs). Sources are added on the main thread before loads start. |
 | [`memory_asset_source`](asset-source/memory-asset-source.md) | Blobs held in memory. Tests add blobs directly; reads copy. |
 | [`pack_asset_source`](asset-source/pack-asset-source.md) | Runtime source over an opened pack. |

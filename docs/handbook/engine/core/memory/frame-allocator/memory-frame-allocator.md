@@ -71,14 +71,14 @@ class CONJURE_API frame_allocator
     <a href="../../types.html#symbol-usize">usize</a> bytes,
     <a href="../../types.html#symbol-usize">usize</a> alignment = DEFAULT_ALIGNMENT) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Returns <code>bytes</code> bytes aligned to <code>alignment</code> (a power of two) that live until the next <code><a href="#function-reset-1">reset</a>()</code>. Thread-safe and lock-free. Returns <code>nullptr</code> for a zero-<code><a href="../../types.html#symbol-byte">byte</a></code> request, for an alignment that is not a power of two (asserts) and when the heap fallback fails.</p>
+<p>Returns <code>bytes</code> bytes aligned to <code>alignment</code> (a power of two) that live until the next <code><a href="#function-reset-1">reset</a>()</code>. Thread-safe and lock-free. Returns <code>nullptr</code> for a zero-byte request, for an alignment that is not a power of two (asserts) and when the heap fallback fails.</p>
 
 #### `allocate_span` {#function-allocate-span}
 
 <div class="function-declaration" id="function-allocate-span-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> T&gt; [[<span class="na">nodiscard</span>]] std::span&lt;T&gt; allocate_span(
     <a href="../../types.html#symbol-usize">usize</a> count) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Allocates uninitialised storage for <code>count</code> elements of a trivially destructible <code>T</code>: nothing is constructed or destroyed, the caller initialises every element before reading it. Returns an empty span for a count of 0 or when allocation fails.</p>
+<p>Allocates uninitialised storage for <code>count</code> elements of a trivially destructible T: nothing is constructed or destroyed, the caller initialises every element before reading it. Returns an empty span for a count of 0 or when allocation fails.</p>
 
 #### `capacity_bytes` {#function-capacity-bytes}
 
@@ -91,7 +91,7 @@ class CONJURE_API frame_allocator
 <div class="function-declaration" id="function-construct-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> T, <span class="k">typename</span>... Args&gt; [[<span class="na">nodiscard</span>]] T *construct(
     Args &amp;&amp;...args);</code></pre></div>
 
-<p>Allocates and constructs a <code>T</code> that lives until the next <code><a href="#function-reset-1">reset</a>()</code>. <code>T</code> must be trivially destructible because <code><a href="#function-reset-1">reset</a>()</code> never runs destructors. Returns <code>nullptr</code> when allocation fails.</p>
+<p>Allocates and constructs a T that lives until the next <code><a href="#function-reset-1">reset</a>()</code>. T must be trivially destructible because <code><a href="#function-reset-1">reset</a>()</code> never runs destructors. Returns <code>nullptr</code> when allocation fails.</p>
 
 #### `epoch` {#function-epoch}
 

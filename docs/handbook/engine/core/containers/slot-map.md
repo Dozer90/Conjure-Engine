@@ -11,14 +11,14 @@ kind: header
 | File Path | `engine/include/conjure/core/containers/slot_map.h` |
 | API ↗ | [Containers](../../../../api/core/containers.md) |
 
-<p>Dense storage addressed by generational keys. Insertion returns a key that stays valid until that element is erased; afterwards <code>find()</code> returns <code>nullptr</code> for it, even when the slot has been reused. Not thread-safe; concurrent const access is fine. <code>T</code> must be move-constructible and move-assignable (swap-remove). Pointers returned by <code>find()</code> and references and iterators obtained during iteration are invalidated by insert, emplace, erase, clear and reserve. <code>A</code> moved-from map is empty (no slots) and reusable.</p>
+<p>Dense storage addressed by generational keys. Insertion returns a key that stays valid until that element is erased; afterwards <code>find()</code> returns <code>nullptr</code> for it, even when the slot has been reused. Not thread-safe; concurrent const access is fine. T must be move-constructible and move-assignable (swap-remove). Pointers returned by <code>find()</code> and references and iterators obtained during iteration are invalidated by insert, emplace, erase, clear and reserve. A moved-from map is empty (no slots) and reusable.</p>
 
 ## Structs
 
 | File | Description |
 |---|---|
 | [`slot_key`](slot-map/slot-key.md) | Default key of a <code><a href="slot-map/slot-map.html">slot_map</a></code>: a slot index and the generation of that slot when the key was issued. The all-zero key is <code>null</code>; generation 0 is never issued. |
-| [`slot_map::slot_entry`](slot-map/slot-map-slot-entry.md) | One slot of the indirection table. <code>A</code> slot is live (<code>denseIndex</code> valid), free (on the free list, generation = the one issued next) or retired (generation wrapped). |
+| [`slot_map::slot_entry`](slot-map/slot-map-slot-entry.md) | One slot of the indirection table. A slot is live (<code>denseIndex</code> valid), free (on the free list, generation = the one issued next) or retired (generation wrapped). |
 | [`std::hash<conjure::core::slot_key>`](slot-map/std-hash-conjure-core-slot-key.md) |  |
 | [`std::tuple_element<0, conjure::core::slot_map_entry<Key, T>>`](slot-map/std-tuple-element-0-conjure-core-slot-map-entry-key-t.md) |  |
 | [`std::tuple_element<1, conjure::core::slot_map_entry<Key, T>>`](slot-map/std-tuple-element-1-conjure-core-slot-map-entry-key-t.md) |  |
@@ -28,8 +28,8 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`slot_map`](slot-map/slot-map.md) | Dense storage addressed by generational keys. Insertion returns a key that stays valid until that element is erased; afterwards <code>find()</code> returns <code>nullptr</code> for it, even when the slot has been reused. Not thread-safe; concurrent const access is fine. <code>T</code> must be move-constructible and move-assignable (swap-remove). Pointers returned by <code>find()</code> and references and iterators obtained during iteration are invalidated by insert, emplace, erase, clear and reserve. <code>A</code> moved-from map is empty (no slots) and reusable. |
-| [`slot_map_entry`](slot-map/slot-map-entry.md) | What a <code><a href="slot-map/slot-map.html">slot_map</a></code> stores and what its iterators point at: the key and the element. Supports structured bindings (auto &amp;[key, value] binds straight into the map&#x27;s storage) and <code>key()</code>/<code>value()</code> accessors. The key is read-only; changing it would corrupt the map. |
+| [`slot_map`](slot-map/slot-map.md) | Dense storage addressed by generational keys. Insertion returns a key that stays valid until that element is erased; afterwards <code>find()</code> returns <code>nullptr</code> for it, even when the slot has been reused. Not thread-safe; concurrent const access is fine. T must be move-constructible and move-assignable (swap-remove). Pointers returned by <code>find()</code> and references and iterators obtained during iteration are invalidated by insert, emplace, erase, clear and reserve. A moved-from map is empty (no slots) and reusable. |
+| [`slot_map_entry`](slot-map/slot-map-entry.md) | What a <code><a href="slot-map/slot-map.html">slot_map</a></code> stores and what its iterators point at: the key and the element. Supports structured bindings (auto &amp;[key, value] binds straight into the map&#x27;s storage) and <code>key()</code>/value() accessors. The key is read-only; changing it would corrupt the map. |
 
 ## Type Aliases
 

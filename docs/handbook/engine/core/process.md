@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/core/process.h` |
 | API ↗ | [Processes, libraries and images](../../../api/core/system.md) |
 
-<p><code>A</code> child <code><a href="process/process.html">process</a></code> started by <code>start()</code>, or run to completion by <code>run()</code>. Move-only. Destroying a <code><a href="process/process.html">process</a></code> that was not waited for kills the child and its <code><a href="process/process.html">process</a></code> tree first, so an engine never leaks a tool it launched and never blocks on a grandchild that kept the output open. Threading: <code>read_output()</code>, <code>read_error()</code>, <code>is_running()</code> and <code>kill()</code> may be called from any thread, including while another thread blocks in <code>wait()</code>. <code>start()</code>, <code>wait()</code> and destruction belong to one thread at a time.</p>
+<p>A child <code><a href="process/process.html">process</a></code> started by <code>start()</code>, or run to completion by <code>run()</code>. Move-only. Destroying a <code><a href="process/process.html">process</a></code> that was not waited for kills the child and its <code><a href="process/process.html">process</a></code> tree first, so an engine never leaks a tool it launched and never blocks on a grandchild that kept the output open. Threading: <code>read_output()</code>, <code>read_error()</code>, <code>is_running()</code> and <code>kill()</code> may be called from any thread, including while another thread blocks in <code>wait()</code>. <code>start()</code>, <code>wait()</code> and destruction belong to one thread at a time.</p>
 
 ## Structs
 
@@ -24,7 +24,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`process`](process/process.md) | <code>A</code> child <code><a href="process/process.html">process</a></code> started by <code>start()</code>, or run to completion by <code>run()</code>. Move-only. Destroying a <code><a href="process/process.html">process</a></code> that was not waited for kills the child and its <code><a href="process/process.html">process</a></code> tree first, so an engine never leaks a tool it launched and never blocks on a grandchild that kept the output open. Threading: <code>read_output()</code>, <code>read_error()</code>, <code>is_running()</code> and <code>kill()</code> may be called from any thread, including while another thread blocks in <code>wait()</code>. <code>start()</code>, <code>wait()</code> and destruction belong to one thread at a time. |
+| [`process`](process/process.md) | A child <code><a href="process/process.html">process</a></code> started by <code>start()</code>, or run to completion by <code>run()</code>. Move-only. Destroying a <code><a href="process/process.html">process</a></code> that was not waited for kills the child and its <code><a href="process/process.html">process</a></code> tree first, so an engine never leaks a tool it launched and never blocks on a grandchild that kept the output open. Threading: <code>read_output()</code>, <code>read_error()</code>, <code>is_running()</code> and <code>kill()</code> may be called from any thread, including while another thread blocks in <code>wait()</code>. <code>start()</code>, <code>wait()</code> and destruction belong to one thread at a time. |
 
 ## Forward Declarations
 

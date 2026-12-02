@@ -16,7 +16,7 @@ codes `conjure/editor/editor_error.h`, the runner `conjure/editor/headless_runne
 | Name | The AI control protocol |
 | Module | Editor |
 | `#include` | `conjure/editor/editor_command.h`, `conjure/editor/editor_error.h`, `conjure/editor/headless_runner.h`, `conjure/editor/protocol/access_token.h`, `conjure/editor/protocol/audit_log.h`, `conjure/editor/protocol/line_splitter.h`, `conjure/editor/protocol/loopback_transport.h`, `conjure/editor/protocol/protocol_message.h`, `conjure/editor/protocol/protocol_server.h`, `conjure/editor/protocol/protocol_transport.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/editor/editor.md) |
+| Engineering Handbook | [Protocol](../../handbook/editor/protocol.md) |
 
 ## Syntax
 

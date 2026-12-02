@@ -67,7 +67,7 @@ class CONJURE_API profiler_panel final : public editor_panel
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <a href="../../../kit/containers/kit-panel-shell.html">kit::panel_shell</a> &amp;shell) <span class="k">override</span>;</code></pre></div>
 
-<p>Begins the body flush: the property grid keeps its own padding (3.16.3).</p>
+<p>Begins the body flush: the property grid keeps its own padding.</p>
 
 #### `draw_contents` {#function-draw-contents}
 

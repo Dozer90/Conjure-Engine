@@ -146,14 +146,14 @@ class CONJURE_API layer_stack
 <div class="function-declaration" id="function-pop-1"><pre><code><span class="k">void</span> pop(
     <a href="../layer/layer.html">layer</a> &amp;target);</code></pre></div>
 
-<p>Removes a layer or overlay. Deferred to <code><a href="#function-apply-pending-1">apply_pending</a>()</code> while attached or iterating, where an attached layer detaches with the real context before it is destroyed; before <code>attach_all</code> the layer is destroyed at once. <code>A</code> layer still waiting in the push queue is forgotten. Unknown layers are ignored.</p>
+<p>Removes a layer or overlay. Deferred to <code><a href="#function-apply-pending-1">apply_pending</a>()</code> while attached or iterating, where an attached layer detaches with the real context before it is destroyed; before <code>attach_all</code> the layer is destroyed at once. A layer still waiting in the push queue is forgotten. Unknown layers are ignored.</p>
 
 #### `push_layer` {#function-push-layer}
 
 <div class="function-declaration" id="function-push-layer-1"><pre><code><a href="../layer/layer.html">layer</a> *push_layer(
     std::unique_ptr&lt;<a href="../layer/layer.html">layer</a>&gt; value);</code></pre></div>
 
-<p>Adds a layer below the overlays and returns it. Deferred to <code><a href="#function-apply-pending-1">apply_pending</a>()</code> while attached or iterating (the reference stays valid either way). <code>A</code> <code>null</code> pointer asserts and is ignored.</p>
+<p>Adds a layer below the overlays and returns it. Deferred to <code><a href="#function-apply-pending-1">apply_pending</a>()</code> while attached or iterating (the reference stays valid either way). A <code>null</code> pointer asserts and is ignored.</p>
 
 #### `push_overlay` {#function-push-overlay}
 

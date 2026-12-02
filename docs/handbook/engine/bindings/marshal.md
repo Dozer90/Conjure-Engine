@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/bindings/marshal.h` |
 | API ↗ | [Scripting from C#: the bindings](../../../api/bindings/index.md), [The native table](../../../api/bindings/native-table.md) |
 
-<p>Marshalling rules of the <code>C</code> ABI (B5): everything crosses blittable or as (pointer, length). Math records are memcpy-compatible with the core types (the <code>static_asserts</code> below pin that, including the x, y, z, w storage of <code><a href="../core/math/glm-types.html#symbol-quat">math::quat</a></code>); entities travel as the packed <code><a href="../core/types.html#symbol-u64">u64</a></code> of <code><a href="../ecs/entity/entity.html">ecs::entity</a></code>; uuids as two <code><a href="../core/types.html#symbol-u64">u64</a></code> halves; strings in as UTF-8 pointer + <code><a href="../core/types.html#symbol-byte">byte</a></code> length (never terminated); strings and arrays out follow the needed-length / count protocol.</p>
+<p>Marshalling rules of the C ABI: everything crosses blittable or as (pointer, length). Math records are memcpy-compatible with the core types (the <code>static_asserts</code> below pin that, including the x, y, z, w storage of <code><a href="../core/math/glm-types.html#symbol-quat">math::quat</a></code>); entities travel as the packed <code><a href="../core/types.html#symbol-u64">u64</a></code> of <code><a href="../ecs/entity/entity.html">ecs::entity</a></code>; uuids as two <code><a href="../core/types.html#symbol-u64">u64</a></code> halves; strings in as UTF-8 pointer + <code><a href="../core/types.html#symbol-byte">byte</a></code> length (never terminated); strings and arrays out follow the needed-length / count protocol.</p>
 
 ## Structs
 
@@ -65,7 +65,7 @@ kind: header
 
 <div class="function-declaration" id="function-marshal-read-utf8-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;std::string_view&gt; read_utf8(<span class="k">const</span> <span class="k">char</span> *utf8, int32_t length) <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>A</code> UTF-8 (pointer, <code><a href="../core/types.html#symbol-byte">byte</a></code> length) argument as a view. <code>INVALID_ARGUMENT</code> (bindings category) for a <code>null</code> pointer with a positive length or a negative length; (<code>nullptr</code>, 0) and (anything, 0) are &quot;&quot;.</p>
+<p>A UTF-8 (pointer, <code><a href="../core/types.html#symbol-byte">byte</a></code> length) argument as a view. <code>INVALID_ARGUMENT</code> (bindings category) for a <code>null</code> pointer with a positive length or a negative length; (<code>nullptr</code>, 0) and (anything, 0) are &quot;&quot;.</p>
 
 #### `marshal::rgba_to_color` {#function-marshal-rgba-to-color}
 

@@ -105,7 +105,7 @@ class CONJURE_API theme_editor_panel final : public editor_panel
     <a href="../../../theme/theme-fill.html">theme_fill</a> &amp;fill,
     <a href="../../../theme.html#symbol-theme-fill-kind">theme_fill_kind</a> kind);</code></pre></div>
 
-<p>The fill editor&#x27;s kind choice: changes a fill&#x27;s kind, keeping its colours. <code>A</code> flat colour becomes two equal stops at 0 and 1; a gradient keeps its stops, the ones beyond the radial limit dropped from the middle; a gradient made flat keeps its first colour. The members the new kind does not use go back to their defaults, as <code>parse_theme</code> gives them, so the fill compares equal to the file written from it.</p>
+<p>The fill editor&#x27;s kind choice: changes a fill&#x27;s kind, keeping its colours. A flat colour becomes two equal stops at 0 and 1; a gradient keeps its stops, the ones beyond the radial limit dropped from the middle; a gradient made flat keeps its first colour. The members the new kind does not use go back to their defaults, as <code>parse_theme</code> gives them, so the fill compares equal to the file written from it.</p>
 
 #### `copy_name` {#function-copy-name}
 
@@ -113,7 +113,7 @@ class CONJURE_API theme_editor_panel final : public editor_panel
     <span class="k">const</span> <a href="../../../theme-library/theme-library.html">theme_library</a> &amp;library,
     std::string_view name);</code></pre></div>
 
-<p><code>A</code> name for a copy of <code>name</code> that no theme of the library has: &quot;&lt;name&gt; copy&quot;, then &quot;&lt;name&gt; copy 2&quot;, ..., the original cut (at a character boundary) so the result stays within <code>MAX_THEME_NAME_LENGTH</code> bytes.</p>
+<p>A name for a copy of <code>name</code> that no theme of the library has: &quot;&lt;name&gt; copy&quot;, then &quot;&lt;name&gt; copy 2&quot;, ..., the original cut (at a character boundary) so the result stays within <code>MAX_THEME_NAME_LENGTH</code> bytes.</p>
 
 #### `decorate` {#function-decorate}
 
@@ -142,7 +142,7 @@ class CONJURE_API theme_editor_panel final : public editor_panel
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     std::string_view name);</code></pre></div>
 
-<p><code>A</code> working copy of the theme of that name under a new name (<code><a href="#function-copy-name-1">copy_name</a>()</code>), a new theme for Save. <code>INVALID_STATE</code> while the working copy has unsaved changes (Save or Discard them first), <code>NOT_FOUND</code> for an unknown theme, <code>INVALID_ARGUMENT</code> for one whose file does not parse.</p>
+<p>A working copy of the theme of that name under a new name (<code><a href="#function-copy-name-1">copy_name</a>()</code>), a new theme for Save. <code>INVALID_STATE</code> while the working copy has unsaved changes (Save or Discard them first), <code>NOT_FOUND</code> for an unknown theme, <code>INVALID_ARGUMENT</code> for one whose file does not parse.</p>
 
 #### `edit` {#function-edit}
 
@@ -174,14 +174,14 @@ class CONJURE_API theme_editor_panel final : public editor_panel
 <div class="function-declaration" id="function-key-title-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> std::string key_title(
     std::string_view key);</code></pre></div>
 
-<p>The words a key of the theme file reads as in the grid (3.16.12): sentence words, as every row of the editor reads (<code>display::sentence_words</code>: &quot;accentSoft&quot; is &quot;Accent soft&quot;, &quot;viewportBackdrop&quot; &quot;Viewport backdrop&quot;, &quot;statusText&quot; &quot;Status text&quot;), and &quot;Tab bar&quot; and &quot;Line 2&quot; for &quot;tabbar&quot; and &quot;line2&quot;, which have no break to split at. <code>A</code> row&#x27;s tooltip names the key in the file (&quot;<code>colours.accentSoft</code> in the theme file&quot;).</p>
+<p>The words a key of the theme file reads as in the grid: sentence words, as every row of the editor reads (<code>display::sentence_words</code>: &quot;accentSoft&quot; is &quot;Accent soft&quot;, &quot;viewportBackdrop&quot; &quot;Viewport backdrop&quot;, &quot;statusText&quot; &quot;Status text&quot;), and &quot;Tab bar&quot; and &quot;Line 2&quot; for &quot;tabbar&quot; and &quot;line2&quot;, which have no break to split at. A row&#x27;s tooltip names the key in the file (&quot;<code>colours.accentSoft</code> in the theme file&quot;).</p>
 
 #### `label_slot` {#function-label-slot}
 
 <div class="function-declaration" id="function-label-slot-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../../../../engine/core/types.html#symbol-f32">f32</a> label_slot(
     <span class="k">const</span> <a href="../../../kit/kit-context/kit-kit-context.html">kit::kit_context</a> &amp;kit);</code></pre></div>
 
-<p>The width of the grid&#x27;s label slot, in pixels at 100 % as <code>kit::property_grid_props::labelWidth</code> takes it: the widest of its row labels, colour roles, fill groups (after their chevron) and a fill&#x27;s rows (indented one depth), measured with the kit&#x27;s text metrics. The grid takes at most what leaves the values 3.16.3&#x27;s 198 px (<code>kit::property_label_room</code>).</p>
+<p>The width of the grid&#x27;s label slot, in pixels at 100 % as <code>kit::property_grid_props::labelWidth</code> takes it: the widest of its row labels, colour roles, fill groups (after their chevron) and a fill&#x27;s rows (indented one depth), measured with the kit&#x27;s text metrics. The grid takes at most what leaves the values 198 px (<code>kit::property_label_room</code>).</p>
 
 #### `last_problem` {#function-last-problem}
 
@@ -227,7 +227,7 @@ class CONJURE_API theme_editor_panel final : public editor_panel
 <div class="function-declaration" id="function-save-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/result/result.html">core::result</a>&lt;std::string&gt; save(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p><code>editor.theme.save</code> of the working copy under the name it has; its name on success, after which the copy has no unsaved changes and edits the saved theme. <code>A</code> copy renamed away from the user theme it edits is saved as a new theme and the original stays. <code>INVALID_STATE</code> without a working copy; <code>ALREADY_EXISTS</code> when another user theme has the copy&#x27;s name (letter case ignored), whose file is left alone; the command&#x27;s error otherwise (<code>INVALID_ARGS</code> with the problems, a built-in&#x27;s name).</p>
+<p><code>editor.theme.save</code> of the working copy under the name it has; its name on success, after which the copy has no unsaved changes and edits the saved theme. A copy renamed away from the user theme it edits is saved as a new theme and the original stays. <code>INVALID_STATE</code> without a working copy; <code>ALREADY_EXISTS</code> when another user theme has the copy&#x27;s name (letter case ignored), whose file is left alone; the command&#x27;s error otherwise (<code>INVALID_ARGS</code> with the problems, a built-in&#x27;s name).</p>
 
 #### `select` {#function-select}
 
@@ -268,7 +268,7 @@ class CONJURE_API theme_editor_panel final : public editor_panel
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     std::string_view name);</code></pre></div>
 
-<p><code>editor.theme.set</code> {name}: the active theme from now on (saved in the user settings). The command&#x27;s error (<code>INVALID_ARGS</code> for an unknown or invalid theme, <code>NOT_AVAILABLE</code> without the windowed <code>UI</code>). The message says when the preview of a working copy still covers it.</p>
+<p><code>editor.theme.set</code> {name}: the active theme from now on (saved in the user settings). The command&#x27;s error (<code>INVALID_ARGS</code> for an unknown or invalid theme, <code>NOT_AVAILABLE</code> without the windowed UI). The message says when the preview of a working copy still covers it.</p>
 
 #### `start_editing` {#function-start-editing}
 
@@ -276,7 +276,7 @@ class CONJURE_API theme_editor_panel final : public editor_panel
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     std::string_view name);</code></pre></div>
 
-<p><code>A</code> working copy of the theme of that name to change: a user theme keeps its name (Save replaces its file), a built-in is duplicated. Errors as <code><a href="#function-duplicate-1">duplicate</a>()</code>.</p>
+<p>A working copy of the theme of that name to change: a user theme keeps its name (Save replaces its file), a built-in is duplicated. Errors as <code><a href="#function-duplicate-1">duplicate</a>()</code>.</p>
 
 #### `unsaved` {#function-unsaved}
 

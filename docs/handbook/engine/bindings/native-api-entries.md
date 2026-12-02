@@ -11,13 +11,13 @@ kind: header
 | File Path | `engine/include/conjure/bindings/native_api_entries.h` |
 | API ↗ | [The C# API](../../../api/bindings/csharp-api.md), [Scripting from C#: the bindings](../../../api/bindings/index.md), [The native table](../../../api/bindings/native-table.md) |
 
-<p>The bindings-owned entries of the native table (3.1, B2, B3).</p>
+<p>The bindings-owned entries of the native table.</p>
 
 ## Structs
 
 | File | Description |
 |---|---|
-| [`binding_context`](native-api-entries/binding-context.md) | Non-owning view of the engine services the entries act on. <code>A</code> <code>null</code> pointer means the subsystem is compiled out or disabled: <code>fill_native_table</code> then installs stubs for the groups that need it. Every pointer is stable from <code>application::initialise()</code> to <code>shutdown()</code>. |
+| [`binding_context`](native-api-entries/binding-context.md) | Non-owning view of the engine services the entries act on. A <code>null</code> pointer means the subsystem is compiled out or disabled: <code>fill_native_table</code> then installs stubs for the groups that need it. Every pointer is stable from <code>application::initialise()</code> to <code>shutdown()</code>. |
 | [`stubs::stub_thunk<Id, Ret(Args...)>`](native-api-entries/stubs-stub-thunk-id-ret-args.md) |  |
 
 ## Forward Declarations
@@ -201,7 +201,7 @@ CONJURE_BINDINGS_FOR_EACH_ENTRY(CONJURE_BINDINGS_DECLARE_ENTRY)
     <a href="../scripting/native-api/conjure-native-api.html">conjure_native_api</a> &amp;api,
     <span class="k">const</span> <a href="native-api-entries/binding-context.html">binding_context</a> &amp;context);</code></pre></div>
 
-<p>Fills every bindings-owned slot of <code>api</code> (3.1 step 3): the real implementation when the group is compiled in and available, the stub otherwise. <code>A</code> slot already holding a foreign pointer (a plugin&#x27;s <code>native_binding_desc</code>) is overridden with a <code>WARN</code> when the group is compiled in and kept when it is compiled out (B3). Core-owned slots are never touched. Installs <code>context</code> as the active context (one table per process). Idempotent. Fails with <code>TABLE_INCOMPLETE</code> when an owned slot is still <code>null</code> afterwards (only reachable with a broken build).</p>
+<p>Fills every bindings-owned slot of <code>api</code>: the real implementation when the group is compiled in and available, the stub otherwise. A slot already holding a foreign pointer (a plugin&#x27;s <code>native_binding_desc</code>) is overridden with a <code>WARN</code> when the group is compiled in and kept when it is compiled out. Core-owned slots are never touched. Installs <code>context</code> as the active context (one table per process). Idempotent. Fails with <code>TABLE_INCOMPLETE</code> when an owned slot is still <code>null</code> afterwards (only reachable with a broken build).</p>
 
 #### `group_available` {#function-group-available}
 
@@ -253,14 +253,14 @@ CONJURE_BINDINGS_FOR_EACH_ENTRY(CONJURE_BINDINGS_DECLARE_ENTRY)
 
 <div class="function-declaration" id="function-stubs-report-not-supported-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> int32_t report_not_supported(<a href="call-counters.html#symbol-native-function-id">native_function_id</a> id) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Records &quot;&lt;entry&gt;: subsystem unavailable&quot; as the last error and returns -<code>NOT_SUPPORTED</code>.</p>
+<p>Records &quot;&lt;entry&gt;: subsystem unavailable&quot; as the last error and returns -NOT_SUPPORTED.</p>
 
 #### `wrap_with_counters` {#function-wrap-with-counters}
 
 <div class="function-declaration" id="function-wrap-with-counters-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> wrap_with_counters(
     <a href="../scripting/native-api/conjure-native-api.html">conjure_native_api</a> &amp;api) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Replaces every non-<code>null</code> slot (core-owned ones included) with its <code><a href="call-counters/counting-thunk-id-ret-args.html">counting_thunk</a></code> and remembers the original as the thunk&#x27;s target (B6), then installs the scope-end hook over <code>query_end</code> that applies the scene fixups of the locked entries (3.3). <code>A</code> slot already pointing at its thunk is left alone and the hook is re-installed over whatever it already covered, so a second call never double-counts and never chains the hook behind itself. In Distribution only the hook is installed.</p>
+<p>Replaces every non-null slot (core-owned ones included) with its <code><a href="call-counters/counting-thunk-id-ret-args.html">counting_thunk</a></code> and remembers the original as the thunk&#x27;s target, then installs the scope-end hook over <code>query_end</code> that applies the scene fixups of the locked entries. A slot already pointing at its thunk is left alone and the hook is re-installed over whatever it already covered, so a second call never double-counts and never chains the hook behind itself. In Distribution only the hook is installed.</p>
 
 <!-- doc-content:notes:start -->
 

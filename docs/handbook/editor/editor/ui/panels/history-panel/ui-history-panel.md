@@ -108,7 +108,7 @@ class CONJURE_API history_panel final : public editor_panel
     <a href="../../../../../engine/core/types.html#symbol-u32">u32</a> clientId,
     std::span&lt;<span class="k">char</span>&gt; buffer) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Who made an entry, as a row shows it: &quot;Editor&quot; for the editor&#x27;s own <code>UI</code>, &quot;Agent <code>N</code>&quot; for an agent, &quot;Client <code>N</code>&quot; for another client, from the kind the stack told as the entry was pushed (<code>undo_entry::source</code>) and the entry&#x27;s client id. Written into <code>buffer</code> (at least 24 bytes), whose part written is returned.</p>
+<p>Who made an entry, as a row shows it: &quot;Editor&quot; for the editor&#x27;s own UI, &quot;Agent N&quot; for an agent, &quot;Client N&quot; for another client, from the kind the stack told as the entry was pushed (<code>undo_entry::source</code>) and the entry&#x27;s client id. Written into <code>buffer</code> (at least 24 bytes), whose part written is returned.</p>
 
 #### `step_to` {#function-step-to}
 

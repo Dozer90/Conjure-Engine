@@ -188,21 +188,28 @@ namespace conjure::widgets {
         self.assertNotIn("int local = 9", page)
         self.assertNotIn("return mValue", page)
 
-    def test_published_pages_omit_planning_citations_from_source_and_prose(self):
+    def test_generated_text_omits_planning_citations_from_source_comments(self):
         header = self.root / "engine/include/conjure/widgets/widget.h"
         header.write_text('#pragma once\n// Backend interface (docs/design/12_audio.md 4.3).\n'
                           '// Every method is main-thread only except state().\n'
                           'namespace conjure::widgets { struct widget {}; }\n', encoding="utf-8")
-        topic = self.root / "docs/api/widgets/widget.md"
-        topic.write_text(topic.read_text(encoding="utf-8")
-                         + "\nThe subsystem (wave 4) owns components (09_cross_area_resolutions.md R7).\n",
-                         encoding="utf-8")
         planned, _ = self.generator.plan(self.root)
         for path, text in planned.items():
             if path.suffix == ".md":
                 self.assertFalse(self.generator.docs_policy.findings(text), path)
         detail = planned[self.root / "docs/handbook/engine/widgets/widget.md"]
         self.assertIn("Every method is main-thread only except state().", html.unescape(re.sub(r"<[^>]*>", "", detail)))
+
+    def test_authored_prose_is_kept_verbatim_and_its_citations_are_reported(self):
+        # Regeneration never rewrites an author's sentence: a removal can leave it broken ("cannot take ( and"), and
+        # nothing would report it afterwards. The citation stays, and the policy check reports the line instead.
+        sentence = "The subsystem (wave 4) owns components (09_cross_area_resolutions.md R7).  \nNext line."
+        topic = self.root / "docs/api/widgets/widget.md"
+        topic.write_text(topic.read_text(encoding="utf-8") + "\n" + sentence + "\n", encoding="utf-8")
+        planned, _ = self.generator.plan(self.root)
+        page = planned[topic]
+        self.assertIn(sentence, page)
+        self.assertTrue(self.generator.docs_policy.findings(page))
 
     @contextlib.contextmanager
     def received_originals(self):

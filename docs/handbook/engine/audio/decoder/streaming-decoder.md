@@ -82,7 +82,7 @@ class CONJURE_API streaming_decoder
 <div class="function-declaration" id="function-open-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; open(
     std::span&lt;<span class="k">const</span> <a href="../../core/types.html#symbol-byte">byte</a>&gt; encoded);</code></pre></div>
 
-<p>Opens a decoder over caller-owned bytes, which must outlive the decoder (or <code><a href="#function-close-1">close</a>()</code>). An open decoder is closed first. <code>A</code> container that does not report its length (Ogg Vorbis) is decoded once to count it, which costs a full decode on the calling thread; use the overload below when the length is already known. Same errors as <code>probe()</code>.</p>
+<p>Opens a decoder over caller-owned bytes, which must outlive the decoder (or <code><a href="#function-close-1">close</a>()</code>). An open decoder is closed first. A container that does not report its length (Ogg Vorbis) is decoded once to count it, which costs a full decode on the calling thread; use the overload below when the length is already known. Same errors as <code>probe()</code>.</p>
 
 <div class="function-declaration" id="function-open-2"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; open(
     std::span&lt;<span class="k">const</span> <a href="../../core/types.html#symbol-byte">byte</a>&gt; encoded,

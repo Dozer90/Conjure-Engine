@@ -30,7 +30,7 @@ class CONJURE_API pcm_buffer
 <tr><td>public</td><td><code class="signature">pcm_buffer();</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">pcm_buffer(
     <a href="../audio-types/audio-format.html">audio_format</a> format,
-    std::vector&lt;<a href="../../core/types.html#symbol-f32">f32</a>&gt; samples);</code></td><td>Takes ownership of interleaved samples. The frame count is <code>samples.size()</code> / channels; a sample count that is not a multiple of the channel count asserts and drops the trailing partial frame. <code>A</code> channel count of 0 asserts and is treated as 1.</td></tr>
+    std::vector&lt;<a href="../../core/types.html#symbol-f32">f32</a>&gt; samples);</code></td><td>Takes ownership of interleaved samples. The frame count is <code>samples.size()</code> / channels; a sample count that is not a multiple of the channel count asserts and drops the trailing partial frame. A channel count of 0 asserts and is treated as 1.</td></tr>
 <tr><td>public</td><td><code class="signature">pcm_buffer(
     <span class="k">const</span> <a href="pcm-buffer.html">pcm_buffer</a> &amp;) = <span class="k">default</span>;</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">pcm_buffer(

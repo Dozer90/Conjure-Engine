@@ -206,6 +206,15 @@ class EngineeringTests(unittest.TestCase):
         parser.feed(output)
         self.assertEqual(parser.values, ["play()", "options", "nullptr"])
 
+    def test_prose_keeps_english_capitals_and_path_words_out_of_code(self):
+        # Enumerators named A, UI and SPACE (a key enumeration declares all three) are code names of the model.
+        self.model.code_identifiers.update({"A", "UI", "SPACE"})
+        output = docs_render.prose("A key holds SPACE in the UI of widget-kit.md and src/kit.h, never null; "
+                                   "a non-null 'A' stays.", self.page, self.model, "device")
+        parser = Codes()
+        parser.feed(output)
+        self.assertEqual(parser.values, ["SPACE", "null", "'A'"])
+
     def test_inheritance_and_derived_classes_use_actual_definitions(self):
         self.assertEqual(self.model.ancestor_chains(self.entity), [["base", "device"]])
         output = docs_render.inheritance(self.entity, self.page, self.model)

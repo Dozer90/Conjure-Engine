@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/core/string_id.h` |
 | API ↗ | [Containers](../../../api/core/containers.md), [Strings and identifiers](../../../api/core/strings-and-identifiers.md) |
 
-<p><code>A</code> string reduced to its 64-bit FNV-1a hash. Trivially copyable and comparable by hash; the original spelling is available through <code>view()</code>/<code>c_str()</code> once the id has been interned. Meant for bounded vocabularies: an interned name is never freed, so unique per-spawn names grow memory for the life of the process (see the header comment).</p>
+<p>A string reduced to its 64-bit FNV-1a hash. Trivially copyable and comparable by hash; the original spelling is available through <code>view()</code>/c_str() once the id has been interned. Meant for bounded vocabularies: an interned name is never freed, so unique per-spawn names grow memory for the life of the process (see the header comment).</p>
 
 ## Structs
 
@@ -24,7 +24,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`string_id`](string-id/string-id.md) | <code>A</code> string reduced to its 64-bit FNV-1a hash. Trivially copyable and comparable by hash; the original spelling is available through <code>view()</code>/<code>c_str()</code> once the id has been interned. Meant for bounded vocabularies: an interned name is never freed, so unique per-spawn names grow memory for the life of the process (see the header comment). |
+| [`string_id`](string-id/string-id.md) | A string reduced to its 64-bit FNV-1a hash. Trivially copyable and comparable by hash; the original spelling is available through <code>view()</code>/c_str() once the id has been interned. Meant for bounded vocabularies: an interned name is never freed, so unique per-spawn names grow memory for the life of the process (see the header comment). |
 
 ## Functions
 

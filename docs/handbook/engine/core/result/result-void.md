@@ -75,7 +75,7 @@ template <> class [[nodiscard]] result<void>
 
 <div class="function-declaration" id="function-success-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="result.html">result</a> success() <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>A</code> successful void <code><a href="result.html">result</a></code>. Equivalent to <code><a href="result.html">result</a>&lt;void&gt;</code>{}.</p>
+<p>A successful void <code><a href="result.html">result</a></code>. Equivalent to <code><a href="result.html">result</a>&lt;void&gt;</code>{}.</p>
 
 ## Operator Overloads
 

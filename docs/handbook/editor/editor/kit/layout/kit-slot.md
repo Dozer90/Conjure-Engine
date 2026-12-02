@@ -2,7 +2,7 @@
 kind: struct
 ---
 
-[Editor](../../../../editor.md) → [User Interface](../../../user-interface.md) → [layout.h](../layout.md)
+[Editor](../../../../editor.md) → [Widget Kit](../../../widget-kit.md) → [layout.h](../layout.md)
 
 # kit::slot
 <!-- doc-template:type -->

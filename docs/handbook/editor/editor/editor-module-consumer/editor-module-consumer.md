@@ -128,13 +128,13 @@ class CONJURE_API editor_module_consumer final : public modules::module_consumer
     std::string_view name,
     <a href="../../../engine/core/types.html#symbol-u32">u32</a> count) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Records how many stock ImGui items the panel registered as <code>name</code> submitted in its last drawn frame (the <code>UI</code> counts them around every module panel&#x27;s draw, 3.16.9); <code>module.list</code> reports it. Nothing for a name no attached module&#x27;s panel has.</p>
+<p>Records how many stock ImGui items the panel registered as <code>name</code> submitted in its last drawn frame (the UI counts them around every module panel&#x27;s draw); <code>module.list</code> reports it. Nothing for a name no attached module&#x27;s panel has.</p>
 
 #### `on_records_changed` {#function-on-records-changed}
 
 <div class="function-declaration" id="function-on-records-changed-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/event/event.html">core::event</a>&lt;&gt; &amp;on_records_changed() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Emitted after attach or detach changed the <code>UI</code> records: the panels, icons or drawers.</p>
+<p>Emitted after attach or detach changed the UI records: the panels, icons or drawers.</p>
 
 #### `panels` {#function-panels}
 

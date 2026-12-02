@@ -22,7 +22,7 @@ kind: header
 | [`light_component`](components/light-component.md) |  |
 | [`mesh_renderer_component`](components/mesh-renderer-component.md) |  |
 | [`post_process_component`](components/post-process-component.md) | The camera layer of the rendering settings, for the entity of a <code><a href="components/camera-component.html">camera_component</a></code> (56 bytes): each override flag replaces that whole group for the camera&#x27;s view (<code>resolve_camera_settings</code>, <code>make_camera_view</code>). Shadows are shared by every view and are not overridable here. |
-| [`render_settings_component`](components/render-settings-component.md) | The scene layer of the rendering settings, for any entity (88 bytes). Each override flag makes this component a candidate for that whole group; per group, the highest priority among the candidates wins (<code>choose_scene_settings</code>). <code>A</code> component with no flag set takes part in no group. |
+| [`render_settings_component`](components/render-settings-component.md) | The scene layer of the rendering settings, for any entity (88 bytes). Each override flag makes this component a candidate for that whole group; per group, the highest priority among the candidates wins (<code>choose_scene_settings</code>). A component with no flag set takes part in no group. |
 | [`resolved_render_settings`](components/resolved-render-settings.md) | Rendering settings with where each group came from, indexed by <code><a href="render-settings.html#symbol-render-settings-group">render_settings_group</a></code>. |
 | [`scene_settings_candidate`](components/scene-settings-candidate.md) | One entity carrying a <code><a href="components/render-settings-component.html">render_settings_component</a></code>, as the caller gathered it. The caller leaves out disabled and inactive entities. |
 | [`scene_settings_choice`](components/scene-settings-choice.md) | The winner of every group, indexed by <code><a href="render-settings.html#symbol-render-settings-group">render_settings_group</a></code>. |
@@ -79,7 +79,7 @@ CONJURE_REFLECT_STRUCT(conjure::renderer::camera, "conjure.renderer.camera_data"
 <div class="function-declaration" id="function-choose-scene-settings-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="components/scene-settings-choice.html">scene_settings_choice</a> choose_scene_settings(
     std::span&lt;<span class="k">const</span> <a href="components/scene-settings-candidate.html">scene_settings_candidate</a>&gt; candidates) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The scene winner rule, in one pass over the candidates for every group: per group only the candidates whose override flag for it is set compete, the highest priority wins, a tie goes to the lowest guid, with candidates without a guid after every candidate that has one, and then to the lowest entity index. <code>A</code> group is ambiguous when two or more of its candidates share its top priority. <code>A</code> group without candidates has no winner (<code>NO_SETTINGS_CANDIDATE</code>). Winners are indices into <code>candidates</code>.</p>
+<p>The scene winner rule, in one pass over the candidates for every group: per group only the candidates whose override flag for it is set compete, the highest priority wins, a tie goes to the lowest guid, with candidates without a guid after every candidate that has one, and then to the lowest entity index. A group is ambiguous when two or more of its candidates share its top priority. A group without candidates has no winner (<code>NO_SETTINGS_CANDIDATE</code>). Winners are indices into <code>candidates</code>.</p>
 
 #### `make_camera_view` {#function-make-camera-view}
 
@@ -114,7 +114,7 @@ CONJURE_REFLECT_STRUCT(conjure::renderer::camera, "conjure.renderer.camera_data"
     std::span&lt;<span class="k">const</span> <a href="components/scene-settings-candidate.html">scene_settings_candidate</a>&gt; candidates,
     <span class="k">const</span> <a href="components/scene-settings-choice.html">scene_settings_choice</a> &amp;choice) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The project defaults with each group that has a winner replaced by the winner&#x27;s group (source <code>SCENE</code>), with the winners and the ambiguity copied from <code>choice</code>. <code>A</code> winner that is not a candidate with a component asserts and the group keeps the project&#x27;s values. The values are not sanitised.</p>
+<p>The project defaults with each group that has a winner replaced by the winner&#x27;s group (source <code>SCENE</code>), with the winners and the ambiguity copied from <code>choice</code>. A winner that is not a candidate with a component asserts and the group keeps the project&#x27;s values. The values are not sanitised.</p>
 
 <!-- doc-content:notes:start -->
 

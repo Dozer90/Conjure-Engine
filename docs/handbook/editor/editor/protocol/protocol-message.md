@@ -40,19 +40,19 @@ kind: header
     std::string message,
     <a href="../../../engine/core/json/document/json-document.html">core::json::document</a> details = core::json::document::object());</code></pre></div>
 
-<p><code>A</code> failed response echoing the id.</p>
+<p>A failed response echoing the id.</p>
 
 #### `make_id` {#function-make-id}
 
 <div class="function-declaration" id="function-make-id-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/json/document/json-document.html">core::json::document</a> make_id(
     <a href="../../../engine/core/types.html#symbol-i64">i64</a> value);</code></pre></div>
 
-<p><code>A</code> document holding an integer id.</p>
+<p>A document holding an integer id.</p>
 
 <div class="function-declaration" id="function-make-id-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/json/document/json-document.html">core::json::document</a> make_id(
     std::string_view value);</code></pre></div>
 
-<p><code>A</code> document holding a string id.</p>
+<p>A document holding a string id.</p>
 
 #### `make_ok_response` {#function-make-ok-response}
 
@@ -60,13 +60,13 @@ kind: header
     <span class="k">const</span> <a href="../../../engine/core/json/value/json-value.html">core::json::value</a> &amp;id,
     <a href="../../../engine/core/json/document/json-document.html">core::json::document</a> result);</code></pre></div>
 
-<p><code>A</code> successful response echoing the id.</p>
+<p>A successful response echoing the id.</p>
 
 #### `null_id` {#function-null-id}
 
 <div class="function-declaration" id="function-null-id-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/json/document/json-document.html">core::json::document</a> null_id();</code></pre></div>
 
-<p><code>A</code> document holding a <code>null</code> id (the id of a response to an unparseable line).</p>
+<p>A document holding a <code>null</code> id (the id of a response to an unparseable line).</p>
 
 #### `parse_event` {#function-parse-event}
 
@@ -78,14 +78,14 @@ kind: header
 <div class="function-declaration" id="function-parse-request-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/result/result.html">core::result</a>&lt;<a href="protocol-message/protocol-request.html">protocol_request</a>&gt; parse_request(
     std::string_view line);</code></pre></div>
 
-<p>Parses one line. <code>PARSE_ERROR</code> when it is not JSON, <code>INVALID_REQUEST</code> when it is not an object with a string &quot;cmd&quot; and an object (or absent) &quot;args&quot;, or when &quot;id&quot; is neither integer, string nor <code>null</code>, or &quot;<code>coalesceKey</code>&quot; is not an unsigned integer; <code>MESSAGE_TOO_LARGE</code> above <code>MAX_MESSAGE_BYTES</code>. <code>A</code> missing id yields a <code>null</code> id.</p>
+<p>Parses one line. <code>PARSE_ERROR</code> when it is not JSON, <code>INVALID_REQUEST</code> when it is not an object with a string &quot;cmd&quot; and an object (or absent) &quot;args&quot;, or when &quot;id&quot; is neither integer, string nor <code>null</code>, or &quot;<code>coalesceKey</code>&quot; is not an unsigned integer; <code>MESSAGE_TOO_LARGE</code> above <code>MAX_MESSAGE_BYTES</code>. A missing id yields a <code>null</code> id.</p>
 
 #### `parse_response` {#function-parse-response}
 
 <div class="function-declaration" id="function-parse-response-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/result/result.html">core::result</a>&lt;<a href="protocol-message/protocol-response.html">protocol_response</a>&gt; parse_response(
     std::string_view line);</code></pre></div>
 
-<p>Parses one line of a response or event (the client side; the headless runner&#x27;s tests). <code>PARSE_ERROR</code> / <code>INVALID_REQUEST</code> as above. <code>A</code> line with &quot;event&quot; is an event; one with &quot;ok&quot; is a response.</p>
+<p>Parses one line of a response or event (the client side; the headless runner&#x27;s tests). <code>PARSE_ERROR</code> / <code>INVALID_REQUEST</code> as above. A line with &quot;event&quot; is an event; one with &quot;ok&quot; is a response.</p>
 
 #### `serialise` {#function-serialise}
 

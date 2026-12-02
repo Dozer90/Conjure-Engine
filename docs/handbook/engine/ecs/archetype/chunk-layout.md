@@ -69,7 +69,7 @@ struct CONJURE_API chunk_layout
     <span class="k">const</span> <a href="../component/component-mask.html">component_mask</a> &amp;mask,
     <span class="k">const</span> <a href="../component-registry/component-registry.html">component_registry</a> &amp;registry);</code></pre></div>
 
-<p>Computes the maximal layout for a mask: rowBytes = <code>sizeof(entity)</code> + sum of sizes, capacity starts at <code>CHUNK_SIZE</code> / rowBytes and decrements until every aligned column fits the block. <code>ARCHETYPE_TOO_LARGE</code> when not even one row fits, <code>UNKNOWN_COMPONENT</code> for an id the registry does not know. <code>A</code> capacity below <code>SMALL_CAPACITY_WARNING</code> logs one <code>WARN</code>.</p>
+<p>Computes the maximal layout for a mask: rowBytes = <code>sizeof(entity)</code> + sum of sizes, capacity starts at <code>CHUNK_SIZE</code> / rowBytes and decrements until every aligned column fits the block. <code>ARCHETYPE_TOO_LARGE</code> when not even one row fits, <code>UNKNOWN_COMPONENT</code> for an id the registry does not know. A capacity below <code>SMALL_CAPACITY_WARNING</code> logs one <code>WARN</code>.</p>
 
 #### `make_empty_column_index` {#function-make-empty-column-index}
 

@@ -41,7 +41,7 @@ enum class tangent_generation : u8 {
 };
 ```
 
-How <code>mesh_asset::from_geometry</code> builds the tangents of a geometry that carries none. <code>FROM_UVS</code> takes them from the uv0 derivatives of the triangles around each vertex, made perpendicular to the normal, with the handedness of the UV winding: the frame a tangent-space normal map needs. <code>A</code> geometry without uv0, and a vertex whose UVs give no direction (degenerate or cancelling triangles), gets the <code>FROM_NORMAL</code> tangent. <code>FROM_NORMAL</code> reads no UV: the tangent is a unit vector perpendicular to the normal, handedness +1. Lighting works with it; a tangent-space normal map does not shade correctly, because the tangent does not follow the texture.
+How <code>mesh_asset::from_geometry</code> builds the tangents of a geometry that carries none. <code>FROM_UVS</code> takes them from the uv0 derivatives of the triangles around each vertex, made perpendicular to the normal, with the handedness of the UV winding: the frame a tangent-space normal map needs. A geometry without uv0, and a vertex whose UVs give no direction (degenerate or cancelling triangles), gets the <code>FROM_NORMAL</code> tangent. <code>FROM_NORMAL</code> reads no UV: the tangent is a unit vector perpendicular to the normal, handedness +1. Lighting works with it; a tangent-space normal map does not shade correctly, because the tangent does not follow the texture.
 
 ## Constants
 
@@ -93,7 +93,7 @@ CONJURE_DECLARE_ASSET_TYPE(conjure::renderer::mesh_asset, "conjure.renderer.mesh
     <span class="k">const</span> <a href="../core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;uv1,
     <span class="k">const</span> <a href="../core/math/glm-types.html#symbol-vec4">math::vec4</a> &amp;colour) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Packs one vertex&#x27;s attributes. The normal and tangent are normalised first (a zero vector packs to +<code>Z</code> / +<code>X</code>); <code>tangentSign</code> is the handedness stored in the normal&#x27;s w.</p>
+<p>Packs one vertex&#x27;s attributes. The normal and tangent are normalised first (a zero vector packs to +Z / +X); <code>tangentSign</code> is the handedness stored in the normal&#x27;s w.</p>
 
 #### `unpack_half` {#function-unpack-half}
 

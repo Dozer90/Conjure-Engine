@@ -2,7 +2,7 @@
 kind: class
 ---
 
-[Editor](../../../../editor.md) → [User Interface](../../../user-interface.md) → [layout.h](../layout.md)
+[Editor](../../../../editor.md) → [Widget Kit](../../../widget-kit.md) → [layout.h](../layout.md)
 
 # kit::row_layout
 <!-- doc-template:type -->

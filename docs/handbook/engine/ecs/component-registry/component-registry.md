@@ -87,7 +87,7 @@ class CONJURE_API component_registry
 
 <div class="function-declaration" id="function-id-of-1"><pre><code><span class="k">template</span> &lt;<a href="../component.html#symbol-named-component">named_component</a> ComponentType&gt; [[<span class="na">nodiscard</span>]] <a href="../component/component-id.html">component_id</a> id_of() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The id of a <code>C</code>++ type, <code>INVALID</code> when it is not registered here. Cached per type and registry serial, so the lookup costs one atomic load after the first call.</p>
+<p>The id of a C++ type, <code>INVALID</code> when it is not registered here. Cached per type and registry serial, so the lookup costs one atomic load after the first call.</p>
 
 #### `info` {#function-info}
 
@@ -122,14 +122,14 @@ class CONJURE_API component_registry
 <div class="function-declaration" id="function-register-component-1"><pre><code><span class="k">template</span> &lt;<a href="../component.html#symbol-named-component">named_component</a> ComponentType&gt; [[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../component/component-id.html">component_id</a>&gt; register_component(
     <a href="../component.html#symbol-component-flags">component_flags</a> flags = component_flags::NONE);</code></pre></div>
 
-<p>Registers a <code>C</code>++ type named with <code><a href="../../physics/character-controller.html#symbol-conjure-component">CONJURE_COMPONENT</a></code>. Size, alignment, <code>TAG</code>/<code>TRIVIAL</code> flags and the lifecycle hooks come from the type, the reflection description from <code>core::reflect::type_info_of</code> (required unless the type is <code>TRANSIENT</code> or a tag), the entity and asset-reference field offsets and the default serializer from the description. Re-registering a name with the same layout and flags returns the existing id; <code>NAME_CONFLICT</code> otherwise. <code>COMPONENT_LIMIT_REACHED</code>, <code>COMPONENT_TOO_LARGE</code>, <code>BAD_ALIGNMENT</code> and <code>UNSUPPORTED_FIELD</code> as documented in.</p>
+<p>Registers a C++ type named with <code><a href="../../physics/character-controller.html#symbol-conjure-component">CONJURE_COMPONENT</a></code>. Size, alignment, <code>TAG</code>/TRIVIAL flags and the lifecycle hooks come from the type, the reflection description from <code>core::reflect::type_info_of</code> (required unless the type is <code>TRANSIENT</code> or a tag), the entity and asset-reference field offsets and the default serializer from the description. Re-registering a name with the same layout and flags returns the existing id; <code>NAME_CONFLICT</code> otherwise. <code>COMPONENT_LIMIT_REACHED</code>, <code>COMPONENT_TOO_LARGE</code>, <code>BAD_ALIGNMENT</code> and <code>UNSUPPORTED_FIELD</code> as documented in.</p>
 
 #### `register_described` {#function-register-described}
 
 <div class="function-declaration" id="function-register-described-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../component/component-id.html">component_id</a>&gt; register_described(
     <span class="k">const</span> <a href="../component-type-desc/component-type-desc.html">component_type_desc</a> &amp;desc);</code></pre></div>
 
-<p>Registers a type from a module extension record (<code><a href="../component-type-desc/component-type-desc.html">component_type_desc</a>.h</code>). The reflection description is deep-copied into the registry, nested struct and enum descriptions included, so the module may unload. The record&#x27;s serializer hooks are copied as given: <code>null</code> for a reflected type (<code>describe_component</code> leaves them <code>null</code> and the registry&#x27;s reflection walker serialises the deep copy, so nothing points into the module), while a type without reflection must supply writeJson and readJson (<code>UNSUPPORTED_FIELD</code> otherwise). <code>A</code> record whose size and <code>TAG</code> flag disagree (size 0 without <code>TAG</code>, or <code>TAG</code> with a non-zero size) is <code>INVALID_ARGUMENT</code>.</p>
+<p>Registers a type from a module extension record (<code><a href="../component-type-desc/component-type-desc.html">component_type_desc</a>.h</code>). The reflection description is deep-copied into the registry, nested struct and enum descriptions included, so the module may unload. The record&#x27;s serializer hooks are copied as given: <code>null</code> for a reflected type (<code>describe_component</code> leaves them <code>null</code> and the registry&#x27;s reflection walker serialises the deep copy, so nothing points into the module), while a type without reflection must supply writeJson and readJson (<code>UNSUPPORTED_FIELD</code> otherwise). A record whose size and <code>TAG</code> flag disagree (size 0 without <code>TAG</code>, or <code>TAG</code> with a non-zero size) is <code>INVALID_ARGUMENT</code>.</p>
 
 #### `register_dynamic` {#function-register-dynamic}
 

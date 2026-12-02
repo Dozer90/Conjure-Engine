@@ -136,7 +136,7 @@ class CONJURE_API play_controller
 
 <div class="function-declaration" id="function-marker-version-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u64">u64</a> marker_version() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Moves whenever a play-mode marker can change: a pin, an unpin, an entity touched for the first time, <code>play.start</code> and <code>play.stop</code>. <code>UI</code> caches compare it instead of the lists.</p>
+<p>Moves whenever a play-mode marker can change: a pin, an unpin, an entity touched for the first time, <code>play.start</code> and <code>play.stop</code>. UI caches compare it instead of the lists.</p>
 
 #### `note_play_edit` {#function-note-play-edit}
 
@@ -145,14 +145,14 @@ class CONJURE_API play_controller
     <span class="k">const</span> <a href="../../../engine/core/json/value/json-value.html">core::json::value</a> &amp;result,
     <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId);</code></pre></div>
 
-<p>Logs what a scene edit that ran while not <code>EDITING</code> changed (<code>play_edit_log::note</code>), as the edit of the <code>UI</code> origin of now (<code><a href="edit-origin-scope.html">edit_origin_scope</a></code>) for the <code>UI</code>&#x27;s client 0, of a protocol client otherwise. Ignored while <code>EDITING</code>.</p>
+<p>Logs what a scene edit that ran while not <code>EDITING</code> changed (<code>play_edit_log::note</code>), as the edit of the UI origin of now (<code><a href="edit-origin-scope.html">edit_origin_scope</a></code>) for the UI&#x27;s client 0, of a protocol client otherwise. Ignored while <code>EDITING</code>.</p>
 
 #### `note_unrecorded_edit` {#function-note-unrecorded-edit}
 
 <div class="function-declaration" id="function-note-unrecorded-edit-1"><pre><code><span class="k">void</span> note_unrecorded_edit(
     std::span&lt;<span class="k">const</span> <a href="../../../engine/core/uuid/uuid.html">core::uuid</a>&gt; touched = {});</code></pre></div>
 
-<p><code>A</code> scene edit ran while not <code>EDITING</code>: it is not recorded for undo and <code><a href="#function-stop-1">stop</a>()</code> discards it with the snapshot restore. Emits warning <code>UNRECORDED_PLAY_EDIT</code> once per session; its message names the <code>ON_DISK</code> commands, whose file changes are kept instead. <code>touched</code> are the guids the edit named, kept for <code><a href="#function-touched-in-play-1">touched_in_play</a>()</code> until the session ends.</p>
+<p>A scene edit ran while not <code>EDITING</code>: it is not recorded for undo and <code><a href="#function-stop-1">stop</a>()</code> discards it with the snapshot restore. Emits warning <code>UNRECORDED_PLAY_EDIT</code> once per session; its message names the <code>ON_DISK</code> commands, whose file changes are kept instead. <code>touched</code> are the guids the edit named, kept for <code><a href="#function-touched-in-play-1">touched_in_play</a>()</code> until the session ends.</p>
 
 #### `pause` {#function-pause}
 
@@ -184,7 +184,7 @@ class CONJURE_API play_controller
 <div class="function-declaration" id="function-set-ui-origin-1"><pre><code><span class="k">void</span> set_ui_origin(
     <a href="../play-edit-log.html#symbol-edit-origin">edit_origin</a> origin) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Sets the <code>UI</code>&#x27;s origin; <code><a href="edit-origin-scope.html">edit_origin_scope</a></code> sets it for a scope and puts the one before back.</p>
+<p>Sets the UI&#x27;s origin; <code><a href="edit-origin-scope.html">edit_origin_scope</a></code> sets it for a scope and puts the one before back.</p>
 
 #### `simulation_fixed_steps` {#function-simulation-fixed-steps}
 
@@ -240,7 +240,7 @@ class CONJURE_API play_controller
     <a href="../../../engine/core/types.html#symbol-u32">u32</a> fixedSteps,
     <a href="../editor-command/async-reply.html">async_reply</a> reply);</code></pre></div>
 
-<p><code>PAUSED</code> only: the next frame runs exactly <code>fixedSteps</code> fixed steps; the reply completes in <code><a href="#function-tick-1">tick</a>()</code> once <code><a href="../../../engine/engine/engine-time/engine-time.html">engine_time</a>.fixedStepIndex</code> advanced by that many. <code>A</code> second step while one is pending is <code>BUSY</code>; zero steps are <code>INVALID_ARGS</code>.</p>
+<p><code>PAUSED</code> only: the next frame runs exactly <code>fixedSteps</code> fixed steps; the reply completes in <code><a href="#function-tick-1">tick</a>()</code> once <code><a href="../../../engine/engine/engine-time/engine-time.html">engine_time</a>.fixedStepIndex</code> advanced by that many. A second step while one is pending is <code>BUSY</code>; zero steps are <code>INVALID_ARGS</code>.</p>
 
 #### `stop` {#function-stop}
 
@@ -272,7 +272,7 @@ class CONJURE_API play_controller
 
 <div class="function-declaration" id="function-ui-origin-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../play-edit-log.html#symbol-edit-origin">edit_origin</a> ui_origin() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The origin the <code>UI</code>&#x27;s commands (client 0) are logged with: <code>EDITOR</code> unless a panel&#x27;s <code><a href="edit-origin-scope.html">edit_origin_scope</a></code> says otherwise.</p>
+<p>The origin the UI&#x27;s commands (client 0) are logged with: <code>EDITOR</code> unless a panel&#x27;s <code><a href="edit-origin-scope.html">edit_origin_scope</a></code> says otherwise.</p>
 
 #### `unpin` {#function-unpin}
 

@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/ecs/query.h` |
 | API ↗ | [Queries, views and systems](../../../api/ecs/queries-views-and-systems.md) |
 
-<p>Queries. <code>A</code> <code><a href="query/query.html">query</a></code> is a value type that caches the archetypes matching its description and refreshes incrementally (new archetypes only). Iteration locks the world for its duration, so structural calls made from a callback fail with <code>STRUCTURE_LOCKED</code> and the callback must use a <code><a href="command-buffer/command-buffer.html">command_buffer</a></code> instead.</p>
+<p>Queries. A <code><a href="query/query.html">query</a></code> is a value type that caches the archetypes matching its description and refreshes incrementally (new archetypes only). Iteration locks the world for its duration, so structural calls made from a callback fail with <code>STRUCTURE_LOCKED</code> and the callback must use a <code><a href="command-buffer/command-buffer.html">command_buffer</a></code> instead.</p>
 
 ## Structs
 
@@ -49,7 +49,7 @@ class world;
 
 | Name | Type | Value | Description |
 |---|---|---|---|
-| <a id="variable-QUERY_INLINE_MATCHES"></a><code>QUERY_INLINE_MATCHES</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-usize">usize</a></code> | <code class="signature"><span class="mi">16</span></code> | Matching archetypes a <code><a href="query/query.html">query</a></code> stores inline before it touches the heap. <code>A</code> view built per system run (the documented <code>context.view&lt;...&gt;()</code>.<code>for_each</code> idiom, <code>system.h</code>) therefore allocates nothing while it matches at most this many archetypes; beyond that the first refresh of each new <code><a href="query/query.html">query</a></code> allocates once. |
+| <a id="variable-QUERY_INLINE_MATCHES"></a><code>QUERY_INLINE_MATCHES</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-usize">usize</a></code> | <code class="signature"><span class="mi">16</span></code> | Matching archetypes a <code><a href="query/query.html">query</a></code> stores inline before it touches the heap. A view built per system run (the documented <code>context.view&lt;...&gt;()</code>.<code>for_each</code> idiom, <code>system.h</code>) therefore allocates nothing while it matches at most this many archetypes; beyond that the first refresh of each new <code><a href="query/query.html">query</a></code> allocates once. |
 
 ## Functions
 

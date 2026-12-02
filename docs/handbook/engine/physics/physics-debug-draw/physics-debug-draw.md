@@ -55,7 +55,7 @@ class CONJURE_API physics_debug_draw
     <span class="k">const</span> <a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a> &amp;to,
     <a href="../../core/types.html#symbol-u32">u32</a> rgba) = <span class="mi">0</span>;</code></pre></div>
 
-<p><code>A</code> world-space line segment.</p>
+<p>A world-space line segment.</p>
 
 #### `text` {#function-text}
 
@@ -65,7 +65,7 @@ class CONJURE_API physics_debug_draw
     <a href="../../core/types.html#symbol-u32">u32</a> rgba,
     <a href="../../core/types.html#symbol-f32">f32</a> height);</code></pre></div>
 
-<p><code>A</code> world-space label of the given height in metres. The default implementation draws nothing.</p>
+<p>A world-space label of the given height in metres. The default implementation draws nothing.</p>
 
 #### `triangle` {#function-triangle}
 
@@ -75,7 +75,7 @@ class CONJURE_API physics_debug_draw
     <span class="k">const</span> <a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a> &amp;c,
     <a href="../../core/types.html#symbol-u32">u32</a> rgba) = <span class="mi">0</span>;</code></pre></div>
 
-<p><code>A</code> world-space filled triangle.</p>
+<p>A world-space filled triangle.</p>
 
 <!-- doc-content:notes:start -->
 

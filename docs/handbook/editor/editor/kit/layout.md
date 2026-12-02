@@ -2,7 +2,7 @@
 kind: header
 ---
 
-[Editor](../../../editor.md) → [User Interface](../../user-interface.md)
+[Editor](../../../editor.md) → [Widget Kit](../../widget-kit.md)
 
 # layout.h
 <!-- doc-template:header -->
@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/kit/layout.h` |
 | API ↗ | [The editor](../../../../api/editor/index.md) |
 
-<p>The kit&#x27;s pure layout core (graft 3): the rectangle every kit signature uses, and a row of slots arranged along one axis with no ImGui, so rows, strips and table columns are measured and placed the same way in tests and in the editor. <code>A</code> slot is <code>FIXED</code> (its size), <code>FILL</code> (a share of what the fixed slots and gaps leave, by weight) or <code>FIT</code> (its measured content, which a <code>FILL</code> never takes from). Gaps go between slots, padding before the first and after the last.</p>
+<p>The kit&#x27;s pure layout core: the rectangle every kit signature uses, and a row of slots arranged along one axis with no ImGui, so rows, strips and table columns are measured and placed the same way in tests and in the editor. A slot is <code>FIXED</code> (its size), <code>FILL</code> (a share of what the fixed slots and gaps leave, by weight) or <code>FIT</code> (its measured content, which a <code>FILL</code> never takes from). Gaps go between slots, padding before the first and after the last.</p>
 
 ## Structs
 
@@ -26,7 +26,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`kit::row_layout`](layout/kit-row-layout.md) | <code>A</code> row of slots along one axis with a gap between neighbours and padding at both ends. |
+| [`kit::row_layout`](layout/kit-row-layout.md) | A row of slots along one axis with a gap between neighbours and padding at both ends. |
 
 ## Enumerations
 

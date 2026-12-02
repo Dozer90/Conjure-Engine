@@ -95,7 +95,7 @@ class CONJURE_API engine_subsystem
 <div class="function-declaration" id="function-startup-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; startup(
     <a href="../engine-context/engine-context.html">engine_context</a> &amp;context) = <span class="mi">0</span>;</code></pre></div>
 
-<p>Startup step of this subsystem (3.4). Creates the module object, publishes its pointer in the context. On failure the already-started subsystems are shut down in reverse by the application.</p>
+<p>Startup step of this subsystem. Creates the module object, publishes its pointer in the context. On failure the already-started subsystems are shut down in reverse by the application.</p>
 
 <!-- doc-content:notes:start -->
 

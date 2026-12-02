@@ -85,7 +85,7 @@ class CONJURE_API check_registry
 
 <div class="function-declaration" id="function-records-1"><pre><code>[[<span class="na">nodiscard</span>]] std::vector&lt;<a href="diagnostics-check-record.html">check_record</a>&gt; records() <span class="k">const</span>;</code></pre></div>
 
-<p><code>A</code> copy of every record in report order.</p>
+<p>A copy of every record in report order.</p>
 
 #### `report` {#function-report}
 

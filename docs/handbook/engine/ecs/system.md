@@ -74,7 +74,7 @@ CONJURE_ENUM_FLAGS(system_flags)
     <a href="system-phase.html#symbol-system-phase">system_phase</a> target,
     std::function&lt;<span class="k">void</span>(<a href="system/system-context.html">system_context</a> &amp;context)&gt; run);</code></pre></div>
 
-<p><code>A</code> <code><a href="system/system-desc.html">system_desc</a></code> whose reads/writes derive from the pack (const <code>T</code> read, <code>T</code> write, <code>maybe&lt;T&gt;</code> by constness) so the common one-view system declares nothing by hand. The pack is resolved against the world&#x27;s registry when the system is added; a type that is not registered yet is left out and joins the access set once it is (the scheduler resolves again when the registry has grown).</p>
+<p>A <code><a href="system/system-desc.html">system_desc</a></code> whose reads/writes derive from the pack (const T read, T write, <code>maybe&lt;T&gt;</code> by constness) so the common one-view system declares nothing by hand. The pack is resolved against the world&#x27;s registry when the system is added; a type that is not registered yet is left out and joins the access set once it is (the scheduler resolves again when the registry has grown).</p>
 
 #### `parallel_for_each_chunk` {#function-parallel-for-each-chunk}
 

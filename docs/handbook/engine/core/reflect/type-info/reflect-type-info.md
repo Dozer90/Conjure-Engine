@@ -62,7 +62,7 @@ struct CONJURE_API type_info
 
 <div class="function-declaration" id="function-layout-hash-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../types.html#symbol-u64">u64</a> layout_hash() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>FNV-1a 64 over (name, kind, offset, size) of every field in order: the UTF-8 bytes of the name, the kind as one <code><a href="../../types.html#symbol-byte">byte</a></code>, then offset and size as little-endian <code><a href="../../types.html#symbol-u32">u32</a></code>. Starts from the FNV offset basis and ignores the type name, so two types with the same fields hash alike. Mirrored by the <code>C</code># side.</p>
+<p>FNV-1a 64 over (name, kind, offset, size) of every field in order: the UTF-8 bytes of the name, the kind as one <code><a href="../../types.html#symbol-byte">byte</a></code>, then offset and size as little-endian <code><a href="../../types.html#symbol-u32">u32</a></code>. Starts from the FNV offset basis and ignores the type name, so two types with the same fields hash alike. Mirrored by the C# side.</p>
 
 <!-- doc-content:notes:start -->
 

@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/gizmo_controller.h` |
 | API ↗ | [The workspace UI](../../../../api/editor/workspace-ui.md) |
 
-<p>Transform gizmos over ImGuizmo: the first manipulated frame opens a transaction and caches the selected entities&#x27; world matrices; every frame with a delta dispatches <code>component.set_many</code> on the local transforms (through the parents&#x27; inverse world matrices, pivoting at the centroid) with the drag session as coalesce key; the release ends the transaction. Descendants of selected entities follow their ancestor instead of receiving the delta themselves. <code>A</code> drag keeps the operation it began with; a tool chosen meanwhile applies from the next drag.</p>
+<p>Transform gizmos over ImGuizmo: the first manipulated frame opens a transaction and caches the selected entities&#x27; world matrices; every frame with a delta dispatches <code>component.set_many</code> on the local transforms (through the parents&#x27; inverse world matrices, pivoting at the centroid) with the drag session as coalesce key; the release ends the transaction. Descendants of selected entities follow their ancestor instead of receiving the delta themselves. A drag keeps the operation it began with; a tool chosen meanwhile applies from the next drag.</p>
 
 ## Structs
 
@@ -37,7 +37,7 @@ enum class gizmo_axis : u8 {
 };
 ```
 
-<code>A</code> world axis: of the gizmo&#x27;s handles, and of the Scene view&#x27;s view-axes disc.
+A world axis: of the gizmo&#x27;s handles, and of the Scene view&#x27;s view-axes disc.
 
 ### `ui::gizmo_operation` {#symbol-ui-gizmo-operation}
 
@@ -63,7 +63,7 @@ enum class gizmo_space : u8 {
 
 | Name | Type | Value | Description |
 |---|---|---|---|
-| <a id="variable-ui::GIZMO_HOVER_MIX"></a><code>ui::GIZMO_HOVER_MIX</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">0.45</span>f</code> | How far a gizmo handle of an axis moves from its axis colour towards white while it is under the pointer or dragged in an edit (04b 3.16.12): far enough to show at a glance, near enough to stay that axis&#x27;s colour. |
+| <a id="variable-ui::GIZMO_HOVER_MIX"></a><code>ui::GIZMO_HOVER_MIX</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">0.45</span>f</code> | How far a gizmo handle of an axis moves from its axis colour towards white while it is under the pointer or dragged in an edit: far enough to show at a glance, near enough to stay that axis&#x27;s colour. |
 
 ## Functions
 
@@ -73,13 +73,13 @@ enum class gizmo_space : u8 {
 
 <div class="function-declaration" id="function-ui-gizmo-axis-colour-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../theme/theme-colour.html">theme_colour</a> gizmo_axis_colour(<a href="gizmo-controller.html#symbol-ui-gizmo-axis">gizmo_axis</a> axis) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>An axis&#x27;s colour: the current kit context&#x27;s <code>AXIS_X</code>, <code>AXIS_Y</code> or <code>AXIS_Z</code> token, or the kit&#x27;s fixed constant of that token without one (the same in every theme, 04b 3.16.2).</p>
+<p>An axis&#x27;s colour: the current kit context&#x27;s <code>AXIS_X</code>, <code>AXIS_Y</code> or <code>AXIS_Z</code> token, or the kit&#x27;s fixed constant of that token without one (the same in every theme).</p>
 
 #### `ui::gizmo_hover_colour` {#function-ui-gizmo-hover-colour}
 
 <div class="function-declaration" id="function-ui-gizmo-hover-colour-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../theme/theme-colour.html">theme_colour</a> gizmo_hover_colour(<a href="gizmo-controller.html#symbol-ui-gizmo-axis">gizmo_axis</a> axis) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The colour a handle of an axis takes under the pointer and while dragged in an edit: its axis colour mixed <code>GIZMO_HOVER_MIX</code> towards white, opaque. One colour served every axis before, the accent, which is the <code>Z</code> axis&#x27;s blue in Midnight, so a hovered <code>X</code> or <code>Y</code> handle read as <code>Z</code> (04b 3.16.12).</p>
+<p>The colour a handle of an axis takes under the pointer and while dragged in an edit: its axis colour mixed <code>GIZMO_HOVER_MIX</code> towards white, opaque. One colour served every axis before, the accent, which is the Z axis&#x27;s blue in Midnight, so a hovered X or Y handle read as Z.</p>
 
 #### `ui::to_string` {#function-ui-to-string}
 

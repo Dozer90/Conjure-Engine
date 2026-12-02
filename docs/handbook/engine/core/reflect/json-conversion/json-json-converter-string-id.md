@@ -37,7 +37,7 @@ template <> struct CONJURE_API json_converter<string_id>
 <div class="function-declaration" id="function-from-json-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../result/result.html">result</a>&lt;<a href="../../string-id/string-id.html">string_id</a>&gt; from_json(
     <span class="k">const</span> <a href="../../json/value/json-value.html">value</a> &amp;source);</code></pre></div>
 
-<p><code>A</code> string is the name (&quot;#&quot; + 16 hex digits is a raw hash); an unsigned number is the hash.</p>
+<p>A string is the name (&quot;#&quot; + 16 hex digits is a raw hash); an unsigned number is the hash.</p>
 
 <!-- doc-content:notes:start -->
 

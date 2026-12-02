@@ -227,7 +227,7 @@ An unsigned integer type other than bool: what the alignment and power-of-two he
 <div class="function-declaration" id="function-wrap-angle-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">inline</span> <a href="../types.html#symbol-f32">f32</a> wrap_angle(
     <a href="../types.html#symbol-f32">f32</a> angleRadians) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Wraps an angle in radians into the half-open range [-<code>PI</code>, <code>PI</code>).</p>
+<p>Wraps an angle in radians into the half-open range [-PI, <code>PI</code>).</p>
 
 <!-- doc-content:notes:start -->
 

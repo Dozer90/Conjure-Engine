@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/selection_set.h` |
 | API ↗ | [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md) |
 
-<p>The selection: <code>UI</code> state, never undoable. <code>A</code> sorted guid list plus a dense bit set by entity index so the hierarchy panel asks &quot;is this row selected&quot; in <code>O(1)</code>, and the primary (active) entity: the one named last, as the inspector and the hierarchy&#x27;s &quot;Add&quot; parent use it.</p>
+<p>The selection: UI state, never undoable. A sorted guid list plus a dense bit set by entity index so the hierarchy panel asks &quot;is this row selected&quot; in <code>O(1)</code>, and the primary (active) entity: the one named last, as the inspector and the hierarchy&#x27;s &quot;Add&quot; parent use it.</p>
 
 
 

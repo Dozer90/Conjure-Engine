@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/core/containers/small_vector.h` |
 | API ↗ | [Containers](../../../../api/core/containers.md) |
 
-<p><code><a href="small-vector/small-vector.html">small_vector</a></code>: a <code>std::vector</code> with inline storage for the first <code>N</code> elements.</p>
+<p><code><a href="small-vector/small-vector.html">small_vector</a></code>: a <code>std::vector</code> with inline storage for the first N elements.</p>
 
 
 
@@ -105,7 +105,7 @@ union inline_storage {
 };
 ```
 
-Raw inline storage. <code>A</code> union keeps the natural alignment of <code>T</code> without an alignas specifier and never constructs the elements itself.
+Raw inline storage. A union keeps the natural alignment of T without an alignas specifier and never constructs the elements itself.
 
 ## Functions
 

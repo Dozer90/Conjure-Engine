@@ -259,8 +259,8 @@ def plan(root, originals, index, legacy):
                         + cell(docs_render.prose(model.purpose(model.header), page, model)) + " | "
                         + "<br>".join(provides) + " |")
         values = {"title": component.title, "breadcrumbs": docs_render.link(page, Path("handbook/editor.md"),
-            "Editor"), "namespace": "conjure::editor", "include_path": "engine/include/conjure/editor",
-            "source_path": "engine/src/editor", "headers": "\n".join(rows),
+            "Editor"), "namespace": component.namespace, "include_path": component.include_path,
+            "source_path": component.source_path, "headers": "\n".join(rows),
             "ownership_row": "| Implementation | " + ", ".join("`" + item + "`" for item in component.libraries)
                 + " |\n", "purpose": authored("purpose", notes.get("purpose", component.description), legacy)}
         for name in ("breakdown", "threading", "extensions", "testing"):
@@ -310,7 +310,8 @@ def plan(root, originals, index, legacy):
             values.update(title="Editor Architecture", overview_kind="application", overview_type="Application",
                           headers="", dependency_graph="",
                           ownership_row="| Executable | `conjure_editor` |\n"
-                                        "| Libraries | `conjure::editor_core`, `conjure::editor_ui` |\n")
+                                        "| Libraries | `conjure::editor_core`, `conjure::editor_kit`, "
+                                        "`conjure::editor_kit_hooks`, `conjure::editor_ui` |\n")
         if not regions["testing"].strip():
             values["testing"] = authored("testing", "Header compilation checks and the module suite:\n\n"
                 "```bash\npython tools/build.py --target conjure_header_check\n"

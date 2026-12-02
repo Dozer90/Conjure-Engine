@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/platform/log_category.h` |
 | API ↗ | [Platform: windows, input and events](../../../api/platform/index.md) |
 
-<p>The platform module&#x27;s log category (&quot;platform&quot;), defined in engine/src/platform/<code>platform.cpp</code>. Every message of the window, input and backend code goes through it, including the text of every <code>GLFW</code> error callback.</p>
+<p>The platform module&#x27;s log category (&quot;platform&quot;), defined in engine/src/platform/platform.cpp. Every message of the window, input and backend code goes through it, including the text of every <code>GLFW</code> error callback.</p>
 
 ## Macros
 

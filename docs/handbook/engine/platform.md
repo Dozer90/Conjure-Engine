@@ -40,7 +40,7 @@ rendering and application behaviour consume its interfaces. For application setu
 | [input.h](platform/input.md) | The backend-independent <code><a href="platform/input/input.html">input</a></code> accumulator. | [`input`](platform/input/input.md)<br>[`input_stats`](platform/input/input-stats.md) |
 | [input_state.h](platform/input-state.md) | Everything a frame may ask about input. | [`gamepad_state`](platform/input-state/gamepad-state.md)<br>[`input_state`](platform/input-state/input-state.md)<br>[`key_bitset`](platform/input-state/key-bitset.md) |
 | [key.h](platform/key.md) | Keyboard keys and modifier flags. |  |
-| [log_category.h](platform/log-category.md) | The platform module&#x27;s log category (&quot;platform&quot;), defined in engine/src/platform/<code>platform.cpp</code>. |  |
+| [log_category.h](platform/log-category.md) | The platform module&#x27;s log category (&quot;platform&quot;), defined in engine/src/platform/platform.cpp. |  |
 | [monitor.h](platform/monitor.md) | Monitors as <code>window::monitors()</code> reports them. | [`monitor_info`](platform/monitor/monitor-info.md)<br>[`video_mode`](platform/monitor/video-mode.md) |
 | [mouse_button.h](platform/mouse-button.md) | Mouse buttons: <code>GLFW_MOUSE_BUTTON_</code>* numbering, eight buttons. |  |
 | [native_handle.h](platform/native-handle.md) | Opaque per-OS window handles for the rhi: the <code>D3D12</code> swapchain needs the HWND, MoltenVK the NSWindow. | [`native_window_handle`](platform/native-handle/native-window-handle.md) |

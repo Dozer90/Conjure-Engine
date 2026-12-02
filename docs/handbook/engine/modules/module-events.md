@@ -17,10 +17,10 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`module_load_failed_event`](module-events/module-load-failed-event.md) | <code>A</code> load attempt failed and applied nothing; the error is also <code>module_registry::last_error()</code>. |
-| [`module_loaded_event`](module-events/module-loaded-event.md) | <code>A</code> module is <code>LOADED</code>: every consumer attached and onActivated ran. |
-| [`module_unloaded_event`](module-events/module-unloaded-event.md) | <code>A</code> module is <code>UNLOADED</code> and its id is stale; the name is kept for listeners that key by name. |
-| [`module_unloading_event`](module-events/module-unloading-event.md) | <code>A</code> module is about to detach. <code>reloading</code> is <code>true</code> during a reload cascade, when the module comes back under the same id. |
+| [`module_load_failed_event`](module-events/module-load-failed-event.md) | A load attempt failed and applied nothing; the error is also <code>module_registry::last_error()</code>. |
+| [`module_loaded_event`](module-events/module-loaded-event.md) | A module is <code>LOADED</code>: every consumer attached and onActivated ran. |
+| [`module_unloaded_event`](module-events/module-unloaded-event.md) | A module is <code>UNLOADED</code> and its id is stale; the name is kept for listeners that key by name. |
+| [`module_unloading_event`](module-events/module-unloading-event.md) | A module is about to detach. <code>reloading</code> is <code>true</code> during a reload cascade, when the module comes back under the same id. |
 
 <!-- doc-content:notes:start -->
 

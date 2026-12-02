@@ -19,7 +19,7 @@ kind: header
 |---|---|
 | [`reflect::detail::std_array_traits`](field-info/reflect-detail-std-array-traits.md) |  |
 | [`reflect::detail::std_array_traits<std::array<ElementType, N>>`](field-info/reflect-detail-std-array-traits-std-array-elementtype-n.md) |  |
-| [`reflect::enum_info`](field-info/reflect-enum-info.md) | <code>A</code> reflected enumeration: its enumerators by name and value plus the storage width. |
+| [`reflect::enum_info`](field-info/reflect-enum-info.md) | A reflected enumeration: its enumerators by name and value plus the storage width. |
 | [`reflect::field_attributes`](field-info/reflect-field-attributes.md) | Editor hints attached to a field. Set through the <code>CONJURE_FIELD</code> designated-initialiser list. |
 | [`reflect::field_info`](field-info/reflect-field-info.md) | One reflected member of a struct. |
 | [`reflect::reflect_traits<bool>`](field-info/reflect-reflect-traits-bool.md) |  |
@@ -126,7 +126,7 @@ True when <code><a href="field-info/reflect-reflect-traits-bool.html">reflect_tr
 template <typename T> concept reflectable = has_kind_override<T> || has_reflect_kind<T> || (std_array<T> && (has_kind_override<typename detail::std_array_traits<std::remove_cvref_t<T>>::element_type> || has_reflect_kind<typename detail::std_array_traits<std::remove_cvref_t<T>>::element_type>));
 ```
 
-True when <code>T</code> has a field kind: a kind override, a built-in or macro-described kind, or a <code>std::array</code> of such a type (arrays of arrays are not reflectable).
+True when T has a field kind: a kind override, a built-in or macro-described kind, or a <code>std::array</code> of such a type (arrays of arrays are not reflectable).
 
 ### `reflect::std_array` {#symbol-reflect-std-array}
 
@@ -202,7 +202,7 @@ struct type_info;
 
 <div class="function-declaration" id="function-reflect-kind-of-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> T&gt; [[<span class="na">nodiscard</span>]] <span class="k">constexpr</span> <a href="field-info.html#symbol-reflect-field-kind">field_kind</a> kind_of() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The field kind of <code>T</code>, decided at compile time. Fails to compile with a message naming the problem when <code>T</code> is not reflectable.</p>
+<p>The field kind of T, decided at compile time. Fails to compile with a message naming the problem when T is not reflectable.</p>
 
 #### `reflect::kind_size` {#function-reflect-kind-size}
 

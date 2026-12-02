@@ -64,7 +64,7 @@ class CONJURE_API selection_set
 <div class="function-declaration" id="function-add-1"><pre><code><span class="k">void</span> add(
     std::span&lt;<span class="k">const</span> <a href="../../../engine/core/uuid/uuid.html">core::uuid</a>&gt; guids);</code></pre></div>
 
-<p>Adds guids; the last non-<code>null</code> one (also one already selected) becomes the primary. Emits <code>on_changed</code> when anything new was added or the primary changed.</p>
+<p>Adds guids; the last non-null one (also one already selected) becomes the primary. Emits <code>on_changed</code> when anything new was added or the primary changed.</p>
 
 #### `clear` {#function-clear}
 
@@ -96,7 +96,7 @@ class CONJURE_API selection_set
 
 <div class="function-declaration" id="function-lookups-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u64">u64</a> lookups() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>How many times <code><a href="#function-contains-1">contains</a>()</code> has answered, either form, since the set was made: what the budget tests of the panels that ask it per row check (04b 3.16.10: a frame&#x27;s count must not grow with the entities).</p>
+<p>How many times <code><a href="#function-contains-1">contains</a>()</code> has answered, either form, since the set was made: what the budget tests of the panels that ask it per row check (a frame&#x27;s count must not grow with the entities).</p>
 
 #### `on_changed` {#function-on-changed}
 
@@ -127,7 +127,7 @@ class CONJURE_API selection_set
 <div class="function-declaration" id="function-set-1"><pre><code><span class="k">void</span> set(
     std::span&lt;<span class="k">const</span> <a href="../../../engine/core/uuid/uuid.html">core::uuid</a>&gt; guids);</code></pre></div>
 
-<p>Replaces the selection. Duplicates and <code>null</code> guids are dropped; the last non-<code>null</code> guid in the caller&#x27;s order becomes the primary. Emits <code>on_changed</code> when the resulting set or the primary differs from the current one.</p>
+<p>Replaces the selection. Duplicates and <code>null</code> guids are dropped; the last non-null guid in the caller&#x27;s order becomes the primary. Emits <code>on_changed</code> when the resulting set or the primary differs from the current one.</p>
 
 #### `size` {#function-size}
 

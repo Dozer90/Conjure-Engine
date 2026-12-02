@@ -20,7 +20,7 @@ kind: header
 | [`debug_draw::text_record`](debug-draw/debug-draw-text-record.md) | One text call: where it is anchored, how it is drawn and where its bytes are in its arena. |
 | [`debug_draw::timed_entry`](debug-draw/debug-draw-timed-entry.md) |  |
 | [`debug_draw_stats`](debug-draw/debug-draw-stats.md) | What a <code><a href="debug-draw/debug-draw.html">debug_draw</a></code> did with its text, and the size of its last append. The text counters are cumulative over the drawer&#x27;s life. |
-| [`debug_text_view`](debug-draw/debug-text-view.md) | The camera debug text faces, built by the engine&#x27;s extraction from the main camera each frame. <code>A</code> <code>viewportHeightPixels</code> that is not a positive finite number means there is no view: the text queued for this frame is dropped and counted, and the timed text waits for an append that has a view. |
+| [`debug_text_view`](debug-draw/debug-text-view.md) | The camera debug text faces, built by the engine&#x27;s extraction from the main camera each frame. A <code>viewportHeightPixels</code> that is not a positive finite number means there is no view: the text queued for this frame is dropped and counted, and the timed text waits for an append that has a view. |
 | [`debug_vertex`](debug-draw/debug-vertex.md) | One line vertex as the GPU consumes it (<code>gpu_debug_vertex</code>): position and an RGBA8 colour. |
 
 ## Classes
@@ -41,13 +41,13 @@ enum class debug_depth : u8 {
 };
 ```
 
-How a debug line meets the scene: hidden behind geometry (<code>TESTED</code>) or drawn on top (<code>OVERLAY</code>). <code>A</code> typed argument, so it can never be confused with the facade&#x27;s duration in the same position.
+How a debug line meets the scene: hidden behind geometry (<code>TESTED</code>) or drawn on top (<code>OVERLAY</code>). A typed argument, so it can never be confused with the facade&#x27;s duration in the same position.
 
 ## Constants
 
 | Name | Type | Value | Description |
 |---|---|---|---|
-| <a id="variable-DEBUG_TEXT_PIXEL_HEIGHT"></a><code>DEBUG_TEXT_PIXEL_HEIGHT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">14.0</span>f</code> | Cap height of debug text in framebuffer pixels at <code>UI</code> scale 1 (14 px at 100 %, 21 px at 150 %). |
+| <a id="variable-DEBUG_TEXT_PIXEL_HEIGHT"></a><code>DEBUG_TEXT_PIXEL_HEIGHT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">14.0</span>f</code> | Cap height of debug text in framebuffer pixels at UI scale 1 (14 px at 100 %, 21 px at 150 %). |
 | <a id="variable-MAX_DEBUG_TEXT_ARENA_BYTES"></a><code>MAX_DEBUG_TEXT_ARENA_BYTES</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">64</span> * <span class="mi">1024</span></code> | Bytes of queued debug text (this frame&#x27;s and the timed text together) a <code><a href="debug-draw/debug-draw.html">debug_draw</a></code> holds at most; a call that would go over it is dropped and counted. |
 | <a id="variable-MAX_DEBUG_TEXT_BYTES"></a><code>MAX_DEBUG_TEXT_BYTES</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">1024</span></code> | Bytes of UTF-8 one <code>debug_draw::text</code> call keeps; longer text is cut at a code point and counted. |
 

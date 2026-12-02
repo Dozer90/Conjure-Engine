@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/core/bit_vector.h` |
 | API ↗ | [Strings and identifiers](../../../api/core/strings-and-identifiers.md) |
 
-<p><code>A</code> dynamically sized set of bits packed into 64-bit words. Used for component masks, free-slot tracking and dirty flags. Bits past <code>size()</code> are always zero, so whole-word operations (count, any, equality, bitwise ops) need no masking at the call site. <code>A</code> moved-from <code><a href="bit-vector/bit-vector.html">bit_vector</a></code> is empty (size 0, no words) and fully reusable. Not thread-safe.</p>
+<p>A dynamically sized set of bits packed into 64-bit words. Used for component masks, free-slot tracking and dirty flags. Bits past <code>size()</code> are always zero, so whole-word operations (count, any, equality, bitwise ops) need no masking at the call site. A moved-from <code><a href="bit-vector/bit-vector.html">bit_vector</a></code> is empty (size 0, no words) and fully reusable. Not thread-safe.</p>
 
 
 
@@ -19,8 +19,8 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`bit_vector`](bit-vector/bit-vector.md) | <code>A</code> dynamically sized set of bits packed into 64-bit words. Used for component masks, free-slot tracking and dirty flags. Bits past <code>size()</code> are always zero, so whole-word operations (count, any, equality, bitwise ops) need no masking at the call site. <code>A</code> moved-from <code><a href="bit-vector/bit-vector.html">bit_vector</a></code> is empty (size 0, no words) and fully reusable. Not thread-safe. |
-| [`bit_vector::set_bit_iterator`](bit-vector/bit-vector-set-bit-iterator.md) | Forward iterator over the indices of the set bits, ascending. Dereferencing yields the index by value, so it models <code>std::forward_iterator</code> (<code>C</code>++20) but only the legacy input iterator category, exactly like <code>std::ranges::iota_view</code>&#x27;s iterator. |
+| [`bit_vector`](bit-vector/bit-vector.md) | A dynamically sized set of bits packed into 64-bit words. Used for component masks, free-slot tracking and dirty flags. Bits past <code>size()</code> are always zero, so whole-word operations (count, any, equality, bitwise ops) need no masking at the call site. A moved-from <code><a href="bit-vector/bit-vector.html">bit_vector</a></code> is empty (size 0, no words) and fully reusable. Not thread-safe. |
+| [`bit_vector::set_bit_iterator`](bit-vector/bit-vector-set-bit-iterator.md) | Forward iterator over the indices of the set bits, ascending. Dereferencing yields the index by value, so it models <code>std::forward_iterator</code> (C++20) but only the legacy input iterator category, exactly like <code>std::ranges::iota_view</code>&#x27;s iterator. |
 | [`bit_vector::set_bit_range`](bit-vector/bit-vector-set-bit-range.md) | Range over the set bits: for (<code><a href="types.html#symbol-usize">usize</a></code> index: <code>bits.set_bits()</code>) { ... }. Its iterators refer to the <code><a href="bit-vector/bit-vector.html">bit_vector</a></code>, not to the range object, so it is a borrowed range and <code>std::ranges</code> algorithms may take it by value: <code>std::ranges::find(bits.set_bits(), 7)</code>. |
 
 ## Type Aliases

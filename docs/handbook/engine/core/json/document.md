@@ -24,7 +24,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`json::document`](document/json-document.md) | An owning, mutable JSON document. |
-| [`json::init_value`](document/json-init-value.md) | One argument of the <code>object()</code>/<code>array()</code> builders. Implicitly constructed from every scalar type the mutation API accepts, from a document (copied or moved) and from a value (copied). <code>A</code> <code>null</code> <code>C</code> string becomes JSON <code>null</code>, as in the mutation API. Intended only as a builder argument; do not store it. |
+| [`json::init_value`](document/json-init-value.md) | One argument of the <code>object()</code>/array() builders. Implicitly constructed from every scalar type the mutation API accepts, from a document (copied or moved) and from a value (copied). A <code>null</code> C string becomes JSON <code>null</code>, as in the mutation API. Intended only as a builder argument; do not store it. |
 
 ## Type Aliases
 

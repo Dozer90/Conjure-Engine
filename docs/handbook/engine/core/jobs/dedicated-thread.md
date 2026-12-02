@@ -19,7 +19,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`jobs::dedicated_thread`](dedicated-thread/jobs-dedicated-thread.md) | <code>A</code> named, long-running thread outside the worker pool (file watchers, process pipe readers, audio streaming). The body receives a stop token; destruction requests a stop and joins. Move-only. |
+| [`jobs::dedicated_thread`](dedicated-thread/jobs-dedicated-thread.md) | A named, long-running thread outside the worker pool (file watchers, process pipe readers, audio streaming). The body receives a stop token; destruction requests a stop and joins. Move-only. |
 
 <!-- doc-content:notes:start -->
 

@@ -19,7 +19,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`compiled_schema`](schema-validator/compiled-schema.md) | <code>A</code> parsed and checked schema. |
+| [`compiled_schema`](schema-validator/compiled-schema.md) | A parsed and checked schema. |
 
 ## Functions
 

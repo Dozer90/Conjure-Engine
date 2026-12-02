@@ -2,7 +2,7 @@
 kind: struct
 ---
 
-[Editor](../../../../editor.md) → [User Interface](../../../user-interface.md) → [catalogue.h](../catalogue.md)
+[Editor](../../../../editor.md) → [Widget Kit](../../../widget-kit.md) → [catalogue.h](../catalogue.md)
 
 # kit::item_desc
 <!-- doc-template:type -->

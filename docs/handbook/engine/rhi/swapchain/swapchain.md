@@ -79,7 +79,7 @@ class CONJURE_API swapchain
 
 <div class="function-declaration" id="function-buffer-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> buffer_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Number of back buffers that exist right now: <code><a href="#function-back-buffer-1">back_buffer</a>(i)</code> is non-<code>null</code> exactly for i &lt; <code><a href="#function-buffer-count-1">buffer_count</a>()</code>. Equals <code><a href="#function-desc-1">desc</a>()</code>.<code>bufferCount</code> except after a failed <code><a href="#function-resize-1">resize</a>()</code>.</p>
+<p>Number of back buffers that exist right now: <code><a href="#function-back-buffer-1">back_buffer</a>(i)</code> is non-null exactly for i &lt; <code><a href="#function-buffer-count-1">buffer_count</a>()</code>. Equals <code><a href="#function-desc-1">desc</a>()</code>.<code>bufferCount</code> except after a failed <code><a href="#function-resize-1">resize</a>()</code>.</p>
 
 #### `create` {#function-create}
 

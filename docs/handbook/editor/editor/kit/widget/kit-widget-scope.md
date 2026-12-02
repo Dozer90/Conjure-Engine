@@ -2,7 +2,7 @@
 kind: class
 ---
 
-[Editor](../../../../editor.md) → [User Interface](../../../user-interface.md) → [widget.h](../widget.md)
+[Editor](../../../../editor.md) → [Widget Kit](../../../widget-kit.md) → [widget.h](../widget.md)
 
 # kit::widget_scope
 <!-- doc-template:type -->
@@ -30,11 +30,11 @@ class CONJURE_API widget_scope final
 <tr><td>public</td><td><code class="signature">widget_scope(
     std::string_view key,
     <span class="k">const</span> <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;size,
-    <span class="k">const</span> <a href="kit-widget-options.html">widget_options</a> &amp;options = {});</code></td><td><code>A</code> widget of <code>size</code> at the current layout position, or where the current <code><a href="kit-layout-host.html">layout_host</a></code> places it; the layout advances past it.</td></tr>
+    <span class="k">const</span> <a href="kit-widget-options.html">widget_options</a> &amp;options = {});</code></td><td>A widget of <code>size</code> at the current layout position, or where the current <code><a href="kit-layout-host.html">layout_host</a></code> places it; the layout advances past it.</td></tr>
 <tr><td>public</td><td><code class="signature">widget_scope(
     std::string_view key,
     <span class="k">const</span> <a href="../layout/kit-rect.html">rect</a> &amp;bounds,
-    <span class="k">const</span> <a href="kit-widget-options.html">widget_options</a> &amp;options = {});</code></td><td><code>A</code> widget at an explicit rectangle (from a <code><a href="../layout/kit-row-layout.html">row_layout</a></code> arrangement); the layout cursor ends below it.</td></tr>
+    <span class="k">const</span> <a href="kit-widget-options.html">widget_options</a> &amp;options = {});</code></td><td>A widget at an explicit rectangle (from a <code><a href="../layout/kit-row-layout.html">row_layout</a></code> arrangement); the layout cursor ends below it.</td></tr>
 </tbody>
 </table>
 
@@ -92,7 +92,7 @@ class CONJURE_API widget_scope final
 
 <div class="function-declaration" id="function-disabled-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> disabled() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True inside an enabled <code><a href="kit-disabled-scope.html">disabled_scope</a></code>. <code>A</code> disabled widget is never hovered, held or pressed, neither by the mouse nor by keyboard navigation (Space, Enter) or <code>ImGui::ActivateItemByID</code>.</p>
+<p>True inside an enabled <code><a href="kit-disabled-scope.html">disabled_scope</a></code>. A disabled widget is never hovered, held or pressed, neither by the mouse nor by keyboard navigation (Space, Enter) or <code>ImGui::ActivateItemByID</code>.</p>
 
 #### `focused` {#function-focused}
 
@@ -140,7 +140,7 @@ class CONJURE_API widget_scope final
 
 <div class="function-declaration" id="function-paint-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../paint/kit-painter.html">painter</a> paint() <span class="k">const</span>;</code></pre></div>
 
-<p><code>A</code> painter over the current window&#x27;s draw list whose texts are recorded to this widget.</p>
+<p>A painter over the current window&#x27;s draw list whose texts are recorded to this widget.</p>
 
 #### `pressed` {#function-pressed}
 

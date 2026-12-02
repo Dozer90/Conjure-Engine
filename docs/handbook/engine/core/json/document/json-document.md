@@ -27,7 +27,7 @@ class CONJURE_API document
 <table class="member-table">
 <thead><tr><th>Access</th><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td>public</td><td><code class="signature">document();</code></td><td><code>A</code> document whose root is JSON <code>null</code>. The first <code>set()</code> turns the root into an object, the first <code>push_back()</code> into an array.</td></tr>
+<tr><td>public</td><td><code class="signature">document();</code></td><td>A document whose root is JSON <code>null</code>. The first <code>set()</code> turns the root into an object, the first <code>push_back()</code> into an array.</td></tr>
 <tr><td>public</td><td><code class="signature">document(
     <span class="k">const</span> <a href="json-document.html">document</a> &amp;other);</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">document(
@@ -63,7 +63,7 @@ class CONJURE_API document
 
 <div class="function-declaration" id="function-array-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="json-document.html">document</a> array();</code></pre></div>
 
-<p><code>A</code> document whose root is an empty array.</p>
+<p>A document whose root is an empty array.</p>
 
 #### `at_pointer` {#function-at-pointer}
 
@@ -95,7 +95,7 @@ class CONJURE_API document
 <div class="function-declaration" id="function-from-value-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="json-document.html">document</a> from_value(
     <span class="k">const</span> <a href="../value/json-value.html">value</a> &amp;source);</code></pre></div>
 
-<p><code>A</code> document whose root is a deep copy of <code>source</code> (any node of any document). An invalid source yields a <code>null</code> root.</p>
+<p>A document whose root is a deep copy of <code>source</code> (any node of any document). An invalid source yields a <code>null</code> root.</p>
 
 #### `merge_patch` {#function-merge-patch}
 
@@ -111,7 +111,7 @@ class CONJURE_API document
 
 <div class="function-declaration" id="function-object-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="json-document.html">document</a> object();</code></pre></div>
 
-<p><code>A</code> document whose root is an empty object.</p>
+<p>A document whose root is an empty object.</p>
 
 #### `parse` {#function-parse}
 
@@ -125,14 +125,14 @@ class CONJURE_API document
 <div class="function-declaration" id="function-parse-file-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../result/result.html">result</a>&lt;<a href="json-document.html">document</a>&gt; parse_file(
     <span class="k">const</span> std::filesystem::path &amp;path);</code></pre></div>
 
-<p>Reads a file and parses it. Fails with <code>IO_FAILURE</code> when the path is not a readable regular file and <code>PARSE_FAILURE</code> when its content is not JSON. <code>A</code> leading UTF-8 <code><a href="../../types.html#symbol-byte">byte</a></code> order mark is skipped (as <code>file_system::read_text_file</code> does); <code><a href="#function-parse-1">parse</a>()</code> itself rejects one.</p>
+<p>Reads a file and parses it. Fails with <code>IO_FAILURE</code> when the path is not a readable regular file and <code>PARSE_FAILURE</code> when its content is not JSON. A leading UTF-8 <code><a href="../../types.html#symbol-byte">byte</a></code> order mark is skipped (as <code>file_system::read_text_file</code> does); <code><a href="#function-parse-1">parse</a>()</code> itself rejects one.</p>
 
 #### `push_back` {#function-push-back}
 
 <div class="function-declaration" id="function-push-back-1"><pre><code><span class="k">void</span> push_back(
     <span class="k">bool</span> item);</code></pre></div>
 
-<p>Appends a scalar element. Non-negative integers are stored unsigned, negative ones signed; non-finite reals assert and store <code>null</code>; a <code>null</code> <code>C</code> string stores <code>null</code>.</p>
+<p>Appends a scalar element. Non-negative integers are stored unsigned, negative ones signed; non-finite reals assert and store <code>null</code>; a <code>null</code> C string stores <code>null</code>.</p>
 
 <div class="function-declaration" id="function-push-back-2"><pre><code><span class="k">void</span> push_back(
     <a href="../../types.html#symbol-i32">i32</a> item);</code></pre></div>
@@ -176,7 +176,7 @@ class CONJURE_API document
 
 <div class="function-declaration" id="function-root-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../value/json-value.html">value</a> root() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>A</code> view of the root value. Valid for every document except a moved-from one.</p>
+<p>A view of the root value. Valid for every document except a moved-from one.</p>
 
 #### `set` {#function-set}
 
@@ -184,7 +184,7 @@ class CONJURE_API document
     std::string_view key,
     <span class="k">bool</span> item);</code></pre></div>
 
-<p>Sets member <code>key</code> to a scalar. Non-negative integers are stored unsigned, negative ones signed; non-finite reals assert and store <code>null</code>; a <code>null</code> <code>C</code> string stores <code>null</code>.</p>
+<p>Sets member <code>key</code> to a scalar. Non-negative integers are stored unsigned, negative ones signed; non-finite reals assert and store <code>null</code>; a <code>null</code> C string stores <code>null</code>.</p>
 
 <div class="function-declaration" id="function-set-2"><pre><code><span class="k">void</span> set(
     std::string_view key,

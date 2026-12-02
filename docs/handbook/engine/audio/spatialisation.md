@@ -18,7 +18,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`attenuation_params`](spatialisation/attenuation-params.md) | Distance attenuation of one voice. |
-| [`listener_state`](spatialisation/listener-state.md) | The one listener. Defaults: origin, forward -<code>Z</code>, up +<code>Y</code>, no velocity, gain 1. |
+| [`listener_state`](spatialisation/listener-state.md) | The one listener. Defaults: origin, forward -Z, up +Y, no velocity, gain 1. |
 | [`spatial_result`](spatialisation/spatial-result.md) | What the mixer needs for a spatial voice. |
 
 ## Functions

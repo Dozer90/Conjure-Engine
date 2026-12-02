@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/scripting/native_api.h` |
 | API ↗ | [Hosting, the native API and hot reload](../../../api/scripting/hosting-and-hot-reload.md), [Scripting](../../../api/scripting/index.md) |
 
-<p>The <code>C</code> ABI shared with <code>Conjure.Managed</code>.</p>
+<p>The C ABI shared with <code>Conjure.Managed</code>.</p>
 
 ## Structs
 
@@ -21,7 +21,7 @@ kind: header
 | [`conjure_chunk_view`](native-api/conjure-chunk-view.md) | Columns of one chunk inside a DOD query scope, valid until <code>query_end</code>. |
 | [`conjure_collision_record`](native-api/conjure-collision-record.md) |  |
 | [`conjure_create_request`](native-api/conjure-create-request.md) | One instance to create; filled by native, <code>out_slot</code> written by managed. |
-| [`conjure_frame_block`](native-api/conjure-frame-block.md) | Written once per frame by the engine before <code>FRAME_BEGIN</code> and read directly by Time, Input and Screen in <code>C</code>#. The screen fields are <code>engine::game_screen_of(window)</code> (conjure/engine/<code><a href="../engine/game-screen/game-screen.html">game_screen</a>.h</code>): the framebuffer in pixels (0 x 0 while minimised or without a window), the framebuffer / logical ratio, the OS <code>UI</code> scale of the window&#x27;s monitor, and <code>window_state</code>, a set of the <code>FRAME_WINDOW_</code>* bits of <code>conjure::scripting</code>. |
+| [`conjure_frame_block`](native-api/conjure-frame-block.md) | Written once per frame by the engine before <code>FRAME_BEGIN</code> and read directly by Time, Input and Screen in C#. The screen fields are <code>engine::game_screen_of(window)</code> (conjure/engine/game_screen.h): the framebuffer in pixels (0 x 0 while minimised or without a window), the framebuffer / logical ratio, the OS UI scale of the window&#x27;s monitor, and <code>window_state</code>, a set of the <code>FRAME_WINDOW_</code>* bits of <code>conjure::scripting</code>. |
 | [`conjure_frame_stats_block`](native-api/conjure-frame-stats-block.md) | The last committed <code><a href="../engine/frame-stats/frame-sample.html">engine::frame_sample</a></code>. The <code>managed_</code>* fields are its managed-heap figures (the main thread&#x27;s allocations, the heap size and the collections of that frame), 0 in a frame without a ready script host. |
 | [`conjure_gamepad_state`](native-api/conjure-gamepad-state.md) |  |
 | [`conjure_input_block`](native-api/conjure-input-block.md) |  |
@@ -31,14 +31,14 @@ kind: header
 | [`conjure_mat4`](native-api/conjure-mat4.md) | Column-major 4x4 matrix. |
 | [`conjure_module_record`](native-api/conjure-module-record.md) |  |
 | [`conjure_native_api`](native-api/conjure-native-api.md) | Functions native provides to managed. Every entry defaults to <code>nullptr</code>; the handshake validates the header, and managed throws NotSupportedException for an entry nobody filled. |
-| [`conjure_quat_xyzw`](native-api/conjure-quat-xyzw.md) | <code>A</code> quaternion in explicit x, y, z, w storage order (converted from <code><a href="../core/math/glm-types.html#symbol-quat">math::quat</a></code> by name, /). |
+| [`conjure_quat_xyzw`](native-api/conjure-quat-xyzw.md) | A quaternion in explicit x, y, z, w storage order (converted from <code><a href="../core/math/glm-types.html#symbol-quat">math::quat</a></code> by name, /). |
 | [`conjure_query_scope`](native-api/conjure-query-scope.md) |  |
-| [`conjure_ray_query`](native-api/conjure-ray-query.md) | <code>A</code> ray query; flags is a set of <code><a href="native-api.html#symbol-conjure-query-flags">conjure_query_flags</a></code>, and a bit outside it is refused with <code>INVALID_ARGUMENT</code>. |
+| [`conjure_ray_query`](native-api/conjure-ray-query.md) | A ray query; flags is a set of <code><a href="native-api.html#symbol-conjure-query-flags">conjure_query_flags</a></code>, and a bit outside it is refused with <code>INVALID_ARGUMENT</code>. |
 | [`conjure_raycast_hit`](native-api/conjure-raycast-hit.md) | One query hit; <code>is_trigger</code> is 1 when the body hit is a trigger volume (hit only with <code>INCLUDE_TRIGGERS</code>). |
 | [`conjure_script_class_desc`](native-api/conjure-script-class-desc.md) |  |
 | [`conjure_script_field_desc`](native-api/conjure-script-field-desc.md) | One serialised field of a script class. <code>meta_json</code> is {&quot;tooltip&quot;,&quot;min&quot;,&quot;max&quot;,&quot;enumNames&quot;,&quot;enumValues&quot;, &quot;enumFlags&quot;,&quot;assetType&quot;,&quot;hidden&quot;}, each key present only when it applies: enumValues runs parallel to enumNames with the int32 the <code>ENUM</code> payload carries for each name, enumFlags is <code>true</code> for a [Flags] enum, and assetType is the registered asset type name of the AssetRef tag (&quot;<code>conjure.audio.clip</code>&quot;), absent for an untyped reference. <code>default_json</code> is the canonical JSON of the default value. |
 | [`conjure_shape_query`](native-api/conjure-shape-query.md) |  |
-| [`conjure_spawn_component`](native-api/conjure-spawn-component.md) | One component of an <code>entity_spawn</code> request: <code><a href="../core/reflect/type-id/reflect-type-id.html">type_id</a></code> is the id <code>component_lookup_type</code> or <code>component_register_managed</code> returned, stride the bytes between two entities&#x27; values (0: <code>data</code> is one value for every entity) and data the values (<code>nullptr</code>: the registered default value). <code>A</code> stride below the component size and a value of a component that is not blittable are refused; a tag ignores data and stride. |
+| [`conjure_spawn_component`](native-api/conjure-spawn-component.md) | One component of an <code>entity_spawn</code> request: <code><a href="../core/reflect/type-id/reflect-type-id.html">type_id</a></code> is the id <code>component_lookup_type</code> or <code>component_register_managed</code> returned, stride the bytes between two entities&#x27; values (0: <code>data</code> is one value for every entity) and data the values (<code>nullptr</code>: the registered default value). A stride below the component size and a value of a component that is not blittable are refused; a tag ignores data and stride. |
 | [`conjure_spawn_desc`](native-api/conjure-spawn-desc.md) | An <code>entity_spawn</code> request: <code>count</code> entities (1..65536) holding the <code>component_count</code> components (0..8) each. parent (0: scene roots) needs <code>SCENE_ENTITIES</code>: a non-zero parent without it is refused with <code>INVALID_ARGUMENT</code>, and a parent that is not alive with <code>ENTITY_NOT_ALIVE</code>. flags is a set of <code><a href="native-api.html#symbol-conjure-spawn-flags">conjure_spawn_flags</a></code>; an unknown bit is refused. |
 | [`conjure_transform`](native-api/conjure-transform.md) |  |
 | [`conjure_uuid`](native-api/conjure-uuid.md) |  |
@@ -238,7 +238,7 @@ CONJURE_ENUM_FLAGS(conjure_query_flags)
 
 <div class="function-declaration" id="function-compute-native-api-hash-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/types.html#symbol-u64">u64</a> compute_native_api_hash() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>FNV-1a 64 over &quot;&lt;group&gt;<code>_&lt;name&gt;</code> &lt;signature&gt;\n&quot; per descriptor, then over &quot;&lt;line&gt;\n&quot; per line of <code>CONJURE_NATIVE_API_FOR_EACH_RECORD_LINE</code> (the <code>conjure_</code>* records, enumerations and table members of this header): the generator&#x27;s algorithm run at runtime over the text it generated. It equals <code>CONJURE_NATIVE_API_HASH</code>, which proves both implementations agree; whether the generated text still matches this header is checked by tools/<code>generate_native_api.py</code> --check, not here.</p>
+<p>FNV-1a 64 over &quot;&lt;group&gt;<code>_&lt;name&gt;</code> &lt;signature&gt;\n&quot; per descriptor, then over &quot;&lt;line&gt;\n&quot; per line of <code>CONJURE_NATIVE_API_FOR_EACH_RECORD_LINE</code> (the <code>conjure_</code>* records, enumerations and table members of this header): the generator&#x27;s algorithm run at runtime over the text it generated. It equals <code>CONJURE_NATIVE_API_HASH</code>, which proves both implementations agree; whether the generated text still matches this header is checked by tools/generate_native_api.py --check, not here.</p>
 
 #### `find_native_entry` {#function-find-native-entry}
 
@@ -252,7 +252,7 @@ CONJURE_ENUM_FLAGS(conjure_query_flags)
 <div class="function-declaration" id="function-make-native-api-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="native-api/conjure-native-api.html">conjure_native_api</a> make_native_api(
     <span class="k">const</span> <a href="native-api/conjure-frame-block.html">conjure_frame_block</a> *frame) <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>A</code> fresh table: header filled, every entry <code>nullptr</code>, frame pointing at <code>frame</code> (may be <code>null</code>).</p>
+<p>A fresh table: header filled, every entry <code>nullptr</code>, frame pointing at <code>frame</code> (may be <code>null</code>).</p>
 
 #### `native_api_slots` {#function-native-api-slots}
 

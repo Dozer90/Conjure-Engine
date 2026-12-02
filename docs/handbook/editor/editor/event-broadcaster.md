@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/event_broadcaster.h` |
 | API ↗ | [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md) |
 
-<p>Events: one monotonic sequence shared by every client, a subscription bitmask per client (default everything except <code>log</code> and <code>command.executed</code>) and a sink per client that receives the <code><a href="protocol/protocol-message/protocol-event.html">protocol_event</a></code>. The protocol server registers its remote clients here; the local <code>UI</code> and the headless runner register with in-process sinks.</p>
+<p>Events: one monotonic sequence shared by every client, a subscription bitmask per client (default everything except <code>log</code> and <code>command.executed</code>) and a sink per client that receives the <code><a href="protocol/protocol-message/protocol-event.html">protocol_event</a></code>. The protocol server registers its remote clients here; the local UI and the headless runner register with in-process sinks.</p>
 
 ## Structs
 

@@ -122,7 +122,7 @@ class CONJURE_API hot_reload_controller
 <div class="function-declaration" id="function-set-watch-interval-seconds-1"><pre><code><span class="k">void</span> set_watch_interval_seconds(
     <a href="../../core/types.html#symbol-f64">f64</a> seconds) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Polls the write time of the assembly and of the .pdb next to it (the newer of the two) every <code>seconds</code> inside <code><a href="#function-tick-1">tick</a>()</code> and requests a reload when it changed; 0 (default) disables the watch. <code>A</code> reload the watch requested that fails with <code>ASSEMBLY_LOAD_FAILED</code> (a build still writing or locking the files) is retried up to 3 times, one debounce window apart (a <code>WARN</code> each); a reload asked for with <code><a href="#function-request-1">request</a>()</code> is not retried.</p>
+<p>Polls the write time of the assembly and of the .pdb next to it (the newer of the two) every <code>seconds</code> inside <code><a href="#function-tick-1">tick</a>()</code> and requests a reload when it changed; 0 (default) disables the watch. A reload the watch requested that fails with <code>ASSEMBLY_LOAD_FAILED</code> (a build still writing or locking the files) is retried up to 3 times, one debounce window apart (a <code>WARN</code> each); a reload asked for with <code><a href="#function-request-1">request</a>()</code> is not retried.</p>
 
 #### `state` {#function-state}
 

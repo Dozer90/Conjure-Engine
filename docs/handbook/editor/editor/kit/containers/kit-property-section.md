@@ -2,7 +2,7 @@
 kind: class
 ---
 
-[Editor](../../../../editor.md) → [User Interface](../../../user-interface.md) → [containers.h](../containers.md)
+[Editor](../../../../editor.md) → [Widget Kit](../../../widget-kit.md) → [containers.h](../containers.md)
 
 # kit::property_section
 <!-- doc-template:type -->
@@ -33,7 +33,7 @@ class CONJURE_API property_section final : public layout_host
 <tr><td>public</td><td><code class="signature">property_section(
     <a href="kit-property-grid.html">property_grid</a> &amp;grid,
     std::string_view key,
-    <span class="k">const</span> <a href="kit-property-section-props.html">property_section_props</a> &amp;props);</code></td><td>Submits the line above and the header at the layout cursor and, when the section is open, makes it the layout host. <code>A</code> pending reveal of this section opens it.</td></tr>
+    <span class="k">const</span> <a href="kit-property-section-props.html">property_section_props</a> &amp;props);</code></td><td>Submits the line above and the header at the layout cursor and, when the section is open, makes it the layout host. A pending reveal of this section opens it.</td></tr>
 </tbody>
 </table>
 

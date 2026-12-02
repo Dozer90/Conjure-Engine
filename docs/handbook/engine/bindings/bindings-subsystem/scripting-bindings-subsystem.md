@@ -122,7 +122,7 @@ class CONJURE_API scripting_bindings_subsystem final : public engine::engine_sub
 <div class="function-declaration" id="function-startup-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; startup(
     engine::engine_context &amp;context) <span class="k">override</span>;</code></pre></div>
 
-<p>Step 16 (3.1): nothing to do without a script runtime; otherwise builds the <code><a href="../native-api-entries/binding-context.html">binding_context</a></code> from the <code><a href="../../engine/engine-context/engine-context.html">engine_context</a></code>, fills the owned slots, wraps every slot with counting thunks outside Distribution, verifies that no slot is <code>null</code> (<code>TABLE_INCOMPLETE</code> unwinds the startup) and subscribes to <code>scene_manager::on_before_unload</code> to clear the residency.</p>
+<p>Step 16: nothing to do without a script runtime; otherwise builds the <code><a href="../native-api-entries/binding-context.html">binding_context</a></code> from the <code><a href="../../engine/engine-context/engine-context.html">engine_context</a></code>, fills the owned slots, wraps every slot with counting thunks outside Distribution, verifies that no slot is <code>null</code> (<code>TABLE_INCOMPLETE</code> unwinds the startup) and subscribes to <code>scene_manager::on_before_unload</code> to clear the residency.</p>
 
 <!-- doc-content:notes:start -->
 

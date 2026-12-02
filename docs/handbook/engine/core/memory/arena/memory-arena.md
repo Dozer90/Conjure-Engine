@@ -69,7 +69,7 @@ class CONJURE_API arena
     <a href="../../types.html#symbol-usize">usize</a> bytes,
     <a href="../../types.html#symbol-usize">usize</a> alignment = DEFAULT_ALIGNMENT) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Returns <code>bytes</code> bytes aligned to <code>alignment</code> (a power of two, up to and beyond 256). Bumps within the current block; a request that does not fit in a block of the configured size gets its own block. Returns <code>nullptr</code> for a zero-<code><a href="../../types.html#symbol-byte">byte</a></code> request, for an alignment that is not a power of two (asserts) and when the heap is exhausted.</p>
+<p>Returns <code>bytes</code> bytes aligned to <code>alignment</code> (a power of two, up to and beyond 256). Bumps within the current block; a request that does not fit in a block of the configured size gets its own block. Returns <code>nullptr</code> for a zero-byte request, for an alignment that is not a power of two (asserts) and when the heap is exhausted.</p>
 
 #### `block_bytes` {#function-block-bytes}
 
@@ -100,7 +100,7 @@ class CONJURE_API arena
 <div class="function-declaration" id="function-construct-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> T, <span class="k">typename</span>... Args&gt; [[<span class="na">nodiscard</span>]] T *construct(
     Args &amp;&amp;...args);</code></pre></div>
 
-<p>Allocates and constructs a <code>T</code> in the arena. <code>T</code> must be trivially destructible because <code><a href="#function-reset-1">reset</a>()</code> and <code><a href="#function-release-1">release</a>()</code> never run destructors. Returns <code>nullptr</code> when allocation fails.</p>
+<p>Allocates and constructs a T in the arena. T must be trivially destructible because <code><a href="#function-reset-1">reset</a>()</code> and <code><a href="#function-release-1">release</a>()</code> never run destructors. Returns <code>nullptr</code> when allocation fails.</p>
 
 #### `owns` {#function-owns}
 
@@ -119,7 +119,7 @@ class CONJURE_API arena
 
 <div class="function-declaration" id="function-reset-1"><pre><code><span class="k">void</span> reset() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Invalidates every allocation. The first block whose capacity is the regular block size is kept for reuse, if there is one; every other block is returned to the heap. <code>A</code> dedicated oversized block therefore never survives a reset, wherever it sits in the chain: an arena whose first request of every cycle is oversized re-allocates that block every cycle, which a larger block size avoids.</p>
+<p>Invalidates every allocation. The first block whose capacity is the regular block size is kept for reuse, if there is one; every other block is returned to the heap. A dedicated oversized block therefore never survives a reset, wherever it sits in the chain: an arena whose first request of every cycle is oversized re-allocates that block every cycle, which a larger block size avoids.</p>
 
 ### Private
 

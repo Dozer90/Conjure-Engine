@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/engine/engine_context.h` |
 | API ↗ | [Engine: the application and the frame](../../../api/engine/index.md), [Running the engine](../../../api/engine/running-the-engine.md) |
 
-<p>The non-owning service table: what layers, subsystems, plugins and bindings reach the engine through. <code>A</code> <code>null</code> pointer means &quot;compiled out or disabled by configuration&quot; and every consumer must early-out on it. Pointers are stable from <code>application::initialise()</code> to <code>shutdown()</code>. Every engine and module type is forward-declared; the members</p>
+<p>The non-owning service table: what layers, subsystems, plugins and bindings reach the engine through. A <code>null</code> pointer means &quot;compiled out or disabled by configuration&quot; and every consumer must early-out on it. Pointers are stable from <code>application::initialise()</code> to <code>shutdown()</code>. Every engine and module type is forward-declared; the members</p>
 
 ## Structs
 

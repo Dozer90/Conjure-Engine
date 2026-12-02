@@ -45,41 +45,41 @@ struct CONJURE_API transform
 
 <div class="function-declaration" id="function-forward-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../glm-types.html#symbol-vec3">vec3</a> forward() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The rotated -<code>Z</code> axis.</p>
+<p>The rotated -Z axis.</p>
 
 #### `from_matrix` {#function-from-matrix}
 
 <div class="function-declaration" id="function-from-matrix-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="transform.html">transform</a> from_matrix(
     <span class="k">const</span> <a href="../glm-types.html#symbol-mat4">mat4</a> &amp;matrix) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Decomposes a TRS matrix (no shear). <code>A</code> negative determinant (mirroring) is expressed as a negative x scale; a zero-length axis yields a zero scale on that axis and the identity direction for its rotation column.</p>
+<p>Decomposes a TRS matrix (no shear). A negative determinant (mirroring) is expressed as a negative x scale; a zero-length axis yields a zero scale on that axis and the identity direction for its rotation column.</p>
 
 #### `from_position` {#function-from-position}
 
 <div class="function-declaration" id="function-from-position-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="transform.html">transform</a> from_position(
     <a href="../glm-types.html#symbol-vec3">vec3</a> value) <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>A</code> <code><a href="transform.html">transform</a></code> with only a position.</p>
+<p>A <code><a href="transform.html">transform</a></code> with only a position.</p>
 
 #### `from_rotation` {#function-from-rotation}
 
 <div class="function-declaration" id="function-from-rotation-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="transform.html">transform</a> from_rotation(
     <a href="../glm-types.html#symbol-quat">quat</a> value) <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>A</code> <code><a href="transform.html">transform</a></code> with only a rotation.</p>
+<p>A <code><a href="transform.html">transform</a></code> with only a rotation.</p>
 
 #### `from_scale` {#function-from-scale}
 
 <div class="function-declaration" id="function-from-scale-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="transform.html">transform</a> from_scale(
     <a href="../glm-types.html#symbol-vec3">vec3</a> value) <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>A</code> <code><a href="transform.html">transform</a></code> with only a scale.</p>
+<p>A <code><a href="transform.html">transform</a></code> with only a scale.</p>
 
 #### `inverse` {#function-inverse}
 
 <div class="function-declaration" id="function-inverse-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="transform.html">transform</a> inverse() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The <code><a href="transform.html">transform</a></code> that undoes this one: <code><a href="#function-inverse-1">inverse</a>()</code> * (*this) is the identity for every <code><a href="transform.html">transform</a></code>, and <code><a href="#function-inverse-1">inverse</a>()</code>.<code><a href="#function-to-matrix-1">to_matrix</a>()</code> equals <code>glm::inverse(<a href="#function-to-matrix-1">to_matrix</a>())</code> when the scale is uniform. <code>A</code> (nearly) zero scale component inverts to zero instead of infinity.</p>
+<p>The <code><a href="transform.html">transform</a></code> that undoes this one: <code><a href="#function-inverse-1">inverse</a>()</code> * (*this) is the identity for every <code><a href="transform.html">transform</a></code>, and <code><a href="#function-inverse-1">inverse</a>()</code>.<code><a href="#function-to-matrix-1">to_matrix</a>()</code> equals <code>glm::inverse(<a href="#function-to-matrix-1">to_matrix</a>())</code> when the scale is uniform. A (nearly) zero scale component inverts to zero instead of infinity.</p>
 
 #### `inverse_transform_direction` {#function-inverse-transform-direction}
 
@@ -111,13 +111,13 @@ struct CONJURE_API transform
     <a href="../glm-types.html#symbol-vec3">vec3</a> target,
     <a href="../glm-types.html#symbol-vec3">vec3</a> upHint) <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>A</code> <code><a href="transform.html">transform</a></code> at eye whose <code><a href="#function-forward-1">forward</a>()</code> points at target with the given up hint and unit scale. <code>A</code> target equal to eye keeps the identity rotation; an up hint parallel to the view direction (or zero) is replaced by the world axis least aligned with the direction so the result is always a valid rotation.</p>
+<p>A <code><a href="transform.html">transform</a></code> at eye whose <code><a href="#function-forward-1">forward</a>()</code> points at target with the given up hint and unit scale. A target equal to eye keeps the identity rotation; an up hint parallel to the view direction (or zero) is replaced by the world axis least aligned with the direction so the result is always a valid rotation.</p>
 
 #### `right` {#function-right}
 
 <div class="function-declaration" id="function-right-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../glm-types.html#symbol-vec3">vec3</a> right() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The rotated +<code>X</code> axis.</p>
+<p>The rotated +X axis.</p>
 
 #### `to_matrix` {#function-to-matrix}
 
@@ -143,7 +143,7 @@ struct CONJURE_API transform
 
 <div class="function-declaration" id="function-up-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../glm-types.html#symbol-vec3">vec3</a> up() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The rotated +<code>Y</code> axis.</p>
+<p>The rotated +Y axis.</p>
 
 ## Operator Overloads
 

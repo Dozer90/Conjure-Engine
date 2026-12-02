@@ -2,7 +2,7 @@
 kind: class
 ---
 
-[Editor](../../../../editor.md) → [User Interface](../../../user-interface.md) → [containers.h](../containers.md)
+[Editor](../../../../editor.md) → [Widget Kit](../../../widget-kit.md) → [containers.h](../containers.md)
 
 # kit::property_grid
 <!-- doc-template:type -->
@@ -88,7 +88,7 @@ class CONJURE_API property_grid final
     std::string_view key,
     <span class="k">const</span> <a href="../layout/kit-rect.html">rect</a> &amp;bounds);</code></pre></div>
 
-<p><code>A</code> custom block of the grid (the inspector&#x27;s entity block) at <code>bounds</code>, revealed by its key: when the pending request names <code>key</code> as its section with no row, the block is scrolled into view and its highlight starts. Paints the block&#x27;s highlight while it lasts, behind what is drawn after this call (call it before the block&#x27;s contents). True while a highlight is painted.</p>
+<p>A custom block of the grid (the inspector&#x27;s entity block) at <code>bounds</code>, revealed by its key: when the pending request names <code>key</code> as its section with no row, the block is scrolled into view and its highlight starts. Paints the block&#x27;s highlight while it lasts, behind what is drawn after this call (call it before the block&#x27;s contents). True while a highlight is painted.</p>
 
 #### `section_open` {#function-section-open}
 

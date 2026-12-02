@@ -11,15 +11,15 @@ kind: header
 | File Path | `engine/include/conjure/editor/editor_module_consumer.h` |
 | API ↗ | [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md) |
 
-<p>The editor&#x27;s module consumer (04b_editor_widget_kit.md 3.16.9): turns <code>editor.command</code> records into <code>command_descriptors</code> owned by the module, and keeps the module&#x27;s editor <code>UI</code> records for the <code>UI</code> (panels, kit icons and kit drawers); detach removes them all. Each <code>UI</code> record is copied at attach, its texts into strings of its own, so nothing reads the module&#x27;s text after its entry returned; the callbacks and their user data stay the module&#x27;s, valid until it detaches, and the <code>UI</code> calls them only while it draws that module&#x27;s panel or row. <code>A</code> module whose panels use the legacy <code>editor.panel</code> record (the raw ImGui context) is told once at each attach, in an <code>INFO</code>, that they draw in <code>COMPAT</code> and the record is deprecated. It vetoes an unload with <code>UNLOAD_BLOCKED</code> while the editor plays, because scripts and systems of the module may be live.</p>
+<p>The editor&#x27;s module consumer: turns <code>editor.command</code> records into <code>command_descriptors</code> owned by the module, and keeps the module&#x27;s editor UI records for the UI (panels, kit icons and kit drawers); detach removes them all. Each UI record is copied at attach, its texts into strings of its own, so nothing reads the module&#x27;s text after its entry returned; the callbacks and their user data stay the module&#x27;s, valid until it detaches, and the UI calls them only while it draws that module&#x27;s panel or row. A module whose panels use the legacy <code>editor.panel</code> record (the raw ImGui context) is told once at each attach, in an <code>INFO</code>, that they draw in <code>COMPAT</code> and the record is deprecated. It vetoes an unload with <code>UNLOAD_BLOCKED</code> while the editor plays, because scripts and systems of the module may be live.</p>
 
 ## Structs
 
 | File | Description |
 |---|---|
-| [`module_drawer_entry`](editor-module-consumer/module-drawer-entry.md) | <code>A</code> property drawer a loaded module provides (<code><a href="kit-panel-desc/kit-drawer-desc.html">kit_drawer_desc</a></code>), its type name copied. |
+| [`module_drawer_entry`](editor-module-consumer/module-drawer-entry.md) | A property drawer a loaded module provides (<code><a href="kit-panel-desc/kit-drawer-desc.html">kit_drawer_desc</a></code>), its type name copied. |
 | [`module_icon_entry`](editor-module-consumer/module-icon-entry.md) | An icon a loaded module adds to the kit&#x27;s registry (<code><a href="kit-panel-desc/kit-icon-desc.html">kit_icon_desc</a></code>), its texts copied. |
-| [`module_panel_entry`](editor-module-consumer/module-panel-entry.md) | <code>A</code> panel a loaded module provides. The texts are copies; in <code>kit</code> and <code>legacy</code> only the callback, its user data and openByDefault are meaningful (their text pointers are cleared). |
+| [`module_panel_entry`](editor-module-consumer/module-panel-entry.md) | A panel a loaded module provides. The texts are copies; in <code>kit</code> and <code>legacy</code> only the callback, its user data and openByDefault are meaningful (their text pointers are cleared). |
 
 ## Classes
 

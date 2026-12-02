@@ -128,7 +128,7 @@ class CONJURE_API widget_gallery_panel final : public editor_panel
 <div class="function-declaration" id="function-section-hint-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> std::string section_hint(
     <span class="k">const</span> <a href="ui-widget-gallery-panel-section-desc.html">section_desc</a> &amp;section);</code></pre></div>
 
-<p><code>A</code> section title&#x27;s tooltip: one line per widget it shows, &quot;&lt;name&gt;: &quot; from the catalogue (<code>kit::find_widget_desc</code>), in its order; &quot;&quot; for a section that names no widget.</p>
+<p>A section title&#x27;s tooltip: one line per widget it shows, &quot;&lt;name&gt;: &quot; from the catalogue (<code>kit::find_widget_desc</code>), in its order; &quot;&quot; for a section that names no widget.</p>
 
 #### `sections` {#function-sections}
 
@@ -142,7 +142,7 @@ class CONJURE_API widget_gallery_panel final : public editor_panel
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     std::string_view name);</code></pre></div>
 
-<p><code>editor.theme.set</code> {name}: the theme row&#x27;s action. The command&#x27;s error (<code>INVALID_ARGS</code> for an unknown theme, <code>NOT_AVAILABLE</code> without the windowed <code>UI</code>); <code><a href="#function-message-1">message</a>()</code> says why it failed.</p>
+<p><code>editor.theme.set</code> {name}: the theme row&#x27;s action. The command&#x27;s error (<code>INVALID_ARGS</code> for an unknown theme, <code>NOT_AVAILABLE</code> without the windowed UI); <code><a href="#function-message-1">message</a>()</code> says why it failed.</p>
 
 ### Private
 

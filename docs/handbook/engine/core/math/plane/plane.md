@@ -46,7 +46,7 @@ struct plane
     <a href="../glm-types.html#symbol-vec3">vec3</a> point,
     <a href="../glm-types.html#symbol-vec3">vec3</a> direction) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The <code><a href="plane.html">plane</a></code> through point with the given normal, normalised. <code>A</code> zero normal yields the default (<code>Y</code> up) <code><a href="plane.html">plane</a></code> through the point.</p>
+<p>The <code><a href="plane.html">plane</a></code> through point with the given normal, normalised. A zero normal yields the default (Y up) <code><a href="plane.html">plane</a></code> through the point.</p>
 
 #### `from_points` {#function-from-points}
 
@@ -55,19 +55,19 @@ struct plane
     <a href="../glm-types.html#symbol-vec3">vec3</a> b,
     <a href="../glm-types.html#symbol-vec3">vec3</a> c) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The <code><a href="plane.html">plane</a></code> through three counter-clockwise points (normal = <code>cross(b - a, c - a)</code>), normalised. Collinear points yield the default (<code>Y</code> up) <code><a href="plane.html">plane</a></code> through a.</p>
+<p>The <code><a href="plane.html">plane</a></code> through three counter-clockwise points (normal = <code>cross(b - a, c - a)</code>), normalised. Collinear points yield the default (Y up) <code><a href="plane.html">plane</a></code> through a.</p>
 
 #### `normalize` {#function-normalize}
 
 <div class="function-declaration" id="function-normalize-1"><pre><code><span class="k">void</span> normalize() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Scales the equation so that the normal has unit length. <code>A</code> zero normal is left as is.</p>
+<p>Scales the equation so that the normal has unit length. A zero normal is left as is.</p>
 
 #### `normalized` {#function-normalized}
 
 <div class="function-declaration" id="function-normalized-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="plane.html">plane</a> normalized() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>A</code> copy with <code><a href="#function-normalize-1">normalize</a>()</code> applied.</p>
+<p>A copy with <code><a href="#function-normalize-1">normalize</a>()</code> applied.</p>
 
 #### `project` {#function-project}
 
@@ -81,7 +81,7 @@ struct plane
 <div class="function-declaration" id="function-signed-distance-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../types.html#symbol-f32">f32</a> signed_distance(
     <a href="../glm-types.html#symbol-vec3">vec3</a> point) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>dot(normal, point)</code> + distance: positive in front of the <code><a href="plane.html">plane</a></code>, negative behind, zero on it. <code>A</code> metric distance only when the normal has unit length.</p>
+<p><code>dot(normal, point)</code> + distance: positive in front of the <code><a href="plane.html">plane</a></code>, negative behind, zero on it. A metric distance only when the normal has unit length.</p>
 
 ## Operator Overloads
 

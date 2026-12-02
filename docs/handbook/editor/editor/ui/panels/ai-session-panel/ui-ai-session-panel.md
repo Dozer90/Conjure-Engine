@@ -79,7 +79,7 @@ class CONJURE_API ai_session_panel final : public editor_panel
 <div class="function-declaration" id="function-classify-received-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="ui-transcript-line.html">transcript_line</a> classify_received(
     std::string text);</code></pre></div>
 
-<p><code>A</code> line the server sent, as the transcript shows it: a response (<code>ERR</code> when it failed, &quot;ok&quot;: <code>false</code>), an event (<code>WARN</code> for a warning event, a log event at its data&#x27;s level, <code>INFO</code> otherwise), or, for a line that is neither, a response at <code>INFO</code>. Pure.</p>
+<p>A line the server sent, as the transcript shows it: a response (<code>ERR</code> when it failed, &quot;ok&quot;: <code>false</code>), an event (<code>WARN</code> for a warning event, a log event at its data&#x27;s level, <code>INFO</code> otherwise), or, for a line that is neither, a response at <code>INFO</code>. Pure.</p>
 
 #### `decorate` {#function-decorate}
 

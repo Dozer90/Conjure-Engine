@@ -19,7 +19,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`vfs::memory_file_system`](memory-file-system/vfs-memory-file-system.md) | <code>A</code> <code><a href="file-system/vfs-file-system.html">file_system</a></code> kept entirely in memory. Used by tests, by the cooker for staging output and wherever a scratch tree is needed. Every operation takes one mutex, so the instance is safe to share between threads; write times come from a counter that increases with every mutation, which keeps them deterministic. Names of new entries follow the same portable rule as on disk (<code><a href="file-system/vfs-file-system.html">file_system</a>.h</code>), so a test against this backend refuses what a project folder would refuse. |
+| [`vfs::memory_file_system`](memory-file-system/vfs-memory-file-system.md) | A <code><a href="file-system/vfs-file-system.html">file_system</a></code> kept entirely in memory. Used by tests, by the cooker for staging output and wherever a scratch tree is needed. Every operation takes one mutex, so the instance is safe to share between threads; write times come from a counter that increases with every mutation, which keeps them deterministic. Names of new entries follow the same portable rule as on disk (<code><a href="file-system/vfs-file-system.html">file_system</a>.h</code>), so a test against this backend refuses what a project folder would refuse. |
 
 ## Forward Declarations
 

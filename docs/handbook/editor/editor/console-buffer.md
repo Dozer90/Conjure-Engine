@@ -18,7 +18,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`console_buffer::entry`](console-buffer/console-buffer-entry.md) |  |
-| [`console_query`](console-buffer/console-query.md) | <code>A</code> filter for <code>read()</code>. |
+| [`console_query`](console-buffer/console-query.md) | A filter for <code>read()</code>. |
 | [`console_record`](console-buffer/console-record.md) | One captured line as readers see it (copies; the ring may overwrite the original meanwhile). |
 
 ## Classes

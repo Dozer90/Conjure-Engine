@@ -72,7 +72,7 @@ class CONJURE_API audio_clip_importer final : public assets::asset_importer
 <div class="function-declaration" id="function-import-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../../assets/asset-importer/import-output.html">assets::import_output</a>&gt; import(
     <a href="../../assets/asset-importer/import-context.html">assets::import_context</a> &amp;context) <span class="k">const</span> <span class="k">override</span>;</code></pre></div>
 
-<p>Reads the settings, cooks the source bytes and returns the primary asset. Decode or settings failures come back as <code>IMPORT_FAILED</code> with the audio error&#x27;s message. <code>A</code> clip cooked as <code>STREAMED</code> while <code>forceMono</code>, <code>sampleRate</code> or normalize is set adds an import warning, since those settings apply to <code>PCM</code> storage only.</p>
+<p>Reads the settings, cooks the source bytes and returns the primary asset. Decode or settings failures come back as <code>IMPORT_FAILED</code> with the audio error&#x27;s message. A clip cooked as <code>STREAMED</code> while <code>forceMono</code>, <code>sampleRate</code> or normalize is set adds an import warning, since those settings apply to <code>PCM</code> storage only.</p>
 
 #### `version` {#function-version}
 

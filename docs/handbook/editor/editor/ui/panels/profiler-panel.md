@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/panels/profiler_panel.h` |
 | API ↗ | [The workspace UI](../../../../../api/editor/workspace-ui.md) |
 
-<p>The profiler, drawn with the widget kit alone (phase 4): a tool row with Pause, then a property grid of the engine&#x27;s <code><a href="../../../../engine/engine/frame-stats/frame-stats.html">frame_stats</a></code>: the Frame section&#x27;s plot of the frame times (the kit&#x27;s sparkline, 80 px across) over the latest frame&#x27;s time, the average over the last 60 frames, its fixed steps, jobs and whether it dropped fixed time; the Phases section&#x27;s time of each system phase, the submit and the pacer&#x27;s sleep in the latest frame; the World section&#x27;s entities and the frame memory&#x27;s high water. Pause holds the plot on the frames it showed (the numbers stay live).</p>
+<p>The profiler, drawn with the widget kit alone: a tool row with Pause, then a property grid of the engine&#x27;s <code><a href="../../../../engine/engine/frame-stats/frame-stats.html">frame_stats</a></code>: the Frame section&#x27;s plot of the frame times (the kit&#x27;s sparkline, 80 px across) over the latest frame&#x27;s time, the average over the last 60 frames, its fixed steps, jobs and whether it dropped fixed time; the Phases section&#x27;s time of each system phase, the submit and the pacer&#x27;s sleep in the latest frame; the World section&#x27;s entities and the frame memory&#x27;s high water. Pause holds the plot on the frames it showed (the numbers stay live).</p>
 
 
 

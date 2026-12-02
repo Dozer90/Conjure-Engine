@@ -2,7 +2,7 @@
 kind: class
 ---
 
-[Editor](../../../../editor.md) → [User Interface](../../../user-interface.md) → [containers.h](../containers.md)
+[Editor](../../../../editor.md) → [Widget Kit](../../../widget-kit.md) → [containers.h](../containers.md)
 
 # kit::toolbar_group
 <!-- doc-template:type -->
@@ -32,7 +32,7 @@ class CONJURE_API toolbar_group final : public layout_host
 <tbody>
 <tr><td>public</td><td><code class="signature"><span class="k">explicit</span> toolbar_group(
     <a href="kit-toolbar-strip.html">toolbar_strip</a> &amp;strip,
-    <a href="../containers.html#symbol-kit-group-look">group_look</a> look = group_look::SEGMENTED);</code></td><td>Opens a group at the strip&#x27;s next position and makes it the layout host. <code>A</code> strip holds one group at a time (asserts otherwise).</td></tr>
+    <a href="../containers.html#symbol-kit-group-look">group_look</a> look = group_look::SEGMENTED);</code></td><td>Opens a group at the strip&#x27;s next position and makes it the layout host. A strip holds one group at a time (asserts otherwise).</td></tr>
 </tbody>
 </table>
 

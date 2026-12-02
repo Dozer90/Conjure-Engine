@@ -2,7 +2,7 @@
 kind: class
 ---
 
-[Editor](../../../../editor.md) → [User Interface](../../../user-interface.md) → [containers.h](../containers.md)
+[Editor](../../../../editor.md) → [Widget Kit](../../../widget-kit.md) → [containers.h](../containers.md)
 
 # kit::toolbar_strip
 <!-- doc-template:type -->
@@ -103,21 +103,21 @@ class CONJURE_API toolbar_strip final : public layout_host
 
 <div class="function-declaration" id="function-separator-1"><pre><code><span class="k">void</span> separator();</code></pre></div>
 
-<p><code>A</code> 1 x 20 separator in controlLine (.sep), centred vertically.</p>
+<p>A 1 x 20 separator in controlLine (.sep), centred vertically.</p>
 
 #### `slot` {#function-slot}
 
 <div class="function-declaration" id="function-slot-1"><pre><code><a href="../layout/kit-rect.html">rect</a> slot(
     <a href="../../../../engine/core/types.html#symbol-f32">f32</a> width);</code></pre></div>
 
-<p><code>A</code> fixed-width slot of the strip&#x27;s full height (a column of a row, a label), placed like a widget.</p>
+<p>A fixed-width slot of the strip&#x27;s full height (a column of a row, a label), placed like a widget.</p>
 
 #### `spacer` {#function-spacer}
 
 <div class="function-declaration" id="function-spacer-1"><pre><code><a href="../layout/kit-rect.html">rect</a> spacer(
     <a href="../../../../engine/core/types.html#symbol-f32">f32</a> weight = <span class="mi">1.0</span>f);</code></pre></div>
 
-<p><code>A</code> flexible space: its share by <code>weight</code> (at or below 0: 1) of what the last frame&#x27;s items left free. Returns its rectangle (the strip&#x27;s full height), so a filling widget may be placed in it.</p>
+<p>A flexible space: its share by <code>weight</code> (at or below 0: 1) of what the last frame&#x27;s items left free. Returns its rectangle (the strip&#x27;s full height), so a filling widget may be placed in it.</p>
 
 ### Private
 

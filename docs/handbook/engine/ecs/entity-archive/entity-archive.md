@@ -66,7 +66,7 @@ class CONJURE_API entity_archive
     std::span&lt;<span class="k">const</span> <a href="../entity/entity.html">entity</a>&gt; entities,
     <a href="archive-options.html">archive_options</a> options = {});</code></pre></div>
 
-<p>Copies the given entities (every non-<code>TRANSIENT</code> component through <code>ops.copy</code>) and rewrites their entity fields to local indices. <code>ENTITY_NOT_ALIVE</code> when an entity is dead; the world must be unlocked (<code>STRUCTURE_LOCKED</code> otherwise).</p>
+<p>Copies the given entities (every non-TRANSIENT component through <code>ops.copy</code>) and rewrites their entity fields to local indices. <code>ENTITY_NOT_ALIVE</code> when an entity is dead; the world must be unlocked (<code>STRUCTURE_LOCKED</code> otherwise).</p>
 
 #### `component_bytes` {#function-component-bytes}
 

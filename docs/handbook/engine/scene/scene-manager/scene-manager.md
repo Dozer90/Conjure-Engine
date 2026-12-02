@@ -205,7 +205,7 @@ class CONJURE_API scene_manager
 
 <div class="function-declaration" id="function-unload-all-1"><pre><code><span class="k">void</span> unload_all();</code></pre></div>
 
-<p>Unloads every scene in reverse load order, then clears the remaining authored entities; <code>unload_all</code> fires <code>on_before_unload</code> once more with <code>SCENE_ID_AUTHORED</code> and the remaining roots when any entity is left. <code>A</code> scene an <code>on_before_unload</code> handler loads meanwhile is cleared and retired with the rest, so no scene is loaded afterwards.</p>
+<p>Unloads every scene in reverse load order, then clears the remaining authored entities; <code>unload_all</code> fires <code>on_before_unload</code> once more with <code>SCENE_ID_AUTHORED</code> and the remaining roots when any entity is left. A scene an <code>on_before_unload</code> handler loads meanwhile is cleared and retired with the rest, so no scene is loaded afterwards.</p>
 
 ### Private
 

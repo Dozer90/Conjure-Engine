@@ -62,7 +62,7 @@ class CONJURE_API file_system
     <a href="../file-system.html#symbol-vfs-enumerate-flags">enumerate_flags</a> flags,
     <span class="k">const</span> <a href="../file-system.html#symbol-vfs-enumerate-callback">enumerate_callback</a> &amp;callback) = <span class="mi">0</span>;</code></pre></div>
 
-<p>Lists the entries of a directory in ascending path order, each as a path relative to the backend root (&quot;dir/sub/<code>file.txt</code>&quot;). <code>NOT_FOUND</code> when the directory is missing, <code>INVALID_ARGUMENT</code> when the path names a file.</p>
+<p>Lists the entries of a directory in ascending path order, each as a path relative to the backend root (&quot;dir/sub/file.txt&quot;). <code>NOT_FOUND</code> when the directory is missing, <code>INVALID_ARGUMENT</code> when the path names a file.</p>
 
 #### `exists` {#function-exists}
 
@@ -96,7 +96,7 @@ class CONJURE_API file_system
 <div class="function-declaration" id="function-read-text-file-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> <a href="../../result/result.html">result</a>&lt;std::string&gt; read_text_file(
     std::string_view path);</code></pre></div>
 
-<p>Reads a whole file as text. <code>A</code> leading UTF-8 <code><a href="../../types.html#symbol-byte">byte</a></code> order mark is dropped; nothing else is transcoded. Implemented on top of <code>read_file</code>.</p>
+<p>Reads a whole file as text. A leading UTF-8 <code><a href="../../types.html#symbol-byte">byte</a></code> order mark is dropped; nothing else is transcoded. Implemented on top of <code>read_file</code>.</p>
 
 #### `remove` {#function-remove}
 
@@ -141,7 +141,7 @@ class CONJURE_API file_system
     std::string_view path,
     std::span&lt;<span class="k">const</span> std::byte&gt; data) = <span class="mi">0</span>;</code></pre></div>
 
-<p>Like <code>write_file</code>, but the path never holds a partial file, for a concurrent reader or after a crash: the data goes to a temporary sibling (&quot;&lt;path&gt;.tmp-&lt;uuid&gt;&quot;) that then replaces the target in one step. <code>A</code> backend that stores on a device flushes the temporary to it before the swap, so after a power cut the path holds the old contents or the new ones, never a torn file (the swap itself may be lost, which leaves the old contents and possibly the temporary). Two limits: a volume whose driver has no flush at all still takes the write, without this guarantee, and logs one warning per process; on macOS the flush is fsync, which hands the data to the drive without waiting for the drive&#x27;s own write cache, so the guarantee there is only as strong as that cache. That flush costs milliseconds per call on an idle volume and far more on a busy one (on Linux ext4 each flush waits for a whole journal commit, other programs&#x27; data included): use <code>write_file</code> for output that can be regenerated.</p>
+<p>Like <code>write_file</code>, but the path never holds a partial file, for a concurrent reader or after a crash: the data goes to a temporary sibling (&quot;&lt;path&gt;.tmp-&lt;uuid&gt;&quot;) that then replaces the target in one step. A backend that stores on a device flushes the temporary to it before the swap, so after a power cut the path holds the old contents or the new ones, never a torn file (the swap itself may be lost, which leaves the old contents and possibly the temporary). Two limits: a volume whose driver has no flush at all still takes the write, without this guarantee, and logs one warning per process; on macOS the flush is fsync, which hands the data to the drive without waiting for the drive&#x27;s own write cache, so the guarantee there is only as strong as that cache. That flush costs milliseconds per call on an idle volume and far more on a busy one (on Linux ext4 each flush waits for a whole journal commit, other programs&#x27; data included): use <code>write_file</code> for output that can be regenerated.</p>
 
 #### `write_text_file` {#function-write-text-file}
 

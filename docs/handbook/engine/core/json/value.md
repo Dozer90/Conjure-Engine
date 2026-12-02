@@ -39,7 +39,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`json::value`](value/json-value.md) | <code>A</code> non-owning view of one JSON value inside a document. |
+| [`json::value`](value/json-value.md) | A non-owning view of one JSON value inside a document. |
 | [`json::value::array_iterator`](value/json-value-array-iterator.md) | Forward iterator over the elements of an array. Dereferencing yields a value view. |
 | [`json::value::object_iterator`](value/json-value-object-iterator.md) | Forward iterator over the members of an object. Dereferencing yields a member (key view plus value view). |
 | [`json::value::object_range`](value/json-value-object-range.md) | Range returned by <code>members()</code>: <code>for (auto [key, item] : object.members())</code>. |
@@ -131,7 +131,7 @@ using value_type = member;
 template <typename T> concept json_convertible = requires(const value &source) { { json_converter<T>::from_json(source) } -> std::same_as<result<T>>; };
 ```
 
-True when <code><a href="value/json-json-converter-bool.html">json_converter</a></code> is specialised for <code>T</code>.
+True when <code><a href="value/json-json-converter-bool.html">json_converter</a></code> is specialised for T.
 
 ## Forward Declarations
 

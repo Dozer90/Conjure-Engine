@@ -85,7 +85,7 @@ class CONJURE_API hot_reload_controller
 
 <div class="function-declaration" id="function-update-1"><pre><code><span class="k">void</span> update();</code></pre></div>
 
-<p>Polls the watcher, classifies changes (a removed source marks its record <code>MISSING_SOURCE</code>, a re-added one restores it; a .meta change counts only when its importer or settings differ from the record&#x27;s, or the owner is not <code>OK</code> or stale), re-imports dirty sources (plus slots <code>FAILED</code> with <code>CACHE_MISS</code> whose record is <code>OK</code>: a source whose import failed waits for a change) and reloads changed assets and flagged dependents. <code>A</code> changed asset whose slot is still in flight is reloaded by a later <code><a href="#function-update-1">update</a>()</code>, once it is <code>LOADED</code>.</p>
+<p>Polls the watcher, classifies changes (a removed source marks its record <code>MISSING_SOURCE</code>, a re-added one restores it; a .meta change counts only when its importer or settings differ from the record&#x27;s, or the owner is not <code>OK</code> or stale), re-imports dirty sources (plus slots <code>FAILED</code> with <code>CACHE_MISS</code> whose record is <code>OK</code>: a source whose import failed waits for a change) and reloads changed assets and flagged dependents. A changed asset whose slot is still in flight is reloaded by a later <code><a href="#function-update-1">update</a>()</code>, once it is <code>LOADED</code>.</p>
 
 ### Private
 

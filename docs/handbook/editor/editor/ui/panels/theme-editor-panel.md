@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/panels/theme_editor_panel.h` |
 | API ↗ | [The editor](../../../../../api/editor/index.md) |
 
-<p>The Theme editor, opened from Edit &gt; Preferences &gt; Themes: a closed-by-default panel drawn with the widget kit alone (phase 4, the last surface) that lists every theme (built-ins marked, user themes that cannot be applied in the error tone with their problems), chooses the active one, and edits a working copy.</p>
+<p>The Theme editor, opened from Edit &gt; Preferences &gt; Themes: a closed-by-default panel drawn with the widget kit alone (the last surface) that lists every theme (built-ins marked, user themes that cannot be applied in the error tone with their problems), chooses the active one, and edits a working copy.</p>
 
 
 

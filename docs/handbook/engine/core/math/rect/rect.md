@@ -89,7 +89,7 @@ struct rect
     <a href="../glm-types.html#symbol-vec2">vec2</a> centerPoint,
     <a href="../glm-types.html#symbol-vec2">vec2</a> halfExtents) <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>A</code> rectangle from its centre and half-size on each axis (negative extents are made positive).</p>
+<p>A rectangle from its centre and half-size on each axis (negative extents are made positive).</p>
 
 #### `from_points` {#function-from-points}
 
@@ -97,7 +97,7 @@ struct rect
     <a href="../glm-types.html#symbol-vec2">vec2</a> a,
     <a href="../glm-types.html#symbol-vec2">vec2</a> b) <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>A</code> rectangle from two arbitrary corners.</p>
+<p>A rectangle from two arbitrary corners.</p>
 
 #### `from_position_size` {#function-from-position-size}
 
@@ -118,7 +118,7 @@ struct rect
 <div class="function-declaration" id="function-inflated-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="rect.html">rect</a> inflated(
     <a href="../../types.html#symbol-f32">f32</a> amount) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>A</code> copy grown by amount on every side (shrunk for negative amounts).</p>
+<p>A copy grown by amount on every side (shrunk for negative amounts).</p>
 
 #### `intersection` {#function-intersection}
 
@@ -157,7 +157,7 @@ struct rect
 <div class="function-declaration" id="function-translated-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="rect.html">rect</a> translated(
     <a href="../glm-types.html#symbol-vec2">vec2</a> offset) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>A</code> copy moved by offset.</p>
+<p>A copy moved by offset.</p>
 
 #### `width` {#function-width}
 

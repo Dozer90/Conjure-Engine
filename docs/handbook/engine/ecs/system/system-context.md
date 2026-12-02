@@ -135,7 +135,7 @@ class CONJURE_API system_context
 
 <div class="function-declaration" id="function-view-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span>... ComponentTypes&gt; [[<span class="na">nodiscard</span>]] <a href="../view/view.html">ecs::view</a>&lt;ComponentTypes...&gt; view();</code></pre></div>
 
-<p><code>A</code> typed view validated against the declared access in Debug and Development: every required or optional component must be in reads | writes and every written one in writes. Violations assert naming the system. The chunk views the result hands out carry this context, so a non-const span of an undeclared component asserts too; the view must not outlive the system run. The checks compile out in Distribution; the view is bound to this context in every configuration, so its writes stamp <code><a href="#function-run-version-1">run_version</a>()</code>.</p>
+<p>A typed view validated against the declared access in Debug and Development: every required or optional component must be in reads | writes and every written one in writes. Violations assert naming the system. The chunk views the result hands out carry this context, so a non-const span of an undeclared component asserts too; the view must not outlive the system run. The checks compile out in Distribution; the view is bound to this context in every configuration, so its writes stamp <code><a href="#function-run-version-1">run_version</a>()</code>.</p>
 
 #### `world` {#function-world}
 

@@ -2,7 +2,7 @@
 kind: struct
 ---
 
-[Editor](../../../../editor.md) → [User Interface](../../../user-interface.md) → [kit_context.h](../kit-context.md)
+[Editor](../../../../editor.md) → [Widget Kit](../../../widget-kit.md) → [kit_context.h](../kit-context.md)
 
 # kit::canary_report
 <!-- doc-template:type -->

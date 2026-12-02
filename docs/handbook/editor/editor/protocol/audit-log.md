@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/protocol/audit_log.h` |
 | API ↗ | [Access tokens and the audit log](../../../../api/editor/access-and-audit.md), [The AI control protocol](../../../../api/editor/ai-protocol.md) |
 
-<p>The audit log of the AI control protocol: one line of JSON per command a transport client had dispatched, appended to &lt;project&gt;/.conjure/<code>ai_audit.log</code>. The protocol server owns the log and decides what is recorded; this class formats a record, keeps tokens out of it and keeps the files bounded. Main thread only.</p>
+<p>The audit log of the AI control protocol: one line of JSON per command a transport client had dispatched, appended to &lt;project&gt;/.conjure/ai_audit.log. The protocol server owns the log and decides what is recorded; this class formats a record, keeps tokens out of it and keeps the files bounded. Main thread only.</p>
 
 ## Structs
 

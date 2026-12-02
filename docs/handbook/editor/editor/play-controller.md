@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/play_controller.h` |
 | API ↗ | [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md) |
 
-<p>Play mode in the editing world. <code>EDITING</code> keeps the engine <code>PAUSED</code> and the script runtime in <code>EDIT</code> mode; <code>play.start</code> captures a scene snapshot, freezes the undo stack and runs the engine; <code>play.stop</code> restores the snapshot (guids preserved), remaps the selection and thaws the undo stack. <code>A</code> scene edit made while playing is not recorded and goes with the restore; a file edit (an <code>ON_DISK</code> command) stays on disk, so the controller keeps its inverse and <code>play.stop</code> pushes all of them as one undo entry. <code>play.step</code> runs exactly n fixed steps through <code>application::step_fixed</code> and answers once they ran. The clocks play.* report belong to the play session: <code>play.start</code> records the engine&#x27;s fixedTime and fixedStepIndex, the session&#x27;s time and fixed steps count from there (they stop while paused), and the ended session&#x27;s values stay until the next <code>play.start</code>.</p>
+<p>Play mode in the editing world. <code>EDITING</code> keeps the engine <code>PAUSED</code> and the script runtime in <code>EDIT</code> mode; <code>play.start</code> captures a scene snapshot, freezes the undo stack and runs the engine; <code>play.stop</code> restores the snapshot (guids preserved), remaps the selection and thaws the undo stack. A scene edit made while playing is not recorded and goes with the restore; a file edit (an <code>ON_DISK</code> command) stays on disk, so the controller keeps its inverse and <code>play.stop</code> pushes all of them as one undo entry. <code>play.step</code> runs exactly n fixed steps through <code>application::step_fixed</code> and answers once they ran. The clocks play.* report belong to the play session: <code>play.start</code> records the engine&#x27;s fixedTime and fixedStepIndex, the session&#x27;s time and fixed steps count from there (they stop while paused), and the ended session&#x27;s values stay until the next <code>play.start</code>.</p>
 
 ## Structs
 
@@ -23,7 +23,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`edit_origin_scope`](play-controller/edit-origin-scope.md) | The origin of the commands the <code>UI</code> sends while the scope lives (the Inspector&#x27;s edits, a gizmo drag&#x27;s), so the play edit log tells them apart; the origin before it is put back when it ends. Main thread, around the drawing that sends the commands. Cannot be copied or moved: it restores the controller it was given. |
+| [`edit_origin_scope`](play-controller/edit-origin-scope.md) | The origin of the commands the UI sends while the scope lives (the Inspector&#x27;s edits, a gizmo drag&#x27;s), so the play edit log tells them apart; the origin before it is put back when it ends. Main thread, around the drawing that sends the commands. Cannot be copied or moved: it restores the controller it was given. |
 | [`play_controller`](play-controller/play-controller.md) |  |
 
 ## Enumerations

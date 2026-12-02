@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/core/image.h` |
 | API ↗ | [Processes, libraries and images](../../../api/core/system.md) |
 
-<p><code>A</code> row-major RGBA8 <code><a href="image/image.html">image</a></code>, 4 bytes per pixel, rows top to bottom and no row padding. Value type: copies are deep.</p>
+<p>A row-major RGBA8 <code><a href="image/image.html">image</a></code>, 4 bytes per pixel, rows top to bottom and no row padding. Value type: copies are deep.</p>
 
 ## Structs
 
@@ -23,7 +23,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`image`](image/image.md) | <code>A</code> row-major RGBA8 <code><a href="image/image.html">image</a></code>, 4 bytes per pixel, rows top to bottom and no row padding. Value type: copies are deep. |
+| [`image`](image/image.md) | A row-major RGBA8 <code><a href="image/image.html">image</a></code>, 4 bytes per pixel, rows top to bottom and no row padding. Value type: copies are deep. |
 
 <!-- doc-content:notes:start -->
 

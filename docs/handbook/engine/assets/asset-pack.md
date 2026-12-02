@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/assets/asset_pack.h` |
 | API ↗ | [Cooking, caches and packs](../../../api/assets/cooking-and-packs.md), [Assets](../../../api/assets/index.md) |
 
-<p>The export pack, <code>content.cpak</code>: a 64-<code><a href="../core/types.html#symbol-byte">byte</a></code> header, a TOC sorted by uuid, a dependency table, a string table of asset paths and the payloads, each 16-<code><a href="../core/types.html#symbol-byte">byte</a></code> aligned with identical payloads stored once. No timestamps, no absolute paths: two packs built from the same input are <code><a href="../core/types.html#symbol-byte">byte</a></code>-identical.</p>
+<p>The export pack, <code>content.cpak</code>: a 64-byte header, a TOC sorted by uuid, a dependency table, a string table of asset paths and the payloads, each 16-byte aligned with identical payloads stored once. No timestamps, no absolute paths: two packs built from the same input are <code><a href="../core/types.html#symbol-byte">byte</a></code>-identical.</p>
 
 ## Structs
 

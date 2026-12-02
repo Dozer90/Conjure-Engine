@@ -2,7 +2,7 @@
 kind: class
 ---
 
-[Editor](../../../../editor.md) → [User Interface](../../../user-interface.md) → [views.h](../views.md)
+[Editor](../../../../editor.md) → [Widget Kit](../../../widget-kit.md) → [views.h](../views.md)
 
 # kit::tree_view
 <!-- doc-template:type -->
@@ -148,7 +148,7 @@ class CONJURE_API tree_view final
     <a href="../../../../engine/core/types.html#symbol-usize">usize</a> row,
     <a href="../views.html#symbol-kit-drop-place">drop_place</a> place);</code></pre></div>
 
-<p>Shows the marker of a drop at <code>place</code> of row <code>row</code> without a drag, as <code><a href="../widget/kit-state-preview-scope.html">kit::state_preview_scope</a></code> shows a state: the Widget gallery&#x27;s sample of the look. <code>INSIDE</code> shows the row&#x27;s outline; <code>BEFORE</code> and <code>AFTER</code> the insert line at the drop&#x27;s depth (<code>AFTER</code> an expanded row, before its first child, as a drag shows it); <code>END</code> the line below the rows (<code>row</code> unused). <code>A</code> drag of a row shows its own marker instead, and nothing is reported. Before the first <code><a href="#function-step-1">step</a>()</code>; nothing for a row past the end.</p>
+<p>Shows the marker of a drop at <code>place</code> of row <code>row</code> without a drag, as <code><a href="../widget/kit-state-preview-scope.html">kit::state_preview_scope</a></code> shows a state: the Widget gallery&#x27;s sample of the look. <code>INSIDE</code> shows the row&#x27;s outline; <code>BEFORE</code> and <code>AFTER</code> the insert line at the drop&#x27;s depth (<code>AFTER</code> an expanded row, before its first child, as a drag shows it); <code>END</code> the line below the rows (<code>row</code> unused). A drag of a row shows its own marker instead, and nothing is reported. Before the first <code><a href="#function-step-1">step</a>()</code>; nothing for a row past the end.</p>
 
 #### `rename` {#function-rename}
 
@@ -157,7 +157,7 @@ class CONJURE_API tree_view final
     std::string &amp;text,
     <span class="k">bool</span> start);</code></pre></div>
 
-<p>Shows row <code>row</code> with a rename field over its name, editing <code>text</code> (the caller&#x27;s, kept across frames until <code><a href="#function-events-1">events</a>()</code>.rename reports it committed or cancelled). <code>start</code> is <code>true</code> in the frame the rename begins: the field takes the keyboard with its text selected, and the row is revealed. Before the first <code><a href="#function-step-1">step</a>()</code>, each frame of the rename, with the row&#x27;s index in that frame (in a keyed tree the field is keyed by the row&#x27;s key, so its edit goes on when rows above it come or go). <code>A</code> rename of a row past the end reports cancelled.</p>
+<p>Shows row <code>row</code> with a rename field over its name, editing <code>text</code> (the caller&#x27;s, kept across frames until <code><a href="#function-events-1">events</a>()</code>.rename reports it committed or cancelled). <code>start</code> is <code>true</code> in the frame the rename begins: the field takes the keyboard with its text selected, and the row is revealed. Before the first <code><a href="#function-step-1">step</a>()</code>, each frame of the rename, with the row&#x27;s index in that frame (in a keyed tree the field is keyed by the row&#x27;s key, so its edit goes on when rows above it come or go). A rename of a row past the end reports cancelled.</p>
 
 #### `reveal` {#function-reveal}
 

@@ -103,6 +103,85 @@ class PublicationPolicyTests(unittest.TestCase):
             self.assertTrue(docs_policy.findings(text), text)
             self.assertFalse(docs_policy.findings(docs_policy.sanitize(text)), text)
 
+    def test_lettered_design_files_bare_sections_and_rollout_labels_are_removed(self):
+        for text, expected in (
+            ("The kit's colour editors (docs/design/04b_editor_widget_kit.md 3.16.4, phase 4): the picker.",
+             "The kit's colour editors: the picker."),
+            ("The pure layout core (04b_editor_widget_kit.md 3.16.1, graft 3): the rectangle.",
+             "The pure layout core: the rectangle."),
+            ("The inspector (04b_editor_widget_kit.md 3.16.3, 3.16.5, 3.16.11): one grid.", "The inspector: one grid."),
+            ("Preferences (3.14, 3.15, 04b 3.16.2): the theme.", "Preferences: the theme."),
+            ("At the mockup's sizes (3.16.3) and in its tokens.", "At the mockup's sizes and in its tokens."),
+            ("The areas a theme may fill (3.15).", "The areas a theme may fill."),
+            ("The popups' tokens (3.16.12: a popup stands apart).", "The popups' tokens (a popup stands apart)."),
+            ("A bar (3.16.4, the Export dialog's): sunken.", "A bar (the Export dialog's): sunken."),
+            ("The gallery (phase 1 owner checkpoint): a panel.", "The gallery: a panel."),
+            ("Accent at 25 % (phase 0 memo, correction 3).", "Accent at 25 %."),
+            ("Two steps (phase 1 as built: every state is derived, 3.16.2).", "Two steps (every state is derived)."),
+            ("A tag (the owner's render, 3.16.12).", "A tag."),
+            ("Leaves the values 3.16.3's 198 px.", "Leaves the values 198 px."),
+            ("Where it exists (owner decision OWN-INSTALL). A build tree.", "Where it exists. A build tree."),
+            ("In the theme, so the owner can approve the states the mockup does not draw (3.16.12).",
+             "In the theme, so the states the mockup does not draw can be reviewed."),
+        ):
+            with self.subTest(text=text):
+                self.assertTrue(docs_policy.findings(text))
+                cleaned = docs_policy.sanitize(text)
+                self.assertEqual(cleaned, expected)
+                self.assertEqual(docs_policy.findings(cleaned), [])
+                self.assertEqual(docs_policy.sanitize(cleaned), cleaned)
+
+    def test_values_versions_and_ratios_are_not_sections(self):
+        for text in ("A contrast of 4.5 (`MIN_TEXT_CONTRAST`), a factor (4.5) and a depth (2.5).",
+                     "An orange ((2.4, 1.2, 0.36) is #ff8026) reads at (8.3:1 on black) and (2.4:1 in Synthwave).",
+                     "ImGui 1.92 or the font atlas (1.91); CMake 3.28+, Python 3.12, doctest 2.4.11, Brotli 1.2.1.",
+                     "Read section 4.2 and the frame (0.5, 1.0f)."):
+            with self.subTest(text=text):
+                self.assertEqual(docs_policy.sanitize(text), text)
+
+    def test_every_design_record_id_is_a_decision_id_and_lookalikes_are_not(self):
+        ids = docs_policy.design_ids()
+        self.assertTrue(ids)
+        for value in ids:
+            with self.subTest(value=value):
+                self.assertTrue(docs_policy.DECISION_ID.fullmatch(value))
+        for value in ("B9", "S11", "R62", "F243", "FT10"):
+            with self.subTest(value=value):
+                self.assertTrue(docs_policy.findings(f"The rule ({value})."))
+        for text in ("CIELAB uses the D65 white.", "Fix MSVC warning C4251 when exporting templates.",
+                     "Supports C17 and C++20.", "Use P99 latency."):
+            with self.subTest(text=text):
+                self.assertEqual(docs_policy.findings(text), [])
+                self.assertEqual(docs_policy.sanitize(text), text)
+
+    def test_a_bare_decision_id_in_prose_is_reported_not_removed(self):
+        text = "Distances are clamped per A15 before the next update."
+        self.assertTrue(docs_policy.findings(text))
+        self.assertEqual(docs_policy.sanitize(text), text)
+
+    def test_sweep_items_and_section_steps_are_removed_from_parentheses(self):
+        for text, expected in (
+            ("A load the editor discards (the editor removing a prefab, code sweep FT10) is cancelled.",
+             "A load the editor discards (the editor removing a prefab) is cancelled."),
+            ("Fills every bindings-owned slot (3.1 step 3): the real implementation.",
+             "Fills every bindings-owned slot: the real implementation."),
+        ):
+            with self.subTest(text=text):
+                self.assertTrue(docs_policy.findings(text))
+                cleaned = docs_policy.sanitize(text)
+                self.assertEqual(cleaned, expected)
+                self.assertEqual(docs_policy.findings(cleaned), [])
+
+    def test_values_in_code_are_not_section_citations(self):
+        text = ("Prints `(1.00, 2.00, 3.00)` for a vector:\n\n```cpp\n"
+                "json value = {{\"position\", json::array({1.0, 2.5, -4.0})}};\n```\n")
+        self.assertEqual(docs_policy.findings(text), [])
+        self.assertTrue(docs_policy.findings("The frame is split in two (3.4)."))
+
+    def test_markdown_hard_breaks_survive(self):
+        text = "Line one  \nline two (R7)."
+        self.assertEqual(docs_policy.sanitize(text), "Line one  \nline two.")
+
 
 if __name__ == "__main__":
     unittest.main()

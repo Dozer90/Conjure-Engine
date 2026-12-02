@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/ecs/entity_archive.h` |
 | API ↗ | [Archives and serialisation](../../../api/ecs/archives-and-serialization.md) |
 
-<p><code>A</code> typed copy of a set of entities, bound to the registry whose ids it uses. Move-only; the destructor destroys non-trivial component payloads.</p>
+<p>A typed copy of a set of entities, bound to the registry whose ids it uses. Move-only; the destructor destroys non-trivial component payloads.</p>
 
 ## Structs
 
@@ -25,7 +25,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`entity_archive`](entity-archive/entity-archive.md) | <code>A</code> typed copy of a set of entities, bound to the registry whose ids it uses. Move-only; the destructor destroys non-trivial component payloads. |
+| [`entity_archive`](entity-archive/entity-archive.md) | A typed copy of a set of entities, bound to the registry whose ids it uses. Move-only; the destructor destroys non-trivial component payloads. |
 
 ## Forward Declarations
 

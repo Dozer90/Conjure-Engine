@@ -126,7 +126,7 @@ class CONJURE_API job_system
 
 <div class="function-declaration" id="function-thread-index-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../types.html#symbol-u32">u32</a> thread_index() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>0 on the main thread and on any thread that is not a job system worker; 1..<code>N</code> on the workers of the system that owns them.</p>
+<p>0 on the main thread and on any thread that is not a job system worker; 1..N on the workers of the system that owns them.</p>
 
 #### `wait` {#function-wait}
 

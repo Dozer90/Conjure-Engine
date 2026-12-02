@@ -2,7 +2,7 @@
 kind: header
 ---
 
-[Editor](../../../editor.md) → [User Interface](../../user-interface.md)
+[Editor](../../../editor.md) → [Widget Kit](../../widget-kit.md)
 
 # icons.h
 <!-- doc-template:header -->
@@ -18,7 +18,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`kit::icon_command`](icons/kit-icon-command.md) |  |
-| [`kit::icon_definition`](icons/kit-icon-definition.md) | <code>A</code> parsed icon: its <code>viewBox</code> and its shapes in document order. |
+| [`kit::icon_definition`](icons/kit-icon-definition.md) | A parsed icon: its <code>viewBox</code> and its shapes in document order. |
 | [`kit::icon_element`](icons/kit-icon-element.md) | One drawn shape with its resolved style: the fill first, then the stroke, as SVG paints them. |
 | [`kit::icon_paint`](icons/kit-icon-paint.md) |  |
 | [`kit::icon_parse_result`](icons/kit-icon-parse-result.md) | What <code>parse_icon_svg</code> read and every problem found; the icon is usable only without problems. |
@@ -108,7 +108,7 @@ struct icon_mesh_cache;
 
 | Name | Type | Value | Description |
 |---|---|---|---|
-| <a id="variable-kit::ICON_FLATTEN_TOLERANCE"></a><code>kit::ICON_FLATTEN_TOLERANCE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">0.25</span>f</code> | The flattening tolerance in pixels: a curve is cut into chords that stay this close to it. <code>A</code> cubic gets at most 64 chords, which keeps the bound for any cubic whose control points lie inside the <code>viewBox</code> at sizes up to about 480 px; a larger or wilder curve strays further. <code>A</code> disc (a round cap or join) is a regular polygon whose sides stay this close to its circle, with at least 12 sides however small it is, and a radius of at least half a pixel (ImGui strokes a thinner line one pixel wide). |
+| <a id="variable-kit::ICON_FLATTEN_TOLERANCE"></a><code>kit::ICON_FLATTEN_TOLERANCE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">0.25</span>f</code> | The flattening tolerance in pixels: a curve is cut into chords that stay this close to it. A cubic gets at most 64 chords, which keeps the bound for any cubic whose control points lie inside the <code>viewBox</code> at sizes up to about 480 px; a larger or wilder curve strays further. A disc (a round cap or join) is a regular polygon whose sides stay this close to its circle, with at least 12 sides however small it is, and a radius of at least half a pixel (ImGui strokes a thinner line one pixel wide). |
 | <a id="variable-kit::ICON_MAX_ATTRIBUTES"></a><code>kit::ICON_MAX_ATTRIBUTES</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-usize">usize</a></code> | <code class="signature"><span class="mi">64</span></code> | The most attributes one tag may carry. |
 | <a id="variable-kit::ICON_MAX_COMMANDS"></a><code>kit::ICON_MAX_COMMANDS</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-usize">usize</a></code> | <code class="signature"><span class="mi">4096</span></code> | The most path commands an icon may hold, over all its shapes. |
 | <a id="variable-kit::ICON_MAX_DASHES"></a><code>kit::ICON_MAX_DASHES</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../../engine/core/types.html#symbol-usize">usize</a></code> | <code class="signature"><span class="mi">1024</span></code> | The most dashes one subpath is cut into; a pattern that fine cannot be seen, so the subpath is stroked solid. |
@@ -128,7 +128,7 @@ struct icon_mesh_cache;
 
 <div class="function-declaration" id="function-kit-builtin-icon-names-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::span&lt;<span class="k">const</span> std::string_view&gt; builtin_icon_names() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The built-in icons&#x27; names (3.16.6), embedded at build time from engine/src/editor/kit/icons/&lt;name&gt;.svg.</p>
+<p>The built-in icons&#x27; names, embedded at build time from engine/src/editor/kit/icons/&lt;name&gt;.svg.</p>
 
 #### `kit::parse_icon_svg` {#function-kit-parse-icon-svg}
 

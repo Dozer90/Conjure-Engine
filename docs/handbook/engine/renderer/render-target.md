@@ -17,7 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`depth_read_back`](render-target/depth-read-back.md) | <code>A</code> render target&#x27;s depth as <code>renderer::read_back_depth</code> returns it: <code>size.x</code> * <code>size.y</code> reverse-<code>Z</code> values row by row from the top-left pixel, 1 at the near plane and 0 at the far plane, where nothing was drawn and in a target no view has rendered into yet. |
+| [`depth_read_back`](render-target/depth-read-back.md) | A render target&#x27;s depth as <code>renderer::read_back_depth</code> returns it: <code>size.x</code> * <code>size.y</code> reverse-Z values row by row from the top-left pixel, 1 at the near plane and 0 at the far plane, where nothing was drawn and in a target no view has rendered into yet. |
 | [`render_target_desc`](render-target/render-target-desc.md) |  |
 
 ## Classes
@@ -34,7 +34,7 @@ kind: header
 struct impl;
 ```
 
-The private state (engine/src/renderer/<code>render_target_impl.h</code>), reachable through <code><a href="render-target.html">renderer_access</a></code>.
+The private state (engine/src/renderer/render_target_impl.h), reachable through <code><a href="render-target.html">renderer_access</a></code>.
 
 ### `renderer_access` {#symbol-renderer-access}
 

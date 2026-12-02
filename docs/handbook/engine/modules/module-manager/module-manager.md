@@ -77,7 +77,7 @@ class CONJURE_API module_manager
 <div class="function-declaration" id="function-add-manifest-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../module-types/module-id.html">module_id</a>&gt; add_manifest(
     <span class="k">const</span> std::filesystem::path &amp;manifestPath);</code></pre></div>
 
-<p>Registers a module from its <code>module.json</code>; the module root is the file&#x27;s directory. <code>A</code> manifest that excludes the host platform is registered as <code>SKIPPED</code>.</p>
+<p>Registers a module from its <code>module.json</code>; the module root is the file&#x27;s directory. A manifest that excludes the host platform is registered as <code>SKIPPED</code>.</p>
 
 #### `add_static_module` {#function-add-static-module}
 
@@ -115,7 +115,7 @@ class CONJURE_API module_manager
     <span class="k">const</span> std::filesystem::path &amp;outputDirectory,
     <a href="../module-types.html#symbol-build-config">build_config</a> targetConfig) <span class="k">const</span>;</code></pre></div>
 
-<p>Writes &lt;out&gt;/modules/&lt;name&gt;/ (manifest without editorOnly, the bin/&lt;platform&gt;-&lt;arch&gt;-&lt;config&gt;/ directory and the managed assemblies) for every <code>LOADED</code> module that is not an engine module, not editor-only and not static. The bin directory is copied entry by entry with its subfolders, following links, and leaves out every file or folder named *.lib, *.exp, *.ilk, *.a, *.pdb or *.dSYM (ASCII case ignored): dependent libraries and data files ship, link and debug by-products and native symbols do not. Files already in the output are overwritten. Other files of an earlier export stay, except that such by-products anywhere under the output bin directory are removed first (links there are not followed), unless that directory is the module&#x27;s own bin directory or holds it. <code>BINARY_NOT_FOUND</code> names the missing configuration; <code>EXPORT_FAILED</code> any create, write, list, resolve, remove or copy error, an entry that is neither a file nor a folder (a broken link), a link back to a folder being copied and a missing managed assembly. <code>A</code> failure leaves the files copied before it in place. Paths past Windows&#x27; <code>MAX_PATH</code> are read and written in their extended-length form; a manifest that cannot be written carries the JSON writer&#x27;s message, which names the path in that form.</p>
+<p>Writes &lt;out&gt;/modules/&lt;name&gt;/ (manifest without editorOnly, the bin/&lt;platform&gt;-&lt;arch&gt;-&lt;config&gt;/ directory and the managed assemblies) for every <code>LOADED</code> module that is not an engine module, not editor-only and not static. The bin directory is copied entry by entry with its subfolders, following links, and leaves out every file or folder named *.lib, *.exp, *.ilk, *.a, *.pdb or *.dSYM (ASCII case ignored): dependent libraries and data files ship, link and debug by-products and native symbols do not. Files already in the output are overwritten. Other files of an earlier export stay, except that such by-products anywhere under the output bin directory are removed first (links there are not followed), unless that directory is the module&#x27;s own bin directory or holds it. <code>BINARY_NOT_FOUND</code> names the missing configuration; <code>EXPORT_FAILED</code> any create, write, list, resolve, remove or copy error, an entry that is neither a file nor a folder (a broken link), a link back to a folder being copied and a missing managed assembly. A failure leaves the files copied before it in place. Paths past Windows&#x27; <code>MAX_PATH</code> are read and written in their extended-length form; a manifest that cannot be written carries the JSON writer&#x27;s message, which names the path in that form.</p>
 
 #### `load` {#function-load}
 
@@ -157,7 +157,7 @@ class CONJURE_API module_manager
     <a href="../module-types/module-id.html">module_id</a> id,
     <a href="../module-types.html#symbol-reload-scope">reload_scope</a> scope);</code></pre></div>
 
-<p>Reloads the module and its <code>LOADED</code> dependents: detach with snapshots in reverse load order, close and reopen the binaries (<code>FULL</code>), attach in order and restore. <code>A</code> failing load leaves that module and the rest <code>UNLOADED</code> with their snapshots kept for the next successful load. The id stays valid across a reload.</p>
+<p>Reloads the module and its <code>LOADED</code> dependents: detach with snapshots in reverse load order, close and reopen the binaries (<code>FULL</code>), attach in order and restore. A failing load leaves that module and the rest <code>UNLOADED</code> with their snapshots kept for the next successful load. The id stays valid across a reload.</p>
 
 #### `remove_consumer` {#function-remove-consumer}
 

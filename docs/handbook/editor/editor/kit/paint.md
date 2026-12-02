@@ -2,7 +2,7 @@
 kind: header
 ---
 
-[Editor](../../../editor.md) → [User Interface](../../user-interface.md)
+[Editor](../../../editor.md) → [Widget Kit](../../widget-kit.md)
 
 # paint.h
 <!-- doc-template:header -->
@@ -19,7 +19,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`kit::clip_scope`](paint/kit-clip-scope.md) | Narrows what a painter&#x27;s draw list shows to a rectangle (snapped) for its lifetime, intersected with the clip rectangle it had: the overlays of a picture that reach past its edge (a selection outline, a camera frame) end there instead of running over the strip above it. Only drawing is clipped, never ImGui&#x27;s hit testing: the widgets submitted meanwhile keep their window&#x27;s clip for the hover. <code>A</code> painter that draws nothing pushes nothing. Cannot be copied or moved. |
+| [`kit::clip_scope`](paint/kit-clip-scope.md) | Narrows what a painter&#x27;s draw list shows to a rectangle (snapped) for its lifetime, intersected with the clip rectangle it had: the overlays of a picture that reach past its edge (a selection outline, a camera frame) end there instead of running over the strip above it. Only drawing is clipped, never ImGui&#x27;s hit testing: the widgets submitted meanwhile keep their window&#x27;s clip for the hover. A painter that draws nothing pushes nothing. Cannot be copied or moved. |
 | [`kit::fixed_text_metrics`](paint/kit-fixed-text-metrics.md) | Deterministic metrics for tests and headless layout: every character (UTF-8 code point) advances the role&#x27;s size times <code>emAdvance</code>, the line height is the role&#x27;s (or its size times 1.25 when it has none, rounded to whole pixels), all times <code>scale</code>. |
 | [`kit::painter`](paint/kit-painter.md) | Draws with tokens into one draw list. Cheap to make and copy: one per widget draw. |
 | [`kit::text_metrics`](paint/kit-text-metrics.md) | How big a text is in a type role: the interface every <code>measure()</code> takes. |
@@ -43,7 +43,7 @@ enum class corner_flags : u8 {
 };
 ```
 
-Which corners of a rectangle are rounded (an axis tag rounds its outer side only, 3.16.12).
+Which corners of a rectangle are rounded (an axis tag rounds its outer side only).
 
 ### `kit::icon_turn` {#symbol-kit-icon-turn}
 
@@ -55,7 +55,7 @@ enum class icon_turn : u8 {
 };
 ```
 
-How an icon is turned about its centre: <code>NONE</code> as drawn, <code>QUARTER</code> a quarter turn that points a downward icon right (<code>chevron.down</code> rotated -90 degrees: a collapsed section or group, 3.16.6), <code>HALF</code> a half turn that points it up (an open dropdown&#x27;s chevron, 3.16.12).
+How an icon is turned about its centre: <code>NONE</code> as drawn, <code>QUARTER</code> a quarter turn that points a downward icon right (<code>chevron.down</code> rotated -90 degrees: a collapsed section or group), <code>HALF</code> a half turn that points it up (an open dropdown&#x27;s chevron).
 
 ### `kit::text_align` {#symbol-kit-text-align}
 
@@ -112,19 +112,19 @@ CONJURE_ENUM_FLAGS(corner_flags)
 
 <div class="function-declaration" id="function-kit-cuts-text-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> cuts_text(<a href="../../../engine/core/types.html#symbol-f32">f32</a> textWidth, <a href="../../../engine/core/types.html#symbol-f32">f32</a> width) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True when <code>painter::text_in</code> cuts a text <code>textWidth</code> wide in a rectangle <code>width</code> wide: the rectangle has no width, or the text is wider than it by more than the rounding of a rectangle measured for it. <code>A</code> label it cuts reads whole only in a tooltip. Pure.</p>
+<p>True when <code>painter::text_in</code> cuts a text <code>textWidth</code> wide in a rectangle <code>width</code> wide: the rectangle has no width, or the text is wider than it by more than the rounding of a rectangle measured for it. A label it cuts reads whole only in a tooltip. Pure.</p>
 
 #### `kit::measure_text` {#function-kit-measure-text}
 
 <div class="function-declaration" id="function-kit-measure-text-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> measure_text(<a href="tokens.html#symbol-kit-type-role">type_role</a> role, std::string_view text);</code></pre></div>
 
-<p><code>A</code> text measured with the current kit context&#x27;s metrics; zero without a current context.</p>
+<p>A text measured with the current kit context&#x27;s metrics; zero without a current context.</p>
 
 #### `kit::paint_theme_fill` {#function-kit-paint-theme-fill}
 
 <div class="function-declaration" id="function-kit-paint-theme-fill-1"><pre><code><span class="na">CONJURE_API</span> <a href="../../../engine/core/types.html#symbol-u32">u32</a> paint_theme_fill(<a href="paint.html">ImDrawList</a> &amp;drawList, <span class="k">const</span> <a href="layout/kit-rect.html">rect</a> &amp;area, <span class="k">const</span> <a href="../theme/theme-fill.html">theme_fill</a> &amp;fill);</code></pre></div>
 
-<p>Fills a rectangle with a theme fill in a draw list and returns the vertices written. <code>FLAT</code> is one rectangle. <code>LINEAR</code> follows CSS: the gradient line runs through the centre at <code>fill.angle</code> (0 upwards, 90 to the right, 180 downwards) and is long enough that the two corners it meets first and last take exactly the first and the last stop; the rectangle is cut into one convex band per stretch between stops (and before the first and after the last stop, where the end colours hold), each coloured per vertex, so any angle is exact with at most six vertices a band. <code>RADIAL</code> is an ellipse at <code>fill.centre</code> (fractions of the rectangle) through the farthest corner, as CSS&#x27;s farthest-corner ellipse: a fan for the middle and a ring of <code>RADIAL_FILL_SEGMENTS</code> segments per stop, clipped to the rectangle. <code>A</code> fill without stops, or with one, is drawn flat in <code>fill.colour</code> or that stop&#x27;s colour. Nothing (0) for an empty rectangle. Gradients interpolate in sRGB, as the theme file means them.</p>
+<p>Fills a rectangle with a theme fill in a draw list and returns the vertices written. <code>FLAT</code> is one rectangle. <code>LINEAR</code> follows CSS: the gradient line runs through the centre at <code>fill.angle</code> (0 upwards, 90 to the right, 180 downwards) and is long enough that the two corners it meets first and last take exactly the first and the last stop; the rectangle is cut into one convex band per stretch between stops (and before the first and after the last stop, where the end colours hold), each coloured per vertex, so any angle is exact with at most six vertices a band. <code>RADIAL</code> is an ellipse at <code>fill.centre</code> (fractions of the rectangle) through the farthest corner, as CSS&#x27;s farthest-corner ellipse: a fan for the middle and a ring of <code>RADIAL_FILL_SEGMENTS</code> segments per stop, clipped to the rectangle. A fill without stops, or with one, is drawn flat in <code>fill.colour</code> or that stop&#x27;s colour. Nothing (0) for an empty rectangle. Gradients interpolate in sRGB, as the theme file means them.</p>
 
 <!-- doc-content:notes:start -->
 

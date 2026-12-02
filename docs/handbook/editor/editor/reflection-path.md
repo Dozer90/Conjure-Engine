@@ -17,7 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`field_ref`](reflection-path/field-ref.md) | <code>A</code> resolved property inside a component: the JSON pointer of the value in the component&#x27;s JSON form plus the reflection description of the field when the component is reflected. |
+| [`field_ref`](reflection-path/field-ref.md) | A resolved property inside a component: the JSON pointer of the value in the component&#x27;s JSON form plus the reflection description of the field when the component is reflected. |
 | [`path_segment`](reflection-path/path-segment.md) |  |
 
 ## Classes

@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/bindings/bindings_subsystem.h` |
 | API ↗ | [Scripting from C#: the bindings](../../../api/bindings/index.md), [The native table](../../../api/bindings/native-table.md) |
 
-<p>Startup step 16 (4.2, B9): the subsystem that fills the bindings-owned native entries before scripting&#x27;s <code>post_startup</code> runs the handshake, wraps the table in counting thunks outside Distribution, owns the asset residency scripts request through <code>asset_load</code> / <code>asset_release</code> and clears it when a scene unloads. The executables add it with <code>application.add_subsystem(std::make_unique&lt;<a href="bindings-subsystem/scripting-bindings-subsystem.html">scripting_bindings_subsystem</a>&gt;())</code> before <code>initialise()</code>.</p>
+<p>Startup step 16: the subsystem that fills the bindings-owned native entries before scripting&#x27;s <code>post_startup</code> runs the handshake, wraps the table in counting thunks outside Distribution, owns the asset residency scripts request through <code>asset_load</code> / <code>asset_release</code> and clears it when a scene unloads. The executables add it with <code>application.add_subsystem(std::make_unique&lt;<a href="bindings-subsystem/scripting-bindings-subsystem.html">scripting_bindings_subsystem</a>&gt;())</code> before <code>initialise()</code>.</p>
 
 
 
@@ -19,7 +19,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`script_residency`](bindings-subsystem/script-residency.md) | The asset handles scripts hold through <code>asset_load</code>, keyed by uuid (B9). Repeat holds of one uuid are no-ops; release drops the handle (the slot stays). Main thread only. |
+| [`script_residency`](bindings-subsystem/script-residency.md) | The asset handles scripts hold through <code>asset_load</code>, keyed by uuid. Repeat holds of one uuid are no-ops; release drops the handle (the slot stays). Main thread only. |
 | [`scripting_bindings_subsystem`](bindings-subsystem/scripting-bindings-subsystem.md) |  |
 
 <!-- doc-content:notes:start -->

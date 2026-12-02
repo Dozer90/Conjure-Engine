@@ -17,7 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`clip_blob_header`](clip-asset/clip-blob-header.md) | 32-<code><a href="../core/types.html#symbol-byte">byte</a></code> little-endian header of a cooked clip, written verbatim and followed by <code>dataBytes</code> of interleaved <code><a href="../core/types.html#symbol-f32">f32</a></code> samples (<code>PCM</code>) or the original encoded file (<code>STREAMED</code>). |
+| [`clip_blob_header`](clip-asset/clip-blob-header.md) | 32-byte little-endian header of a cooked clip, written verbatim and followed by <code>dataBytes</code> of interleaved <code><a href="../core/types.html#symbol-f32">f32</a></code> samples (<code>PCM</code>) or the original encoded file (<code>STREAMED</code>). |
 | [`clip_import_settings`](clip-asset/clip-import-settings.md) | Importer settings, mirrored by the JSON object { &quot;storage&quot;: &quot;auto&quot;, &quot;<code>streamThresholdSeconds</code>&quot;: 10.0, &quot;<code>forceMono</code>&quot;: <code>false</code>, &quot;<code>sampleRate</code>&quot;: 0, &quot;normalize&quot;: <code>false</code> }. <code>forceMono</code>, <code>sampleRate</code> and normalize apply to <code>PCM</code> storage only; <code>STREAMED</code> keeps the file, and the importer reports a warning when one of them is set on a clip it streams. |
 
 ## Classes

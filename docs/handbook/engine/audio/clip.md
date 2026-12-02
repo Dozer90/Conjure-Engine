@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/audio/clip.h` |
 | API ↗ | [Clips and decoding](../../../api/audio/clips-and-decoding.md) |
 
-<p>Clips. <code>A</code> <code><a href="clip/pcm-buffer.html">pcm_buffer</a></code> is immutable once built and shared between the clip asset and every voice playing it through <code>std::shared_ptr</code>, so a voice keeps playing the old samples after a hot reload swaps the clip. <code><a href="clip/audio-clip.html">audio_clip</a></code> is the payload of the <code>conjure.audio.clip</code> asset type declared at the end of this header.</p>
+<p>Clips. A <code><a href="clip/pcm-buffer.html">pcm_buffer</a></code> is immutable once built and shared between the clip asset and every voice playing it through <code>std::shared_ptr</code>, so a voice keeps playing the old samples after a hot reload swaps the clip. <code><a href="clip/audio-clip.html">audio_clip</a></code> is the payload of the <code>conjure.audio.clip</code> asset type declared at the end of this header.</p>
 
 ## Structs
 

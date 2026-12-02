@@ -99,7 +99,7 @@ class CONJURE_API command_dispatcher
     <a href="../../../engine/core/types.html#symbol-u64">u64</a> ticket,
     <a href="../protocol/protocol-message/protocol-response.html">protocol_response</a> response);</code></pre></div>
 
-<p>Completes a parked request (called by <code><a href="../editor-command/async-reply.html">async_reply</a></code>). <code>A</code> failure of client 0 (the <code>UI</code>, which does not wait for its answers) is logged as a <code>WARN</code> naming the command.</p>
+<p>Completes a parked request (called by <code><a href="../editor-command/async-reply.html">async_reply</a></code>). A failure of client 0 (the UI, which does not wait for its answers) is logged as a <code>WARN</code> naming the command.</p>
 
 #### `complete_mutation` {#function-complete-mutation}
 
@@ -107,14 +107,14 @@ class CONJURE_API command_dispatcher
     <a href="../../../engine/core/types.html#symbol-u64">u64</a> ticket,
     <a href="../editor-command/command-outcome.html">command_outcome</a> outcome);</code></pre></div>
 
-<p>Completes the parked request of an <code>ASYNC</code> | <code>MUTATES</code> command with its outcome (called by <code>async_reply::succeed_mutation</code>): records it the way a synchronous mutation is recorded at dispatch, with the request&#x27;s args, client and coalesce key (the undo stack, the client&#x27;s transaction, the running batch, or the play controller while frozen), marks the scene dirty unless <code>NO_UNDO</code> and, outside an undo or redo step, bumps the revision, sets <code>result.revision</code> and emits <code>scene.changed</code>. <code>A</code> completion inside the handler (a batch child, a replay) is recorded under the state it runs in. Asserted: the ticket is pending and its command is <code>MUTATES</code>.</p>
+<p>Completes the parked request of an <code>ASYNC</code> | <code>MUTATES</code> command with its outcome (called by <code>async_reply::succeed_mutation</code>): records it the way a synchronous mutation is recorded at dispatch, with the request&#x27;s args, client and coalesce key (the undo stack, the client&#x27;s transaction, the running batch, or the play controller while frozen), marks the scene dirty unless <code>NO_UNDO</code> and, outside an undo or redo step, bumps the revision, sets <code>result.revision</code> and emits <code>scene.changed</code>. A completion inside the handler (a batch child, a replay) is recorded under the state it runs in. Asserted: the ticket is pending and its command is <code>MUTATES</code>.</p>
 
 #### `dispatch` {#function-dispatch}
 
 <div class="function-declaration" id="function-dispatch-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../protocol/protocol-message/protocol-response.html">protocol_response</a>&gt; dispatch(
     <span class="k">const</span> <a href="../protocol/protocol-message/protocol-request.html">protocol_request</a> &amp;request);</code></pre></div>
 
-<p>Validates and executes one request. Returns the response, or nullopt when the command is asynchronous and will answer through <code><a href="#function-resolve-completed-1">resolve_completed</a>()</code> later. <code>A</code> known command the client&#x27;s token does not open (<code>required_access(flags)</code> above what <code>protocol_server::access_of_client</code> reports) answers <code>UNAUTHORISED</code> with details {required, granted} before its arguments are validated; the client stays connected. Every request of a transport client, refused ones and unknown commands included, is handed to <code>protocol_server::record_command</code> once it was dispatched; so is every child of an <code>editor.batch</code>.</p>
+<p>Validates and executes one request. Returns the response, or nullopt when the command is asynchronous and will answer through <code><a href="#function-resolve-completed-1">resolve_completed</a>()</code> later. A known command the client&#x27;s token does not open (<code>required_access(flags)</code> above what <code>protocol_server::access_of_client</code> reports) answers <code>UNAUTHORISED</code> with details {required, granted} before its arguments are validated; the client stays connected. Every request of a transport client, refused ones and unknown commands included, is handed to <code>protocol_server::record_command</code> once it was dispatched; so is every child of an <code>editor.batch</code>.</p>
 
 #### `dispatch_inverses` {#function-dispatch-inverses}
 
@@ -142,7 +142,7 @@ class CONJURE_API command_dispatcher
 <div class="function-declaration" id="function-execute-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<a href="../../../engine/core/json/document/json-document.html">core::json::document</a>&gt; execute(
     <span class="k">const</span> <a href="../editor-command/command-request.html">command_request</a> &amp;request);</code></pre></div>
 
-<p><code>UI</code> convenience: dispatches from client 0 and returns the result object or the error (the error&#x27;s code is the protocol code). An asynchronous command answers through <code>on_local_response</code>; when such a reply of client 0 fails, <code><a href="#function-complete-1">complete</a>()</code> also logs a <code>WARN</code> &quot;ui: &lt;command&gt; failed: &lt;message&gt;&quot;.</p>
+<p>UI convenience: dispatches from client 0 and returns the result object or the error (the error&#x27;s code is the protocol code). An asynchronous command answers through <code>on_local_response</code>; when such a reply of client 0 fails, <code><a href="#function-complete-1">complete</a>()</code> also logs a <code>WARN</code> &quot;ui: &lt;command&gt; failed: &lt;message&gt;&quot;.</p>
 
 #### `in_batch` {#function-in-batch}
 
@@ -165,7 +165,7 @@ class CONJURE_API command_dispatcher
 
 <div class="function-declaration" id="function-on-local-response-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/event/event.html">core::event</a>&lt;<span class="k">const</span> <a href="../protocol/protocol-message/protocol-response.html">protocol_response</a> &amp;&gt; &amp;on_local_response() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Responses of asynchronous commands issued by client 0 (the <code>UI</code>).</p>
+<p>Responses of asynchronous commands issued by client 0 (the UI).</p>
 
 #### `pending_count` {#function-pending-count}
 
@@ -184,7 +184,7 @@ class CONJURE_API command_dispatcher
 
 <div class="function-declaration" id="function-requires-synchronous-completion-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> requires_synchronous_completion() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True while a request dispatched now must answer before its handler returns: inside a batch (its children are recorded into one entry and rolled back together), an undo or redo step and a batch rollback (<code><a href="#function-replaying-1">replaying</a>()</code>). <code>A</code> <code>SYNC_IN_BATCH</code> handler checks it and completes its reply synchronously; an <code>ASYNC</code> handler that does not is answered with <code>INTERNAL</code> and its reply is dropped.</p>
+<p>True while a request dispatched now must answer before its handler returns: inside a batch (its children are recorded into one entry and rolled back together), an undo or redo step and a batch rollback (<code><a href="#function-replaying-1">replaying</a>()</code>). A <code>SYNC_IN_BATCH</code> handler checks it and completes its reply synchronously; an <code>ASYNC</code> handler that does not is answered with <code>INTERNAL</code> and its reply is dropped.</p>
 
 #### `resolve_completed` {#function-resolve-completed}
 
@@ -237,7 +237,7 @@ class CONJURE_API command_dispatcher
 <div class="function-declaration" id="function-set-max-pending-per-client-1"><pre><code><span class="k">void</span> set_max_pending_per_client(
     <a href="../../../engine/core/types.html#symbol-u32">u32</a> count) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The most requests one client may leave parked. An <code>ASYNC</code> request beyond it answers <code>BUSY</code>, except one that must complete inside its handler (<code><a href="#function-requires-synchronous-completion-1">requires_synchronous_completion</a>()</code>), which cannot stay parked and is never refused. <code>A</code> <code>SYNC_IN_BATCH</code> request may also finish inside its handler elsewhere (a prefab that is already loaded), so it is counted only when its handler leaves it parked: the dispatcher answers <code>BUSY</code> then and drops its reply, and the handler checks <code><a href="#function-exceeds-pending-limit-1">exceeds_pending_limit</a>()</code> before it starts waiting, so it can refuse with nothing changed.</p>
+<p>The most requests one client may leave parked. An <code>ASYNC</code> request beyond it answers <code>BUSY</code>, except one that must complete inside its handler (<code><a href="#function-requires-synchronous-completion-1">requires_synchronous_completion</a>()</code>), which cannot stay parked and is never refused. A <code>SYNC_IN_BATCH</code> request may also finish inside its handler elsewhere (a prefab that is already loaded), so it is counted only when its handler leaves it parked: the dispatcher answers <code>BUSY</code> then and drops its reply, and the handler checks <code><a href="#function-exceeds-pending-limit-1">exceeds_pending_limit</a>()</code> before it starts waiting, so it can refuse with nothing changed.</p>
 
 ### Private
 

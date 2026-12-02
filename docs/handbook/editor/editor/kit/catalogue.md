@@ -2,7 +2,7 @@
 kind: header
 ---
 
-[Editor](../../../editor.md) → [User Interface](../../user-interface.md)
+[Editor](../../../editor.md) → [Widget Kit](../../widget-kit.md)
 
 # catalogue.h
 <!-- doc-template:header -->
@@ -11,14 +11,14 @@ kind: header
 | File Path | `engine/include/conjure/editor/kit/catalogue.h` |
 | API ↗ | [The editor](../../../../api/editor/index.md) |
 
-<p>The widget catalogue: one description per kit widget, as data. <code>A</code> description names the widget (its <code>C</code>++ function or class), its version, the kind the frame record holds for it and the kinds of the parts it records, its props with their kind, default, enumeration values and the bindable and two-way flags, the events it reports, the children it holds, a summary and an example. The <code>UI</code> authoring concepts (a palette, property editors, a document validator, a generated schema) and the Widget gallery are drawn from it.</p>
+<p>The widget catalogue: one description per kit widget, as data. A description names the widget (its C++ function or class), its version, the kind the frame record holds for it and the kinds of the parts it records, its props with their kind, default, enumeration values and the bindable and two-way flags, the events it reports, the children it holds, a summary and an example. The UI authoring concepts (a palette, property editors, a document validator, a generated schema) and the Widget gallery are drawn from it.</p>
 
 ## Structs
 
 | File | Description |
 |---|---|
 | [`kit::event_desc`](catalogue/kit-event-desc.md) | Something a widget reports in the frame it happens. |
-| [`kit::item_desc`](catalogue/kit-item-desc.md) | <code>A</code> type of child item a widget holds (a tree&#x27;s rows, a status strip&#x27;s segments). |
+| [`kit::item_desc`](catalogue/kit-item-desc.md) | A type of child item a widget holds (a tree&#x27;s rows, a status strip&#x27;s segments). |
 | [`kit::prop_desc`](catalogue/kit-prop-desc.md) | One prop of a widget or of a child item. |
 | [`kit::widget_desc`](catalogue/kit-widget-desc.md) | One kit widget. |
 
@@ -92,7 +92,7 @@ CONJURE_ENUM_FLAGS(prop_flags)
 
 <div class="function-declaration" id="function-kit-find-prop-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">const</span> <a href="catalogue/kit-prop-desc.html">prop_desc</a> *find_prop(<span class="k">const</span> <a href="catalogue/kit-widget-desc.html">widget_desc</a> &amp;widget, std::string_view name) <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>A</code> widget&#x27;s prop by name; <code>nullptr</code> when it has none of that name.</p>
+<p>A widget&#x27;s prop by name; <code>nullptr</code> when it has none of that name.</p>
 
 #### `kit::find_widget_desc` {#function-kit-find-widget-desc}
 

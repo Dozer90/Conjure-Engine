@@ -106,7 +106,7 @@ CONJURE_DECLARE_ERROR_CATEGORY(conjure::bindings::bindings_error, "bindings", co
 <div class="function-declaration" id="function-to-status-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">constexpr</span> int32_t to_status(
     <a href="bindings-error.html#symbol-bindings-error">bindings_error</a> code) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The ABI status of a code: -<code>static_cast&lt;int32_t&gt;(code)</code>, so <code>NONE</code> is 0 (B4).</p>
+<p>The ABI status of a code: -static_cast&lt;int32_t&gt;(code), so <code>NONE</code> is 0.</p>
 
 <!-- doc-content:notes:start -->
 

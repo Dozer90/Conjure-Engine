@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/rhi/texture_format.h` |
 | API ↗ | [Devices and swapchains](../../../api/rhi/devices-and-swapchains.md) |
 
-<p>Texture formats the engine uses. The list is deliberately short: every renderer target, vertex stream and asset payload is one of these, and engine/src/rhi/<code>texture_format_mapping.h</code> maps each one to its NVRHI format (verified at compile time). The block-compressed formats are reserved for a later cook step and never produced yet.</p>
+<p>Texture formats the engine uses. The list is deliberately short: every renderer target, vertex stream and asset payload is one of these, and engine/src/rhi/texture_format_mapping.h maps each one to its NVRHI format (verified at compile time). The block-compressed formats are reserved for a later cook step and never produced yet.</p>
 
 ## Enumerations
 

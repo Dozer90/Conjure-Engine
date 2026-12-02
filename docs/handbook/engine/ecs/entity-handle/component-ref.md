@@ -27,7 +27,7 @@ template <typename ComponentType> class component_ref
 <table class="member-table">
 <thead><tr><th>Access</th><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td>public</td><td><code class="signature">component_ref() <span class="k">noexcept</span> = <span class="k">default</span>;</code></td><td><code>A</code> reference to nothing.</td></tr>
+<tr><td>public</td><td><code class="signature">component_ref() <span class="k">noexcept</span> = <span class="k">default</span>;</code></td><td>A reference to nothing.</td></tr>
 <tr><td>public</td><td><code class="signature">component_ref(
     <a href="../world/world.html">world</a> &amp;target,
     <a href="../entity/entity.html">entity</a> owner) <span class="k">noexcept</span>;</code></td><td></td></tr>

@@ -45,7 +45,7 @@ shows up as unrelated link errors. A subsystem still turns off, because each mod
 `CONJURE_WITH_*` option (the editor, `CONJURE_BUILD_EDITOR`) and returns early, and the test directory of an optional
 module checks for its module's target (`tests/core` for `conjure::core_<area>`). Only `samples/CMakeLists.txt`
 skips `samples/feature_test/` when that directory is absent. When `CONJURE_WITH_RENDERER` is on,
-`engine/CMakeLists.txt` also includes `ConjureShaders` and adds `engine/shaders/` (section 4.6).
+`engine/CMakeLists.txt` also includes `ConjureShaders` and adds `engine/shaders/`.
 
 <a id="2-configurations"></a>
 
@@ -385,7 +385,7 @@ The version comes from `project(Conjure VERSION 0.1.0)` in the root `CMakeLists.
 the template, never in the generated file.
 
 The second generated header is `conjure/modules/abi_identity.h`, written into the same
-`generated/include` tree by the `conjure_abi_identity` target (section 4.4). Unlike `build_info.h` it is
+`generated/include` tree by the `conjure_abi_identity` target. Unlike `build_info.h` it is
 produced at build time, not configure time, because its header hash must follow every public header edit.
 
 <a id="10-planned-steps"></a>

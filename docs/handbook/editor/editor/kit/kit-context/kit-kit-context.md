@@ -2,7 +2,7 @@
 kind: class
 ---
 
-[Editor](../../../../editor.md) → [User Interface](../../../user-interface.md) → [kit_context.h](../kit-context.md)
+[Editor](../../../../editor.md) → [Widget Kit](../../../widget-kit.md) → [kit_context.h](../kit-context.md)
 
 # kit::kit_context
 <!-- doc-template:type -->
@@ -27,7 +27,7 @@ class CONJURE_API kit_context final
 <table class="member-table">
 <thead><tr><th>Access</th><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td>public</td><td><code class="signature">kit_context();</code></td><td><code>A</code> context with Midnight&#x27;s tokens at 100 %, the built-in icons registered, <code>DEFAULT_STOCK_STYLE</code> and the canary on in Debug builds.</td></tr>
+<tr><td>public</td><td><code class="signature">kit_context();</code></td><td>A context with Midnight&#x27;s tokens at 100 %, the built-in icons registered, <code>DEFAULT_STOCK_STYLE</code> and the canary on in Debug builds.</td></tr>
 </tbody>
 </table>
 
@@ -84,7 +84,7 @@ class CONJURE_API kit_context final
 
 <div class="function-declaration" id="function-acquire-splitter-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../kit-context.html">ImDrawListSplitter</a> &amp;acquire_splitter();</code></pre></div>
 
-<p><code>A</code> draw-list splitter for a container that paints behind what it holds once it knows its size (<code><a href="../containers/kit-toolbar-strip.html">toolbar_strip</a></code>&#x27;s group backgrounds): one per nesting depth, reused every frame, so steady frames allocate nothing. Each <code><a href="#function-acquire-splitter-1">acquire_splitter</a>()</code> is paired with <code><a href="#function-release-splitter-1">release_splitter</a>()</code>, innermost first. Main thread, inside an ImGui frame.</p>
+<p>A draw-list splitter for a container that paints behind what it holds once it knows its size (<code><a href="../containers/kit-toolbar-strip.html">toolbar_strip</a></code>&#x27;s group backgrounds): one per nesting depth, reused every frame, so steady frames allocate nothing. Each <code><a href="#function-acquire-splitter-1">acquire_splitter</a>()</code> is paired with <code><a href="#function-release-splitter-1">release_splitter</a>()</code>, innermost first. Main thread, inside an ImGui frame.</p>
 
 #### `applied_theme` {#function-applied-theme}
 
@@ -98,7 +98,7 @@ class CONJURE_API kit_context final
     <span class="k">const</span> <a href="../../theme/theme.html">theme</a> &amp;value,
     <a href="../../../../engine/core/types.html#symbol-f32">f32</a> uiScale = <span class="mi">1.0</span>f);</code></pre></div>
 
-<p>Resolves the theme&#x27;s tokens at <code>uiScale</code> and, when an ImGui context is current, writes its global style (<code>apply_stock_style</code> with <code><a href="#function-stock-1">stock</a>()</code>) at the theme&#x27;s own scale, <code>fonts.size</code> / 13, without <code>uiScale</code>: that style serves stock widgets (a legacy module panel&#x27;s), whose fonts ignore the <code>UI</code> scale too (<code>typography.h</code>), while kit widgets size themselves from the tokens. Cached icon meshes are dropped when the tokens&#x27; scale changes. Inside or outside a frame; the fonts are rebuilt separately, outside a frame (typography).</p>
+<p>Resolves the theme&#x27;s tokens at <code>uiScale</code> and, when an ImGui context is current, writes its global style (<code>apply_stock_style</code> with <code><a href="#function-stock-1">stock</a>()</code>) at the theme&#x27;s own scale, <code>fonts.size</code> / 13, without <code>uiScale</code>: that style serves stock widgets (a legacy module panel&#x27;s), whose fonts ignore the UI scale too (<code>typography.h</code>), while kit widgets size themselves from the tokens. Cached icon meshes are dropped when the tokens&#x27; scale changes. Inside or outside a frame; the fonts are rebuilt separately, outside a frame (typography).</p>
 
 #### `begin_frame` {#function-begin-frame}
 
@@ -235,7 +235,7 @@ class CONJURE_API kit_context final
     <a href="../../../../engine/core/types.html#symbol-u32">u32</a> item,
     <span class="k">bool</span> keyboard) <span class="k">const</span>;</code></pre></div>
 
-<p>Whether the item <code>item</code> (an ImGui id) may show its tooltip now, by the tooltip rule (3.16.12; ImGui&#x27;s own delay and stationary pointer come on top). For the keyboard&#x27;s focus (<code>keyboard</code>: ImGui&#x27;s keyboard cursor shows, and ImGui shows the focused item&#x27;s tooltip rather than the hovered one&#x27;s), only an item a navigation key (an arrow, Tab, Home, End, Page Up or Down) moved the focus to, once it has rested there <code>KEYBOARD_TOOLTIP_DELAY</code>: never one a closing popup or menu gave the focus back to, or an opening window put it on, which covered what the user was reading (the real-window run). For the pointer, unless a popup or menu closed since the pointer last moved, or a mouse button is down or was since it last moved: one left resting on an item as its menu closed, or where a press left it, shows nothing until it moves. False without an ImGui context.</p>
+<p>Whether the item <code>item</code> (an ImGui id) may show its tooltip now, by the tooltip rule (ImGui&#x27;s own delay and stationary pointer come on top). For the keyboard&#x27;s focus (<code>keyboard</code>: ImGui&#x27;s keyboard cursor shows, and ImGui shows the focused item&#x27;s tooltip rather than the hovered one&#x27;s), only an item a navigation key (an arrow, Tab, Home, End, Page Up or Down) moved the focus to, once it has rested there <code>KEYBOARD_TOOLTIP_DELAY</code>: never one a closing popup or menu gave the focus back to, or an opening window put it on, which covered what the user was reading (the real-window run). For the pointer, unless a popup or menu closed since the pointer last moved, or a mouse button is down or was since it last moved: one left resting on an item as its menu closed, or where a press left it, shows nothing until it moves. False without an ImGui context.</p>
 
 #### `type` {#function-type}
 
@@ -249,7 +249,7 @@ class CONJURE_API kit_context final
 
 <div class="function-declaration" id="function-ui-scale-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-f32">f32</a> ui_scale() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The <code>UI</code> scale the last <code><a href="#function-apply-theme-1">apply_theme</a>()</code> resolved the tokens at (1 before it).</p>
+<p>The UI scale the last <code><a href="#function-apply-theme-1">apply_theme</a>()</code> resolved the tokens at (1 before it).</p>
 
 ### Private
 

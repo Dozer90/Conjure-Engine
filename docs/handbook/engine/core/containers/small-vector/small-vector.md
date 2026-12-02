@@ -140,7 +140,7 @@ template <typename T, usize N> class small_vector
     <a href="../small-vector.html#symbol-small-vector-const-iterator">const_iterator</a> position,
     Args &amp;&amp;...args);</code></pre></div>
 
-<p>Constructs an element before <code>position</code> (which may be <code><a href="#function-end-1">end</a>()</code>). Arguments may refer to existing elements. Requires a move-assignable <code>T</code> unless <code>T</code> is trivially copyable.</p>
+<p>Constructs an element before <code>position</code> (which may be <code><a href="#function-end-1">end</a>()</code>). Arguments may refer to existing elements. Requires a move-assignable T unless T is trivially copyable.</p>
 
 #### `emplace_back` {#function-emplace-back}
 
@@ -375,7 +375,7 @@ template <typename T, usize N> class small_vector
 <div class="function-declaration" id="operator-3c--3d--3e-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">auto</span> <span class="k">operator</span>&lt;=&gt;(
     <span class="k">const</span> <a href="small-vector.html">small_vector</a> &amp;other) <span class="k">const</span> <span class="k">requires</span> <a href="../detail.html#symbol-detail-synth-three-way-comparable">detail::synth_three_way_comparable</a>&lt;T&gt;;</code></pre></div>
 
-<p>Lexicographical ordering like <code>std::vector</code>&#x27;s: uses <code>T</code>&#x27;s <code>operator&lt;=&gt;</code> when it has one and falls back to operator&lt; (weak ordering) otherwise. Absent for element types that are not even less-than comparable.</p>
+<p>Lexicographical ordering like <code>std::vector</code>&#x27;s: uses T&#x27;s <code>operator&lt;=&gt;</code> when it has one and falls back to operator&lt; (weak ordering) otherwise. Absent for element types that are not even less-than comparable.</p>
 
 #### `operator=` {#operator-3d}
 

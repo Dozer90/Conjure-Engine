@@ -162,14 +162,14 @@ class CONJURE_API world
 <div class="function-declaration" id="function-flush-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../command-buffer/flush-report.html">flush_report</a> flush(
     <a href="../command-buffer/command-buffer.html">command_buffer</a> &amp;commands);</code></pre></div>
 
-<p>Applies a command buffer: one archetype move per touched entity, destroys last, observers for the mask delta only. Commands on dead or stale entities are skipped and counted. <code>A</code> destroy of the root an instantiation of the same buffer returned cancels that copy: the archive is not placed for it, its ids are handed back with a bumped generation and the root never becomes alive, as a reserved id the buffer destroys. The buffer is empty afterwards. <code>A</code> structural violation leaves the buffer untouched and reports nothing applied.</p>
+<p>Applies a command buffer: one archetype move per touched entity, destroys last, observers for the mask delta only. Commands on dead or stale entities are skipped and counted. A destroy of the root an instantiation of the same buffer returned cancels that copy: the archive is not placed for it, its ids are handed back with a bumped generation and the root never becomes alive, as a reserved id the buffer destroys. The buffer is empty afterwards. A structural violation leaves the buffer untouched and reports nothing applied.</p>
 
 #### `get` {#function-get}
 
 <div class="function-declaration" id="function-get-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> ComponentType&gt; [[<span class="na">nodiscard</span>]] ComponentType *get(
     <a href="../entity/entity.html">entity</a> target) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The component; a non-const <code>T</code> is for writing and stamps its chunk column, a const <code>T</code> never stamps. <code>nullptr</code> when dead or absent.</p>
+<p>The component; a non-const T is for writing and stamps its chunk column, a const T never stamps. <code>nullptr</code> when dead or absent.</p>
 
 <div class="function-declaration" id="function-get-2"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> ComponentType&gt; [[<span class="na">nodiscard</span>]] <span class="k">const</span> ComponentType *get(
     <a href="../entity/entity.html">entity</a> target) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -364,7 +364,7 @@ class CONJURE_API world
 
 <div class="function-declaration" id="function-view-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span>... ComponentTypes&gt; [[<span class="na">nodiscard</span>]] <a href="../view/view.html">ecs::view</a>&lt;ComponentTypes...&gt; view();</code></pre></div>
 
-<p><code>A</code> typed view over this <code><a href="world.html">world</a></code> (<code>view.h</code>).</p>
+<p>A typed view over this <code><a href="world.html">world</a></code> (<code>view.h</code>).</p>
 
 ### Private
 

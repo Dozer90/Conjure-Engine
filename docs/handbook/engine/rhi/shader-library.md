@@ -11,14 +11,14 @@ kind: header
 | File Path | `engine/include/conjure/rhi/shader_library.h` |
 | API ↗ | [Shaders](../../../api/rhi/shaders.md) |
 
-<p>Compiled shader blobs. <code>conjure_add_shaders()</code> writes &lt;output&gt;/<code>index.json</code> listing every permutation as { name, entry, stage, defines, dxil, spirv, sourceHash }; <code><a href="shader-library/shader-library.html">shader_library</a></code> opens that index, selects the blob column for the device&#x27;s backend (DXIL on <code>D3D12</code>, SPIR-<code>V</code> on Vulkan, whichever exists on the <code>null</code> device) and loads blobs lazily.</p>
+<p>Compiled shader blobs. <code>conjure_add_shaders()</code> writes &lt;output&gt;/index.json listing every permutation as { name, entry, stage, defines, dxil, spirv, sourceHash }; <code><a href="shader-library/shader-library.html">shader_library</a></code> opens that index, selects the blob column for the device&#x27;s backend (DXIL on <code>D3D12</code>, SPIR-V on Vulkan, whichever exists on the <code>null</code> device) and loads blobs lazily.</p>
 
 ## Structs
 
 | File | Description |
 |---|---|
 | [`shader_blob`](shader-library/shader-blob.md) |  |
-| [`shader_key`](shader-library/shader-key.md) | Identifies one permutation: the source file stem, the entry point and the define string in the axis order declared in CMake (&quot;<code>ALPHA_MASK</code>=1&quot;, &quot;<code>A</code>=1\|<code>B</code>=0&quot;, &quot;&quot; for none). |
+| [`shader_key`](shader-library/shader-key.md) | Identifies one permutation: the source file stem, the entry point and the define string in the axis order declared in CMake (&quot;<code>ALPHA_MASK</code>=1&quot;, &quot;A=1\|B=0&quot;, &quot;&quot; for none). |
 | [`shader_library::create_tag`](shader-library/shader-library-create-tag.md) |  |
 
 ## Classes

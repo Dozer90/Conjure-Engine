@@ -86,7 +86,7 @@ class CONJURE_API import_context
 <div class="function-declaration" id="function-find-asset-by-path-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; find_asset_by_path(
     std::string_view path) <span class="k">const</span>;</code></pre></div>
 
-<p>Uuid of another source of the project by asset path (&quot;assets://textures/<code>a.png</code>&quot;) or by a path relative to this source&#x27;s directory (&quot;textures/<code>a.png</code>&quot;).</p>
+<p>Uuid of another source of the project by asset path (&quot;assets://textures/a.png&quot;) or by a path relative to this source&#x27;s directory (&quot;textures/a.png&quot;).</p>
 
 #### `platform` {#function-platform}
 
@@ -129,7 +129,7 @@ class CONJURE_API import_context
 
 <div class="function-declaration" id="function-source-path-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string_view source_path() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The source&#x27;s asset path, &quot;assets://models/<code>robot.gltf</code>&quot;.</p>
+<p>The source&#x27;s asset path, &quot;assets://models/robot.gltf&quot;.</p>
 
 #### `sub_asset_id` {#function-sub-asset-id}
 

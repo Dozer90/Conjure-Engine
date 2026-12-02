@@ -2,7 +2,7 @@
 kind: struct
 ---
 
-[Editor](../../../../editor.md) → [User Interface](../../../user-interface.md) → [tokens.h](../tokens.md)
+[Editor](../../../../editor.md) → [Widget Kit](../../../widget-kit.md) → [tokens.h](../tokens.md)
 
 # kit::type_spec
 <!-- doc-template:type -->

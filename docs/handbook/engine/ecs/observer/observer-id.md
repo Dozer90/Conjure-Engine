@@ -44,7 +44,7 @@ struct observer_id
 
 <div class="function-declaration" id="function-is-valid-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">constexpr</span> <span class="k">bool</span> is_valid() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True for a handle returned by <code>observe()</code>/<code>observe_destroyed()</code> (generation 0 is never issued).</p>
+<p>True for a handle returned by <code>observe()</code>/observe_destroyed() (generation 0 is never issued).</p>
 
 ## Operator Overloads
 

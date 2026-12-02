@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/editor_options.h` |
 | API ↗ | [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md) |
 
-<p>The <code>conjure_editor</code> command line: the editor&#x27;s own flags are parsed here, everything else (--rhi, --log-level, --frames, ...) is passed on to the engine&#x27;s parser through <code>engineArguments</code>. <code>A</code> bad editor flag is <code>INVALID_ARGS</code>; an option the engine does not know either, or a bad engine flag value, is refused by <code>editor_application::make_engine_desc</code> with <code>BAD_ARGUMENTS</code>. <code>main()</code> exits with 3 for both.</p>
+<p>The <code>conjure_editor</code> command line: the editor&#x27;s own flags are parsed here, everything else (--rhi, --log-level, --frames, ...) is passed on to the engine&#x27;s parser through <code>engineArguments</code>. A bad editor flag is <code>INVALID_ARGS</code>; an option the engine does not know either, or a bad engine flag value, is refused by <code>editor_application::make_engine_desc</code> with <code>BAD_ARGUMENTS</code>. <code>main()</code> exits with 3 for both.</p>
 
 ## Structs
 
@@ -24,7 +24,7 @@ kind: header
 | Name | Type | Value | Description |
 |---|---|---|---|
 | <a id="variable-AI_PORT_FALLBACK_COUNT"></a><code>AI_PORT_FALLBACK_COUNT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../engine/core/types.html#symbol-u16">u16</a></code> | <code class="signature"><span class="mi">9</span></code> | Ports tried after a busy default port. |
-| <a id="variable-DEFAULT_AI_PORT"></a><code>DEFAULT_AI_PORT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../engine/core/types.html#symbol-u16">u16</a></code> | <code class="signature"><span class="mi">47820</span></code> | The default <code>TCP</code> port of the AI control protocol; nine more are tried when it is busy and the port was not given explicitly. |
+| <a id="variable-DEFAULT_AI_PORT"></a><code>DEFAULT_AI_PORT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../../engine/core/types.html#symbol-u16">u16</a></code> | <code class="signature"><span class="mi">47820</span></code> | The default TCP port of the AI control protocol; nine more are tried when it is busy and the port was not given explicitly. |
 
 ## Functions
 

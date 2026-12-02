@@ -40,7 +40,7 @@ class CONJURE_API scene_serializer
     <a href="../../assets/asset-manager/asset-manager.html">assets::asset_manager</a> &amp;assets,
     std::vector&lt;<a href="../../assets/asset-types.html#symbol-asset-id">assets::asset_id</a>&gt; *outIds);</code></pre></div>
 
-<p>Binds every non-<code>null</code> <code><a href="../../assets/asset-ref/asset-ref.html">asset_ref</a></code> field of the entities through <code>asset_manager::bind_slot</code> (never loads) and appends the bound ids to <code>outIds</code> when given.</p>
+<p>Binds every non-null <code><a href="../../assets/asset-ref/asset-ref.html">asset_ref</a></code> field of the entities through <code>asset_manager::bind_slot</code> (never loads) and appends the bound ids to <code>outIds</code> when given.</p>
 
 #### `bind_entity` {#function-bind-entity}
 
@@ -114,7 +114,7 @@ class CONJURE_API scene_serializer
     <span class="k">const</span> <a href="../../core/json/value/json-value.html">core::json::value</a> &amp;in,
     <span class="k">const</span> <a href="../../ecs/component-registry/component-registry.html">ecs::component_registry</a> &amp;registry);</code></pre></div>
 
-<p>Validates the header (<code>BAD_FORMAT</code>, <code>UNSUPPORTED_VERSION</code>) and reads the archive against the registry (unknown components preserved, <code>SERIALIZATION_FAILED</code> for malformed ones). <code>A</code> component field renamed since the file was written is read under its current name first: an old file&#x27;s <code><a href="../../physics/character-controller/character-controller.html">character_controller</a></code> maxSlopeAngleDegrees becomes maxSlopeAngleRadians, converted to radians.</p>
+<p>Validates the header (<code>BAD_FORMAT</code>, <code>UNSUPPORTED_VERSION</code>) and reads the archive against the registry (unknown components preserved, <code>SERIALIZATION_FAILED</code> for malformed ones). A component field renamed since the file was written is read under its current name first: an old file&#x27;s <code><a href="../../physics/character-controller/character-controller.html">character_controller</a></code> maxSlopeAngleDegrees becomes maxSlopeAngleRadians, converted to radians.</p>
 
 #### `parse_prefab` {#function-parse-prefab}
 
@@ -131,7 +131,7 @@ class CONJURE_API scene_serializer
     <a href="../../ecs/entity/entity.html">ecs::entity</a> entity,
     <a href="../../core/json/writer/json-writer.html">core::json::writer</a> &amp;out);</code></pre></div>
 
-<p>Writes one entity without its children in the prefab format, the entity-only form of <code>save_subtree</code> (the editor&#x27;s play-mode persist restores a pinned entity with it). The entity keeps its name and guid; its parent link is dropped, and so is every reflected entity reference, a reference to a child included, since nothing but the entity is inside the archive. <code>A</code> component whose serializer owns its form (no reflection, a remapEntities hook: the script component) keeps the live ids of the entities outside it, which the caller retargets (the editor&#x27;s persist writes them through their guids). <code>INVALID_ENTITY</code> for a dead entity, <code>BAD_FORMAT</code> for a layer index of 32 or more.</p>
+<p>Writes one entity without its children in the prefab format, the entity-only form of <code>save_subtree</code> (the editor&#x27;s play-mode persist restores a pinned entity with it). The entity keeps its name and guid; its parent link is dropped, and so is every reflected entity reference, a reference to a child included, since nothing but the entity is inside the archive. A component whose serializer owns its form (no reflection, a remapEntities hook: the script component) keeps the live ids of the entities outside it, which the caller retargets (the editor&#x27;s persist writes them through their guids). <code>INVALID_ENTITY</code> for a dead entity, <code>BAD_FORMAT</code> for a layer index of 32 or more.</p>
 
 #### `save_scene` {#function-save-scene}
 

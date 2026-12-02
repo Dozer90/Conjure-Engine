@@ -17,8 +17,8 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`prefab_document`](scene-serializer/prefab-document.md) | <code>A</code> parsed prefab file: entry 0 of the archive is the single root. |
-| [`scene_document`](scene-serializer/scene-document.md) | <code>A</code> parsed scene file; also the published payload of the <code>conjure.scene.scene</code> asset type. |
+| [`prefab_document`](scene-serializer/prefab-document.md) | A parsed prefab file: entry 0 of the archive is the single root. |
+| [`scene_document`](scene-serializer/scene-document.md) | A parsed scene file; also the published payload of the <code>conjure.scene.scene</code> asset type. |
 
 ## Classes
 

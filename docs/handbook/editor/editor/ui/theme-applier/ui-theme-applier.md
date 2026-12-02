@@ -126,7 +126,7 @@ class CONJURE_API theme_applier final
 <div class="function-declaration" id="function-fonts-due-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> fonts_due(
     <span class="k">const</span> <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True when the current context&#x27;s atlas does not hold the shown theme&#x27;s fonts (another context, other families or size, another <code>UI</code> scale or framebuffer scale, another texture limit, another typography, <code><a href="#function-reload-fonts-1">reload_fonts</a>()</code>) and no ImGui frame is open.</p>
+<p>True when the current context&#x27;s atlas does not hold the shown theme&#x27;s fonts (another context, other families or size, another UI scale or framebuffer scale, another texture limit, another typography, <code><a href="#function-reload-fonts-1">reload_fonts</a>()</code>) and no ImGui frame is open.</p>
 
 #### `kit` {#function-kit}
 
@@ -137,7 +137,7 @@ class CONJURE_API theme_applier final
 <div class="function-declaration" id="function-load-fonts-1"><pre><code><span class="k">bool</span> load_fonts(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
-<p>When <code><a href="#function-fonts-due-1">fonts_due</a>()</code>, rebuilds the current context&#x27;s font atlas for the shown theme from the font folders (see <code>font_folders</code>) through the typography (<code>kit::typography::try_rebuild</code> at <code>editor_ui_scale()</code>, <code>editor_rasterizer_density()</code> and <code><a href="#function-font-texture-limit-1">font_texture_limit</a>()</code>) and tells the renderer&#x27;s ImGui backend to upload it. <code>A</code> family that has no usable file falls back as <code>resolve_theme_fonts</code> says (one <code>WARN</code> naming the replacements); with no usable file at all the atlas holds ImGui&#x27;s built-in font, so the <code>UI</code> never goes blank; an atlas past the texture limit gives way (the code ligatures, then the raster density) until it fits. True when it rebuilt the atlas.</p>
+<p>When <code><a href="#function-fonts-due-1">fonts_due</a>()</code>, rebuilds the current context&#x27;s font atlas for the shown theme from the font folders (see <code>font_folders</code>) through the typography (<code>kit::typography::try_rebuild</code> at <code>editor_ui_scale()</code>, <code>editor_rasterizer_density()</code> and <code><a href="#function-font-texture-limit-1">font_texture_limit</a>()</code>) and tells the renderer&#x27;s ImGui backend to upload it. A family that has no usable file falls back as <code>resolve_theme_fonts</code> says (one <code>WARN</code> naming the replacements); with no usable file at all the atlas holds ImGui&#x27;s built-in font, so the UI never goes blank; an atlas past the texture limit gives way (the code ligatures, then the raster density) until it fits. True when it rebuilt the atlas.</p>
 
 #### `loaded_fonts` {#function-loaded-fonts}
 
@@ -183,7 +183,7 @@ class CONJURE_API theme_applier final
 <div class="function-declaration" id="function-set-font-texture-cap-1"><pre><code><span class="k">void</span> set_font_texture_cap(
     <a href="../../../../engine/core/types.html#symbol-u32">u32</a> cap) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Caps the font atlas&#x27;s texture below the GPU&#x27;s own limit (tests, an embedder that saves memory); 0 removes the cap. It never raises the limit past the GPU&#x27;s. Fonts load again at the next <code><a href="#function-load-fonts-1">load_fonts</a>()</code> when the limit changes. <code>A</code> cap below 512 cannot be met: ImGui&#x27;s narrowest atlas is 512 wide, so the typography falls back to ImGui&#x27;s built-in font in a 512-wide texture (<code>kit::typography::try_rebuild</code>).</p>
+<p>Caps the font atlas&#x27;s texture below the GPU&#x27;s own limit (tests, an embedder that saves memory); 0 removes the cap. It never raises the limit past the GPU&#x27;s. Fonts load again at the next <code><a href="#function-load-fonts-1">load_fonts</a>()</code> when the limit changes. A cap below 512 cannot be met: ImGui&#x27;s narrowest atlas is 512 wide, so the typography falls back to ImGui&#x27;s built-in font in a 512-wide texture (<code>kit::typography::try_rebuild</code>).</p>
 
 #### `set_preview` {#function-set-preview}
 

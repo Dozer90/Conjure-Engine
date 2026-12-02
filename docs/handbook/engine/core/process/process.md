@@ -96,7 +96,7 @@ class CONJURE_API process
 <div class="function-declaration" id="function-run-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../result/result.html">result</a>&lt;<a href="process-result.html">process_result</a>&gt; run(
     <span class="k">const</span> <a href="process-desc.html">process_desc</a> &amp;desc);</code></pre></div>
 
-<p>Starts the child and blocks until it exits or the timeout kills it. Fails with <code>INVALID_ARGUMENT</code> for an inconsistent description, <code>NOT_FOUND</code> when the executable or working directory does not exist, <code>PERMISSION_DENIED</code> or <code>BACKEND_FAILURE</code> when the operating system refuses to start it. <code>A</code> non-zero exit code is not an error.</p>
+<p>Starts the child and blocks until it exits or the timeout kills it. Fails with <code>INVALID_ARGUMENT</code> for an inconsistent description, <code>NOT_FOUND</code> when the executable or working directory does not exist, <code>PERMISSION_DENIED</code> or <code>BACKEND_FAILURE</code> when the operating system refuses to start it. A non-zero exit code is not an error.</p>
 
 #### `start` {#function-start}
 

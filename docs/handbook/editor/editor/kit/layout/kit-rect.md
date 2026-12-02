@@ -2,7 +2,7 @@
 kind: struct
 ---
 
-[Editor](../../../../editor.md) → [User Interface](../../../user-interface.md) → [layout.h](../layout.md)
+[Editor](../../../../editor.md) → [Widget Kit](../../../widget-kit.md) → [layout.h](../layout.md)
 
 # kit::rect
 <!-- doc-template:type -->
@@ -46,7 +46,7 @@ struct rect
     <span class="k">const</span> <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;position,
     <span class="k">const</span> <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;extent) <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>A</code> rectangle at <code>position</code> of <code>extent</code>.</p>
+<p>A rectangle at <code>position</code> of <code>extent</code>.</p>
 
 #### `centre` {#function-centre}
 

@@ -25,7 +25,7 @@ enum class access_level : u8 {
 };
 ```
 
-What a connected client may do (decision of). The levels are ordered: a higher one includes everything below it, so callers compare with &lt; and &gt;=. Which level a command asks for is <code>required_access()</code> in conjure/editor/<code>editor_command.h</code>.
+What a connected client may do (decision of). The levels are ordered: a higher one includes everything below it, so callers compare with &lt; and &gt;=. Which level a command asks for is <code>required_access()</code> in conjure/editor/editor_command.h.
 
 ## Constants
 
@@ -67,7 +67,7 @@ What a connected client may do (decision of). The levels are ordered: a higher o
 
 <div class="function-declaration" id="function-generate-access-token-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string generate_access_token();</code></pre></div>
 
-<p><code>A</code> new token: <code>ACCESS_TOKEN_BYTES</code> bytes from <code>std::random_device(&quot;/dev/urandom&quot;)</code>, written as <code>ACCESS_TOKEN_LENGTH</code> lower-case hexadecimal digits. Where the bytes come from depends on the standard library, and the device is named so that each of the three supported ones reads the operating system&#x27;s generator: libstdc++ reads the device /dev/urandom (asked for nothing, it would take the processor&#x27;s RDSEED or RDRAND instruction on x86 before the kernel); libc++ reads that device, or calls getentropy or arc4random where it was built for those, and accepts this name in all three builds; the Microsoft library ignores the name and calls <code>rand_s</code>, which is the system generator. The <code>C</code>++ standard promises none of this, so a port to another library must check it. <code>A</code> host whose generator cannot be opened or read makes <code>std::random_device</code> throw, which engine code never catches: the process ends. Thread-safe.</p>
+<p>A new token: <code>ACCESS_TOKEN_BYTES</code> bytes from <code>std::random_device(&quot;/dev/urandom&quot;)</code>, written as <code>ACCESS_TOKEN_LENGTH</code> lower-case hexadecimal digits. Where the bytes come from depends on the standard library, and the device is named so that each of the three supported ones reads the operating system&#x27;s generator: libstdc++ reads the device /dev/urandom (asked for nothing, it would take the processor&#x27;s RDSEED or RDRAND instruction on x86 before the kernel); libc++ reads that device, or calls getentropy or arc4random where it was built for those, and accepts this name in all three builds; the Microsoft library ignores the name and calls <code>rand_s</code>, which is the system generator. The C++ standard promises none of this, so a port to another library must check it. A host whose generator cannot be opened or read makes <code>std::random_device</code> throw, which engine code never catches: the process ends. Thread-safe.</p>
 
 #### `to_string` {#function-to-string}
 

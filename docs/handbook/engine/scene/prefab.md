@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/scene/prefab.h` |
 | API ↗ | [Scenes, hierarchy and prefabs](../../../api/scene/index.md), [Scene files, prefabs and snapshots](../../../api/scene/scene-files-and-prefabs.md) |
 
-<p>Prefabs: fully materialised instances marked with <code><a href="components/prefab-instance.html">prefab_instance</a></code> on the root and <code><a href="components/prefab-link.html">prefab_link</a></code> on every entity (S9). Overrides are computed by diff, not stored; apply, revert and unpack are archive operations. <code><a href="prefab/prefab-builder.html">prefab_builder</a></code> is the type-agnostic way the engine turns a model into a prefab document.</p>
+<p>Prefabs: fully materialised instances marked with <code><a href="components/prefab-instance.html">prefab_instance</a></code> on the root and <code><a href="components/prefab-link.html">prefab_link</a></code> on every entity. Overrides are computed by diff, not stored; apply, revert and unpack are archive operations. <code><a href="prefab/prefab-builder.html">prefab_builder</a></code> is the type-agnostic way the engine turns a model into a prefab document.</p>
 
 ## Structs
 
@@ -27,7 +27,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`prefab_builder`](prefab/prefab-builder.md) | Builds a prefab document node by node without naming any component type (3.13): the engine&#x27;s model converter adds renderer components by registered name. |
+| [`prefab_builder`](prefab/prefab-builder.md) | Builds a prefab document node by node without naming any component type: the engine&#x27;s model converter adds renderer components by registered name. |
 
 ## Enumerations
 

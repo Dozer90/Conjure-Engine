@@ -77,7 +77,7 @@ class CONJURE_API physics_world
     <a href="../../ecs/entity/entity.html">ecs::entity</a> target,
     <span class="k">const</span> <a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a> &amp;force);</code></pre></div>
 
-<p><code>A</code> force at the centre of mass for the next fixed step. <code>DYNAMIC</code> bodies only: <code>WRONG_BODY_KIND</code> for a static or kinematic body and for a character.</p>
+<p>A force at the centre of mass for the next fixed step. <code>DYNAMIC</code> bodies only: <code>WRONG_BODY_KIND</code> for a static or kinematic body and for a character.</p>
 
 #### `add_force_at` {#function-add-force-at}
 
@@ -86,7 +86,7 @@ class CONJURE_API physics_world
     <span class="k">const</span> <a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a> &amp;force,
     <span class="k">const</span> <a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a> &amp;point);</code></pre></div>
 
-<p><code>A</code> force at a world point for the next fixed step. <code>DYNAMIC</code> bodies only, as <code>add_force</code>.</p>
+<p>A force at a world point for the next fixed step. <code>DYNAMIC</code> bodies only, as <code>add_force</code>.</p>
 
 #### `add_impulse` {#function-add-impulse}
 
@@ -111,7 +111,7 @@ class CONJURE_API physics_world
     <a href="../../ecs/entity/entity.html">ecs::entity</a> target,
     <span class="k">const</span> <a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a> &amp;torque);</code></pre></div>
 
-<p><code>A</code> torque for the next fixed step. <code>DYNAMIC</code> bodies only, as <code>add_force</code>.</p>
+<p>A torque for the next fixed step. <code>DYNAMIC</code> bodies only, as <code>add_force</code>.</p>
 
 #### `attach` {#function-attach}
 
@@ -156,7 +156,7 @@ class CONJURE_API physics_world
 
 <div class="function-declaration" id="function-collect-contact-events-1"><pre><code><span class="k">void</span> collect_contact_events();</code></pre></div>
 
-<p>Merges and sorts the step&#x27;s raw contacts into <code><a href="#function-contact-events-1">contact_events</a>()</code> (3.6).</p>
+<p>Merges and sorts the step&#x27;s raw contacts into <code><a href="#function-contact-events-1">contact_events</a>()</code>.</p>
 
 #### `collect_shapes` {#function-collect-shapes}
 
@@ -176,7 +176,7 @@ class CONJURE_API physics_world
     <a href="../physics-debug-draw/physics-debug-draw.html">physics_debug_draw</a> &amp;sink,
     <a href="../physics-debug-draw.html#symbol-physics-debug-draw-flags">physics_debug_draw_flags</a> flags) <span class="k">const</span>;</code></pre></div>
 
-<p>Draws the bodies into the sink (3.10). Draws nothing when Jolt was built without its debug renderer (Distribution).</p>
+<p>Draws the bodies into the sink. Draws nothing when Jolt was built without its debug renderer (Distribution).</p>
 
 #### `detach` {#function-detach}
 
@@ -253,7 +253,7 @@ class CONJURE_API physics_world
 <div class="function-declaration" id="function-pull-transforms-1"><pre><code><span class="k">void</span> pull_transforms(
     <a href="../../ecs/system/system-context.html">ecs::system_context</a> *context = nullptr);</code></pre></div>
 
-<p>Writes Jolt poses and velocities into <code><a href="../../scene/components/local-transform.html">local_transform</a></code>, <code><a href="../../scene/components/interpolated-transform.html">interpolated_transform</a></code>, <code><a href="../components/rigid-body.html">rigid_body</a></code> and <code><a href="../character-controller/character-controller.html">character_controller</a></code> (3.7). With a <code><a href="../../ecs/system/system-context.html">system_context</a></code> the chunks run through <code>parallel_for_chunks</code>; <code>nullptr</code> runs the loop inline on the caller.</p>
+<p>Writes Jolt poses and velocities into <code><a href="../../scene/components/local-transform.html">local_transform</a></code>, <code><a href="../../scene/components/interpolated-transform.html">interpolated_transform</a></code>, <code><a href="../components/rigid-body.html">rigid_body</a></code> and <code><a href="../character-controller/character-controller.html">character_controller</a></code>. With a <code><a href="../../ecs/system/system-context.html">system_context</a></code> the chunks run through <code>parallel_for_chunks</code>; <code>nullptr</code> runs the loop inline on the caller.</p>
 
 #### `push_transforms` {#function-push-transforms}
 
@@ -261,7 +261,7 @@ class CONJURE_API physics_world
     <a href="../../core/types.html#symbol-f32">f32</a> fixedDeltaTime,
     <a href="../../ecs/command-buffer/command-buffer.html">ecs::command_buffer</a> *deferred = nullptr);</code></pre></div>
 
-<p>Clears the previous step&#x27;s events, creates pending bodies, applies rebuilds, pushes changed components and transforms into Jolt and applies the queued commands (3.4). <code>deferred</code> receives the <code><a href="../../scene/components/interpolated-transform.html">interpolated_transform</a></code> add/remove of bodies whose motion type changed; <code>nullptr</code> uses an internal buffer flushed when the world is unlocked.</p>
+<p>Clears the previous step&#x27;s events, creates pending bodies, applies rebuilds, pushes changed components and transforms into Jolt and applies the queued commands. <code>deferred</code> receives the <code><a href="../../scene/components/interpolated-transform.html">interpolated_transform</a></code> add/remove of bodies whose motion type changed; <code>nullptr</code> uses an internal buffer flushed when the world is unlocked.</p>
 
 #### `raycast` {#function-raycast}
 
@@ -303,7 +303,7 @@ class CONJURE_API physics_world
     <a href="../../ecs/entity/entity.html">ecs::entity</a> target,
     <span class="k">const</span> <a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a> &amp;velocity);</code></pre></div>
 
-<p>Sets the linear velocity. <code>DYNAMIC</code> and <code>KINEMATIC</code> bodies: <code>WRONG_BODY_KIND</code> for a static body and for a character (<code>character_move</code> sets a character&#x27;s velocity). <code>A</code> kinematic body that follows its transform takes it for one step: the next push moves it back to its <code><a href="../../scene/components/local-transform.html">local_transform</a></code>.</p>
+<p>Sets the linear velocity. <code>DYNAMIC</code> and <code>KINEMATIC</code> bodies: <code>WRONG_BODY_KIND</code> for a static body and for a character (<code>character_move</code> sets a character&#x27;s velocity). A kinematic body that follows its transform takes it for one step: the next push moves it back to its <code><a href="../../scene/components/local-transform.html">local_transform</a></code>.</p>
 
 #### `settings` {#function-settings}
 
@@ -318,7 +318,7 @@ class CONJURE_API physics_world
     <a href="../../core/types.html#symbol-f32">f32</a> maxDistance,
     <span class="k">const</span> <a href="../queries/query-filter.html">query_filter</a> &amp;filter = {}) <span class="k">const</span>;</code></pre></div>
 
-<p>Sweeps the shape from start along direction for <code>maxDistance</code> metres, as raycast casts its ray; the closest hit, with <code>hit.distance</code> = <code>hit.fraction</code> * <code>maxDistance</code>. direction is normalised (its length does not matter; a nearly zero one sweeps along -z, <code><a href="../../core/math/ray/ray.html">math::ray</a></code>&#x27;s default direction) and <code>maxDistance</code> is clamped to 1e6 m (infinity means unlimited). <code>A</code> <code>maxDistance</code> that is not positive (zero, negative or NaN) and a non-finite start or direction hit nothing. <code>A</code> shape that starts overlapping a body is reported at fraction 0 for some directions only, and the normal and penetrationDepth of that hit are approximate (often a depth of 0): the deepest penetration is not computed, and a sweep that leads away from the body can skip it as a back face. Test a start position with <code>overlap_sphere</code> or <code>overlap_box</code> instead.</p>
+<p>Sweeps the shape from start along direction for <code>maxDistance</code> metres, as raycast casts its ray; the closest hit, with <code>hit.distance</code> = <code>hit.fraction</code> * <code>maxDistance</code>. direction is normalised (its length does not matter; a nearly zero one sweeps along -z, <code><a href="../../core/math/ray/ray.html">math::ray</a></code>&#x27;s default direction) and <code>maxDistance</code> is clamped to 1e6 m (infinity means unlimited). A <code>maxDistance</code> that is not positive (zero, negative or NaN) and a non-finite start or direction hit nothing. A shape that starts overlapping a body is reported at fraction 0 for some directions only, and the normal and penetrationDepth of that hit are approximate (often a depth of 0): the deepest penetration is not computed, and a sweep that leads away from the body can skip it as a back face. Test a start position with <code>overlap_sphere</code> or <code>overlap_box</code> instead.</p>
 
 #### `sleep` {#function-sleep}
 
@@ -336,7 +336,7 @@ class CONJURE_API physics_world
 <div class="function-declaration" id="function-step-1"><pre><code><span class="k">void</span> step(
     <a href="../../core/types.html#symbol-f32">f32</a> fixedDeltaTime);</code></pre></div>
 
-<p>Updates the characters, then <code>PhysicsSystem::Update</code> once (3.5). Owner thread.</p>
+<p>Updates the characters, then <code>PhysicsSystem::Update</code> once. Owner thread.</p>
 
 #### `teleport` {#function-teleport}
 
@@ -344,7 +344,7 @@ class CONJURE_API physics_world
     <a href="../../ecs/entity/entity.html">ecs::entity</a> target,
     <span class="k">const</span> <a href="../../core/math/transform/transform.html">math::transform</a> &amp;pose);</code></pre></div>
 
-<p>Moves the body instantly; scale is ignored, velocities and the interpolated pose are reset. The entity&#x27;s <code><a href="../../scene/components/local-transform.html">local_transform</a></code> follows: at the next pull for bodies the pull writes, at the push that applies the command for static and <code>KINEMATIC_MOVES_WITH_TRANSFORM</code> bodies. Every kind of body takes it, characters included. <code>A</code> character keeps its own velocity (its component&#x27;s) and loses what moving ground carried it with; the step after the teleport adds no horizontal ground velocity. The vertical part of that velocity is the ground&#x27;s while it stands (<code><a href="../character-controller/character-controller.html">character_controller</a>.h</code>), so a character teleported off ground that moves vertically takes that vertical velocity along.</p>
+<p>Moves the body instantly; scale is ignored, velocities and the interpolated pose are reset. The entity&#x27;s <code><a href="../../scene/components/local-transform.html">local_transform</a></code> follows: at the next pull for bodies the pull writes, at the push that applies the command for static and <code>KINEMATIC_MOVES_WITH_TRANSFORM</code> bodies. Every kind of body takes it, characters included. A character keeps its own velocity (its component&#x27;s) and loses what moving ground carried it with; the step after the teleport adds no horizontal ground velocity. The vertical part of that velocity is the ground&#x27;s while it stands (<code><a href="../character-controller/character-controller.html">character_controller</a>.h</code>), so a character teleported off ground that moves vertically takes that vertical velocity along.</p>
 
 #### `validate` {#function-validate}
 

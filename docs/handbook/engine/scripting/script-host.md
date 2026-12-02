@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/scripting/script_host.h` |
 | API ↗ | [Hosting, the native API and hot reload](../../../api/scripting/hosting-and-hot-reload.md), [Scripting](../../../api/scripting/index.md) |
 
-<p>The host interface: the object that owns the managed side of the two ABI tables. <code><a href="dotnet-script-host/dotnet-script-host.html">dotnet_script_host</a></code> runs the real CLR, <code><a href="null-script-host/null-script-host.html">null_script_host</a></code> is the <code>C</code>++ fake every other module&#x27;s tests use. Both are created through <code>create_script_host()</code>.</p>
+<p>The host interface: the object that owns the managed side of the two ABI tables. <code><a href="dotnet-script-host/dotnet-script-host.html">dotnet_script_host</a></code> runs the real CLR, <code><a href="null-script-host/null-script-host.html">null_script_host</a></code> is the C++ fake every other module&#x27;s tests use. Both are created through <code>create_script_host()</code>.</p>
 
 ## Structs
 

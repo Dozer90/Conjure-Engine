@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/panels/widget_gallery_panel.h` |
 | API ↗ | [The editor](../../../../../api/editor/index.md) |
 
-<p>The Widget gallery (phase 1 owner checkpoint): a closed-by-default panel, opened from the Window menu, that shows every widget of the kit in every state the kit derives, in the current theme, so the owner can approve the states the mockup does not draw (3.16.12).</p>
+<p>The Widget gallery: a closed-by-default panel, opened from the Window menu, that shows every widget of the kit in every state the kit derives, in the current theme, so the states the mockup does not draw can be reviewed.</p>
 
 ## Structs
 

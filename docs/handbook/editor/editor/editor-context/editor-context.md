@@ -123,7 +123,7 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-bootstrap-project-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::filesystem::path &amp;bootstrap_project() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The <code>Conjure.Bootstrap</code> project of the engine source this editor was built from, which <code>project.export</code> publishes while the file exists and <code><a href="#function-prebuilt-managed-directory-1">prebuilt_managed_directory</a>()</code> holds no prebuilt SDK manifest (an editor run from its build tree); empty for an editor built without scripting. An installed editor keeps the path of the machine that built it and exports with <code><a href="#function-prebuilt-managed-directory-1">prebuilt_managed_directory</a>()</code>, which wins even where that path still exists (owner decision <code>OWN</code>-INSTALL).</p>
+<p>The <code>Conjure.Bootstrap</code> project of the engine source this editor was built from, which <code>project.export</code> publishes while the file exists and <code><a href="#function-prebuilt-managed-directory-1">prebuilt_managed_directory</a>()</code> holds no prebuilt SDK manifest (an editor run from its build tree); empty for an editor built without scripting. An installed editor keeps the path of the machine that built it and exports with <code><a href="#function-prebuilt-managed-directory-1">prebuilt_managed_directory</a>()</code>, which wins even where that path still exists.</p>
 
 #### `bump_revision` {#function-bump-revision}
 
@@ -169,7 +169,7 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-describe-state-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/json/document/json-document.html">core::json::document</a> describe_state() <span class="k">const</span>;</code></pre></div>
 
-<p>Writes {project, scene, playState, revision, selection, headless, offscreen, port, clients, agents, frame, trustPrompt}: <code>clients</code> counts every connection of the protocol server (<code>protocol_server::client_count</code>, in-process loopback clients such as the AI session panel included), <code>agents</code> only the <code>TCP</code> and stdio clients the status bar counts (<code>protocol_server::agent_count</code>); trustPrompt is the path of the project the window asks about, or <code>null</code>.</p>
+<p>Writes {project, scene, playState, revision, selection, headless, offscreen, port, clients, agents, frame, trustPrompt}: <code>clients</code> counts every connection of the protocol server (<code>protocol_server::client_count</code>, in-process loopback clients such as the AI session panel included), <code>agents</code> only the TCP and stdio clients the status bar counts (<code>protocol_server::agent_count</code>); trustPrompt is the path of the project the window asks about, or <code>null</code>.</p>
 
 #### `dismiss_trust_prompt` {#function-dismiss-trust-prompt}
 
@@ -272,7 +272,7 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-last-script-configuration-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::string &amp;last_script_configuration() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The build configuration of the last <code>script.compile</code> that succeeded (&quot;Debug&quot; until one did, and again after a <code>project.open</code>): <code>script.reload</code> loads scripts/bin/&lt;configuration&gt;/<code>Game.dll</code> by default.</p>
+<p>The build configuration of the last <code>script.compile</code> that succeeded (&quot;Debug&quot; until one did, and again after a <code>project.open</code>): <code>script.reload</code> loads scripts/bin/&lt;configuration&gt;/Game.dll by default.</p>
 
 #### `module_consumer` {#function-module-consumer}
 
@@ -317,7 +317,7 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-prebuilt-managed-directory-1"><pre><code>[[<span class="na">nodiscard</span>]] std::filesystem::path prebuilt_managed_directory() <span class="k">const</span>;</code></pre></div>
 
-<p>The folder <code>project.export</code> copies the prebuilt SDK from whenever it holds the manifest <code>export_pipeline::MANAGED_SDK_MANIFEST_NAME</code>, before it considers <code><a href="#function-bootstrap-project-1">bootstrap_project</a>()</code>: the one <code><a href="#function-set-prebuilt-managed-directory-1">set_prebuilt_managed_directory</a>()</code> named, otherwise <code><a href="#function-engine-1">engine</a>()</code>.<code>managed_directory()</code>, the managed/ folder beside the editor that an installed editor also runs its scripts from (owner decision <code>OWN</code>-INSTALL). <code>A</code> build tree&#x27;s development SDK (bin/managed) never holds the manifest.</p>
+<p>The folder <code>project.export</code> copies the prebuilt SDK from whenever it holds the manifest <code>export_pipeline::MANAGED_SDK_MANIFEST_NAME</code>, before it considers <code><a href="#function-bootstrap-project-1">bootstrap_project</a>()</code>: the one <code><a href="#function-set-prebuilt-managed-directory-1">set_prebuilt_managed_directory</a>()</code> named, otherwise <code><a href="#function-engine-1">engine</a>()</code>.<code>managed_directory()</code>, the managed/ folder beside the editor that an installed editor also runs its scripts from. A build tree&#x27;s development SDK (bin/managed) never holds the manifest.</p>
 
 #### `project` {#function-project}
 
@@ -339,7 +339,7 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-rebind-1"><pre><code><span class="k">void</span> rebind(
     <a href="../../../engine/engine/application/application.html">engine::application</a> &amp;engine);</code></pre></div>
 
-<p>Points the context at another initialised application (after <code>project.open</code> restarted the engine): scene state, undo stack and selection are cleared, every pending asynchronous request answers <code>CANCELLED</code>, the frame tasks are dropped, the <code>UI</code> host is forgotten (its layer belonged to the old engine) and the module consumer re-installed. The user configuration folder and the user settings are kept: they belong to the user, not to the engine.</p>
+<p>Points the context at another initialised application (after <code>project.open</code> restarted the engine): scene state, undo stack and selection are cleared, every pending asynchronous request answers <code>CANCELLED</code>, the frame tasks are dropped, the UI host is forgotten (its layer belonged to the old engine) and the module consumer re-installed. The user configuration folder and the user settings are kept: they belong to the user, not to the engine.</p>
 
 #### `register_response_sink` {#function-register-response-sink}
 
@@ -347,7 +347,7 @@ class CONJURE_API editor_context
     <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId,
     <a href="../editor-context.html#symbol-editor-context-response-sink">response_sink</a> sink);</code></pre></div>
 
-<p>Routes the responses of a client to an in-process sink instead of the server (the headless runner registers its exec client here). <code>A</code> later registration for the same id replaces it.</p>
+<p>Routes the responses of a client to an in-process sink instead of the server (the headless runner registers its exec client here). A later registration for the same id replaces it.</p>
 
 #### `registry` {#function-registry}
 
@@ -389,7 +389,7 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-scene-generation-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u64">u64</a> scene_generation() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Advances whenever the scene the editor shows is replaced or closed: <code><a href="#function-set-scene-state-1">set_scene_state</a>()</code> (<code>scene.new</code>, <code>scene.open</code>, <code>scene.close</code>), an engine bound by <code><a href="#function-rebind-1">rebind</a>()</code> and the startup scene <code><a href="#function-bind-engine-1">bind_engine</a>()</code> adopts. An asynchronous command compares it at completion with the value at dispatch to tell that the scene it started on is gone. <code>A</code> play session restores its snapshot into the same scene without moving it: <code>play_controller::state_changes()</code> covers that.</p>
+<p>Advances whenever the scene the editor shows is replaced or closed: <code><a href="#function-set-scene-state-1">set_scene_state</a>()</code> (<code>scene.new</code>, <code>scene.open</code>, <code>scene.close</code>), an engine bound by <code><a href="#function-rebind-1">rebind</a>()</code> and the startup scene <code><a href="#function-bind-engine-1">bind_engine</a>()</code> adopts. An asynchronous command compares it at completion with the value at dispatch to tell that the scene it started on is gone. A play session restores its snapshot into the same scene without moving it: <code>play_controller::state_changes()</code> covers that.</p>
 
 #### `scene_manager` {#function-scene-manager}
 
@@ -399,7 +399,7 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-scene-path-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::string &amp;scene_path() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The asset path of the open scene (&quot;assets://scenes/<code>main.scene.json</code>&quot;), &quot;&quot; for an unsaved one.</p>
+<p>The asset path of the open scene (&quot;assets://scenes/main.scene.json&quot;), &quot;&quot; for an unsaved one.</p>
 
 #### `screenshots` {#function-screenshots}
 
@@ -511,7 +511,7 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-set-ui-host-1"><pre><code><span class="k">void</span> set_ui_host(
     <a href="../editor-ui-host/editor-ui-host.html">editor_ui_host</a> *host) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Registers the <code>UI</code> (the <code>UI</code> layer when it attaches) or, with <code>nullptr</code>, forgets it (when it detaches). The host must stay alive while registered; <code><a href="#function-rebind-1">rebind</a>()</code> forgets it.</p>
+<p>Registers the UI (the UI layer when it attaches) or, with <code>nullptr</code>, forgets it (when it detaches). The host must stay alive while registered; <code><a href="#function-rebind-1">rebind</a>()</code> forgets it.</p>
 
 #### `set_user_config_directory` {#function-set-user-config-directory}
 
@@ -543,7 +543,7 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-sync-themes-1"><pre><code><span class="k">void</span> sync_themes();</code></pre></div>
 
-<p>Requests <code><a href="#function-user-settings-1">user_settings</a>()</code>.activeTheme from the library and, when the active theme changed since the last call (another theme, or new values of the same one), emits <code>theme.changed</code> {active} and asks the <code>UI</code> host, when one is registered, to refresh. Every change the context or a command makes to the themes ends with it; code that changes the library directly calls it too.</p>
+<p>Requests <code><a href="#function-user-settings-1">user_settings</a>()</code>.activeTheme from the library and, when the active theme changed since the last call (another theme, or new values of the same one), emits <code>theme.changed</code> {active} and asks the UI host, when one is registered, to refresh. Every change the context or a command makes to the themes ends with it; code that changes the library directly calls it too.</p>
 
 #### `themes` {#function-themes}
 
@@ -579,7 +579,7 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-ui-host-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../editor-ui-host/editor-ui-host.html">editor_ui_host</a> *ui_host() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The <code>UI</code> that serves commands such as <code>editor.layout.reset</code>, or <code>nullptr</code>: headless, or no <code>UI</code> layer is attached. Commands that need it answer <code>NOT_AVAILABLE</code> without one.</p>
+<p>The UI that serves commands such as <code>editor.layout.reset</code>, or <code>nullptr</code>: headless, or no UI layer is attached. Commands that need it answer <code>NOT_AVAILABLE</code> without one.</p>
 
 <div class="function-declaration" id="function-ui-host-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../editor-ui-host/editor-ui-host.html">editor_ui_host</a> *ui_host() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
@@ -602,7 +602,7 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-user-settings-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../user-settings/editor-user-settings.html">editor_user_settings</a> &amp;user_settings() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The user settings this editor uses (active theme, recent projects), as loaded at startup and changed since. Changing them here does not save them: a change that must last goes through <code>update_user_settings()</code> on <code><a href="#function-user-config-directory-1">user_config_directory</a>()</code>, which re-reads the file other editors share. <code>A</code> theme chosen here takes effect at the next <code><a href="#function-sync-themes-1">sync_themes</a>()</code> (the folder watch calls it twice a second).</p>
+<p>The user settings this editor uses (active theme, recent projects), as loaded at startup and changed since. Changing them here does not save them: a change that must last goes through <code>update_user_settings()</code> on <code><a href="#function-user-config-directory-1">user_config_directory</a>()</code>, which re-reads the file other editors share. A theme chosen here takes effect at the next <code><a href="#function-sync-themes-1">sync_themes</a>()</code> (the folder watch calls it twice a second).</p>
 
 <div class="function-declaration" id="function-user-settings-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../user-settings/editor-user-settings.html">editor_user_settings</a> &amp;user_settings() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
@@ -610,7 +610,7 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-viewport-aspect-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-f32">f32</a> viewport_aspect() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The width / height of the viewport the <code>UI</code> draws (<code>DEFAULT_VIEWPORT_ASPECT</code> until a viewport panel reports one): <code>view.pick</code> builds its ray with it when the request names no aspect.</p>
+<p>The width / height of the viewport the UI draws (<code>DEFAULT_VIEWPORT_ASPECT</code> until a viewport panel reports one): <code>view.pick</code> builds its ray with it when the request names no aspect.</p>
 
 #### `world` {#function-world}
 

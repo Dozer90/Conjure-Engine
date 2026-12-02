@@ -129,7 +129,7 @@ class CONJURE_API editor_camera
 <div class="function-declaration" id="function-projection-matrix-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/math/glm-types.html#symbol-mat4">math::mat4</a> projection_matrix(
     <a href="../../../engine/core/types.html#symbol-f32">f32</a> aspectRatio) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Reverse-<code>Z</code> projection for a viewport aspect ratio (width / height); a non-positive aspect uses 1.</p>
+<p>Reverse-Z projection for a viewport aspect ratio (width / height); a non-positive aspect uses 1.</p>
 
 #### `screen_ray` {#function-screen-ray}
 

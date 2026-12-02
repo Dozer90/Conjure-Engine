@@ -85,7 +85,7 @@ class CONJURE_API null_script_host final : public script_host
 <div class="function-declaration" id="function-add-fake-class-1"><pre><code><span class="k">void</span> add_fake_class(
     <a href="../script-class-registry/script-class-info.html">script_class_info</a> info);</code></pre></div>
 
-<p><code>A</code> class <code>load_game_assembly</code> reports to native through <code>script_register_class</code>/field (fields may be in any order; the registry sorts them).</p>
+<p>A class <code>load_game_assembly</code> reports to native through <code>script_register_class</code>/field (fields may be in any order; the registry sorts them).</p>
 
 #### `backend` {#function-backend}
 

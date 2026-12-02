@@ -105,7 +105,7 @@ class CONJURE_API mesh_asset
 <div class="function-declaration" id="function-quad-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="mesh-asset.html">mesh_asset</a> quad(
     <a href="../../core/types.html#symbol-f32">f32</a> halfSize = <span class="mi">0.5</span>f);</code></pre></div>
 
-<p><code>A</code> quad in the XY plane facing +<code>Z</code> with the given half size.</p>
+<p>A quad in the XY plane facing +Z with the given half size.</p>
 
 #### `streams` {#function-streams}
 
@@ -123,7 +123,7 @@ class CONJURE_API mesh_asset
 
 <div class="function-declaration" id="function-unit-cube-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="mesh-asset.html">mesh_asset</a> unit_cube();</code></pre></div>
 
-<p><code>A</code> unit cube centred on the origin with flat normals: the fallback mesh.</p>
+<p>A unit cube centred on the origin with flat normals: the fallback mesh.</p>
 
 #### `uv_sphere` {#function-uv-sphere}
 
@@ -132,7 +132,7 @@ class CONJURE_API mesh_asset
     <a href="../../core/types.html#symbol-u32">u32</a> rings = <span class="mi">16</span>,
     <a href="../../core/types.html#symbol-u32">u32</a> segments = <span class="mi">32</span>);</code></pre></div>
 
-<p><code>A</code> UV sphere of the given radius.</p>
+<p>A UV sphere of the given radius.</p>
 
 #### `vertex_count` {#function-vertex-count}
 

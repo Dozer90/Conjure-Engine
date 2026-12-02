@@ -63,7 +63,7 @@ class CONJURE_API script_class_registry
 
 <div class="function-declaration" id="function-begin-staging-1"><pre><code><span class="k">void</span> begin_staging();</code></pre></div>
 
-<p>Empties the staging half and opens it for <code>stage_class</code>/<code>stage_field</code>.</p>
+<p>Empties the staging half and opens it for <code>stage_class</code>/stage_field.</p>
 
 #### `classes` {#function-classes}
 

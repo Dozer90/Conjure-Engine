@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/property_drawer.h` |
 | API ↗ | [The workspace UI](../../../../api/editor/workspace-ui.md) |
 
-<p>Property drawers (drawn with the widget kit: 04b_editor_widget_kit.md 3.16.3, 3.16.5): one kit field per reflection field kind. The inspector reads a component as JSON, hands each field&#x27;s value to the drawer for its kind inside the property row the registry opens for it (<code><a href="../kit/containers/kit-property-row.html">kit::property_row</a></code>: the change dot, the label, the values, the pin) and, when the value changed, writes it back through <code>component.set</code>. Modules may replace the drawer of a kind for their own tooling; a drawer draws the value&#x27;s fields with the kit alone, in the row&#x27;s values slot (the kit&#x27;s layout host while the row lives) or on the row&#x27;s value lines (<code>property_row::line</code>).</p>
+<p>Property drawers (drawn with the widget kit): one kit field per reflection field kind. The inspector reads a component as JSON, hands each field&#x27;s value to the drawer for its kind inside the property row the registry opens for it (<code><a href="../kit/containers/kit-property-row.html">kit::property_row</a></code>: the change dot, the label, the values, the pin) and, when the value changed, writes it back through <code>component.set</code>. Modules may replace the drawer of a kind for their own tooling; a drawer draws the value&#x27;s fields with the kit alone, in the row&#x27;s values slot (the kit&#x27;s layout host while the row lives) or on the row&#x27;s value lines (<code>property_row::line</code>).</p>
 
 ## Structs
 
@@ -19,9 +19,9 @@ kind: header
 |---|---|
 | [`ui::property_draw_context`](property-drawer/ui-property-draw-context.md) | What a drawer receives: the field description (attributes drive limits, steps, units and tooltips), how the row reads, the marks its fields take and where it draws. |
 | [`ui::property_drawer_registry::field_walk`](property-drawer/ui-property-drawer-registry-field-walk.md) | Where a path-aware draw is: the path and the pointer of the value being drawn, extended and cut back as the walk goes down and up, and what the caller gave it. |
-| [`ui::property_field`](property-drawer/ui-property-field.md) | <code>A</code> field a path-aware <code>draw_object</code> or <code>draw_json</code> draws, as its caller&#x27;s marks see it. The views are valid during the call only. |
+| [`ui::property_field`](property-drawer/ui-property-field.md) | A field a path-aware <code>draw_object</code> or <code>draw_json</code> draws, as its caller&#x27;s marks see it. The views are valid during the call only. |
 | [`ui::property_field_marks`](property-drawer/ui-property-field-marks.md) | What a field&#x27;s row shows during play: its marks (the change dot, the persisted mark of its values, its pin) and the pin&#x27;s and the dot&#x27;s tooltips. The texts must outlive the draw. |
-| [`ui::property_marks`](property-drawer/ui-property-marks.md) | What a path-aware draw asks its caller about each field and tells it: the <code><a href="../kit/containers/kit-row-marks.html">row_marks</a></code> of the field&#x27;s row (the inspector&#x27;s pins and change dots during play, 3.13; they replace the stock drawers&#x27; field hooks) and the press of its pin. Either may be empty: no marks, no pin. |
+| [`ui::property_marks`](property-drawer/ui-property-marks.md) | What a path-aware draw asks its caller about each field and tells it: the <code><a href="../kit/containers/kit-row-marks.html">row_marks</a></code> of the field&#x27;s row (the inspector&#x27;s pins and change dots during play; they replace the stock drawers&#x27; field hooks) and the press of its pin. Either may be empty: no marks, no pin. |
 | [`ui::property_row_reply`](property-drawer/ui-property-row-reply.md) | What one property row reported: its value changed, its pin was pressed. |
 | [`ui::property_walk`](property-drawer/ui-property-walk.md) | Where a path-aware draw starts and what it shows around the fields. |
 

@@ -2,7 +2,7 @@
 kind: header
 ---
 
-[Editor](../../../editor.md) → [User Interface](../../user-interface.md)
+[Editor](../../../editor.md) → [Widget Kit](../../widget-kit.md)
 
 # widget.h
 <!-- doc-template:header -->
@@ -18,18 +18,18 @@ kind: header
 | File | Description |
 |---|---|
 | [`kit::edit_result`](widget/kit-edit-result.md) | What a text, number or vector field reports in a frame, which feeds the undo stack&#x27;s coalescing: started (an edit began), changed (the edit text changed), committed (the edit ended with a new value) or cancelled (it ended without one, Escape or the same text). submitted is <code>true</code> when Enter (or the keypad&#x27;s) ended the edit, committed or not: a form submits on it, as ImGui&#x27;s EnterReturnsTrue did. |
-| [`kit::layout_state`](widget/kit-layout-state.md) | The layout cursor of the current window as its last item left it: the position and the line state ImGui keeps for the next item. <code>A</code> composite widget (a vector field, a segmented control) or a container places its parts at explicit rectangles, each of which moves the cursor; it saves the state after taking its own rectangle and puts it back when it closes, so what follows is laid out as if the composite were one item. |
+| [`kit::layout_state`](widget/kit-layout-state.md) | The layout cursor of the current window as its last item left it: the position and the line state ImGui keeps for the next item. A composite widget (a vector field, a segmented control) or a container places its parts at explicit rectangles, each of which moves the cursor; it saves the state after taking its own rectangle and puts it back when it closes, so what follows is laid out as if the composite were one item. |
 | [`kit::widget_options`](widget/kit-widget-options.md) | How a widget takes part in ImGui&#x27;s behaviour. |
 
 ## Classes
 
 | File | Description |
 |---|---|
-| [`kit::disabled_scope`](widget/kit-disabled-scope.md) | Disables the widgets inside for its lifetime (ImGui&#x27;s disabled stack) when <code>disabled</code> is <code>true</code>. ImGui&#x27;s own dimming is off inside it (DisabledAlpha 1): the kit&#x27;s widgets draw the disabled look themselves, content in faint (3.16.2). |
-| [`kit::id_scope`](widget/kit-id-scope.md) | Pushes a key (or an index) on ImGui&#x27;s id stack for its lifetime, so widgets inside get distinct ids. <code>A</code> key hashes as an ImGui label does; an empty one asserts (in a build without asserts it pushes what ImGui&#x27;s empty label does, the current seed). An index hashes as data, its eight bytes. |
+| [`kit::disabled_scope`](widget/kit-disabled-scope.md) | Disables the widgets inside for its lifetime (ImGui&#x27;s disabled stack) when <code>disabled</code> is <code>true</code>. ImGui&#x27;s own dimming is off inside it (DisabledAlpha 1): the kit&#x27;s widgets draw the disabled look themselves, content in faint. |
+| [`kit::id_scope`](widget/kit-id-scope.md) | Pushes a key (or an index) on ImGui&#x27;s id stack for its lifetime, so widgets inside get distinct ids. A key hashes as an ImGui label does; an empty one asserts (in a build without asserts it pushes what ImGui&#x27;s empty label does, the current seed). An index hashes as data, its eight bytes. |
 | [`kit::layout_guard`](widget/kit-layout-guard.md) | Saves the layout state when made and restores it when it ends. Cannot be copied or moved. |
-| [`kit::layout_host`](widget/kit-layout-host.md) | <code>A</code> container that places the widgets submitted inside it (<code><a href="containers/kit-toolbar-strip.html">toolbar_strip</a></code>, <code><a href="containers/kit-toolbar-group.html">toolbar_group</a></code>): while it is the current kit context&#x27;s host, a <code><a href="widget/kit-widget-scope.html">widget_scope</a></code> of a measured size asks it for its rectangle instead of taking one at ImGui&#x27;s cursor. <code>A</code> widget given an explicit rectangle never asks. |
-| [`kit::state_preview_scope`](widget/kit-state-preview-scope.md) | Shows the widgets submitted inside it in a state they are not in, for its lifetime: the Widget gallery draws its hover, held and focus samples with it (3.16.12, the undrawn states). Only the look changes (<code>widget_scope::look()</code>); behaviour, the frame record&#x27;s state and what the widgets return keep their real state. Flags outside <code>PREVIEWABLE_STATES</code> are ignored; nested scopes add up. Needs a current kit context. |
+| [`kit::layout_host`](widget/kit-layout-host.md) | A container that places the widgets submitted inside it (<code><a href="containers/kit-toolbar-strip.html">toolbar_strip</a></code>, <code><a href="containers/kit-toolbar-group.html">toolbar_group</a></code>): while it is the current kit context&#x27;s host, a <code><a href="widget/kit-widget-scope.html">widget_scope</a></code> of a measured size asks it for its rectangle instead of taking one at ImGui&#x27;s cursor. A widget given an explicit rectangle never asks. |
+| [`kit::state_preview_scope`](widget/kit-state-preview-scope.md) | Shows the widgets submitted inside it in a state they are not in, for its lifetime: the Widget gallery draws its hover, held and focus samples with it (the undrawn states). Only the look changes (<code>widget_scope::look()</code>); behaviour, the frame record&#x27;s state and what the widgets return keep their real state. Flags outside <code>PREVIEWABLE_STATES</code> are ignored; nested scopes add up. Needs a current kit context. |
 | [`kit::widget_scope`](widget/kit-widget-scope.md) | One widget&#x27;s registration, behaviour and record for its lifetime. Cannot be copied or moved. |
 
 ## Enumerations
@@ -71,7 +71,7 @@ enum class shortcut_route : u8 {
 };
 ```
 
-Who a shortcut answers to: <code>FOCUSED</code>, only while the window submitting it (or one of its children) has the keyboard focus; <code>GLOBAL</code>, whatever has the focus, unless an item or window that claimed the same keys has it (a text field being edited keeps Ctrl+<code>Z</code> for its own undo).
+Who a shortcut answers to: <code>FOCUSED</code>, only while the window submitting it (or one of its children) has the keyboard focus; <code>GLOBAL</code>, whatever has the focus, unless an item or window that claimed the same keys has it (a text field being edited keeps Ctrl+Z for its own undo).
 
 ## Constants
 
@@ -107,7 +107,7 @@ CONJURE_ENUM_FLAGS(mouse_button_flags)
 
 <div class="function-declaration" id="function-kit-field-id-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/types.html#symbol-u32">u32</a> field_id(std::string_view key);</code></pre></div>
 
-<p>The id a text field of this key gets: its hidden label &quot;##key&quot;, which TempInputText rehashes, so the field and its edit share one id (phase 0 memo, correction 2). Tests address fields through it.</p>
+<p>The id a text field of this key gets: its hidden label &quot;##key&quot;, which TempInputText rehashes, so the field and its edit share one id. Tests address fields through it.</p>
 
 #### `kit::is_disabled` {#function-kit-is-disabled}
 
@@ -149,7 +149,7 @@ CONJURE_ENUM_FLAGS(mouse_button_flags)
 
 <div class="function-declaration" id="function-kit-shortcut-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> shortcut( <a href="../../../engine/platform/key.html#symbol-key">platform::key</a> key, <a href="../../../engine/platform/key.html#symbol-key-modifier-flags">platform::key_modifier_flags</a> modifiers = platform::key_modifier_flags::NONE, <a href="widget.html#symbol-kit-shortcut-route">shortcut_route</a> route = shortcut_route::FOCUSED );</code></pre></div>
 
-<p>True in the frame the key (the engine&#x27;s key vocabulary, platform/<code>key.h</code>) is pressed with exactly these modifiers held (<code>CONTROL</code>, <code>SHIFT</code>, <code>ALT</code> and <code>SUPER</code>; <code>CONTROL</code> is Cmd on macOS, as ImGui swaps them there; <code>CAPS_LOCK</code> and <code>NUM_LOCK</code> are no part of a shortcut and are ignored), when the route lets this submission have it (ImGui&#x27;s Shortcut and its routing). Submit it every frame, pressed or not: a route is honoured from the frame after it is claimed. False for a key ImGui has none for (<code>key::UNKNOWN</code>, <code>F25</code>), and outside an ImGui frame.</p>
+<p>True in the frame the key (the engine&#x27;s key vocabulary, platform/key.h) is pressed with exactly these modifiers held (<code>CONTROL</code>, <code>SHIFT</code>, <code>ALT</code> and <code>SUPER</code>; <code>CONTROL</code> is Cmd on macOS, as ImGui swaps them there; <code>CAPS_LOCK</code> and <code>NUM_LOCK</code> are no part of a shortcut and are ignored), when the route lets this submission have it (ImGui&#x27;s Shortcut and its routing). Submit it every frame, pressed or not: a route is honoured from the frame after it is claimed. False for a key ImGui has none for (<code>key::UNKNOWN</code>, <code>F25</code>), and outside an ImGui frame.</p>
 
 #### `kit::store_bool` {#function-kit-store-bool}
 
@@ -167,13 +167,13 @@ CONJURE_ENUM_FLAGS(mouse_button_flags)
 
 <div class="function-declaration" id="function-kit-stored-bool-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> stored_bool(std::string_view key, <span class="k">bool</span> fallback = false);</code></pre></div>
 
-<p><code>A</code> flag the current window keeps across frames under <code>key</code> (<code>stored_f32</code>&#x27;s storage); <code>fallback</code> until one is stored.</p>
+<p>A flag the current window keeps across frames under <code>key</code> (<code>stored_f32</code>&#x27;s storage); <code>fallback</code> until one is stored.</p>
 
 #### `kit::stored_f32` {#function-kit-stored-f32}
 
 <div class="function-declaration" id="function-kit-stored-f32-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a> stored_f32(std::string_view key, <a href="../../../engine/core/types.html#symbol-f32">f32</a> fallback = <span class="mi">0.0</span>f);</code></pre></div>
 
-<p><code>A</code> value the current window keeps across frames under <code>key</code> in the current id stack (ImGui&#x27;s per-window state storage, where sections and groups keep their open state): what a widget remembers of its own, such as the Euler angles a rotation field shows. <code>fallback</code> until a value is stored; an empty key stores nothing and reads the fallback. Inside an ImGui window.</p>
+<p>A value the current window keeps across frames under <code>key</code> in the current id stack (ImGui&#x27;s per-window state storage, where sections and groups keep their open state): what a widget remembers of its own, such as the Euler angles a rotation field shows. <code>fallback</code> until a value is stored; an empty key stores nothing and reads the fallback. Inside an ImGui window.</p>
 
 #### `kit::submit` {#function-kit-submit}
 

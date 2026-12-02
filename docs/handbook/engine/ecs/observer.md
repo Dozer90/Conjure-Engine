@@ -17,7 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`observer_id`](observer/observer-id.md) | Handle of a registered observer. <code>A</code> default-constructed id refers to nothing. |
+| [`observer_id`](observer/observer-id.md) | Handle of a registered observer. A default-constructed id refers to nothing. |
 
 ## Enumerations
 

@@ -35,11 +35,11 @@ See `engine/src/bindings/README.md` for additional implementation notes.
 |---|---|---|
 | [bindings.h](bindings/bindings.md) | Umbrella header of the bindings module. |  |
 | [bindings_error.h](bindings/bindings-error.md) | The status codes (<code><a href="bindings/bindings-error.html#symbol-bindings-error">bindings_error</a>.inl</code>, append-only). |  |
-| [bindings_subsystem.h](bindings/bindings-subsystem.md) | Startup step 16 (4.2, B9): the subsystem that fills the bindings-owned native entries before scripting&#x27;s <code>post_startup</code> runs the handshake, wraps the table in counting thunks outside Distribution, owns the asset residency scripts request through <code>asset_load</code> / <code>asset_release</code> and clears it when a scene unloads. | [`script_residency`](bindings/bindings-subsystem/script-residency.md)<br>[`scripting_bindings_subsystem`](bindings/bindings-subsystem/scripting-bindings-subsystem.md) |
-| [call_counters.h](bindings/call-counters.md) | Call counters of the native table (3.5, B6). | [`counting_thunk<Id, Ret(Args...)>`](bindings/call-counters/counting-thunk-id-ret-args.md)<br>[`native_entry_descriptor`](bindings/call-counters/native-entry-descriptor.md) |
+| [bindings_subsystem.h](bindings/bindings-subsystem.md) | Startup step 16: the subsystem that fills the bindings-owned native entries before scripting&#x27;s <code>post_startup</code> runs the handshake, wraps the table in counting thunks outside Distribution, owns the asset residency scripts request through <code>asset_load</code> / <code>asset_release</code> and clears it when a scene unloads. | [`script_residency`](bindings/bindings-subsystem/script-residency.md)<br>[`scripting_bindings_subsystem`](bindings/bindings-subsystem/scripting-bindings-subsystem.md) |
+| [call_counters.h](bindings/call-counters.md) | Call counters of the native table. | [`counting_thunk<Id, Ret(Args...)>`](bindings/call-counters/counting-thunk-id-ret-args.md)<br>[`native_entry_descriptor`](bindings/call-counters/native-entry-descriptor.md) |
 | [log_category.h](bindings/log-category.md) | The bindings module&#x27;s log category (&quot;bindings&quot;): table filling, slot overrides, rate-limited entry failures and residency bookkeeping. |  |
-| [marshal.h](bindings/marshal.md) | Marshalling rules of the <code>C</code> ABI (B5): everything crosses blittable or as (pointer, length). | [`marshal::structural_guard`](bindings/marshal/marshal-structural-guard.md) |
-| [native_api_entries.h](bindings/native-api-entries.md) | The bindings-owned entries of the native table (3.1, B2, B3). | [`binding_context`](bindings/native-api-entries/binding-context.md)<br>[`stubs::stub_thunk<Id, Ret(Args...)>`](bindings/native-api-entries/stubs-stub-thunk-id-ret-args.md) |
+| [marshal.h](bindings/marshal.md) | Marshalling rules of the C ABI: everything crosses blittable or as (pointer, length). | [`marshal::structural_guard`](bindings/marshal/marshal-structural-guard.md) |
+| [native_api_entries.h](bindings/native-api-entries.md) | The bindings-owned entries of the native table. | [`binding_context`](bindings/native-api-entries/binding-context.md)<br>[`stubs::stub_thunk<Id, Ret(Args...)>`](bindings/native-api-entries/stubs-stub-thunk-id-ret-args.md) |
 
 ## Breakdown
 
@@ -98,7 +98,7 @@ already holding its thunk is skipped and the `query_end` interposer is peeled of
 Every entry returns `int32_t`: `>= 0` success (0, a count, a bool or a needed length), `< 0` is
 `-bindings_error`; `uint64_t` entries return 0 on failure. `fail()` formats `"<entry>: <detail>"` into the
 512-byte main-thread last-error buffer without allocating; `diagnostics_last_error` hands it to managed code,
-where `NativeCheck.ThrowIfFailed` maps codes to exceptions. Predicates never throw on dead entities (B11).
+where `NativeCheck.ThrowIfFailed` maps codes to exceptions. Predicates never throw on dead entities.
 Hierarchy refusals (`SELF_PARENT`, `HIERARCHY_CYCLE`, `HIERARCHY_TOO_DEEP`, `INVALID_SIBLING_INDEX`) map to
 `INVALID_ARGUMENT`; getters have no side effects (`entity_get_guid` reports `COMPONENT_MISSING` instead of
 generating). Array entries follow the count protocol (capacity 0 = count query); the physics queries fill a

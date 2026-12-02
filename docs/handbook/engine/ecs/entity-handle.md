@@ -19,7 +19,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`component_ref`](entity-handle/component-ref.md) | <code>A</code> reference to one component of one entity that resolves the storage on every access. |
+| [`component_ref`](entity-handle/component-ref.md) | A reference to one component of one entity that resolves the storage on every access. |
 | [`entity_handle`](entity-handle/entity-handle.md) | An entity plus its world. Every call re-validates the entity. |
 
 ## Functions

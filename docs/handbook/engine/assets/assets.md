@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/assets/assets.h` |
 | API ↗ | [Assets](../../../api/assets/index.md) |
 
-<p>Umbrella header of the assets module (<code>conjure::assets</code>). Include this unless you need only one of the pieces. See engine/src/assets/<code>README.md</code> and</p>
+<p>Umbrella header of the assets module (<code>conjure::assets</code>). Include this unless you need only one of the pieces. See engine/src/assets/README.md and</p>
 
 <!-- doc-content:notes:start -->
 

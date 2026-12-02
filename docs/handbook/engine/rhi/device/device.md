@@ -129,7 +129,7 @@ class CONJURE_API device
 
 <div class="function-declaration" id="function-wait-idle-1"><pre><code><span class="k">void</span> wait_idle();</code></pre></div>
 
-<p>Blocks until the GPU is idle. <code>A</code> failed wait marks the <code><a href="device.html">device</a></code> lost.</p>
+<p>Blocks until the GPU is idle. A failed wait marks the <code><a href="device.html">device</a></code> lost.</p>
 
 <!-- doc-content:notes:start -->
 

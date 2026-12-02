@@ -1,19 +1,45 @@
-"""Keep published documentation about the engine, without internal planning provenance."""
+"""Keep published documentation about the engine, without internal planning provenance.
+
+findings() reports every citation form; check_docs fails on them. sanitize() removes citations only from text
+generated out of source comments: authored pages are never rewritten, their authors rephrase what findings() reports.
+"""
 
 from __future__ import annotations
 
 import html
+import pathlib
 import re
+
+DESIGN_RECORDS = pathlib.Path(__file__).resolve().parent.parent / "docs" / "design"
 
 PLANNING_FILE = re.compile(
     r"(?i)(?:(?<![\w-])(?:docs[/\\])?(?:design|reviews)[/\\][^\s`<>),;]*"
-    r"|\b(?:0\d|1\d)_[a-z][a-z0-9_-]*(?:\.md)?\b"
+    r"|\b(?:0\d|1\d)[a-z]?_[a-z][a-z0-9_-]*(?:\.md)?\b"
     r"|(?:docs[/\\])?(?-i:ARCHITECTURE|CONVENTIONS|DESIGN_DOC)\.md\b"
     r"|\b(?:AGENTS|CLAUDE|SKILL)\.md\b"
     r"|\.(?:claude|codex|agents)[/\\][^\s`<>),;]+"
     r"|\bdecision-records\.md\b)"
 )
-DECISION_ID = re.compile(r"(?<![\w:])(?:[AERDPC]\d+(?:\.\d+)*|F\d{3,})(?![\w])")
+DECISION_PREFIXES = "ABCDGPRS"
+
+
+def design_ids(records: pathlib.Path = DESIGN_RECORDS) -> list[str]:
+    """Every decision id the design records define, the first cell of a "| D15 |" table row, longest first.
+
+    Matching only the ids that exist keeps names of the same shape untouched: the D65 white point, C17, P99, and
+    MSVC warning C4251. Without the records (a partial checkout) every prefix letter with one or two digits counts.
+    """
+    ids = set()
+    for record in sorted(records.glob("*.md")):
+        ids.update(re.findall(r"(?m)^\|[ \t]*([A-Z]\d{1,2})[ \t]*\|", record.read_text(encoding="utf-8")))
+    return sorted(ids, key=lambda value: (-len(value), value))
+
+
+# The design records' decision ids (A7, B9, D15, R62, S11), the code sweep's findings (F123) and its flaky-test
+# items (FT7).
+_IDS = design_ids()
+DECISION_ID = re.compile(r"(?<![\w:])(?:(?:" + ("|".join(_IDS) if _IDS else "[" + DECISION_PREFIXES + r"]\d{1,2}")
+                         + r")(?:\.\d+)*|F\d{3,}|FT\d+)(?![\w])")
 WAVE = re.compile(r"(?i)\b(?:(?:later|lower|higher|per)[- ]waves?\b|waves?"
                   r"[- ]+\d+[a-z]?(?:\s*(?:to|and|[-–])\s*\d+[a-z]?)?)")
 PROVENANCE = re.compile(r"(?i)\b(?:code[- ]sweep(?:\s+F\d+)?|lead architect|area [A-H] judge"
@@ -22,7 +48,27 @@ PROVENANCE = re.compile(r"(?i)\b(?:code[- ]sweep(?:\s+F\d+)?|lead architect|area
                         r"|cross-area (?:decisions?|resolutions?)"
                         r"|AI[- ](?:authored|design decisions?|planning))\b")
 BARE_AUTHORITY = re.compile(r"(?i)\b(?:CONVENTIONS|ARCHITECTURE|DESIGN_DOC)\s+\d+(?:\.\d+)*")
-SHORTHAND = re.compile(r"(?<![\w.])(?:0\d|1\d)[ \t]+\d+\.\d+(?:[ \t]+steps?[ \t]+[\d, and-]+)?")
+SHORTHAND = re.compile(r"(?<![\w.])(?:0\d|1\d)[a-z]?[ \t]+(?:\d+\.\d+|[" + DECISION_PREFIXES + r"]\d{1,2}\b)"
+                       r"(?:[ \t]+steps?[ \t]+[\d, and-]+)?")
+SWEEP_ID = re.compile(r"(?i)\bcode[- ]sweep\s+(?-i:F\d{3,}|FT\d+)\b")
+# Rollout labels and the owner's sign-offs: the plan's phases and grafts, its memos, and the owner's decisions.
+ROLLOUT = re.compile(r"(?i)\b(?:phase[ \t]+\d+[a-z]?(?:[ \t]+(?:memo(?:,[ \t]*correction[ \t]+\d+)?"
+                     r"|owner[ \t]+checkpoint|as[ \t]+built))?|graft[ \t]+\d+|owner[ \t]+checkpoint"
+                     r"|owner[ \t]+decision(?:[ \t]+[A-Z]+(?:-[A-Z]+)+)?|the[ \t]+owner's[ \t]+render)\b")
+APPROVAL = re.compile(r"(?i)\bthe owner can approve\b")
+# A design section is cited bare: "3.16.12" anywhere (three levels, a section of 3 or above), or "3.14" as an item of
+# a parenthesis, "(3.14, 3.15)", "(3.16.12: why)". Two-level numbers count only in parentheses that hold no plain
+# value (_section_items), so "(2.4, 1.2, 0.36)", "(4.5)", "(4.5:1)", and "section 4.2" stay.
+SECTION_NUMBER = r"[2-9]\.[1-9]\d?(?:\.[1-9]\d?)?"
+NESTED_SECTION = re.compile(r"(?<![\w.])[3-9]\.[1-9]\d?\.[1-9]\d?(?:'s\b)?(?![\w%]|\.\d)")
+SECTION_ITEM = re.compile(r"^\s*(?:(?:0\d|1\d)[a-z]?\s+)?(?:sections?\s+)?" + SECTION_NUMBER
+                          + r"(?:\s+(?:and|to)\s+" + SECTION_NUMBER + r")*"
+                          + r"(?:\s+steps?\s+\d+(?:\s*(?:,|and|to|-)\s*\d+)*)?(?='s\b|\s*:(?!\d)|\s*$)")
+PLAIN_VALUE = re.compile(r"^\s*[-+]?\d+(?:\.\d+)*[a-z%]*\s*$")
+PARENTHESIS = re.compile(r"\(([^()]*)\)")
+# Code is never searched for bare section numbers: a version or a value in code is not a citation.
+INLINE_CODE = re.compile(r"(`+)(?!`).+?(?<!`)\1(?!`)|<code\b[^>]*>.*?</code>", re.IGNORECASE)
+FENCE = re.compile(r"^[ \t]*(?:>[ \t]?)*[ \t]*(`{3,}|~{3,})")
 AUTHORING = re.compile(r"(?i)\b(?:the design(?:'s)?|design (?:documents?|notes?|rules?|decisions?|gates?)"
                        r"|(?:agent |authoring )?skills?|agent instructions)\b")
 LOCATOR = r"(?:[ \t]+(?:sections?[ \t]+)?\d+(?:\.\d+)*(?:[ \t]+(?:and|to|item)[ \t]+\d+(?:\.\d+)*)?)*"
@@ -30,34 +76,86 @@ REFERENCE = re.compile(r"`?(?:" + PLANNING_FILE.pattern.replace("(?i)", "") + r"
                        re.IGNORECASE)
 
 
+def _section_items(content: str) -> bool:
+    """True when a parenthesis cites design sections: items shaped as section numbers and no item a plain value.
+
+    A lone two-level number counts only as a section of 3 ("(3.15)"), or ahead of words ("(4.2: why)"), since a
+    number such as "(4.5)" alone may be a value.
+    """
+    items = re.split(r"[,;]", content)
+    sections = [item for item in items if SECTION_ITEM.match(item)]
+    if not sections or any(PLAIN_VALUE.match(item) and not SECTION_ITEM.match(item) for item in items):
+        return False
+    lone = sections[0].strip()
+    return (len(sections) > 1 or not PLAIN_VALUE.match(lone) or lone.count(".") > 1
+            or re.sub(r"^(?:(?:0\d|1\d)[a-z]?\s+)?(?:sections?\s+)?", "", lone).startswith("3."))
+
+
+def _cites_sections(line: str) -> bool:
+    prose = INLINE_CODE.sub("", line)
+    return bool(NESTED_SECTION.search(prose)) or any(_section_items(match.group(1))
+                                                     for match in PARENTHESIS.finditer(prose))
+
+
 def findings(text: str) -> list[tuple[int, str]]:
-    """Return source lines containing forbidden provenance, including code-span citations."""
+    """Return source lines containing forbidden provenance, including code-span citations.
+
+    Planning files, decision ids and the other labels are searched everywhere, code included; bare section numbers
+    only in prose, where a version or a value is not written in code.
+    """
     result = []
+    fence = ""
     for index, line in enumerate(html.unescape(text).splitlines(), 1):
+        opening = FENCE.match(line)
+        if opening and (not fence or opening.group(1).startswith(fence)):
+            fence = "" if fence else opening.group(1)
+            in_code = True
+        else:
+            in_code = bool(fence)
         if any(pattern.search(line) for pattern in (
-            PLANNING_FILE, DECISION_ID, WAVE, PROVENANCE, BARE_AUTHORITY, SHORTHAND, AUTHORING
-        )):
+            PLANNING_FILE, DECISION_ID, WAVE, PROVENANCE, BARE_AUTHORITY, SHORTHAND, AUTHORING, ROLLOUT, APPROVAL
+        )) or (not in_code and _cites_sections(line)):
             result.append((index, line.strip()))
     return result
 
 
-def _reference_fragments(text: str) -> str:
+def _reference_fragments(text: str, ids: bool = True) -> str:
+    """Remove citation fragments; a bare decision id only when ids is set (inside a parenthesis)."""
     text = REFERENCE.sub("", text)
     text = BARE_AUTHORITY.sub("", text)
     text = SHORTHAND.sub("", text)
-    text = re.sub(r"(?i)\bcode[- ]sweep\s+F\d+\b", "", text)
-    text = DECISION_ID.sub("", text)
+    text = SWEEP_ID.sub("", text)
+    if ids:
+        text = DECISION_ID.sub("", text)
     text = WAVE.sub("", text)
+    text = ROLLOUT.sub("", text)
+    text = NESTED_SECTION.sub("", text)
     return text
+
+
+def _without_section_items(content: str) -> str:
+    """Drop the section-number items of a parenthesis, and a section that leads an item ("3.14: why" keeps "why")."""
+    kept = []
+    for item in re.split(r"([,;])", content):
+        if item in (",", ";"):
+            kept.append(item)
+            continue
+        match = SECTION_ITEM.match(item)
+        kept.append(item[match.end():].lstrip(" :") if match else item)
+    return re.sub(r"(?:\s*[,;])+(?=\s*[,;]|\s*$)|^\s*[,;]+", "", "".join(kept))
 
 
 def _parenthesis(match: re.Match) -> str:
     content = match.group(1)
-    if not any(pattern.search(content) for pattern in (
-        PLANNING_FILE, DECISION_ID, WAVE, PROVENANCE, BARE_AUTHORITY, SHORTHAND
+    sections = _section_items(content)
+    if not sections and not any(pattern.search(content) for pattern in (
+        PLANNING_FILE, DECISION_ID, WAVE, PROVENANCE, BARE_AUTHORITY, SHORTHAND, ROLLOUT, NESTED_SECTION
     )):
         return match.group(0)
-    cleaned = _reference_fragments(" ".join(content.split()))
+    cleaned = " ".join(content.split())
+    if sections:
+        cleaned = _without_section_items(cleaned)
+    cleaned = _reference_fragments(cleaned)
     cleaned = re.sub(r"(?i)\b(?:code sweep|design record|cross-area decisions?|binding design)\b", "", cleaned)
     meaningful = re.sub(r"(?i)\b(?:and|or|of|the|see|sections?|items?|to|from|as|in|above|below|rule)\b", "", cleaned)
     meaningful = re.sub(r"[\d\W_]+", "", meaningful)
@@ -68,7 +166,11 @@ def _parenthesis(match: re.Match) -> str:
 
 
 def sanitize(text: str) -> str:
-    """Remove citations/plan labels while retaining the technical clauses around them."""
+    """Remove citations/plan labels from text generated out of source comments, keeping the clauses around them.
+
+    A decision id is removed inside a parenthesis or after a planning-file reference, never from running prose,
+    where "C17" or "P99" may be meant: findings() reports such a line instead. Markdown hard breaks survive.
+    """
     literals = []
 
     def protect(value: str) -> str:
@@ -110,6 +212,10 @@ def sanitize(text: str) -> str:
         "(the design's signature omitted it, but a non-square viewport cannot be unprojected without it)":
             "(a non-square viewport requires the aspect ratio for unprojection)",
         "asserts too (3.5)": "asserts too",
+        "Checks the rules of 3.15 and returns every violation": "Checks the theme rules and returns every violation",
+        "state is rebuilt as 3.14 draws it": "state is rebuilt as the default layout draws it",
+        "so the owner can approve the states the mockup does not draw":
+            "so the states the mockup does not draw can be reviewed",
     }
     def replace_link(match: re.Match) -> str:
         label, target = match.group(1), match.group(2)
@@ -141,10 +247,10 @@ def sanitize(text: str) -> str:
     while previous != text:
         previous = text
         text = re.sub(r"\(([^()]*)\)", _parenthesis, text)
-    text = _reference_fragments(text)
+    text = _reference_fragments(text, ids=False)
     text = re.sub(r"(?i)\b(?:and |or )?(?:code[- ]sweep|binding design|binding record|design records?)\b", "", text)
     text = re.sub(r"`\s*`", "", text)
-    text = re.sub(r"(?<=\S)[ \t]{2,}", " ", text)
+    text = re.sub(r"(?<=\S)[ \t]{2,}(?=\S)", " ", text)
     text = re.sub(r"[ \t]+([,;:])", r"\1", text)
     text = re.sub(r"[ \t]+\.(?=\s|$)", ".", text)
     text = re.sub(r"\(\s*[,;:]\s*", "(", text)
@@ -155,7 +261,7 @@ def sanitize(text: str) -> str:
         pattern = re.escape(original).replace(r"\ ", r"\s+")
         text = re.sub(pattern, lambda match: replacement, text)
     text = re.sub(r"[ \t]+([,;:])", r"\1", text)
-    text = re.sub(r"(?<=\S)[ \t]{2,}", " ", text)
+    text = re.sub(r"(?<=\S)[ \t]{2,}(?=\S)", " ", text)
     for index, value in enumerate(literals):
         text = text.replace(f"DOCS_LITERAL_{index}_END", value.rstrip("\n"))
     return text.strip()

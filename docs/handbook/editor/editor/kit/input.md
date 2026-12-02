@@ -2,7 +2,7 @@
 kind: header
 ---
 
-[Editor](../../../editor.md) → [User Interface](../../user-interface.md)
+[Editor](../../../editor.md) → [Widget Kit](../../widget-kit.md)
 
 # input.h
 <!-- doc-template:header -->
@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/kit/input.h` |
 | API ↗ | [The editor](../../../../api/editor/index.md) |
 
-<p>The pointer and the keyboard as the current ImGui frame sees them, for the surfaces that read more than a <code><a href="widget/kit-widget-scope.html">widget_scope</a></code> reports: a picture that orbits, pans and zooms a camera under a drag or the wheel, picks with a modifier held, and takes single-key tools while the pointer is over it (the Scene view). <code>A</code> <code><a href="widget/kit-widget-scope.html">widget_scope</a></code> still decides who has the pointer (hovered, held, pressed); these say what the pointer and the keys did. Read-only but for <code>leave_input_to_engine()</code>, which gives the next frame&#x27;s events to the engine: nothing here claims a key, an item or a route (<code>kit::shortcut</code> does that).</p>
+<p>The pointer and the keyboard as the current ImGui frame sees them, for the surfaces that read more than a <code><a href="widget/kit-widget-scope.html">widget_scope</a></code> reports: a picture that orbits, pans and zooms a camera under a drag or the wheel, picks with a modifier held, and takes single-key tools while the pointer is over it (the Scene view). A <code><a href="widget/kit-widget-scope.html">widget_scope</a></code> still decides who has the pointer (hovered, held, pressed); these say what the pointer and the keys did. Read-only but for <code>leave_input_to_engine()</code>, which gives the next frame&#x27;s events to the engine: nothing here claims a key, an item or a route (<code>kit::shortcut</code> does that).</p>
 
 ## Enumerations
 
@@ -25,7 +25,7 @@ enum class mouse_button : u8 {
 };
 ```
 
-<code>A</code> mouse button.
+A mouse button.
 
 ## Functions
 
@@ -47,7 +47,7 @@ enum class mouse_button : u8 {
 
 <div class="function-declaration" id="function-kit-key-chord-pressed-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> key_chord_pressed( <a href="../../../engine/platform/key.html#symbol-key">platform::key</a> key, <a href="../../../engine/platform/key.html#symbol-key-modifier-flags">platform::key_modifier_flags</a> modifiers = platform::key_modifier_flags::NONE ) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True in the frame the key went down with exactly these modifiers held (<code>CAPS_LOCK</code> and <code>NUM_LOCK</code> are ignored), never at the repeat rate: a single-key tool (<code>W</code>, <code>E</code>, <code>R</code>) that a modifier turns into someone else&#x27;s shortcut. No route is claimed or honoured. False for a key ImGui has none for and without a context.</p>
+<p>True in the frame the key went down with exactly these modifiers held (<code>CAPS_LOCK</code> and <code>NUM_LOCK</code> are ignored), never at the repeat rate: a single-key tool (W, E, R) that a modifier turns into someone else&#x27;s shortcut. No route is claimed or honoured. False for a key ImGui has none for and without a context.</p>
 
 #### `kit::key_pressed` {#function-kit-key-pressed}
 

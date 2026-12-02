@@ -86,7 +86,7 @@ class CONJURE_API shader_library
 <div class="function-declaration" id="function-get-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="shader-blob.html">shader_blob</a>&gt; get(
     <span class="k">const</span> <a href="shader-key.html">shader_key</a> &amp;key);</code></pre></div>
 
-<p>Returns the compiled blob, loading it lazily. Fails with <code>core::error_code::NOT_FOUND</code> when no entry matches the key or the entry has no blob for this backend, and <code>IO_FAILURE</code> when the blob file cannot be read or is empty. <code>A</code> returned blob is never empty.</p>
+<p>Returns the compiled blob, loading it lazily. Fails with <code>core::error_code::NOT_FOUND</code> when no entry matches the key or the entry has no blob for this backend, and <code>IO_FAILURE</code> when the blob file cannot be read or is empty. A returned blob is never empty.</p>
 
 #### `loaded_blob_count` {#function-loaded-blob-count}
 
@@ -100,7 +100,7 @@ class CONJURE_API shader_library
     <a href="../device/device.html">device</a> &amp;device,
     <span class="k">const</span> std::filesystem::path &amp;shaderDirectory);</code></pre></div>
 
-<p>Opens &lt;<code>shaderDirectory</code>&gt;/<code>index.json</code> and selects the blob set for the device&#x27;s backend. Fails with <code>core::error_code::NOT_FOUND</code> when the index is missing, <code>IO_FAILURE</code> when it cannot be read and <code>PARSE_FAILURE</code> when it is not valid JSON or not a valid index (the message names the entry).</p>
+<p>Opens &lt;<code>shaderDirectory</code>&gt;/index.json and selects the blob set for the device&#x27;s backend. Fails with <code>core::error_code::NOT_FOUND</code> when the index is missing, <code>IO_FAILURE</code> when it cannot be read and <code>PARSE_FAILURE</code> when it is not valid JSON or not a valid index (the message names the entry).</p>
 
 #### `reload` {#function-reload}
 

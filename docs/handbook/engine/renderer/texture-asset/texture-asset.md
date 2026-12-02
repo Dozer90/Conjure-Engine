@@ -72,7 +72,7 @@ class CONJURE_API texture_asset
     <a href="../../core/types.html#symbol-u32">u32</a> cellSize = <span class="mi">4</span>,
     <a href="../texture-asset.html#symbol-texture-colour-space">texture_colour_space</a> colourSpace = texture_colour_space::SRGB);</code></pre></div>
 
-<p><code>A</code> checkerboard of two colours with <code>cellSize</code> pixel cells.</p>
+<p>A checkerboard of two colours with <code>cellSize</code> pixel cells.</p>
 
 #### `colour_space` {#function-colour-space}
 
@@ -86,7 +86,7 @@ class CONJURE_API texture_asset
     <span class="k">bool</span> generateMips = true,
     <a href="../../core/jobs/job-system/jobs-job-system.html">core::jobs::job_system</a> *jobs = nullptr);</code></pre></div>
 
-<p>Decodes an encoded image file (JPEG XL, <code>PNG</code>, JPEG, TGA, BMP), recognised by its signature. <code>A</code> JPEG XL file is colour-managed: <code>SRGB</code> converts its colour profile to sRGB, <code>LINEAR</code> keeps its samples as stored (data such as normals must not change). For <code>SRGB</code> a PQ or HLG file is taken to linear light with 1.0 at 203 nits (BT.2408&#x27;s reference white), clipped at 1 and sRGB-encoded, so reference white is white and brighter highlights clip. Its orientation is applied, premultiplied alpha is divided out in the encoding the file stores, before any conversion, an animation keeps its first frame (with a warning), and colour and alpha deeper than 8 bits keep their high <code><a href="../../core/types.html#symbol-byte">byte</a></code>, as a 16-bit <code>PNG</code> does (8-bit colour beside a deeper alpha is rounded). The other formats ignore colour profiles. <code>jobs</code> (optional) decodes a JPEG XL file on its workers; the result is the same bytes either way, and so is the memory limit below. Fails with <code>renderer_error::DECODE_FAILED</code> for anything the decoder rejects, naming a truncated file apart from a corrupt one, and with <code>INVALID_ARGUMENT</code> for empty data, an image larger than <code>MAX_DIMENSION</code>, or a JPEG XL file whose header asks for more than its limits allow: more than 16 extra channels or a layer larger than <code>MAX_DIMENSION</code> (both refused before any frame is decoded), or more decoding memory than the image&#x27;s size allows.</p>
+<p>Decodes an encoded image file (JPEG XL, <code>PNG</code>, JPEG, TGA, BMP), recognised by its signature. A JPEG XL file is colour-managed: <code>SRGB</code> converts its colour profile to sRGB, <code>LINEAR</code> keeps its samples as stored (data such as normals must not change). For <code>SRGB</code> a PQ or HLG file is taken to linear light with 1.0 at 203 nits (BT.2408&#x27;s reference white), clipped at 1 and sRGB-encoded, so reference white is white and brighter highlights clip. Its orientation is applied, premultiplied alpha is divided out in the encoding the file stores, before any conversion, an animation keeps its first frame (with a warning), and colour and alpha deeper than 8 bits keep their high <code><a href="../../core/types.html#symbol-byte">byte</a></code>, as a 16-bit <code>PNG</code> does (8-bit colour beside a deeper alpha is rounded). The other formats ignore colour profiles. <code>jobs</code> (optional) decodes a JPEG XL file on its workers; the result is the same bytes either way, and so is the memory limit below. Fails with <code>renderer_error::DECODE_FAILED</code> for anything the decoder rejects, naming a truncated file apart from a corrupt one, and with <code>INVALID_ARGUMENT</code> for empty data, an image larger than <code>MAX_DIMENSION</code>, or a JPEG XL file whose header asks for more than its limits allow: more than 16 extra channels or a layer larger than <code>MAX_DIMENSION</code> (both refused before any frame is decoded), or more decoding memory than the image&#x27;s size allows.</p>
 
 #### `filter` {#function-filter}
 
@@ -186,7 +186,7 @@ class CONJURE_API texture_asset
     <a href="../../core/types.html#symbol-u32">u32</a> width = <span class="mi">1</span>,
     <a href="../../core/types.html#symbol-u32">u32</a> height = <span class="mi">1</span>);</code></pre></div>
 
-<p><code>A</code> 1x1 (or width x height) texture of one colour.</p>
+<p>A 1x1 (or width x height) texture of one colour.</p>
 
 #### `width` {#function-width}
 

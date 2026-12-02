@@ -82,7 +82,7 @@ struct CONJURE_API editor_options
 
 <div class="function-declaration" id="function-wants-tcp-server-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> wants_tcp_server() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True when a <code>TCP</code> server should start: explicit non-zero --ai-port, or no --ai-port in a windowed session. <code>A</code> headless --exec run starts no server unless a port was given.</p>
+<p>True when a TCP server should start: explicit non-zero --ai-port, or no --ai-port in a windowed session. A headless --exec run starts no server unless a port was given.</p>
 
 ## Operator Overloads
 

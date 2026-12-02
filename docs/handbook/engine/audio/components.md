@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/audio/components.h` |
 | API ↗ | [Audio](../../../api/audio/index.md) |
 
-<p>Component data the engine&#x27;s <code>audio_subsystem</code> registers into the ECS. Plain reflected structs; this module never includes ecs. <code><a href="components/audio-source.html">audio_source</a></code> carries an <code><a href="../assets/asset-ref/asset-ref.html">assets::asset_ref</a>&lt;<a href="clip/audio-clip.html">audio_clip</a>&gt;</code> (an <code>ASSET_REF</code> field: the uuid serialises, the scene bind pass binds it); its field order is the <code>C</code># AudioSourceData mirror and is pinned by the static assertions in <code>components.cpp</code>.</p>
+<p>Component data the engine&#x27;s <code>audio_subsystem</code> registers into the ECS. Plain reflected structs; this module never includes ecs. <code><a href="components/audio-source.html">audio_source</a></code> carries an <code><a href="../assets/asset-ref/asset-ref.html">assets::asset_ref</a>&lt;<a href="clip/audio-clip.html">audio_clip</a>&gt;</code> (an <code>ASSET_REF</code> field: the uuid serialises, the scene bind pass binds it); its field order is the C# AudioSourceData mirror and is pinned by the static assertions in <code>components.cpp</code>.</p>
 
 ## Structs
 
@@ -35,7 +35,7 @@ enum class audio_playback_request : u8 {
 };
 ```
 
-Script-side playback command, consumed and reset to <code>NONE</code> by <code>engine.audio_sync</code> (B8).
+Script-side playback command, consumed and reset to <code>NONE</code> by <code>engine.audio_sync</code>.
 
 ## Constants
 

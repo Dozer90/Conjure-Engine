@@ -139,7 +139,7 @@ class CONJURE_API mount_table final : public file_system
 <div class="function-declaration" id="function-split-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../result/result.html">result</a>&lt;std::pair&lt;std::string_view, std::string_view&gt;&gt; split(
     std::string_view uri);</code></pre></div>
 
-<p>Splits &quot;scheme://path&quot; into its two parts (&quot;assets://a/<code>b.png</code>&quot; -&gt; {&quot;assets&quot;, &quot;a/<code>b.png</code>&quot;}). <code>INVALID_ARGUMENT</code> when there is no &quot;://&quot; or the scheme is empty or contains characters other than letters, digits, &#x27;-&#x27;, <code>&#x27;_&#x27;</code>, &#x27;.&#x27; and &#x27;+&#x27;.</p>
+<p>Splits &quot;scheme://path&quot; into its two parts (&quot;assets://a/b.png&quot; -&gt; {&quot;assets&quot;, &quot;a/b.png&quot;}). <code>INVALID_ARGUMENT</code> when there is no &quot;://&quot; or the scheme is empty or contains characters other than letters, digits, &#x27;-&#x27;, <code>&#x27;_&#x27;</code>, &#x27;.&#x27; and &#x27;+&#x27;.</p>
 
 #### `stat` {#function-stat}
 

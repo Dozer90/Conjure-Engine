@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/engine/exit_code.h` |
 | API ↗ | [Engine: the application and the frame](../../../api/engine/index.md), [Running the engine](../../../api/engine/running-the-engine.md) |
 
-<p>Process exit codes of the executables. <code>application::run()</code> returns one of these as an int; runtime/<code>main.cpp</code> and <code>conjure_editor</code> return them from <code>main()</code>.</p>
+<p>Process exit codes of the executables. <code>application::run()</code> returns one of these as an int; runtime/main.cpp and <code>conjure_editor</code> return them from <code>main()</code>.</p>
 
 ## Enumerations
 

@@ -11,14 +11,14 @@ kind: header
 | File Path | `engine/include/conjure/core/math/transform.h` |
 | API ↗ | [Math](../../../../api/core/math.md) |
 
-<p>Position, rotation and scale (TRS). Right-handed, <code>Y</code> up, -<code>Z</code> forward. Trivially copyable and exactly 10 floats (position xyz, rotation xyzw, scale xyz) so the <code>C</code># side mirrors it. <code>A</code> TRS cannot represent shear, so composing or inverting transforms with non-uniform scale under rotation is an approximation; the documented behaviours below say exactly which identities hold.</p>
+<p>Position, rotation and scale (TRS). Right-handed, Y up, -Z forward. Trivially copyable and exactly 10 floats (position xyz, rotation xyzw, scale xyz) so the C# side mirrors it. A TRS cannot represent shear, so composing or inverting transforms with non-uniform scale under rotation is an approximation; the documented behaviours below say exactly which identities hold.</p>
 
 ## Structs
 
 | File | Description |
 |---|---|
 | [`std::formatter<conjure::math::transform>`](transform/std-formatter-conjure-math-transform.md) |  |
-| [`transform`](transform/transform.md) | Position, rotation and scale (TRS). Right-handed, <code>Y</code> up, -<code>Z</code> forward. Trivially copyable and exactly 10 floats (position xyz, rotation xyzw, scale xyz) so the <code>C</code># side mirrors it. <code>A</code> TRS cannot represent shear, so composing or inverting transforms with non-uniform scale under rotation is an approximation; the documented behaviours below say exactly which identities hold. |
+| [`transform`](transform/transform.md) | Position, rotation and scale (TRS). Right-handed, Y up, -Z forward. Trivially copyable and exactly 10 floats (position xyz, rotation xyzw, scale xyz) so the C# side mirrors it. A TRS cannot represent shear, so composing or inverting transforms with non-uniform scale under rotation is an approximation; the documented behaviours below say exactly which identities hold. |
 
 ## Functions
 

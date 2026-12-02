@@ -44,7 +44,7 @@ Called before each step with its name and the fraction of steps completed so far
 
 <div class="function-declaration" id="function-dotnet-sdk-download-page-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string dotnet_sdk_download_page();</code></pre></div>
 
-<p>Microsoft&#x27;s official download page of the release that holds <code><a href="#function-required-dotnet-sdk-version-1">required_dotnet_sdk_version</a>()</code>, named by its major and minor version (&quot;https://<code>dotnet.microsoft.com</code>/download/dotnet/10.0&quot;).</p>
+<p>Microsoft&#x27;s official download page of the release that holds <code><a href="#function-required-dotnet-sdk-version-1">required_dotnet_sdk_version</a>()</code>, named by its major and minor version (&quot;https://dotnet.microsoft.com/download/dotnet/10.0&quot;).</p>
 
 #### `find_dotnet_sdk` {#function-find-dotnet-sdk}
 

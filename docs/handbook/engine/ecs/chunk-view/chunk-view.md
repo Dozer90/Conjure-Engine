@@ -34,7 +34,7 @@ class CONJURE_API chunk_view
     <a href="../../core/types.html#symbol-u32">u32</a> chunkIndex,
     <span class="k">const</span> <a href="../component-registry/component-registry.html">component_registry</a> &amp;registry,
     <a href="../../core/types.html#symbol-u64">u64</a> stampVersion,
-    <span class="k">const</span> <a href="../system/system-context.html">system_context</a> *context) <span class="k">noexcept</span>;</code></td><td><code>A</code> view of one chunk. Built by queries and the world; <code>context</code> is the running system when the view was created through one (Debug access validation).</td></tr>
+    <span class="k">const</span> <a href="../system/system-context.html">system_context</a> *context) <span class="k">noexcept</span>;</code></td><td>A view of one chunk. Built by queries and the world; <code>context</code> is the running system when the view was created through one (Debug access validation).</td></tr>
 <tr><td>public</td><td><code class="signature">chunk_view(
     <span class="k">const</span> <a href="chunk-view.html">chunk_view</a> &amp;) <span class="k">noexcept</span> = <span class="k">default</span>;</code></td><td></td></tr>
 </tbody>
@@ -116,13 +116,13 @@ class CONJURE_API chunk_view
 
 <div class="function-declaration" id="function-get-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> ComponentType&gt; <span class="k">requires</span> (!std::is_empty_v&lt;std::remove_cv_t&lt;ComponentType&gt;&gt;) [[<span class="na">nodiscard</span>]] std::span&lt;ComponentType&gt; get() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The column of a required component: a non-const <code>T</code> stamps the column version once, a const <code>T</code> never does. <code>A</code> component the archetype lacks asserts and yields an empty span; use <code><a href="#function-has-1">has</a>()</code> or <code><a href="#function-get-optional-1">get_optional</a>()</code> for optional components. <code>A</code> tag has no column and does not compile; test it with <code><a href="#function-has-1">has</a>()</code>.</p>
+<p>The column of a required component: a non-const T stamps the column version once, a const T never does. A component the archetype lacks asserts and yields an empty span; use <code><a href="#function-has-1">has</a>()</code> or <code><a href="#function-get-optional-1">get_optional</a>()</code> for optional components. A tag has no column and does not compile; test it with <code><a href="#function-has-1">has</a>()</code>.</p>
 
 #### `get_optional` {#function-get-optional}
 
 <div class="function-declaration" id="function-get-optional-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> ComponentType&gt; <span class="k">requires</span> (!std::is_empty_v&lt;std::remove_cv_t&lt;ComponentType&gt;&gt;) [[<span class="na">nodiscard</span>]] std::span&lt;ComponentType&gt; get_optional() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Like <code><a href="#function-get-1">get</a>()</code>, but an absent component yields an empty span without asserting. <code>A</code> tag does not compile here either.</p>
+<p>Like <code><a href="#function-get-1">get</a>()</code>, but an absent component yields an empty span without asserting. A tag does not compile here either.</p>
 
 #### `has` {#function-has}
 

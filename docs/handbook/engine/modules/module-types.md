@@ -53,7 +53,7 @@ enum class module_entry_status : u32 {
 };
 ```
 
-What a module entry function returns through the <code>C</code> boundary.
+What a module entry function returns through the C boundary.
 
 ### `module_feature_flags` {#symbol-module-feature-flags}
 

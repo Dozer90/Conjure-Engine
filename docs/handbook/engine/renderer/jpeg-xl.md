@@ -17,7 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`jpeg_xl_encode_options`](jpeg-xl/jpeg-xl-encode-options.md) | How <code>encode_jpeg_xl</code> compresses an image. <code>A</code> lossy encode targets a Butteraugli distance in (0, 25], where 1 is visually lossless. The colour space is what the file is tagged as: sRGB, or linear sRGB for data. |
+| [`jpeg_xl_encode_options`](jpeg-xl/jpeg-xl-encode-options.md) | How <code>encode_jpeg_xl</code> compresses an image. A lossy encode targets a Butteraugli distance in (0, 25], where 1 is visually lossless. The colour space is what the file is tagged as: sRGB, or linear sRGB for data. |
 
 ## Functions
 
@@ -30,7 +30,7 @@ kind: header
     <span class="k">const</span> <a href="jpeg-xl/jpeg-xl-encode-options.html">jpeg_xl_encode_options</a> &amp;options = {},
     <a href="../core/jobs/job-system/jobs-job-system.html">core::jobs::job_system</a> *jobs = nullptr);</code></pre></div>
 
-<p>Encodes an RGBA8 image as a JPEG XL file tagged sRGB or linear sRGB (<code>options.colourSpace</code>), on <code>jobs</code> when it has workers (the bytes are the same either way). <code>A</code> file of an opaque image still stores its alpha channel, so it decodes back to the same RGBA. Fails with <code>INVALID_ARGUMENT</code> for an empty image, an effort outside 1..10 or a lossy distance outside (0, 25], and with <code>BACKEND_FAILURE</code> when libjxl fails.</p>
+<p>Encodes an RGBA8 image as a JPEG XL file tagged sRGB or linear sRGB (<code>options.colourSpace</code>), on <code>jobs</code> when it has workers (the bytes are the same either way). A file of an opaque image still stores its alpha channel, so it decodes back to the same RGBA. Fails with <code>INVALID_ARGUMENT</code> for an empty image, an effort outside 1..10 or a lossy distance outside (0, 25], and with <code>BACKEND_FAILURE</code> when libjxl fails.</p>
 
 #### `is_jpeg_xl` {#function-is-jpeg-xl}
 

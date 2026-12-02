@@ -103,7 +103,7 @@ class CONJURE_API console_buffer
     <span class="k">const</span> <a href="console-query.html">console_query</a> &amp;query,
     std::vector&lt;<a href="../../../engine/core/types.html#symbol-u64">u64</a>&gt; &amp;out) <span class="k">const</span>;</code></pre></div>
 
-<p>Appends to <code>out</code> the sequence numbers of the entries matching <code>query</code> (its <code>sinceSeq</code>, <code>minLevel</code> and category; limit and newest are not read), oldest first, walking only the entries after <code>sinceSeq</code>, and returns the newest sequence number it looked at (<code>sinceSeq</code> when the ring holds nothing newer). <code>A</code> view that keeps the matches of its filter adds those of the entries pushed since it last looked, then reads the lines it shows by number (<code>read_one</code>), so a frame&#x27;s work follows the new entries and the visible lines, never the ring. Copies no text; allocates only as <code>out</code> grows.</p>
+<p>Appends to <code>out</code> the sequence numbers of the entries matching <code>query</code> (its <code>sinceSeq</code>, <code>minLevel</code> and category; limit and newest are not read), oldest first, walking only the entries after <code>sinceSeq</code>, and returns the newest sequence number it looked at (<code>sinceSeq</code> when the ring holds nothing newer). A view that keeps the matches of its filter adds those of the entries pushed since it last looked, then reads the lines it shows by number (<code>read_one</code>), so a frame&#x27;s work follows the new entries and the visible lines, never the ring. Copies no text; allocates only as <code>out</code> grows.</p>
 
 #### `push` {#function-push}
 

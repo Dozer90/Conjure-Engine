@@ -2,7 +2,7 @@
 kind: class
 ---
 
-[Editor](../../../../editor.md) → [User Interface](../../../user-interface.md) → [icons.h](../icons.md)
+[Editor](../../../../editor.md) → [Widget Kit](../../../widget-kit.md) → [icons.h](../icons.md)
 
 # kit::icon_registry
 <!-- doc-template:type -->
@@ -89,7 +89,7 @@ class CONJURE_API icon_registry
     <span class="k">const</span> <a href="../tokens/kit-token-set.html">token_set</a> &amp;tokens,
     <a href="../icons.html#symbol-kit-icon-tint">icon_tint</a> tint = icon_tint::OWN);</code></pre></div>
 
-<p>Draws an icon into a draw list as a square of <code>pixelSize</code> pixels with its top-left corner at <code>position</code> (rounded to whole pixels): currentColor paints become <code>colour</code>, <code>var(--name)</code> paints the token&#x27;s colour in <code>tokens</code> and literals their own, unless <code>tint</code> is <code>CALLER</code>, which gives every paint <code>colour</code>. The mesh for that pixel size is flattened at <code>ICON_FLATTEN_TOLERANCE</code> on first use and cached until the draw list&#x27;s atlas changes or <code><a href="#function-drop-meshes-1">drop_meshes</a>()</code>. <code>A</code> name with no icon draws a crossed box in the error token and logs one <code>WARN</code> per name; so does an icon beyond <code>ICON_MAX_MESH_POINTS</code> or <code>ICON_MAX_MESH_VERTICES</code> at that size (one <code>WARN</code> each time its mesh is built). <code>A</code> size that is not positive or above <code>ICON_MAX_PIXEL_SIZE</code> draws nothing. Returns the vertices written. Inside an ImGui frame.</p>
+<p>Draws an icon into a draw list as a square of <code>pixelSize</code> pixels with its top-left corner at <code>position</code> (rounded to whole pixels): currentColor paints become <code>colour</code>, <code>var(--name)</code> paints the token&#x27;s colour in <code>tokens</code> and literals their own, unless <code>tint</code> is <code>CALLER</code>, which gives every paint <code>colour</code>. The mesh for that pixel size is flattened at <code>ICON_FLATTEN_TOLERANCE</code> on first use and cached until the draw list&#x27;s atlas changes or <code><a href="#function-drop-meshes-1">drop_meshes</a>()</code>. A name with no icon draws a crossed box in the error token and logs one <code>WARN</code> per name; so does an icon beyond <code>ICON_MAX_MESH_POINTS</code> or <code>ICON_MAX_MESH_VERTICES</code> at that size (one <code>WARN</code> each time its mesh is built). A size that is not positive or above <code>ICON_MAX_PIXEL_SIZE</code> draws nothing. Returns the vertices written. Inside an ImGui frame.</p>
 
 #### `drop_meshes` {#function-drop-meshes}
 
@@ -114,7 +114,7 @@ class CONJURE_API icon_registry
 
 <div class="function-declaration" id="function-register-builtins-1"><pre><code><a href="../../../../engine/core/types.html#symbol-usize">usize</a> register_builtins();</code></pre></div>
 
-<p>Registers every built-in icon. <code>A</code> built-in that does not parse is a defect of the build (the kit tests parse every one): it is logged as an ERROR and left out. Returns how many were registered.</p>
+<p>Registers every built-in icon. A built-in that does not parse is a defect of the build (the kit tests parse every one): it is logged as an ERROR and left out. Returns how many were registered.</p>
 
 #### `remove` {#function-remove}
 

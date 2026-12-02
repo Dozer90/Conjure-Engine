@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/editor_ui_host.h` |
 | API ↗ | [The editor](../../../api/editor/index.md) |
 
-<p>The <code>UI</code> side of the editor, registered on the <code><a href="editor-context/editor-context.html">editor_context</a></code> by the attached <code>UI</code> layer.</p>
+<p>The UI side of the editor, registered on the <code><a href="editor-context/editor-context.html">editor_context</a></code> by the attached UI layer.</p>
 
 
 
@@ -19,7 +19,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`editor_ui_host`](editor-ui-host/editor-ui-host.md) | The <code>UI</code> side of the editor, registered on the <code><a href="editor-context/editor-context.html">editor_context</a></code> by the attached <code>UI</code> layer. |
+| [`editor_ui_host`](editor-ui-host/editor-ui-host.md) | The UI side of the editor, registered on the <code><a href="editor-context/editor-context.html">editor_context</a></code> by the attached UI layer. |
 
 <!-- doc-content:notes:start -->
 

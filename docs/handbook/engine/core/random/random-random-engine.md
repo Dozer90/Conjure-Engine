@@ -117,7 +117,7 @@ class CONJURE_API random_engine
 
 <div class="function-declaration" id="function-unit-vector3-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> Vector3 = std::array&lt;f32, <span class="mi">3</span>&gt;&gt; [[<span class="na">nodiscard</span>]] Vector3 unit_vector3();</code></pre></div>
 
-<p><code>A</code> uniformly distributed point on the unit sphere. Two engine draws; x and y may differ in the last bit between platforms (see the free <code>random::unit_vector3</code>).</p>
+<p>A uniformly distributed point on the unit sphere. Two engine draws; x and y may differ in the last bit between platforms (see the free <code>random::unit_vector3</code>).</p>
 
 ## Operator Overloads
 

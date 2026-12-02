@@ -100,7 +100,7 @@ class CONJURE_API material_asset
 
 <div class="function-declaration" id="function-texture-flags-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> texture_flags() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Bit i set when texture slot i references an asset (non-<code>null</code> uuid), bound or not.</p>
+<p>Bit i set when texture slot i references an asset (non-null uuid), bound or not.</p>
 
 #### `to_json` {#function-to-json}
 

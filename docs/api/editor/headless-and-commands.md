@@ -19,7 +19,7 @@ events (`conjure/editor/event_broadcaster.h`) and what a module adds (`conjure/e
 | Name | Headless mode and the command model |
 | Module | Editor |
 | `#include` | `conjure/editor/builtin_commands.h`, `conjure/editor/command_desc.h`, `conjure/editor/command_dispatcher.h`, `conjure/editor/command_registry.h`, `conjure/editor/console_buffer.h`, `conjure/editor/editor_application.h`, `conjure/editor/editor_camera.h`, `conjure/editor/editor_command.h`, `conjure/editor/editor_context.h`, `conjure/editor/editor_module_consumer.h`, `conjure/editor/editor_options.h`, `conjure/editor/entity_ref.h`, `conjure/editor/event_broadcaster.h`, `conjure/editor/panel_desc.h`, `conjure/editor/picker.h`, `conjure/editor/play_controller.h`, `conjure/editor/project_trust.h`, `conjure/editor/reflection_path.h`, `conjure/editor/schema_validator.h`, `conjure/editor/screenshot_service.h`, `conjure/editor/selection_set.h`, `conjure/editor/undo_stack.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/editor/editor.md) |
+| Engineering Handbook | [Commands and Undo](../../handbook/editor/commands-and-undo.md) |
 
 ## Syntax
 

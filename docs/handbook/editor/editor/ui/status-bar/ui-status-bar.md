@@ -86,13 +86,13 @@ class CONJURE_API status_bar final
 
 <div class="function-declaration" id="function-listening-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> listening() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True when the last <code><a href="#function-refresh-1">refresh</a>()</code> found the AI protocol server listening on a <code>TCP</code> port.</p>
+<p>True when the last <code><a href="#function-refresh-1">refresh</a>()</code> found the AI protocol server listening on a TCP port.</p>
 
 #### `online` {#function-online}
 
 <div class="function-declaration" id="function-online-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> online() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True when the last <code><a href="#function-refresh-1">refresh</a>()</code> found the AI protocol reachable by an agent, so the AI port segment exists, led by its online dot: the <code>TCP</code> port listens, or an agent (a stdio one) is connected.</p>
+<p>True when the last <code><a href="#function-refresh-1">refresh</a>()</code> found the AI protocol reachable by an agent, so the AI port segment exists, led by its online dot: the TCP port listens, or an agent (a stdio one) is connected.</p>
 
 #### `refresh` {#function-refresh}
 

@@ -19,7 +19,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`memory::arena`](arena/memory-arena.md) | Linear (bump) allocator over a chain of fixed-size blocks. Individual allocations are never freed; <code>reset()</code> recycles the whole arena at once, which is what command buffers, parsers and per-load scratch memory want. Addresses are stable until <code>reset()</code> or <code>release()</code>. <code>A</code> request that does not fit in a block gets a dedicated block of its own; the current block keeps serving smaller requests. Blocks are obtained with <code>tracked_allocate</code>, so every acquisition shows up in the allocation counters. Not thread-safe: one arena belongs to one thread (or to a lock held by its owner). |
+| [`memory::arena`](arena/memory-arena.md) | Linear (bump) allocator over a chain of fixed-size blocks. Individual allocations are never freed; <code>reset()</code> recycles the whole arena at once, which is what command buffers, parsers and per-load scratch memory want. Addresses are stable until <code>reset()</code> or <code>release()</code>. A request that does not fit in a block gets a dedicated block of its own; the current block keeps serving smaller requests. Blocks are obtained with <code>tracked_allocate</code>, so every acquisition shows up in the allocation counters. Not thread-safe: one arena belongs to one thread (or to a lock held by its owner). |
 
 ## Forward Declarations
 

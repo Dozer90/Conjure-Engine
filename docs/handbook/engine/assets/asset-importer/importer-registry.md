@@ -84,7 +84,7 @@ class CONJURE_API importer_registry
 <div class="function-declaration" id="function-find-for-path-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="asset-importer.html">asset_importer</a> *find_for_path(
     std::string_view path) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The importer whose registered extension is the longest suffix of the path&#x27;s file name, ignoring case, so a &quot;.<code>scene.json</code>&quot; importer wins over a &quot;.json&quot; one for &quot;<code>main.scene.json</code>&quot;. <code>nullptr</code> when no extension matches. An extension registered without its dot (&quot;json&quot;) matches the same names as the dotted spelling. <code>A</code> suffix never consumes the whole file name: a leading dot is part of the name (<code>path_utils</code>), so &quot;.<code>scene.json</code>&quot; matches &quot;.json&quot; and &quot;.json&quot; matches nothing.</p>
+<p>The importer whose registered extension is the longest suffix of the path&#x27;s file name, ignoring case, so a &quot;.<code>scene.json</code>&quot; importer wins over a &quot;.json&quot; one for &quot;<code>main.scene.json</code>&quot;. <code>nullptr</code> when no extension matches. An extension registered without its dot (&quot;json&quot;) matches the same names as the dotted spelling. A suffix never consumes the whole file name: a leading dot is part of the name (<code>path_utils</code>), so &quot;.<code>scene.json</code>&quot; matches &quot;.json&quot; and &quot;.json&quot; matches nothing.</p>
 
 #### `importers` {#function-importers}
 

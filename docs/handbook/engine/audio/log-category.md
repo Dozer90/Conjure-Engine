@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/audio/log_category.h` |
 | API ↗ | [Audio](../../../api/audio/index.md) |
 
-<p>The audio module&#x27;s log category (&quot;audio&quot;); defined in engine/src/audio/<code><a href="../core/log/log-category.html">log_category</a>.cpp</code>.</p>
+<p>The audio module&#x27;s log category (&quot;audio&quot;); defined in engine/src/audio/log_category.cpp.</p>
 
 ## Macros
 

@@ -75,7 +75,7 @@ class CONJURE_API property_drawer_registry
     <a href="../../kit/containers/kit-property-section.html">kit::property_section</a> &amp;section,
     <span class="k">const</span> <a href="ui-property-walk.html">property_walk</a> &amp;walk = {}) <span class="k">const</span>;</code></pre></div>
 
-<p>Draws an unreflected JSON value (script fields, unknown components) into an open section: an object&#x27;s members and a list&#x27;s elements a row each (a bool, a number, a string or a list of two to four numbers, drawn as the kind it reads as) or a group (an object, any other list), keyed and marked as <code>draw_object</code> does; <code>value</code> itself is not marked. <code>A</code> value that is not an object or a list is one row labelled <code>label</code>.</p>
+<p>Draws an unreflected JSON value (script fields, unknown components) into an open section: an object&#x27;s members and a list&#x27;s elements a row each (a bool, a number, a string or a list of two to four numbers, drawn as the kind it reads as) or a group (an object, any other list), keyed and marked as <code>draw_object</code> does; <code>value</code> itself is not marked. A value that is not an object or a list is one row labelled <code>label</code>.</p>
 
 #### `draw_object` {#function-draw-object}
 
@@ -86,7 +86,7 @@ class CONJURE_API property_drawer_registry
     <a href="../../kit/containers/kit-property-section.html">kit::property_section</a> &amp;section,
     <span class="k">const</span> <a href="ui-property-walk.html">property_walk</a> &amp;walk = {}) <span class="k">const</span>;</code></pre></div>
 
-<p>Draws a whole reflected object into an open section: a row per field of the description, a nested struct or a list as a group of rows, a list&#x27;s elements as rows (or groups, for structs) labelled by their index; a struct (a member or an element) of a type a module draws (<code>set_module_drawers</code>) is one row drawn by the module&#x27;s callback. Every row and group is keyed by its JSON pointer (<code>walk.basePointer</code>, then &quot;/name&quot; and &quot;/index&quot;) and has the marks <code>walk.marks</code> gives it for its property path (<code>walk.basePath</code>, then &quot;.name&quot; and &quot;[index]&quot;); hidden fields are neither drawn nor marked. Returns <code>true</code> when any field changed; <code>object</code> is updated in place. <code>A</code> float member <code>object</code> does not hold is drawn as 0; it is NaN only where <code>object</code> holds <code>null</code>.</p>
+<p>Draws a whole reflected object into an open section: a row per field of the description, a nested struct or a list as a group of rows, a list&#x27;s elements as rows (or groups, for structs) labelled by their index; a struct (a member or an element) of a type a module draws (<code>set_module_drawers</code>) is one row drawn by the module&#x27;s callback. Every row and group is keyed by its JSON pointer (<code>walk.basePointer</code>, then &quot;/name&quot; and &quot;/index&quot;) and has the marks <code>walk.marks</code> gives it for its property path (<code>walk.basePath</code>, then &quot;.name&quot; and &quot;[index]&quot;); hidden fields are neither drawn nor marked. Returns <code>true</code> when any field changed; <code>object</code> is updated in place. A float member <code>object</code> does not hold is drawn as 0; it is NaN only where <code>object</code> holds <code>null</code>.</p>
 
 #### `draw_row` {#function-draw-row}
 

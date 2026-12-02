@@ -83,7 +83,7 @@ class CONJURE_API manual_clock final : public clock
 <div class="function-declaration" id="function-sleep-until-1"><pre><code><span class="k">void</span> sleep_until(
     <a href="../types.html#symbol-f64">f64</a> seconds) <span class="k">override</span>;</code></pre></div>
 
-<p>Jumps the <code><a href="clock.html">clock</a></code> forward to the deadline. <code>A</code> deadline in the past leaves the <code><a href="clock.html">clock</a></code> where it is: a manual <code><a href="clock.html">clock</a></code> never runs backwards through <code>sleep_until</code>.</p>
+<p>Jumps the <code><a href="clock.html">clock</a></code> forward to the deadline. A deadline in the past leaves the <code><a href="clock.html">clock</a></code> where it is: a manual <code><a href="clock.html">clock</a></code> never runs backwards through <code>sleep_until</code>.</p>
 
 <!-- doc-content:notes:start -->
 

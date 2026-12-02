@@ -93,7 +93,7 @@ class CONJURE_API debug_draw
     <a href="../../core/types.html#symbol-f32">f32</a> durationSeconds = <span class="mi">0.0</span>f,
     <a href="../debug-draw.html#symbol-debug-depth">debug_depth</a> depth = debug_depth::TESTED);</code></pre></div>
 
-<p><code>A</code> box (<code>debug_draw_buffer::box</code>) that lives this frame (<code>durationSeconds</code> not positive, NaN included) or for <code>durationSeconds</code>.</p>
+<p>A box (<code>debug_draw_buffer::box</code>) that lives this frame (<code>durationSeconds</code> not positive, NaN included) or for <code>durationSeconds</code>.</p>
 
 #### `clear` {#function-clear}
 
@@ -110,7 +110,7 @@ class CONJURE_API debug_draw
     <a href="../../core/types.html#symbol-f32">f32</a> durationSeconds = <span class="mi">0.0</span>f,
     <a href="../debug-draw.html#symbol-debug-depth">debug_depth</a> depth = debug_depth::TESTED);</code></pre></div>
 
-<p><code>A</code> line that lives this frame (<code>durationSeconds</code> not positive, NaN included) or for <code>durationSeconds</code>.</p>
+<p>A line that lives this frame (<code>durationSeconds</code> not positive, NaN included) or for <code>durationSeconds</code>.</p>
 
 #### `sphere` {#function-sphere}
 
@@ -121,7 +121,7 @@ class CONJURE_API debug_draw
     <a href="../../core/types.html#symbol-f32">f32</a> durationSeconds = <span class="mi">0.0</span>f,
     <a href="../debug-draw.html#symbol-debug-depth">debug_depth</a> depth = debug_depth::TESTED);</code></pre></div>
 
-<p><code>A</code> sphere (<code>debug_draw_buffer::sphere</code>) that lives this frame (<code>durationSeconds</code> not positive, NaN included) or for <code>durationSeconds</code>.</p>
+<p>A sphere (<code>debug_draw_buffer::sphere</code>) that lives this frame (<code>durationSeconds</code> not positive, NaN included) or for <code>durationSeconds</code>.</p>
 
 #### `stats` {#function-stats}
 
@@ -146,7 +146,7 @@ class CONJURE_API debug_draw
     <a href="../../core/types.html#symbol-f32">f32</a> durationSeconds = <span class="mi">0.0</span>f,
     <a href="../debug-draw.html#symbol-debug-depth">debug_depth</a> depth = debug_depth::OVERLAY);</code></pre></div>
 
-<p>Debug text that lives this frame (<code>durationSeconds</code> not positive, NaN included) or for <code>durationSeconds</code>, drawn by <code>append_to</code> as lines of the built-in stroke font in the plane of the view&#x27;s camera: each line centred horizontally on <code>anchor</code>, the first baseline through it and each line feed starting a line below, <code>DEBUG_TEXT_PIXEL_HEIGHT</code> times the view&#x27;s <code>UI</code> scale pixels of its <code>viewportHeightPixels</code> high at any distance. <code>OVERLAY</code> by default, so a label stays visible inside what it names. Text longer than <code>MAX_DEBUG_TEXT_BYTES</code> is cut at a code point (<code>textTruncated</code>); a call that would take the queued text over <code>MAX_DEBUG_TEXT_ARENA_BYTES</code> is dropped (<code>textDroppedArenaFull</code>). Empty text queues and counts nothing. Each malformed UTF-8 <code><a href="../../core/types.html#symbol-byte">byte</a></code> draws &#x27;?&#x27;.</p>
+<p>Debug text that lives this frame (<code>durationSeconds</code> not positive, NaN included) or for <code>durationSeconds</code>, drawn by <code>append_to</code> as lines of the built-in stroke font in the plane of the view&#x27;s camera: each line centred horizontally on <code>anchor</code>, the first baseline through it and each line feed starting a line below, <code>DEBUG_TEXT_PIXEL_HEIGHT</code> times the view&#x27;s UI scale pixels of its <code>viewportHeightPixels</code> high at any distance. <code>OVERLAY</code> by default, so a label stays visible inside what it names. Text longer than <code>MAX_DEBUG_TEXT_BYTES</code> is cut at a code point (<code>textTruncated</code>); a call that would take the queued text over <code>MAX_DEBUG_TEXT_ARENA_BYTES</code> is dropped (<code>textDroppedArenaFull</code>). Empty text queues and counts nothing. Each malformed UTF-8 <code><a href="../../core/types.html#symbol-byte">byte</a></code> draws &#x27;?&#x27;.</p>
 
 #### `tick` {#function-tick}
 

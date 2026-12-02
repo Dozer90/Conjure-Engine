@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/core/math/math.h` |
 | API ↗ | [Math](../../../../api/core/math.md) |
 
-<p>Umbrella header of the math area: glm aliases and formatters, scalar utilities, transform, aabb, plane, frustum, ray, rect and the projection helpers below. Include this (or conjure/core/<code>math.h</code>) rather than the individual headers unless compile time matters.</p>
+<p>Umbrella header of the math area: glm aliases and formatters, scalar utilities, transform, aabb, plane, frustum, ray, rect and the projection helpers below. Include this (or conjure/core/math.h) rather than the individual headers unless compile time matters.</p>
 
 ## Functions
 
@@ -33,7 +33,7 @@ kind: header
     <a href="glm-types.html#symbol-vec3">vec3</a> target,
     <a href="glm-types.html#symbol-vec3">vec3</a> up) <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>A</code> view matrix (world to camera) for a camera at eye looking at target: the inverse of <code>transform::look_at(eye, target, up)</code>.<code>to_matrix()</code>, with the same handling of degenerate inputs.</p>
+<p>A view matrix (world to camera) for a camera at eye looking at target: the inverse of <code>transform::look_at(eye, target, up)</code>.<code>to_matrix()</code>, with the same handling of degenerate inputs.</p>
 
 #### `orthographic` {#function-orthographic}
 
@@ -55,7 +55,7 @@ kind: header
     <a href="../types.html#symbol-f32">f32</a> nearPlane,
     <a href="../types.html#symbol-f32">f32</a> farPlane) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Perspective projection with a vertical field of view in radians, mapping -<code>nearPlane</code> to depth 0 and -<code>farPlane</code> to depth 1 (equals <code>glm::perspective</code> under the engine&#x27;s glm configuration). Asserts on a non-positive field of view, aspect or near plane and on <code>farPlane</code> &lt;= <code>nearPlane</code>.</p>
+<p>Perspective projection with a vertical field of view in radians, mapping -nearPlane to depth 0 and -farPlane to depth 1 (equals <code>glm::perspective</code> under the engine&#x27;s glm configuration). Asserts on a non-positive field of view, aspect or near plane and on <code>farPlane</code> &lt;= <code>nearPlane</code>.</p>
 
 #### `project` {#function-project}
 
