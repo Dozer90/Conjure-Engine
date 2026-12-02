@@ -185,8 +185,8 @@ gamepad events a script or a test feeds into the next frame).
 
 ## Rendering settings
 
-`Rendering` holds the renderer's settings that belong to the game rather than to a scene, one value for every view,
-the kind an options menu changes. Today that is the [anti-aliasing](../renderer/rendering-a-frame.md#anti-aliasing):
+`Rendering` holds the renderer's run-time settings, one value for every view, which a game's options menu sets above
+the project's and the scene's. Today that is the [anti-aliasing](../renderer/rendering-a-frame.md#anti-aliasing):
 
 ```csharp
 using Conjure;
@@ -199,7 +199,7 @@ public sealed class QualityOptions : ScriptBehaviour
         int counts = Rendering.SupportedMsaaSampleCounts;    // bit value = sample count: 4 means 4x
         Rendering.AntiAliasing = new AntiAliasingSettings
         {
-            MsaaSampleCount = (counts & 4) != 0 ? 4 : 2,
+            MsaaSampleCount = (counts & 4) != 0 ? 4u : 2u,
             Post = PostAntiAliasing.Fxaa,
             FxaaSubpixel = 0.75f,
         };
@@ -207,9 +207,11 @@ public sealed class QualityOptions : ScriptBehaviour
 }
 ```
 
-- `Rendering.AntiAliasing` reads the value in effect: the project's `rendering.anti_aliasing` until something sets it.
-  Setting it applies from the next frame and stays until something sets it again; loading a scene keeps it, and
-  nothing saves it, so a game keeps its own options and sets them at start-up.
+- `Rendering.AntiAliasing` reads the value in effect. Until a script sets it, that is the resolved anti-aliasing group
+  of the last rendered frame: the project's `rendering.defaults.anti_aliasing`, or the winning `RenderSettingsData`
+  that overrides the group. Setting it applies from the next frame and overrides both layers until it is set again;
+  loading a scene keeps it, and nothing saves it, so a game keeps its own options and sets them at start-up. While a
+  script has set it, the anti-aliasing group `RenderSettings.Resolve` reports is the scene's, not the one in effect.
 - `AntiAliasingSettings` has `MsaaSampleCount` (1 is off, then 2, 4 or 8), `Post` (`PostAntiAliasing.None` or `Fxaa`)
   and `FxaaSubpixel` (0 filters edges only, 1 is the softest). A sample count the GPU lacks renders with the largest
   one it has below it; the value you read back is the one you set.
@@ -217,8 +219,8 @@ public sealed class QualityOptions : ScriptBehaviour
   in [0, 1] throws `ArgumentOutOfRangeException` with the engine's message naming the field, and changes nothing.
 - `Rendering.SupportedMsaaSampleCounts` is a mask of the counts the GPU supports, whose bit value is the count:
   `1 | 2 | 4 | 8` when all are. Bit 1 is always set.
-- Without a renderer (rendering disabled) `AntiAliasing` reads the defaults (1 sample, no filter, 0.75), setting it
-  changes nothing, and `SupportedMsaaSampleCounts` is 1.
+- Without a renderer (rendering disabled) `AntiAliasing` reads `AntiAliasingSettings.Default` (1 sample, no filter,
+  0.75), setting it changes nothing, and `SupportedMsaaSampleCounts` is 1.
 
 > [!WARNING]
 > `Rendering` is main-thread only, like the rest of the API. Called from elsewhere, each member asserts in Debug and

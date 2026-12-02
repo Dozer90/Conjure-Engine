@@ -242,6 +242,12 @@ the cascade or tile frustum. Sorting uses `core::radix_sort_u64`.
 
 ### 3.1 Frame (`renderer::render(const render_scene &scene)`)
 
+0. Before the acquire: the scene's settings groups (`postProcess`, `shadows`, `ssao`, `antiAliasing`) are clamped
+   into their ranges on the renderer's copy, so a frame the acquire then skips has still counted `settingsClamped`
+   and logged its WARNs; then the anti-aliasing in effect (the `set_anti_aliasing` override, else the scene's group)
+   is settled: the MSAA sample count is lowered to the largest the device supports and the renderer has not refused,
+   and the pipelines of a count not built yet are created. Nothing of the frame is recorded yet, so a refused count
+   never leaves a half-recorded frame, and a scene that changes the group renders the new count from its own frame on.
 1. `begin_frame`: `swapchain::acquire()` (if present), `device.run_garbage_collection()`,
    `transient_pool.end_frame()`, open the frame command list, `gpu_uploader.flush()` (texture/mesh/
    material/environment uploads and IBL bakes queued since the previous frame, bounded to 64 MB of

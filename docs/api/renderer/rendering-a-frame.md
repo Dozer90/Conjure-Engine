@@ -71,7 +71,7 @@ rendered and the frame being extracted never share a buffer.
 | Render off-screen | `create_render_target(desc)`, set `render_view::target`, `read_back(target)` for the pixels |
 | Add a view of your own to the engine's frame | `submit_view(view)` every frame it should be drawn (an editor viewport, a screenshot) |
 | Give the window a colour wherever no view draws | `set_back_buffer_clear(colour)` (sRGB, as a theme writes it); `std::nullopt` clears nothing |
-| Smooth jagged edges | `set_anti_aliasing(settings)`: MSAA at 2, 4 or 8 samples, FXAA, or both ([Anti-aliasing](#anti-aliasing)) |
+| Smooth jagged edges | the anti-aliasing group of the rendering settings: MSAA at 2, 4 or 8 samples, FXAA, or both; `set_anti_aliasing(settings)` overrides it, `clear_anti_aliasing_override()` ends that ([Anti-aliasing](#anti-aliasing)) |
 | Show a view's picture over a backdrop of your own | `view_flags::KEEP_COVERAGE_ALPHA`: the image stays transparent where nothing drew |
 | React to window events | `resize_swapchain(size)`, `on_device_lost()` |
 | Know what happened | `stats()` (`render_stats`), `frame_count()`, `pending_upload_count()`, `is_lost()` |
@@ -252,17 +252,25 @@ The renderer has two kinds of [anti-aliasing](../glossary.md), set once for ever
   `fxaaSubpixel` sets how much it softens: 0 filters edges only (the sharpest), 1 is the softest, 0.75 by default.
   Views that do not post-process skip it.
 
-The renderer starts with `renderer_desc::antiAliasing`, and `set_anti_aliasing(settings)` changes it from the next
-frame. In the engine, the project's `rendering.anti_aliasing` sets it at start-up
-([project.json](../engine/running-the-engine.md#projectjson)) and `application::apply_anti_aliasing` changes it while
-the game runs.
+The value is the anti-aliasing group of the rendering settings: the project's `rendering.defaults.anti_aliasing`
+([project.json](../engine/running-the-engine.md#projectjson)), replaced by the group of a scene's `render_settings`
+component that sets `overrideAntiAliasing`, resolved into `render_scene::antiAliasing` every frame. It has no camera
+layer: one value renders every view, because the sample count fixes pipelines and targets, so a camera without
+post-processing still renders with MSAA, never with FXAA.
+
+The renderer is created with `renderer_desc::antiAliasing`; the engine passes the project's value, so that count's
+pipelines exist from the first frame. Each `render()` then uses its scene's group. `set_anti_aliasing(settings)`
+overrides the scene's group from the next frame, whatever later scenes carry, until `clear_anti_aliasing_override()`;
+a script's `Rendering.AntiAliasing` sets the same override. `anti_aliasing()` returns the value in effect: the override
+while one is set, otherwise the group of the scene the last `render()` was given (`renderer_desc::antiAliasing` before
+the first).
 
 ```cpp
 #include "conjure/renderer/renderer.h"
 
 using namespace conjure;
 
-// An options menu's "4x MSAA and FXAA". Render thread; it applies from the next frame.
+// An options menu's "4x MSAA and FXAA", above the project's and the scene's. Render thread; next frame on.
 u32 apply_high_quality(renderer::renderer &target) {
     renderer::anti_aliasing_settings settings = {};
     settings.msaaSampleCount = 4;
@@ -280,14 +288,16 @@ u32 apply_high_quality(renderer::renderer &target) {
   value of your own.
 - A sample count the GPU lacks renders with the largest one it has below it. `supported_msaa_sample_counts()` is a
   mask of the counts this renderer can use, whose bit value is the count (bit 1 is always set), and
-  `effective_msaa_sample_count(requested, mask)` gives the outcome. `anti_aliasing()` returns the value as set, not as
-  lowered; `render_stats::msaaSampleCount` reports the count a frame used.
+  `effective_msaa_sample_count(requested, mask)` gives the outcome. `anti_aliasing()` returns the value in effect, not
+  as lowered; `render_stats::msaaSampleCount` reports the count a frame used.
+- `render()` settles the anti-aliasing before it acquires the back buffer, so a scene that changes the group renders
+  the new count from its own frame on.
 - When the device refuses a multisampled pipeline or target during a frame, the renderer logs one ERROR, renders that
   frame or the next with a lower count, and never retries the refused one.
 
 > [!WARNING]
-> `set_anti_aliasing()`, `anti_aliasing()` and `supported_msaa_sample_counts()` belong to the render thread (the main
-> thread in v1), like `render()`.
+> `set_anti_aliasing()`, `clear_anti_aliasing_override()`, `anti_aliasing()` and `supported_msaa_sample_counts()`
+> belong to the render thread (the main thread in v1), like `render()`.
 
 > [!NOTE]
 > A multisampled set of targets is large: about 133 MB per view at 1080p and 4x. When a view's size or sample count
@@ -422,7 +432,7 @@ an `RGBA8_SRGB` swapchain nothing is converted, because the hardware encodes eve
 | `render_scene &begin_extract()`, `void end_extract()`, `result<void> render_frame()` | the engine's frame |
 | `void submit_view(const render_view &)`, `u32 submitted_view_count() const` | queue a view no scene camera stands for: the next `end_extract()` appends it to the extracted scene, for one frame per call; it renders after the scene's own views and before the ImGui pass, so a panel can show its target in the same frame |
 | `result<void> render(const render_scene &)` | render one scene now |
-| `void set_anti_aliasing(const anti_aliasing_settings &)`, `const anti_aliasing_settings &anti_aliasing() const`, `u32 supported_msaa_sample_counts() const` | the anti-aliasing of every view; render thread |
+| `void set_anti_aliasing(const anti_aliasing_settings &)`, `void clear_anti_aliasing_override()`, `const anti_aliasing_settings &anti_aliasing() const`, `u32 supported_msaa_sample_counts() const` | the run-time override of every view's anti-aliasing, and the value in effect; render thread |
 | `string_view sanitise(anti_aliasing_settings &)`, `u32 effective_msaa_sample_count(u32 requested, u32 supportedMask)` | the value the renderer uses, and the sample count a device gives for a request |
 | `result<void> resize_swapchain(math::uvec2 size)` | resize the swapchain the renderer presents to: it drops its framebuffers over the back buffers first, which `swapchain::resize` alone cannot do |
 | `void on_device_lost()`, `bool is_lost() const` | device events |

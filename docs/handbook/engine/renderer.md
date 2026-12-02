@@ -98,6 +98,12 @@ shader library, then one device shader per stage). No other renderer source name
 
 `renderer::render(scene)` does, in order:
 
+0. Before the acquire: the scene's settings groups (`postProcess`, `shadows`, `ssao`, `antiAliasing`) are clamped
+   into their ranges on the renderer's copy, so a frame the acquire then skips has still counted `settingsClamped`
+   and logged its WARNs; then the anti-aliasing in effect (the `set_anti_aliasing` override, else the scene's group)
+   is settled: the MSAA sample count is lowered to the largest the device supports and the renderer has not refused,
+   and the pipelines of a count not built yet are created. Nothing of the frame is recorded yet, so a refused count
+   never leaves a half-recorded frame, and a scene that changes the group renders the new count from its own frame on.
 1. `begin_frame`: acquire the back buffer (when a swapchain exists), open the frame command list, clear the back
    buffer when `set_back_buffer_clear` gave a colour (see [The back-buffer clear](#the-back-buffer-clear)), flush
    the queued asset uploads under the 64 MB budget, collect the graveyard.
