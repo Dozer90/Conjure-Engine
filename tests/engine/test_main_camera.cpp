@@ -39,8 +39,10 @@
 
 // main_camera.h: find_main_camera names the camera extraction shows first (an enabled camera with a render world
 // transform; a main one first, then the highest priority, then world order), and the null entity when there is
-// none or the world never registered the components. A matrix pins it to the engine's extraction: the first view
-// renderer_subsystem submits is always the camera find_main_camera names.
+// none or the world never registered the components; its overload counts the candidates it visited (the enabled
+// cameras with a render world transform), so the editor's per-frame game camera can be held to that budget. A matrix
+// pins it to the engine's extraction: the first view renderer_subsystem submits is always the camera
+// find_main_camera names.
 
 using namespace conjure;
 using namespace conjure::engine;
@@ -224,6 +226,75 @@ TEST_SUITE("engine/main_camera") {
             camera_world fixture(true);
             CHECK(find_main_camera(fixture.world).is_null());
         }
+    }
+
+    TEST_CASE("find_main_camera - examined counts the enabled cameras alone") {
+        // 'examined' is set, never added to: a stale count in the caller's variable is replaced.
+        constexpr u32 STALE = 99;
+        SUBCASE("the camera component is not registered: none, nothing examined") {
+            camera_world fixture(false);
+            CONJURE_REQUIRE_OK(fixture.world.create_entity());
+            u32 examined = STALE;
+            CHECK(find_main_camera(fixture.world, examined).is_null());
+            CHECK(examined == 0u);
+        }
+        SUBCASE("the camera component is registered but unused: none, nothing examined") {
+            camera_world fixture(true);
+            CONJURE_REQUIRE_OK(fixture.world.create_entity());
+            u32 examined = STALE;
+            CHECK(find_main_camera(fixture.world, examined) == ecs::NULL_ENTITY);
+            CHECK(examined == 0u);
+        }
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        SUBCASE("many plain entities and three cameras, one disabled: the two enabled ones") {
+            camera_world fixture(true);
+            // Plain entities in three archetypes, two of them holding a render world transform without a camera.
+            for (u32 index = 0; index < 500; ++index) {
+                CAPTURE(index);
+                const core::result<ecs::entity> plain = fixture.world.create_entity();
+                CONJURE_REQUIRE_OK(plain);
+                if (index % 3u == 1u) {
+                    CONJURE_REQUIRE_OK(fixture.world.add<scene::render_world_transform>(plain.value()));
+                }
+                if (index % 3u == 2u) {
+                    CONJURE_REQUIRE_OK(fixture.world.add<scene::render_world_transform>(plain.value()));
+                    CONJURE_REQUIRE_OK(fixture.world.add<scene::local_transform>(plain.value()));
+                }
+            }
+            const ecs::entity side = fixture.add_camera(false, 9);
+            const ecs::entity main = fixture.add_camera(true, 1);
+            const ecs::entity off = fixture.add_camera(true, 50);
+            CONJURE_REQUIRE_OK(fixture.world.add<scene::disabled>(off));
+            u32 examined = STALE;
+            const ecs::entity chosen = find_main_camera(fixture.world, examined);
+            CHECK(chosen == main);
+            CHECK(chosen == find_main_camera(fixture.world));
+            CHECK(chosen != side);
+            CHECK(examined == 2u);
+        }
+        SUBCASE("inactive and untransformed cameras are not candidates") {
+            camera_world fixture(true);
+            const ecs::entity kept = fixture.add_camera(false, 0);
+            const ecs::entity inactive = fixture.add_camera(true, 10);
+            CONJURE_REQUIRE_OK(fixture.world.add<scene::inactive>(inactive));
+            const core::result<ecs::entity> untransformed = fixture.world.create_entity();
+            CONJURE_REQUIRE_OK(untransformed);
+            CONJURE_REQUIRE_OK(fixture.world.add<renderer::camera_component>(untransformed.value()));
+            u32 examined = STALE;
+            CHECK(find_main_camera(fixture.world, examined) == kept);
+            CHECK(examined == 1u);
+        }
+        SUBCASE("every camera disabled: none, nothing examined") {
+            camera_world fixture(true);
+            const ecs::entity first = fixture.add_camera(true, 0);
+            const ecs::entity second = fixture.add_camera(false, 3);
+            CONJURE_REQUIRE_OK(fixture.world.add<scene::disabled>(first));
+            CONJURE_REQUIRE_OK(fixture.world.add<scene::disabled>(second));
+            u32 examined = STALE;
+            CHECK(find_main_camera(fixture.world, examined).is_null());
+            CHECK(examined == 0u);
+        }
+#endif
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER

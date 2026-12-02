@@ -12,12 +12,13 @@
 
 // The Game panel (docs/design/04_editor.md 3.10, 3.14; docs/design/04b_editor_widget_kit.md 3.16.11; registry name
 // "game"), drawn with the widget kit: what the player would see. Every frame the panel is visible it draws the camera
-// the engine shows first (the main camera of the highest priority, any enabled camera when none is main:
-// view.screenshot's camera "game") into a render target of its own at the panel's size, with that camera's
-// post-processing and the debug lines the game draws, as the runtime presents it, and shows it as a kit::picture over
-// black, the colour of game pixels nothing was drawn into, from edge to edge of the panel, which never scrolls. No
-// gizmo, no picking, no editor overlays. Playing or paused, the picture has the play border. Without a scene or an
-// enabled camera the panel shows an empty state that says why, on the panel's own background.
+// the engine shows first (the camera engine::find_main_camera names: an enabled camera, a main one before any other,
+// then the highest priority, then world order; view.screenshot's camera "game") into a render target of its own at the
+// panel's size, with that camera's post-processing and the debug lines the game draws, as the runtime presents it, and
+// shows it as a kit::picture over black, the colour of game pixels nothing was drawn into, from edge to edge of the
+// panel, which never scrolls. No gizmo, no picking, no editor overlays. Playing or paused, the picture has the play
+// border. Without a scene or an enabled camera the panel shows an empty state that says why, on the panel's own
+// background.
 //
 // While playing, the game gets the input the panel receives: the mouse while the cursor is over the picture (or a
 // press that began there is held) and the keyboard while the panel has focus. ImGui is told to leave those events

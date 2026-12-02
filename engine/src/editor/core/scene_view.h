@@ -53,6 +53,8 @@ namespace conjure::editor {
     /// projection that equals editor_camera::projection_matrix for the target's aspect, so picking
     /// (editor_camera::screen_ray) and the gizmos, which use the camera's own matrices, agree with the picture.
     /// 'postProcess' false keeps authored colours (the 2D view mode). The background is SCENE_VIEW_BACKGROUND.
+    /// The view carries renderer::view_flags::ISOLATED_SHADOWS, so its local-light shadow casters are its own layers'
+    /// and it adds nothing to the caster union the scene cameras' views share.
     /// </summary>
     [[nodiscard]] renderer::render_view make_editor_camera_view(
       const editor_camera &camera,
@@ -73,17 +75,21 @@ namespace conjure::editor {
     struct resolved_camera {
         renderer::render_view view = {};
         ecs::entity entity = {};
-        u32 examined = 0;       // "game": the entities the choice looked at, those carrying a camera alone (the
-                                // budget of a Scene view that asks every frame); 0 for "editor" and a guid
+        u32 examined = 0;       // "game": the candidates engine::find_main_camera visited, the enabled entities
+                                // carrying a camera and a render world transform alone (the budget of a Scene view
+                                // that asks every frame); 0 for "editor" and a guid
     };
 
     /// <summary>
     /// The camera a screenshot's camera names, its view into 'target': "editor" is the editor camera (as the Scene
-    /// panel shows it), "game" the scene camera the engine would show first (the main camera of the highest
-    /// priority; any camera when none is main; what the Game panel shows) and anything else the guid of an entity
-    /// with a camera. A scene camera's view is the one the runtime presents: the camera's own settings, the groups
-    /// its entity's post_process component overrides (renderer::make_camera_view) and the debug lines the game draws
-    /// (DRAW_DEBUG). The editor camera's view carries no override: the Scene panel never applies a game camera's.
+    /// panel shows it), "game" the scene camera engine::find_main_camera names, the one the engine shows first (an
+    /// enabled camera: a main one before any other, then the highest priority, then world order; what the Game panel
+    /// shows) and anything else the guid of an entity with a camera. A scene camera's view is the one the runtime
+    /// presents: the camera's own settings, the groups its entity's post_process component overrides
+    /// (renderer::make_camera_view) and the debug lines the game draws (DRAW_DEBUG), its local-light shadows shared
+    /// with the other scene-camera views the editor submits, as the runtime shares them among the cameras it presents.
+    /// The editor camera's view (make_editor_camera_view) carries no override, the Scene panel never applying a game
+    /// camera's, and isolates its local-light shadows (ISOLATED_SHADOWS).
     /// SCENE_NOT_OPEN without a scene, COMPONENT_NOT_FOUND when "game" finds no camera or the entity has none,
     /// ENTITY_NOT_FOUND for a guid that names no live entity.
     /// </summary>
@@ -94,8 +100,9 @@ namespace conjure::editor {
     );
 
     /// <summary>
-    /// resolve_camera's "game": the scene camera the engine would show first, nullopt without a scene or an enabled
-    /// camera. Nothing is allocated on the way, so the Scene view asks for it every frame (its camera frame).
+    /// resolve_camera's "game": the camera engine::find_main_camera names in the scene's world, with the count of
+    /// candidates it visited (resolved_camera::examined); nullopt without a scene or an enabled camera. Nothing is
+    /// allocated on the way, so the Scene view asks for it every frame (its camera frame).
     /// </summary>
     [[nodiscard]] std::optional<resolved_camera> game_camera(
       editor_context &context,

@@ -19,6 +19,12 @@
 using namespace conjure;
 
 ecs::entity conjure::engine::find_main_camera(const ecs::world &world) {
+    u32 examined = 0;
+    return find_main_camera(world, examined);
+}
+
+ecs::entity conjure::engine::find_main_camera(const ecs::world &world, u32 &examined) {
+    examined = 0;
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     const ecs::component_registry &registry = world.registry();
     const ecs::component_id cameraId = registry.id_of<renderer::camera_component>();
@@ -46,6 +52,7 @@ ecs::entity conjure::engine::find_main_camera(const ecs::world &world) {
                 continue;
             }
             for (usize row = 0; row < entities.size(); ++row) {
+                ++examined;
                 const renderer::camera_component &camera = cameras[row];
                 // Strictly better only: an equal candidate later in world order never replaces an earlier one.
                 const bool better = best.is_null() || (camera.isMain && !bestIsMain)

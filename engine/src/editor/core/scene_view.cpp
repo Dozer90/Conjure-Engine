@@ -11,8 +11,8 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/string_id.h"
 #include "conjure/ecs/component_registry.h"
-#include "conjure/ecs/query.h"
 #include "conjure/ecs/world.h"
+#include "conjure/engine/main_camera.h"
 #include "conjure/renderer/camera.h"
 #include "conjure/renderer/components.h"
 #include "conjure/renderer/render_target.h"
@@ -81,65 +81,6 @@ namespace conjure::editor {
             renderer::render_view view = renderer::make_camera_view(camera, worldFromCamera, target, overrides);
             view.flags |= renderer::view_flags::DRAW_DEBUG;
             return view;
-        }
-
-        /// <summary>
-        /// The scene camera the engine's extraction would show first: among the enabled cameras, the main
-        /// ones in priority order (every camera when none is main), world order breaking ties. Only the entities that
-        /// carry a camera are visited (the Scene view asks every frame for its camera frame, whatever the scene's
-        /// size); 'examined' counts them.
-        /// </summary>
-        std::optional<resolved_camera> first_scene_camera(
-          ecs::world &world,
-          const scene::scene_component_ids &ids,
-          ecs::component_id cameraId,
-          ecs::component_id overridesId,
-          renderer::render_target_id target
-        ) {
-            std::optional<resolved_camera> best = std::nullopt;
-            if (!cameraId.is_valid() || !ids.renderWorldTransform.is_valid()) {
-                return best;
-            }
-            ecs::query_desc desc = {};
-            desc.with.set(cameraId);
-            desc.with.set(ids.renderWorldTransform);
-            if (ids.disabled.is_valid()) {
-                desc.without.set(ids.disabled);
-            }
-            if (ids.inactive.is_valid()) {
-                desc.without.set(ids.inactive);
-            }
-            i32 bestPriority = 0;
-            bool bestIsMain = false;
-            u32 examined = 0;
-            world.create_query(desc).for_each_chunk([&](ecs::chunk_view &chunk) {
-                for (const ecs::entity entity : chunk.entities()) {
-                    ++examined;
-                    const renderer::camera_component *camera = camera_of(world, entity, cameraId);
-                    // Read as const: a non-const get would stamp the transform's column as written every frame.
-                    const scene::render_world_transform *transform =
-                      world.get<const scene::render_world_transform>(entity);
-                    if (camera == nullptr || transform == nullptr) {
-                        continue;
-                    }
-                    const bool better = !best.has_value() || (camera->isMain && !bestIsMain) ||
-                      (camera->isMain == bestIsMain && camera->priority > bestPriority);
-                    if (better) {
-                        const renderer::post_process_component *overrides =
-                          camera_overrides(world, entity, overridesId);
-                        best = resolved_camera{
-                          scene_camera_view(*camera, transform->matrix, target, overrides),
-                          entity
-                        };
-                        bestPriority = camera->priority;
-                        bestIsMain = camera->isMain;
-                    }
-                }
-            });
-            if (best.has_value()) {
-                best->examined = examined;
-            }
-            return best;
         }
 
         /// <summary>
@@ -244,7 +185,18 @@ namespace conjure::editor {
         // The game's own debug lines show in the editor's picture of the scene, as in a scene camera's. The editor's
         // overlays (grid, bounds, colliders) are not among them: the Scene panel paints those over its picture with the
         // kit (04b 3.16.12, code sweep F519), so no camera view of the game ever draws them.
-        view.flags = renderer::view_flags::DRAW_DEBUG;
+        // ISOLATED_SHADOWS (code sweep W3-SA-L3): the editor camera's local-light shadows come from the casters on its
+        // own layers (all of them), and its view stays out of the caster union the scene cameras' views share. So the
+        // Game panel and the "game" and entity view.screenshot captures, which stay shared as the runtime's views are,
+        // get no shadows of casters on layers only the editor camera renders. They show what the runtime shows for
+        // that camera when it is the only camera presented: the runtime's shared union holds every camera it
+        // presents, the editor's only the scene-camera views it submits (the Game panel's and a queued capture's).
+        // The Scene panel's view and the "editor" screenshot camera have the same mask, so they share one atlas key.
+        // The renderer renders the atlas again at each change of key along the view order (a queued view.screenshot
+        // view, then the Scene panel's, then the Game panel's): a frame in which the union of the scene-camera views'
+        // masks (the Game panel's and a queued "game" or entity capture's) leaves out a layer holding casters renders
+        // it twice, and three times when such a capture is queued.
+        view.flags = renderer::view_flags::DRAW_DEBUG | renderer::view_flags::ISOLATED_SHADOWS;
         if (!postProcess) {
             view.flags |= renderer::view_flags::NO_POST_PROCESS;
         }
@@ -306,9 +258,23 @@ namespace conjure::editor {
         if (!context.has_scene()) {
             return std::nullopt;
         }
-        const ecs::component_id cameraId = context.components().find(CAMERA_COMPONENT_ID);
-        const ecs::component_id overridesId = context.components().find(POST_PROCESS_COMPONENT_ID);
-        return first_scene_camera(context.world(), context.scene().ids(), cameraId, overridesId, target);
+        // The main-camera rule is the engine's, so the Game panel shows the camera the shipped game shows first.
+        ecs::world &world = context.world();
+        u32 examined = 0;
+        const ecs::entity chosen = engine::find_main_camera(world, examined);
+        if (chosen.is_null()) {
+            return std::nullopt;
+        }
+        const renderer::camera_component *camera =
+          camera_of(world, chosen, context.components().find(CAMERA_COMPONENT_ID));
+        // Read as const: a non-const get would stamp the transform's column as written every frame.
+        const scene::render_world_transform *transform = world.get<const scene::render_world_transform>(chosen);
+        if (camera == nullptr || transform == nullptr) {
+            return std::nullopt;
+        }
+        const renderer::post_process_component *overrides =
+          camera_overrides(world, chosen, context.components().find(POST_PROCESS_COMPONENT_ID));
+        return resolved_camera{scene_camera_view(*camera, transform->matrix, target, overrides), chosen, examined};
     }
 
     core::result<renderer::render_view> resolve_camera_view(

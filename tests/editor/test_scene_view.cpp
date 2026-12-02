@@ -27,6 +27,7 @@
     #include "conjure/core/image.h"
     #include "conjure/core/string_id.h"
     #include "conjure/ecs/world.h"
+    #include "conjure/engine/main_camera.h"
     #include "conjure/renderer/camera.h"
     #include "conjure/renderer/components.h"
     #include "conjure/renderer/render_settings.h"
@@ -112,6 +113,15 @@ namespace {
     }
 
     /// <summary>
+    /// The live entity of the scene's world a guid names, the null entity when none has it; the guid must parse.
+    /// </summary>
+    [[nodiscard]] ecs::entity entity_of(editor_test::headless_editor &editor, std::string_view guid) {
+        const std::optional<core::uuid> parsed = core::uuid::parse(guid);
+        REQUIRE(parsed.has_value());
+        return editor.scene().find_guid(*parsed);
+    }
+
+    /// <summary>
     /// The view renderer_subsystem::extract builds for a scene camera entity: renderer::make_camera_view over the
     /// entity's camera, render transform and post_process component (when it has one), with DRAW_DEBUG.
     /// </summary>
@@ -120,7 +130,7 @@ namespace {
       std::string_view guid,
       renderer::render_target_id target
     ) {
-        const ecs::entity entity = editor.scene().find_guid(core::uuid::parse(guid).value());
+        const ecs::entity entity = entity_of(editor, guid);
         REQUIRE_FALSE(entity.is_null());
         // Not const: the transform is read with get<const ...>, which leaves its column unstamped.
         ecs::world &world = editor.scene().world();
@@ -168,6 +178,9 @@ TEST_SUITE("editor/scene_view") {
         CHECK(perspective.cameraData.projection == renderer::projection_type::PERSPECTIVE);
         CHECK(has_flag(perspective.flags, renderer::view_flags::DRAW_DEBUG));
         CHECK_FALSE(has_flag(perspective.flags, renderer::view_flags::NO_POST_PROCESS));
+        // Its local-light shadows come from its own layers' casters, and it draws them (code sweep W3-SA-L3).
+        CHECK(has_flag(perspective.flags, renderer::view_flags::ISOLATED_SHADOWS));
+        CHECK_FALSE(has_flag(perspective.flags, renderer::view_flags::SKIP_SHADOWS));
         CHECK(perspective.layerMask == 0xFFFFFFFFu);
         // The renderer builds its projection from cameraData and the target's aspect; it must be the matrix
         // editor_camera::screen_ray unprojects with, or a click would not hit what the picture shows.
@@ -184,6 +197,8 @@ TEST_SUITE("editor/scene_view") {
         const renderer::render_view orthographic = make_editor_camera_view(camera, target, false);
         CHECK(orthographic.cameraData.projection == renderer::projection_type::ORTHOGRAPHIC);
         CHECK(has_flag(orthographic.flags, renderer::view_flags::NO_POST_PROCESS));
+        CHECK(has_flag(orthographic.flags, renderer::view_flags::ISOLATED_SHADOWS));
+        CHECK_FALSE(has_flag(orthographic.flags, renderer::view_flags::SKIP_SHADOWS));
         CONJURE_CHECK_APPROX(
           renderer::clip_from_view(orthographic.cameraData, 1.5f),
           camera.projection_matrix(1.5f)
@@ -374,6 +389,72 @@ TEST_SUITE("editor/scene_view") {
         CHECK(editorView.value().postProcess == renderer::post_process_settings{});
     }
 
+    TEST_CASE(
+      "resolve_camera_view - the editor camera's local-light shadows are isolated, a scene camera's are shared with "
+      "the game's views"
+    ) {
+        // Code sweep W3-SA-L3: the editor camera renders every layer, so its view must not widen the caster union the
+        // scene cameras' views share, or the Game panel and a "game" capture would show local-light shadows of casters
+        // on layers the game camera does not render.
+        editor_test::headless_editor editor = {};
+        editor_context &context = editor.context();
+        const renderer::render_target_id target = renderer::render_target_id::from_u64(0x0000000100000001ull);
+        for (const std::string_view mode : {std::string_view("3d"), std::string_view("2d")}) {
+            CAPTURE(mode);
+            (void) editor.ok("view.set_mode", core::json::object({{"mode", mode}}));
+            const core::result<renderer::render_view> editorView = resolve_camera_view(context, "editor", target);
+            CONJURE_REQUIRE_OK(editorView);
+            CHECK(has_flag(editorView.value().flags, renderer::view_flags::ISOLATED_SHADOWS));
+            CHECK(has_flag(editorView.value().flags, renderer::view_flags::DRAW_DEBUG));
+            CHECK_FALSE(has_flag(editorView.value().flags, renderer::view_flags::SKIP_SHADOWS));
+            CHECK(editorView.value().layerMask == 0xFFFFFFFFu);
+        }
+
+        const std::string main = add_camera(
+          editor,
+          "Main",
+          core::json::object({{"isMain", true}, {"layerMask", 1}}),
+          math::vec3(0.0f, 0.0f, 4.0f)
+        );
+        const std::string second = add_camera(
+          editor,
+          "Second",
+          core::json::object({{"isMain", false}, {"layerMask", 3}}),
+          math::vec3(-7.0f, 0.0f, 0.0f)
+        );
+        editor.pump(2);
+
+        struct scene_camera_case {
+            std::string_view camera = {};
+            std::string_view guid = {};
+            u32 layerMask = 0;
+        };
+        const std::array<scene_camera_case, 2> cases = {
+          scene_camera_case{"game", main, 1u},
+          scene_camera_case{second, second, 3u},
+        };
+        for (const scene_camera_case &entry : cases) {
+            CAPTURE(entry.camera);
+            const core::result<renderer::render_view> view = resolve_camera_view(context, entry.camera, target);
+            CONJURE_REQUIRE_OK(view);
+            CHECK_FALSE(has_flag(view.value().flags, renderer::view_flags::ISOLATED_SHADOWS));
+            CHECK_FALSE(has_flag(view.value().flags, renderer::view_flags::SKIP_SHADOWS));
+            CHECK(has_flag(view.value().flags, renderer::view_flags::DRAW_DEBUG));
+            CHECK(view.value().layerMask == entry.layerMask);
+            // The flags the runtime's extraction gives the same camera.
+            CHECK(view.value().flags == extracted_view(editor, entry.guid, target).flags);
+        }
+
+        // resolve_camera's view is the one resolve_camera_view gives: the Scene view's camera frame and the Game
+        // panel see the same flags.
+        const core::result<resolved_camera> game = resolve_camera(context, "game", target);
+        CONJURE_REQUIRE_OK(game);
+        const core::result<renderer::render_view> gameView = resolve_camera_view(context, "game", target);
+        CONJURE_REQUIRE_OK(gameView);
+        CHECK(game.value().view.flags == gameView.value().flags);
+        CHECK(game.value().entity == entity_of(editor, main));
+    }
+
     TEST_CASE("screenshot_view - debugView ambient_occlusion gives debugMode AMBIENT_OCCLUSION and SKIP_SHADOWS for "
               "editor, game and a guid, and lit leaves the resolved view unchanged") {
         editor_test::headless_editor editor = {};
@@ -442,22 +523,17 @@ TEST_SUITE("editor/scene_view") {
         );
         const std::string main = add_camera(editor, "Main", core::json::object({{"priority", 1}}), math::vec3(0.0f));
         editor.pump(2);
-        const auto entity_of = [&](const std::string &guid) {
-            const std::optional<core::uuid> parsed = core::uuid::parse(guid);
-            REQUIRE(parsed.has_value());
-            return editor.scene().find_guid(*parsed);
-        };
         // "game": the main camera, its view as resolve_camera_view gives it.
         const core::result<resolved_camera> game = resolve_camera(context, "game", target);
         CONJURE_REQUIRE_OK(game);
-        CHECK(game.value().entity == entity_of(main));
+        CHECK(game.value().entity == entity_of(editor, main));
         const core::result<renderer::render_view> gameView = resolve_camera_view(context, "game", target);
         CONJURE_REQUIRE_OK(gameView);
         CONJURE_CHECK_APPROX(game.value().view.cameraPosition, gameView.value().cameraPosition);
         // A guid: that entity.
         const core::result<resolved_camera> named = resolve_camera(context, side, target);
         CONJURE_REQUIRE_OK(named);
-        CHECK(named.value().entity == entity_of(side));
+        CHECK(named.value().entity == entity_of(editor, side));
         CONJURE_CHECK_APPROX(named.value().view.cameraPosition, math::vec3(-7.0f, 0.0f, 0.0f));
         CONJURE_CHECK_ERROR(
           resolve_camera(context, core::uuid::generate().to_string(), target),
@@ -508,7 +584,8 @@ TEST_SUITE("editor/scene_view") {
         editor_test::headless_editor editor = {};
         editor_context &context = editor.context();
         const renderer::render_target_id target = renderer::render_target_id::from_u64(0x0000000100000001ull);
-        // A first call may set up the world's query for cameras once, as the Scene view's first frame does.
+        // A first call may fill the per-type component id caches engine::find_main_camera reads
+        // (component_registry::id_of) once, as the Scene view's first frame does.
         std::optional<resolved_camera> none = game_camera(context, target);
         CONJURE_CHECK_NO_ALLOCATIONS(none = game_camera(context, target));
         CHECK_FALSE(none.has_value());
@@ -544,6 +621,65 @@ TEST_SUITE("editor/scene_view") {
         options.withScene = false;
         editor_test::headless_editor editor(options);
         CHECK_FALSE(game_camera(editor.context(), renderer::render_target_id{}).has_value());
+    }
+
+    TEST_CASE("game_camera - names the camera engine::find_main_camera names") {
+        // One main-camera rule: the Game panel, the Scene panel's camera frame and view.screenshot camera "game" show
+        // the camera the shipped game shows first, with the count of candidates the engine's choice visited.
+        editor_test::headless_editor editor = {};
+        editor_context &context = editor.context();
+        const renderer::render_target_id target = renderer::render_target_id::from_u64(0x0000000100000001ull);
+        // The choice in both, the chosen camera's view as the runtime's extraction builds it.
+        const auto check_follows_engine = [&](const std::string &expectedGuid, u32 expectedExamined) {
+            CAPTURE(expectedGuid);
+            u32 engineExamined = 0;
+            const ecs::entity engineChoice = engine::find_main_camera(context.world(), engineExamined);
+            const std::optional<resolved_camera> chosen = game_camera(context, target);
+            REQUIRE(chosen.has_value());
+            CHECK(chosen->entity == engineChoice);
+            CHECK(chosen->entity == entity_of(editor, expectedGuid));
+            CHECK(chosen->examined == engineExamined);
+            CHECK(chosen->examined == expectedExamined);
+            const renderer::render_view expected = extracted_view(editor, expectedGuid, target);
+            CONJURE_CHECK_APPROX(chosen->view.cameraPosition, expected.cameraPosition);
+            check_same_settings(chosen->view, expected);
+        };
+
+        // No camera, and a camera that is disabled: neither names one.
+        CHECK(engine::find_main_camera(context.world()).is_null());
+        CHECK_FALSE(game_camera(context, target).has_value());
+        const std::string off = add_camera(editor, "Off", core::json::object({{"priority", 50}}), math::vec3(3.0f));
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", off}, {"enabled", false}}));
+        editor.pump(2);
+        CHECK(engine::find_main_camera(context.world()).is_null());
+        CHECK_FALSE(game_camera(context, target).has_value());
+
+        // A main camera before a camera of higher priority that is not main.
+        const std::string side = add_camera(
+          editor,
+          "Side",
+          core::json::object({{"isMain", false}, {"priority", 9}}),
+          math::vec3(-7.0f, 0.0f, 0.0f)
+        );
+        const std::string main = add_camera(editor, "Main", core::json::object({{"priority", 1}}), math::vec3(0.0f));
+        add_overrides(editor, main);
+        editor.pump(2);
+        check_follows_engine(main, 2);
+
+        // A disabled main camera of the top priority changes nothing; enabled, it is the choice in both.
+        const std::string top = add_camera(editor, "Top", core::json::object({{"priority", 100}}), math::vec3(5.0f));
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", top}, {"enabled", false}}));
+        editor.pump(2);
+        check_follows_engine(main, 2);
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", top}, {"enabled", true}}));
+        editor.pump(2);
+        check_follows_engine(top, 3);
+
+        // The main cameras disabled: the camera that is not main.
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", top}, {"enabled", false}}));
+        (void) editor.ok("entity.set_enabled", core::json::object({{"entity", main}, {"enabled", false}}));
+        editor.pump(2);
+        check_follows_engine(side, 1);
     }
 
     TEST_CASE("resolve_camera_view - without a scene only the editor camera resolves") {
