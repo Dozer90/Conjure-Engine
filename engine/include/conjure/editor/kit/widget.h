@@ -15,7 +15,8 @@
 #include <string_view>
 
 // The widget authoring API (docs/design/04b_editor_widget_kit.md 3.16.1, 3.16.4), used by the kit's own widgets and by
-// modules alike. Every widget is
+// modules alike. Every widget has four parts: a props struct, a pure measure, a draw through a widget_scope, and a free
+// function that ties them together.
 //
 // - a props struct (what to show),
 // - a pure measure(props, text_metrics) that returns its size and needs no ImGui (tests inject fixed_text_metrics),

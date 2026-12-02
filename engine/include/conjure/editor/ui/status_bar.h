@@ -18,11 +18,13 @@
 //   backend and GPU   fps and ms (monospace)
 //
 // The AI state is the mockup's "Ready": "Ready" while the AI port listens and no agent is connected, "Connected" while
-// at least one is (protocol_server::agent_count: TCP and stdio clients, with --ai-token only once their session.hello
-// passed, never the in-process AI session panel). The play state is not repeated here: the toolbar's lit play controls
-// show it. The AI port segment adds the agents to the port ("AI port 47820, 1 client") and leads with the fixed
-// "online" green dot; a stdio agent without the TCP server shows as "AI stdio, 1 client". While the port is off and no
-// agent is connected neither AI segment exists (the owner: "If that was not active, it would not appear"; 3.16.12).
+// at least one is (protocol_server::agent_count: TCP and stdio clients once authenticated, never the in-process AI
+// session panel; a TCP client always presents a token in its session.hello, a stdio one only when --ai-token or
+// --ai-inspect-token set one, and counts at once otherwise). The play state is not repeated here: the toolbar's lit
+// play controls show it. The AI port segment adds the agents to the port ("AI port 47820, 1 client") and leads with
+// the fixed "online" green dot; a stdio agent without the TCP server shows as "AI stdio, 1 client". While the port is
+// off and no agent is connected neither AI segment exists (the owner: "If that was not active, it would not appear";
+// 3.16.12).
 // The pins segment exists only while playing or paused (pins belong to a play session, 3.13) with something pinned:
 // with nothing pinned it would repeat the toolbar's lit Persist pill.
 //

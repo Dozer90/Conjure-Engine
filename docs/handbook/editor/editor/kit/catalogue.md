@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/kit/catalogue.h` |
 | API ↗ | [The editor](../../../../api/editor/index.md) |
 
-<p>The widget catalogue (&quot;authoring readiness&quot;): one description per kit widget, as data. <code>A</code> description names the widget (its <code>C</code>++ function or class), its version, the kind the frame record holds for it and the kinds of the parts it records, its props with their kind, default, enumeration values and the bindable and two-way flags, the events it reports, the children it holds, a summary and an example. The authoring concepts of (a palette, property editors, a document validator, a generated schema) and the Widget gallery are drawn from it.</p>
+<p>The widget catalogue: one description per kit widget, as data. <code>A</code> description names the widget (its <code>C</code>++ function or class), its version, the kind the frame record holds for it and the kinds of the parts it records, its props with their kind, default, enumeration values and the bindable and two-way flags, the events it reports, the children it holds, a summary and an example. The <code>UI</code> authoring concepts (a palette, property editors, a document validator, a generated schema) and the Widget gallery are drawn from it.</p>
 
 ## Structs
 

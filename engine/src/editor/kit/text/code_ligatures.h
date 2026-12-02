@@ -24,7 +24,8 @@
 //   characters (an alternate reachable only from characters the kit does not bake is never baked), found by one walk
 //   over the substitutions indexed by input glyph that stops once more alternates appear than private codepoints;
 // - every substitution in that closure must keep its input glyph's advance (the advance check); a font where one does
-//   not (JetBrains Mono's calt, any proportional font named as the code font) gets no ligatures;
+//   not (any proportional font named as the code font) gets no ligatures, while the bundled Fira Code and JetBrains
+//   Mono 2.304 keep every advance and shape;
 // - a damaged GSUB or GDEF table gets none either; lookups outside the replayed subset are skipped, the rest apply.
 // shape() then needs no allocation once its scratch buffers have grown. A run the rules need more work for than
 // glyph_substitution allows a run draws plainly, and in valid UTF-8 a private-use character of the text that an

@@ -9,12 +9,12 @@
 #include <span>
 #include <string_view>
 
-// The widget catalogue (docs/design/04b_editor_widget_kit.md 3.16.9, "authoring readiness"): one description per kit
-// widget, as data. A description names the widget (its C++ function or class), its version, the kind the frame record
-// holds for it and the kinds of the parts it records, its props with their kind, default, enumeration values and the
-// bindable and two-way flags, the events it reports, the children it holds, a summary and an example. The authoring
-// concepts of 18_editor_ui_authoring.md (a palette, property editors, a document validator, a generated schema) and
-// the Widget gallery are drawn from it.
+// The widget catalogue (docs/design/04b_editor_widget_kit.md 3.16.9): one description per kit widget, as data. A
+// description names the widget (its C++ function or class), its version, the kind the frame record holds for it and
+// the kinds of the parts it records, its props with their kind, default, enumeration values and the bindable and
+// two-way flags, the events it reports, the children it holds, a summary and an example. The UI authoring concepts (a
+// palette, property editors, a document validator, a generated schema; docs/design/18_editor_ui_authoring.md) and the
+// Widget gallery are drawn from it.
 //
 // The props of a widget with a props struct are that struct's members in declaration order, followed by the
 // arguments its free function takes besides the key and the props (the value a field edits: prop_flags::ARGUMENT);

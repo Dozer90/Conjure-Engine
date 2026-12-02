@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/kit/widget.h` |
 | API ↗ | [The editor](../../../../api/editor/index.md) |
 
-<p>The widget authoring API, used by the kit&#x27;s own widgets and by modules alike. Every widget is</p>
+<p>The widget authoring API, used by the kit&#x27;s own widgets and by modules alike. Every widget has four parts: a props struct, a pure measure, a draw through a <code><a href="widget/kit-widget-scope.html">widget_scope</a></code>, and a free function that ties them together.</p>
 
 ## Structs
 

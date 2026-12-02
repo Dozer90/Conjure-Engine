@@ -19,8 +19,9 @@
 // - The tool strip holds the request field (a request line, or the shorthand "cmd {args}": "editor.state",
 //   "entity.get {\"entity\":\"Camera\"}"; of any length, typed or pasted) and Send. Enter in the field sends too and
 //   keeps the keyboard in it, so the next request can be typed at once. The first request connects the panel's
-//   loopback client: the panel notes the token files and the audit log, then says session.hello first, carrying the
-//   full-control token when the loopback requires one (--ai-token, --ai-inspect-token); a token never shows in the
+//   loopback client: the panel notes the token files and the audit log, then always says session.hello first, and
+//   the hello carries the full-control token only when the loopback requires one (--ai-token or --ai-inspect-token
+//   set one; the tokens the editor generates for its TCP port do not gate the loopback); a token never shows in the
 //   transcript.
 // - The transcript lists what was sent and what came back in the console's LOG look, oldest first, following its
 //   newest line while it is at the bottom: each line's level (INFO; ERROR for a failed response; WARN for a warning
