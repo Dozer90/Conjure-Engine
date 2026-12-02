@@ -7,8 +7,10 @@
 struct prepass_output {
     float4 position : SV_Position;
     float3 worldNormal : NORMAL;
-    float2 uv0 : TEXCOORD;
-    float2 uv1 : LIGHTMAP;
+    // Centroid, as in forward_pbr.hlsl: under MSAA an edge pixel samples its alpha inside the triangle, and the
+    // two passes make the same masked discard.
+    centroid float2 uv0 : TEXCOORD;
+    centroid float2 uv1 : LIGHTMAP;
     float4 colour : COLOR;
 };
 

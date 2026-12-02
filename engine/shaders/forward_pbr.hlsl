@@ -3,7 +3,9 @@
 // lights come from the tile list (A for opaque, B for blended, chosen by gDrawFlags); ambient is
 // SH9 irradiance plus the split-sum prefiltered specular, both scaled by SSAO and material occlusion.
 // Opaque and masked surfaces write alpha 1 whatever their base-colour alpha; blended ones write that alpha,
-// which their pipeline's blend state uses (output_alpha).
+// which their pipeline's blend state uses (output_alpha). Lit surfaces get geometric specular anti-aliasing
+// on their roughness (brdf.hlsli specular_aa_roughness), always on, so direct and image-based lighting both
+// see the widened lobe.
 
 #include "mesh_pass.hlsli"
 #include "brdf.hlsli"
@@ -14,8 +16,12 @@ struct forward_output {
     float3 worldPosition : WORLDPOS;
     float3 worldNormal : NORMAL;
     float4 worldTangent : TANGENT;      // xyz tangent, w sign
-    float2 uv0 : TEXCOORD;
-    float2 uv1 : LIGHTMAP;
+    // Centroid: under MSAA a pixel on a triangle's edge can have its centre outside the triangle, where the UVs
+    // would be extrapolated past the mesh's UV region (into a neighbouring atlas tile). The depth prepass
+    // interpolates its UVs the same way, so the masked discard agrees between the two passes. At 1x it is the
+    // pixel centre as before.
+    centroid float2 uv0 : TEXCOORD;
+    centroid float2 uv1 : LIGHTMAP;
     float4 colour : COLOR;
     float viewDepth : VIEWDEPTH;
     uint instanceFlags : INSTANCEFLAGS;
@@ -258,6 +264,13 @@ float4 ps_main(forward_output input, bool isFrontFace : SV_IsFrontFace) : SV_Tar
 
     surface_params surface = make_surface(baseColour.rgb, metallic, roughness);
     float3 normal = shading_normal(input, isFrontFace);
+    // Specular anti-aliasing before any lighting reads the roughness. The derivatives are taken here at top level:
+    // the debug-AO and unlit returns above depend only on the draw's material and view flags, so every lane of a
+    // 2x2 quad gets here, except in the ALPHA_MASK permutation, whose discard is per pixel. On D3D12 a discarded
+    // lane stays in its quad as a helper lane, as the material samples above already rely on; on Vulkan glslang
+    // compiles discard to OpKill, after which the derivatives of a quad on the cut-out's edge are undefined (those
+    // samples' too).
+    surface.roughness = specular_aa_roughness(surface.roughness, ddx(normal), ddy(normal));
     float3 view = normalize(gView.cameraPosition.xyz - input.worldPosition);
     float2 pixel = input.position.xy;
     bool receivesShadows = (input.instanceFlags & CONJURE_INSTANCE_RECEIVES_SHADOWS) != 0 && (gView.flags.x & CONJURE_VIEW_FLAG_SHADOWS) != 0;

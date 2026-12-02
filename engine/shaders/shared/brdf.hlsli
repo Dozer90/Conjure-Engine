@@ -1,5 +1,6 @@
 // Cook-Torrance BRDF (docs/design/02_renderer.md 3.5): GGX distribution, height-correlated Smith
-// visibility, Schlick Fresnel, Lambert diffuse scaled by (1 - F) * (1 - metallic). All inputs linear.
+// visibility, Schlick Fresnel, Lambert diffuse scaled by (1 - F) * (1 - metallic), and the geometric
+// specular anti-aliasing the forward pass applies to the roughness. All inputs linear.
 
 #ifndef CONJURE_BRDF_HLSLI
 #define CONJURE_BRDF_HLSLI
@@ -8,10 +9,17 @@
 
 #define CONJURE_MIN_ROUGHNESS 0.045
 
+// Geometric specular anti-aliasing (Tokuyoshi and Kaplanyan): the screen-space variance of the shading normal is
+// scaled by SIGMA2 into a filter kernel on alpha^2, and the kernel is capped at KAPPA so a surface whose normal
+// aliases badly stays glossy instead of turning fully rough.
+#define CONJURE_SPECULAR_AA_SIGMA2 0.25
+#define CONJURE_SPECULAR_AA_KAPPA 0.18
+
 struct surface_params {
     float3 baseColour;
     float metallic;
-    float roughness;        // perceptual, clamped to [0.045, 1]
+    float roughness;        // perceptual, clamped to [0.045, 1] by make_surface; the forward pass then widens it
+                            // (specular_aa_roughness)
     float3 f0;
     float3 diffuseColour;
 };
@@ -24,6 +32,26 @@ surface_params make_surface(float3 baseColour, float metallic, float roughness) 
     surface.f0 = lerp(float3(0.04, 0.04, 0.04), baseColour, surface.metallic);
     surface.diffuseColour = baseColour * (1.0 - surface.metallic);
     return surface;
+}
+
+float pow4(float value) {
+    float squared = value * value;
+    return squared * squared;
+}
+
+// Geometric specular anti-aliasing of a perceptual roughness: perceptual -> alpha^2, widened by the variance of the
+// shading normal over the pixel footprint (its screen-space derivatives), -> perceptual. Where the normal is the same
+// across the 2x2 quad (a flat face) the roughness comes back unchanged up to float rounding; where it varies within a
+// pixel (fine normal maps, small curved geometry, silhouettes) the GGX lobe widens so the highlight no longer flickers
+// as the surface moves by a fraction of a pixel. The result stays in [roughness, 1]. The caller takes the derivatives
+// in the pixel shader where every lane of a 2x2 quad runs the same path: branches that are uniform over a draw
+// (material or view flags) are fine, per-pixel ones are not (a masked discard aside, see forward_pbr.hlsl), before
+// any lighting reads the roughness.
+float specular_aa_roughness(float perceptualRoughness, float3 normalDdx, float3 normalDdy) {
+    float alpha2 = pow4(perceptualRoughness);
+    float variance = dot(normalDdx, normalDdx) + dot(normalDdy, normalDdy);
+    float kernel = min(2.0 * CONJURE_SPECULAR_AA_SIGMA2 * variance, CONJURE_SPECULAR_AA_KAPPA);
+    return sqrt(sqrt(saturate(alpha2 + kernel)));
 }
 
 float distribution_ggx(float nDotH, float alpha) {

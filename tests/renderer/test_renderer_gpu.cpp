@@ -29,9 +29,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdlib>
 #include <limits>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -41,7 +43,9 @@
 // exists. Most cases disable post-processing, or set a manual exposure without bloom or a tonemap curve, so
 // the read-back is the linear shading (times that exposure) encoded as sRGB; the ambient-occlusion debug view
 // reads back the AO term the same way. The anti-aliasing cases compare a frame with MSAA or FXAA against the same
-// frame without, over unlit shapes whose edges cross the pixel grid at a slant.
+// frame without, over unlit shapes whose edges cross the pixel grid at a slant; the shading anti-aliasing cases
+// (specular AA, centroid UVs) compare a highlight between two sub-pixel camera offsets, a flat highlight with the
+// analytic GGX peak, and an atlas tile's edge pixels with the tile's texels.
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -95,21 +99,42 @@ namespace {
     }
 
     /// <summary>
+    /// A disc of pixels on the target: the projected disc of a unit sphere, some pixels in from its rim.
+    /// </summary>
+    struct sphere_disc {
+        math::uvec2 centre = {};
+        f32 radius = 0.0f;
+
+        [[nodiscard]] bool contains(u32 x, u32 y) const noexcept {
+            const f32 dx = static_cast<f32>(x) - static_cast<f32>(centre.x);
+            const f32 dy = static_cast<f32>(y) - static_cast<f32>(centre.y);
+            return dx * dx + dy * dy <= radius * radius;
+        }
+    };
+
+    /// <summary>
+    /// The projected disc of a unit sphere at the origin seen along -Z on a TARGET_SIZE target, 'inset' pixels in
+    /// from its rim, so the silhouette's own edge stays out of what is measured over it.
+    /// </summary>
+    [[nodiscard]] sphere_disc unit_sphere_disc(const math::mat4 &clipFromWorld, f32 inset) {
+        const math::uvec2 centrePixel = project_to_pixel(clipFromWorld, math::vec3(0.0f, 0.0f, 1.0f), TARGET_SIZE);
+        const math::uvec2 edgePixel = project_to_pixel(clipFromWorld, math::vec3(1.0f, 0.0f, 0.0f), TARGET_SIZE);
+        const f32 radius = static_cast<f32>(edgePixel.x - centrePixel.x) - inset;
+        REQUIRE(radius > 10.0f);
+        return sphere_disc{.centre = centrePixel, .radius = radius};
+    }
+
+    /// <summary>
     /// Mean linear luminance of the projected disc of a unit sphere at the origin seen along -Z, one
     /// and a half pixels in from its rim.
     /// </summary>
     [[nodiscard]] f32 sphere_disc_luminance(const core::image &image, const math::mat4 &clipFromWorld) {
-        const math::uvec2 centrePixel = project_to_pixel(clipFromWorld, math::vec3(0.0f, 0.0f, 1.0f), TARGET_SIZE);
-        const math::uvec2 edgePixel = project_to_pixel(clipFromWorld, math::vec3(1.0f, 0.0f, 0.0f), TARGET_SIZE);
-        const f32 radius = static_cast<f32>(edgePixel.x - centrePixel.x) - 1.5f;
-        REQUIRE(radius > 10.0f);
+        const sphere_disc disc = unit_sphere_disc(clipFromWorld, 1.5f);
         f32 sum = 0.0f;
         u32 count = 0;
         for (u32 y = 0; y < TARGET_SIZE.y; ++y) {
             for (u32 x = 0; x < TARGET_SIZE.x; ++x) {
-                const f32 dx = static_cast<f32>(x) - static_cast<f32>(centrePixel.x);
-                const f32 dy = static_cast<f32>(y) - static_cast<f32>(centrePixel.y);
-                if (dx * dx + dy * dy <= radius * radius) {
+                if (disc.contains(x, y)) {
                     sum += linear_luminance(image.pixel(x, y));
                     ++count;
                 }
@@ -117,6 +142,24 @@ namespace {
         }
         REQUIRE(count > 100);
         return sum / static_cast<f32>(count);
+    }
+
+    /// <summary>
+    /// A 2 x 2 m quad in the XY plane centred on the origin facing +Z, with the given UVs at its corners in the order
+    /// (-1, -1), (1, -1), (1, 1), (-1, 1).
+    /// </summary>
+    [[nodiscard]] mesh_asset uv_quad(const std::array<math::vec2, 4> &uvs, std::string name) {
+        mesh_geometry geometry = {};
+        geometry.positions = {
+          math::vec3(-1.0f, -1.0f, 0.0f), math::vec3(1.0f, -1.0f, 0.0f),
+          math::vec3(1.0f, 1.0f, 0.0f),   math::vec3(-1.0f, 1.0f, 0.0f),
+        };
+        geometry.normals.assign(4, math::vec3(0.0f, 0.0f, 1.0f));
+        geometry.uv0.assign(uvs.begin(), uvs.end());
+        geometry.indices = {0, 1, 2, 0, 2, 3};
+        core::result<mesh_asset> mesh = mesh_asset::from_geometry(geometry, std::move(name));
+        CONJURE_REQUIRE_OK(mesh);
+        return std::move(mesh).value();
     }
 
     /// <summary>
@@ -439,6 +482,207 @@ namespace {
         }
         return changes;
     }
+
+    /// <summary>
+    /// A grey metal (base colour 0.5, so F0 0.5 and no diffuse term) of the given perceptual roughness.
+    /// </summary>
+    [[nodiscard]] material_asset grey_metal(f32 roughness) {
+        material_asset material = {};
+        material.desc().baseColourFactor = math::vec4(0.5f, 0.5f, 0.5f, 1.0f);
+        material.desc().metallicFactor = 1.0f;
+        material.desc().roughnessFactor = roughness;
+        return material;
+    }
+
+    /// <summary>
+    /// Uploads a black uniform environment to 'instance' as test asset 'assetIndex' and returns the settings that use
+    /// it: no ambient light (the grey fallback of a scene without an environment ignores the intensity) and a black
+    /// sky, so a lit surface shows its direct lighting alone.
+    /// </summary>
+    [[nodiscard]] environment_settings black_environment(renderer_type &instance, u64 assetIndex) {
+        environment_settings settings = {};
+        settings.environment = instance.upload_environment(
+          test_asset_id(assetIndex),
+          environment_asset::uniform(math::vec3(0.0f), 4)
+        );
+        REQUIRE(settings.environment.is_valid());
+        return settings;
+    }
+
+    /// <summary>
+    /// Uploads to 'instance' as test asset 'assetIndex' an environment black everywhere but a disc of 'radiance'
+    /// 'radiusRadians' in angular radius around +Z (behind a camera on +Z looking at the origin), baked with a 64^2
+    /// sky and prefiltered chain (six GGX mips, roughness 0 to 1), and returns the settings that use it. A metal lit
+    /// by it alone shows the patch through the prefiltered mip its roughness picks and the BRDF table.
+    /// </summary>
+    [[nodiscard]] environment_settings patch_environment(
+      renderer_type &instance,
+      u64 assetIndex,
+      f32 radiusRadians,
+      f32 radiance
+    ) {
+        constexpr u32 WIDTH = 512;
+        constexpr u32 HEIGHT = 256;
+        equirect_image source = equirect_image::constant(WIDTH, HEIGHT, math::vec3(0.0f));
+        const f32 cosRadius = std::cos(radiusRadians);
+        for (u32 y = 0; y < HEIGHT; ++y) {
+            for (u32 x = 0; x < WIDTH; ++x) {
+                // equirect_image::sample's mapping: +Z at the image centre, v from the zenith to the nadir.
+                const f32 longitude = ((static_cast<f32>(x) + 0.5f) / static_cast<f32>(WIDTH) - 0.5f) * math::TWO_PI;
+                const f32 polar = (static_cast<f32>(y) + 0.5f) / static_cast<f32>(HEIGHT) * math::PI;
+                const f32 towardZ = std::sin(polar) * std::cos(longitude);
+                if (towardZ >= cosRadius) {
+                    const usize offset = (static_cast<usize>(y) * WIDTH + x) * 3;
+                    source.rgb[offset] = radiance;
+                    source.rgb[offset + 1] = radiance;
+                    source.rgb[offset + 2] = radiance;
+                }
+            }
+        }
+        environment_bake_options options = {};
+        options.skySize = 64;
+        options.prefilteredSize = 64;
+        options.sampleCount = 64;
+        core::result<environment_asset> baked = bake_environment(source, options, nullptr);
+        CONJURE_REQUIRE_OK(baked);
+        environment_settings settings = {};
+        settings.environment = instance.upload_environment(test_asset_id(assetIndex), baked.value());
+        REQUIRE(settings.environment.is_valid());
+        return settings;
+    }
+
+    /// <summary>
+    /// The byte a unit-vector component in [-1, 1] is stored as in a linear normal map.
+    /// </summary>
+    [[nodiscard]] std::byte normal_map_byte(f32 component) {
+        const f32 encoded = (component * 0.5f + 0.5f) * 255.0f;
+        return static_cast<std::byte>(static_cast<u32>(std::lround(encoded)));
+    }
+
+    /// <summary>
+    /// A 256 x 128 linear normal map of an egg-crate pattern: the normal tilts by 'amplitudeRadians' times a sine of
+    /// period 'periodTexels' toward the tangent along x and toward the bitangent along y. A unit sphere 5 m from a
+    /// 0.6 rad camera on a 128-pixel target shows its front at about 0.8 texels per pixel, so a period of 8 texels is
+    /// about ten pixels: bumps a mip chain keeps, whose glossy glints are each narrower than a pixel.
+    /// </summary>
+    [[nodiscard]] texture_asset egg_crate_normal_map(f32 amplitudeRadians, u32 periodTexels) {
+        constexpr u32 WIDTH = 256;
+        constexpr u32 HEIGHT = 128;
+        const f32 frequency = math::TWO_PI / static_cast<f32>(periodTexels);
+        std::vector<std::byte> pixels(static_cast<usize>(WIDTH) * HEIGHT * 4);
+        for (u32 y = 0; y < HEIGHT; ++y) {
+            for (u32 x = 0; x < WIDTH; ++x) {
+                const f32 tiltX = amplitudeRadians * std::sin(frequency * (static_cast<f32>(x) + 0.5f));
+                const f32 tiltY = amplitudeRadians * std::sin(frequency * (static_cast<f32>(y) + 0.5f));
+                const math::vec3 normal = glm::normalize(math::vec3(std::tan(tiltX), std::tan(tiltY), 1.0f));
+                const usize offset = (static_cast<usize>(y) * WIDTH + x) * 4;
+                pixels[offset] = normal_map_byte(normal.x);
+                pixels[offset + 1] = normal_map_byte(normal.y);
+                pixels[offset + 2] = normal_map_byte(normal.z);
+                pixels[offset + 3] = std::byte{255};
+            }
+        }
+        core::result<texture_asset> texture = texture_asset::from_rgba8(
+          WIDTH,
+          HEIGHT,
+          pixels,
+          texture_colour_space::LINEAR
+        );
+        CONJURE_REQUIRE_OK(texture);
+        return std::move(texture).value();
+    }
+
+    /// <summary>
+    /// How much a surface changes between two frames of it over a region: the mean linear luminance of both frames
+    /// there and the mean absolute difference between them.
+    /// </summary>
+    struct frame_change {
+        f32 meanLuminance = 0.0f;
+        f32 meanDifference = 0.0f;
+    };
+
+    /// <summary>
+    /// The frame_change from 'first' to 'second' (both TARGET_SIZE) over the pixels of 'disc'.
+    /// </summary>
+    [[nodiscard]] frame_change change_between(
+      const core::image &first,
+      const core::image &second,
+      const sphere_disc &disc
+    ) {
+        REQUIRE(first.width() == TARGET_SIZE.x);
+        REQUIRE(first.height() == TARGET_SIZE.y);
+        REQUIRE(second.width() == TARGET_SIZE.x);
+        REQUIRE(second.height() == TARGET_SIZE.y);
+        f32 luminanceSum = 0.0f;
+        f32 differenceSum = 0.0f;
+        u32 count = 0;
+        for (u32 y = 0; y < TARGET_SIZE.y; ++y) {
+            for (u32 x = 0; x < TARGET_SIZE.x; ++x) {
+                if (!disc.contains(x, y)) {
+                    continue;
+                }
+                const f32 a = linear_luminance(first.pixel(x, y));
+                const f32 b = linear_luminance(second.pixel(x, y));
+                luminanceSum += 0.5f * (a + b);
+                differenceSum += std::abs(a - b);
+                ++count;
+            }
+        }
+        REQUIRE(count > 100);
+        return frame_change{
+          .meanLuminance = luminanceSum / static_cast<f32>(count),
+          .meanDifference = differenceSum / static_cast<f32>(count),
+        };
+    }
+
+    /// <summary>
+    /// uv_quad with UVs that span only [0.25, 0.75] in u and v: one tile of an atlas, the rest of the texture
+    /// belonging to other tiles.
+    /// </summary>
+    [[nodiscard]] mesh_asset atlas_tile_quad() {
+        return uv_quad(
+          {math::vec2(0.25f, 0.75f), math::vec2(0.75f, 0.75f), math::vec2(0.75f, 0.25f), math::vec2(0.25f, 0.25f)},
+          "atlas_tile_quad"
+        );
+    }
+
+    /// <summary>
+    /// A 256 x 256 sRGB texture without mips: opaque white over atlas_tile_quad's tile (texels 64 to 191 in x and y,
+    /// whose edges are the tile's UV edges) and 'outside' over the other tiles. Inside the tile, bilinear filtering
+    /// mixes in at most half a neighbouring texel; only a UV past the tile's edge reads more of 'outside'.
+    /// </summary>
+    [[nodiscard]] texture_asset atlas_texture(core::rgba8 outside) {
+        constexpr u32 SIZE = 256;
+        constexpr u32 TILE_FIRST = SIZE / 4;
+        constexpr u32 TILE_END = SIZE * 3 / 4;
+        core::image image(SIZE, SIZE);
+        for (u32 y = 0; y < SIZE; ++y) {
+            for (u32 x = 0; x < SIZE; ++x) {
+                const bool inside = x >= TILE_FIRST && x < TILE_END && y >= TILE_FIRST && y < TILE_END;
+                image.set_pixel(x, y, inside ? core::rgba8{255, 255, 255, 255} : outside);
+            }
+        }
+        core::result<texture_asset> texture = texture_asset::from_image(image, texture_colour_space::SRGB, false);
+        CONJURE_REQUIRE_OK(texture);
+        return std::move(texture).value();
+    }
+
+    /// <summary>
+    /// Number of pixels the surface covers at all (linear red above 0.02) whose colour is mostly atlas_texture's red
+    /// neighbour: linear green below 0.3 of linear red. A pixel's colour is one texel colour times its coverage, so
+    /// the ratio is the texel colour's whatever the coverage, and texels sampled inside the tile give 0.5 or more.
+    /// </summary>
+    [[nodiscard]] u32 neighbour_tile_pixel_count(const core::image &image) {
+        u32 count = 0;
+        for (u32 y = 0; y < image.height(); ++y) {
+            for (u32 x = 0; x < image.width(); ++x) {
+                const f32 red = srgb_to_linear(image.pixel(x, y).r);
+                const f32 green = srgb_to_linear(image.pixel(x, y).g);
+                count += red > 0.02f && green < 0.3f * red ? 1u : 0u;
+            }
+        }
+        return count;
+    }
 }
 
 TEST_SUITE("renderer/gpu") {
@@ -498,24 +742,7 @@ TEST_SUITE("renderer/gpu") {
 
         // The mean linear luminance of the projected disc follows the analytic cosine average
         // (2/3 of the peak sun term) plus the ambient: 2/3 * 0.5 + 0.25 = 0.583.
-        const math::uvec2 centrePixel = project_to_pixel(clipFromWorld, math::vec3(0.0f, 0.0f, 1.0f), TARGET_SIZE);
-        const math::uvec2 edgePixel = project_to_pixel(clipFromWorld, math::vec3(1.0f, 0.0f, 0.0f), TARGET_SIZE);
-        const f32 radius = static_cast<f32>(edgePixel.x - centrePixel.x);
-        REQUIRE(radius > 10.0f);
-        f32 sum = 0.0f;
-        u32 count = 0;
-        for (u32 y = 0; y < TARGET_SIZE.y; ++y) {
-            for (u32 x = 0; x < TARGET_SIZE.x; ++x) {
-                const f32 dx = static_cast<f32>(x) - static_cast<f32>(centrePixel.x);
-                const f32 dy = static_cast<f32>(y) - static_cast<f32>(centrePixel.y);
-                if (dx * dx + dy * dy <= (radius - 1.5f) * (radius - 1.5f)) {
-                    sum += linear_luminance(image.pixel(x, y));
-                    ++count;
-                }
-            }
-        }
-        REQUIRE(count > 100);
-        CHECK(sum / static_cast<f32>(count) == doctest::Approx(0.583f).epsilon(0.3));
+        CHECK(sphere_disc_luminance(image, clipFromWorld) == doctest::Approx(0.583f).epsilon(0.3));
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
@@ -888,15 +1115,8 @@ TEST_SUITE("renderer/gpu") {
         const render_target_id target = make_target(*fixture, TARGET_SIZE);
         const mesh_asset sphereMesh = mesh_asset::uv_sphere(1.0f, 32, 64);
         const gpu_mesh_id sphere = fixture->upload_mesh(test_asset_id(1), sphereMesh);
-        const auto greyMetal = [](f32 roughness) {
-            material_asset material = {};
-            material.desc().baseColourFactor = math::vec4(0.5f, 0.5f, 0.5f, 1.0f);
-            material.desc().metallicFactor = 1.0f;
-            material.desc().roughnessFactor = roughness;
-            return material;
-        };
-        const gpu_material_id smooth = fixture->upload_material(test_asset_id(2), greyMetal(0.05f));
-        const gpu_material_id rough = fixture->upload_material(test_asset_id(3), greyMetal(1.0f));
+        const gpu_material_id smooth = fixture->upload_material(test_asset_id(2), grey_metal(0.05f));
+        const gpu_material_id rough = fixture->upload_material(test_asset_id(3), grey_metal(1.0f));
 
         // No lights, no shadows, no SSAO: a metal is lit by the split-sum specular of the constant
         // fallback sky alone, so only the BRDF lookup table tells the two spheres apart.
@@ -1004,17 +1224,11 @@ TEST_SUITE("renderer/gpu") {
 
         // A quad facing +Z with its UVs turned 45 degrees: U grows along (1, 1, 0), which makes the
         // generated tangent (1, 1, 0) / sqrt(2).
-        mesh_geometry geometry = {};
-        geometry.positions = {
-          math::vec3(-1.0f, -1.0f, 0.0f), math::vec3(1.0f, -1.0f, 0.0f),
-          math::vec3(1.0f, 1.0f, 0.0f),   math::vec3(-1.0f, 1.0f, 0.0f),
-        };
-        geometry.normals.assign(4, math::vec3(0.0f, 0.0f, 1.0f));
-        geometry.uv0 = {math::vec2(0.0f, 0.5f), math::vec2(0.5f, 1.0f), math::vec2(1.0f, 0.5f), math::vec2(0.5f, 0.0f)};
-        geometry.indices = {0, 1, 2, 0, 2, 3};
-        core::result<mesh_asset> quadMesh = mesh_asset::from_geometry(geometry, "turned_quad");
-        CONJURE_REQUIRE_OK(quadMesh);
-        const gpu_mesh_id quad = fixture->upload_mesh(test_asset_id(1), quadMesh.value());
+        const mesh_asset quadMesh = uv_quad(
+          {math::vec2(0.0f, 0.5f), math::vec2(0.5f, 1.0f), math::vec2(1.0f, 0.5f), math::vec2(0.5f, 0.0f)},
+          "turned_quad"
+        );
+        const gpu_mesh_id quad = fixture->upload_mesh(test_asset_id(1), quadMesh);
 
         // A constant normal map tilted 30 degrees toward +tangent: (sin 30, 0, cos 30) encoded.
         const texture_asset normalMap = texture_asset::solid_colour(
@@ -1036,7 +1250,7 @@ TEST_SUITE("renderer/gpu") {
         scene.views.push_back(view);
         // Scale (4, 1, 1): the world tangent is M * t, along (4, 1, 0); the normal matrix (the inverse
         // transpose) turns it to (1, 4, 0) instead.
-        mesh_instance stretched = instance_at(quad, material, math::vec3(0.0f), quadMesh.value().bounds());
+        mesh_instance stretched = instance_at(quad, material, math::vec3(0.0f), quadMesh.bounds());
         stretched.worldFromLocal = glm::scale(math::mat4(1.0f), math::vec3(4.0f, 1.0f, 1.0f));
         stretched.worldBounds.min = math::vec3(-4.0f, -1.0f, 0.0f);
         stretched.worldBounds.max = math::vec3(4.0f, 1.0f, 0.0f);
@@ -2354,6 +2568,211 @@ TEST_SUITE("renderer/gpu") {
         }
         CHECK(litOnLeft == 0);
         CHECK(whiteOnRight > 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("regression - code sweep W3-AA-L6 [gpu] specular AA lowers the frame-to-frame variance of a finely "
+              "normal-mapped sphere's highlight") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        // A glossy grey metal sphere (perceptual roughness 0.1, a GGX lobe under a degree wide) with 20 degree bumps
+        // about ten pixels apart, lit from behind the camera by a light source far smaller than the bumps' spread of
+        // reflected directions. Each bump reflects it in a glint a fraction of a pixel wide: without specular AA a
+        // pixel shows it only when its centre happens to fall on it, so moving the camera by half a pixel switches
+        // glints on and off all over the disc. The normal's change across each 2x2 quad widens the lobe to about a
+        // pixel, so the same move changes each pixel only part of the way.
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        const mesh_asset sphereMesh = mesh_asset::uv_sphere(1.0f, 32, 64);
+        const gpu_mesh_id sphere = fixture->upload_mesh(test_asset_id(1), sphereMesh);
+        static_cast<void>(fixture->upload_texture(test_asset_id(2), egg_crate_normal_map(glm::radians(20.0f), 8)));
+        material_asset bumped = grey_metal(0.1f);
+        bumped.desc().normalScale = 1.0f;
+        bumped.desc().textures[static_cast<usize>(material_texture::NORMAL)] =
+          assets::asset_ref<texture_asset>(test_asset_id(2));
+        const gpu_material_id material = fixture->upload_material(test_asset_id(3), bumped);
+
+        render_scene scene = {};
+        scene.meshes.push_back(instance_at(sphere, material, math::vec3(0.0f), sphereMesh.bounds()));
+        scene.shadows.enabled = false;
+        scene.ssao.enabled = false;
+
+        // Two cameras a quarter of a pixel either side of the axis, measured at the sphere's front 4 m away, and the
+        // disc three pixels in from the rim, so the silhouette's own edge stays out of the measure.
+        constexpr f32 VERTICAL_FOV = 0.6f;
+        const f32 metresPerPixel = 2.0f * 4.0f * std::tan(0.5f * VERTICAL_FOV) / static_cast<f32>(TARGET_SIZE.y);
+        const std::array<f32, 2> offsets = {-0.25f * metresPerPixel, 0.25f * metresPerPixel};
+        const render_view centred = look_at_view(math::vec3(0.0f, 0.0f, 5.0f), math::vec3(0.0f), target, VERTICAL_FOV);
+        const sphere_disc disc = unit_sphere_disc(clip_from_world_of(centred), 3.0f);
+        const auto changeBetweenOffsets = [&]() {
+            std::array<core::image, 2> frames = {};
+            for (usize index = 0; index < offsets.size(); ++index) {
+                CAPTURE(index);
+                const math::vec3 shift(offsets[index], 0.0f, 0.0f);
+                render_view view = look_at_view(math::vec3(0.0f, 0.0f, 5.0f) + shift, shift, target, VERTICAL_FOV);
+                view.flags = view_flags::NO_POST_PROCESS;
+                scene.views = {view};
+                frames[index] = render_and_read(*fixture, scene, target);
+            }
+            return change_between(frames[0], frames[1], disc);
+        };
+
+        SUBCASE("under a sun from the camera: the direct lights read the widened roughness") {
+            light sun = {};
+            sun.type = light_type::DIRECTIONAL;
+            sun.direction = math::vec3(0.0f, 0.0f, -1.0f);   // from the camera toward the sphere
+            sun.intensity = 0.5f;
+            sun.castsShadows = false;
+            scene.lights.push_back(sun);
+            scene.environment = black_environment(*fixture, 4);   // the highlight alone
+            const frame_change change = changeBetweenOffsets();
+            const f32 relativeChange = change.meanDifference / std::max(change.meanLuminance, 1e-6f);
+            CAPTURE(change.meanLuminance);
+            CAPTURE(change.meanDifference);
+            CAPTURE(relativeChange);
+            // The glints are there in both frames (about 0.026; the unfiltered ones clip and miss to under 0.002), so
+            // the measure is not of a black disc. The relative change is about 0.48 on WARP, 1.48 without specular AA.
+            // Bound rule (both subcases): the geometric mean of the filtered and unfiltered change, halfway between
+            // them in ratio. Here that is sqrt(0.48 * 1.48) = 0.84; the bound stays at 0.75, the tighter choice,
+            // which still leaves the filtered change a factor 1.6 below it and the unfiltered one a factor 2 above.
+            CHECK(change.meanLuminance > 0.005f);
+            CHECK(relativeChange < 0.75f);
+        }
+
+        SUBCASE("lit by a small bright patch of the environment alone: the prefiltered mip and the BRDF table read the "
+                "widened roughness") {
+            // No light: a 5 degree patch of radiance 20 behind the camera, the environment's only light, is what the
+            // bumps reflect. Its glints come from the prefiltered mip the roughness picks (mip 0.5 of 5 at roughness
+            // 0.1, where the patch is sharp) and from the BRDF table.
+            scene.environment = patch_environment(*fixture, 4, glm::radians(5.0f), 20.0f);
+            const frame_change change = changeBetweenOffsets();
+            const f32 relativeChange = change.meanDifference / std::max(change.meanLuminance, 1e-6f);
+            CAPTURE(change.meanLuminance);
+            CAPTURE(change.meanDifference);
+            CAPTURE(relativeChange);
+            // About 0.019 and 0.47 on WARP; with the image-based reads at the material's roughness, about 0.009 and
+            // 0.99. The bound by the rule of the sun subcase: sqrt(0.47 * 0.99) = 0.68, a factor 1.45 from each.
+            CHECK(change.meanLuminance > 0.005f);
+            CHECK(relativeChange < 0.68f);
+        }
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("gpu - specular AA leaves the highlight of a flat glossy metal quad at the analytic GGX peak [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        // A flat face has the same normal in every pixel, so the variance kernel is zero and the lobe keeps the
+        // material's roughness: the sharp highlight of the existing flat-surface cases is unchanged. With the sun
+        // and the camera on the quad's axis, the centre pixel sees the lobe's peak, F0 * D(0) * V * E with
+        // D(0) = 1 / (pi * alpha^2) and V = 1 / 4 at N.L = N.V = 1.
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        const gpu_mesh_id quad = fixture->upload_mesh(test_asset_id(1), mesh_asset::quad(1.0f));
+        constexpr f32 ROUGHNESS = 0.2f;
+        const gpu_material_id material = fixture->upload_material(test_asset_id(2), grey_metal(ROUGHNESS));
+
+        render_scene scene = {};
+        render_view view = edge_view(target);
+        view.flags = view_flags::NO_POST_PROCESS;
+        scene.views.push_back(view);
+        scene.meshes.push_back(instance_at(quad, material, math::vec3(0.0f), mesh_asset::quad(1.0f).bounds()));
+        light sun = {};
+        sun.type = light_type::DIRECTIONAL;
+        sun.direction = math::vec3(0.0f, 0.0f, -1.0f);
+        sun.intensity = 0.02f;
+        sun.castsShadows = false;
+        scene.lights.push_back(sun);
+        scene.environment = black_environment(*fixture, 3);
+        scene.shadows.enabled = false;
+        scene.ssao.enabled = false;
+        const core::image image = render_and_read(*fixture, scene, target);
+
+        const f32 alpha = ROUGHNESS * ROUGHNESS;
+        const f32 peak = 0.5f / (math::PI * alpha * alpha) * 0.25f * sun.intensity;   // about 0.5
+        const math::mat4 clipFromWorld = clip_from_world_of(view);
+        const f32 centre = linear_luminance(pixel_at(image, clipFromWorld, math::vec3(0.0f)));
+        // Half a metre off the axis the half vector is about 5 degrees from the normal: a few percent of the peak.
+        const f32 offPeak = linear_luminance(pixel_at(image, clipFromWorld, math::vec3(0.5f, 0.0f, 0.0f)));
+        CAPTURE(peak);
+        CAPTURE(centre);
+        CAPTURE(offPeak);
+        CHECK(centre == doctest::Approx(peak).epsilon(0.05));   // 0.49 on WARP
+        CHECK(offPeak < 0.1f * centre);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("regression - code sweep W3-AA-L6 [gpu] under MSAA 4x an atlas tile's edge pixels sample its texture "
+              "inside the tile") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        // Under MSAA a pixel on a triangle's edge can have samples inside the triangle and its centre outside, where
+        // UVs interpolated at the centre lie past the tile's edge, in the neighbouring tiles. The depth prepass and
+        // the forward pass interpolate the UVs at the centroid of the covered samples instead, which is inside.
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        const mesh_asset tileMesh = atlas_tile_quad();
+        const gpu_mesh_id tile = fixture->upload_mesh(test_asset_id(1), tileMesh);
+        render_scene scene = {};
+        render_view view = edge_view(target);
+        view.flags = view_flags::NO_POST_PROCESS;
+        scene.views.push_back(view);
+        scene.shadows.enabled = false;
+
+        SUBCASE("an opaque tile's edge pixels take no colour from the neighbouring red tiles") {
+            static_cast<void>(fixture->upload_texture(test_asset_id(2), atlas_texture(core::rgba8{255, 0, 0, 255})));
+            material_asset atlas = {};
+            atlas.desc().unlit = true;
+            atlas.desc().textures[static_cast<usize>(material_texture::BASE_COLOUR)] =
+              assets::asset_ref<texture_asset>(test_asset_id(2));
+            const gpu_material_id material = fixture->upload_material(test_asset_id(3), atlas);
+            scene.meshes.push_back(slanted_quad(tile, material, 1.0f, 0.3f, 0.0f));
+
+            // The 1x control: every pixel centre the quad covers is inside the tile.
+            const core::image single = render_and_read(*fixture, scene, target);
+            CHECK(neighbour_tile_pixel_count(single) == 0);
+
+            fixture->set_anti_aliasing(anti_aliasing_settings{.msaaSampleCount = 4});
+            const core::image multisampled = render_and_read(*fixture, scene, target);
+            CHECK(fixture->stats().msaaSampleCount == 4);
+            CHECK(intermediate_pixel_count(multisampled) > 32);
+            const u32 neighbourPixels = neighbour_tile_pixel_count(multisampled);
+            CAPTURE(neighbourPixels);
+            CHECK(neighbourPixels == 0);   // about 90 on WARP with the UVs interpolated at the pixel centre
+        }
+
+        SUBCASE("a masked tile keeps every edge pixel the same opaque quad covers") {
+            // White everywhere, transparent outside the tile. A masked surface whose UVs reach past the tile's edge
+            // would discard the edge pixel in the prepass or the forward pass and leave a gap in its coverage.
+            static_cast<void>(
+              fixture->upload_texture(test_asset_id(2), atlas_texture(core::rgba8{255, 255, 255, 0}))
+            );
+            material_asset masked = {};
+            masked.desc().unlit = true;
+            masked.desc().alphaMode = alpha_mode::MASK;
+            masked.desc().alphaCutoff = 0.25f;   // inside the tile bilinear filtering keeps alpha at 0.5 or more
+            masked.desc().textures[static_cast<usize>(material_texture::BASE_COLOUR)] =
+              assets::asset_ref<texture_asset>(test_asset_id(2));
+            const gpu_material_id maskedMaterial = fixture->upload_material(test_asset_id(3), masked);
+            material_asset opaque = {};
+            opaque.desc().unlit = true;
+            const gpu_material_id opaqueMaterial = fixture->upload_material(test_asset_id(4), opaque);
+            fixture->set_anti_aliasing(anti_aliasing_settings{.msaaSampleCount = 4});
+
+            scene.meshes = {slanted_quad(tile, opaqueMaterial, 1.0f, 0.3f, 0.0f)};
+            const core::image reference = render_and_read(*fixture, scene, target);
+            CHECK(intermediate_pixel_count(reference) > 32);
+            scene.meshes = {slanted_quad(tile, maskedMaterial, 1.0f, 0.3f, 0.0f)};
+            const core::image cut = render_and_read(*fixture, scene, target);
+            CHECK(fixture->stats().msaaSampleCount == 4);
+            u32 differentPixels = 0;
+            for (u32 y = 0; y < TARGET_SIZE.y; ++y) {
+                for (u32 x = 0; x < TARGET_SIZE.x; ++x) {
+                    differentPixels += cut.pixel(x, y) != reference.pixel(x, y) ? 1u : 0u;
+                }
+            }
+            CAPTURE(differentPixels);
+            CHECK(differentPixels == 0);   // about 80 on WARP with either pass interpolating at the pixel centre
+        }
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 }
