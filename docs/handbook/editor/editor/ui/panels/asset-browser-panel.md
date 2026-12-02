@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/ui/panels/asset_browser_panel.h` |
-| API ↗ | [The workspace UI](../../../../../api/editor/workspace-ui.md) |
+| API ↗ | [The editor](../../../../../api/editor/index.md), [The workspace UI](../../../../../api/editor/workspace-ui.md) |
 
 <p>The asset browser (a table now, tiles once a thumbnail source exists), drawn with the widget kit: the database&#x27;s primary assets in a <code><a href="../../kit/views/kit-table-view.html">kit::table_view</a></code> sorted by path (Path in the code font, Type, Status; Type and Status resizable by the grips after them, a double click on one giving it its width back), under a tool strip with the filter, the file to import and Import; all through asset.* and <code>prefab.instantiate</code>, and scenes opened through the workspace (<code>scene.open</code> behind its unsaved-changes question).</p>
 

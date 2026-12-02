@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/protocol/protocol_server.h` |
-| API ↗ | [Access tokens and the audit log](../../../../api/editor/access-and-audit.md), [The AI control protocol](../../../../api/editor/ai-protocol.md) |
+| API ↗ | [Access tokens and the audit log](../../../../api/editor/access-and-audit.md), [The AI control protocol](../../../../api/editor/ai-protocol.md), [The editor](../../../../api/editor/index.md), [The toolbar and the status bar](../../../../api/editor/toolbar-and-status-bar.md) |
 
 <p>The protocol server: owns the transports, the per-client state (access, open transaction bookkeeping is the undo stack&#x27;s), parses inbound lines into requests, serialises responses and events, applies the token handshake, the first-line rule, the <code>MESSAGE_TOO_LARGE</code> disconnect and the backlog policy (drop <code>log</code> events above 8 MiB, disconnect above 64 MiB), and keeps the audit log of the commands its clients had dispatched. Main thread only: the transports report connects and disconnects through <code>poll()</code> on that thread (the stdio reader thread only fills its own queue), so the client list and the counts read from it need no lock.</p>
 

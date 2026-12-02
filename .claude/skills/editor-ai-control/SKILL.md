@@ -123,16 +123,20 @@ therefore opens a project only after an explicit answer, and opening never impli
 - Events arrive between responses. A new client gets every event except `log` and `command.executed`;
   `session.subscribe {"events":[...],"minLogLevel":"warn"}` changes that. `events.dropped` reports log
   events shed under backlog pressure.
-- Asynchronous commands (`asset.import`, `script.compile`, `module.build`, `view.screenshot`,
-  `play.step`, `editor.wait_frames`, `editor.exec_file`, `project.export`) answer when they finish, some
-  frames later; up to eight may be pending per client (`BUSY` beyond that), each times out after
-  `--timeout-seconds` (`TIMEOUT`). Keep sending other requests meanwhile or wait for the id. A
+- Asynchronous commands (flag `async`: `script.compile`, `module.build`, `view.screenshot`, `play.step`,
+  `editor.wait_frames`, `editor.exec_file`, `project.export`, and `prefab.create`, `prefab.instantiate`,
+  `prefab.apply`, `prefab.revert`) answer when they finish, some frames later; up to eight may be pending per
+  client (`BUSY` beyond that), each times out after `--timeout-seconds` (`TIMEOUT`). Keep sending other requests
+  meanwhile or wait for the id. The four prefab commands also carry `sync_in_batch`: they answer once the prefab is
+  loaded (at once when it is resident or inside `editor.batch`), so they may be batched, and they answer
+  `STALE_STATE` when the scene, the play state or what the command names (the entity, its subtree, the parent, a
+  requested guid) changed while the prefab loaded. `asset.import` is synchronous. A
   `project.open` restarts the engine and answers every request still pending with `CANCELLED`
   (an `editor.exec_file` whose file opens a project ends there).
 - Error codes: `PARSE_ERROR INVALID_REQUEST MESSAGE_TOO_LARGE UNKNOWN_COMMAND INVALID_ARGS
   ENTITY_NOT_FOUND COMPONENT_NOT_FOUND TYPE_NOT_FOUND PATH_NOT_FOUND ASSET_NOT_FOUND PROJECT_NOT_OPEN
   SCENE_NOT_OPEN WRONG_PLAY_STATE NOT_AVAILABLE IO_ERROR COMPILE_FAILED BUSY TIMEOUT CANCELLED
-  UNAUTHORISED PROJECT_NOT_TRUSTED INTERNAL`. `UNKNOWN_COMMAND` details carry `didYouMean`; `INVALID_ARGS` names the
+  UNAUTHORISED PROJECT_NOT_TRUSTED STALE_STATE INTERNAL`. `UNKNOWN_COMMAND` details carry `didYouMean`; `INVALID_ARGS` names the
   offending `args.<path>`; `COMPILE_FAILED` details carry `diagnostics`.
 - Three codes that are easy to confuse: `PATH_NOT_FOUND` is a file or folder that does not exist (an
   `asset.import` source, a `scene.open` file, a `project.open` directory, an `editor.exec_file` file, a
@@ -153,9 +157,10 @@ therefore opens a project only after an explicit answer, and opening never impli
 | `scene.get_hierarchy {"depth":2}` / `scene.query` | the live scene |
 
 Flags in a descriptor: `mutates` (recorded for undo and marks the scene dirty), `no_undo`, `async`,
-`requires_project`, `requires_scene`, `editing_only` (refused while playing), `not_in_batch`, `on_disk`
-(an undoable change to the project's files: it survives `play.stop`, see Play mode below), `read_only` (the
-command changes nothing, so an inspect-only session may run it, section 1.1).
+`sync_in_batch` (an `async` command that answers at once inside `editor.batch`, so it may be batched),
+`requires_project`, `requires_scene`, `editing_only` (refused while playing), `playing_only` (refused while
+editing), `not_in_batch`, `on_disk` (an undoable change to the project's files: it survives `play.stop`, see Play
+mode below), `read_only` (the command changes nothing, so an inspect-only session may run it, section 1.1).
 
 ## 4. Conventions
 
@@ -173,8 +178,8 @@ command changes nothing, so an inspect-only session may run it, section 1.1).
 - **Play mode**: `play.start` snapshots the scene; `play.stop` restores it byte for byte. `play.pause`,
   `play.resume`, `play.step {"fixedSteps":n}` for deterministic stepping; `input.inject` feeds keys, buttons
   and taps. What an edit made while playing leaves behind depends on the command:
-  - scene edits (`entity.*`, `component.*`, `prefab.instantiate`, `prefab.unpack`, `script.attach`,
-    `scene.set_settings`) are discarded by `play.stop` and never recorded for undo (`warning`
+  - scene edits (`entity.*`, `component.*`, `prefab.instantiate`, `prefab.revert`, `prefab.unpack`,
+    `script.attach`, `scene.set_settings`) are discarded by `play.stop` and never recorded for undo (`warning`
     `UNRECORDED_PLAY_EDIT`, once per session);
   - file edits, the commands flagged `on_disk` (`asset.import`, `asset.create_folder`, `asset.delete`,
     `asset.create_material`, `asset.set`, `asset.restore`, `prefab.apply`, `project.set_settings`,
@@ -204,7 +209,7 @@ command changes nothing, so an inspect-only session may run it, section 1.1).
   half of the bytes. `format` is `"png"` or `"jxl"` only, and one that contradicts a `.png` / `.jxl` path is
   `INVALID_ARGS`; the answer's `format` says which was written. Headless (the null device) answers
   `NOT_AVAILABLE`: run with `--offscreen` or a window.
-- **Themes** (per-user UI state: no undo, no revision; `docs/design/04_editor.md` 3.15): `editor.theme.list` gives
+- **Themes** (per-user UI state: no undo, no revision; `docs/api/editor/themes.md`): `editor.theme.list` gives
   `{active, requested, themes:[{name, builtIn, valid, file?, problems?}]}`; `editor.theme.get {name?}` the theme
   document (`theme`, null for a user file that is no theme document) and its `problems`, or without a name the
   active theme (a Theme editor preview is UI-only: no command reports it). `editor.theme.save {theme, name?}`
@@ -220,7 +225,7 @@ command changes nothing, so an inspect-only session may run it, section 1.1).
   4.5:1; accent, play, persist pairwise CIEDE2000 >= 20 and L* >= 8 apart; those colours opaque; 2-4 linear / 2-3
   radial stops. Event `theme.changed {active}` follows every change of the active theme (by a command, or a theme
   file edited outside the editor: the folder is watched); the Theme editor's preview emits nothing.
-- **Preferences** (per-user UI state, flags none; `docs/design/04b_editor_widget_kit.md`, Code ligatures):
+- **Preferences** (per-user UI state, flags none; `docs/api/editor/fonts.md#code-ligatures`):
   `editor.preferences.get` gives `{activeTheme, uiScale, codeLigatures}`; `editor.preferences.set {codeLigatures}`
   (required boolean) switches the code font's ligatures as Edit > Preferences > Code Ligatures does and answers the
   same plus `persisted` (false without a user configuration folder or when the settings file cannot be written).

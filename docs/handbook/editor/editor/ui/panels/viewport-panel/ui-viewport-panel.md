@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::editor` |
 | Include File Path | `engine/include/conjure/editor/ui/panels/viewport_panel.h` |
 | Source File Path | `engine/src/editor/ui/panels/viewport_panel.cpp` |
-| API ↗ | [The workspace UI](../../../../../../api/editor/workspace-ui.md) |
+| API ↗ | [The editor](../../../../../../api/editor/index.md), [The workspace UI](../../../../../../api/editor/workspace-ui.md) |
 
 ## Syntax
 

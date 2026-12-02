@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::editor::ui` |
 | Include File Path | `engine/include/conjure/editor/ui/start_screen.h` |
 | Source File Path | `engine/src/editor/ui/start_screen.cpp` |
-| API ↗ | [The editor](../../../../../api/editor/index.md) |
+| API ↗ | [The editor](../../../../../api/editor/index.md), [The workspace UI](../../../../../api/editor/workspace-ui.md) |
 
 ## Syntax
 

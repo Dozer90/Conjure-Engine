@@ -43,7 +43,7 @@
 //
 // The build installs Inter, Fira Code and JetBrains Mono (Regular, Medium and SemiBold, each family's licence beside
 // them) into <executable>/fonts from their pinned release archives (third_party/CMakeLists.txt); a file of the same
-// family in <user configuration folder>/fonts, searched first, replaces the bundled one (docs/api/editor/themes.md).
+// family in <user configuration folder>/fonts, searched first, replaces the bundled one (docs/api/editor/fonts.md).
 
 namespace conjure::editor::kit::text {
 

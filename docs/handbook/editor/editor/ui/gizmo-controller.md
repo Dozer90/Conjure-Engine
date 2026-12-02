@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/ui/gizmo_controller.h` |
-| API ↗ | [The workspace UI](../../../../api/editor/workspace-ui.md) |
+| API ↗ | [The editor](../../../../api/editor/index.md), [The workspace UI](../../../../api/editor/workspace-ui.md) |
 
 <p>Transform gizmos over ImGuizmo: the first manipulated frame opens a transaction and caches the selected entities&#x27; world matrices; every frame with a delta dispatches <code>component.set_many</code> on the local transforms (through the parents&#x27; inverse world matrices, pivoting at the centroid) with the drag session as coalesce key; the release ends the transaction. Descendants of selected entities follow their ancestor instead of receiving the delta themselves. A drag keeps the operation it began with; a tool chosen meanwhile applies from the next drag.</p>
 

@@ -1,34 +1,60 @@
-# conjure_editor_core and conjure_editor_ui
+# conjure_editor_core, conjure_editor_kit and conjure_editor_ui
 
 The editor module (`docs/design/04_editor.md`, ARCHITECTURE 7): everything an AI agent or a person needs to edit
-a project, as two static libraries and one executable.
+a project, as three static libraries, a small hooks archive and one executable. The handbook pages are
+`docs/handbook/editor/editor.md` (the architecture), `applications.md`, `user-interface.md` and `widget-kit.md`
+beside it; these notes are the short version for people changing the code.
 
 | Target | Contents | Public headers |
 |---|---|---|
-| `conjure::editor_core` | commands, undo, the newline-delimited JSON protocol (TCP, stdio, loopback), the dispatcher, play mode, picking, screenshots, the headless runner and `editor_application` | `engine/include/conjure/editor/*.h`, `.../protocol/*.h` |
+| `conjure::editor_core` | commands, undo, the newline-delimited JSON protocol (TCP, stdio, loopback), the dispatcher, play mode and play-mode persist, picking, screenshots, the headless runner, themes, user settings and `editor_application` | `engine/include/conjure/editor/*.h`, `.../protocol/*.h` |
+| `conjure::editor_kit` | the widget kit (`docs/design/04b_editor_widget_kit.md`, 04_editor.md D28): tokens, typography, icons, the painter, `widget_scope`, the layout core, the frame record, the stock style, and the controls, fields, containers, popups, views and colour editors | `engine/include/conjure/editor/kit/*.h` |
+| `conjure::editor_kit_hooks` | `kit/imgui_test_hooks.cpp`: ImGui's four test-engine hooks, linked into the ImGui target's interface | - |
 | `conjure::editor_ui` | the Dear ImGui docking workspace, the panels, the property drawers and the ImGuizmo gizmos | `engine/include/conjure/editor/ui/**.h` |
 | `conjure_editor` | `editor/src/main.cpp`: command line, `editor_application`, the UI layer | - |
 
-`editor_core` never includes ImGui or sockets in a public header; `editor_ui` keeps ImGui in `src/`. Nothing here
-is built in Distribution.
+`editor_core` never includes ImGui or sockets in a public header; `editor_kit` and `editor_ui` keep ImGui in `src/`,
+and outside `kit/` only the files listed under `kit_only_exceptions` in `tools/style_exceptions.json` may reach it
+(`tools/check_style.py`, rule `kit-only`). Nothing here is built in Distribution.
 
 ## Layout
 
 ```
-core/                  editor_context, command_dispatcher, command_registry, undo_stack, play_controller, picker,
-                       screenshot_service, headless_runner, editor_application, editor_module_consumer, ...
-core/commands/         one file per command group (session, editor, history, console, project, scene, entity,
-                       component, asset, prefab, script, play, input, view, physics, selection, reflection,
-                       modules, profiler) plus command_support.{h,cpp}
+core/                  editor_context, command_dispatcher, command_registry, undo_stack, play_controller,
+                       persist_list, play_edit_log, picker, screenshot_service, headless_runner, editor_application,
+                       editor_module_consumer, user_settings, editor_ui_host, theme, theme_library,
+                       theme_colour_math (private), scene_view and overlay_shapes (private), ...
+core/themes/           the built-in themes (*.conjure-theme.json) and embed_builtin_themes.cmake, which writes them
+                       into builtin_theme_data.cpp in the build tree at build time (core/builtin_theme_data.h)
+core/commands/         one file per command group (session, editor, theme, history, console, project, scene,
+                       entity, component, asset, prefab, script, play, input, view, physics, selection,
+                       reflection, modules, profiler) plus command_support.{h,cpp}
 core/component_access  component JSON in protocol form (entity refs as guid strings, aliases, suffix lookup)
 core/protocol/         protocol_message, line_splitter, protocol_server, access_token, audit_log, transports (tcp,
                        stdio, loopback)
 core/net/              socket.h + socket_win32.cpp / socket_posix.cpp
 core/user_paths*       the per-user state folder: user_paths.{h,cpp} + user_paths_windows.cpp /
                        user_paths_posix.cpp (with the socket pair, the only platform-specific files)
-ui/                    editor_layer, editor_workspace, editor_panel, hierarchy_cache, property_drawer,
-                       gizmo_controller, imgui_frame_scope, ui_support, editor_icon (+ generated
-                       editor_icon_data.cpp, see docs/handbook/brand.md), panels/
+kit/                   the widget kit: tokens, layout, record, paint, widget, input, controls, fields, containers,
+                       popups, views (tree, list, table, grid, view_frame), colour_picker, gradient_stops,
+                       catalogue, kit_context, stock_style, icon_svg and icons, edit_session, widget_look and
+                       shaded_line (private), typography (private), imgui_test_hooks and item_probe (the hooks
+                       archive), builtin_icon_data.h (implemented by the generated builtin_icon_data.cpp)
+kit/text/              the typography's font files and their checks (font_loader), opentype_font, the GSUB replay
+                       (glyph_substitution), code_ligatures, ligature_atlas, shaped_run_cache, baked_characters,
+                       byte_reader
+kit/icons/             the built-in icons (*.svg) and embed_builtin_icons.cmake, which embeds them at build time
+ui/                    editor_layer, editor_workspace (+ editor_workspace_layout.cpp: the layout file and the
+                       default layout; editor_workspace_menus.cpp: menus, shortcuts, dialogs, the unsaved-changes
+                       question), editor_panel, hierarchy_cache, property_drawer, gizmo_controller,
+                       imgui_frame_scope, start_screen, status_bar, theme_applier, editor_icon (+ generated
+                       editor_icon_data.cpp, see docs/handbook/brand.md); private: ui_common (helpers without
+                       ImGui), ui_forms (the kit forms of dialogs), project_flow (typed project paths),
+                       scene_picture and scene_overlays (the Scene and Game pictures), module_compat (COMPAT for
+                       legacy module panels), display_text.h
+ui/panels/             one file per panel; toolbar_panel is the fixed strip under the menu bar, not a dock panel;
+                       persist_panel lists the pins of a play session; theme_editor_panel is the Theme editor;
+                       widget_gallery_panel the kit's Widget gallery
 ```
 
 ## How a command runs
@@ -196,10 +222,84 @@ fails with exit code 2. Do not add a command that trusts as a side effect (`proj
 folder it made itself), and route every new way of opening a project through `require_trusted`. The
 library never names the user's store by itself: `editor/src/main.cpp` does, so tests remember nothing.
 
+## User configuration
+
+Per-user preferences (04_editor.md D12, 3.15) live in `<user config>/editor_settings.json`, never in a project:
+`core/user_settings.cpp` (`conjure/editor/user_settings.h`) parses, serialises and saves `editor_user_settings`
+(`activeTheme`, `recentProjects`, `uiScale` 50 to 300 %, `codeLigatures`). Loading never fails (defaults plus one
+WARN for a file it cannot use); every change is `update_user_settings`, an atomic read-modify-write that keeps unknown
+members, copies an unusable file to `editor_settings.json.bak` first and never writes over an unreadable one, because
+several editors share the file. `editor_application::boot_engine` resolves the folder (`user_config_directory_for`:
+`--user-config`, else `platform::user_config_directory()`, else memory only after one WARN) and loads it once, when it
+creates the context, before the UI factory runs. `remember_open_project` records the project of a windowed session
+that is not `--exec` or `--export` (`records_recent_projects`) at startup and after each successful `project.open`.
+Tests never touch the real file: `headless_editor` and `scratch_editor_options` pass a scratch `--user-config`. The
+per-user *state* folder of the trust store is a different one (`core/user_paths*`, "Which projects are opened").
+Handbook: `docs/handbook/editor/applications.md`, "User settings" and "Startup order" (the start-screen fall-back,
+`falls_back_to_start_screen`, and where `startup_problem()` and the trust prompt apply).
+
+## Play-mode persist
+
+`play_controller` owns the pins (`persist_list.{h,cpp}`, 04_editor.md D16, 3.13) and the play edit log
+(`play_edit_log.{h,cpp}`, the Persist table's "Changed by"). `play.persist` / `unpersist` / `persisted` are
+`REQUIRES_SCENE | PLAYING_ONLY`, never `MUTATES`. `stop(APPLY_PINS)` captures before `set_script_mode(false)`
+(OnDestroy may change the scene), restores, thaws undo, pushes the file edits, then `persist_list::apply` builds one
+undo entry, "Persist from play (N)", from existing commands only (`command_dispatcher::run_step`, rolled back per pin
+with `rollback_steps`). A running script's `started` and `created` flags are runtime state
+(`support::is_script_runtime_state`): `strip_script_runtime_state` removes them wherever a value leaves play (the
+capture, `play.persisted`, the edit log, the Persist panel), or the next play would skip OnStart and run OnReload in
+place of OnCreate. The UI pins through `play_controller` directly as client 0. Handbook: `applications.md`,
+"Play-mode persist and the play edit log"; `user-interface.md`, "Play-mode persist in the UI".
+
+## Themes
+
+Themes (04_editor.md D18, 3.15) are data: `core/theme.cpp` parses, validates (with the private
+`core/theme_colour_math`) and serialises a `.conjure-theme.json`; the five optional roles of the kit are derived when a
+file lacks them (`derive_theme_roles`). `core/theme_library.cpp` lists the built-ins and `<user config>/themes` and
+resolves the active theme; `editor_context` owns it across `rebind`, watches the folder every
+`THEME_WATCH_INTERVAL_TICKS` ticks and, in `sync_themes()`, emits `theme.changed` and calls
+`editor_ui_host::request_theme_refresh()`. `core/commands/commands_theme.cpp` holds `editor.theme.*` and
+`editor.preferences.*` (UI state, never `MUTATES`). In the UI, `editor_layer` owns a `theme_applier`
+(`ui/theme_applier.cpp`): `apply_style` before the workspace draws (through `kit_context::apply_theme`, and the
+back-buffer clear), `load_fonts` at `on_frame_end`. The UI scale is `ui::editor_ui_scale_for(uiScale, monitor OS
+scale, rasterizer density)`, read again every frame (Windows raises no event when a window changes monitor).
+Handbook: `user-interface.md`, "Themes in the UI".
+
+## The widget kit
+
+`kit/` is the library every panel and module panel draws with (04b; 04_editor.md D28). It depends on `editor_core`
+for the theme and privately on ImGui, never on `editor_context`, and is whole-archived into `conjure_shared` like
+every engine library. `editor_layer` owns its `kit_context`, attaches it to the theme applier and makes it current
+while the workspace draws (`begin_frame` / `end_frame`: the frame record and the canary count). ImGui is built with
+`IMGUI_ENABLE_TEST_ENGINE`, so the four test-engine hooks live in `conjure_editor_kit_hooks`, which the ImGui target
+links as an interface dependency; every link that holds ImGui resolves them, the engine and renderer tests included,
+and they forward to the probe a test installs (`kit/item_probe.h`). `kit/text/ligature_atlas.cpp` compiles stb's
+rect packer and TrueType rasteriser as ImGui does and silences GCC's `-Wold-style-cast` around that block (stb's C
+casts are reported at this file's macro definitions). The kit's tests are `tests/editor/kit/` (goldens labelled
+`kit_visual`, the conformance suite `kit_conformance`). Handbook: `docs/handbook/editor/widget-kit.md` ("Typography",
+"Icons").
+
+## The workspace and the Scene and Game pictures
+
+`editor_layer` attaches between two engine frames, so `on_attach` loads the project's layout with no ImGui frame open,
+then registers itself as the context's `editor_ui_host`; `on_detach` saves the layout unless the context moved on to
+another project. `editor_workspace::draw` builds the default layout with DockBuilder when the layout file has none,
+submits the dockspace, the menu bar, the toolbar and the status bar (both `kit::viewport_bar`s), the shortcuts, the
+panels (by index: a panel may open another), the dialogs and the trust question, paints the dock chrome, and writes
+`project://.conjure/editor_layout.ini` when ImGui asks (`io.IniFilename` stays null). Without a project the start
+screen replaces the dockspace. `ui/scene_picture` is what the Scene and Game panels share: a `scene_view` sized to the
+panel in framebuffer pixels (frozen while the left button is down), the view queued with `renderer::submit_view` and
+its colour texture registered with the renderer's `imgui_renderer`. The Scene panel queues the editor camera in
+`update()` every frame it is open, so it stays the renderer's first view; its view sets
+`renderer::view_flags::KEEP_COVERAGE_ALPHA`, so the theme's backdrop and the Grid show where nothing drew, and the
+overlays stack in the options strip's order (Grid under the scene, bounds under the colliders). Handbook:
+`user-interface.md`, "The shell" and "The Scene and Game pictures".
+
 ## Modules
 
-`editor_module_consumer` attaches the `editor.command` and `editor.panel` extension points of loaded modules and
-vetoes unloads while playing. The engine loads its static modules before the editor exists and the module manager
+`editor_module_consumer` attaches the `editor.command`, `editor.kit_panel`, `editor.kit_icon`, `editor.kit_drawer`
+and legacy `editor.panel` extension points of loaded modules (`kit_panel_desc.h`, 04b 3.16.9) and vetoes unloads
+while playing. The engine loads its static modules before the editor exists and the module manager
 refuses a new consumer while anything is loaded, so `editor_context::install_module_consumer` unloads, adds the
 consumer and loads again; a pre-load hook on the modules subsystem would remove that dance.
 
@@ -207,11 +307,11 @@ consumer and loads again; a pre-load hook on the modules subsystem would remove 
 
 `tests/editor` (`conjure_editor_tests`): one `test_<header>.cpp` per public header, the command catalogue fixtures
 under `tests/editor/data/commands/`, the loopback end-to-end session, the headless runner, the Grid Sweeper
-command file, the private helpers (`test_command_support.cpp`: base64, the build diagnostic parser) and the UI
-panels drawn inside `imgui_frame_scope` on the null rhi. Every fixed bug has a `regression - ...` case next to
-the behaviour it pins. `headless_editor` trusts its scratch project for the session and names no trust store;
-`headless_editor::trust_project` answers for a second hand-written project, and the process cases give the real
-executable a `--trust-store` in a scratch folder.
+command file, the private helpers (`test_command_support.cpp`: base64, the build diagnostic parser), the UI
+panels drawn inside `imgui_frame_scope` on the null rhi, and the widget kit under `tests/editor/kit/`. Every fixed bug
+has a `regression - ...` case next to the behaviour it pins. `headless_editor` trusts its scratch project for the
+session and names no trust store; `headless_editor::trust_project` answers for a second hand-written project, and the
+process cases give the real executable a `--trust-store` in a scratch folder.
 
 ```
 python tools/build.py --build-dir build/mod_editor --target conjure_editor_tests --test -R editor

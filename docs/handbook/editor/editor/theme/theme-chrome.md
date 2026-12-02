@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::editor` |
 | Include File Path | `engine/include/conjure/editor/theme.h` |
 | Source File Path | `engine/src/editor/core/theme.cpp` |
-| API ↗ | [The editor](../../../../api/editor/index.md) |
+| API ↗ | [Fonts and code ligatures](../../../../api/editor/fonts.md), [The editor](../../../../api/editor/index.md), [Themes](../../../../api/editor/themes.md) |
 
 ## Syntax
 

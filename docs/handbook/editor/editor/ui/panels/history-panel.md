@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/ui/panels/history_panel.h` |
-| API ↗ | [The workspace UI](../../../../../api/editor/workspace-ui.md) |
+| API ↗ | [The editor](../../../../../api/editor/index.md), [The workspace UI](../../../../../api/editor/workspace-ui.md) |
 
 <p>The undo history, drawn with the widget kit alone: a tool strip with Clear over a <code><a href="../../kit/views/kit-list-view.html">kit::list_view</a></code> in the <code>HISTORY</code> look of a leading Start row (the state before every entry) and the undo stack&#x27;s entries, oldest first, and a footer with the entry count and the bytes the stack holds.</p>
 

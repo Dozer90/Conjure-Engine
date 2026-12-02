@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/kit/record.h` |
-| API ↗ | [The editor](../../../../api/editor/index.md) |
+| API ↗ | [The editor](../../../../api/editor/index.md), [The widget kit](../../../../api/editor/widget-kit.md) |
 
 <p>The frame record: every kit widget submitted in a frame, in submission order, with its kind, ImGui id, key, rectangle, state, the tokens it was drawn with and the text it drew (the source text, never the private glyphs of a ligature). Tests compare it against the mockup&#x27;s geometry; later the AI protocol&#x27;s inspection and an accessibility bridge read it. <code><a href="kit-context/kit-kit-context.html">kit_context</a></code> keeps one and clears it at every <code>begin_frame</code>; clearing keeps the capacity, so steady frames record without allocating.</p>
 

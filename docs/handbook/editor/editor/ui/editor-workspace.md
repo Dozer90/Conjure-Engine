@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/ui/editor_workspace.h` |
-| API ↗ | [The workspace UI](../../../../api/editor/workspace-ui.md) |
+| API ↗ | [The editor](../../../../api/editor/index.md), [The workspace UI](../../../../api/editor/workspace-ui.md) |
 
 <p>The workspace: what the editor window shows.</p>
 

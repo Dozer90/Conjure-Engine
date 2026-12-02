@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/ui/panels/widget_gallery_panel.h` |
-| API ↗ | [The editor](../../../../../api/editor/index.md) |
+| API ↗ | [The editor](../../../../../api/editor/index.md), [The widget kit](../../../../../api/editor/widget-kit.md), [The workspace UI](../../../../../api/editor/workspace-ui.md) |
 
 <p>The Widget gallery: a closed-by-default panel, opened from the Window menu, that shows every widget of the kit in every state the kit derives, in the current theme, so the states the mockup does not draw can be reviewed.</p>
 

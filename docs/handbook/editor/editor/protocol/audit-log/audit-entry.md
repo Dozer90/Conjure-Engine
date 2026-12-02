@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::editor` |
 | Include File Path | `engine/include/conjure/editor/protocol/audit_log.h` |
 | Source File Path | `engine/src/editor/core/protocol/audit_log.cpp` |
-| API ↗ | [Access tokens and the audit log](../../../../../api/editor/access-and-audit.md), [The AI control protocol](../../../../../api/editor/ai-protocol.md) |
+| API ↗ | [Access tokens and the audit log](../../../../../api/editor/access-and-audit.md), [The AI control protocol](../../../../../api/editor/ai-protocol.md), [The editor](../../../../../api/editor/index.md) |
 
 ## Syntax
 

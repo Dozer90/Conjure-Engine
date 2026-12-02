@@ -191,10 +191,14 @@ Start with the overview; it gives the mental model in five sentences and a table
 
 | Page | Covers |
 |---|---|
-| [The editor](editor/index.md) | the two libraries and the executable, the command line, headless and windowed modes, where to go next |
-| [The AI control protocol](editor/ai-protocol.md) | the NDJSON protocol over TCP, stdio and the loopback, requests, responses, events, error codes, the command groups, `editor.schema`, the two tokens (full control, inspect only) and the audit log |
-| [Headless mode and the command model](editor/headless-and-commands.md) | `editor_application`, `editor_options`, `headless_runner` and `--exec`, `command_dispatcher`, undo, play mode, picking, screenshots, `editor_context`, project trust |
-| [The workspace UI](editor/workspace-ui.md) | `editor_layer`, `editor_workspace`, the panels, `editor_panel`, `property_drawer`, gizmos, layouts |
+| [The editor](editor/index.md) | the three libraries (core, widget kit, UI) and the executable, the command line, headless and windowed modes, every editor header and its page, where to go next |
+| [The AI control protocol](editor/ai-protocol.md) | the NDJSON protocol over TCP, stdio and the loopback, requests, responses, events, error codes, the command groups, `editor.schema`, the prefab, theme, preference and layout commands, keeping values from play, `--user-config`, the two tokens (full control, inspect only) and the audit log |
+| [Headless mode and the command model](editor/headless-and-commands.md) | `editor_application` and its startup order, `editor_options`, `headless_runner` and `--exec`, `command_dispatcher`, undo, play mode and play-mode persist, picking, screenshots, `editor_context`, the user's settings and the UI host, project trust |
+| [The workspace UI](editor/workspace-ui.md) | `editor_layer`, `editor_workspace`, the default layout, the menus and dialogs, the start screen, the panels (Scene, Game, Project settings, Persist), `editor_panel`, `property_drawer`, gizmos |
+| [The toolbar and the status bar](editor/toolbar-and-status-bar.md) | `toolbar_panel`, `status_bar`: the fixed bars drawn with the widget kit, their controls, segments and keys |
+| [Themes](editor/themes.md) | `theme`, the `.conjure-theme.json` file, the readability rules, the built-in themes, `theme_library`, `editor.theme.*` |
+| [Fonts and code ligatures](editor/fonts.md) | the editor's fonts, text sizes and the UI scale, the code font's ligatures, `editor.preferences.*` |
+| [The widget kit](editor/widget-kit.md) | tokens, the painter, widgets, containers, popups, icons, `kit_context`, the kit records a module adds |
 
 ## Runtime page
 

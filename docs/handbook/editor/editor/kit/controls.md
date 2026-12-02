@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/kit/controls.h` |
-| API ↗ | [The editor](../../../../api/editor/index.md) |
+| API ↗ | [The editor](../../../../api/editor/index.md), [The widget kit](../../../../api/editor/widget-kit.md), [The workspace UI](../../../../api/editor/workspace-ui.md) |
 
 <p>The kit&#x27;s controls: buttons, icon buttons, toggles, the segmented control, the checkbox, the pin toggle, badges, dots, labels, separators and the dropdown, at the mockup&#x27;s sizes and in its tokens.</p>
 

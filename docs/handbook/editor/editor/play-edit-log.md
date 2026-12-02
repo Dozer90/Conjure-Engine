@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/play_edit_log.h` |
-| API ↗ | [The editor](../../../api/editor/index.md) |
+| API ↗ | [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md) |
 
 <p>Who changed what during play (the Persist table&#x27;s &quot;Changed by&quot; column). While the scene plays or is paused, the dispatcher hands the play controller every scene edit a command makes, with the command&#x27;s origin: the Inspector, a gizmo drag in the Scene view, the editor&#x27;s other UI, or a protocol client. The log keeps, for each place an edit reached (a value inside a component, a whole component, or the entity as a whole), the latest edit&#x27;s origin and what that edit left: the component, every component of an entity a command changed as a whole, or that it removed the entity. A value changed without a command was changed by the running game (its scripts and systems): it no longer holds what the last edit left, or, with no edit, what the snapshot of <code>play.start</code> held; an entity gone without a command removing it last was destroyed by the game. The log names only what it can tell from those, never a guess. Main thread only; the play controller clears it at <code>play.start</code> and <code>play.stop</code>.</p>
 

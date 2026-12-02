@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::editor::ui` |
 | Include File Path | `engine/include/conjure/editor/ui/panels/export_dialog.h` |
 | Source File Path | `engine/src/editor/ui/panels/export_dialog.cpp` |
-| API ↗ | [The workspace UI](../../../../../../api/editor/workspace-ui.md) |
+| API ↗ | [The editor](../../../../../../api/editor/index.md), [The workspace UI](../../../../../../api/editor/workspace-ui.md) |
 
 ## Syntax
 

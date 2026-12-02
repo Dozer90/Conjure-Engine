@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/ui/panels/persist_panel.h` |
-| API ↗ | [The editor](../../../../../api/editor/index.md) |
+| API ↗ | [The editor](../../../../../api/editor/index.md), [The workspace UI](../../../../../api/editor/workspace-ui.md) |
 
 <p>Declarations for <code><a href="persist-panel/ui-persist-panel.html">persist_panel</a>.h</code>.</p>
 

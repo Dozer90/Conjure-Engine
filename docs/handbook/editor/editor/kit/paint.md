@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/kit/paint.h` |
-| API ↗ | [The editor](../../../../api/editor/index.md) |
+| API ↗ | [The editor](../../../../api/editor/index.md), [The widget kit](../../../../api/editor/widget-kit.md) |
 
 <p>Painting with tokens: the painter every kit widget and every module widget draws through, and the text metrics their <code>measure()</code> functions take.</p>
 

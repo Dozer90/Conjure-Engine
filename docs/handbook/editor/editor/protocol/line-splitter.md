@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/protocol/line_splitter.h` |
-| API ↗ | [The AI control protocol](../../../../api/editor/ai-protocol.md) |
+| API ↗ | [The AI control protocol](../../../../api/editor/ai-protocol.md), [The editor](../../../../api/editor/index.md) |
 
 <p>Newline framing: bytes arrive in arbitrary chunks; complete lines come out one at a time with a trailing &#x27;\r&#x27; removed. A single line that grows past the limit without a newline is replaced by an <code>OVERSIZED</code> marker at its position in the stream and sets the overflow flag: the transport answers <code>MESSAGE_TOO_LARGE</code> and disconnects the client; the rest of the oversized line is discarded until the next newline. The limit applies to one line only, never to the complete lines that were framed but not yet taken.</p>
 

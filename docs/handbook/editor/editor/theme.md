@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/theme.h` |
-| API ↗ | [The editor](../../../api/editor/index.md) |
+| API ↗ | [Fonts and code ligatures](../../../api/editor/fonts.md), [The editor](../../../api/editor/index.md), [Themes](../../../api/editor/themes.md) |
 
 <p>A complete <code><a href="theme/theme.html">theme</a></code>: after <code>parse_theme</code> every role holds a value, from the file or from the base.</p>
 

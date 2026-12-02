@@ -148,6 +148,10 @@ nav:
           - Access tokens and the audit log: api/editor/access-and-audit.md
           - Headless mode and the command model: api/editor/headless-and-commands.md
           - The workspace UI: api/editor/workspace-ui.md
+          - The toolbar and the status bar: api/editor/toolbar-and-status-bar.md
+          - Themes: api/editor/themes.md
+          - Fonts and code ligatures: api/editor/fonts.md
+          - The widget kit: api/editor/widget-kit.md
       - Runtime: api/runtime/index.md
       - Glossary: api/glossary.md
   - Engineering handbook:

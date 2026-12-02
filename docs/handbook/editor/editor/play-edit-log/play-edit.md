@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::editor` |
 | Include File Path | `engine/include/conjure/editor/play_edit_log.h` |
 | Source File Path | `engine/src/editor/core/play_edit_log.cpp` |
-| API ↗ | [The editor](../../../../api/editor/index.md) |
+| API ↗ | [Headless mode and the command model](../../../../api/editor/headless-and-commands.md), [The editor](../../../../api/editor/index.md) |
 
 ## Syntax
 

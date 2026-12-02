@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::editor` |
 | Include File Path | `engine/include/conjure/editor/editor_ui_host.h` |
 | Source File Path | `engine/src/editor/core/editor_ui_host.cpp` |
-| API ↗ | [The editor](../../../../api/editor/index.md) |
+| API ↗ | [Headless mode and the command model](../../../../api/editor/headless-and-commands.md), [The editor](../../../../api/editor/index.md) |
 
 ## Syntax
 

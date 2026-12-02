@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/kit/views.h` |
-| API ↗ | [The editor](../../../../api/editor/index.md) |
+| API ↗ | [The editor](../../../../api/editor/index.md), [The widget kit](../../../../api/editor/widget-kit.md) |
 
 <p>The kit&#x27;s data views: the tree view (the hierarchy), the grid view (thumbnails), the list view (the console&#x27;s log lines and the history&#x27;s entries), the table view (the Persist table) and the empty state.</p>
 

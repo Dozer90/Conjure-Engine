@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::editor::kit` |
 | Include File Path | `engine/include/conjure/editor/kit/controls.h` |
 | Source File Path | `engine/src/editor/kit/controls.cpp` |
-| API ↗ | [The editor](../../../../../api/editor/index.md) |
+| API ↗ | [The editor](../../../../../api/editor/index.md), [The widget kit](../../../../../api/editor/widget-kit.md), [The workspace UI](../../../../../api/editor/workspace-ui.md) |
 
 ## Syntax
 

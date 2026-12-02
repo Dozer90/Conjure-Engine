@@ -7,9 +7,9 @@
 
 Every module ships tests, every public header has a test file, and every test is headless and
 deterministic. This chapter documents the machinery that makes that cheap: the test support library under
-`tests/support/include/conjure/testing/`, the shared `main`, CMake registration, the naming and content
-test naming, labels, preconditions and skipping, the header and style
-checks, and how to write and run one test.
+`tests/support/include/conjure/testing/`, the shared `main`, CMake registration, test naming and content, labels,
+preconditions and skipping, the header and style checks, how to write and run one test, the editor's and widget
+kit's tests and goldens, and the benchmarks.
 <!-- doc-content:purpose:end -->
 
 <!-- doc-content:body:start -->
@@ -133,7 +133,8 @@ a self-test in `tests/support/tests/` (`conjure_support_tests`, label `support`)
 
 `tests/support/engine/` builds `conjure_test_support_engine` (`conjure::test_support_engine`; the `_shared`
 twin for `LINK_ENGINE_SHARED` executables) on top of the core library and `conjure::engine`, with the optional
-renderer, physics, audio and scripting libraries when they are compiled. Headers are under
+renderer, physics, audio and scripting libraries when they are compiled. In a tree with ImGui (an editor build) it
+also takes ImGui's include directories and definitions, never its code, for `soft_raster`. Headers are under
 `tests/support/engine/include/conjure/testing/`, self-tests in `tests/support/tests/engine/`
 (`conjure_support_engine_tests`), and `check_style.py --tests-mirror-headers` pairs the two like a module.
 
@@ -144,7 +145,8 @@ renderer, physics, audio and scripting libraries when they are compiled. Headers
 | `conjure/testing/world_builder.h` | `spawn_many`, `spawn_hierarchy(scene, hierarchy_shape)`, `hierarchy_entity_count`, `spawn_box_body`, `spawn_script_entity`, `mark_dirty_fraction` | populating a world or scene with 10,000 entities in one call |
 | `conjure/testing/protocol_client.h` | `protocol_channel`, `scripted_protocol_channel`, `protocol_client`: `send(command, args)`, `send_raw`, `receive`, `events()`, `response_ok`, `error_code_of` | driving the editor protocol from a test without sockets |
 | `conjure/testing/golden_image.h` | `golden_options`, `golden_result`, `golden_image::render_headless`, `compare`, `compare_images`, `make_diff`, `reference_path`, `output_directory` | the golden-image scenarios behind `CONJURE_TEST_GOLDEN_IMAGES` (`render_offscreen` waits for off-screen rendering); the default limits let up to 0.5 % of the pixels be wholly wrong (a 33x33 block at 640x360), so review the reference images of a PR, which is the guard against a small missing object |
-| `conjure/testing/log_category.h` | `LOG_TEST_ENGINE` | the library's own messages |
+| `conjure/testing/soft_raster.h` | `soft_raster` (`add_texture`, `clear`, `draw`, `pixels`, `pixel`, `width`, `height`, `pixel_hash`, `to_image`, `write_png`), `raster_texture`, `raster_stats` (`outOfRangeTriangles` among its counters) | rasterising ImGui's `ImDrawData` on the CPU into the same bytes on every compiler and platform (integer pipeline after one rounding to 8 sub-pixel bits, top-left fill rule, the renderer backend's scissor arithmetic), for the [widget kit goldens](#widget-kit-goldens) and the painter's pixel-coverage cases; built only in a tree with ImGui, and the header itself includes no ImGui |
+| `conjure/testing/log_category.h` | `LOG_TESTING` | the library's own messages |
 
 > [!WARNING]
 > `memory_guard` sees doctest's own bookkeeping. Create the guard after the `SUBCASE` selection (or call
@@ -173,7 +175,7 @@ option exits with code 3.
 | `--conjure-seed=N` (decimal or `0x` hex) | `CONJURE_TEST_SEED` | `0x5EED` | seeds `core::random::default_engine()`; read back through `environment().seed` |
 | `--conjure-threads=N` (<= 1024) | `CONJURE_TEST_THREADS` | `clamp(hardware_concurrency(), 2, 8)` | `environment().jobThreadCount`; `0` runs every job inline |
 | `--conjure-isolated` | `CONJURE_TEST_ISOLATED` | off (CTest passes it) | unmet preconditions exit 77 instead of returning |
-| `--conjure-update-golden` | `CONJURE_TEST_UPDATE_GOLDEN` | off | golden tests of overwrite their references |
+| `--conjure-update-golden` | `CONJURE_TEST_UPDATE_GOLDEN` | off | tests that keep a reference overwrite it: the GPU golden images, the [widget kit goldens](#widget-kit-goldens), the protocol dump `docs/generated/editor_protocol.json` and the scene round-trip fixture |
 | `--conjure-continue-on-assert` | `CONJURE_TEST_CONTINUE_ON_ASSERT` | off | an unexpected assert on the test thread fails the case and continues instead of aborting |
 | - | `CONJURE_TEST_WINDOW=1` | off | `precondition::REAL_WINDOW` holds; never in CI |
 | - | `CONJURE_TEST_DOWNLOADED_ASSET_ROOT` | compile definition | the one variable that overrides a compiled-in path, for testing the precondition itself |
@@ -196,7 +198,7 @@ turns into *Not Run*; in a direct run it emits a doctest `MESSAGE` and returns f
 | `DOTNET_RUNTIME` | the probe the scripting, bindings and engine support libraries install finds the managed SDK this tree built (`Conjure.Managed.dll` under the `CONJURE_TEST_MANAGED_DIR` definition) and a .NET 8 runtime; guards every `[dotnet]` and `[scripting]` case. The runtime tests install their own probe (`tests/runtime/runtime_test_support.cpp`): the managed SDK in `managed/` next to `conjure_runtime`, `Conjure.TestScripts` v1 and a .NET runtime; their `[dotnet]` case is compiled only where `CONJURE_RUNTIME_TEST_HAS_DOTNET` is 1 |
 | `LOOPBACK_TCP` | the probe `tests/editor/editor_test_support.cpp` installs can open and connect a loopback socket; guards the TCP transport cases |
 
-The default test presets exclude the labels `benchmark|golden|downloaded|slow|process`, so a fresh clone
+The default test presets exclude the labels `benchmark|golden|kit_visual|downloaded|slow|process`, so a fresh clone
 without network is green. `tools/ctest_check_skips.py` reads the JUnit reports of a job's
 `ctest` runs (`--junit`, repeatable) and the labels from `ctest --show-only=json-v1` and fails on any *Not Run*
 whose labels are not in `CONJURE_TEST_ALLOWED_SKIPS` (or `--allow-label`) and whose name carries no `--allow-tag`
@@ -321,9 +323,14 @@ leak; an unexpected `CONJURE_ASSERT` prints its source location and aborts the p
   (enumerators or constants named `ERROR`, `DELETE`, `IN`, `min`,...), `enum-class` (plain enums only for
   `*_flags`), `include-order` (own module, other Conjure, third-party, standard library, blank line between
   groups, quotes for Conjure headers), `third-party-include` (public headers), `doctest-include`,
-  `test-case-name`, `forbidden-in-tests`, `thread-outside-jobs` (non-test code: no `std::thread` / `std::jthread`
-  outside the two `core/jobs` folders, `std::async` and the raw OS thread calls nowhere), `file-name`
-  (snake_case) and `tests-mirror-headers`. Exit code 0 clean, 1 findings, 2 usage error.
+  `third-party-include-in-test`, `test-case-name`, `forbidden-in-tests`, `thread-outside-jobs` (non-test code: no
+  `std::thread` / `std::jthread` outside the two `core/jobs` folders, `std::async` and the raw OS thread calls
+  nowhere), `lifecycle-spelling` (initialise, finalise and their forms in identifiers), `file-name` (snake_case),
+  `kit-only` (no editor source under `engine/include/conjure/editor/`, `engine/src/editor/` or `editor/` reaches
+  ImGui, by an include, an include chain or an ImGui name, unless `kit_only_exceptions` in
+  `tools/style_exceptions.json` lists it with its reason) and `tests-mirror-headers`. The include rules and
+  `kit-only` take no directive from comments, string literals or the text of a raw string literal. Exit code 0
+  clean, 1 findings, 2 usage error. `style.check` and `style.check_tool` also carry the label `kit_conformance`.
 - **Export check.** `python tools/check_exports.py [module ...]` (every module by default or with `--all`; name
   modules to check only those) reports public classes with out-of-line members, namespace-scope prototypes and
   `extern` variables that lack `CONJURE_API`; output `path:line: kind:
@@ -354,8 +361,10 @@ leak; an unexpected `CONJURE_ASSERT` prints its source location and aborts the p
 | `unit`, `<module>` | every entry from `conjure_add_test_module()` (`core_math`, `support`,...) | run |
 | extra `LABELS` | e.g. `support` on the self-tests | run |
 | `style` | `style.check`, `style.check_tool`; also the `exports.*` entries (labels `exports;style`, section 9) | run |
-| `build` | `build.abi_identity_non_ascii_path` (the ABI identity script over a non-ASCII path), `build.managed_project_references` (the managed `<ProjectReference>` parser through the source-tree check), the configure probes `build.missing_engine_module_fails_configure`, `build.missing_core_area_fails_configure`, `build.missing_test_module_fails_configure`, `build.missing_core_test_area_fails_configure`, `build.missing_benchmarks_fail_configure`, `build.missing_integration_fails_configure` (a listed directory without its CMakeLists.txt stops the configure) and `build.development_links_without_incremental` (Development links with /INCREMENTAL:NO); the fourteen notices probes of `cmake/ConjureNotices.cmake` (`notices.configure_*`, `notices.*_fails_configure`, `notices.host_files_without_flag_fail_configure`, `notices.ship_places_and_restores_the_file`); `runtime.msvc_runtime_folder_rules` (labels `runtime;build`: which Visual C++ redistributable folder a Distribution build ships, probed over fake folders on every platform) | run |
-| `tools` | `build.driver_tool`, `build.prune_tool`, `test_assets.downloader_tool`, `native_api.generator_tool`, `runtime.check_distribution_symbols_tool` (labels `runtime;tools`): the tool self-tests; `build.driver_tool` and `build.prune_tool` are not under `build` | run |
+| `kit_conformance` | the widget kit's conformance suite: the editor cases tagged `[kit_conformance]` or `[kit_visual]`, plus `style.check` and `style.check_tool` ([Editor and widget kit tests](#editor-and-widget-kit-tests)) | run, except the `kit_visual` cases among them |
+| `kit_visual` | the widget kit's goldens, the editor cases tagged `[kit_visual]` (timeout 600 s; [Widget kit goldens](#widget-kit-goldens)) | excluded by every test preset; pull-request CI runs them on its Windows legs |
+| `build` | `editor.kit_labels` (the kit's labels checked against their tags in the build tree), `build.abi_identity_non_ascii_path` (the ABI identity script over a non-ASCII path), `build.managed_project_references` (the managed `<ProjectReference>` parser through the source-tree check), the configure probes `build.missing_engine_module_fails_configure`, `build.missing_core_area_fails_configure`, `build.missing_test_module_fails_configure`, `build.missing_core_test_area_fails_configure`, `build.missing_benchmarks_fail_configure`, `build.missing_integration_fails_configure` (a listed directory without its CMakeLists.txt stops the configure) and `build.development_links_without_incremental` (Development links with /INCREMENTAL:NO); the fourteen notices probes of `cmake/ConjureNotices.cmake` (`notices.configure_*`, `notices.*_fails_configure`, `notices.host_files_without_flag_fail_configure`, `notices.ship_places_and_restores_the_file`); `runtime.msvc_runtime_folder_rules` (labels `runtime;build`: which Visual C++ redistributable folder a Distribution build ships, probed over fake folders on every platform) | run |
+| `tools` | `build.driver_tool`, `build.prune_tool`, `test_assets.downloader_tool`, `native_api.generator_tool`, `kit.triptych_tool`, `runtime.check_distribution_symbols_tool` (labels `runtime;tools`): the tool self-tests; `build.driver_tool` and `build.prune_tool` are not under `build` | run |
 | `third_party` | the libjxl pin probes `third_party.jxl_*` (also labelled `build`), listed in [JPEG XL](../project-reference/third-party-dependencies/jpeg-xl.md#5-checks) | run |
 | `managed` | `conjure_managed_sources_match.<name>` and `conjure_managed_source_tree_clean.<name>`, registered per managed project by `cmake/ConjureManaged.cmake` | run |
 | `docs` | `docs.check`, `docs.check_tool`, `docs.driver_tool`, `docs.regeneration_tool`, `docs.generated_up_to_date` | run |
@@ -363,7 +372,7 @@ leak; an unexpected `CONJURE_ASSERT` prints its source location and aborts the p
 | `integration`, `engine`, `bindings`, `editor`, `runtime`, `benchmarks` | the suites (`benchmarks` is the harness self-test, not the scenarios) | run |
 | `dotnet` | cases that start the real CLR (`tests/scripting`, `tests/bindings`, the `[scripting]` integration scenarios, the scripting benchmarks) | run; *Not Run* without the SDK |
 | `benchmark` | one entry per scenario of `conjure_benchmarks` (`benchmark.<module>.<scenario>`, plus the module label) | excluded; nightly `benchmarks-ci-class` |
-| `golden`, `downloaded`, `slow`, `process` | golden images, downloaded fixtures, > 1 s cases, tests that spawn an executable (`tests/runtime`, `test_editor_process`, the export round trip) | excluded; `nightly-test` excludes only `benchmark`; CI runs `downloaded|process` in a second step |
+| `golden`, `downloaded`, `slow`, `process` | GPU golden images, downloaded fixtures, > 1 s cases, tests that spawn an executable (`tests/runtime`, `test_editor_process`, the export round trip) | excluded; `nightly-test` excludes only `benchmark` and `kit_visual`; CI runs `downloaded|process` in a second step |
 
 Filter with `ctest -L <label>` or `python tools/build.py --test -L <label>`; `-R` filters by entry name.
 
@@ -372,25 +381,172 @@ Filter with `ctest -L <label>` or `python tools/build.py --test -L <label>`; `-R
 > exit 77 when their precondition (section 6) does not hold, so a default run reports them as *Not Run* rather
 > than skipping them silently.
 
+## Editor and widget kit tests
+
+`tests/editor/CMakeLists.txt` builds one executable, `conjure_editor_tests` (labels `unit;editor`, timeout 300 s).
+Its folders follow the editor's include tree, so `check_style.py --tests-mirror-headers` finds each header's file in
+the header's own sub-directory:
+
+| Folder | Holds | Built when |
+|---|---|---|
+| `tests/editor/` | one `test_<header>.cpp` per public header of `conjure/editor/`, the topic files (command catalogue fixtures, `editor.batch`, the per-area command files, protocol robustness, the loopback session, the headless runner, the Grid Sweeper command file) and `editor_test_support.{h,cpp}` | `conjure::editor_core` exists |
+| `tests/editor/protocol/` | the headers of `conjure/editor/protocol/` | always, with the folder above |
+| `tests/editor/ui/`, `tests/editor/ui/panels/` | the headers of `conjure/editor/ui/` and its panels, and the UI test support (`draw_test_support`, `font_test_support`, `module_test_support`, `panel_test_support`, `picture_test_support`) | `conjure::editor_ui` exists |
+| `tests/editor/kit/` | one `test_<header>.cpp` per public header of `conjure/editor/kit/`, plus `test_shaded_line.cpp` and `test_typography.cpp` for two of the kit's private headers | `conjure::editor_kit` exists |
+| `tests/editor/kit/support/` | `kit_test_support.{h,cpp}`: a headless kit frame, the probe of the kit's stock-item counter, draw probes | as above |
+| `tests/editor/kit/text/` | the typography's private `text/` headers: the font loader, the OpenType reader, the GSUB reader, the code ligatures over a hand-built font and over the bundled Fira Code, the ligature atlas and the shaped-run cache | as above |
+| `tests/editor/kit/golden/` | the kit goldens and their Grid Sweeper fixture ([Widget kit goldens](#widget-kit-goldens)) | the kit and the UI exist |
+| `tests/editor/data/` | `commands/` (command files), `protocol_corpus/`, `kit_mockup/` (the structural layout references, `layout_<theme>.json`) and `kit_golden/` (the golden references) | data, never built |
+
+The UI and kit cases run headless over the null backends. They draw into an ImGui frame without a renderer backend
+(`conjure/editor/ui/imgui_frame_scope.h`), click widgets by id (`ImGui::ActivateItemByID`, through
+`panel_test_support`'s `activate` or the kit's frame record), press keys and type through `ImGuiIO`, and move the
+pointer with `imgui_frame_scope::set_mouse`. The painter's coverage cases rasterise its draw lists with `soft_raster`,
+so the executable links `conjure::test_support_engine` when the kit is built. The text cases read the fonts the
+build installed next to the executable (`bin/fonts/`), as the editor finds them, so a file the font loader or the
+code ligatures would refuse fails a test.
+
+### Conformance
+
+The widget kit's conformance suite carries the label `kit_conformance`, so `ctest -L kit_conformance` runs it alone.
+It holds:
+
+- the cases whose name carries `[kit_conformance]`: per widget family and per panel, no canary ink and no stock ImGui
+  item, idle and while editing; the stock colour table; the reverse pass, in which every PRIMITIVE colour of that
+  table shows somewhere the editor draws; and the structural comparison of the Grid Sweeper default layout with
+  `tests/editor/data/kit_mockup/layout_<theme>.json` in six themes;
+- the `[kit_visual]` goldens (below);
+- `style.check` and `style.check_tool`, which hold the editor's sources to the `kit-only` include rule.
+
+Doctest's discovery registers every case of an executable with the same labels, so `tests/editor/CMakeLists.txt`
+writes a file of label rules that CTest reads after discovery (`conjure_editor_tests_tag_labels.cmake`, a
+`TEST_INCLUDE_FILES` entry). It gives every case whose name carries `[kit_conformance]`, `[kit_visual]`, `[process]`,
+`[slow]` or `[dotnet][slow]` its labels.
+
+`editor.kit_labels` (label `build`, registered when the kit, the UI and the renderer are built) holds those labels to
+their tags. It runs `tests/editor/check_kit_labels.cmake`, which lists what each selection finds in the build tree:
+`-L golden` must find no editor case, `-L kit_visual` exactly the `[kit_visual]` cases, `-L kit_conformance`
+exactly the tagged cases and the two style entries, and the filters of the `base-test` and `nightly-test` presets
+must leave every `[kit_visual]` case out.
+
+## Widget kit goldens
+
+The widget kit's goldens are CPU renders of editor frames compared with committed reference images. They need no GPU:
+`soft_raster` rasterises ImGui's draw data in an integer pipeline, so the same draw data gives the same bytes on every
+compiler, optimisation level and platform. They are not the GPU golden images of `CONJURE_TEST_GOLDEN_IMAGES`, and
+their labels, `kit_visual` and `kit_conformance`, hold no `golden`, so the nightly GPU jobs' `ctest -L golden` (a
+regular expression) never selects them.
+
+`tests/editor/kit/golden/test_kit_golden.cpp` draws, headless, with the bundled fonts, in the six built-in themes at
+100 % and 150 % UI scale:
+
+- every section of the Widget gallery, each cropped to its content;
+- the default layout over the Grid Sweeper fixture of the structural comparison (`grid_sweeper_layout.{h,cpp}`), at
+  the editor's client area times the scale.
+
+### References
+
+A reference is `tests/editor/data/kit_golden/<name>/<variant>.jxl`. `<name>` is `layout` or `gallery/<section>`, and
+`<variant>` is `<theme>_<percent>`, for example `gallery/buttons/autumn_150.jxl` or `layout/deep_ocean_150.jxl`. The
+files are lossless JPEG XL tagged sRGB, the repository's image format, in an ordinary folder outside Git LFS. The
+renderer's codec (`conjure/renderer/jpeg_xl.h`) reads and writes them. The cases that compare references therefore
+compile with the renderer module only; the harness and the Grid Sweeper fixture, which `ui/test_default_layout.cpp`
+shares, build without it.
+
+The comparison uses the kit's own limits, `kit_test::KIT_LIMITS` (`kit/golden/kit_golden.h`):
+
+| Limit | Value |
+|---|---|
+| A pixel mismatches when a channel differs by more than | 3 |
+| Mismatched pixels allowed | 64 |
+| Largest 8-connected cluster of mismatched pixels | 8 |
+| Mean absolute error over the colour channels, at most | 0.25 |
+
+A CPU rasteriser has no rasteriser noise to absorb, so these limits are far stricter than the GPU goldens' (whose
+defaults let four missing 16 px icons pass). Only scattered pixels may differ: ImGui's approximate reciprocal square
+root in its anti-aliased edges and libm differ between processors. A missing icon or border fails, and so does a
+change of a whole fill within the channel tolerance.
+
+What differs between runs or builds by design is masked before the comparison with a fixed two-grey hatch
+(`kit_test::mask_area`), which the reference holds as well: each console line's local time, the status bar right of
+its leading segments (the build's configuration and the frame rate), and the CPU time of the Scene view's stats chip.
+
+### Running and reading failures
+
+```bash
+ctest --test-dir build/<preset> -L kit_visual --output-on-failure
+build/<preset>/bin/conjure_editor_tests -tc="*[kit_visual]*"
+```
+
+Every test preset leaves `kit_visual` out by name; pull-request CI runs it in a step of its own on the Windows legs
+([Continuous Integration](continuous-integration.md#3-steps-of-every-job)). The cases have a 600 s timeout.
+
+A failing comparison writes two PNG files under
+`build/<preset>/test_output/conjure_editor_tests/kit_golden/<name>/<variant>/`: `actual.png`, the render, and
+`diff.png`, the difference magnified eight times. They stay PNG so that any image viewer opens them. A missing or
+unreadable reference fails and writes `actual.png` alone. Every comparison first removes the failure images an
+earlier run left in its folder, and a passing comparison writes none.
+
+### Regenerating the references
+
+```bash
+build/<preset>/bin/conjure_editor_tests -tc="*[kit_visual]*" --conjure-update-golden
+```
+
+In update mode a reference is rewritten whenever its pixels differ at all from the render, even where the limits
+would pass, so an intended change shows in the pull request's images; a reference equal to the render is left
+untouched, and the check passes once the write succeeds. References are encoded at `kit_test::REFERENCE_EFFORT`, 7,
+libjxl's default effort, on the test's job system; the bytes are the same with or without worker threads, and a
+lossless file holds the same pixels at every effort. There is no other step.
+
+> [!IMPORTANT]
+> Review every rewritten reference before committing it. Update mode accepts any change, so the images in the pull
+> request are the only guard against an unintended one.
+
+### Review triptychs
+
+A layout run also leaves, under `build/<preset>/test_output/conjure_editor_tests/kit_golden/`, what
+`tools/kit_triptych.py` reads:
+
+| File | Content |
+|---|---|
+| `layout/<variant>/render.png` | the layout's render, masked, as it was compared with its reference |
+| `layout/<variant>/text_mask.png` | where the same frame drew text, white on black, with the masked areas added |
+| `mockup/<theme>.png` | the approved editor mockup's render in that theme (`docs/assets/editor_mockup/<theme>.jxl`), decoded |
+
+The tool uses Python's standard library alone, which cannot decode JPEG XL, so it reads these PNG files and refuses a
+`.jxl` file with that advice:
+
+```bash
+python tools/kit_triptych.py --build-dir build/<preset> --out-dir <folder>
+python tools/kit_triptych.py --render <render.png> --mockup <mockup.png> --text-mask <text_mask.png> --out <file.png>
+```
+
+`--build-dir` makes one `triptych_<variant>.png` per layout reference and `triptych_stats.txt`, and fails, naming the
+run to make, when the render or the mockup render is missing. Each triptych puts side by side the mockup render
+(cropped below its title row and resampled by area to the render's size), the kit's render, and their CIEDE2000
+difference with the text hatched in blue. The statistics give the share of pixels past each difference threshold
+outside the hatching, per region of the layout. The triptych is for review and is not a gate; the goldens are.
+`kit.triptych_tool` (label `tools`) is the tool's self-test.
+
 <a id="11-benchmarks"></a>
 
 ## Benchmarks
 
-`tests/benchmarks/` (`CONJURE_BUILD_BENCHMARKS`, ON) holds the harness of and
-7.1: the library `conjure::bench_harness` (`conjure/bench/benchmark.h`: `CONJURE_BENCHMARK(name)`,
-`bench_context::measure`, fixed warm-up and measured iterations, min / p50 / p95 / p99 and the exact
-allocation count of the worst iteration; `conjure/bench/bench_runner.h`: the command line, thresholds, JSON
-output and exit codes), the executable `conjure_benchmarks` with one scenario file per module (`bench_core`,
-`bench_ecs`, `bench_scene`, `bench_assets`, `bench_physics`, `bench_render_null_frame`,
-`bench_scripts_update_phase`, `bench_full_frame_10k`), `thresholds.json`
-with the `desktop` and `ci` machine classes (`ci` is 3x looser), and the self-tests
-`conjure_benchmarks_tests` (label `benchmarks`). Every
-scenario is one CTest entry `benchmark.<module>.<scenario>` under the label `benchmark` (plus the module name;
-the scripting scenarios add `scripting` and `dotnet`), excluded from the default presets. Thresholds are
-enforced in Development and Distribution and only reported in Debug; `--enforce` / `--no-enforce` override. A
-scenario that returns without `measure()` or `skip()`, or that calls `bench_context::fail`, is `FAILED` with a
-reason rather than passing over zero samples. `--threads` means what `jobs_settings.workerCount` means: `0`
-is inline jobs (the determinism tests' mode), `auto` (default) is `hardware_concurrency - 1` clamped to 1..16.
+`tests/benchmarks/` (`CONJURE_BUILD_BENCHMARKS`, ON) holds the benchmark harness: the library `conjure::bench_harness`
+(`conjure/bench/benchmark.h`: `CONJURE_BENCHMARK(name)`, `bench_context::measure`, fixed warm-up and measured
+iterations, min / p50 / p95 / p99 and the exact allocation count of the worst iteration; `conjure/bench/bench_runner.h`:
+the command line, thresholds, JSON output and exit codes), the executable `conjure_benchmarks` with one scenario file
+per module (`bench_core`, `bench_ecs`, `bench_scene`, `bench_assets`, `bench_physics`, `bench_render_null_frame`,
+`bench_render_extract`, `bench_scripts_update_phase`, `bench_bindings_spawn`, `bench_full_frame_10k`, and `bench_editor`
+in a tree with the editor), `thresholds.json` with the `desktop` and `ci` machine classes (`ci` is 3x looser), and the
+self-tests `conjure_benchmarks_tests` (label `benchmarks`). Every scenario is one CTest entry
+`benchmark.<module>.<scenario>` under the label `benchmark` (plus the module name; the scripting scenarios add
+`scripting` and `dotnet`), excluded from the default presets. Thresholds are enforced in Development and Distribution
+and only reported in Debug; `--enforce` / `--no-enforce` override. A scenario that returns without `measure()` or
+`skip()`, or that calls `bench_context::fail`, is `FAILED` with a reason rather than passing over zero samples.
+`--threads` means what `jobs_settings.workerCount` means: `0` is inline jobs (the determinism tests' mode), `auto`
+(default) is `hardware_concurrency - 1` clamped to 1..16.
 
 ```
 python tools/build.py --preset windows-msvc-dev --build-dir build/bench --target conjure_benchmarks --test -L benchmark
@@ -402,6 +558,25 @@ build/bench/bin/conjure_benchmarks --filter "ecs.*" --threads 0
 `tests/benchmarks/README.md` documents the layout, the command line and how to add a scenario. The nightly
 `benchmarks-ci-class` job runs the executable with `--class ci --enforce` and publishes the table. Allocation-free
 steady state is still asserted in unit tests as well (`CONJURE_CHECK_NO_ALLOCATIONS`, `job_system::stats().poolGrowths`).
+
+### Editor frame budgets
+
+`bench_editor.cpp` holds the widget kit's frame budgets. It is compiled and its scenarios registered only when the
+build has the editor's UI (`conjure::editor_ui`), so never in Distribution. Each scenario measures a headless editor
+(null platform, RHI and audio; scripting on the null host) over a scratch project, drawn by the editor's own UI code
+in an ImGui frame without a renderer backend, with the bundled fonts the build installs, in Midnight at 100 %.
+
+| Scenario | What one iteration is | Desktop / ci p50 | Allocations | Fails when a measured frame |
+|---|---|---|---|---|
+| `editor.default_layout_frame` | one UI frame of the editor layer (its update, the ImGui frame with the workspace, `Render`, the frame end): the default layout in the 1600 x 867 client area at the Grid Sweeper fixture's paused moment | 1.00 / 3.00 ms | not gated | drew no vertices, or more than `DEFAULT_LAYOUT_VERTEX_LIMIT`: 1.3 times the 14,930 the kit's frame drew when the gate was set (19,409) |
+| `editor.hierarchy_frame_10k`, `editor.hierarchy_frame_100k` | one steady frame of the Hierarchy alone in its 262 x 538 column over 10,000 or 100,000 root entities | 0.15 / 0.45 ms | 0 | drew no row, or more rows than its view holds |
+| `editor.hierarchy_rebuild_100k` | the same tree with one structural change a frame, so every frame rebuilds the rows | none: `thresholds.json` has no entry, so the row is `UNTHRESHOLDED`, which an enforced run (Development, Distribution, `--enforce`) counts as a failure | not gated | did not rebuild, or drew no row |
+| `editor.console_frame` | one steady frame of the Console in its 653 x 236 dock over 10,000 lines of code text, whose shaped runs are cached | 0.15 / 0.45 ms | 0 | drew no line or more than the dock holds, or Fira Code's ligatures are off |
+| `editor.console_scroll_ligatures` | the same console scrolled by one view a frame, so every line it shows runs the ligature pass | 0.50 / 1.50 ms | not gated | as the console above, or shaped no run |
+
+The items of `editor.default_layout_frame` are the most vertices a measured frame drew. The checks of what a frame drew
+apply to the measured frames, not the warm-up's. `tests/benchmarks/README.md` records the measured figures and the
+reasons for each budget.
 
 ## Related
 

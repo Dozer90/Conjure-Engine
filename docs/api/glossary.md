@@ -9,6 +9,7 @@ alphabetical; engine type names are in code spans.
 | Term | Meaning | Where |
 |---|---|---|
 | ABI signature / ABI check | The record a module's `conjure_module_describe()` returns (compiler, standard library, configuration, architecture, runtime flags, engine version, header hash); `compare_abi` must match the host field for field or the load fails with `ABI_MISMATCH` | [Loading and managing modules](modules/loading-and-managing.md) |
+| Agent (editor) | A program that drives the editor over the AI control protocol, through its TCP port or standard input and output. A client that must present a token (every TCP client, and a stdio client when a token was set) counts as an agent once its `session.hello` carried a valid one. The status bar shows "Connected" and counts the agents, and `editor.state` reports them as `agents`; the editor's own AI session panel and other in-process loopback clients are not agents | [The toolbar and the status bar](editor/toolbar-and-status-bar.md), [The AI control protocol](editor/ai-protocol.md#the-wire) |
 | Alignment | The address multiple a block of memory must start at; a power of two. Allocators take it as a parameter, `align_up()` rounds sizes to it | [Memory](core/memory.md) |
 | Archetype | The set of component types an entity carries; every entity belongs to exactly one, and entities of one archetype are stored together in chunks | [Entities, components and systems](ecs/index.md), [Archives and serialisation](ecs/archives-and-serialization.md) |
 | Arena | A bump allocator: allocations are cheap and never freed one by one; `reset()` recycles everything at once | [Memory](core/memory.md) |
@@ -32,6 +33,7 @@ alphabetical; engine type names are in code spans.
 | Clip | The samples of one sound, held in memory (`PCM`) or decoded while playing (`STREAMED`) | [Clips and decoding](audio/clips-and-decoding.md) |
 | Closure (assets) | The set of assets a pack ships: the requested roots plus everything they depend on | [Cooking, caches and packs](assets/cooking-and-packs.md) |
 | Coalesced resize | One `framebuffer_resized_event` per pump, the last size of the batch, however many times the window changed | [Windows and events](platform/windows-and-events.md) |
+| Colour role | One of the 30 named meanings a theme gives a colour (`panel`, `text`, `accent`, `play`, `persist`, ...), five of which a theme file may leave out; the editor maps the roles onto every widget it draws, so a theme recolours meanings and cannot restyle a single widget | [Themes](editor/themes.md) |
 | Command buffer / flush | Structural changes (create, destroy, add, remove) recorded while the world is locked and applied together at `flush` | [Command buffers and observers](ecs/command-buffers-and-observers.md) |
 | Component / Tag component | A plain struct of data attached to an entity, declared with `CONJURE_COMPONENT`; a tag is an empty component that only marks an entity | [Entities and components](ecs/entities-and-components.md) |
 | Component id / component mask | The dense id a component type gets when registered, and the bit set of ids that describes an archetype or a query | [Entities and components](ecs/entities-and-components.md) |
@@ -87,6 +89,7 @@ alphabetical; engine type names are in code spans.
 | Pack / `content.cpak` / `manifest.json` | The exported game's content: one pack file with its manifest, read by the runtime instead of the cache | [Cooking, caches and packs](assets/cooking-and-packs.md) |
 | Payload / publish | The loaded object behind an asset and the atomic pointer swap that makes a new one visible to every reference | [Referencing and loading assets](assets/referencing-and-loading.md) |
 | Phase / stage | A phase is one step of the frame (`FRAME_BEGIN`... `FRAME_END`); within a phase the scheduler packs systems that do not conflict into stages that run in parallel | [Queries, views and systems](ecs/queries-views-and-systems.md) |
+| Pin (Persist) | A mark made during play on a value, a component, or an entity, so that `play.stop` keeps its play-time state instead of discarding it. The Inspector's pin toggles and the `play.persist` command make pins; the toolbar's Persist pill, the status bar, and the Persist panel count and list them | [Persist in the workspace](editor/workspace-ui.md#persist-in-the-workspace), [Keeping values from play](editor/ai-protocol.md#keeping-values-from-play) |
 | Pool allocator | Fixed-size blocks carved from slabs, freed individually; for many objects of one type | [Memory](core/memory.md) |
 | Priming | `voice_state::PRIMING`: a voice that has started but is waiting for its first streamed chunk or for a stolen slot to fade out | [Playing sounds](audio/playing-sounds.md) |
 | Probe run | In an open-addressing hash table, the consecutive occupied slots a lookup walks from a key's home bucket | [Containers](core/containers.md) |
@@ -118,9 +121,13 @@ alphabetical; engine type names are in code spans.
 | Swapchain / back buffer | The images a window shows; you render into the current back buffer and `present()` it | [Devices and swapchains](rhi/devices-and-swapchains.md) |
 | System | A function the scheduler runs once per frame over every entity matching its query, in a declared phase | [Queries, views and systems](ecs/queries-views-and-systems.md) |
 | Terminal state (assets) | `LOADED` or `FAILED`: a load that will not change again until something reloads it | [Referencing and loading assets](assets/referencing-and-loading.md) |
+| Theme | The look of the editor as data: colour roles, chrome fills, fonts and metrics in a `.conjure-theme.json` file. The six built-in themes are read-only; user themes live in the `themes` folder of the user configuration folder, and each user chooses the active one | [Themes](editor/themes.md) |
+| Token (widget kit) | A name a widget kit widget draws with instead of a value: a colour token (a theme's colour role, a state derived from the roles, or a fixed constant), a metric (a size in pixels at 100 %), a type role, or a fill token (a chrome fill). `make_token_set` resolves every token of one theme at one scale | [The widget kit](editor/widget-kit.md#tokens) |
 | Tracked allocation | A heap block obtained through `tracked_allocate`, counted in the process-wide counters and released with `tracked_free` | [Memory](core/memory.md) |
 | Transparent comparator | A comparator such as `std::less<>` that lets a `flat_map<std::string, V>` be searched with a `std::string_view` | [Containers](core/containers.md) |
 | Trivially destructible | A type whose destructor does nothing, which is what arenas and the frame allocator require of the objects they hold | [Memory](core/memory.md) |
+| Type role | One of the ten text styles of the editor's widget kit (`CAPTION`, `BODY`, `MONO`, ...): a face (the theme's UI or code font), a weight, and a size. Colour is always a separate token | [The widget kit](editor/widget-kit.md#tokens), [Fonts and code ligatures](editor/fonts.md#sizes-and-the-ui-scale) |
+| UI scale | The factor every widget kit size and text size is multiplied by: the user's `uiScale` setting (100 % by default) times the OS scale of the monitor under the window, over the rasteriser density | [Fonts and code ligatures](editor/fonts.md#sizes-and-the-ui-scale) |
 | Unload policy | `REFUSE_IF_IN_USE` fails an unload while something depends on the module; `REMOVE_INSTANCES` strips what it registered | [Loading and managing modules](modules/loading-and-managing.md) |
 | `unresolved_components` | Component names in an archive or JSON that no registered type matches; reported, not silently dropped | [Archives and serialisation](ecs/archives-and-serialization.md) |
 | `uuid` | A 128-bit identifier that stays stable across sessions and machines; used for assets and prefabs | [Data types](core/data-types.md), [Assets](assets/index.md) |
@@ -128,6 +135,7 @@ alphabetical; engine type names are in code spans.
 | Version (ECS) | The world's monotonic counter stamped on a chunk column when it is written; what `changed<T>` compares against | [Queries, views and systems](ecs/queries-views-and-systems.md) |
 | Voice | One playing instance of a clip, addressed by a `voice_id` | [Playing sounds](audio/playing-sounds.md) |
 | Voice stealing / priority | When every voice is busy, the lowest-priority voice is faded out and reused for the new sound | [Playing sounds](audio/playing-sounds.md) |
+| Widget kit | The library every editor panel, and every panel a module adds, is drawn with: widgets that name tokens instead of colours and sizes, paint through a painter, and are a pure `measure()` plus a `draw()`, so every panel follows the theme | [The widget kit](editor/widget-kit.md) |
 | Windowed fullscreen | A borderless window covering the monitor at the desktop resolution, switched without a mode change | [Windows and events](platform/windows-and-events.md) |
 | `world_hash` | A deterministic hash of a whole world, used to prove two runs produced the same state | [Command buffers and observers](ecs/command-buffers-and-observers.md) |
 <!-- doc-content:purpose:end -->

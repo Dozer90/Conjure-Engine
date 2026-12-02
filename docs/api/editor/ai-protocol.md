@@ -41,6 +41,9 @@ Usage and complete examples are described in the reference sections below.
 | Address an entity | by guid string, by hierarchy path `"Board/Cell_3"`, or by unique name |
 | Address a field | `transform.position.x`, `script.scripts[0].fields.mine`, `camera.cameraData.projection` |
 | Connect from a C++ test without sockets | `loopback_transport` added through `protocol_server::add_transport`, `loopback_client` on the other end |
+| Keep an agent or CI run away from the user's own settings | `--user-config <dir>`: the folder of `editor_settings.json` (the theme, the recent projects, the UI scale, code ligatures) and of the user themes, in place of `%APPDATA%/Conjure` on Windows, `$XDG_CONFIG_HOME/conjure` (`~/.config/conjure`) on Linux or `~/Library/Application Support/Conjure` on macOS |
+| Keep a value tuned while the game plays | `play.persist {entity, component?, path?}` while playing or paused; `play.stop` writes it back as one undo entry (see [Keeping values from play](#keeping-values-from-play)) |
+| Change the editor's theme, code ligatures or layout | `editor.theme.set {name}`, `editor.preferences.set {codeLigatures}`, `editor.layout.reset` (see [Themes, preferences and the layout](#themes-preferences-and-the-layout)) |
 <!-- doc-content:at_a_glance:end -->
 
 ## Variables and Properties
@@ -75,10 +78,19 @@ line still parses.
   closed.
 - A new client receives every event except `log` and `command.executed`; `session.subscribe {"events":[...],
   "minLogLevel":"warn"}` changes that. Under backlog pressure log events are shed and `events.dropped` says so.
-- Asynchronous commands (`asset.import`, `script.compile`, `module.build`, `view.screenshot`, `play.step`,
-  `editor.wait_frames`, `editor.exec_file`, `project.export`) answer when they finish, frames later; at most
-  eight pending per client (`BUSY`), each timing out after `--timeout-seconds` (`TIMEOUT`, default 120 s). A
-  `project.open` restarts the engine and answers every pending request with `CANCELLED`.
+- Asynchronous commands (flag `async`: `script.compile`, `module.build`, `view.screenshot`, `play.step`,
+  `editor.wait_frames`, `editor.exec_file`, `project.export`, and the four prefab commands that wait for their
+  asset, see [Prefabs](#prefabs)) answer when they finish, frames later; at most eight left pending per client
+  (`BUSY`), each timing out after `--timeout-seconds` (`TIMEOUT`, default 120 s). The prefab commands also carry
+  `sync_in_batch`: inside `editor.batch`, or an undo or redo step, they answer at once. Every other asynchronous
+  command is `not_in_batch`. A `project.open` restarts the engine and answers every pending request with
+  `CANCELLED`.
+- `editor.state` answers `{project, scene, playState, revision, selection, headless, offscreen, port, clients,
+  agents, frame, trustPrompt}`. `clients` counts every connection of the server, in-process loopback clients such
+  as the AI session panel included. `agents` counts only the TCP and stdio clients, the [agents](../glossary.md)
+  the status bar counts: a client that must present a token (every TCP client, and a stdio client when a token was
+  set) counts once its `session.hello` carried a valid one. `trustPrompt` is the folder the editor window asks
+  about ([Project trust](headless-and-commands.md#project-trust)), or null.
 - Every mutating result carries `revision`; `scene.changed {revision, label}` follows it.
 - `selection.changed {guids, primary}` follows every selection change (also a change of the primary alone, and
   `play.stop`'s restore); `primary` is null when nothing is selected, as in `selection.get`. In the same way
@@ -93,6 +105,7 @@ line still parses.
 | `PROJECT_NOT_OPEN`, `SCENE_NOT_OPEN`, `WRONG_PLAY_STATE` (`details.state`), `PROJECT_NOT_TRUSTED` (`details {path, state, prompt}`) | a precondition; the last one is `project.open` of a project nobody answered for on this machine: send `project.trust` first (`prompt` says whether the editor window asks its user as well) |
 | `NOT_AVAILABLE`, `IO_ERROR`, `COMPILE_FAILED` (`details.diagnostics`) | the environment: a null backend, a file, a build. `IO_ERROR` is a file or folder that exists but cannot be read (a directory where a file is expected or a file where a folder is, a denied access, a scene file that does not load) or a write that failed, never a missing one (`script.reload` answers `PATH_NOT_FOUND` when no assembly was built yet and `IO_ERROR` when the runtime cannot load the one that exists) |
 | `BUSY`, `TIMEOUT`, `CANCELLED` | the asynchronous queue (also `BUSY`: a second `script.compile` while one runs, and `play.start` while a `project.open` waits for its restart) |
+| `STALE_STATE` | an asynchronous command found that the scene, the play state or its target changed between its dispatch and its completion; it changed nothing (the [prefab commands](#prefabs)) |
 | `UNAUTHORISED`, `INTERNAL` | the handshake (a first request without a token where one is required: answered once, then the client is disconnected; a later `session.hello` with a wrong token: answered, the client stays), a command the client's token does not open (`details {required, granted}`; the client stays), an invariant |
 
 ## Who may connect, and what a client may do
@@ -114,21 +127,25 @@ line `--export`, `--distribution` and `--exec` are relative to the working direc
 
 ## The catalogue
 
-108 commands in 19 groups (`editor.schema` lists each with its summary, flags and the JSON schemas of its
+120 commands in 19 groups (`editor.schema` lists each with its summary, flags and the JSON schemas of its
 arguments and result): `session.*`, `editor.*` (`schema`, `state`, `batch`, `begin_transaction`,
-`end_transaction`, `wait_frames`, `exec_file`, `quit`), `history.*`, `project.*` (incl. `export`, `trust`,
-`revoke_trust`, `trust_state`), `scene.*`, `entity.*` (`create`, `create_many`, `destroy`, `destroy_many`, `restore`, `duplicate`, `rename`, `set_parent`,
-`set_transform`, `set_enabled`, `get`, `find`, `bounds`), `component.*` (`add`, `remove`, `set`, `set_many`, `get`,
-`list`), `selection.*`, `asset.*`, `prefab.*`, `script.*` (`create`, `read`, `write`, `delete`, `list`, `compile`,
-`reload`, `gc`, `attach`), `play.*` (`start`, `stop`, `pause`, `resume`, `step`, `state`), `input.*`, `view.*`
-(`screenshot`, `set_camera`, `get_camera`, `focus`, `pick`, `mode`, `set_mode`, `debug_draw`), `physics.*`,
-`reflection.*`, `module.*`, `profiler.frame_stats`, `console.*`. Flags: `mutates`, `no_undo`, `async`,
+`end_transaction`, `wait_frames`, `exec_file`, `quit`, `layout.reset`, `theme.list`, `theme.get`, `theme.set`,
+`theme.save`, `theme.delete`, `preferences.get`, `preferences.set`), `history.*`, `project.*` (incl. `export`,
+`trust`, `revoke_trust`, `trust_state`), `scene.*`, `entity.*` (`create`, `create_many`, `destroy`, `destroy_many`,
+`restore`, `duplicate`, `rename`, `set_parent`, `set_transform`, `set_enabled`, `get`, `find`, `bounds`),
+`component.*` (`add`, `remove`, `set`, `set_many`, `get`, `list`), `selection.*`, `asset.*`, `prefab.*`
+(`create`, `instantiate`, `apply`, `revert`, `unpack`), `script.*` (`create`, `read`, `write`, `delete`, `list`,
+`compile`, `reload`, `gc`, `attach`), `play.*` (`start`, `stop`, `pause`, `resume`, `step`, `state`, `persist`,
+`unpersist`, `persisted`), `input.*`, `view.*` (`screenshot`, `set_camera`, `get_camera`, `focus`, `pick`, `mode`,
+`set_mode`, `debug_draw`), `physics.*`, `reflection.*`, `module.*`, `profiler.frame_stats`, `console.*`.
+
+Flags: `mutates`, `no_undo`, `async`, `sync_in_batch` (an `async` command that answers at once inside a batch),
 `requires_project`, `requires_scene`, `editing_only`, `playing_only`, `not_in_batch`, `on_disk` (an undoable
 change to the project's files, see the warning below), `read_only` (open to inspect-only clients, see above).
 
-Events: `log`, `selection.changed`, `play.state`, `scene.changed`, `scene.loaded`, `progress`, `script.compiled`,
-`script.reloaded`, `asset.imported`, `module.state`, `command.executed`, `client.connected`,
-`client.disconnected`, `events.dropped`, `warning`.
+18 events: `log`, `selection.changed`, `play.state`, `scene.changed`, `scene.loaded`, `progress`,
+`script.compiled`, `script.reloaded`, `asset.imported`, `module.state`, `command.executed`, `client.connected`,
+`client.disconnected`, `events.dropped`, `warning`, `persist.changed`, `persist.applied`, `theme.changed`.
 
 `view.screenshot {path, width?, height?, camera?, format?, waitFrames?}` answers `{path, width, height, frame,
 format}`. It writes a PNG unless the path ends in `.jxl` or `format` is `"jxl"`: then a lossless JPEG XL with the
@@ -136,12 +153,54 @@ same pixels, usually a third to a half of the PNG's size. A `format` that contra
 `INVALID_ARGS` (details in
 [Headless mode and the command model](headless-and-commands.md#picking-screenshots-camera-console)).
 
-Every `play.*` command answers, and every `play.state` event carries, `{state, frame, simulationFrame,
-simulationTime, fixedStepIndex}`. `frame` is the engine frame; the other three are the clocks of the play session.
+`view.get_camera` and `view.mode` are `read_only`, so an inspect-only client may run them. Both answer `zoom`: in
+the 2D view its zoom in percent (100 at the orthographic height `view.set_mode {"mode":"2d"}` sets), null in 3D.
+`view.mode` answers `{mode, orthographic, zoom}`. `view.get_camera` answers the editor camera (`position`, `target`,
+`fov` in degrees, `orthographic`, `orthographicHeight`, `near`, `far`) with the view's `mode` and `zoom`.
+
+### Themes, preferences and the layout
+
+These commands change per-user UI state, like the selection: nothing is recorded for undo and the revision
+stays.
+
+- `editor.layout.reset {}` rebuilds the workspace's default layout, replacing the project's saved one, and answers
+  `{}`. It answers `PROJECT_NOT_OPEN` on the start screen, which has no layout, and `NOT_AVAILABLE` without a
+  workspace (`--headless`, or no UI layer attached).
+- `editor.theme.list`, `editor.theme.get`, `editor.theme.set`, `editor.theme.save` and `editor.theme.delete`
+  list, read, choose, save and delete the editor's themes. Choosing a theme needs the workspace (`NOT_AVAILABLE`
+  headless); the other four work everywhere. Each change of the active theme emits `theme.changed {active}`. The
+  arguments, the answers and the errors are on [Themes](themes.md#theme-commands).
+- `editor.preferences.get` answers `{activeTheme, uiScale, codeLigatures}`, and `editor.preferences.set
+  {codeLigatures}` switches the code font's ligatures and saves the choice (`persisted` false when it is kept for
+  this session only). Both work headless too
+  ([Fonts and code ligatures](fonts.md#code-ligatures)).
+
+### Prefabs
+
+`prefab.create`, `prefab.instantiate`, `prefab.apply` and `prefab.revert` wait for their prefab asset to load, so
+they are asynchronous: each answers once the prefab is loaded, at once when it is resident, and at once inside
+`editor.batch` or an undo or redo step (`sync_in_batch`). Each acts on the scene as it is when it completes, and
+answers `STALE_STATE`, having changed nothing, when the scene, the play state or its target changed meanwhile.
+
+`prefab.revert {entity}` (`mutates`, `requires_project`, `requires_scene`, `async`, `sync_in_batch`) replaces a
+prefab instance (any entity of it names it) with a fresh one from its asset at the same place, keeping the root's
+guid, name and local transform. The instance's overrides are dropped and every other entity gets a fresh guid; it
+answers `{guid, entities, overrides, revision}`, `overrides` counting what it dropped, and undo puts the instance
+back as it was. It answers once the prefab is loaded (at once when it is resident or inside `editor.batch`) and
+reverts the instance as it is then, with `STALE_STATE` when the scene or the play state changed or the entity left
+the instance.
+
+### Play mode
+
+`play.start`, `play.stop`, `play.pause`, `play.resume`, `play.step` and `play.state` answer, and every
+`play.state` event carries, `{state, frame, simulationFrame, simulationTime, fixedStepIndex}`; the persist commands
+answer their own shapes ([Keeping values from play](#keeping-values-from-play)). `frame` is the engine frame; the
+other three are the clocks of the play session.
 `play.start` sets them to 0. `simulationTime` (seconds) and `fixedStepIndex` advance with fixed steps only, so they
 stand still while paused except for a `play.step`, and `simulationFrame` counts the frames simulated. `play.stop`
 answers with the ended session's values, and `play.state` keeps reporting them until the next `play.start`.
-`play.stop` alone adds `fileChanges`: how many file edits the ended session made (0 when none).
+`play.stop` alone adds `fileChanges`, how many file edits the ended session made (0 when none), and what it did
+with the pinned values: `applied`, `skipped` and `undoLabel`.
 `profiler.frame_stats` has two fields of the same names that are instead the engine's clocks (`engine_time.time` and
 `fixedStepIndex`, the clocks game code reads) since the engine started: they run on across play sessions, and
 `project.open` restarts them. In a session with a renderer its `renderer` object holds the last frame's counters;
@@ -168,12 +227,15 @@ warns only once when it starts.
 
 | Edit made while playing or paused | After `play.stop` |
 |---|---|
-| Scene edits: `entity.*`, `component.*`, `prefab.instantiate`, `prefab.unpack`, `script.attach`, `scene.set_settings` | gone with the snapshot restore, and never recorded for undo |
+| Scene edits: `entity.*`, `component.*`, `prefab.instantiate`, `prefab.revert`, `prefab.unpack`, `script.attach`, `scene.set_settings` | gone with the snapshot restore, and never recorded for undo, unless a pin keeps the value ([Keeping values from play](#keeping-values-from-play)) |
 | File edits, the commands flagged `on_disk`: `asset.import`, `asset.create_folder`, `asset.delete`, `asset.create_material`, `asset.set`, `asset.restore`, `prefab.apply`, `project.set_settings`, `script.create`, `script.write`, `script.delete` | still on disk; all of them together are one undo entry, `File changes during play` |
 | `prefab.create`, `scene.save`, `scene.save_as` | refused with `WRONG_PLAY_STATE`: they would tie a file to scene state that the restore removes |
 
 `play.stop` answers `fileChanges`, the number of file edits in that entry, and pushes no entry when it is 0.
-One `history.undo` afterwards takes all of them back, newest first, and `history.redo` applies them again. A
+One `history.undo` afterwards takes all of them back, newest first, and `history.redo` applies them again. When
+the same stop also applied pinned values (`undoLabel` not empty), their entry, `Persist from play (N)`, is pushed
+after `File changes during play`, so it is the one a single `history.undo` takes back: undo twice
+(`history.undo {"count":2}`) to take back the file edits as well, or read the labels with `history.list` first. A
 batch run while playing keeps its file edits the same way and drops its scene edits; a batch that rolls back
 keeps nothing. `editor.quit {saveChanges: true}` stops a play session before it saves; if the save then fails,
 the answer is the save's error and the editor stays running in the editing state. Writing a script against the
@@ -183,7 +245,7 @@ running game and undoing it after the session is the intended use:
 -> {"id":50,"cmd":"play.start"}
 -> {"id":51,"cmd":"script.write","args":{"path":"Player.cs","source":"..."}}
 -> {"id":52,"cmd":"play.stop"}
-<- {"id":52,"ok":true,"result":{"state":"editing","frame":1310,"simulationFrame":240,"simulationTime":4.0,"fixedStepIndex":240,"fileChanges":1}}
+<- {"id":52,"ok":true,"result":{"state":"editing","frame":1310,"simulationFrame":240,"simulationTime":4.0,"fixedStepIndex":240,"fileChanges":1,"applied":0,"skipped":[],"undoLabel":""}}
 -> {"id":53,"cmd":"history.undo"}
 <- {"id":53,"ok":true,"result":{"applied":1,"labels":["File changes during play"],"canUndo":false,"canRedo":true,"revision":19}}
 ```
@@ -194,6 +256,56 @@ commands, whose changes are kept) and `PLAY_FILE_EDIT` (with `cmd`) after the fi
 `play.stop`). `STARTUP_SCENE_DELETED` (with `path`) follows an `asset.delete` of the project's startup scene.
 `STARTUP_SCENE_FAILED` says the engine started without the project's startup scene: it is the first line of an
 `--exec` output (see [the headless runner](#the-headless-runner)) and follows a `project.open` into such a project.
+
+### Keeping values from play
+
+While playing or paused, `play.persist {entity, component?, path?, children?}` pins a value for `play.stop` to keep
+instead of discarding it. No `component` and no `path` pins the whole entity (every component, its name, its enabled
+state and its parent; with `children: true` its subtree as well), a `component` pins that component, and a `path`
+(spelled as for `component.set`: `transform.position.x`) pins one field. The value is read at `play.stop`, not when
+it is pinned, so pin first and keep tuning.
+
+`play.stop` restores the snapshot as always, then writes the pinned values back as **one** undo entry,
+`Persist from play (N)`, so one `history.undo` returns to the scene of before play. When the session also changed
+files, that entry is pushed after `File changes during play` and is the first one undone.
+
+- Pins are not undoable, belong to the play session and end with it. `play.persist`, `play.unpersist` and
+  `play.persisted` answer `WRONG_PLAY_STATE` while editing.
+- A pin that a wider one covers changes nothing (`added: false`). A wider pin replaces the narrower ones
+  (`subsumed` counts them), and unpinning it does not bring them back. An entity pin covers the component and field
+  pins of its entity (with `children`, every pin in its subtree); a component pin covers its fields.
+- A pin on an entity created during play becomes an entity pin, and a field pin inside a component added during
+  play becomes a component pin (`promoted: true`): the value needs something to land on after the restore. An
+  entity created during play comes back with its guid, under its parent of the stop when that exists after the
+  restore, otherwise at the scene root.
+- A value that names an entity created during play is kept only when an entity pin keeps that entity as well;
+  otherwise the pin is skipped with `REFERENCE_NOT_PERSISTED`.
+- The values land through the ordinary commands (`component.set`, `component.add`, `component.remove`,
+  `entity.restore`, `entity.set_parent`, `entity.set_enabled`, `entity.destroy`), so `history.redo` replays them.
+  Each pin is all or nothing: a pin that cannot be applied is reported in `skipped` as `{entity, component, path,
+  reason, message}`, and the others still apply. The reasons are `ENTITY_DESTROYED`, `COMPONENT_REMOVED`,
+  `PATH_NOT_FOUND`, `REFERENCE_NOT_PERSISTED`, `RESTORE_FAILED` (the snapshot could not be restored) and the error
+  code of a command that failed.
+- `editor.quit {saveChanges: true}` keeps the pins: the save writes them. Shutting the editor down and the engine
+  restart of a `project.open` drop them.
+
+`play.unpersist {entity?, component?, path?, all?}` removes the entity's pin of that scope, every pin of the entity
+with `all`, or every pin with `all` alone, and answers `{entries, removed}`. `play.persisted` lists the pins. Each
+entry adds the entity's `name`, `alive`, `inSnapshot` (false: created during play) and `changedBy`, who last changed
+what the pin keeps during play (`none`, `editor`, `inspector`, `gizmo`, `client` or `game`). A field or component
+pin also carries its value now (`current`) and when play started (`before`).
+
+A running script's `started` and `created` flags are runtime state, not values: `current` and `before` leave them
+out, and so does the value `play.stop` keeps. A running script still lists every field of its class in `current`,
+where `before` holds only the fields set before play. `persist.changed {entries}` follows every change of the list,
+and `persist.applied {applied, skipped, undoLabel}` follows the stop that applied it.
+
+```
+-> {"id":60,"cmd":"play.persist","args":{"entity":"Player","path":"script.scripts[0].fields.speed"}}
+<- {"id":60,"ok":true,"result":{"entry":{"entity":"a9e2c0d4-...","scope":"field","component":"conjure.scripting.script_component","path":"conjure.scripting.script_component.scripts[0].fields.speed","children":false,"clientId":2,"pinnedAtFrame":3120},"added":true,"promoted":false,"subsumed":0,"entries":[...]}}
+-> {"id":61,"cmd":"play.stop"}
+<- {"id":61,"ok":true,"result":{"state":"editing",...,"fileChanges":0,"applied":1,"skipped":[],"undoLabel":"Persist from play (1)"}}
+```
 
 ### Deleting scenes and exporting
 
@@ -244,7 +356,10 @@ request failed under `--keep-going`). The warning logged for a failed request na
 `id`. Exit codes of `conjure_editor`: 0 every request ok, 1 a request failed (the NDJSON names the index), 2 the
 project or engine failed to start (project.json missing or invalid, a project nobody answered for and no
 `--trust-project`, a device or subsystem that did not start, a busy explicit `--ai-port`, or a `project.open` in the file whose restart failed for the new and the previous
-project) or the responses could not be written (the run stops after the request whose answer was lost), 3 bad
+project) or the responses could not be written (the run stops after the request whose answer was lost); a
+windowed editor (no `--headless`, `--exec` or `--export`) whose `--project` cannot be opened does not exit but
+starts on the start screen, which says why
+([The startup order](headless-and-commands.md#the-startup-order)); 3 bad
 arguments (an option neither the editor nor the engine knows, a bad flag value, a flag that makes
 the configuration invalid) or a command file that is missing or does not parse, 4 the graphics device was lost
 (windowed only).
@@ -286,6 +401,7 @@ editor::editor_options options = {};
 options.headless = true;
 options.projectPath = "C:/games/grid_sweeper";
 options.execFile = "C:/games/grid_sweeper/commands/build_grid_sweeper.json";
+options.trustProject = true;                  // as --trust-project; PROJECT_NOT_TRUSTED otherwise, for a project nobody answered for
 editor::editor_application app = {};
 CONJURE_TRY(app.initialise(options, {}));     // no UI layer headless; BAD_ARGUMENTS for an unusable execFile
 const int exitCode = app.run();               // the runner's exit code
@@ -308,6 +424,9 @@ for the text the other level already has); a TCP transport never runs without to
 present one, `access_of(presented)` what a presented token grants (`access_level::NONE`, `INSPECT` or
 `FULL_CONTROL`), `access_of_client(id)` what a client may do now (`FULL_CONTROL` for the editor's own,
 in-process clients), and `required_access(flags)` in `conjure/editor/editor_command.h` what a command asks for.
+`client_count()` counts every connected client, loopback ones included (`editor.state`'s `clients`), and
+`agent_count()` the agents among them: the TCP and stdio clients that are not being disconnected and, when they
+must present a token, have sent a valid `session.hello` (`editor.state`'s `agents`, the status bar's count).
 `record_command(entry)` is what the dispatcher calls for the audit log, and `audit()` is the `audit_log` itself;
 that class and `access_token.h` are described in full on 📘 [Access tokens and the audit log](access-and-audit.md).
 `protocol_message.h` has
@@ -332,6 +451,7 @@ frames bytes into lines with the size limit and reports an oversized line as a m
 | `result<void> protocol_server::start(const editor_options &, const path &)` / `add_transport(unique_ptr<protocol_transport>)` | starting |
 | `void poll(vector<protocol_request> &, usize)` / `send(const protocol_response &)` / `flush()` / `take_closed(vector<u32> &)` | one frame of the server |
 | `void protocol_server::set_project_root(const path &)` / `bool stdio_closed()` | the port file, the token files and the audit log on a project switch, the end of a stdio session |
+| `usize protocol_server::client_count()` / `usize agent_count()` | every connected client, loopback ones included (`editor.state`'s `clients`); the TCP and stdio clients past their `session.hello` where a token is required, the agents the status bar counts (`editor.state`'s `agents`) |
 | `result<void> protocol_server::set_token(std::string)` / `set_inspect_token(std::string)` / `bool requires_token(transport_kind)` | an explicit token of either level, who must present one |
 | `access_level access_of(string_view)` / `access_of_client(u32)` / `constexpr access_level required_access(command_flags)` | what a presented token grants, what a client may do, what a command asks for |
 | `void protocol_server::record_command(audit_entry)` / `audit_log &audit()` | the audit log (the class and the token helpers: [Access tokens and the audit log](access-and-audit.md#api-summary)) |
@@ -348,7 +468,8 @@ frames bytes into lines with the size limit and reports an oversized line as a m
 
 <!-- doc-content:related:start -->
 - 📘 API: [Access tokens and the audit log](access-and-audit.md), [Headless mode and the command model](headless-and-commands.md), [The workspace UI](workspace-ui.md)
-- 🛠 Handbook: [Editor module](../../handbook/editor/editor.md), [Testing and Benchmarks](../../handbook/development/testing-and-benchmarks.md) (the `protocol_client` fixture)
+- 📘 API: [Themes](themes.md), [Fonts and code ligatures](fonts.md), [The toolbar and the status bar](toolbar-and-status-bar.md)
+- 🛠 Handbook: [Editor Architecture](../../handbook/editor/editor.md), [Testing and Benchmarks](../../handbook/development/testing-and-benchmarks.md) (the `protocol_client` fixture)
 <!-- doc-content:related:end -->
 
 <!-- doc-legacy-anchors:start -->

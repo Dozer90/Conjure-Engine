@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/kit/catalogue.h` |
-| API ↗ | [The editor](../../../../api/editor/index.md) |
+| API ↗ | [The editor](../../../../api/editor/index.md), [The widget kit](../../../../api/editor/widget-kit.md) |
 
 <p>The widget catalogue: one description per kit widget, as data. A description names the widget (its C++ function or class), its version, the kind the frame record holds for it and the kinds of the parts it records, its props with their kind, default, enumeration values and the bindable and two-way flags, the events it reports, the children it holds, a summary and an example. The UI authoring concepts (a palette, property editors, a document validator, a generated schema) and the Widget gallery are drawn from it.</p>
 

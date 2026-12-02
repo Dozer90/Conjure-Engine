@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/protocol/protocol_transport.h` |
-| API ↗ | [The AI control protocol](../../../../api/editor/ai-protocol.md) |
+| API ↗ | [The AI control protocol](../../../../api/editor/ai-protocol.md), [The editor](../../../../api/editor/index.md) |
 
 <p>A transport moves complete lines between clients and the protocol server on the main thread: <code>poll()</code> reports connects, lines and disconnects since the last call; <code>send()</code> queues a line; <code>flush()</code> writes what the peer accepts without blocking. Client ids come from the server through the allocator so every transport&#x27;s clients share one id space.</p>
 

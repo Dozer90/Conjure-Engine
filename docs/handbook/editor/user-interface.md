@@ -15,7 +15,12 @@ kind: component
 | Source Folder Path | `engine/src/editor` |
 
 <!-- doc-content:purpose:start -->
-The docking workspace, panels, selection, camera, picking, and property editing.
+The editor's graphical interface: the workspace that `conjure_editor_ui` draws in the editor window (the menus, the
+toolbar, the docked panels, the status bar and the start screen), the Scene and Game pictures, play-mode persist and
+themes as the panels show them, and the `editor_core` services the panels work with: selection, the editor camera,
+picking, screenshots, the console buffer and property editing. Everything here draws with the
+[Widget Kit](widget-kit.md), which has a page of its own; [Editor Architecture](editor.md) places the component in
+the application.
 <!-- doc-content:purpose:end -->
 
 
@@ -66,31 +71,346 @@ The docking workspace, panels, selection, camera, picking, and property editing.
 <!-- doc-content:breakdown:start -->
 ### Workspace
 
-`editor_layer` connects the graphical editing interface to the application frame loop. `editor_workspace`
-organises docking and panels, while property drawers, gizmos, and the hierarchy cache support scene editing.
-Camera, selection, picking, and screenshot services provide the underlying editor operations.
+`conjure_editor_ui` (alias `conjure::editor_ui`) holds the workspace, the panels, the property drawers and the
+ImGuizmo gizmos. It depends publicly on `conjure::editor_core` and `conjure::editor_kit`, and privately on ImGui, the
+bundled fonts (`conjure::thirdparty::editor_fonts`, whose copy installs them into `<bin>/fonts` before anything that
+links the UI is built), the renderer when it is built, and the scripting module when it is built (for the class
+defaults the inspector's change markers compare with). The services the panels use without ImGui
+(`editor_camera`, `selection_set`, `picker`, `screenshot_service`, `console_buffer`) live in `editor_core`, so
+`view.pick`, `view.set_camera` and `view.focus` work headless.
+
+`editor_layer` (`conjure/editor/ui/editor_layer.h`) is the engine layer `editor-ui`, pushed after the engine's
+`imgui_layer` through `editor_application`'s layer factory. It owns, in this order, the kit context, the
+`theme_applier` (which holds pointers into the kit context) and the `editor_workspace`, so the panels go first.
+
+| Hook | What `editor_layer` does |
+|---|---|
+| `on_attach` | sets the window icon, makes the workspace and its default panels, loads the project's layout (the layer attaches between two engine frames, so no ImGui frame is open), applies the theme's colours, metrics and fonts, and registers itself as the context's `editor_ui_host` |
+| `on_update` | updates the workspace: the panels' caches, the module panels and the module icons after a module came, went or was reloaded |
+| `on_imgui` | applies the theme again when something changed (`theme_applier::apply_style`), makes the kit context current, and draws the workspace between `kit_context::begin_frame` and `end_frame` |
+| `on_frame_end` | reloads the fonts when they are due (`theme_applier::load_fonts`), outside the ImGui frame |
+| `on_close_request` | asks the workspace (`editor_workspace::request_close`), which may hold the close behind the unsaved-changes question |
+| `on_detach` | unregisters the host, removes the module icons, ends a theme preview and saves the layout unless the context moved on to another project |
+
+While attached, the layer is the `editor_ui_host` (`conjure/editor/editor_ui_host.h`) through which core commands
+reach the UI: `request_layout_reset` (from `editor.layout.reset`) and `request_theme_refresh` (from the theme
+library). Each call only records a request, which the UI acts on at its next safe point. A `project.open` restart
+brings a new ImGui context, a new layer, a new workspace and a new kit context.
+
+`editor_workspace` (`conjure/editor/ui/editor_workspace.h`) is what the window shows: the menu bar, the toolbar,
+the dockspace with a pass-through central node, and the status bar, described in [The shell](#the-shell).
+`property_drawer_registry` draws a component's fields with the kit, `gizmo_controller` drives ImGuizmo for the
+selection, and `hierarchy_cache` keeps the hierarchy's flat rows.
 
 ### Panels
 
-The panels under `ui/panels/` present assets, the hierarchy, properties, console output, history, profiling,
-play controls, export, and the viewport. They use the editor context and command model to work with project data.
-Panel extension records let registered extensions contribute interface functionality.
+Panels are `editor_panel` subclasses in `ui/panels/`. Each owns only UI state, draws with the kit inside the
+`kit::panel_shell` its base class opens, and submits every edit through the dispatcher as the UI client (client 0)
+with `support::run_command` (`ui/ui_common.h`), so it is validated, recorded for undo and announced like a protocol
+request. Selection, camera and view toggles are UI state written directly. A panel's window is
+`<spacers>###<registry name>`: the registry name is its identity and its key in the saved layout, so a title change
+keeps its place. The built-in panels, in the Window menu's order:
+
+| Panel | Registry name | Open by default | Shows |
+|---|---|---|---|
+| Scene | `viewport` | yes | the scene through the editor camera, the gizmo, picking and the editor's overlays |
+| Game | `game` | yes | what the player would see |
+| Hierarchy | `hierarchy` | yes | the scene tree, in a keyed `kit::tree_view` over `hierarchy_cache`'s rows |
+| Inspector | `inspector` | yes | the primary selection's components through the property drawers, in a `kit::property_grid` |
+| Project settings | `project_settings` | yes | the open project's `project.json`, member by member |
+| Assets | `assets` | yes | the asset database's primary assets in a `kit::table_view` |
+| Persist | `persist` | yes | the pins of the play session |
+| Console | `console` | yes | the console ring's lines in a `kit::list_view` |
+| History | `history` | no | the undo stack |
+| Profiler | `profiler` | no | the engine's frame statistics |
+| AI session | `ai_session` | no | an in-process protocol session over the loopback transport |
+| Export | `export` | no | the export dialog |
+| Themes | `theme_editor` | no | the Theme editor |
+| Widget gallery | `widget_gallery` | no | every kit widget in every state, described in [The Widget gallery](widget-kit.md#the-widget-gallery) |
+
+Module panels join the same registry. A `kit_panel_desc` panel is registered as `<module>.<name>` and draws with the
+kit through its panel's shell; a legacy `panel_desc` panel receives the raw ImGui context and draws in the kit's
+`COMPAT` look. When a module comes, goes or reloads, the workspace removes every module panel's descriptor and
+instance and makes them again from the module consumer's records (`sync_module_panels`), because a reload attaches a
+new binary under the same owner and title; the open state a panel had is kept for the next load.
 
 > [!IMPORTANT]
 > Route undoable edits through the editor command model so validation, history, and notifications stay consistent.
 
-The UI implementation is in `conjure::editor_ui`, with supporting services in `conjure::editor_core`.
-See [Editor Architecture](editor.md) for workspace integration and extension records.
+### The shell
+
+The shell spans three files. `ui/editor_workspace.cpp` holds the built-in panel table (`BUILTIN_PANELS`, one entry
+and factory per panel), the instances and `draw()`; `ui/editor_workspace_layout.cpp` the layout file, the default
+layout and the open-panel section of the layout file; `ui/editor_workspace_menus.cpp` the menu bar, the global
+shortcuts, Save scene as, the unsaved-changes question and the dialogs the menus open. The toolbar
+(`ui/panels/toolbar_panel`), the status bar (`ui/status_bar`), the start screen (`ui/start_screen`) and the private
+`ui/project_flow` complete it. The menus, dialogs, bars and the start screen draw with the kit alone; the form
+helpers they share are in the private `ui/ui_forms.h`.
+
+A frame of `editor_workspace::draw` with a project open runs in this order:
+
+1. load the layout if the layer has not (a workspace drawn without a layer), consume a layout reset, and build the
+   default layout when it is due;
+2. submit the dockspace, inside a `kit::dockspace_scope`, under a fixed id;
+3. draw the menu bar, the toolbar and the status bar; the toolbar's pinned list may bring the Inspector forward and
+   send it to a pin;
+4. handle the global shortcuts;
+5. draw the panels by index, never by iterator, because a panel may open another one while it draws;
+6. take a scene the Assets panel asked to open through the unsaved-changes question, hide the panels the Window menu
+   closed, and settle the default layout's front tabs;
+7. draw the tab's context menu, Save scene as, the dialogs and the project trust question;
+8. paint the dock chrome over every tab bar ImGui laid out this frame, and retire the tabs of panels hidden in it;
+9. write the layout when a default was just built, or when ImGui reports a change (`io.WantSaveIniSettings`).
+
+**Menus and shortcuts.** The menu bar holds File, Edit, Assets, Entity, Play, Window and Help, drawn with
+`kit::menu_bar`, `kit::menu` and `kit::menu_item`. A menu's or item's key is its label, so ids are the ones ImGui's
+`BeginMenu` and `MenuItem` give the same labels, and tests activate items by id. A disabled kit item never presses,
+not even through `ActivateItemByID`, and a menu whose items are all disabled shows its title disabled. Edit >
+Preferences holds Themes, which opens the Theme editor, and Code ligatures, which sends `editor.preferences.set`
+from the UI client. The global shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+S, F5, Shift+F5) are `kit::shortcut`s on ImGui's
+global route, submitted every frame so the route stays claimed. A modal popup does not block a global route, so the
+shortcuts wait while a workspace dialog, Save scene as or the trust question is up. `play_action(state, hasScene)`
+in `editor_workspace_menus.cpp` is the one rule for Play: `play.start` while editing with a scene, `play.resume`
+while paused, and nothing while playing; F5, the Play menu and the toolbar's Play button follow it.
+
+**Unsaved changes.** Opening a project or a scene, New scene, Quit and closing the window ask first while the scene
+has unsaved changes: Save, Discard or Cancel. The workspace holds a `pending_action` meanwhile and performs it after
+the answer. Saving while playing sends `play.stop` first, because saving is an editing-state command and the scene
+to keep is the edited one with the pins applied; a scene without a file goes through Save scene as, which carries
+the pending action.
+
+**The toolbar and the status bar** are fixed bars, not dock nodes: each opens a `kit::viewport_bar` (a borderless
+window across the main viewport that reserves its strip of the work area from the next frame on) inside a
+`kit::stock_canary_scope` and fills it with a kit strip. `toolbar_panel::height()` is the main strip plus its line
+(41 px at 100 %) and `status_bar::height()` is 24 px at 100 %; both are 0 without a current kit context.
+
+- The toolbar holds, left to right, the gizmo tools, Pivot, Snap with its step field, a spacer, the play group and
+  the Persist pill, a second spacer, and Layout. The equal spacers centre the play group between Snap and Layout.
+  The tools, Pivot and Snap drive the Scene panel's gizmo, which the workspace passes in, and are disabled without
+  that panel. Snap's step field sets `joinedLeft`, so Snap draws the column they share. Step sends `play.step` without
+  a count. Layout opens a menu with Reset layout (`editor.layout.reset`). Undo and Redo live in the Edit menu and on
+  Ctrl+Z and Ctrl+Y only, and no text repeats the play state: the lit play controls show it.
+- The status bar's segments are the AI state, the scene and its unsaved mark, the pins (only while playing or paused
+  with something pinned), the AI port and its clients led by the online dot, the build, backend and GPU, and the
+  frame rate. The AI state is "Ready" while the AI port listens and no agent is connected and "Connected" while one
+  is, from `protocol_server::agent_count()`: TCP and stdio clients, counted once their `session.hello` passed where a
+  token is required, never the in-process AI session panel. While the port is off and no agent is connected, neither
+  AI segment exists. The texts are rebuilt into the same strings every frame, so steady frames allocate nothing.
+
+**The layout file.** The layout is kept in `project://.conjure/editor_layout.ini` (`LAYOUT_FILE`), read with
+`LoadIniSettingsFromMemory` and written with `SaveIniSettingsToMemory` and the virtual file system's
+`write_file_atomic`; `io.IniFilename` stays null, so ImGui never touches a file itself. ImGui's ini keeps where a
+window is, not whether it is open, so the workspace registers an `ImGuiSettingsHandler` of type `ConjurePanels` whose
+`[ConjurePanels][Open]` section holds one `<name>=0|1` line per panel. The handler is registered with an
+`ImGuiContextHookType_Shutdown` hook, so a workspace that outlives its ImGui context never touches it again. A project
+without the file, or whose file holds no dock state for the dockspace, gets the default layout, built with ImGui's
+`DockBuilder` on the first draw whose display is not degenerate; nothing is saved until then, because an empty
+dockspace node in the file would stop every later session from building it. The default layout docks Scene and Game
+in the centre, Hierarchy on the left, Inspector and Project settings on the right, and along the bottom Assets,
+Persist, Profiler and History beside Console and AI session. Its regions are 262 px (left), 340 px (right) and 236 px
+(bottom) wide or tall at 100 %, grown with the kit's scale, and computed for the work area the bars will leave,
+because this frame's bars are not submitted yet. Window > Reset layout and `editor.layout.reset` rebuild it.
+
+**The tab's context menu.** Panel tabs have no close button. A right click on a panel's tab (its header when it is
+alone in its node, its title bar while it floats) opens a kit menu with Close, Close others, Undock and Reset layout,
+each disabled where it cannot act.
+
+**The start screen.** Without a project, `draw()` shows the menu bar, the status bar and the `start_screen` in place
+of the dockspace and the panels; the Theme editor can still be opened, since themes belong to the user. The start
+screen (`conjure/editor/ui/start_screen.h`) lists the recent projects of the user settings, most recent first, marks
+one whose folder no longer holds a `project.json` as missing, and offers Open (`project.open`) and New
+(`project.create`, then `project.open`). `ui/project_flow` checks a typed path first, so a typo gets a sentence
+instead of a command error, and accepts a path pasted with quotes around it. A windowed editor whose `--project`
+could not be opened also starts here, and the first draw shows `editor_host::startup_problem()` as the Open
+problem. An open or a create that the trust question now asks about (`PROJECT_NOT_TRUSTED` while
+`editor_context::trust_prompt()` names that folder) is no failure: no problem line is shown, and Trust and open
+completes the open.
+
+**The project trust question** is a kit modal dialog drawn by `editor_workspace::draw_trust_prompt` while
+`editor_context::trust_prompt()` names a project, over the start screen or the panels. It asks "Do you trust the
+authors of this project?", shows the folder and offers Trust and open, which sends `project.trust` and then
+`project.open`, and Don't open, which dismisses the question. Escape answers Don't open, and Enter never trusts. The
+dialog closes by itself when somebody else answers, for example a protocol client sending `project.trust`.
+
+### The Scene and Game pictures
+
+The Scene and Game panels share the private `ui/scene_picture`: a `scene_view` (`core/scene_view.h`, private)
+whose render target is kept at the panel's rectangle in framebuffer pixels, the view queued for the frame with
+`renderer::submit_view`, and the target's colour texture registered with the renderer's `imgui_renderer`. The three
+steps run at different points of a frame: `set_rectangle()` while the panel draws, `render()` to size the target and
+queue the view, and `shown_texture()` for the texture to draw. The rules every owner gets from it:
+
+- the target keeps its size while the left mouse button is down, because a resize waits for the GPU and dragging a
+  splitter would otherwise stall every frame;
+- no texture is handed out for a target that does not exist or a texture that was never registered, because the
+  ImGui renderer draws an unknown texture with its font atlas;
+- a target made again has a new colour texture, so the old handle is let go and the new one registered;
+- the destructor unregisters the texture only while the renderer that owns the target still has the ImGui renderer
+  it was registered with, since an engine restart replaces both.
+
+Without the renderer compiled in, `render()` queues nothing. Without a window there is no ImGui renderer: the view is
+still drawn when a renderer exists (tests on the null device), and nothing is shown.
+
+**View order.** The renderer keeps per-view state by view index (auto-exposure history, the shadow atlas's
+importance). The Scene panel queues the editor camera in `update()` every frame it is open, its hidden tab included,
+and the Game panel queues `resolve_camera_view(context, "game", ...)` while it draws, so the editor camera is always
+the first view and the game camera the second, whichever tab is in front.
+
+**The Scene picture.** The Scene panel (`viewport_panel`) queues `make_editor_camera_view` with
+`renderer::view_flags::KEEP_COVERAGE_ALPHA`, so the picture keeps the scene's coverage as alpha and is transparent
+where the scene drew nothing; the view's opaque background grey (`SCENE_VIEW_BACKGROUND`) is not composited. While it
+draws, the panel paints the theme's viewport backdrop (`kit::fill_token::VIEWPORT`) and the Grid first, then the
+picture with `kit::picture`, so the backdrop and the Grid show only where nothing drew and the Grid lies behind the
+scene. A `view.screenshot` of the "editor" camera keeps the opaque grey instead, so it and the window differ where
+nothing drew, by design. Grid, Bounds and Physics are the editor's own overlays, painted with the kit into this panel
+alone and never into the renderer's debug draw, so the Game view, screenshots and exported games never show them;
+`ui/scene_overlays` computes their geometry as pure functions of matrices, cameras and rectangles.
+
+The overlays stack in the options strip's order. The Grid lies under the scene. Over the picture, the bounds (muted, a
+selected entity's in the accent) come first and the colliders over them, so a collider as large as its entity's bounds
+stays visible where the two lines meet. The frame of an orthographic game camera (while Gizmos is on) and the
+selection outline follow, all clipped to the picture, inside the play border while playing. The gizmo is drawn next;
+over a gizmo handle the panel submits no input surface, because ImGuizmo starts a drag only when no item is hovered,
+and the wheel, F and the camera drags stay the panel's. A camera drag keeps the input surface from its press to its
+release, and a gizmo drag keeps the operation it began with. `update()` ends a gizmo drag whose window was not drawn
+in the last frame, so a switched tab cannot leave the undo transaction open.
+
+**The Game picture** is drawn over black, the colour of game pixels nothing was drawn into, with the play border
+while playing or paused, and without a scene or an enabled camera the panel shows an empty state that says why.
+While playing, the game gets the input the panel receives: the mouse while the cursor is over the picture (or a
+press that began there is held) and the keyboard while the panel has focus. `kit::leave_input_to_engine` tells
+ImGui to leave those events to the engine from the next frame on. Mouse positions reach the game in window
+coordinates, because platform input knows nothing of the panel's place in the window. A cursor mode the game sets
+applies to the editor's window too, so the panel puts the cursor back to `NORMAL` when play stops or pauses and when
+the game stops getting the panel's input.
+
+The editor presents no scene camera to the back buffer: the window shows the back-buffer clear, which the theme
+applier sets to the theme's panel colour, behind the panels.
+
+### Play-mode persist in the UI
+
+Play-mode persist is owned by `play_controller` and its `persist_list` (see [Applications](applications.md)). The UI
+works on `play_controller` directly as the UI client (0): `pin`, `unpin`, `persisted()`, `snapshot_component_json`,
+`marker_version()`, `simulation_frame()`, `changed_by` and `last_persist_report()`. Pins are UI state, not commands,
+so the inspector and the Persist panel never send them through the dispatcher and never move the scene revision.
+The toolbar's pill, the status bar and the Persist panel all count the same list.
+
+- **The Inspector** shows the pins through the kit's row marks while playing or paused: a pin on the Entity button
+  (its menu pins with children, unpins the entity or everything on it), one on each component's header beside a
+  "changed in play" dot, and one on each field's row, which also shows a change dot when play changed the value and
+  the persisted mark when a pin keeps it. The dots compare the live component with `snapshot_component_json` through
+  `same_as_edited` and `changed_from_edited`, for the selected entity only, collapsed components included. A running
+  script's `started` and `created` flags are runtime state and never count, and a script field its edited form leaves
+  out compares with the class default from the script runtime. The results are cached until the scene revision,
+  `marker_version()` or `simulation_frame()` moves: a running game changes values without a command, so the key moves
+  every simulated frame, and a paused session reads nothing until a command or a pin.
+- **The Hierarchy** marks rows `PINNED` for an entity a pin names and `TOUCHED` for one an editor command changed
+  during play. `hierarchy_cache` rebuilds its rows when `marker_version()` moves, so it never diffs the scene.
+- **The Persist panel** (`ui/panels/persist_panel`) lists every pin in a `kit::table_view`: the entity, what the pin
+  keeps in the inspector's names, the value when play started and now (`before_summary`, `value_summary`), who changed
+  it last in play (`changed_by_text` of `play_controller::changed_by`, read from the play edit log) and an unpin
+  button. Unpin all sits in its tool row. While editing it shows what the last stop did with the pins
+  (`last_persist_report()`) until the next `play.start`.
+- **The toolbar's Persist pill** opens the pinned list under it, one row per pin; a row selects its entity with
+  `selection.set` from the UI client, brings the Inspector forward and sends it to the pin (`reveal_pin`), which opens
+  the section, scrolls to the row and lights it.
+
+### Themes in the UI
+
+The theme data model, the library and the theme commands are in `editor_core` (see
+[Editor Architecture](editor.md#themes)); `theme_applier` (`conjure/editor/ui/theme_applier.h`) keeps one ImGui
+context showing the theme the editor shows: the active theme, or the Theme editor's working copy while it previews
+one. `editor_layer` owns it, next to its kit context.
+
+- **Applying.** `apply_style()` runs before the workspace draws each frame. It writes the shown theme into the
+  context's style through the attached kit context (`kit_context::apply_theme`, which also resolves the kit's tokens)
+  when a refresh was requested, the library's `revision()` moved, the preview changed, the ImGui context is another
+  one, or `editor_ui_scale()` differs from the scale it last applied. Each application also colours ImGuizmo
+  (`apply_gizmo_style`) and sets the renderer's back-buffer clear to the theme's panel colour (`back_buffer_colour`).
+  The applier follows the ImGui context it styled through an `ImGuiContextHookType_Shutdown` hook, so a dead context,
+  or another one at the same address, is never mistaken for it, and the hook also releases the typography's fonts.
+- **The UI scale.** `editor_ui_scale(context)` is `editor_ui_scale_for(uiScale, monitorScale, density)`:
+  `uiScale / 100` (the user setting, clamped to `MIN_UI_SCALE` to `MAX_UI_SCALE`) times the OS UI scale of the
+  monitor under the window's centre (`engine::monitor_ui_scale`) over the window's rasterizer density
+  (`editor_rasterizer_density`: framebuffer width over window width). ImGui works in window coordinates, so a display
+  whose framebuffer is finer than its window (a Retina screen) gets a finer raster rather than larger sizes, while a
+  Windows display at 150 % gets sizes 1.5 times larger. The window's own `content_scale()` is the framebuffer to window
+  ratio, not the OS scale. The scale is read again every frame, because Windows raises no event when a window moves
+  to a monitor with another scale; without a window both factors are 1.
+- **Fonts.** `load_fonts()` runs when the layer attaches and at the end of every frame, outside the ImGui frame. When
+  `fonts_due()` (another context, other families or size, another UI scale, framebuffer scale or texture limit,
+  another typography, or `reload_fonts()`), it rebuilds the atlas through the typography the applier uses
+  (`set_typography`'s, else the attached kit context's, else its own) at `editor_ui_scale()`,
+  `editor_rasterizer_density()` and `font_texture_limit()`, then calls `imgui_renderer::invalidate_font_atlas()` so the
+  backend uploads it. The limit is `editor_max_texture_size()`, the RHI device's `maxTextureDimension2d` (16384
+  without a device), lowered by `set_font_texture_cap`. The font folders are `<user config>/fonts` and then
+  `<executable>/fonts`, unless `set_font_folders` replaced them. The applier hands the `codeLigatures` setting to the
+  typography every frame. How the atlas is baked is on [Typography](widget-kit.md#typography).
+- **Reaching the shown theme.** Panels call `support::shown_theme(context)` or `theme_roles(context)`
+  (`ui/ui_common.h`): the attached layer's applier's `shown()`, or the library's active theme without a layer. The
+  Theme editor reaches the applier to preview through with `support::theme_applier_of(context)`.
+- **ImGuizmo.** Its state and style are one per process. `gizmo_controller` remembers the ImGui context ImGuizmo last
+  ran in (cleared by that context's shutdown hook) and, in another one, ends any interaction and clears the old
+  context's hover before drawing; each draw sets the style from the shown theme in the highlight's role: accent while
+  editing, and play or persist while playing or paused, persist when every dragged entity has an entity pin of its
+  own.
+- **The Theme editor** (`ui/panels/theme_editor_panel`, opened from Edit > Preferences > Themes) lists every theme,
+  sets the active one, and edits a working copy: Duplicate makes a copy under a new name, and changing a built-in
+  makes a duplicate, since built-ins are read-only. While it has a copy, the whole editor previews the last version of
+  it that passes `validate_theme`, so a value typed half-way never makes the editor unreadable. Everything that lasts
+  goes through the `editor.theme.*` commands; Export writes a theme file atomically to a typed path.
 <!-- doc-content:breakdown:end -->
 
-<!-- doc-content:threading:start -->
+## Threading Model
 
+<!-- doc-content:threading:start -->
+The workspace, the panels, the theme applier and every UI helper run on the main thread. `editor_layer` draws inside
+the ImGui frame the engine's `imgui_layer` opened, in the one ImGui context that layer owns, with its kit context
+current; the font atlas is rebuilt only in `on_attach` and `on_frame_end`, outside that frame. The layout file is
+read and written on the main thread through the project's virtual file system.
+
+Per-context state (the layout handler, the theme applier, ImGuizmo's context, the edit session) follows its ImGui
+context through shutdown hooks, so the UI tests can make and destroy contexts in one process.
 <!-- doc-content:threading:end -->
 
-<!-- doc-content:extensions:start -->
+## Extension Points
 
+<!-- doc-content:extensions:start -->
+- **Built-in panels.** An `editor_panel` subclass in `ui/panels/`, drawn with the kit alone, and an entry in
+  `BUILTIN_PANELS` (registry name, title, open by default, factory). Add it to a region of the default layout in
+  `editor_workspace_layout.cpp` when it belongs there, and give it a `test_<panel>.cpp` with a `[kit_conformance]`
+  sweep.
+- **Module panels.** A module registers a `kit_panel_desc` (`conjure/editor/kit_panel_desc.h`); see
+  [Extension Points](widget-kit.md#extension-points) of the widget kit.
+- **Property drawers.** `property_drawer_registry::set(kind, drawer)` replaces the drawer of a reflection field kind;
+  a module's `kit_drawer_desc` draws the values of one reflected type.
+- **Menus and shortcuts.** A menu item that sends a fixed command is a row of the menu-command table in
+  `editor_workspace_menus.cpp`, so the menus, the shortcuts and `menu_requests()` cannot disagree.
 <!-- doc-content:extensions:end -->
 
-<!-- doc-content:testing:start -->
+## Testing
 
+<!-- doc-content:testing:start -->
+The UI tests are in `tests/editor/ui/` and `tests/editor/ui/panels/`, one `test_<header>.cpp` per public header of
+`conjure/editor/ui/`, in `conjure_editor_tests`. They draw every panel inside `imgui_frame_scope` on the null RHI,
+without the engine's `imgui_layer`; the folders and labels are described in
+[Editor and widget kit tests](../development/testing-and-benchmarks.md#editor-and-widget-kit-tests).
+
+| Support | Gives |
+|---|---|
+| `draw_test_support.h` | `ui_kit` (a current kit context with the canary on, and fixed text metrics until fonts load) and `kit_frame` (one kit frame, the shown theme applied when it changed), the vertices of a window's draw list in a theme colour, and two test fonts told apart by their glyphs |
+| `font_test_support.h` | a TrueType font built in memory, with the tables ImGui's rasteriser reads |
+| `panel_test_support.h` | one frame of a panel in a window at the origin, a widget's ImGui id from the scopes the panel pushes, a click through `ImGui::ActivateItemByID`, and the text a frame showed |
+| `picture_test_support.h` | an `editor_context` over an engine rendering on the null device, plus a second renderer with a null swapchain, so an ImGui renderer exists as in a windowed editor |
+| `module_test_support.h` | a static module with a kit panel, a legacy panel, a kit icon and a kit drawer |
+
+`test_editor_workspace.cpp` draws the workspace in a `ui_kit` frame, as the layer brackets it, and sweeps every menu
+and dialog for canary ink and stock items in six themes at 100 and 150 %. `test_default_layout.cpp` builds the default
+layout over the Grid Sweeper fixture and compares it with the mockup's structural references.
+`test_theme_applier.cpp` drives the UI scale with `editor_ui_scale_for`, the texture limit with a null device
+created with a smaller `maxTextureDimension2d`, and the font folders with `set_font_folders`.
+
+```
+bin/conjure_editor_tests -ts="editor/ui/*"
+```
 <!-- doc-content:testing:end -->

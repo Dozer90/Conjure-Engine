@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::editor::ui` |
 | Include File Path | `engine/include/conjure/editor/ui/panels/widget_gallery_panel.h` |
 | Source File Path | `engine/src/editor/ui/panels/widget_gallery_panel.cpp` |
-| API ↗ | [The editor](../../../../../../api/editor/index.md) |
+| API ↗ | [The editor](../../../../../../api/editor/index.md), [The widget kit](../../../../../../api/editor/widget-kit.md), [The workspace UI](../../../../../../api/editor/workspace-ui.md) |
 
 ## Syntax
 

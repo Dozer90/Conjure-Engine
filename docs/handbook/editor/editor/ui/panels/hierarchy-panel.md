@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/ui/panels/hierarchy_panel.h` |
-| API ↗ | [The workspace UI](../../../../../api/editor/workspace-ui.md) |
+| API ↗ | [The editor](../../../../../api/editor/index.md), [The workspace UI](../../../../../api/editor/workspace-ui.md) |
 
 <p>The scene tree, drawn with the widget kit alone: the header&#x27;s Add action (an entity under the primary selection, or a root; disabled without a scene), a filter field in a band of its own as the mockup draws it (28 px tall, 8 below the header and 6 above the tree, no rule under it), a keyed <code><a href="../../kit/views/kit-tree-view.html">kit::tree_view</a></code> of <code><a href="../hierarchy-cache/ui-hierarchy-cache.html">hierarchy_cache</a></code>&#x27;s rows under the scene&#x27;s own heading row, and a footer counting the scene&#x27;s entities and the selection.</p>
 

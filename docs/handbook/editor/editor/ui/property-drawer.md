@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/ui/property_drawer.h` |
-| API ↗ | [The workspace UI](../../../../api/editor/workspace-ui.md) |
+| API ↗ | [The editor](../../../../api/editor/index.md), [The workspace UI](../../../../api/editor/workspace-ui.md) |
 
 <p>Property drawers (drawn with the widget kit): one kit field per reflection field kind. The inspector reads a component as JSON, hands each field&#x27;s value to the drawer for its kind inside the property row the registry opens for it (<code><a href="../kit/containers/kit-property-row.html">kit::property_row</a></code>: the change dot, the label, the values, the pin) and, when the value changed, writes it back through <code>component.set</code>. Modules may replace the drawer of a kind for their own tooling; a drawer draws the value&#x27;s fields with the kit alone, in the row&#x27;s values slot (the kit&#x27;s layout host while the row lives) or on the row&#x27;s value lines (<code>property_row::line</code>).</p>
 

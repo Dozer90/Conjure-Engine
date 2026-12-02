@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/ui/imgui_frame_scope.h` |
-| API ↗ | [The workspace UI](../../../../api/editor/workspace-ui.md) |
+| API ↗ | [The editor](../../../../api/editor/index.md), [The workspace UI](../../../../api/editor/workspace-ui.md) |
 
 <p>A self-contained ImGui frame for code that runs without the engine&#x27;s <code><a href="../../../engine/engine/imgui-layer/imgui-layer.html">imgui_layer</a></code>: the UI tests construct every panel against the <code>null</code> RHI and draw one frame inside this scope. When an ImGui context already exists (the engine&#x27;s), the scope only brackets frames on it; otherwise it creates and later destroys one with the default font atlas built and docking enabled. Nothing is rendered.</p>
 

@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::editor` |
 | Include File Path | `engine/include/conjure/editor/protocol/loopback_transport.h` |
 | Source File Path | `engine/src/editor/core/protocol/loopback_transport.cpp` |
-| API ↗ | [The AI control protocol](../../../../../api/editor/ai-protocol.md) |
+| API ↗ | [The AI control protocol](../../../../../api/editor/ai-protocol.md), [The editor](../../../../../api/editor/index.md) |
 
 ## Syntax
 

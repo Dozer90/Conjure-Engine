@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/editor_ui_host.h` |
-| API ↗ | [The editor](../../../api/editor/index.md) |
+| API ↗ | [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md) |
 
 <p>The UI side of the editor, registered on the <code><a href="editor-context/editor-context.html">editor_context</a></code> by the attached UI layer.</p>
 

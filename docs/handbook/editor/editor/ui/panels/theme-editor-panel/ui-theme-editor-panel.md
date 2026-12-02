@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::editor::ui` |
 | Include File Path | `engine/include/conjure/editor/ui/panels/theme_editor_panel.h` |
 | Source File Path | `engine/src/editor/ui/panels/theme_editor_panel.cpp` |
-| API ↗ | [The editor](../../../../../../api/editor/index.md) |
+| API ↗ | [The editor](../../../../../../api/editor/index.md), [Themes](../../../../../../api/editor/themes.md), [The workspace UI](../../../../../../api/editor/workspace-ui.md) |
 
 ## Syntax
 

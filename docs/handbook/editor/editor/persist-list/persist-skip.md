@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::scene` |
 | Include File Path | `engine/include/conjure/editor/persist_list.h` |
 | Source File Path | `engine/src/editor/core/persist_list.cpp` |
-| API ↗ | [The editor](../../../../api/editor/index.md) |
+| API ↗ | [Headless mode and the command model](../../../../api/editor/headless-and-commands.md), [The editor](../../../../api/editor/index.md) |
 
 ## Syntax
 

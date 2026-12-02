@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::editor` |
 | Include File Path | `engine/include/conjure/editor/protocol/protocol_server.h` |
 | Source File Path | `engine/src/editor/core/protocol/protocol_server.cpp` |
-| API ↗ | [Access tokens and the audit log](../../../../../api/editor/access-and-audit.md), [The AI control protocol](../../../../../api/editor/ai-protocol.md) |
+| API ↗ | [Access tokens and the audit log](../../../../../api/editor/access-and-audit.md), [The AI control protocol](../../../../../api/editor/ai-protocol.md), [The editor](../../../../../api/editor/index.md), [The toolbar and the status bar](../../../../../api/editor/toolbar-and-status-bar.md) |
 
 ## Syntax
 

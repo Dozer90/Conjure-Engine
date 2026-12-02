@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/theme_library.h` |
-| API ↗ | [The editor](../../../api/editor/index.md) |
+| API ↗ | [The editor](../../../api/editor/index.md), [Themes](../../../api/editor/themes.md) |
 
 <p>The themes the editor offers and the one it shows. The library lists the built-in themes (read-only, always valid) and the user themes of &lt;user config&gt;/themes/*.conjure-theme.json. A user theme that cannot be read, parsed or validated, or that takes the name of a built-in or of another user theme, is listed with its problems and never applied. Names compare without ASCII case.</p>
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/protocol/access_token.h` |
-| API ↗ | [Access tokens and the audit log](../../../../api/editor/access-and-audit.md), [The AI control protocol](../../../../api/editor/ai-protocol.md) |
+| API ↗ | [Access tokens and the audit log](../../../../api/editor/access-and-audit.md), [The AI control protocol](../../../../api/editor/ai-protocol.md), [The editor](../../../../api/editor/index.md) |
 
 <p>The secrets of the AI control protocol: what a token grants, how one is generated, where it is written for clients, and the comparisons that do not leak it: every place that holds a token against text a client sent uses one of the <code>constant_time_</code> functions below. The protocol server owns the tokens; nothing here logs or stores one.</p>
 

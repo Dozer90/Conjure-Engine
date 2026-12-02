@@ -194,7 +194,7 @@ whether a transport's clients must present one, `access_of(presented)` what a pr
 
 <!-- doc-content:related:start -->
 - 📘 API: [The AI control protocol](ai-protocol.md), [Headless mode and the command model](headless-and-commands.md) (project trust)
-- 🛠 Handbook: [Editor module](../../handbook/editor/editor.md)
+- 🛠 Handbook: [Editor Architecture](../../handbook/editor/editor.md)
 <!-- doc-content:related:end -->
 
 <!-- doc-legacy-anchors:start -->

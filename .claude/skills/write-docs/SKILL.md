@@ -2,7 +2,7 @@
 name: write-docs
 description: Write or update a Conjure documentation page, either a Public API wiki page (docs/api) or an Engineering handbook page (docs/handbook), and check it. Use when a public header, a module or a workflow changes, when adding a module, or when asked to document anything for engine users or contributors.
 metadata:
-  last_updated: 22/11/2026
+  last_updated: 02/12/2026
 ---
 
 # Write documentation
@@ -66,8 +66,8 @@ must preserve their metadata and fallback links. Update authored links to canoni
   from a related page and a link to the relevant page + section it came from.
 
 The engineering hierarchy is Scope → Component → Header → Structure/Class. Engine components are modules.
-Editor components are Applications, Commands and Undo, Protocol, and User Interface; the editor application
-is not an Engine module in this documentation taxonomy. Ownership comes from `tools/docs_components.py`,
+Editor components are Applications, Commands and Undo, Protocol, User Interface, and Widget Kit; the editor
+application is not an Engine module in this documentation taxonomy. Ownership comes from `tools/docs_components.py`,
 independently of build libraries and namespaces. Classify new editor root headers there explicitly.
 Editor component overviews use `docs/handbook/editor/<component>.md`. Existing editor header/type URLs under
 `editor/editor/` remain stable; their breadcrumbs and navigation use the owning functional component.
@@ -85,7 +85,8 @@ definitions. Forward declarations do not get pages. Editor-library headers belon
   naming the actual libraries/application. Include the component's own header index and authored explanations.
   Do not fabricate CMake dependency graphs for functional groups. Preserve the combined editor architecture
   overview at `docs/handbook/editor/editor.md`, titled Editor Architecture with Type Application; its content
-  describes `conjure_editor`, `conjure::editor_core`, and `conjure::editor_ui`, without a duplicate header index.
+  describes `conjure_editor`, `conjure::editor_core`, `conjure::editor_kit` (with its `conjure::editor_kit_hooks`
+  archive), and `conjure::editor_ui`, without a duplicate header index.
 - The sidebar has sibling Engineering Handbook, Engine, and Editor sections. Contributor chapters and general
   workflows belong under Engineering Handbook. Engine lists modules; Editor lists components and Architecture.
   Scope landing pages list Modules for Engine and Components for Editor.

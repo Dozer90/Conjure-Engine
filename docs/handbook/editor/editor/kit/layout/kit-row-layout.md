@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::editor::kit` |
 | Include File Path | `engine/include/conjure/editor/kit/layout.h` |
 | Source File Path | `engine/src/editor/kit/layout.cpp` |
-| API ↗ | [The editor](../../../../../api/editor/index.md) |
+| API ↗ | [The editor](../../../../../api/editor/index.md), [The widget kit](../../../../../api/editor/widget-kit.md) |
 
 ## Syntax
 

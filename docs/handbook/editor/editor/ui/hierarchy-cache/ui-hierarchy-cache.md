@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::editor` |
 | Include File Path | `engine/include/conjure/editor/ui/hierarchy_cache.h` |
 | Source File Path | `engine/src/editor/ui/hierarchy_cache.cpp` |
-| API ↗ | [The workspace UI](../../../../../api/editor/workspace-ui.md) |
+| API ↗ | [The editor](../../../../../api/editor/index.md), [The workspace UI](../../../../../api/editor/workspace-ui.md) |
 
 ## Syntax
 

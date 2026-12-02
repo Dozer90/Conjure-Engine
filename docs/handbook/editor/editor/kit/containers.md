@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/kit/containers.h` |
-| API ↗ | [The editor](../../../../api/editor/index.md) |
+| API ↗ | [The editor](../../../../api/editor/index.md), [The widget kit](../../../../api/editor/widget-kit.md) |
 
 <p>The kit&#x27;s containers: the viewport bars and the screen, the toolbar strip with its groups, the status strip, the panel shell with the dock chrome, the property containers (grid, section, row, group), the overlay cards and banners, and the picture. Containers are scopes that cannot be copied or moved.</p>
 

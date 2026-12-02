@@ -21,7 +21,8 @@ Shared guidance for building, understanding, extending, and contributing to Conj
 ## Implementation Reference
 
 - [Engine](engine.md): engine modules and runtime.
-- [Editor](editor.md): applications, commands and undo, protocol, and user interface.
+- [Editor](editor.md): applications, commands and undo, protocol, user interface, and the
+  [Widget Kit](editor/widget-kit.md) every panel and module draws with.
 
 <a id="1-how-to-read-the-handbook"></a>
 <a id="2-chapters"></a>

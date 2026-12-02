@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/ui/theme_applier.h` |
-| API ↗ | [The editor](../../../../api/editor/index.md) |
+| API ↗ | [Fonts and code ligatures](../../../../api/editor/fonts.md), [The editor](../../../../api/editor/index.md), [Themes](../../../../api/editor/themes.md) |
 
 <p>The theme applier: what a theme looks like in the editor. A theme names roles, not widgets; the widget kit turns them into tokens and the ImGui style, and this applier keeps the editor showing the right theme:</p>
 

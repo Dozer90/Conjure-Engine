@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::editor::kit` |
 | Include File Path | `engine/include/conjure/editor/ui/theme_applier.h` |
 | Source File Path | `engine/src/editor/ui/theme_applier.cpp` |
-| API ↗ | [The editor](../../../../../api/editor/index.md) |
+| API ↗ | [Fonts and code ligatures](../../../../../api/editor/fonts.md), [The editor](../../../../../api/editor/index.md), [Themes](../../../../../api/editor/themes.md) |
 
 ## Syntax
 
