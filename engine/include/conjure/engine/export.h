@@ -24,7 +24,9 @@
 //      compiling in export_settings::artifactsDirectory, by default a folder the step removes when it ends. An
 //      installed editor has no Conjure.Bootstrap project: it names the prebuilt SDK of its install layout instead
 //      (export_settings::prebuiltManagedDirectory, owner decision OWN-INSTALL), which the step copies, building only
-//      the game scripts against it, so a project without game scripts needs no .NET SDK at all. Before the first
+//      the game scripts against it, so a project without game scripts needs no .NET SDK at all. Either way the step
+//      leaves the XML documentation files of the assemblies (<stem>.xml beside <stem>.dll) out of <dir>/managed,
+//      since only IDEs read them (code sweep B3-DL1-EXPORT-XML). Before the first
 //      dotnet command the step asks dotnet for its SDK (find_dotnet_sdk() below) and fails
 //      naming the version global.json asks for and Microsoft's download page when there is no usable one. With
 //      scripting disabled in the configuration (--no-scripting) an export that asks for managed code of a project
@@ -128,11 +130,13 @@ namespace conjure::engine {
         // Conjure.Managed as the build target conjure_managed_sdk_export publishes them into
         // <build>/bin/managed_export, with export_pipeline::MANAGED_SDK_MANIFEST_NAME), which an installed editor finds
         // in the managed/ folder beside it. Set instead of bootstrapProject (both set is BAD_ARGUMENTS): step 3 copies
-        // every regular file directly in it into <dir>/managed but the manifest, the .pdb files only with
+        // every regular file directly in it into <dir>/managed but the manifest and the XML documentation files of
+        // its assemblies (Conjure.Managed.xml, which only IDEs read), the .pdb files only with
         // scripting.exportDebugSymbols, then builds scriptsProject against it (without game scripts it runs no
-        // dotnet). It is framework-dependent and portable, so runtimeIdentifier does not apply to it and a
-        // self-contained export (scripting.exportMode) is refused. A relative path is resolved against the working
-        // directory.
+        // dotnet). Whichever way step 3 fills <dir>/managed, it then removes every documentation file there (an xml
+        // beside a dll of its stem), one an earlier export into the same folder left included. It is
+        // framework-dependent and portable, so runtimeIdentifier does not apply to it and a self-contained export
+        // (scripting.exportMode) is refused. A relative path is resolved against the working directory.
         std::filesystem::path prebuiltManagedDirectory = {};
         // <project>/scripts/Game.csproj as script.create writes it; empty = no game scripts.
         std::filesystem::path scriptsProject = {};

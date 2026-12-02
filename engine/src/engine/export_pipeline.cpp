@@ -165,36 +165,20 @@ namespace {
     }
 
     /// <summary>
-    /// True when 'name' reads 'prefix', anything, 'suffix' (both lower-case ASCII), with ASCII letters compared
-    /// without case as a Windows volume does. It reads the native characters of a file name, so a name the
-    /// active code page cannot express is compared like any other and never converted.
+    /// True when 'name' reads 'prefix', anything, 'suffix' (both ASCII), with ASCII letters compared without case as
+    /// a Windows volume does (matches_ascii_ignoring_case, which reads the native characters of the file name and
+    /// never converts them).
     /// </summary>
     [[nodiscard]] bool has_affixes_ignoring_case(
       std::basic_string_view<std::filesystem::path::value_type> name,
       std::string_view prefix,
       std::string_view suffix
     ) {
-        using native_char = std::filesystem::path::value_type;
         if (name.size() < prefix.size() + suffix.size()) {
             return false;
         }
-        const auto same = [](native_char found, char expected) {
-            const bool upper = found >= static_cast<native_char>('A') && found <= static_cast<native_char>('Z');
-            const native_char lowered = upper ? static_cast<native_char>(found + ('a' - 'A')) : found;
-            return lowered == static_cast<native_char>(expected);
-        };
-        for (usize index = 0; index < prefix.size(); ++index) {
-            if (!same(name[index], prefix[index])) {
-                return false;
-            }
-        }
-        const usize suffixStart = name.size() - suffix.size();
-        for (usize index = 0; index < suffix.size(); ++index) {
-            if (!same(name[suffixStart + index], suffix[index])) {
-                return false;
-            }
-        }
-        return true;
+        return matches_ascii_ignoring_case(name.substr(0, prefix.size()), prefix)
+          && matches_ascii_ignoring_case(name.substr(name.size() - suffix.size()), suffix);
     }
 
     /// <summary>
@@ -658,21 +642,14 @@ namespace {
     }
 
     /// <summary>
-    /// True when the file name 'name' is 'expected' (lower-case ASCII) with ASCII letters compared without case.
-    /// </summary>
-    [[nodiscard]] bool is_name_ignoring_case(
-      std::basic_string_view<std::filesystem::path::value_type> name,
-      std::string_view expected
-    ) {
-        return name.size() == expected.size() && has_affixes_ignoring_case(name, expected, "");
-    }
-
-    /// <summary>
     /// Copies every regular file directly in the prebuilt SDK 'source' into 'destination' (created when missing),
-    /// but its manifest and, unless 'withDebugSymbols', its .pdb files, both named without regard to ASCII case.
-    /// Subfolders are not copied: the SDK conjure_managed_sdk_export publishes has none. A folder that cannot be
-    /// created or listed, or a file that cannot be copied, is EXPORT_FAILED naming step 3; the files copied before it
-    /// stay.
+    /// but its manifest, the XML documentation files of its assemblies (managed_documentation_files, from one listing
+    /// of 'source': only IDEs read them, code sweep B3-DL1-EXPORT-XML) and, unless 'withDebugSymbols', its .pdb files,
+    /// all named without regard to ASCII case. Subfolders are not copied: the SDK conjure_managed_sdk_export publishes
+    /// has none. A folder that cannot be created or listed, or a file that cannot be copied, is EXPORT_FAILED naming
+    /// step 3; the files copied before it stay. run() prunes the documentation files of 'destination' after step 3's
+    /// dotnet commands, but a step that fails before then (a game build without a .NET SDK) leaves the copy as it is,
+    /// which then holds no documentation file of the SDK either.
     /// </summary>
     [[nodiscard]] core::result<void> copy_prebuilt_managed_sdk(
       const std::filesystem::path &source,
@@ -685,15 +662,24 @@ namespace {
         if (error) {
             return export_error(step, std::format("creating '{}': {}", display_utf8(destination), error.message()));
         }
+        const core::result<std::vector<std::filesystem::path>> documentationFiles =
+          managed_documentation_files(source);
+        if (!documentationFiles.has_value()) {
+            return export_error(step, documentationFiles.get_error());
+        }
         // The explicit iterator: the range-for increments with the throwing operator++ (CONVENTIONS 3).
         std::filesystem::directory_iterator walker(source, error);
         const std::filesystem::directory_iterator end = {};
         while (!error && walker != end) {
             std::error_code status = {};
             const std::filesystem::path name = walker->path().filename();
-            const bool manifest = is_name_ignoring_case(name.native(), export_pipeline::MANAGED_SDK_MANIFEST_NAME);
+            const bool manifest =
+              matches_ascii_ignoring_case(name.native(), export_pipeline::MANAGED_SDK_MANIFEST_NAME);
             const bool symbols = has_affixes_ignoring_case(name.native(), "", DEBUG_SYMBOLS_EXTENSION);
-            const bool shipped = !manifest && (withDebugSymbols || !symbols);
+            const bool documentation =
+              std::find(documentationFiles.value().begin(), documentationFiles.value().end(), name)
+              != documentationFiles.value().end();
+            const bool shipped = !manifest && !documentation && (withDebugSymbols || !symbols);
             if (shipped && walker->is_regular_file(status)) {
                 std::filesystem::copy_file(
                   walker->path(),
@@ -718,9 +704,10 @@ namespace {
 
     /// <summary>
     /// The dotnet commands of step 3 (managed_export_commands): the publish of the bootstrap unless 'prebuilt' names
-    /// the SDK the step copied, then the build of the game's scripts, all into 'managed'. 'artifacts' is the
-    /// caller's artifacts directory, resolved, or empty for one in the staging directory. EXPORT_FAILED naming the
-    /// step when no usable .NET SDK answers (find_dotnet_sdk) or a command fails.
+    /// the SDK the step copied, then the build of the game's scripts, all into 'managed'. The XML documentation files
+    /// the commands leave there are removed by the caller, on every route of step 3 (code sweep B3-DL1-EXPORT-XML).
+    /// 'artifacts' is the caller's artifacts directory, resolved, or empty for one in the staging directory.
+    /// EXPORT_FAILED naming the step when no usable .NET SDK answers (find_dotnet_sdk) or a command fails.
     /// </summary>
     [[nodiscard]] core::result<void> build_managed(
       const export_settings &settings,
@@ -1016,6 +1003,17 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
             const bool runsDotnet = prebuilt.empty() || !settings.scriptsProject.empty();
             if (runsDotnet) {
                 CONJURE_TRY(build_managed(settings, config.scripting, *loaded, managed, artifacts, prebuilt));
+            }
+            // Code sweep B3-DL1-EXPORT-XML: only IDEs read the XML documentation files of the assemblies, so they stay
+            // in the SDK folders and never ship. The publish copies the one of every assembly the bootstrap references
+            // (the SDK's PublishReferencesDocumentationFiles), and a game's own project may add more: a copy-local
+            // reference brings its xml along, and GenerateDocumentationFile writes one for the game (the template's
+            // Conjure.Managed reference is not copy-local). The commands' arguments do not ask dotnet to leave them
+            // out, so they leave here, after every command and on every route, the copy of a prebuilt SDK without
+            // game scripts included: that also removes one an earlier export into the same folder left.
+            const core::result<void> pruned = remove_managed_documentation_files(managed);
+            if (!pruned.has_value()) {
+                return export_error(STEP_NAMES[2], pruned.get_error());
             }
             report.managedPublished = true;
             report.copiedFiles.emplace_back(MANAGED_DIRECTORY);

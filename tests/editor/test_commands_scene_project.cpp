@@ -580,11 +580,13 @@ TEST_SUITE("editor/commands_scene_project") {
         // An editor without the engine's source tree answered NOT_AVAILABLE for every export with managed code. An
         // installed editor carries the export-flavoured SDK in the managed/ folder beside it: the stand-in editor
         // folder holds a copy of what conjure_managed_sdk_export published, and the fixture's dotnet does not exist,
-        // so the export succeeds only when it copies that SDK without running dotnet.
+        // so the export succeeds only when it copies that SDK without running dotnet. The SDK keeps
+        // Conjure.Managed.xml for IDEs; the export leaves it out (code sweep B3-DL1-EXPORT-XML).
         const std::filesystem::path published = editor_test::managed_export_directory();
         REQUIRE_MESSAGE(!published.empty(), "this build published no export-flavoured SDK");
         testing::temp_directory directory("editor_installed_layout");
         const std::filesystem::path installed = editor_test::install_managed_export(directory.path() / "editor");
+        REQUIRE(std::filesystem::is_regular_file(installed / "Conjure.Managed.xml"));
         editor_test::headless_editor editor = {};
         std::filesystem::path bootstrap = {};
         SUBCASE("an editor built without scripting knows no bootstrap project") {
@@ -621,6 +623,7 @@ TEST_SUITE("editor/commands_scene_project") {
         }
         CHECK_FALSE(std::filesystem::exists(output / "managed" / "conjure_managed_sdk.json"));
         CHECK_FALSE(std::filesystem::exists(output / "managed" / "Conjure.Managed.pdb"));
+        CHECK_FALSE(std::filesystem::exists(output / "managed" / "Conjure.Managed.xml"));
         CHECK(std::filesystem::is_regular_file(output / "project.json"));
         CHECK(result.root()["warnings"].size() == 0);
     }
@@ -716,10 +719,11 @@ TEST_SUITE("editor/commands_scene_project") {
 #if CONJURE_EDITOR_TEST_HAS_DOTNET && defined(CONJURE_EDITOR_TEST_RUNTIME_EXECUTABLE)
     TEST_CASE("regression - follow-up FU-PDB and code sweep OWN-INSTALL project.export of a scripted project ships "
       "managed code that the exported runtime runs [dotnet][slow]" * doctest::timeout(1800.0)) {
-        // tests/assets/projects/scripted (the project the nightly exports) holds scripts/Game.csproj as
-        // script.create writes it and a startup scene whose one entity carries Game.ExportProbe, which logs a line
-        // when it is created. The editor exports a copy with the real dotnet and the runtime of this tree; the
-        // exported runtime, started headless with scripting, runs the script from the assemblies the export shipped.
+        // tests/assets/projects/scripted (the project the nightly exports) holds scripts/Game.csproj as a byte copy of
+        // managed/Conjure.Templates/Game/Game.csproj, which script.create writes, and a startup scene whose one entity
+        // carries Game.ExportProbe, which logs a line when it is created. The editor exports a copy with the real
+        // dotnet and the runtime of this tree; the exported runtime, started headless with scripting, runs the script
+        // from the assemblies the export shipped.
         // ExportProbe uses features of C# 14 (a setter through the field keyword, an extension property): a
         // LangVersion below 14 in the project file fails the export, and the second line shows what they computed.
         // The editor publishes the bootstrap from the engine source it was built from, or, standing in for an
@@ -770,9 +774,11 @@ TEST_SUITE("editor/commands_scene_project") {
           })
         );
         CAPTURE(result.to_string());
-        for (const std::string_view name : {"Conjure.Bootstrap.dll", "Conjure.Managed.dll", "Game.dll"}) {
+        for (const std::string_view name : {"Conjure.Bootstrap", "Conjure.Managed", "Game"}) {
             CAPTURE(name);
-            REQUIRE(std::filesystem::is_regular_file(output / "managed" / std::filesystem::path(name)));
+            REQUIRE(std::filesystem::is_regular_file(output / "managed" / (std::string(name) + ".dll")));
+            // Code sweep B3-DL1-EXPORT-XML: the IDE documentation stays behind, and the runtime below runs without it.
+            CHECK_FALSE(std::filesystem::exists(output / "managed" / (std::string(name) + ".xml")));
         }
         REQUIRE(result.root()["runtimePath"].is_string());
 

@@ -1,0 +1,25 @@
+using System.Numerics;
+using Conjure;
+
+namespace {NAMESPACE};
+
+/// <summary>
+/// {NAME}: a script behaviour. Public fields and [SerializeField] fields are saved with the scene.
+/// </summary>
+public sealed class {NAME} : ScriptBehaviour
+{
+    [Tooltip("Units per second")]
+    [Range(0.0, 20.0)]
+    public float Speed = 5.0f;
+
+    protected override void OnCreate()
+    {
+        Log.Info("{NAME} created on entity " + Entity);
+    }
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        Vector3 step = Transform.Forward * (Speed * deltaTime);
+        Transform.Translate(step);
+    }
+}

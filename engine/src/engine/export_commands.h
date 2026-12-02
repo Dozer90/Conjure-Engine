@@ -15,8 +15,9 @@
 // bootstrap project (unless the export copies a prebuilt SDK, owner decision OWN-INSTALL) and, when the project has
 // game scripts, `dotnet build` of them, both into <out>/managed, and
 // the MSBuild file both import so that no folder of the exporting machine ships in the managed assemblies (code
-// sweep F776, follow-up FU-PDB), and the environment they run in. They live apart from the pipeline so their
-// arguments are tested without a .NET SDK.
+// sweep F776, follow-up FU-PDB), the environment they run in, and the rule by which the step leaves the XML
+// documentation files of the managed assemblies out of <out>/managed (code sweep B3-DL1-EXPORT-XML). They live apart
+// from the pipeline so their arguments and that rule are tested without a .NET SDK.
 
 namespace conjure::engine {
 
@@ -121,19 +122,19 @@ namespace conjure::engine {
     /// (-p:ArtifactsPivots=release_export_<framework_dependent|self_contained>[_<rid>]), because MSBuild's
     /// incremental check does not see the CI flag and a build without it must never share their intermediates. The
     /// build finds Conjure.Managed.dll in 'managedDirectory', where the publish put it, or in 'prebuiltSdkDirectory'
-    /// (-p:ConjureManagedDir, the property by which managed/Conjure.Templates/Game and the project file of the
-    /// editor's script.create reference it, and without which their build stops). 'managedDirectory',
-    /// 'sourceRootsTargets', 'artifactsDirectory' and a non-empty 'prebuiltSdkDirectory' must be absolute (asserted):
-    /// MSBuild would resolve a relative property value against each project's own directory and dotnet resolves -o
-    /// against its working directory. Both leave the debug symbols out
-    /// (-p:DebugType=none, -p:DebugSymbols=false) unless scripting.exportDebugSymbols is set. A framework-dependent
-    /// publish also leaves out the bootstrap apphost (-p:UseAppHost=false), which nothing runs; a self-contained
-    /// publish keeps it because the SDK requires one there (NETSDK1067). Paths are passed as UTF-8; those MSBuild
-    /// reads as property values (-o, --artifacts-path and the -p: ones) are MSBuild-escaped, so a '%', ';', ',' or
-    /// '"' in them reaches MSBuild as itself instead of splitting the property. A global property overrides the
-    /// value a project sets, so during the export's builds the import replaces any CustomAfterMicrosoftCommonTargets
-    /// the game's project sets itself; a project that needs a file of its own imported after the common targets uses
-    /// a Directory.Build.targets, which the export leaves alone.
+    /// (-p:ConjureManagedDir, the property by which the game template managed/Conjure.Templates/Game/Game.csproj, which
+    /// the editor's script.create writes into a project, references it, and without which its build stops).
+    /// 'managedDirectory', 'sourceRootsTargets', 'artifactsDirectory' and a non-empty 'prebuiltSdkDirectory' must be
+    /// absolute (asserted): MSBuild would resolve a relative property value against each project's own directory and
+    /// dotnet resolves -o against its working directory. Both leave the debug symbols out (-p:DebugType=none,
+    /// -p:DebugSymbols=false) unless scripting.exportDebugSymbols is set. A framework-dependent publish also leaves out
+    /// the bootstrap apphost (-p:UseAppHost=false), which nothing runs; a self-contained publish keeps it because the
+    /// SDK requires one there (NETSDK1067). Paths are passed as UTF-8; those MSBuild reads as property values (-o,
+    /// --artifacts-path and the -p: ones) are MSBuild-escaped, so a '%', ';', ',' or '"' in them reaches MSBuild as
+    /// itself instead of splitting the property. A global property overrides the value a project sets, so during the
+    /// export's builds the import replaces any CustomAfterMicrosoftCommonTargets the game's project sets itself; a
+    /// project that needs a file of its own imported after the common targets uses a Directory.Build.targets, which the
+    /// export leaves alone.
     /// </summary>
     [[nodiscard]] std::vector<std::vector<std::string>> managed_export_commands(
       const export_settings &settings,
@@ -143,4 +144,64 @@ namespace conjure::engine {
       const std::filesystem::path &artifactsDirectory,
       const std::filesystem::path &prebuiltSdkDirectory
     );
+
+    /// <summary>
+    /// True when the file 'name' (only its last component counts) is the XML documentation file of a managed
+    /// assembly in 'folder': its name ends in ".xml", it has something before that extension, and 'folder' holds a
+    /// regular file with that stem and the extension ".dll", both compared without regard to ASCII case (Game.xml
+    /// beside Game.dll, Conjure.Managed.XML beside conjure.managed.dll on a volume that tells them apart). Only an IDE
+    /// reads such a file, to show a library's /// summaries; the runtime never does, and an export ships only what
+    /// the game needs, so export step 3 leaves it out of <out>/managed (code sweep B3-DL1-EXPORT-XML). The SDK
+    /// folders keep it beside their dlls for the IDEs of game projects. An .xml without such a dll (a game's data
+    /// file) is not one. Whether 'name' itself exists is not checked. A 'folder' that cannot be listed gives false.
+    /// </summary>
+    [[nodiscard]] bool is_managed_documentation_file(
+      const std::filesystem::path &folder,
+      const std::filesystem::path &name
+    );
+
+    /// <summary>
+    /// The names (last components, as the folder spells them) of the regular files directly in 'folder' that
+    /// is_managed_documentation_file() names, in the order of one listing of the folder; a regular file ending in
+    /// ".xml" counts only beside a regular file of its stem ending in ".dll". Export step 3 lists the prebuilt SDK
+    /// with it once to leave those files out of the copy, and remove_managed_documentation_files() lists
+    /// <out>/managed with it (code sweep B3-DL1-EXPORT-XML). A folder that cannot be listed is IO_FAILURE naming it.
+    /// </summary>
+    [[nodiscard]] core::result<std::vector<std::filesystem::path>> managed_documentation_files(
+      const std::filesystem::path &folder
+    );
+
+    /// <summary>
+    /// Removes every regular file directly in 'folder' that is_managed_documentation_file() names, and nothing else:
+    /// not the dlls, their .deps.json and .pdb files, an .xml without a dll of its stem, nor anything in a subfolder.
+    /// Export step 3 calls it on <out>/managed once it has filled the folder, after its dotnet commands and on every
+    /// route, because the publish of the bootstrap copies the documentation file of every assembly it references
+    /// (PublishReferencesDocumentationFiles) and a game's build may copy one beside a copy-local reference or write
+    /// its own, and an earlier export into the same folder may have left one; IDE documentation never ships with a
+    /// game (code sweep B3-DL1-EXPORT-XML). An empty folder is a success. A folder that cannot be listed, or a file
+    /// that cannot be removed, is IO_FAILURE naming the path; the files removed before it stay removed.
+    /// </summary>
+    [[nodiscard]] core::result<void> remove_managed_documentation_files(const std::filesystem::path &folder);
+
+    /// <summary>
+    /// True when the native characters of the file name 'name' are those of 'expected' (ASCII), ASCII letters compared
+    /// without case as a Windows volume does and every other character exactly. It reads the native characters, so a
+    /// name the active code page cannot express is compared like any other and never converted. Export step 3 names
+    /// the files it leaves out of <out>/managed and step 5 the Visual C++ runtime libraries with it. A name of its
+    /// own, not an overload of same_ignoring_ascii_case: on POSIX a path's native characters are char, and the two
+    /// signatures would be one.
+    /// </summary>
+    [[nodiscard]] bool matches_ascii_ignoring_case(
+      std::basic_string_view<std::filesystem::path::value_type> name,
+      std::string_view expected
+    ) noexcept;
+
+    /// <summary>
+    /// True when the native characters of the file names 'left' and 'right' match, ASCII letters compared without case
+    /// and every other character exactly.
+    /// </summary>
+    [[nodiscard]] bool same_ignoring_ascii_case(
+      std::basic_string_view<std::filesystem::path::value_type> left,
+      std::basic_string_view<std::filesystem::path::value_type> right
+    ) noexcept;
 }

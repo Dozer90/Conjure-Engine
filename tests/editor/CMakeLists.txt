@@ -229,16 +229,23 @@ endif()
 
 # Fixtures, the generated protocol document and the real executable for the process test. The C# 14 probe of the
 # test scripts is also compiled into a project script.create made, against the language version its Game.csproj pins.
+# The game template is the file script.create writes as that Game.csproj, and the Scripts folder holds the
+# .cs.template files it writes a new script from; cases compare what it writes with both (also without scripting: the
+# command and its embedded copies exist in every configuration).
 set(editorDataDirectory "${CMAKE_CURRENT_SOURCE_DIR}/data")
 set(editorMockupDirectory "${PROJECT_SOURCE_DIR}/docs/assets/editor_mockup")
 set(editorProtocolDocument "${PROJECT_SOURCE_DIR}/docs/generated/editor_protocol.json")
 set(editorLanguageProbe "${PROJECT_SOURCE_DIR}/managed/Conjure.TestScripts/LanguageVersionProbe.cs")
+set(editorGameProjectTemplate "${PROJECT_SOURCE_DIR}/managed/Conjure.Templates/Game/Game.csproj")
+set(editorScriptTemplates "${PROJECT_SOURCE_DIR}/managed/Conjure.Templates/Scripts")
 target_compile_definitions(conjure_editor_tests PRIVATE
     CONJURE_EDITOR_TEST_DATA_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${editorDataDirectory}>"
     # The owner's renders of the editor mockup, which the kit goldens decode for tools/kit_triptych.py.
     CONJURE_EDITOR_MOCKUP_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${editorMockupDirectory}>"
     CONJURE_EDITOR_PROTOCOL_DOCUMENT="$<PATH:CMAKE_PATH,NORMALIZE,${editorProtocolDocument}>"
     CONJURE_EDITOR_TEST_LANGUAGE_PROBE="$<PATH:CMAKE_PATH,NORMALIZE,${editorLanguageProbe}>"
+    CONJURE_EDITOR_TEST_GAME_PROJECT_TEMPLATE="$<PATH:CMAKE_PATH,NORMALIZE,${editorGameProjectTemplate}>"
+    CONJURE_EDITOR_TEST_SCRIPT_TEMPLATES_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${editorScriptTemplates}>"
     # The public headers, which the widget catalogue's test reads to hold the catalogue to the widgets' declarations.
     CONJURE_EDITOR_TEST_INCLUDE_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}/engine/include>"
 )

@@ -547,73 +547,6 @@ namespace {
         CONJURE_REQUIRE_OK(checked);
         CHECK_MESSAGE(checked.value().exitCode == 0, checked.value().standardOutput);
     }
-
-    /// <summary>
-    /// The value of the 'constexpr std::string_view <name> =' constant of a C++ source: its adjacent string literals
-    /// joined, with the escapes \n, \t, \", \' and \\ decoded. Empty when the constant is missing or is written in
-    /// any other way (another escape, a raw string, a macro), so that a change in how the editor spells a template
-    /// fails the case reading it instead of letting it build something else.
-    /// </summary>
-    [[nodiscard]] std::string string_constant(std::string_view source, std::string_view name) {
-        const std::string declaration = "constexpr std::string_view " + std::string(name) + " =";
-        const usize start = source.find(declaration);
-        if (start == std::string_view::npos) {
-            return {};
-        }
-        std::string text = {};
-        bool inLiteral = false;
-        usize position = start + declaration.size();
-        while (position < source.size()) {
-            const char character = source[position];
-            ++position;
-            if (!inLiteral) {
-                if (character == ';') {
-                    return text;
-                }
-                if (character == '"') {
-                    inLiteral = true;
-                    continue;
-                }
-                if (character != ' ' && character != '\n' && character != '\r' && character != '\t') {
-                    return {};
-                }
-                continue;
-            }
-            if (character == '"') {
-                inLiteral = false;
-                continue;
-            }
-            if (character != '\\') {
-                text += character;
-                continue;
-            }
-            if (position == source.size()) {
-                return {};
-            }
-            const char escaped = source[position];
-            ++position;
-            switch (escaped) {
-                case 'n': {
-                    text += '\n';
-                    break;
-                }
-                case 't': {
-                    text += '\t';
-                    break;
-                }
-                case '"':
-                case '\'':
-                case '\\': {
-                    text += escaped;
-                    break;
-                }
-                default: {
-                    return {};
-                }
-            }
-        }
-        return {};
-    }
 #endif
 }
 
@@ -1892,6 +1825,253 @@ TEST_SUITE("engine/export") {
         CHECK_FALSE(std::filesystem::exists(first));
     }
 
+    TEST_CASE("is_managed_documentation_file - names an xml beside a dll of its stem, ASCII case ignored") {
+        // Code sweep B3-DL1-EXPORT-XML. The folder is listed, so the names are compared without regard to ASCII case
+        // on a volume that tells cases apart too.
+        temp_directory directory("engine_export_documentation_name");
+        CONJURE_REQUIRE_OK(directory.write_text("managed/Game.dll", "dll"));
+        CONJURE_REQUIRE_OK(directory.write_text("managed/Conjure.Managed.DLL", "dll"));
+        // A folder that carries the name of a dll is no assembly.
+        CONJURE_REQUIRE_OK(directory.write_text("managed/Folder.dll/inside.txt", "x"));
+        const std::filesystem::path managed = directory.file("managed");
+        struct expectation {
+            std::string_view name = {};
+            bool documentation = false;
+        };
+        constexpr std::array<expectation, 15> EXPECTATIONS = {{
+            {"Game.xml", true},
+            {"Game.XML", true},
+            {"game.xml", true},
+            {"Conjure.Managed.xml", true},
+            // Only the last component of the name counts.
+            {"elsewhere/Game.xml", true},
+            {"settings.xml", false},
+            {"Folder.xml", false},
+            {".xml", false},
+            {"xml", false},
+            {"Game.xml.bak", false},
+            {"Game.dll", false},
+            {"Game.pdb", false},
+            {"Game.deps.json", false},
+            {"Game", false},
+            {"", false},
+        }};
+        for (const expectation &entry : EXPECTATIONS) {
+            const std::string_view name = entry.name;
+            CAPTURE(name);
+            CHECK(is_managed_documentation_file(managed, std::filesystem::path(name)) == entry.documentation);
+        }
+        // A folder that cannot be listed holds no assembly.
+        CHECK_FALSE(is_managed_documentation_file(directory.file("missing"), std::filesystem::path("Game.xml")));
+    }
+
+    TEST_CASE("managed_documentation_files - names the xml files beside a dll of their stem, spelled as listed") {
+        // Code sweep B3-DL1-EXPORT-XML: export step 3 lists the prebuilt SDK with it once to leave the documentation
+        // out of the copy. A data xml, a dll without an xml and a folder named like a documentation file are not named.
+        temp_directory directory("engine_export_documentation_listed");
+        constexpr std::array<std::string_view, 6> FILES = {
+            "Game.dll",
+            "Game.xml",
+            "Conjure.Managed.DLL",
+            "conjure.managed.XML",
+            "settings.xml",
+            "Tools.dll",
+        };
+        for (const std::string_view name : FILES) {
+            CONJURE_REQUIRE_OK(directory.write_text(std::format("managed/{}", name), name));
+        }
+        CONJURE_REQUIRE_OK(directory.write_text("managed/Tools.xml/inside.txt", "inside"));
+
+        const core::result<std::vector<std::filesystem::path>> listed =
+          managed_documentation_files(directory.file("managed"));
+
+        CONJURE_REQUIRE_OK(listed);
+        std::vector<std::string> names = {};
+        for (const std::filesystem::path &name : listed.value()) {
+            names.push_back(utf8(name));
+        }
+        std::sort(names.begin(), names.end());
+        const std::vector<std::string> expected = {"Game.xml", "conjure.managed.XML"};
+        CHECK(names == expected);
+    }
+
+    TEST_CASE("remove_managed_documentation_files - removes the xml beside a dll of its stem, ASCII case ignored") {
+        temp_directory directory("engine_export_documentation_removed");
+        std::string_view assembly = {};
+        std::string_view documentation = {};
+        SUBCASE("Game.xml beside Game.dll") {
+            assembly = "Game.dll";
+            documentation = "Game.xml";
+        }
+        SUBCASE("Conjure.Managed.XML beside Conjure.Managed.dll") {
+            assembly = "Conjure.Managed.dll";
+            documentation = "Conjure.Managed.XML";
+        }
+        SUBCASE("conjure.managed.xml beside Conjure.Managed.DLL") {
+            assembly = "Conjure.Managed.DLL";
+            documentation = "conjure.managed.xml";
+        }
+        CAPTURE(documentation);
+        CONJURE_REQUIRE_OK(directory.write_text(std::format("managed/{}", assembly), assembly));
+        CONJURE_REQUIRE_OK(directory.write_text(std::format("managed/{}", documentation), documentation));
+        const std::filesystem::path managed = directory.file("managed");
+
+        CONJURE_REQUIRE_OK(remove_managed_documentation_files(managed));
+        CHECK_FALSE(std::filesystem::exists(managed / std::filesystem::path(documentation)));
+        CHECK(file_text(managed / std::filesystem::path(assembly)) == assembly);
+    }
+
+    TEST_CASE("remove_managed_documentation_files - keeps data xml files, the files of an assembly and subfolders") {
+        // Only a regular .xml directly in the folder beside a regular dll of its stem goes: a game's data file, the
+        // deps.json the runtime reads, the debug symbols, a folder named like a documentation file and whatever lies
+        // in a subfolder stay.
+        temp_directory directory("engine_export_documentation_kept");
+        constexpr std::array<std::string_view, 9> KEPT = {
+            "settings.xml",
+            "Game.dll",
+            "Game.deps.json",
+            "Game.pdb",
+            "Folder.dll/inside.txt",
+            "Folder.xml",
+            "Tools.dll",
+            "Tools.xml/inside.txt",
+            "sub/Inner.xml",
+        };
+        for (const std::string_view name : KEPT) {
+            CONJURE_REQUIRE_OK(directory.write_text(std::format("managed/{}", name), name));
+        }
+        CONJURE_REQUIRE_OK(directory.write_text("managed/sub/Inner.dll", "dll"));
+        CONJURE_REQUIRE_OK(directory.write_text("managed/Game.xml", "documentation"));
+        const std::filesystem::path managed = directory.file("managed");
+
+        CONJURE_REQUIRE_OK(remove_managed_documentation_files(managed));
+        CHECK_FALSE(std::filesystem::exists(managed / "Game.xml"));
+        for (const std::string_view name : KEPT) {
+            CAPTURE(name);
+            const std::filesystem::path kept = managed / std::filesystem::path(name);
+            REQUIRE(std::filesystem::is_regular_file(kept));
+            CHECK(file_text(kept) == name);
+        }
+        CHECK(std::filesystem::is_regular_file(managed / "sub" / "Inner.dll"));
+    }
+
+    TEST_CASE("remove_managed_documentation_files - an empty folder is a success and stays") {
+        temp_directory directory("engine_export_documentation_empty");
+        const std::filesystem::path managed = directory.file("managed");
+        std::error_code error = {};
+        std::filesystem::create_directories(managed, error);
+        REQUIRE_FALSE(error);
+        CONJURE_CHECK_OK(remove_managed_documentation_files(managed));
+        CHECK(std::filesystem::is_directory(managed));
+    }
+
+    TEST_CASE("remove_managed_documentation_files - a folder that cannot be listed is IO_FAILURE naming it") {
+        temp_directory directory("engine_export_documentation_unlisted");
+        std::filesystem::path folder = {};
+        SUBCASE("the folder is missing") {
+            folder = directory.file("missing");
+        }
+        SUBCASE("the folder is a file") {
+            CONJURE_REQUIRE_OK(directory.write_text("file.dll", "dll"));
+            folder = directory.file("file.dll");
+        }
+        const core::result<void> removed = remove_managed_documentation_files(folder);
+        CONJURE_CHECK_ERROR(removed, core::error_code::IO_FAILURE);
+        REQUIRE_FALSE(removed.has_value());
+        CHECK(removed.get_error().message().find(utf8(folder.filename())) != std::string::npos);
+    }
+
+    TEST_CASE("remove_managed_documentation_files - a file that cannot be removed is IO_FAILURE naming it") {
+        temp_directory directory("engine_export_documentation_locked");
+        CONJURE_REQUIRE_OK(directory.write_text("managed/Game.dll", "dll"));
+        CONJURE_REQUIRE_OK(directory.write_text("managed/Game.xml", "documentation"));
+        const std::filesystem::path managed = directory.file("managed");
+        std::error_code error = {};
+#if CONJURE_PLATFORM_WINDOWS
+        // A stream of Microsoft's standard library shares its file for reading and writing, never for deletion.
+        std::ifstream held(managed / "Game.xml", std::ios::binary);
+        REQUIRE(held.is_open());
+        const core::result<void> removed = remove_managed_documentation_files(managed);
+        held.close();
+#else
+        // POSIX removes a name from a folder only with write permission on the folder, which root does not need.
+        const std::filesystem::perm_options replace = std::filesystem::perm_options::replace;
+        const std::filesystem::perms readOnly = std::filesystem::perms::owner_read | std::filesystem::perms::owner_exec;
+        std::filesystem::permissions(managed, readOnly, replace, error);
+        REQUIRE_FALSE(error);
+        const core::result<void> removed = remove_managed_documentation_files(managed);
+        // Restored before anything can stop the case, so the temp directory can be removed again.
+        std::filesystem::permissions(managed, std::filesystem::perms::owner_all, replace, error);
+        REQUIRE_FALSE(error);
+        if (removed.has_value()) {
+            MESSAGE("this process removes files from a folder without write permission (root): the failure of a "
+                    "removal is not exercised");
+            return;
+        }
+#endif
+        CONJURE_CHECK_ERROR(removed, core::error_code::IO_FAILURE);
+        REQUIRE_FALSE(removed.has_value());
+        CHECK(removed.get_error().message().find("Game.xml") != std::string::npos);
+        CHECK(std::filesystem::is_regular_file(managed / "Game.xml", error));
+        CHECK(std::filesystem::is_regular_file(managed / "Game.dll", error));
+    }
+
+    TEST_CASE("matches_ascii_ignoring_case - compares a file name with ASCII text, folding ASCII letters only") {
+        // Export steps 3 and 5 name the files they leave out with it, as a Windows volume compares names.
+        struct expectation {
+            std::string_view name = {};
+            std::string_view expected = {};
+            bool matches = false;
+        };
+        constexpr std::array<expectation, 10> EXPECTATIONS = {{
+            {"conjure_managed_sdk.json", "conjure_managed_sdk.json", true},
+            {"Conjure_Managed_SDK.JSON", "conjure_managed_sdk.json", true},
+            {"game.pdb", "GAME.PDB", true},
+            {"", "", true},
+            {"Game.pd", "game.pdb", false},
+            {"Game.pdbx", "game.pdb", false},
+            {"Game_pdb", "game.pdb", false},
+            // Characters 0x20 apart that are not letters are not folded.
+            {"[", "{", false},
+            {"@", "`", false},
+            {"Game.pdb", "", false},
+        }};
+        for (const expectation &entry : EXPECTATIONS) {
+            const std::string_view name = entry.name;
+            const std::string_view expected = entry.expected;
+            CAPTURE(name);
+            CAPTURE(expected);
+            const std::filesystem::path path(name);
+            CHECK(matches_ascii_ignoring_case(path.native(), expected) == entry.matches);
+        }
+    }
+
+    TEST_CASE("same_ignoring_ascii_case - compares two file names, folding ASCII letters only") {
+        struct expectation {
+            std::u8string_view left = {};
+            std::u8string_view right = {};
+            bool same = false;
+        };
+        constexpr std::array<expectation, 8> EXPECTATIONS = {{
+            {u8"Game.dll", u8"Game.dll", true},
+            {u8"Game.DLL", u8"game.dll", true},
+            {u8"", u8"", true},
+            {u8"Game.dll", u8"Game.dl", false},
+            {u8"[", u8"{", false},
+            // A letter outside ASCII is compared exactly, in either case and on every platform.
+            {u8"Ä.dll", u8"Ä.DLL", true},
+            {u8"Ä.dll", u8"ä.dll", false},
+            {u8"É", u8"é", false},
+        }};
+        for (const expectation &entry : EXPECTATIONS) {
+            const std::filesystem::path left(entry.left);
+            const std::filesystem::path right(entry.right);
+            CAPTURE(utf8(left));
+            CAPTURE(utf8(right));
+            CHECK(same_ignoring_ascii_case(left.native(), right.native()) == entry.same);
+        }
+    }
+
     TEST_CASE("export_pipeline - every dotnet command runs without telemetry, banner or lingering MSBuild nodes") {
         // An MSBuild node that outlives the build inherits the command's output pipe and keeps it open, so the
         // export waited for its process timeout.
@@ -2069,11 +2249,14 @@ TEST_SUITE("engine/export") {
         );
     }
 
-    TEST_CASE("export_pipeline - publish_managed copies a prebuilt SDK without its manifest and runs no dotnet") {
+    TEST_CASE("export_pipeline - publish_managed copies a prebuilt SDK without its manifest and documentation file "
+      "and runs no dotnet") {
         // Owner decision OWN-INSTALL: a project without game scripts needs no .NET SDK at all, so the dotnet of this
         // case does not exist and the export still succeeds. The .pdb files travel only with the debug symbols, named
-        // without regard to case. A folder named relative to the current directory is resolved against it before it
-        // is checked and copied (and before managed_export_commands, which asserts on a relative one).
+        // without regard to case. The XML documentation file beside Conjure.Managed.dll never travels, with or
+        // without the debug symbols: only IDEs read it (code sweep B3-DL1-EXPORT-XML). A folder named relative to the
+        // current directory is resolved against it before it is checked and copied (and before
+        // managed_export_commands, which asserts on a relative one).
         log_capture logs = {};
         temp_directory directory("engine_export_prebuilt");
         const std::filesystem::path prebuilt = write_prebuilt_sdk(directory, "editor/managed", prebuilt_manifest());
@@ -2111,7 +2294,8 @@ TEST_SUITE("engine/export") {
         for (const std::string_view name : PREBUILT_FILES) {
             CAPTURE(name);
             const bool symbols = core::str::iends_with(name, ".pdb");
-            const bool expected = !symbols || scripting.exportDebugSymbols;
+            const bool documentation = core::str::iends_with(name, ".xml");
+            const bool expected = !documentation && (!symbols || scripting.exportDebugSymbols);
             CHECK(std::filesystem::is_regular_file(managed / std::filesystem::path(name)) == expected);
             if (expected) {
                 CHECK(file_text(managed / std::filesystem::path(name)) == name);
@@ -2122,6 +2306,139 @@ TEST_SUITE("engine/export") {
         CHECK(std::filesystem::is_regular_file(outputDir / "project.json"));
         // No staging directory: nothing was built.
         CHECK(logged_paths(logs, STAGING_LINE).empty());
+    }
+
+    TEST_CASE("regression - code sweep B3-DL1-EXPORT-XML a prebuilt SDK export without game scripts removes the "
+      "documentation files an earlier export left in the managed folder") {
+        // An export does not empty its output directory. Step 3 removes the documentation files in <dir>/managed on
+        // every route, so those an earlier export into the same folder left (the publish's, a game assembly's) do
+        // not ship with this one either, though it runs no dotnet. A data xml and the earlier export's other files
+        // stay.
+        log_capture logs = {};
+        temp_directory directory("engine_export_prebuilt_stale_documentation");
+        const std::filesystem::path prebuilt = write_prebuilt_sdk(directory, "editor/managed", prebuilt_manifest());
+        project loaded = engine_test::write_project(directory.path() / "project", "prebuilt_stale");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        constexpr std::array<std::string_view, 3> STALE_DOCUMENTATION = {
+            "Conjure.Managed.xml",
+            "Conjure.Bootstrap.XML",
+            "Game.xml",
+        };
+        constexpr std::array<std::string_view, 2> KEPT = {"Game.dll", "settings.xml"};
+        for (const std::string_view name : STALE_DOCUMENTATION) {
+            CONJURE_REQUIRE_OK(directory.write_text(std::format("out/managed/{}", name), name));
+        }
+        for (const std::string_view name : KEPT) {
+            CONJURE_REQUIRE_OK(directory.write_text(std::format("out/managed/{}", name), name));
+        }
+        scripting_settings scripting = {};
+        scripting.exportDebugSymbols = false;
+        const std::filesystem::path outputDir = directory.path() / "out";
+        const core::result<export_report> ran =
+          export_prebuilt(loaded, scripting, prebuilt, outputDir, directory.file("no_dotnet_here"), {});
+
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(ran.value().managedPublished);
+        const std::filesystem::path managed = outputDir / "managed";
+        for (const std::string_view name : STALE_DOCUMENTATION) {
+            CAPTURE(name);
+            CHECK_FALSE(std::filesystem::exists(managed / std::filesystem::path(name)));
+        }
+        for (const std::string_view name : KEPT) {
+            CAPTURE(name);
+            REQUIRE(std::filesystem::is_regular_file(managed / std::filesystem::path(name)));
+            CHECK(file_text(managed / std::filesystem::path(name)) == name);
+        }
+        CHECK(file_text(managed / "Conjure.Managed.dll") == "Conjure.Managed.dll");
+        // No staging directory: nothing was built.
+        CHECK(logged_paths(logs, STAGING_LINE).empty());
+    }
+
+    TEST_CASE("regression - code sweep B3-DL1-EXPORT-XML a prebuilt SDK export whose game build cannot start leaves "
+      "the SDK's documentation file out of the managed folder") {
+        // run() removes the documentation files of <out>/managed after step 3's dotnet commands, but a step that
+        // fails before then leaves the copy of the prebuilt SDK as it is: here no dotnet can build the game's
+        // scripts. The copy itself leaves Conjure.Managed.xml behind, so the folder holds none.
+        log_capture logs = {};
+        temp_directory directory("engine_export_prebuilt_failed_documentation");
+        const std::filesystem::path prebuilt = write_prebuilt_sdk(directory, "editor/managed", prebuilt_manifest());
+        project loaded = engine_test::write_project(directory.path() / "project", "prebuilt_failed_documentation");
+        CONJURE_REQUIRE_OK(directory.write_text("project/scripts/Game.csproj", "<Project />\n"));
+        const std::filesystem::path outputDir = directory.path() / "out";
+        const core::result<export_report> ran = export_prebuilt(
+          loaded,
+          scripting_settings{},
+          prebuilt,
+          outputDir,
+          directory.file("no_dotnet_here"),
+          directory.path() / "project" / "scripts" / "Game.csproj"
+        );
+
+        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+        const std::filesystem::path managed = outputDir / "managed";
+        CHECK(std::filesystem::is_regular_file(managed / "Conjure.Managed.dll"));
+        CHECK_FALSE(std::filesystem::exists(managed / "Conjure.Managed.xml"));
+        // The step went as far as building: it made its staging directory before asking dotnet.
+        CHECK(logged_paths(logs, STAGING_LINE).size() == 1);
+    }
+
+    TEST_CASE("regression - code sweep B3-DL1-EXPORT-XML a documentation file step 3 cannot remove fails the export "
+      "naming publish_managed and the file") {
+        // run() removes the documentation files of <out>/managed after the copy of the prebuilt SDK; one it cannot
+        // remove (an earlier export's Game.xml) ends the export with EXPORT_FAILED naming step 3 and the file, which
+        // stays. Windows: a reader that does not share deletion holds Game.xml. POSIX: <out>/managed is read and
+        // execute only; it already holds every file the copy writes, which copy_file overwrites in place.
+        log_capture logs = {};
+        temp_directory directory("engine_export_prebuilt_documentation_locked");
+        const std::filesystem::path prebuilt = write_prebuilt_sdk(directory, "editor/managed", prebuilt_manifest());
+        project loaded = engine_test::write_project(directory.path() / "project", "prebuilt_documentation_locked");
+        CONJURE_REQUIRE_OK(directory.write_text("out/managed/Game.dll", "dll"));
+        CONJURE_REQUIRE_OK(directory.write_text("out/managed/Game.xml", "documentation"));
+        for (const std::string_view name : PREBUILT_FILES) {
+            const bool documentation = core::str::iends_with(name, ".xml");
+            const bool symbols = core::str::iends_with(name, ".pdb");
+            if (!documentation && !symbols) {
+                CONJURE_REQUIRE_OK(directory.write_text(std::format("out/managed/{}", name), "earlier export"));
+            }
+        }
+        scripting_settings scripting = {};
+        scripting.exportDebugSymbols = false;
+        const std::filesystem::path outputDir = directory.path() / "out";
+        const std::filesystem::path managed = outputDir / "managed";
+        std::error_code error = {};
+#if CONJURE_PLATFORM_WINDOWS
+        // A stream of Microsoft's standard library shares its file for reading and writing, never for deletion.
+        std::ifstream held(managed / "Game.xml", std::ios::binary);
+        REQUIRE(held.is_open());
+        const core::result<export_report> ran =
+          export_prebuilt(loaded, scripting, prebuilt, outputDir, directory.file("no_dotnet_here"), {});
+        held.close();
+#else
+        // POSIX removes a name from a folder only with write permission on the folder, which root does not need.
+        const std::filesystem::perm_options replace = std::filesystem::perm_options::replace;
+        const std::filesystem::perms readOnly = std::filesystem::perms::owner_read | std::filesystem::perms::owner_exec;
+        std::filesystem::permissions(managed, readOnly, replace, error);
+        REQUIRE_FALSE(error);
+        const core::result<export_report> ran =
+          export_prebuilt(loaded, scripting, prebuilt, outputDir, directory.file("no_dotnet_here"), {});
+        // Restored before anything can stop the case, so the temp directory can be removed again.
+        std::filesystem::permissions(managed, std::filesystem::perms::owner_all, replace, error);
+        REQUIRE_FALSE(error);
+        if (ran.has_value()) {
+            MESSAGE("this process removes files from a folder without write permission (root): the failure of a "
+                    "removal is not exercised");
+            return;
+        }
+#endif
+        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(ran.has_value());
+        const std::string message = ran.get_error().message();
+        CAPTURE(message);
+        CHECK(message.find("publish_managed") != std::string::npos);
+        CHECK(message.find("Game.xml") != std::string::npos);
+        CHECK(std::filesystem::is_regular_file(managed / "Game.xml", error));
+        CHECK(file_text(managed / "Conjure.Managed.dll") == "Conjure.Managed.dll");
+        CHECK_FALSE(std::filesystem::exists(outputDir / "project.json"));
     }
 
     TEST_CASE("export_pipeline - a prebuilt SDK the engine cannot ship is refused before anything is written") {
@@ -2388,6 +2705,9 @@ TEST_SUITE("engine/export") {
             REQUIRE(std::filesystem::is_regular_file(assembly));
             binaries.push_back(assembly);
             CHECK(std::filesystem::is_regular_file(symbols) == exportDebugSymbols);
+            // Code sweep B3-DL1-EXPORT-XML: the publish copies the documentation file of every assembly the bootstrap
+            // references; only IDEs read them.
+            CHECK_FALSE(std::filesystem::exists(managed / (std::string(name) + ".xml")));
             if (exportDebugSymbols) {
                 binaries.push_back(symbols);
             }
@@ -2416,9 +2736,10 @@ TEST_SUITE("engine/export") {
       "regression - code sweep FU-MANAGEDDIR an export builds the scripts project the editor's script.create writes "
       "[dotnet][slow]" * doctest::timeout(3.0 * DOTNET_SUBCASE_SECONDS)
     ) {
-        // script.create writes scripts/Game.csproj and the script from the templates of the editor's
-        // commands_script.cpp; the case reads them from that source, so it builds what the editor writes today. The
-        // project file references Conjure.Managed.dll through ConjureManagedDir and stops the build without it,
+        // script.create writes scripts/Game.csproj from managed/Conjure.Templates/Game/Game.csproj and the script from
+        // managed/Conjure.Templates/Scripts/Behaviour.cs.template, which the editor embeds at build time (code sweep
+        // B3-DL3-SCRIPT-TEMPLATE-A and -B); the case reads both files, so it builds what the editor writes today.
+        // The project file references Conjure.Managed.dll through ConjureManagedDir and stops the build without it,
         // which every export of such a project did.
         log_capture logs = {};
         std::u8string projectFolder = u8"project";
@@ -2437,15 +2758,14 @@ TEST_SUITE("engine/export") {
         }
         temp_directory directory("engine_export_editor_scripts");
         const std::filesystem::path bootstrap = stage_engine_managed(directory);
-        const std::string editorSource = file_text(
-          std::filesystem::path(CONJURE_ENGINE_TEST_SOURCE_DIR) / "engine" / "src" / "editor" / "core" / "commands"
-          / "commands_script.cpp"
-        );
-        const std::string csproj = string_constant(editorSource, "CSPROJ_TEMPLATE");
-        const std::string behaviour = string_constant(editorSource, "BEHAVIOUR_TEMPLATE");
-        REQUIRE_MESSAGE(!csproj.empty(), "CSPROJ_TEMPLATE is no longer a constant of adjacent string literals");
-        REQUIRE_MESSAGE(!behaviour.empty(), "BEHAVIOUR_TEMPLATE is no longer a constant of adjacent string literals");
-        // What script.create writes for {"name": "Mover"}: its default namespace is Game.
+        const std::filesystem::path templates =
+          std::filesystem::path(CONJURE_ENGINE_TEST_SOURCE_DIR) / "managed" / "Conjure.Templates";
+        const std::string csproj = file_text(templates / "Game" / "Game.csproj");
+        const std::string behaviour = file_text(templates / "Scripts" / "Behaviour.cs.template");
+        REQUIRE(csproj.find("<Project Sdk=\"Microsoft.NET.Sdk\">") == 0);
+        REQUIRE(behaviour.find("namespace {NAMESPACE};") != std::string::npos);
+        REQUIRE(behaviour.find("public sealed class {NAME} : ScriptBehaviour") != std::string::npos);
+        // What script.create writes for {"name": "Mover"}: the Behaviour template, in its default namespace Game.
         const std::string mover = core::str::replace_all(
           core::str::replace_all(behaviour, "{NAMESPACE}", "Game"),
           "{NAME}",
@@ -2521,6 +2841,8 @@ TEST_SUITE("engine/export") {
                 CHECK(std::filesystem::is_regular_file(binary));
                 binaries.push_back(binary);
             }
+            // Code sweep B3-DL1-EXPORT-XML: the debug symbols ship, the IDE documentation does not.
+            CHECK_FALSE(std::filesystem::exists(managed / (std::string(name) + ".xml")));
         }
         std::error_code error = {};
         CHECK_FALSE(std::filesystem::exists(directory.path() / "engine" / "build" / "managed_artifacts", error));

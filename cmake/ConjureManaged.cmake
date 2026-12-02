@@ -13,15 +13,17 @@
 #     against it), so an unchanged project costs nothing. A referenced project that does not exist is a configure error.
 #     No globbing: SOURCES lists every file the csproj compiles (a referenced project's source files are inputs only
 #     through SOURCES or the stamp of a DEPENDS target that builds it), and the CTest entry
-#     conjure_managed_sources_match.<n> (label "managed") checks that the csproj's explicit <Compile Include> items and
-#     SOURCES name the same files (SKIP_SOURCES_CHECK omits the entry when SOURCES deliberately covers more than the
-#     project, such as referenced projects). The configuration defaults to Debug for the Debug build type and Release
-#     otherwise. The dotnet program comes from NetHost_DOTNET_EXECUTABLE (cmake/FindNetHost.cmake) or PATH; missing
-#     dotnet with CONJURE_BUILD_MANAGED=ON is a configure error. dotnet runs from the source root, so the repository's
-#     global.json chooses the SDK wherever the build tree lies, and the configure fails, naming the cause, when
-#     no SDK that file accepts is installed or the one it selects is older than CONJURE_DOTNET_MIN_MAJOR; the
-#     configure prints the SDK in use. global.json is a configure dependency and an input of every stamp, so a
-#     changed pin checks the SDK again and rebuilds the assemblies with it.
+#     conjure_managed_sources_match.<n> (label "managed") checks that the files the csproj's <Compile Include> items
+#     name and SOURCES name the same files (SKIP_SOURCES_CHECK omits the entry when SOURCES deliberately covers more
+#     than the project, such as referenced projects). The items are explicit files; the one wildcard item the check
+#     expands is the game template's Include="**/*.cs" Exclude="bin/**;obj/**" (every .cs below the project directory
+#     but the top-level bin/ and obj/, as MSBuild reads it), and any other wildcard is an error. The configuration
+#     defaults to Debug for the Debug build type and Release otherwise. The dotnet program comes from
+#     NetHost_DOTNET_EXECUTABLE (cmake/FindNetHost.cmake) or PATH; missing dotnet with CONJURE_BUILD_MANAGED=ON is a
+#     configure error. dotnet runs from the source root, so the repository's global.json chooses the SDK wherever the
+#     build tree lies, and the configure fails, naming the cause, when no SDK that file accepts is installed or the one
+#     it selects is older than CONJURE_DOTNET_MIN_MAJOR; the configure prints the SDK in use. global.json is a configure
+#     dependency and an input of every stamp, so a changed pin checks the SDK again and rebuilds the assemblies with it.
 #
 #     The build never passes ContinuousIntegrationBuild (code sweep F776): the debug information keeps the real
 #     paths of this machine, so a debugger finds the sources without a mapping. Only an export sets the flag
@@ -96,12 +98,54 @@ if(CMAKE_SCRIPT_MODE_FILE AND CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST
         return()
     endif()
     file(READ "${CONJURE_MANAGED_CHECK_PROJECT}" projectText)
-    string(REGEX MATCHALL "<Compile Include=\"[^\"]+\"" compileItems "${projectText}")
+    # MSBuild separates the entries of an Include or Exclude with ';', which is CMake's list separator: it stands in
+    # as the unit separator character while the items are matched, so each item stays one element of the match.
+    string(ASCII 31 itemSeparator)
+    string(REPLACE ";" "${itemSeparator}" projectText "${projectText}")
+    string(REGEX MATCHALL "<Compile[ \t\r\n]+Include=\"[^\"]+\"[^>]*" compileItems "${projectText}")
     set(projectSources "")
     foreach(item IN LISTS compileItems)
-        string(REGEX REPLACE "<Compile Include=\"([^\"]+)\"" "\\1" relative "${item}")
-        get_filename_component(absolute "${projectDirectory}/${relative}" ABSOLUTE)
-        list(APPEND projectSources "${absolute}")
+        string(REGEX REPLACE "^<Compile[ \t\r\n]+Include=\"([^\"]+)\".*$" "\\1" include "${item}")
+        string(REPLACE "${itemSeparator}" ";" include "${include}")
+        if(NOT include MATCHES "[*?]")
+            foreach(entry IN LISTS include)
+                string(STRIP "${entry}" relative)
+                if(relative STREQUAL "")
+                    continue()
+                endif()
+                get_filename_component(absolute "${projectDirectory}/${relative}" ABSOLUTE)
+                list(APPEND projectSources "${absolute}")
+            endforeach()
+            continue()
+        endif()
+        # The one wildcard item understood is the game template's (managed/Conjure.Templates/Game/Game.csproj):
+        # every .cs file below the project directory except the top-level bin/ and obj/, which is what MSBuild's
+        # Exclude, relative to the project directory, removes. A bin/ or obj/ further down is compiled, as MSBuild
+        # does (and as the editor's script.* commands list it).
+        set(exclude "")
+        if(item MATCHES "[ \t\r\n]Exclude=\"([^\"]*)\"")
+            string(REPLACE "${itemSeparator}" ";" exclude "${CMAKE_MATCH_1}")
+            string(REPLACE "\\" "/" exclude "${exclude}")
+            list(SORT exclude)
+        endif()
+        if(NOT include STREQUAL "**/*.cs" OR NOT exclude STREQUAL "bin/**;obj/**")
+            string(REPLACE "${itemSeparator}" ";" itemText "${item}")
+            message(FATAL_ERROR
+                "managed sources of ${CONJURE_MANAGED_CHECK_PROJECT}: the check cannot expand the wildcard item "
+                "'${itemText}>'; it understands explicit files and Include=\"**/*.cs\" Exclude=\"bin/**;obj/**\" only"
+            )
+        endif()
+        get_filename_component(globDirectory "${projectDirectory}" ABSOLUTE)
+        file(GLOB_RECURSE globbed LIST_DIRECTORIES false FOLLOW_SYMLINKS RELATIVE "${globDirectory}"
+            "${globDirectory}/*.cs"
+        )
+        foreach(relative IN LISTS globbed)
+            if(relative MATCHES "^(bin|obj)/")
+                continue()
+            endif()
+            get_filename_component(absolute "${globDirectory}/${relative}" ABSOLUTE)
+            list(APPEND projectSources "${absolute}")
+        endforeach()
     endforeach()
     set(listedSources "")
     foreach(source IN LISTS CONJURE_MANAGED_CHECK_SOURCES)

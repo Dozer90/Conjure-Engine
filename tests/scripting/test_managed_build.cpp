@@ -360,6 +360,25 @@ TEST_SUITE("scripting/managed_build") {
         }
     }
 
+    TEST_CASE(
+      "regression - code sweep B3-DL3-SCRIPT-TEMPLATE-A tests/assets/projects/scripted/scripts/Game.csproj is a byte "
+      "copy of the game template"
+    ) {
+        // The scripted project the nightly and the editor's FU-PDB case export holds scripts/Game.csproj as the
+        // editor's script.create writes it, which is managed/Conjure.Templates/Game/Game.csproj byte for byte. It was
+        // a third hand-kept copy and had drifted from the template.
+        // read_file, not read_text_file, which would drop a byte order mark.
+        core::vfs::native_file_system sources(scripting_test::source_root(), true);
+        const core::result<std::vector<std::byte>> game =
+          sources.read_file("managed/Conjure.Templates/Game/Game.csproj");
+        CONJURE_REQUIRE_OK(game);
+        const core::result<std::vector<std::byte>> scripted =
+          sources.read_file("tests/assets/projects/scripted/scripts/Game.csproj");
+        CONJURE_REQUIRE_OK(scripted);
+        REQUIRE_FALSE(game.value().empty());
+        CHECK(scripted.value() == game.value());
+    }
+
     TEST_CASE("managed_build_runner - a dotnet that cannot start yields a launch failure on the main thread") {
         log_capture logs = {};
         managed_build_runner runner = {};

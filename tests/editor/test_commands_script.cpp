@@ -5,7 +5,9 @@
 #include "conjure/testing/temp_directory.h"
 
 #include "conjure/core/json/document.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/process.h"
+#include "conjure/core/string_utils.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/protocol/protocol_message.h"
@@ -14,6 +16,7 @@
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
 
+#include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <format>
@@ -23,6 +26,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 // script.* (docs/design/04_editor.md 4.4, R15): sources under <project>/scripts, the managed build and the
 // script component. The null host stands in for .NET.
@@ -61,6 +65,25 @@ namespace {
         return std::move(run).value();
     }
 #endif
+
+    /// <summary>
+    /// Every entry under 'folder' at any depth (files and folders) as its path relative to 'folder' in the generic
+    /// form, sorted byte-wise, so a comparison shows a temporary left beside a script, or a folder a name was split
+    /// into.
+    /// </summary>
+    [[nodiscard]] std::vector<std::string> tree_entries(const std::filesystem::path &folder) {
+        std::vector<std::string> entries = {};
+        std::error_code error = {};
+        std::filesystem::recursive_directory_iterator iterator(folder, error);
+        const std::filesystem::recursive_directory_iterator end = {};
+        while (!error && iterator != end) {
+            entries.push_back(iterator->path().lexically_relative(folder).generic_string());
+            iterator.increment(error);
+        }
+        REQUIRE_MESSAGE(!error, error.message());
+        std::sort(entries.begin(), entries.end());
+        return entries;
+    }
 
     /// <summary>
     /// How many times needle occurs in text, counting occurrences that do not overlap.
@@ -130,6 +153,70 @@ TEST_SUITE("editor/commands_script") {
         const std::filesystem::path projectFile = editor.project_directory() / "scripts" / "Game.csproj";
         const std::string project = editor_test::read_text_file(projectFile);
         CHECK(project.find("<Compile Include=\"**/*.cs\" Exclude=\"bin/**;obj/**\" />") != std::string::npos);
+    }
+
+    TEST_CASE(
+      "regression - code sweep B3-DL3-SCRIPT-TEMPLATE-A script.create writes "
+      "managed/Conjure.Templates/Game/Game.csproj byte for byte"
+    ) {
+        // The editor wrote Game.csproj from a copy of its own in commands_script.cpp, which had drifted from the
+        // template the tests compile (another Compile item, comment and error text) with nothing to notice. The
+        // template file is now the one copy, embedded at build time. Both commands that create the project file write
+        // it; a project that already has one keeps it.
+        const std::string expected =
+          editor_test::read_text_file(std::filesystem::path(CONJURE_EDITOR_TEST_GAME_PROJECT_TEMPLATE));
+        REQUIRE(expected.find("<Project Sdk=\"Microsoft.NET.Sdk\">") == 0);
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path projectFile = editor.project_directory() / "scripts" / "Game.csproj";
+        SUBCASE("script.create") {
+            (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+            CHECK(editor_test::read_text_file(projectFile) == expected);
+        }
+        SUBCASE("script.write of the first script") {
+            (void) editor.ok("script.write", editor_test::script_write_args("Sub/Marker.cs", "// marker"));
+            CHECK(editor_test::read_text_file(projectFile) == expected);
+        }
+        SUBCASE("script.create in a project that has its own Game.csproj keeps it") {
+            write_file(projectFile, "<Project />\n");
+            (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+            CHECK(editor_test::read_text_file(projectFile) == "<Project />\n");
+        }
+    }
+
+    TEST_CASE(
+      "regression - code sweep B3-DL3-SCRIPT-TEMPLATE-B script.create writes the Behaviour and Empty templates of "
+      "managed/Conjure.Templates/Scripts with the name and namespace substituted"
+    ) {
+        // The script templates were string constants in commands_script.cpp, which tests/engine could only rebuild by
+        // parsing that source as text. They are now the .cs.template files, embedded at build time; the script
+        // script.create writes is the file with {NAMESPACE} and {NAME} replaced, byte for byte.
+        std::string_view name = "Mover";
+        std::string_view ns = "Game";
+        std::string_view templateFile = "Behaviour.cs.template";
+        core::json::document args = core::json::object({{"name", "Mover"}});
+        SUBCASE("Behaviour, the default template, in the default namespace") {}
+        SUBCASE("Behaviour named explicitly") {
+            args.set("template", "Behaviour");
+        }
+        SUBCASE("Empty in another namespace") {
+            name = "Marker";
+            ns = "Other";
+            templateFile = "Empty.cs.template";
+            args = core::json::object({{"name", "Marker"}, {"template", "Empty"}, {"namespace", "Other"}});
+        }
+        const std::string source = editor_test::read_text_file(
+          std::filesystem::path(CONJURE_EDITOR_TEST_SCRIPT_TEMPLATES_DIR) / std::filesystem::path(templateFile)
+        );
+        REQUIRE(source.find("namespace {NAMESPACE};") != std::string::npos);
+        REQUIRE(source.find("public sealed class {NAME} : ScriptBehaviour") != std::string::npos);
+        const std::string expected =
+          core::str::replace_all(core::str::replace_all(source, "{NAMESPACE}", ns), "{NAME}", name);
+        editor_test::headless_editor editor = {};
+        const core::json::document created = editor.ok("script.create", args);
+        CHECK(created.root()["className"].as_string() == std::format("{}.{}", ns, name));
+        const std::filesystem::path file =
+          editor.project_directory() / "scripts" / std::filesystem::path(std::format("{}.cs", name));
+        CHECK(editor_test::read_text_file(file) == expected);
     }
 
     TEST_CASE("regression - code sweep F778 script.create writes a Game.csproj that targets .NET 10") {
@@ -761,4 +848,147 @@ TEST_SUITE("editor/commands_script") {
         CHECK(std::filesystem::path(std::string(loaded.root()["assembly"].as_string())) == assembly);
     }
 #endif
+
+    TEST_CASE("script.write - replaces a source whole and leaves no temporary beside it") {
+        // write_text replaces the file through a temporary beside it ("<name>.tmp-<uuid>"), renamed over the source;
+        // a shorter text leaves nothing of the longer one, and the folder holds the source and nothing else.
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path scripts = editor.project_directory() / "scripts";
+        const core::json::document first =
+          editor.ok("script.write", editor_test::script_write_args("Sub/Deep/Mover.cs", "// a longer first version\n"));
+        CHECK(first.root()["created"].as_bool());
+        const core::json::document second =
+          editor.ok("script.write", editor_test::script_write_args("Sub/Deep/Mover.cs", "// short\n"));
+        CHECK_FALSE(second.root()["created"].as_bool());
+        CHECK(editor_test::read_text_file(scripts / "Sub" / "Deep" / "Mover.cs") == "// short\n");
+        const std::vector<std::string> expected = {"Game.csproj", "Sub", "Sub/Deep", "Sub/Deep/Mover.cs"};
+        CHECK(tree_entries(scripts) == expected);
+    }
+
+    TEST_CASE("script.write - a path below a file answers IO_ERROR naming it and changes nothing") {
+        // script_file accepts the path (the part below the file does not exist yet); the write cannot create a
+        // folder where a file is, and the failure of write_native_file_atomic becomes IO_ERROR naming the path.
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
+        const usize entries = editor.context().undo().size();
+
+        const protocol_response response =
+          editor.send("script.write", editor_test::script_write_args("Mover.cs/Inner.cs", "// inner"));
+
+        REQUIRE_FALSE(response.ok);
+        CHECK(response.errorCode == protocol_error_code::IO_ERROR);
+        CHECK(response.errorMessage.find("Mover.cs/Inner.cs") != std::string::npos);
+        const editor_test::editor_snapshot after = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
+        CHECK(editor.context().undo().size() == entries);
+    }
+
+    TEST_CASE("regression - code sweep B3-ATOMIC-SAVE-C script.write that cannot replace a script answers IO_ERROR "
+              "and keeps the old source") {
+        // script.write truncated the user's source and wrote it in place, so a write that failed part way (a full
+        // disk) left it short. It now replaces the file in one step through a flushed temporary. When the replace
+        // is refused (Windows: a reader that does not share deletion; POSIX: a write-protected scripts/, where the
+        // temporary cannot be created) the command answers IO_ERROR and the source keeps every byte; the in-place
+        // write went through both. script.create runs first, so Game.csproj exists before scripts/ is protected.
+        // The snapshot also shows that no temporary is left beside the source.
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        const std::filesystem::path file = editor.project_directory() / "scripts" / "Mover.cs";
+        const std::string source = editor_test::read_text_file(file);
+        const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
+        const usize entries = editor.context().undo().size();
+
+        protocol_response response = {};
+        {
+            const editor_test::replace_blocker blocker(file);
+            if (!blocker.active()) {
+                return;
+            }
+            response = editor.send("script.write", editor_test::script_write_args("Mover.cs", "// replaced\n"));
+        }
+
+        CHECK_FALSE(response.ok);
+        CHECK(response.errorCode == protocol_error_code::IO_ERROR);
+        CHECK(response.errorMessage.find("scripts/Mover.cs") != std::string::npos);
+        CHECK(editor_test::read_text_file(file) == source);
+        const editor_test::editor_snapshot after = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
+        CHECK(editor.context().undo().size() == entries);
+    }
+
+    TEST_CASE("regression - code sweep B3-ATOMIC-SAVE-C script.write that creates Game.csproj and then cannot replace "
+              "the script removes the Game.csproj again") {
+        // script.write creates Game.csproj before it writes the script. When that write failed, the Game.csproj
+        // stayed with no undo entry, and the next script.write answered createdProject false for it, so its undo
+        // kept the file. The script sits in scripts/Sub/ so the blocker leaves scripts/ writable on POSIX too
+        // (Windows: a reader that does not share deletion holds the script; POSIX: Sub/ is write-protected).
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path scripts = editor.project_directory() / "scripts";
+        const std::filesystem::path file = scripts / "Sub" / "Mover.cs";
+        write_file(file, "// old mover\n");
+        const std::vector<std::string> expected = {"Sub", "Sub/Mover.cs"};
+        REQUIRE(tree_entries(scripts) == expected);
+        const usize entries = editor.context().undo().size();
+
+        protocol_response response = {};
+        {
+            const editor_test::replace_blocker blocker(file);
+            if (!blocker.active()) {
+                return;
+            }
+            response = editor.send("script.write", editor_test::script_write_args("Sub/Mover.cs", "// replaced\n"));
+        }
+
+        CHECK_FALSE(response.ok);
+        CHECK(response.errorCode == protocol_error_code::IO_ERROR);
+        CHECK(response.errorMessage.find("scripts/Sub/Mover.cs") != std::string::npos);
+        CHECK(editor_test::read_text_file(file) == "// old mover\n");
+        CHECK(tree_entries(scripts) == expected);
+        CHECK(editor.context().undo().size() == entries);
+    }
+
+    TEST_CASE("script.write - keeps script_file's path rules: names outside the portable rule and a backslash in a "
+              "name are written as named") {
+        // A guard: script paths are native paths with script_file's rules alone. Routing the write through
+        // core::vfs::native_file_system would split 'a\b.cs' at the backslash (scripts/a/b.cs, answered OK) and
+        // refuse names outside the portable rule ('Boss?.cs', a folder 'Enemies.'), existing ones included.
+        if constexpr (CONJURE_PLATFORM_WINDOWS == 1) {
+            MESSAGE("Windows file names cannot hold '?' or a backslash, nor end in a dot: the case did not run");
+        } else {
+            editor_test::headless_editor editor = {};
+            const std::filesystem::path scripts = editor.project_directory() / "scripts";
+            std::string name = "";
+            bool existed = false;
+            std::vector<std::string> expected = {};
+            SUBCASE("a new file whose name holds a question mark") {
+                name = "Odd?.cs";
+                expected = {"Game.csproj", "Odd?.cs"};
+            }
+            SUBCASE("an existing file whose name holds a question mark") {
+                name = "Boss?.cs";
+                existed = true;
+                write_file(scripts / "Boss?.cs", "// old boss\n");
+                expected = {"Boss?.cs", "Game.csproj"};
+            }
+            SUBCASE("a backslash in a name is part of the name, not a separator") {
+                name = "a\\b.cs";
+                expected = {"Game.csproj", "a\\b.cs"};
+            }
+            SUBCASE("a file in an existing folder whose name ends in a dot") {
+                name = "Enemies./Slime.cs";
+                std::error_code ignored = {};
+                REQUIRE(std::filesystem::create_directories(scripts / "Enemies.", ignored));
+                expected = {"Enemies.", "Enemies./Slime.cs", "Game.csproj"};
+            }
+            CAPTURE(name);
+            const std::string text = std::format("// {}\n", name);
+            const core::json::document written = editor.ok("script.write", editor_test::script_write_args(name, text));
+            CHECK(written.root()["path"].as_string() == name);
+            CHECK(written.root()["created"].as_bool() == !existed);
+            CHECK(editor_test::read_text_file(scripts / std::filesystem::path(name)) == text);
+            CHECK(tree_entries(scripts) == expected);
+            CHECK(editor.ok("script.read", core::json::object({{"path", name}})).root()["source"].as_string() == text);
+        }
+    }
 }

@@ -1,0 +1,7 @@
+using Conjure;
+
+namespace {NAMESPACE};
+
+public sealed class {NAME} : ScriptBehaviour
+{
+}

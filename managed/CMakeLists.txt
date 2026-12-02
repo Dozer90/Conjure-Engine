@@ -140,8 +140,9 @@ endif()
 # have. The assemblies must match the native table of the editor that ships them, so the folder belongs to the same
 # build; a packaging step copies it. It is rebuilt from scratch, and conjure_managed_sdk.json (the manifest
 # export_pipeline::MANAGED_SDK_MANIFEST_NAME, naming CONJURE_NATIVE_API_HASH) is written last, so a failed publish
-# leaves no folder an export would take for a complete SDK. The .pdb files stay: the export copies them only when
-# the project keeps its debug symbols (scripting.debug_symbols in project.json, scripting_settings::exportDebugSymbols).
+# leaves no folder an export would take for a complete SDK. The .pdb files and Conjure.Managed.xml stay, for debuggers
+# and IDEs: the export always leaves the xml out, and the .pdb files out unless the project keeps its debug symbols
+# (scripting.debug_symbols in project.json, scripting_settings::exportDebugSymbols).
 set(CONJURE_MANAGED_SDK_EXPORT_OUTPUT "${PROJECT_BINARY_DIR}/bin/managed_export")
 set(managedNativeApiHashHeader "${PROJECT_SOURCE_DIR}/engine/include/conjure/scripting/native_api_hash.h")
 set(managedSourceRootsTargets "${PROJECT_SOURCE_DIR}/engine/src/engine/export_source_roots.targets")
@@ -274,7 +275,9 @@ if(CONJURE_BUILD_TESTS)
     endforeach()
 endif()
 
-# The game template is checked but not built: it needs a project to point ConjureManagedDir at.
+# The game template is checked but not built: it needs a project to point ConjureManagedDir at. It compiles every .cs
+# below its folder except bin/ and obj/ (the glob script.create's copies rely on), which the check expands, so the
+# entry proves the folder holds exactly Player.cs, the one script the export cases build when they copy the folder.
 if(CONJURE_BUILD_TESTS)
     add_test(NAME conjure_managed_sources_match.template
         COMMAND "${CMAKE_COMMAND}"

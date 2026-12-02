@@ -107,10 +107,10 @@ TEST_SUITE("scripting/managed_build_scripts") {
     TEST_CASE(
       "managed_build_runner - builds the game template's project file with C# 14 [dotnet][slow]" * doctest::timeout(600)
     ) {
-        // The template's Game.csproj pins LangVersion 14 and compiles one file, Player.cs. A copy of the project file
-        // is built against the SDK of this tree with the C# 14 probe of the test scripts as its Player.cs
-        // (managed/Conjure.TestScripts/LanguageVersionProbe.cs), which compiles only under a pin of 14 or above. The
-        // export cases of tests/engine build the template's own Player.cs.
+        // The template's Game.csproj pins LangVersion 14 and compiles every .cs file below it but bin/ and obj/. A copy
+        // of the project file is built against the SDK of this tree in a folder that holds only the C# 14 probe of the
+        // test scripts, as Player.cs (managed/Conjure.TestScripts/LanguageVersionProbe.cs), which compiles only under
+        // a pin of 14 or above. The export cases of tests/engine build the template's own Player.cs.
         CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
         temp_directory directory = {};
         const std::filesystem::path project = directory.file("game/Game.csproj");

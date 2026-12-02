@@ -7,8 +7,9 @@
     <AssemblyName>Conjure.Managed</AssemblyName>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <DebugType>portable</DebugType>
-    <!-- Conjure.Managed.xml ships beside the dll so IDEs show the /// summaries to game projects. An
-         undocumented member is allowed (CS1591); a malformed comment still fails the build. -->
+    <!-- Conjure.Managed.xml lies beside the dll in the SDK folders so IDEs show the /// summaries to game
+         projects; an export leaves it out of the game it ships. An undocumented member is allowed (CS1591); a
+         malformed comment still fails the build. -->
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
   </PropertyGroup>

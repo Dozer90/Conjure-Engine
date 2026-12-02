@@ -7,9 +7,11 @@
 #include "conjure/core/assert.h"
 #include "conjure/core/error.h"
 #include "conjure/core/log.h"
+#include "conjure/core/types.h"
 
 #include <format>
 #include <fstream>
+#include <optional>
 #include <string_view>
 #include <system_error>
 #include <utility>
@@ -53,6 +55,23 @@ namespace {
 
     // The folder of the staging directory the commands compile in when the settings name no artifacts directory.
     constexpr std::string_view STAGING_ARTIFACTS = "artifacts";
+
+    // Code sweep B3-DL1-EXPORT-XML: the extension of the XML documentation file the compiler writes beside an
+    // assembly (GenerateDocumentationFile) and the extension of that assembly. Both are compared without regard to
+    // ASCII case.
+    constexpr std::string_view DOCUMENTATION_EXTENSION = ".xml";
+    constexpr std::string_view ASSEMBLY_EXTENSION = ".dll";
+
+    using native_char = std::filesystem::path::value_type;
+    using native_view = std::basic_string_view<native_char>;
+
+    /// <summary>
+    /// A file name directly in a folder and whether it is a regular file (a link counts as what it points at).
+    /// </summary>
+    struct listed_file {
+        std::filesystem::path name = {};
+        bool regular = false;
+    };
 
     /// <summary>
     /// The path as UTF-8, the encoding core::process takes; path::string() would give the ANSI code page on
@@ -162,6 +181,73 @@ namespace {
             strip_debug_symbols(publish);
         }
         return publish;
+    }
+
+    /// <summary>
+    /// 'character' with an ASCII capital letter turned into its small letter; every other character unchanged.
+    /// </summary>
+    [[nodiscard]] constexpr native_char lower_ascii(native_char character) noexcept {
+        const bool upper = character >= static_cast<native_char>('A') && character <= static_cast<native_char>('Z');
+        return upper ? static_cast<native_char>(character + ('a' - 'A')) : character;
+    }
+
+    /// <summary>
+    /// The part of the file name 'name' before a final ".xml" (ASCII case ignored); nothing when the name does not
+    /// end in it or nothing comes before it.
+    /// </summary>
+    [[nodiscard]] std::optional<native_view> documentation_stem(native_view name) noexcept {
+        if (name.size() <= DOCUMENTATION_EXTENSION.size()) {
+            return std::nullopt;
+        }
+        const usize stemSize = name.size() - DOCUMENTATION_EXTENSION.size();
+        if (!matches_ascii_ignoring_case(name.substr(stemSize), DOCUMENTATION_EXTENSION)) {
+            return std::nullopt;
+        }
+        return name.substr(0, stemSize);
+    }
+
+    /// <summary>
+    /// True when 'files' holds a regular file named 'stem' followed by ".dll", ASCII case ignored in both parts.
+    /// </summary>
+    [[nodiscard]] bool has_assembly(const std::vector<listed_file> &files, native_view stem) noexcept {
+        for (const listed_file &file : files) {
+            const native_view name = file.name.native();
+            if (!file.regular || name.size() != stem.size() + ASSEMBLY_EXTENSION.size()) {
+                continue;
+            }
+            const bool sameStem = same_ignoring_ascii_case(name.substr(0, stem.size()), stem);
+            if (sameStem && matches_ascii_ignoring_case(name.substr(stem.size()), ASSEMBLY_EXTENSION)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// The names of everything directly in 'folder', each with whether it is a regular file (an entry whose status
+    /// cannot be read counts as none). A folder that cannot be listed is IO_FAILURE naming it.
+    /// </summary>
+    [[nodiscard]] core::result<std::vector<listed_file>> list_folder(const std::filesystem::path &folder) {
+        std::vector<listed_file> files = {};
+        std::error_code error = {};
+        // The explicit iterator: the range-for increments with the throwing operator++ (CONVENTIONS 3).
+        std::filesystem::directory_iterator walker(folder, error);
+        const std::filesystem::directory_iterator end = {};
+        while (!error && walker != end) {
+            std::error_code status = {};
+            listed_file file = {};
+            file.name = walker->path().filename();
+            file.regular = walker->is_regular_file(status) && !status;
+            files.push_back(std::move(file));
+            walker.increment(error);
+        }
+        if (error) {
+            return core::error(
+              core::error_code::IO_FAILURE,
+              std::format("cannot read '{}': {}", display(folder), error.message())
+            );
+        }
+        return files;
     }
 }
 
@@ -306,9 +392,9 @@ std::vector<std::vector<std::string>> conjure::engine::managed_export_commands(
         "--artifacts-path",
         artifacts,
         pivot,
-        // Follow-up FU-MANAGEDDIR: the game template (managed/Conjure.Templates/Game and the project file the
-        // editor's script.create writes) references Conjure.Managed.dll through this property and stops the build
-        // without it. The publish above wrote the dll into the managed directory; with a prebuilt SDK the build
+        // Follow-up FU-MANAGEDDIR: the game template (managed/Conjure.Templates/Game/Game.csproj, which the editor's
+        // script.create writes into a project) references Conjure.Managed.dll through this property and stops the
+        // build without it. The publish above wrote the dll into the managed directory; with a prebuilt SDK the build
         // references it where it was installed.
         "-p:ConjureManagedDir=" + property_value(prebuilt ? prebuiltSdkDirectory : managedDirectory),
     };
@@ -318,4 +404,84 @@ std::vector<std::vector<std::string>> conjure::engine::managed_export_commands(
     }
     commands.push_back(std::move(build));
     return commands;
+}
+
+bool conjure::engine::matches_ascii_ignoring_case(native_view name, std::string_view expected) noexcept {
+    if (name.size() != expected.size()) {
+        return false;
+    }
+    for (usize index = 0; index < name.size(); ++index) {
+        if (lower_ascii(name[index]) != lower_ascii(static_cast<native_char>(expected[index]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool conjure::engine::same_ignoring_ascii_case(native_view left, native_view right) noexcept {
+    if (left.size() != right.size()) {
+        return false;
+    }
+    for (usize index = 0; index < left.size(); ++index) {
+        if (lower_ascii(left[index]) != lower_ascii(right[index])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool conjure::engine::is_managed_documentation_file(
+  const std::filesystem::path &folder,
+  const std::filesystem::path &name
+) {
+    const std::filesystem::path fileName = name.filename();
+    const std::optional<native_view> stem = documentation_stem(fileName.native());
+    if (!stem.has_value()) {
+        return false;
+    }
+    const core::result<std::vector<listed_file>> listed = list_folder(folder);
+    if (!listed.has_value()) {
+        return false;
+    }
+    return has_assembly(listed.value(), *stem);
+}
+
+core::result<std::vector<std::filesystem::path>> conjure::engine::managed_documentation_files(
+  const std::filesystem::path &folder
+) {
+    const core::result<std::vector<listed_file>> listed = list_folder(folder);
+    if (!listed.has_value()) {
+        return listed.get_error();
+    }
+    const std::vector<listed_file> &files = listed.value();
+    std::vector<std::filesystem::path> documentation = {};
+    for (const listed_file &file : files) {
+        if (!file.regular) {
+            continue;
+        }
+        const std::optional<native_view> stem = documentation_stem(file.name.native());
+        if (stem.has_value() && has_assembly(files, *stem)) {
+            documentation.push_back(file.name);
+        }
+    }
+    return documentation;
+}
+
+core::result<void> conjure::engine::remove_managed_documentation_files(const std::filesystem::path &folder) {
+    const core::result<std::vector<std::filesystem::path>> listed = managed_documentation_files(folder);
+    if (!listed.has_value()) {
+        return listed.get_error();
+    }
+    for (const std::filesystem::path &name : listed.value()) {
+        const std::filesystem::path path = folder / name;
+        std::error_code error = {};
+        std::filesystem::remove(path, error);
+        if (error) {
+            return core::error(
+              core::error_code::IO_FAILURE,
+              std::format("cannot remove '{}': {}", display(path), error.message())
+            );
+        }
+    }
+    return core::result<void>::success();
 }
