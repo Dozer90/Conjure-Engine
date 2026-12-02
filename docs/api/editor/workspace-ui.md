@@ -380,10 +380,16 @@ The rendering section's **Defaults** are the exception, in a build with the rend
 or not, showing the value in effect. A row's tooltip names its key in the file and, while the file has no such key,
 the engine default. Each edit sends one leaf of `rendering.defaults` (`apply_render_default`), which the renderer
 checks and applies from the next frame, so the picture follows the edit and its undo. A row whose key is in the
-file offers "Use engine default" on a right click over its value, which removes the key. The MSAA sample count
-is a choice of Off, 2x, 4x and 8x; FXAA subpixel shows only while the post filter is FXAA or the file holds its
-key. Problems the editor found when it read the file's defaults show under their row, their group or the
-Defaults header until the file is fixed.
+file offers "Use engine default" on a right click over its value, which removes the key. FXAA subpixel shows only
+while the post filter is FXAA or the file holds its key. Problems the editor found when it read the file's defaults
+show under their row, their group or the Defaults header until the file is fixed. Each problem can be fixed on its
+own while the others stay, because `project.set_settings` refuses an edit only for a problem the edit adds or
+leaves in what it sets ([Rendering settings](ai-protocol.md#rendering-settings)).
+
+The MSAA sample count is a choice of Off, 2x, 4x and 8x. The counts this machine's GPU cannot render are greyed and
+cannot be picked; without a renderer only Off can be. While any count is greyed, the row's tooltip explains that
+this machine cannot render it, and that `project.json` can still set it for GPUs that can. A count the file already
+holds shows as the value even when it is greyed; the renderer then uses the largest supported count below it.
 
 ## Property drawers, gizmo, hierarchy cache
 

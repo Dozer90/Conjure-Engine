@@ -482,9 +482,11 @@ implemented; without instances `redefine_dynamic` alone suffices.
   stamp file depending on the listed sources, the csproj and every project file it reaches through
   `<ProjectReference>` (each also a configure dependency; a missing referenced project is a configure error) (no
   globbing; csproj uses `EnableDefaultCompileItems=false` with explicit `<Compile>` items, and the CTest check
-  `conjure_managed_sources_match` compares both lists). `-o` redirects the assemblies only: restore and compile
-  intermediates follow `--artifacts-path`, one directory per managed target of the build tree, so concurrent build
-  trees and the `ScriptVariant` builds never share an `obj/` and nothing is written beside the projects
+  `conjure_managed_sources_match` compares both lists; the game template's one item,
+  `Include="**/*.cs" Exclude="bin/**;obj/**"`, is the only wildcard the check expands, and any other fails it).
+  `-o` redirects the assemblies only: restore and compile intermediates follow `--artifacts-path`, one directory per
+  managed target of the build tree, so concurrent build trees and the `ScriptVariant` builds never share an `obj/`
+  and nothing is written beside the projects
   (`managed/Directory.Build.props` defaults `ArtifactsPath` to `build/managed_artifacts` for builds run by hand; the
   CTest check `conjure_managed_source_tree_clean` fails when an `obj/` or `bin/` appears in `managed/`). On
   multi-config generators the stamp carries `$<CONFIG>` and the shared output holds the configuration built last.
@@ -730,7 +732,15 @@ Conjure.Managed/                      net8.0 class library; AllowUnsafeBlocks, N
 Conjure.Managed.Tests/                xunit; one CTest entry conjure_managed_tests (dotnet test)
 Conjure.Bootstrap/                    OutputType Exe hosting anchor; runtimeconfig.template.json
 Conjure.Templates/Game/               Game.csproj (references Conjure.Managed via $(ConjureManagedDir)), Player.cs
+Conjure.Templates/Scripts/            Behaviour.cs.template, Empty.cs.template ({NAMESPACE}, {NAME})
 ```
+
+`Conjure.Templates` is the one source of what the editor writes into `<project>/scripts`: `script.create` and
+`script.write` write `Game/Game.csproj` when the project has none, and `script.create` writes a `Scripts/*.cs.template`
+with `{NAMESPACE}` and `{NAME}` replaced. `engine/src/editor/CMakeLists.txt` embeds the three files at configure time
+into the generated header `editor/script_templates.h` (`detail::GAME_PROJECT_TEMPLATE`, `BEHAVIOUR_SCRIPT_TEMPLATE`,
+`EMPTY_SCRIPT_TEMPLATE`), so nothing is read at run time. The `.template` extension keeps the script texts out of
+every `**/*.cs` glob.
 
 `ScriptBehaviour` surface: `Entity Entity`, `Transform Transform`, `T GetComponent<T>() where T : unmanaged,
 IComponent`, `bool HasComponent<T>()`, `void AddComponent<T>(in T)`, `void SetComponent<T>(in T)`,
@@ -866,8 +876,10 @@ Offers: `script_runtime`, `register_script_systems`, `script_class_registry` sch
 7. `managed_build.h/.cpp` (parser first, then `core::process` spawn); tests.
 8. `cmake/ConjureManaged.cmake` (`conjure_add_managed_project`, `conjure_managed_sources_match`), `managed/`
    projects: `Conjure.Managed` (Interop, Runtime, Api), `Conjure.Bootstrap`, `Conjure.Managed.Tests`,
-   `Conjure.Templates/Game`, `tests/scripting/managed/Conjure.TestScripts` (v1/v2/v3 variants built from
-   one project with `-p:ScriptVariant=`).
+   `Conjure.Templates/Game` (also the `Game.csproj` the editor's `script.create` writes, embedded with
+   `Conjure.Templates/Scripts` through the generated `script_templates.h`),
+   `tests/scripting/managed/Conjure.TestScripts` (v1/v2/v3 variants built from one project with
+   `-p:ScriptVariant=`).
 9. `hostfxr_api.h`, `hostfxr_runtime.{h,cpp}`, `dotnet_script_host.cpp` (3.1, both modes); tests
    `test_dotnet_script_host.cpp` `[dotnet]`.
 10. End-to-end `[dotnet]` tests: lifecycle, fields round trip through reflection, exceptions, reload v1->v2->v3,

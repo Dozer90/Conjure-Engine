@@ -50,6 +50,13 @@ variants V1/V2/V3 for the reload tests) and `Conjure.Templates/Game` (the projec
 from). `cmake/ConjureManaged.cmake` builds them with `dotnet build` behind stamp files; a project's stamp
 depends on the stamps of its managed `DEPENDS`, so an SDK change rebuilds the test scripts.
 
+The game template is also the one copy of the `Game.csproj` the editor's `script.create` and
+`script.write` write when a project has none, and `Conjure.Templates/Scripts` holds the `Behaviour` and
+`Empty` texts `script.create` fills in. `engine/src/editor/CMakeLists.txt` embeds the three files into the
+generated header `editor/script_templates.h` at configure time. The template compiles every `.cs` file
+below its folder but its top-level `bin/` and `obj/` (`Include="**/*.cs" Exclude="bin/**;obj/**"`), the
+one wildcard item the `conjure_managed_sources_match` check expands; every other project lists its files.
+
 Mirror and `[EcsComponent]` layouts (`LayoutHash.cs`) are the managed layouts `sizeof(T)` and `Span<T>`
 use: fields at their natural alignment in declaration order (or their `[FieldOffset]`), checked against
 `Unsafe.SizeOf<T>`. `Marshal.OffsetOf`/`SizeOf` are never consulted, because they widen `bool` to 4 bytes

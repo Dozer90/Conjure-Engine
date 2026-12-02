@@ -156,6 +156,11 @@ wrapping yyjson 0.10 privately behind three types (`namespace conjure::core::jso
   yyjson's deep copy and merge patch recurse, `parse()` walks the tree with an explicit stack and rejects
   nesting deeper than `MAX_NESTING_DEPTH`.
 - Mutable documents are pool allocators: erasing never shrinks a document.
+- `document::write_file(path, pretty)` saves through `vfs::write_native_file_atomic`: a flushed temporary beside
+  the file, renamed over it, so a failed save, a crash or a power cut leaves the old file whole, at the cost of
+  one device flush per call. `INVALID_STATE` when the document cannot be serialised (nothing is written),
+  `INVALID_ARGUMENT` for an empty path, a trailing separator or a directory at the path, `IO_FAILURE`
+  otherwise. This is the one reason `core_json` links `core_vfs`, privately; `vfs` links only `foundation`.
 
 ### 3.3 Threading
 
@@ -182,7 +187,7 @@ helpers (`namespace conjure::core::vfs`).
 | Header | Contents |
 |---|---|
 | `conjure/core/vfs/file_system.h` | `file_stat`, `enumerate_flags`, `file` (`read_at`, `size`), `file_system`: `read_file`, `read_text_file`, `write_file`, `write_file_atomic`, `write_text_file`, `stat`, `exists`, `enumerate`, `rename`, `remove`, `remove_all`, `create_directories`, `open_read`, `is_read_only` |
-| `conjure/core/vfs/native_file_system.h` | a directory on disk: `root()`, `to_native()` (a `result<path>`, checked like the file methods), rejects root escapes; free functions `write_private_file(path, data)` and `is_private_file(path)`: a file only the process user may open, created restricted through a temporary beside it (POSIX `O_EXCL` + mode 0600 via `fchmod`, Windows a protected access control list naming that user as owner and sole entry, in `native_platform_{posix,windows}.cpp`), the restriction checked on the open file before any data is written (`UNSUPPORTED` on FAT and exFAT), then renamed over the target; not flushed (09; callers: the editor's token files, audit log and trust store, 04) |
+| `conjure/core/vfs/native_file_system.h` | a directory on disk: `root()`, `to_native()` (a `result<path>`, checked like the file methods), rejects root escapes; free functions `write_private_file(path, data)` and `is_private_file(path)`: a file only the process user may open, created restricted through a temporary beside it (POSIX `O_EXCL` + mode 0600 via `fchmod`, Windows a protected access control list naming that user as owner and sole entry, in `native_platform_{posix,windows}.cpp`), the restriction checked on the open file before any data is written (`UNSUPPORTED` on FAT and exFAT), then renamed over the target; not flushed (09; callers: the editor's token files, audit log and trust store, 04); free function `write_native_file_atomic(path, data)`, the durable replace of `write_file_atomic` for an on-disk path outside any root |
 | `conjure/core/vfs/memory_file_system.h` | an in-memory tree: `set_read_only`, `write_counter` |
 | `conjure/core/vfs/mount_table.h` | routes `scheme://path`: `mount`, `unmount`, `find_mount`, `schemes`, static `split` |
 | `conjure/core/vfs/path_utils.h` | `normalize`, `join`, `parent`, `filename`, `stem`, `extension` (lower-cased), `has_extension`, `is_absolute`, `relative_to`, `is_portable_name` |
@@ -231,6 +236,15 @@ helpers (`namespace conjure::core::vfs`).
   a flush routine) keeps the file without the guarantee and logs one WARN per process; any other flush error
   fails the write and the target is untouched. `internal::flushed_file_count()` counts the flushed files of
   the process for tests and benchmarks.
+- `write_native_file_atomic(path, data)` (a free function in `native_file_system.h`) is the same durable replace
+  for an on-disk path outside any root: no normalising, no root and no portable-name check; a bare file name
+  is written in the working directory. Both atomic writes share one body,
+  `internal::replace_native_file_durably`. `json::document::write_file` and the editor's script writes use it.
+- Replacing is not writing through. On POSIX the file at the path afterwards is a new one with mode 0666 less
+  the umask: a read-only file in a writable folder is replaced, and the old file's custom mode, access control
+  lists, extended attributes and hard links are not kept (a symbolic link at the path becomes a regular file).
+  On Windows a file with the read-only attribute, or one another program holds open without sharing deletion,
+  is not replaced (`IO_FAILURE`), and the new file takes the access control list the folder hands down.
 - Recursive `enumerate` and `remove_all` start their walk from the
   extended-length form on Windows, so an entry nested past the classic path limit below a short root is still
   reached; write times convert without reading a clock, so an unchanged file always reports the same value.

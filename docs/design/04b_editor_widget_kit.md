@@ -1864,7 +1864,10 @@ out as a data gap.
 - **The Widget gallery's popups (phase 2, decided):** a menu row's states show inside a sample popup menu, at the
   popup's width (a table cell cannot give a row its menu's width), beside the pinned list with rows and without, a
   dialog, each opened from a button of the section, and a context menu with a panel tab's rows, which a right click on
-  its button opens.
+  its button opens. Since 2026-12-03 the section also has the row "Enum, a name disabled" (key `choices`): an enum
+  field over Off, 2x, 4x and 8x with 8x greyed (`enum_field_props::enabled`), as the Project settings MSAA row shows on
+  a GPU without 8x. Its opened list, the field and its list cropped together, is the golden `gallery_open/choices`
+  (the section goldens never show a popup open).
 - **The workspace's dialogs, the start screen and the pinned list (phase 2, decided):**
   - a dialog's field sits under its label (`BODY` `muted`), `REGULAR` tall across the dialog (paths in `MONO`); hints
     are `BODY` `muted` and a problem `BODY` in `error` under the fields, wrapped at the dialog's width (a word wider
@@ -1965,7 +1968,13 @@ out as a data gap.
   - a log message of several lines shows its first with an ellipsis; a tooltip wraps at `TOOLTIP_MAX_WIDTH` (480, at
     most the display) and at line breaks;
   - a popup list given its current value (`popup_list_props::selected`, an enum field's) opens on that row, drawn
-    selected, the keyboard on it; a mixed enum field commits any choice;
+    selected, the keyboard on it; a mixed enum field commits any choice. Since 2026-12-03 a row can be disabled
+    (`list_row::enabled`; an enum field's names through `enum_field_props::enabled`, a name past its end enabled): it
+    is drawn disabled (`DISABLED_TEXT`, its detail too), takes no hover or focus, keyboard navigation passes over it,
+    and a click, Enter or ImGui's activation never chooses it. A disabled current row opens without the selected look,
+    the keyboard on the enabled row nearest it (the one before it when two are as near), and is scrolled into view
+    beside that row only while the two are less than half `visibleRows` apart, so Enter right after opening chooses a
+    row the list shows. The enum field still shows a disabled current name as its value, in its normal look;
   - a checkbox takes the field marks (a mixed one a faint dash) and an accessible name; a row's hint shows over its
     values too, never over its marks; a header shows its pin only with the pin column;
   - the stock UI and code fonts bake the roles' characters (the ellipsis); a string value escapes its control

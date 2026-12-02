@@ -441,14 +441,17 @@ regular expression) never selects them.
 100 % and 150 % UI scale:
 
 - every section of the Widget gallery, each cropped to its content;
+- the gallery's "Enum, a name disabled" field with its list open (8x greyed), the field and the list cropped together
+  with an 8 px margin at 100 % (`OPEN_LIST_MARGIN`, times the scale), since a section golden never shows a popup open;
 - the default layout over the Grid Sweeper fixture of the structural comparison (`grid_sweeper_layout.{h,cpp}`), at
   the editor's client area times the scale.
 
 ### References
 
-A reference is `tests/editor/data/kit_golden/<name>/<variant>.jxl`. `<name>` is `layout` or `gallery/<section>`, and
-`<variant>` is `<theme>_<percent>`, for example `gallery/buttons/autumn_150.jxl` or `layout/deep_ocean_150.jxl`. The
-files are lossless JPEG XL tagged sRGB, the repository's image format, in an ordinary folder outside Git LFS. The
+A reference is `tests/editor/data/kit_golden/<name>/<variant>.jxl`. `<name>` is `layout`, `gallery/<section>`, or
+`gallery_open/choices` (the open list), and `<variant>` is `<theme>_<percent>`, for example
+`gallery/buttons/autumn_150.jxl` or `layout/deep_ocean_150.jxl`. The files are lossless JPEG XL tagged sRGB, the
+repository's image format, in an ordinary folder outside Git LFS. The
 renderer's codec (`conjure/renderer/jpeg_xl.h`) reads and writes them. The cases that compare references therefore
 compile with the renderer module only; the harness and the Grid Sweeper fixture, which `ui/test_default_layout.cpp`
 shares, build without it.

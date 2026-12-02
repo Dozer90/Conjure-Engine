@@ -145,8 +145,14 @@ load context, so a leaky plugin prevents unloading the game assembly. Paths cros
 `Physics`, `Audio`, `Prefab`, `Scene`, `Dod.ComponentQuery<T>`, `[EcsComponent]`, the interop layer and the
 guard), `Conjure.Bootstrap` the assembly `hostfxr` loads (it owns the runtime config), `Conjure.TestScripts` the
 scripts the `[dotnet]` tests drive (built as variants V1 / V2 / V3 for the reload tests) and
-`Conjure.Templates/Game` the project a new game starts from. Every project lists its compile items explicitly and
-the `conjure_managed_sources_match.*` CTest entries check that the csproj and the CMake lists agree.
+`Conjure.Templates/Game` the project a new game starts from. That template is also the one copy of the `Game.csproj`
+the editor's `script.create` and `script.write` write when a project has none, and `Conjure.Templates/Scripts` holds
+the `Behaviour` and `Empty` script texts `script.create` fills in. `engine/src/editor/CMakeLists.txt` embeds these
+three files at configure time into the generated header `editor/script_templates.h`, so the editor reads nothing at
+run time and writes exactly the files the tests compile. Every other project lists its compile items explicitly;
+the game template compiles every `.cs` file below its folder except those in its top-level `bin/` and `obj/`
+(`Include="**/*.cs" Exclude="bin/**;obj/**"`). The `conjure_managed_sources_match.*` CTest entries check that the
+csproj and the CMake lists agree; they expand that one wildcard item and fail on any other.
 `ComponentType<T>.Id` is cached per handshake generation so a new runtime with other component ids re-resolves;
 `ScriptRuntime.Shutdown` forgets the native table.
 

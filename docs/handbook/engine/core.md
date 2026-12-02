@@ -137,8 +137,8 @@ Other modules link `conjure::core`; a core area links only the areas it needs:
 | memory | `conjure::core_memory` | `memory/` | - |
 | time | `conjure::core_time` | flat | - |
 | jobs | `conjure::core_jobs` | `jobs/` | - |
-| json | `conjure::core_json` | `json/` | yyjson (private) |
 | vfs | `conjure::core_vfs` | `vfs/` | - |
+| json | `conjure::core_json` | `json/` | vfs (private), yyjson (private) |
 | system | `conjure::core_system` | flat | jobs (private), stb (private) |
 | reflect | `conjure::core_reflect` | `reflect/` | json, strings, math, containers, time |
 

@@ -20,8 +20,8 @@ documents its purpose, types, threading model and how to test it.
 | memory | `memory/` | `memory.h` (umbrella), `allocation_counters.h`, `tracked_allocation.h`, `arena.h`, `pool_allocator.h`, `frame_allocator.h` | - |
 | time | `time/` | `clock.h` (`clock`, `steady_clock`, `manual_clock`, `stopwatch`), `random.h`, `event.h`, `delegate.h`, `event_bus.h` | - |
 | jobs | `jobs/` | `jobs.h` (umbrella), `job_system.h`, `job_handle.h`, `parallel_for.h`, `main_thread.h`, `dedicated_thread.h` | - |
-| json | `json/` | `json.h` (umbrella with `parse` / `to_string`), `value.h`, `document.h`, `writer.h` | yyjson (private) |
 | vfs | `vfs/` | `vfs.h` (umbrella), `file_system.h`, `native_file_system.h`, `memory_file_system.h`, `mount_table.h`, `path_utils.h` | - |
+| json | `json/` | `json.h` (umbrella with `parse` / `to_string`), `value.h`, `document.h`, `writer.h` | vfs (private, for `document::write_file`), yyjson (private) |
 | system | `system/` | `process.h`, `dynamic_library.h`, `image.h` | jobs (private), stb (private) |
 | reflect | `reflect/` | `reflect.h` (umbrella + `CONJURE_REFLECT_*` macros), `type_id.h`, `field_info.h`, `type_info.h`, `type_registry.h`, `json_conversion.h` | json, strings, math, containers, time |
 

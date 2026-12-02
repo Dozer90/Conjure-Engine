@@ -11,6 +11,7 @@ umbrella. The binding contract is `docs/design/10_core.md` section 2.9.
 | `file_stat`, `enumerate_flags`, `file`, `file_system` | `file_system.h` | the backend interface: `read_file`, `read_text_file`, `write_file`, `write_file_atomic`, `write_text_file`, `stat`, `exists`, `enumerate`, `rename`, `remove`, `remove_all`, `create_directories`, `open_read`, `is_read_only` |
 | `native_file_system` | `native_file_system.h` | a directory on disk; `root()`, `to_native()` (checked: `result<path>`); rejects root escapes |
 | `write_private_file`, `is_private_file` | `native_file_system.h` | free functions over an on-disk path: a file only the user the process runs as may open, and the check for it |
+| `write_native_file_atomic` | `native_file_system.h` | free function over an on-disk path: the durable replace of `write_file_atomic` without any VFS rule (no normalising, no root, no portable-name check); `json::document::write_file` saves through it |
 | `memory_file_system` | `memory_file_system.h` | an in-memory tree; `set_read_only()`, `write_counter()` |
 | `mount_table` | `mount_table.h` | routes `scheme://path` to backends; `mount`, `unmount`, `find_mount`, `schemes`, `split` |
 | `path_utils` | `path_utils.h` | `normalize`, `join`, `parent`, `filename`, `stem`, `extension`, `has_extension`, `is_absolute`, `relative_to`, `is_portable_name` |
@@ -47,6 +48,16 @@ the rule for one name.
 native backend it is durable (code sweep F243, C11): the new contents are flushed to the storage
 device before they take the target's name, so after a power cut the path holds the old contents or
 the new ones. That costs one device flush per call (milliseconds); `write_file` does not flush.
+`write_native_file_atomic(path, data)` is the same replace for an on-disk path outside any root:
+`json::document::write_file` and the editor's script writes use it.
+
+Replacing is not writing through, for both atomic writes on disk (C11). POSIX: the file at the path
+afterwards is a new one with mode 0666 less the umask; a read-only file in a writable folder is
+replaced; the old file's custom mode, access control lists, extended attributes and hard links are not
+kept; a symbolic link at the path is replaced by a regular file and the file it named is not written.
+Windows: a file with the read-only attribute, or one another program holds open without sharing
+deletion, is not replaced (`IO_FAILURE`); the new file takes the access control list the folder hands
+down, not the old file's.
 
 ## Implementation notes
 
@@ -69,7 +80,13 @@ the new ones. That costs one device flush per call (milliseconds); `write_file` 
   to the device, and the memory backend took all of them, so a test could pass with a name no
   project folder on Windows can hold. A device name is recognised the way Win32 does: the part
   before the first dot, trailing spaces dropped, case ignored.
-- `write_file_atomic` writes its temporary through `internal::write_file_flushed`
+- Both atomic writes share one body, `internal::replace_native_file_durably` (`vfs_internal.h`):
+  `write_file_atomic` calls it with the resolved path and `write_native_file_atomic` with the caller's
+  path (a bare file name placed in the working directory); both pass through `extend_native_path`, so
+  Windows gets the extended-length form where the path needs it. Its messages name the path as the
+  caller wrote it, except a refused rename's, which names the target and the temporary in the form
+  handed to the system. Every failure removes the temporary, with a WARN when that removal fails too.
+- The body writes its temporary through `internal::write_file_flushed`
   (`native_platform.h`): `CreateFileW(CREATE_ALWAYS)`, `WriteFile` in pieces of at most 1 GiB and
   `FlushFileBuffers` on Windows; `open(O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC)`, `write` and `fsync`
   on every POSIX platform (on macOS `fsync` hands the data to the drive without waiting for the

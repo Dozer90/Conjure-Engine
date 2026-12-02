@@ -212,7 +212,9 @@ renders on the null device).
 
 `export_pipeline::run` performs six export steps through the context's project, database, module manager
 and jobs: the native game module in Distribution through CMake, `asset_cooker::cook` into `cooked/content.cpak` +
-`manifest.json`, `dotnet publish` / `dotnet build` into `managed/`, `module_manager::export_layout`, the copy of the
+`manifest.json`, `dotnet publish` / `dotnet build` into `managed/` (then every XML documentation file there, an
+`.xml` beside a `.dll` of its stem, is removed: only IDEs read them, and a file that cannot be removed fails
+the step), `module_manager::export_layout`, the copy of the
 Distribution `conjure_runtime`, `conjure_shared` and `shaders/` (with the licence notices, and from an MSVC build
 also `nethost.dll` and the Visual C++ runtime DLLs, both below), and `project.json` with `cooked: true`.
 `EXPORT_FAILED` names the step; the steps before it keep their output, and step 5 copies file by file

@@ -5,8 +5,11 @@
 <!-- doc-content:purpose:start -->
 What a script sees, by topic. The types live in `Conjure.Managed` (namespace `Conjure`); the native entries
 behind them are declared by `conjure/bindings/native_api_entries.h` and counted by
-`conjure/bindings/call_counters.h`. Your game project references `Conjure.Managed.dll` (the template
-`managed/Conjure.Templates/Game/Game.csproj` does; `ConjureManagedDir` points at the engine's `bin/managed`).
+`conjure/bindings/call_counters.h`. Your game project references `Conjure.Managed.dll`. The editor's `script.create`
+writes `scripts/Game.csproj` from the engine's template, `managed/Conjure.Templates/Game/Game.csproj`, when your
+project has none. `ConjureManagedDir` names the folder that holds the DLL: the `managed` folder beside
+`conjure_editor` (`bin/managed` in an engine build). `Conjure.Managed.xml` beside the DLL gives your IDE the API's
+summaries; an exported game leaves it out.
 <!-- doc-content:purpose:end -->
 
 |---|---|

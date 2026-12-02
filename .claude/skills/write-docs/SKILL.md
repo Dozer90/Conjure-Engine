@@ -2,7 +2,7 @@
 name: write-docs
 description: Write or update a Conjure documentation page, either a Public API wiki page (docs/api) or an Engineering handbook page (docs/handbook), and check it. Use when a public header, a module or a workflow changes, when adding a module, or when asked to document anything for engine users or contributors.
 metadata:
-  last_updated: 02/12/2026
+  last_updated: 03/12/2026
 ---
 
 # Write documentation
@@ -139,6 +139,10 @@ definitions. Forward declarations do not get pages. Editor-library headers belon
   explanatory caption below the graph, either inside the SVG or in the page. Layout references are not to scale.
 - Published pages never cite internal planning/decision files, agent directives, rollout labels, or design
   decision identifiers. Explain the implementation directly, preserving meaningful technical constraints.
+  The same holds for the `///` comments of the shipped C# SDK (`managed/Conjure.Managed`, including the summaries
+  `tools/generate_native_api.py` emits into it): they reach game makers through `Conjure.Managed.xml` and their
+  IDE's tooltips. No tool scans them (`check_docs.py` reads only the published pages), so review keeps them free of
+  citations; plain `//` comments are not published.
 - Use Futura Bk BT, white body text, Fira Code with `#C8C8C8` code, Ebrima bold page titles, and `#FFA800` links.
   Apply the same fonts and orange accent to navigation, search, header, and footer. Use the Conjure logo and
   favicon, and keep sticky sidebars within the content area so the footer cannot cover their links.

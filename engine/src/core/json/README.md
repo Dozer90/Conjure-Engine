@@ -69,6 +69,21 @@ content are rejected with `PARSE_FAILURE` and a message of the form
 `erase()` removes all). `parse_file()` skips a leading UTF-8 byte order mark (as
 `file_system::read_text_file` does) before handing the text to `parse()`, which itself rejects one.
 
+## Saving
+
+`document::write_file(path, pretty)` replaces the file in one step: it hands the text to
+`vfs::write_native_file_atomic`, which writes a temporary beside the file, flushes it to the storage
+device and renames it over the target (`docs/design/10_core.md` C11). A
+failed save, a crash or a power cut leaves the old file whole; it used to truncate the file and write
+in place, so a full disk could leave `project.json` short. The cost is one device flush per call.
+The path is an on-disk path, not a VFS path; missing parent directories are created. Errors:
+`INVALID_STATE` when the document cannot be serialised (nothing is written), `INVALID_ARGUMENT` for
+an empty path, one ending in a separator or a directory at the path, `IO_FAILURE` otherwise. The
+replace keeps none of the old file's permissions, links or attributes and is refused on Windows for
+a read-only file (see `engine/src/core/vfs/README.md`). This is why `json` links `core_vfs`
+privately; `vfs` depends only on `foundation`, so there is no cycle. Pinned by the `write_file` cases
+of `tests/core/json/test_document.cpp`, the `B3-ATOMIC-SAVE` regressions among them.
+
 ### Nesting limit
 
 yyjson's reader and its immutable-to-mutable copy are iterative, but its deep copy (used by the

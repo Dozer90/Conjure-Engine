@@ -260,6 +260,7 @@ project errors (`PROJECT_NOT_FOUND`, `PROJECT_PARSE_FAILED`, `PROJECT_INVALID`, 
 | `u32 resolve_worker_count(const jobs_settings &)` | what `workerCount` resolves to on this machine |
 | `static result<application_desc> application_desc::from_command_line(span<const string_view>, const engine_config &)` | the whole merge |
 | `static result<project> project::load(const path &)` / `parse(text, root)` | read `project.json` |
+| `result<void> project::save() const` | write `project.json` (pretty printed) in one flushed step: a failed save leaves the old file whole |
 | `void project::apply_to(engine_config &) const` | copy the project's settings into a configuration |
 | `explicit application(application_desc)` | takes the descriptor; nothing starts yet |
 | `result<void> application::initialise()` / `step_frame()` / `step_frame(f64)` / `int run()` / `void shutdown()` | the lifecycle |

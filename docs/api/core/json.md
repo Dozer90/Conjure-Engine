@@ -247,8 +247,19 @@ is already JSON; Debug builds validate it. `finish()` returns the text and reset
 ## Files and strictness
 
 `json::document::parse_file()` reads and parses a file (`IO_FAILURE` when it is not a readable regular
-file, `PARSE_FAILURE` otherwise) and `write_file()` creates parent directories. To read JSON from the
-virtual file system, use `file_system::read_text_file()` and `json::parse()` (see 📘 API:
+file, `PARSE_FAILURE` otherwise).
+
+`write_file()` saves safely: it writes the text to a temporary file beside the target, flushes it to the
+storage device, then swaps it into place. After a failed save, a crash or a power cut the file holds the old
+document or the new one, never half of each. The cost is one device flush per call, a few milliseconds and
+more on a slow drive, so do not call it every frame. Missing parent directories are created, and a relative
+path is resolved against the working directory. Errors: `INVALID_STATE` when the document cannot be turned
+into text (nothing is written), `INVALID_ARGUMENT` for an empty path, a path ending in a separator or a folder
+at the path, and `IO_FAILURE` for anything else. Because the file is replaced rather than written into, its
+permissions and links do not carry over, and on Windows a read-only file is refused (see 📘 API: [Files and the
+virtual file system](files.md#reading-and-writing)).
+
+To read JSON from the virtual file system, use `file_system::read_text_file()` and `json::parse()` (see 📘 API:
 [Files and the virtual file system](files.md)). Both file routes skip a leading UTF-8 byte order mark.
 
 Parsing is strict RFC 8259: comments, trailing commas, `NaN`, single quotes, a byte order mark and
@@ -283,7 +294,7 @@ reads or mutates it is a data race: guard it. A `writer` belongs to one thread.
 | `bool document::merge_patch(const value &)` / `(const document &)` | RFC 7386 merge patch |
 | `std::string document::to_string(bool pretty = false) const` | document-order text |
 | `std::string document::to_canonical_string() const` | sorted, platform-stable text |
-| `result<void> document::write_file(path, bool pretty = false) const` | write to disk |
+| `result<void> document::write_file(path, bool pretty = false) const` | replace the file on disk in one flushed step |
 | `bool value::is_valid() const` / `is_null()` / `type()` / `is_integer()` | classify a view |
 | `T value::as_bool/as_i64/as_u64/as_f64/as_f32/as_string(fallback) const` | read with a fallback |
 | `value value::operator[] (usize index)` / `operator[] (string_view key)` / `contains(key)` / `get(key)` | navigate |

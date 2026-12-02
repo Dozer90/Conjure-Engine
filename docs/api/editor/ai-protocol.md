@@ -125,6 +125,19 @@ the editor's working directory. An empty `directory` of `module.discover` is the
 and `project.open` name a project and take their `path` as the operating system resolves it. On the command
 line `--export`, `--distribution` and `--exec` are relative to the working directory, as in any shell.
 
+**Files a command replaces.** `asset.import` (when it copies a file in), `asset.restore`, `script.create` and
+`script.write` replace each file in one step. The new bytes go into a temporary file beside the old one, which is
+flushed to disk and then renamed over it. A write that fails part way, or a replace the system refuses, leaves the
+old file whole, and the answer is `IO_ERROR` naming the file and the cause. The undo of `asset.set`, `asset.delete`
+and `prefab.apply` is an `asset.restore`, and the undo of `script.delete` a `script.write`, so they write the same
+way.
+
+- `asset.restore` decodes `contentBase64` and `metaBase64` before it writes anything. When the `.meta` cannot be
+  replaced after the asset was, the asset gets its old bytes back, or is removed when it is new, so both files
+  stay as they were. Should that fail as well, the answer says so.
+- `script.create` and `script.write` also write `scripts/Game.csproj` when the project has none. When the script
+  write then fails, that new `Game.csproj` is removed again.
+
 ## The catalogue
 
 123 commands in 20 groups (`editor.schema` lists each with its summary, flags and the JSON schemas of its arguments and
@@ -194,15 +207,24 @@ read and write those layers:
   editor's without a scene), `ENTITY_NOT_FOUND`, `COMPONENT_NOT_FOUND` (an entity without a camera, or `"game"` when the
   scene has no enabled camera), `INVALID_ARGS`, and `NOT_AVAILABLE` without the renderer or before the engine has
   published its rendering defaults.
-- `project.set_settings` with a changed `rendering.defaults` checks it strictly, with the renderer: a bad value is
-  `INVALID_ARGS` naming its slash path, and nothing is saved. Otherwise the new defaults apply live from the next
-  frame. A `null` leaf removes the key, which means the engine default. A `replace` that puts back the defaults the
-  project was opened with (an undo) is read leniently. A build without the renderer saves `rendering.defaults`
-  unchecked.
+- With the renderer, an edit of `rendering.defaults` through `project.set_settings` never makes the file worse. A
+  merge is refused when it adds a problem at a new path, or leaves an existing problem in a member it sets. A `replace`
+  (what an undo sends) is refused only for a problem the defaults the project was opened with did not have. A
+  refusal is `INVALID_ARGS` naming the slash path and the reason, and nothing is saved. A problem already in the
+  file stays until an edit fixes it, and its leaf keeps the engine default meanwhile, so each problem can be fixed
+  on its own. Otherwise the new defaults apply live from the next frame. A `null` leaf removes the key, which means
+  the engine default. A build without the renderer saves `rendering.defaults` unchecked.
+- `project.set_settings` moves a legacy `rendering.anti_aliasing` (`msaa`) into `rendering.defaults.anti_aliasing`
+  (`msaa_sample_count`). A request that brings the legacy key while the resulting `project.json` also holds
+  `rendering.defaults.anti_aliasing` is refused in every build: `INVALID_ARGS` names the new key to set instead.
 - `component.add` of `render_settings` or `post_process` without a value seeds it with the settings in effect: all
   four groups and priority 0 for `render_settings`, the post-process and SSAO groups for `post_process`, every
-  override flag false, so adding one never changes the picture. Only `component.add` seeds, and only once the engine
-  has published its rendering defaults; `entity.create` adds components with their type's defaults.
+  override flag false, so adding one never changes the picture. `entity.create` and `entity.create_many` seed the
+  same way. They seed a `render_settings` or `post_process` that the entity does not have yet and that comes as
+`null` or any other value that is not an object, in `components` or in an override. Each seed reads the settings in
+effect when it is added, in member order, so one listed after a `render_settings` that overrides a group takes that
+group. Redo puts back the seeded value, not a new seed. Seeding needs the engine to have published its rendering
+defaults; until then both types start with their own defaults.
 - `view.set_debug_view {mode}` sets the Scene panel's shading (editor state, no undo): `"lit"` or
   `"ambient_occlusion"`, the ambient-occlusion term alone as grey, white where nothing occludes and without shadows,
   for tuning SSAO. The panel's Shaded menu sends it. `view.debug_view` answers `{mode}`.

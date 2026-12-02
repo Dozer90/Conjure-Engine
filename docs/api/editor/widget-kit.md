@@ -253,7 +253,7 @@ does not parse) in the frame it ends. The editor's undo stack coalesces on these
 | `number_field` | over `f64`, `f32`, `i64`, `i32`, or `u64`. Dragging changes the value live (`speed` per pixel, clamped to `minimum` and `maximum`); a click without a drag, a double click, Ctrl+click, or Enter edits the text. `inf`, `-inf`, and `nan` are accepted. Integers stay exact across their whole type. `unit` shows after the value at rest (`"13 px"`) |
 | `vector_field` | 2 to 4 floats, each a number field joined to its tag: `AXES` (X Y Z W), `CHANNELS` (R G B A), `RECT` (X Y W H) or `NONE` |
 | `angle_field` | 1 to 4 angles in degrees, shown with `ANGLE_UNIT` (°); the caller converts to radians or a quaternion |
-| `enum_field` | a `FIELD` dropdown that opens a popup list of names; a chosen row reports `started` and `committed` in one frame |
+| `enum_field` | a `FIELD` dropdown that opens a popup list of names; a chosen row reports `started` and `committed` in one frame. `enum_field_props::enabled`, one `bool` per name in the order of `names`, greys out single names: a `false` name is a disabled row of the list and cannot be chosen ([Popups](#popups)). If it is the selected name, the field still shows it as the value, in its normal look. Names past the end of `enabled` stay enabled |
 | `reference_field` | an entity reference: shows a display name at rest, edits the value itself |
 | `colour_swatch` | an 8-bit colour or 3 or 4 float channels; opens the [colour picker](#the-colour-picker), carries its colour by drag and drop, and copies or pastes its hex from its context menu |
 | `asset_slot` | a 22 px thumbnail and a text field with the asset's name |
@@ -341,6 +341,9 @@ hover-open submenus, a click outside closing them, Escape closing the top one. T
 - **Opened by a widget.** `open_popup(key)` in the frame the opener was pressed, then a `popup_menu(key)` of menu
   items or a `popup_list(key, rows, props)` of rows each frame. `context_menu(key, props)` opens on a right click
   over the last item or the window. `close_popup`, `close_current_popup`, and `is_popup_open` manage them.
+  A `list_row` whose `enabled` is `false` is drawn disabled and is never chosen. It takes no hover or keyboard focus,
+  so Up and Down skip it. If `popup_list_props::selected` names a disabled row, the list opens with the keyboard on
+  the nearest enabled row (the earlier one when two are as near), so Enter right after opening chooses that row.
 - **Dialogs.** `modal_dialog(key, props)` dims what is behind it and opens centred. Its `buttons(row)` draws the
   confirm, alternative, and cancel buttons and returns the `dialog_choice`. Escape cancels; Enter confirms unless the
   confirm button is disabled or `destructive`. The dialog stays open until the caller calls `close()`.

@@ -58,6 +58,7 @@ normally receives a `vfs::file_system &` (the mount table) and never touches `st
 | Read a whole text or binary file | `files.read_text_file(path)`, `files.read_file(path)` |
 | Write a file (and its parent directories) | `files.write_text_file(path, text)`, `files.write_file(path, bytes)` |
 | Save so that a crash or a power cut cannot ruin the file | `files.write_file_atomic(path, bytes)` |
+| Do the same for an on-disk path outside any file system root | `vfs::write_native_file_atomic(path, bytes)` |
 | Keep a secret other accounts of the machine must not read | `vfs::write_private_file(path, bytes)` on an on-disk path: a new file created owner-only (mode 0600; on Windows an access control list naming the process user alone) replaces `path`; `UNSUPPORTED` on FAT and exFAT; not flushed. `vfs::is_private_file(path)` checks an existing file |
 | Check a name the user typed before creating it | `vfs::path_utils::is_portable_name(name)` |
 | Check or describe an entry | `files.exists(path)`, `files.stat(path)` |
@@ -179,9 +180,33 @@ result<std::vector<std::byte>> load_slot(vfs::file_system &files, u32 slot) {
 > caches. Do not call it once per frame, and expect a loop that writes thousands of files with it to take
 > seconds.
 
+> [!WARNING]
+> Replacing a file is not writing into it. `write_file_atomic()` on disk puts a new file where the old one
+> was, so the old file's own settings do not carry over:
+>
+> - On Linux and macOS the new file gets the default permissions (`0666` less the umask). A custom mode,
+>   access control lists, extended attributes and hard links are lost. A read-only file in a writable folder
+>   is replaced, and a symbolic link at the path is replaced by a regular file.
+> - On Windows a file marked read-only, or one another program holds open without allowing deletion, is not
+>   replaced: the call fails with `IO_FAILURE` and the old file stays. The new file takes the permissions the
+>   folder hands down.
+
 > [!NOTE]
 > To turn text into bytes for `write_file()`, use `std::as_bytes(std::span<const char>(text))`; or call
 > `write_text_file()`, which does exactly that.
+
+### Saving to a path outside a root
+
+`vfs::write_native_file_atomic(path, bytes)` (`conjure/core/vfs/native_file_system.h`) replaces a file at an
+ordinary on-disk path the same way: a flushed temporary beside it, then one swap. Use it when the path is not
+inside any `native_file_system`, for example a file named on the command line. None of the file system's path
+rules apply: the path is used as given, a relative path is resolved against the working directory, and names
+are not checked. Missing parent directories are created.
+
+It answers `INVALID_ARGUMENT`, with nothing written, for an empty path, a path ending in a separator, or a
+folder at the path; every other failure is `IO_FAILURE`, and the message names the file. On a failure the
+temporary is removed again. Saving a JSON document with `json::document::write_file()` goes through this
+function (see 📘 API: [JSON](json.md#files-and-strictness)).
 
 ## Listing directories
 
@@ -359,6 +384,7 @@ file system. `file::read_at()` is safe from several threads on one handle.
 | `native_file_system(std::filesystem::path root, bool readOnly = false)` | a directory on disk |
 | `const path &native_file_system::root() const` / `result<path> to_native(string_view) const` | map back to disk paths; an escape is `PERMISSION_DENIED` |
 | `result<void> write_private_file(const std::filesystem::path &, span<const std::byte>)` / `result<bool> is_private_file(const std::filesystem::path &)` | a file only the process user may open (`conjure/core/vfs/native_file_system.h`); privileged accounts still read it |
+| `result<void> write_native_file_atomic(const std::filesystem::path &, span<const std::byte>)` | replace a file at an on-disk path in one flushed step (`conjure/core/vfs/native_file_system.h`) |
 | `memory_file_system()` / `void set_read_only(bool)` / `u64 write_counter() const` | in-memory tree |
 | `result<void> mount_table::mount(string_view scheme, shared_ptr<file_system>)` / `unmount(scheme)` | bind or unbind a scheme |
 | `file_system *mount_table::find_mount(string_view scheme) const` / `vector<string> schemes() const` | inspect mounts |
