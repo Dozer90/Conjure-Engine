@@ -34,6 +34,7 @@ struct list_row
 <tr><td>public</td><td><code class="signature">detail</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">detailColour</code></td><td><code class="signature"><a href="../tokens.html#symbol-kit-colour-token">colour_token</a></code></td><td><code class="signature">colour_<wbr>token::<wbr>MUTED</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">detailRole</code></td><td><code class="signature"><a href="../tokens.html#symbol-kit-type-role">type_role</a></code></td><td><code class="signature">type_role::MONO</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">enabled</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">icon</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">text</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>

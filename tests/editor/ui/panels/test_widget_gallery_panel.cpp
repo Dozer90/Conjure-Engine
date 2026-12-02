@@ -674,6 +674,22 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
         sweep();
         close();
 
+        // The enum field's list with a name disabled, as the Project settings MSAA row on a GPU without 8x.
+        ImGui::ActivateItemByID(cell_id("Widget gallery", "popups", "choices", 0, "msaa"));
+        bench.draw();
+        bench.draw();
+        bench.draw();
+        REQUIRE(ImGui::GetCurrentContext()->OpenPopupStack.Size == 1);
+        for (const std::string_view name : {"Off", "2x", "4x", "8x"}) {
+            CAPTURE(name);
+            const kit::record_item *choice = find_text(record, kit::widget_kind::LIST_ROW, name);
+            REQUIRE(choice != nullptr);
+            CHECK(choice->has(kit::item_state_flags::DISABLED) == (name == "8x"));
+            CHECK((choice->text == kit::colour_token::DISABLED_TEXT) == (name == "8x"));
+        }
+        sweep();
+        close();
+
         // The context menu: a left click on its button opens nothing, a right click opens it at the pointer.
         const kit::record_item *opener = record.find("context_open");
         REQUIRE(opener != nullptr);

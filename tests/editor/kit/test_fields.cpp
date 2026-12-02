@@ -2361,6 +2361,19 @@ namespace {
     }
 
     /// <summary>
+    /// The last frame's popup list row with this text (an open enum field's name); fails the case when there is none.
+    /// </summary>
+    [[nodiscard]] record_item list_row_named(kit_test::kit_test_frame &frame, std::string_view text) {
+        for (const record_item &item : frame.kit().record().items()) {
+            if (item.kind == widget_kind::LIST_ROW && frame.kit().record().text_of(item) == text) {
+                return item;
+            }
+        }
+        FAIL("no list row " << text);
+        return {};
+    }
+
+    /// <summary>
     /// A click at 'point': hovered for two frames, down for one, up for one, then one more (a popup's first frame).
     /// </summary>
     void click_at(kit_test::kit_test_frame &frame, const math::vec2 &point, const std::function<void()> &draw) {
@@ -2864,6 +2877,104 @@ TEST_SUITE("editor/kit/fields") {
         const rect dash = kit_test::vertex_bounds(kit_test::window_draw_list(window), faint);
         CHECK(dash == rect{math::vec2(112.0f, 71.0f), math::vec2(122.0f, 72.0f)});
         CHECK(frame.kit().record().text_of(recorded(frame, "space")) == "Local");
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("enum_field - names its enabled span marks false are greyed in its list and never chosen, while the rest "
+      "can be") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        constexpr std::array<std::string_view, 4> COUNTS = {"Off", "2x", "4x", "8x"};
+        constexpr std::array<bool, 4> NO_8X = {true, true, true, false};
+        usize count = 1;
+        std::span<const bool> enabled = NO_8X;
+        edit_log log = {};
+        const rect bounds = rect::at(math::vec2(106.0f, 60.0f), math::vec2(198.0f, 22.0f));
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                log.add(enum_field("msaa", count, {.names = COUNTS, .enabled = enabled}, bounds));
+            });
+        };
+        const ImGuiContext &context = *ImGui::GetCurrentContext();
+        frame.set_mouse(math::vec2(600.0f, 500.0f), false);
+        draw();
+        click_at(frame, bounds.centre(), draw);
+        REQUIRE(context.OpenPopupStack.Size == 1);
+        for (const std::string_view name : COUNTS) {
+            CAPTURE(name);
+            const record_item row = list_row_named(frame, name);
+            CHECK(row.has(item_state_flags::DISABLED) == (name == "8x"));
+            CHECK((row.text == colour_token::DISABLED_TEXT) == (name == "8x"));
+        }
+        // A click on the disabled name: nothing written or reported, the list stays open.
+        click_at(frame, list_row_named(frame, "8x").bounds.centre(), draw);
+        CHECK(count == 1);
+        CHECK(log == edit_log{});
+        CHECK(context.OpenPopupStack.Size == 1);
+        // An enabled one commits once.
+        click_at(frame, list_row_named(frame, "4x").bounds.centre(), draw);
+        CHECK(count == 2);
+        CHECK(log == edit_log{.started = 1, .committed = 1});
+        CHECK(context.OpenPopupStack.Size == 0);
+
+        // No span leaves every name enabled; a shorter one leaves the names past its end enabled.
+        constexpr std::array<bool, 1> FIRST_OFF = {false};
+        const std::array<std::pair<std::span<const bool>, std::string_view>, 2> spans = {{
+            {std::span<const bool>(), ""},
+            {FIRST_OFF, "Off"},
+        }};
+        for (const auto &[given, greyed] : spans) {
+            CAPTURE(given.size());
+            enabled = given;
+            click_at(frame, bounds.centre(), draw);
+            REQUIRE(context.OpenPopupStack.Size == 1);
+            for (const std::string_view name : COUNTS) {
+                CAPTURE(name);
+                CHECK(list_row_named(frame, name).has(item_state_flags::DISABLED) == (name == greyed));
+            }
+            ImGui::ClosePopupToLevel(0, false);
+            draw();
+            REQUIRE(context.OpenPopupStack.Size == 0);
+        }
+        CHECK(log.committed == 1);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("enum_field - a selected name that is disabled still shows as the value, in the field's normal look") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        constexpr std::array<std::string_view, 4> COUNTS = {"Off", "2x", "4x", "8x"};
+        constexpr std::array<bool, 4> NO_8X = {true, true, true, false};
+        usize count = 3;
+        edit_log log = {};
+        const rect bounds = rect::at(math::vec2(106.0f, 60.0f), math::vec2(198.0f, 22.0f));
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                log.add(enum_field("msaa", count, {.names = COUNTS, .enabled = NO_8X}, bounds));
+            });
+        };
+        frame.set_mouse(math::vec2(600.0f, 500.0f), false);
+        draw();
+        // The value is the file's: the name, strong, with no mark of its own.
+        CHECK(frame.kit().record().text_of(recorded(frame, "msaa")) == "8x");
+        CHECK(recorded(frame, "msaa").text == colour_token::STRONG);
+        CHECK(recorded(frame, "msaa").fill == colour_token::SUNKEN);
+        CHECK_FALSE(recorded(frame, "msaa").has(item_state_flags::DISABLED));
+        // Opened, its row is disabled and not drawn selected.
+        const ImGuiContext &context = *ImGui::GetCurrentContext();
+        click_at(frame, bounds.centre(), draw);
+        REQUIRE(context.OpenPopupStack.Size == 1);
+        const record_item current = list_row_named(frame, "8x");
+        CHECK(current.has(item_state_flags::DISABLED));
+        CHECK(current.fill != colour_token::ACCENT_SOFT);
+        CHECK(current.text == colour_token::DISABLED_TEXT);
+        // Another name is chosen as ever: one commit.
+        click_at(frame, list_row_named(frame, "Off").bounds.centre(), draw);
+        CHECK(count == 0);
+        CHECK(log == edit_log{.started = 1, .committed = 1});
+        CHECK(frame.kit().record().text_of(recorded(frame, "msaa")) == "Off");
         frame.kit().set_metrics(nullptr);
     }
 

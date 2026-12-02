@@ -2806,6 +2806,212 @@ TEST_SUITE("editor/kit/popups") {
         CHECK(first_vertex_in(*window->DrawList, dimmed, parts.detail) >= 0);
     }
 
+    TEST_CASE("popup_list - a row with enabled false is drawn disabled, takes no hover and is never chosen, while its "
+      "neighbours are") {
+        kit_test::kit_test_frame frame;
+        enable_keyboard();
+        list_fixture list;
+        list.rows = {list_row{.text = "One"}, list_row{.text = "Two", .enabled = false}, list_row{.text = "Three"}};
+        const std::function<void()> body = [&] {
+            list.draw();
+        };
+        const auto open = [&] {
+            frame.set_mouse(AWAY, false);
+            frames(frame, body, 2);
+            click(frame, list.anchor.centre(), body);
+            frames(frame, body, 2);
+            REQUIRE(list.listOpen);
+            REQUIRE(list_rows(frame).size() == 3);
+        };
+        open();
+        // Only the row not enabled is disabled: DISABLED_TEXT on the clear fill, also under the pointer.
+        std::vector<record_item> rows = list_rows(frame);
+        for (usize index = 0; index < rows.size(); ++index) {
+            CAPTURE(index);
+            CHECK(rows[index].has(item_state_flags::DISABLED) == (index == 1));
+            CHECK(rows[index].text == (index == 1 ? colour_token::DISABLED_TEXT : colour_token::BODY_TEXT));
+        }
+        const math::vec2 second = rows[1].bounds.centre();
+        frame.set_mouse(second, false);
+        frames(frame, body, 2);
+        CHECK(list_rows(frame)[1].fill == colour_token::CLEAR);
+        CHECK_FALSE(list_rows(frame)[1].has(item_state_flags::HOVERED));
+        // Neither a click nor ImGui's activation chooses it, and the list stays open.
+        click(frame, second, body);
+        CHECK_FALSE(list.chosen.has_value());
+        CHECK(list.listOpen);
+        ImGui::ActivateItemByID(list_rows(frame)[1].id);
+        frames(frame, body, 2);
+        CHECK_FALSE(list.chosen.has_value());
+        CHECK(list.listOpen);
+        // Its neighbour is chosen by a click, which closes the list.
+        click(frame, list_rows(frame)[2].bounds.centre(), body);
+        REQUIRE(list.chosen.has_value());
+        CHECK(*list.chosen == 2);
+        CHECK(list.choices == 1);
+        frames(frame, body);
+        CHECK_FALSE(list.listOpen);
+
+        // The keyboard starts on the first row and Down passes over the disabled one to the next enabled row, Up back
+        // over it to the first: Enter never chooses it.
+        list.chosen.reset();
+        open();
+        const ImGuiContext &context = *ImGui::GetCurrentContext();
+        CHECK(context.NavId == list_rows(frame)[0].id);
+        press(frame, ImGuiKey_DownArrow, body);
+        CHECK(context.NavId == list_rows(frame)[2].id);
+        press(frame, ImGuiKey_UpArrow, body);
+        CHECK(context.NavId == list_rows(frame)[0].id);
+        press(frame, ImGuiKey_DownArrow, body);
+        CHECK(context.NavId == list_rows(frame)[2].id);
+        press(frame, ImGuiKey_Enter, body);
+        REQUIRE(list.chosen.has_value());
+        CHECK(*list.chosen == 2);
+        frames(frame, body);
+        CHECK_FALSE(list.listOpen);
+
+        // A list whose rows are all enabled records no disabled row.
+        list.rows[1].enabled = true;
+        open();
+        for (const record_item &row : list_rows(frame)) {
+            CAPTURE(frame.kit().record().text_of(row));
+            CHECK_FALSE(row.has(item_state_flags::DISABLED));
+        }
+    }
+
+    TEST_CASE("popup_list - a disabled current row is scrolled into view without the selected accent or the keyboard "
+      "focus, which starts on the enabled row nearest it, in view") {
+        kit_test::kit_test_frame frame;
+        enable_keyboard();
+        constexpr usize SELECTED = 15;
+        std::vector<std::string> texts = {};
+        for (usize index = 0; index < 20; ++index) {
+            texts.push_back("Row " + std::to_string(index));
+        }
+        list_fixture list;
+        for (const std::string &text : texts) {
+            list.rows.push_back(list_row{.text = text});
+        }
+        list.rows[SELECTED].enabled = false;
+        list.props.selected = SELECTED;
+        // The row the keyboard starts on: the one before the current row, or the one after while that is nearer.
+        usize focusRow = SELECTED - 1;
+        SUBCASE("the row before it is enabled: the keyboard starts there") {}
+        SUBCASE("the row before it is disabled too: the keyboard starts on the row after it, which is nearer") {
+            list.rows[SELECTED - 1].enabled = false;
+            focusRow = SELECTED + 1;
+        }
+        CAPTURE(focusRow);
+        const std::function<void()> body = [&] {
+            list.draw();
+        };
+        frame.set_mouse(AWAY, false);
+        frames(frame, body, 2);
+        click(frame, list.anchor.centre(), body);
+        frame.set_mouse(AWAY, false);
+        frames(frame, body, 2);
+        REQUIRE(list.listOpen);
+        const ImGuiWindow *window = popup_window(kit_id("pins"));
+        REQUIRE(window != nullptr);
+        const auto in_view = [&](const record_item &row) {
+            return row.bounds.min.y >= window->InnerClipRect.Min.y && row.bounds.max.y <= window->InnerClipRect.Max.y;
+        };
+        const auto row_named = [&](std::string_view text) {
+            std::optional<record_item> found = std::nullopt;
+            for (const record_item &row : list_rows(frame)) {
+                if (frame.kit().record().text_of(row) == text) {
+                    found = row;
+                }
+            }
+            return found;
+        };
+        // In view, but disabled: neither the selected fill nor its ink, and the focus is elsewhere.
+        const std::optional<record_item> current = row_named(texts[SELECTED]);
+        REQUIRE(current.has_value());
+        CHECK(in_view(*current));
+        CHECK(current->has(item_state_flags::DISABLED));
+        CHECK(current->fill != colour_token::ACCENT_SOFT);
+        CHECK(current->fill == colour_token::CLEAR);
+        CHECK(current->text == colour_token::DISABLED_TEXT);
+        CHECK(ImGui::GetCurrentContext()->NavId != current->id);
+        // The keyboard is on the enabled row nearest it, in view too, never on the first row, out of view.
+        const std::optional<record_item> focused = row_named(texts[focusRow]);
+        REQUIRE(focused.has_value());
+        CHECK(in_view(*focused));
+        CHECK_FALSE(focused->has(item_state_flags::DISABLED));
+        CHECK(ImGui::GetCurrentContext()->NavId == focused->id);
+        CHECK_FALSE(row_named(texts[0]).has_value());
+        // Enter right after opening chooses that row, never the disabled current one.
+        press(frame, ImGuiKey_Enter, body);
+        REQUIRE(list.chosen.has_value());
+        CHECK(*list.chosen == focusRow);
+    }
+
+    TEST_CASE("popup_list - a disabled current row half the visible rows or more from every enabled row never scrolls "
+      "the keyboard's row out of view, on a first opening or a later one") {
+        kit_test::kit_test_frame frame;
+        enable_keyboard();
+        constexpr usize SELECTED = 15;
+        std::vector<std::string> texts = {};
+        for (usize index = 0; index < 40; ++index) {
+            texts.push_back("Row " + std::to_string(index));
+        }
+        list_fixture list;
+        for (const std::string &text : texts) {
+            list.rows.push_back(list_row{.text = text});
+        }
+        list.props.selected = SELECTED;
+        REQUIRE(list.props.visibleRows == 12);
+        // The enabled row nearest the current one, 8 rows from it: more than the 6 the two can be apart and both show.
+        usize focusRow = 0;
+        SUBCASE("the keyboard's row is before the current one, which a first opening would centre") {
+            for (usize index = 8; index < texts.size(); ++index) {
+                list.rows[index].enabled = false;
+            }
+            focusRow = 7;
+        }
+        SUBCASE("the keyboard's row is after the current one") {
+            for (usize index = 6; index < 23; ++index) {
+                list.rows[index].enabled = false;
+            }
+            focusRow = 23;
+        }
+        CAPTURE(focusRow);
+        const std::function<void()> body = [&] {
+            list.draw();
+        };
+        for (usize opening = 0; opening < 2; ++opening) {
+            CAPTURE(opening);
+            frame.set_mouse(AWAY, false);
+            frames(frame, body, 2);
+            click(frame, list.anchor.centre(), body);
+            frame.set_mouse(AWAY, false);
+            frames(frame, body, 2);
+            REQUIRE(list.listOpen);
+            const ImGuiWindow *window = popup_window(kit_id("pins"));
+            REQUIRE(window != nullptr);
+            std::optional<record_item> focused = std::nullopt;
+            for (const record_item &row : list_rows(frame)) {
+                if (frame.kit().record().text_of(row) == texts[focusRow]) {
+                    focused = row;
+                }
+            }
+            REQUIRE(focused.has_value());
+            CHECK(focused->bounds.min.y >= window->InnerClipRect.Min.y);
+            CHECK(focused->bounds.max.y <= window->InnerClipRect.Max.y);
+            CHECK(ImGui::GetCurrentContext()->NavId == focused->id);
+            if (opening == 0) {
+                press(frame, ImGuiKey_Escape, body);
+                frames(frame, body, 2);
+                REQUIRE_FALSE(list.listOpen);
+            }
+        }
+        // Enter chooses the row in view.
+        press(frame, ImGuiKey_Enter, body);
+        REQUIRE(list.chosen.has_value());
+        CHECK(*list.chosen == focusRow);
+    }
+
     TEST_CASE("menu - grows at most MENU_MAX_WIDTH: a longer label ends in an ellipsis, its shortcut kept whole") {
         kit_test::kit_test_frame frame;
         const fixed_text_metrics metrics;

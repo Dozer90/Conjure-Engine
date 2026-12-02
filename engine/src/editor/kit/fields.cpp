@@ -1381,8 +1381,13 @@ namespace conjure::editor::kit {
                 heapRows.resize(props.names.size());
                 rows = heapRows;
             }
+            // A name past the end of 'enabled' can be chosen.
+            const auto choosable_name = [&props](usize index) noexcept {
+                return index >= props.enabled.size() || props.enabled[index];
+            };
             for (usize index = 0; index < rows.size(); ++index) {
                 rows[index].text = props.names[index];
+                rows[index].enabled = choosable_name(index);
             }
             popup_list_props list = {};
             list.anchor = scope.bounds();
@@ -1392,7 +1397,8 @@ namespace conjure::editor::kit {
             const std::optional<usize> chosen = popup_list("list", rows, list);
             // A mixed field's selection holds other values than 'selected' too: choosing it sets them all.
             const bool mixed = has(props.marks, field_mark_flags::MIXED);
-            if (chosen.has_value() && (*chosen != selected || mixed) && *chosen < props.names.size()) {
+            const bool allowed = chosen.has_value() && *chosen < props.names.size() && choosable_name(*chosen);
+            if (allowed && (*chosen != selected || mixed)) {
                 // One choice is one transaction: it starts and commits in the frame it is made.
                 selected = *chosen;
                 result.started = true;

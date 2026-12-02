@@ -260,8 +260,9 @@ namespace conjure::editor::kit {
             {"degrees", LIST, "", {}, EDITED, "The angles in degrees (a rotation's Euler angles)."},
         }};
 
-        constexpr std::array<prop_desc, 6> ENUM_FIELD_PROPS = {{
+        constexpr std::array<prop_desc, 7> ENUM_FIELD_PROPS = {{
             {"names", LIST, "[]", {}, BOUND, "The choices' names, in order."},
+            {"enabled", LIST, "[]", {}, BOUND, "Whether each name can be chosen; a name past its end can."},
             {"placeholder", STRING, "", {}, BOUND, "Shown in faint while nothing is selected."},
             {"height", ENUM, "small", FIELD_HEIGHTS, FIXED, "22 or 26 px at 100 %."},
             {"marks", FLAGS, "none", FIELD_MARK_BITS, BOUND, "The field marks."},
@@ -344,12 +345,13 @@ namespace conjure::editor::kit {
             {"overItems", BOOL, "false", {}, FIXED, "A window's menu opens over its items as well."},
         }};
 
-        constexpr std::array<prop_desc, 5> LIST_ROW_PROPS = {{
+        constexpr std::array<prop_desc, 6> LIST_ROW_PROPS = {{
             {"text", STRING, "", {}, BOUND, "The row's text."},
             {"detail", STRING, "", {}, BOUND, "Text after it (a pin's value)."},
             {"icon", ICON, "", {}, BOUND, "A leading icon; none when empty."},
             {"detailRole", TYPE_ROLE, "mono", {}, FIXED, "The detail's role."},
             {"detailColour", COLOUR_TOKEN, "muted", {}, FIXED, "The detail's colour."},
+            {"enabled", BOOL, "true", {}, BOUND, "False: drawn disabled and never chosen."},
         }};
 
         constexpr std::array<item_desc, 1> POPUP_LIST_ITEMS = {{

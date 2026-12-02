@@ -30,8 +30,9 @@
 //   containers: a toolbar strip of each size with its groups and spacers, and the status strip.
 // - The menus and popups (phase 2) open from buttons of their section: a popup menu whose rows show every state a
 //   menu row has (rest, hovered, held, focused, disabled, checked, with an icon, in the error tone, a separator and a
-//   submenu), the popup list with a value row and a note row, the popup list without rows, a modal dialog, and a
-//   context menu (a panel tab's rows) that a right click on its button opens. A row shows in a popup at the popup's
+//   submenu), the popup list with a value row and a note row, the popup list without rows, a modal dialog, a context
+//   menu (a panel tab's rows) that a right click on its button opens, and an enum field whose list has a name disabled
+//   (8x greyed, as the Project settings MSAA row shows on a GPU without 8x). A row shows in a popup at the popup's
 //   width, which a table cell cannot give it.
 // - The data views (phase 3): the mockup's hierarchy as a tree (depths, badges, a count, change dots, a dimmed row, the
 //   selected row, a row being renamed and a drop line, tree_view::preview_drop), the Persist table sorted by its
@@ -130,6 +131,7 @@ namespace conjure::editor::ui {
             usize mTool = 1;                                    // Move, as in the mockup
             usize mView = 0;
             usize mSpace = 0;                                   // the enum fields' choice
+            usize mChoice = 2;                                  // the enum field with a disabled name: 4x
             usize mTreeSelected = 6;                            // Cell (19), as in the mockup
             usize mTableSelected = 0;
             usize mHistoryCurrent = 2;                          // the undo history's last applied entry

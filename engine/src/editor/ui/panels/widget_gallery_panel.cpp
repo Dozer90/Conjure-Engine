@@ -486,6 +486,10 @@ namespace conjure::editor::ui {
 
         constexpr std::array<std::string_view, 3> SPACES = {"World", "Local", "Screen"};
 
+        // The enum field with a name disabled, as the Project settings MSAA row shows on a GPU without 8x.
+        constexpr std::array<std::string_view, 4> CHOICE_NAMES = {"Off", "2x", "4x", "8x"};
+        constexpr std::array<bool, 4> CHOICE_ENABLED = {true, true, true, false};
+
         // A unit after a number is a space apart (the degree sign of an angle field is not).
         constexpr std::string_view SPEED_UNIT = " m/s";
 
@@ -1132,6 +1136,12 @@ namespace conjure::editor::ui {
                     sample_context_menu(cell);
                     break;
             }
+        });
+        // A list with a name that cannot be chosen: as the Project settings MSAA row shows on a GPU without 8x.
+        const f32 small = kit::height_of(kit::field_height::SMALL, kit::require_kit().tokens());
+        sample_row("choices", "Enum, a name disabled", 1, [&](usize, const kit::rect &cell) {
+            const kit::enum_field_props props = {.names = CHOICE_NAMES, .enabled = CHOICE_ENABLED};
+            (void) kit::enum_field("msaa", mChoice, props, across(cell, small));
         });
     }
 

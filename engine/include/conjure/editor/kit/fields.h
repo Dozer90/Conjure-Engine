@@ -390,11 +390,15 @@ namespace conjure::editor::kit {
     /// <summary>
     /// An enum field (an enum property, 3.16.12: with a chevron): a dropdown in the FIELD look showing the selected
     /// name (BODY strong), which opens a popup list of 'names' under it. A selection past the names shows
-    /// 'placeholder' in faint (a value no enumerator has). Its marks are the fields': the persisted edge and ring, the
-    /// error edge, READ_ONLY's clear fill and muted name (it then opens nothing) and MIXED's dash.
+    /// 'placeholder' in faint (a value no enumerator has). A name 'enabled' marks false is greyed in the list and
+    /// cannot be chosen there; selected, it still shows as the value, in the field's normal look. Its marks are the
+    /// fields': the persisted edge and ring, the error edge, READ_ONLY's clear fill and muted name (it then opens
+    /// nothing) and MIXED's dash.
     /// </summary>
     struct enum_field_props {
         std::span<const std::string_view> names = {};
+        std::span<const bool> enabled = {};     // whether each name can be chosen, in names' order; empty or shorter
+                                                // leaves the rest enabled; extra entries are ignored
         std::string_view placeholder = {};
         field_height height = field_height::SMALL;
         field_mark_flags marks = field_mark_flags::NONE;
@@ -416,7 +420,10 @@ namespace conjure::editor::kit {
     /// into view and with the keyboard on it; a row chosen writes its index and reports started and committed in that
     /// frame (one undo entry). Choosing the selected row again changes and reports nothing, but on a MIXED field, whose
     /// selection holds other values too, where it commits the value for all; Escape or a click outside changes and
-    /// reports nothing. Disabled or READ_ONLY it never opens.
+    /// reports nothing. A name props.enabled marks false is a disabled row (popup_list): it never writes or reports
+    /// anything, and when it is the selected one the list opens without the selected look, the keyboard (in view) on
+    /// the enabled name nearest it, and the selected row in view too while that name is less than half the list's
+    /// visible rows away. Disabled or READ_ONLY the field never opens.
     /// </summary>
     [[nodiscard]] CONJURE_API edit_result enum_field(
       std::string_view key,

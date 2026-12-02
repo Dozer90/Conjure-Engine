@@ -39,6 +39,7 @@
 #endif
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <algorithm>
 #include <array>
@@ -115,6 +116,13 @@ namespace {
     /// </summary>
     constexpr f32 GALLERY_BOTTOM_MARGIN = 8.0f;
     constexpr f32 GALLERY_RIGHT_MARGIN = 8.0f;
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    /// <summary>
+    /// The space a crop keeps around an opened field and its list, at 100 % (times the scale).
+    /// </summary>
+    constexpr f32 OPEN_LIST_MARGIN = 8.0f;
+#endif
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     /// <summary>
@@ -299,6 +307,59 @@ namespace {
         }
         return sections;
     }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    /// <summary>
+    /// The Widget gallery as its goldens draw it: a headless editor (whose workers decode the references), an ImGui
+    /// frame scope of the gallery's size, a current kit context with the canary on, and the gallery open, drawn
+    /// across the whole display.
+    /// </summary>
+    struct gallery_bench {
+        editor_test::headless_editor editor = {};
+        imgui_frame_scope scope{math::vec2(GALLERY_WIDTH, GALLERY_HEIGHT)};
+        kit::kit_context kit = {};
+        kit::current_kit_scope current{kit};
+        widget_gallery_panel panel = {};
+
+        gallery_bench() {
+            // The whole gallery is one window, whose draw list passes 65536 vertices at 150 % with the bundled fonts
+            // since the gallery gained its "Enum, a name disabled" row; without this flag ImGui asserts there (16-bit
+            // indices). The editor's real renderer backend declares vertex offsets (imgui_renderer), and
+            // capture_frame's rasteriser honours them, so the frame scope declares them as that backend does.
+            ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
+            kit.set_canary_enabled(true);
+            panel.set_open(true);
+        }
+
+        /// <summary>
+        /// One frame of the gallery.
+        /// </summary>
+        void frame() {
+            panel.update(editor.context());
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame kitFrame(editor.context());
+                const math::vec2 size = scope.display_size();
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(size.x, size.y), ImGuiCond_Always);
+                panel.draw(editor.context());
+            }
+            scope.end_frame();
+        }
+
+        /// <summary>
+        /// Shows a built-in theme at a scale over the display that scale needs, the pointer away, and draws six
+        /// frames, so everything has settled.
+        /// </summary>
+        void show(const std::filesystem::path &fonts, std::string_view theme, f32 scale) {
+            kit_test::show_builtin_theme(editor, kit, theme, scale, fonts);
+            scope.set_mouse(math::vec2(-FLT_MAX, -FLT_MAX), false);
+            for (int index = 0; index < 6; ++index) {
+                frame();
+            }
+        }
+    };
+#endif
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     /*-----------------------------------------------------------------------*/
@@ -882,40 +943,19 @@ TEST_SUITE("editor/kit/golden") {
 
     TEST_CASE("kit_golden - each Widget gallery section in six themes at 100 and 150 % matches [kit_visual]") {
         const std::filesystem::path fonts = editor_test::bundled_font_folder();
-        editor_test::headless_editor editor;
+        gallery_bench bench;
+        const kit::kit_context &kit = bench.kit;
         // The references decode on the editor's workers.
-        core::jobs::job_system *jobs = editor.context().engine_context().jobs;
-        imgui_frame_scope scope(math::vec2(GALLERY_WIDTH, GALLERY_HEIGHT));
-        kit::kit_context kit;
-        const kit::current_kit_scope current(kit);
-        kit.set_canary_enabled(true);
-        widget_gallery_panel panel;
-        panel.set_open(true);
-        const auto frame = [&]() {
-            panel.update(editor.context());
-            scope.begin_frame();
-            {
-                const editor_test::kit_frame kitFrame(editor.context());
-                const math::vec2 size = scope.display_size();
-                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
-                ImGui::SetNextWindowSize(ImVec2(size.x, size.y), ImGuiCond_Always);
-                panel.draw(editor.context());
-            }
-            scope.end_frame();
-        };
+        core::jobs::job_system *jobs = bench.editor.context().engine_context().jobs;
 
         std::vector<std::string> compared = {};
         for (const f32 scale : kit_test::GOLDEN_SCALES) {
             const math::vec2 size(std::floor(GALLERY_WIDTH * scale), std::floor(GALLERY_HEIGHT * scale));
-            scope.set_display_size(size);
+            bench.scope.set_display_size(size);
             for (const kit_test::golden_theme &entry : kit_test::GOLDEN_THEMES) {
                 CAPTURE(entry.name);
                 CAPTURE(scale);
-                kit_test::show_builtin_theme(editor, kit, entry.name, scale, fonts);
-                scope.set_mouse(math::vec2(-FLT_MAX, -FLT_MAX), false);
-                for (int index = 0; index < 6; ++index) {
-                    frame();
-                }
+                bench.show(fonts, entry.name, scale);
                 const std::vector<gallery_section_box> sections = gallery_sections(
                   kit.record(),
                   size.x,
@@ -957,6 +997,81 @@ TEST_SUITE("editor/kit/golden") {
         }
         if (!testing::environment().updateGoldens) {
             check_reference_folder("gallery", compared);
+        }
+    }
+
+    TEST_CASE("kit_golden - the Widget gallery's enum list with a disabled name in six themes at 100 and 150 % matches "
+      "[kit_visual]") {
+        // The gallery's "Enum, a name disabled" field opened: its list with 8x greyed, as the Project settings MSAA row
+        // shows on a GPU without 8x. The list is a popup, which the section goldens never show open: this golden is
+        // the opener and its list together. It is opened by ImGui's activation and closed without the keyboard, so no
+        // keyboard navigation (and no focus ring it would draw in later variants) is turned on.
+        const std::filesystem::path fonts = editor_test::bundled_font_folder();
+        gallery_bench bench;
+        const kit::kit_context &kit = bench.kit;
+        core::jobs::job_system *jobs = bench.editor.context().engine_context().jobs;
+
+        std::vector<std::string> compared = {};
+        for (const f32 scale : kit_test::GOLDEN_SCALES) {
+            const math::vec2 size(std::floor(GALLERY_WIDTH * scale), std::floor(GALLERY_HEIGHT * scale));
+            bench.scope.set_display_size(size);
+            for (const kit_test::golden_theme &entry : kit_test::GOLDEN_THEMES) {
+                CAPTURE(entry.name);
+                CAPTURE(scale);
+                bench.show(fonts, entry.name, scale);
+                const kit::record_item *opener = kit.record().find("msaa");
+                REQUIRE(opener != nullptr);
+                ImGui::ActivateItemByID(opener->id);
+                for (int index = 0; index < 3; ++index) {
+                    bench.frame();
+                }
+                // The kit opens the list with BeginPopupEx, whose window is named "##Popup_%08x": the open popup
+                // stack holds it.
+                const ImGuiContext &imgui = *ImGui::GetCurrentContext();
+                REQUIRE(imgui.OpenPopupStack.Size == 1);
+                const ImGuiWindow *popup = imgui.OpenPopupStack[0].Window;
+                REQUIRE(popup != nullptr);
+                const kit::record_item *disabled = nullptr;
+                for (const kit::record_item &item : kit.record().items()) {
+                    if (item.kind == kit::widget_kind::LIST_ROW && kit.record().text_of(item) == "8x") {
+                        disabled = &item;
+                    }
+                }
+                REQUIRE(disabled != nullptr);
+                CHECK(disabled->has(kit::item_state_flags::DISABLED));
+                CHECK(disabled->text == kit::colour_token::DISABLED_TEXT);
+                const kit::record_item *field = kit.record().find("msaa");
+                REQUIRE(field != nullptr);
+
+                const theme_colour &backdrop = kit.tokens().colour(kit::colour_token::PANEL);
+                const kit_test::frame_capture capture = kit_test::capture_frame(backdrop);
+                CHECK(capture.stats.unknownTextures == 0);
+                CHECK(capture.stats.outOfRangeTriangles == 0);
+                CHECK(capture.stats.callbacksSkipped == 0);
+                // The opener and the list together, with a margin, on the image.
+                const f32 margin = OPEN_LIST_MARGIN * scale;
+                const math::vec2 popupMin(popup->Pos.x, popup->Pos.y);
+                const math::vec2 popupMax(popup->Pos.x + popup->Size.x, popup->Pos.y + popup->Size.y);
+                kit::rect area = {
+                  math::vec2(std::min(field->bounds.min.x, popupMin.x), std::min(field->bounds.min.y, popupMin.y)),
+                  math::vec2(std::max(field->bounds.max.x, popupMax.x), std::max(field->bounds.max.y, popupMax.y)),
+                };
+                area.min = math::vec2(std::max(0.0f, area.min.x - margin), std::max(0.0f, area.min.y - margin));
+                area.max = math::vec2(std::min(size.x, area.max.x + margin), std::min(size.y, area.max.y + margin));
+                const core::image open = kit_test::crop(capture.image, area);
+                REQUIRE_FALSE(open.is_empty());
+                const std::string variant = kit_test::golden_variant(entry.file, scale);
+                compare_golden("gallery_open/choices", variant, open, jobs, compared);
+
+                // Closed without the keyboard before the next variant.
+                ImGui::ClosePopupToLevel(0, false);
+                bench.frame();
+                bench.frame();
+                REQUIRE(imgui.OpenPopupStack.Size == 0);
+            }
+        }
+        if (!testing::environment().updateGoldens) {
+            check_reference_folder("gallery_open", compared);
         }
     }
 

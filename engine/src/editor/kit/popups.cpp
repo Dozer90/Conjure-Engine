@@ -1498,15 +1498,42 @@ namespace conjure::editor::kit {
 
     namespace {
         /// <summary>
+        /// The row the keyboard starts on as a list appears: the current value's row 'selected', or, while that row is
+        /// disabled, the enabled row nearest it (the one before it when two are as near). rows.size() when there is no
+        /// current row or no enabled one.
+        /// </summary>
+        [[nodiscard]] usize first_focus_row(std::span<const list_row> rows, usize selected) {
+            if (selected >= rows.size()) {
+                return rows.size();
+            }
+            if (rows[selected].enabled) {
+                return selected;
+            }
+            for (usize distance = 1; distance < rows.size(); ++distance) {
+                if (distance <= selected && rows[selected - distance].enabled) {
+                    return selected - distance;
+                }
+                if (selected + distance < rows.size() && rows[selected + distance].enabled) {
+                    return selected + distance;
+                }
+            }
+            return rows.size();
+        }
+
+        /// <summary>
         /// One row of a popup list: a ghost row keyed "row" under its index; true when it was chosen this frame (a
-        /// click, Enter on it through ImGui's activation, or 'enterUnclaimed' while it has the keyboard focus).
+        /// click, Enter on it through ImGui's activation, or 'enterUnclaimed' while it has the keyboard focus). A row
+        /// not enabled is a disabled item, as a disabled menu item is: never chosen, and never given the focus.
+        /// 'takesFocus' gives an enabled row the keyboard focus as the list appears and scrolls it into view;
+        /// 'scrollsIn' only scrolls the row into view (the disabled current value's row).
         /// </summary>
         [[nodiscard]] bool list_row_item(
           const list_row &row,
           usize index,
           bool enterUnclaimed,
           bool selected,
-          bool takesFocus
+          bool takesFocus,
+          bool scrollsIn
         ) {
             const ImGuiContext &context = *ImGui::GetCurrentContext();
             kit_context &kit = require_kit();
@@ -1517,10 +1544,22 @@ namespace conjure::editor::kit {
             behaviour.navOnHover = true;
             // The list is as wide as popup_list_size makes it: a row keeps the width it spans.
             const rect bounds = row_rect(0.0f, tokens.px(metric::ROW));
+            const disabled_scope off(!row.enabled);
             row_scope item(ROW_KEY, bounds, bounds.width(), behaviour);
-            if (takesFocus) {
-                // The keyboard starts on the current value's row as the list appears, not on its first.
+            if (takesFocus && row.enabled) {
+                // The keyboard starts here as the list appears, not on its first row. SetItemDefaultFocus also scrolls
+                // the row into view, centred as ImGui centres on a window that appears.
                 ImGui::SetItemDefaultFocus();
+            } else if (scrollsIn) {
+                // A disabled current row is only scrolled into view, as SetItemDefaultFocus would; the keyboard starts
+                // on the enabled row nearest it (first_focus_row), which scrolls too. Of the two, the row later in the
+                // list asks last and is centred, the other beside it: popup_list asks this only while they are less
+                // than half the visible rows apart.
+                ImGuiWindow *window = ImGui::GetCurrentWindow();
+                const ImRect shown = context.LastItemData.Rect;
+                if (!window->ClipRect.Contains(shown)) {
+                    (void) ImGui::ScrollToRectEx(window, shown, ImGuiScrollFlags_None);
+                }
             }
             const bool focused = item.id() != 0 && context.NavId == item.id() && !item.disabled();
             const bool chosen = item.pressed() || (enterUnclaimed && focused);
@@ -1583,16 +1622,27 @@ namespace conjure::editor::kit {
         ImGui::SetNextWindowSize(ImVec2(size.x, size.y));
         place_below(id, anchor, size);
         // ImGui keeps a window's scroll from one opening to the next: a list that appears starts at its first row, or
-        // with the current value's row in view (centred where it can be), where the keyboard focus it takes as it
-        // opens goes (and Enter chooses).
+        // with the current value's row in view. This scroll centres that row where the list's last scroll range
+        // allows; on a first opening, before the list has a scroll range, ImGui clamps it to the top, and list_row_item
+        // scrolls the row into view instead (SetItemDefaultFocus, or ScrollToRectEx for a disabled row), centred as
+        // ImGui centres on a window that appears. The keyboard focus the list takes as it opens goes to that row (and
+        // Enter chooses it), or to the enabled row nearest it while it is disabled.
         const f32 rowHeight = tokens.px(metric::ROW);
         const bool appearing = popup_appearing(id);
         const usize selected = props.selected.has_value() && *props.selected < rows.size() ? *props.selected :
           rows.size();
+        const usize focusRow = first_focus_row(rows, selected);
+        const usize visibleRows = std::max<usize>(props.visibleRows, 1);
+        // A disabled current row is scrolled into view beside the keyboard's row only while the two fit in the list
+        // together (less than half the visible rows apart). Farther apart it is not, so it never scrolls the keyboard's
+        // row out of view: Enter right after opening chooses a row the list shows.
+        const usize focusGap = focusRow >= rows.size() ? 0 : (focusRow > selected ? focusRow - selected :
+          selected - focusRow);
+        const bool currentScrollsIn = focusGap * 2 < visibleRows;
         if (appearing) {
             f32 scroll = 0.0f;
             if (selected < rows.size()) {
-                const f32 visible = rowHeight * static_cast<f32>(std::max<usize>(props.visibleRows, 1));
+                const f32 visible = rowHeight * static_cast<f32>(visibleRows);
                 const f32 top = rowHeight * static_cast<f32>(selected);
                 scroll = std::max(0.0f, std::floor(top - (visible - rowHeight) * 0.5f));
             }
@@ -1621,11 +1671,16 @@ namespace conjure::editor::kit {
             if (appearing && selected < rows.size()) {
                 clipper.IncludeItemByIndex(static_cast<int>(selected));
             }
+            if (appearing && focusRow < rows.size() && focusRow != selected) {
+                clipper.IncludeItemByIndex(static_cast<int>(focusRow));
+            }
             while (clipper.Step()) {
                 for (int index = clipper.DisplayStart; index < clipper.DisplayEnd; ++index) {
                     const usize row = static_cast<usize>(index);
                     const bool current = row == selected;
-                    if (list_row_item(rows[row], row, enterUnclaimed, current, current && appearing) &&
+                    const bool takesFocus = appearing && row == focusRow;
+                    const bool scrollsIn = appearing && current && row != focusRow && currentScrollsIn;
+                    if (list_row_item(rows[row], row, enterUnclaimed, current, takesFocus, scrollsIn) &&
                         !chosen.has_value()) {
                         chosen = row;
                     }

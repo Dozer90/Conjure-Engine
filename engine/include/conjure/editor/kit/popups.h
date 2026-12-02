@@ -487,7 +487,8 @@ namespace conjure::editor::kit {
 
     /// <summary>
     /// One row of a popup list: an optional leading icon, its text (BODY, text) and a detail after it (a value in
-    /// MONO, muted, by default; a note in BODY, faint, for a row whose target is gone).
+    /// MONO, muted, by default; a note in BODY, faint, for a row whose target is gone). A row not enabled is drawn
+    /// disabled and can never be chosen.
     /// </summary>
     struct list_row {
         std::string_view text = {};
@@ -495,6 +496,8 @@ namespace conjure::editor::kit {
         std::string_view icon = {};
         type_role detailRole = type_role::MONO;
         colour_token detailColour = colour_token::MUTED;
+        bool enabled = true;                            // false: drawn disabled (DISABLED_TEXT, its detail too), no
+                                                        // hover, never chosen by a click, Enter or ImGui's activation
     };
 
     /// <summary>
@@ -563,7 +566,12 @@ namespace conjure::editor::kit {
     /// selected row: ACCENT_SOFT, its steps, everything on it in ACCENT_TEXT), moves it with Up and Down (scrolling to
     /// it), and scrolls with the wheel past props.visibleRows. A row is chosen by a click, or by Enter on the row that
     /// has the focus (also when the focus was set by the pointer, without the keyboard cursor showing); choosing one
-    /// closes the list.
+    /// closes the list. A row not enabled (list_row::enabled) is drawn disabled, takes no hover or focus and is never
+    /// chosen: without props.selected the keyboard starts on the first enabled row. While props.selected's row is
+    /// disabled, the keyboard starts on the enabled row nearest it (the one before it when two are as near), scrolled
+    /// into view, so Enter right after opening chooses that row. The disabled selected row, drawn without the selected
+    /// look, is in view beside it while the two are less than half props.visibleRows apart; farther apart, only the
+    /// keyboard's row is sure to be in view.
     /// Escape or a click outside closes it without a choice, and the focus goes back to the window that had it, on
     /// the opener. Rows are ghost LIST_ROW items keyed "row" under their index; only the visible ones are submitted
     /// (ImGui's list clipper). Returns the index of the row chosen this frame.
