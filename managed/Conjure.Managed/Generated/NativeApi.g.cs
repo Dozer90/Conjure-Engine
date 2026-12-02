@@ -17,8 +17,8 @@ namespace Conjure.Interop;
 public unsafe struct NativeApi
 {
     public const uint ExpectedVersion = 3;
-    public const ulong ExpectedLayoutHash = 0x161BA7C7D8DEE78AUL;
-    public const int EntryCount = 133;
+    public const ulong ExpectedLayoutHash = 0x3FDA2B359103D251UL;
+    public const int EntryCount = 136;
     public const int CoreEntryCount = 20;
 
     public uint Size;
@@ -159,6 +159,9 @@ public unsafe struct NativeApi
     public delegate* unmanaged<ulong, Vector3*, Vector3*, int> CameraScreenToWorld;
     public delegate* unmanaged<ulong, Vector3*, Vector3*, int> CameraWorldToScreen;
     public delegate* unmanaged<ulong, void*, int, ulong, uint*, int> RenderResolveSettings;
+    public delegate* unmanaged<AntiAliasingData*, int> RenderingGetAntiAliasing;
+    public delegate* unmanaged<AntiAliasingData*, int> RenderingSetAntiAliasing;
+    public delegate* unmanaged<uint> RenderingSupportedMsaaSampleCounts;
 
     /// <summary>
     /// The function pointer of entry 'function' as an untyped pointer (null when native left it unfilled).
@@ -317,6 +320,9 @@ public enum NativeFunction
     CameraScreenToWorld = 130,
     CameraWorldToScreen = 131,
     RenderResolveSettings = 132,
+    RenderingGetAntiAliasing = 133,
+    RenderingSetAntiAliasing = 134,
+    RenderingSupportedMsaaSampleCounts = 135,
 }
 
 /// <summary>
@@ -460,6 +466,9 @@ public static class NativeFunctionNames
         "camera_screen_to_world",
         "camera_world_to_screen",
         "render_resolve_settings",
+        "rendering_get_anti_aliasing",
+        "rendering_set_anti_aliasing",
+        "rendering_supported_msaa_sample_counts",
     };
 
     public static string Of(NativeFunction function)

@@ -10,10 +10,10 @@
 // CONJURE_NATIVE_API_FOR_EACH_RECORD_LINE(X) invokes X("<line>") per record line in header order:
 // compute_native_api_hash() folds them after the entries.
 
-#define CONJURE_NATIVE_API_HASH 0x161BA7C7D8DEE78Aull
-#define CONJURE_NATIVE_API_ENTRY_COUNT 133
+#define CONJURE_NATIVE_API_HASH 0x3FDA2B359103D251ull
+#define CONJURE_NATIVE_API_ENTRY_COUNT 136
 #define CONJURE_NATIVE_API_CORE_ENTRY_COUNT 20
-#define CONJURE_NATIVE_API_RECORD_LINE_COUNT 260
+#define CONJURE_NATIVE_API_RECORD_LINE_COUNT 266
 
 // clang-format off
 #define CONJURE_NATIVE_API_FOR_EACH_ENTRY(X) \
@@ -166,6 +166,9 @@
       "*outScreenPixelsAndDepth)") \
     X(render, resolve_settings, "int32_t (uint64_t camera, void *outSettings, int32_t size, uint64_t layoutHash, " \
       "uint32_t *outSources)") \
+    X(rendering, get_anti_aliasing, "int32_t (conjure_anti_aliasing *out)") \
+    X(rendering, set_anti_aliasing, "int32_t (const conjure_anti_aliasing *value)") \
+    X(rendering, supported_msaa_sample_counts, "uint32_t (void)") \
     /* end of table */
 
 // X(group, name, return, (arguments)) per entry in table order: the typed form the bindings' filtered
@@ -322,9 +325,12 @@
       (uint64_t camera, const conjure_vec3 *world, conjure_vec3 *outScreenPixelsAndDepth)) \
     X(render, resolve_settings, int32_t, \
       (uint64_t camera, void *outSettings, int32_t size, uint64_t layoutHash, uint32_t *outSources)) \
+    X(rendering, get_anti_aliasing, int32_t, (conjure_anti_aliasing *out)) \
+    X(rendering, set_anti_aliasing, int32_t, (const conjure_anti_aliasing *value)) \
+    X(rendering, supported_msaa_sample_counts, uint32_t, (void)) \
     /* end of table */
 
-// The same for the entries after the bindings marker only (the twelve bindings groups, R26/R64).
+// The same for the entries after the bindings marker only (the thirteen bindings groups, R26/R64).
 #define CONJURE_NATIVE_API_FOR_EACH_BINDINGS_ENTRY(X) \
     X(transform, get_local, int32_t, (uint64_t entity, conjure_transform *out)) \
     X(transform, set_local, int32_t, (uint64_t entity, const conjure_transform *value)) \
@@ -455,6 +461,9 @@
       (uint64_t camera, const conjure_vec3 *world, conjure_vec3 *outScreenPixelsAndDepth)) \
     X(render, resolve_settings, int32_t, \
       (uint64_t camera, void *outSettings, int32_t size, uint64_t layoutHash, uint32_t *outSources)) \
+    X(rendering, get_anti_aliasing, int32_t, (conjure_anti_aliasing *out)) \
+    X(rendering, set_anti_aliasing, int32_t, (const conjure_anti_aliasing *value)) \
+    X(rendering, supported_msaa_sample_counts, uint32_t, (void)) \
     /* end of table */
 
 // X("<line>") per hashed line of the conjure_* records and enumerations of native_api.h
@@ -660,6 +669,12 @@
     X("uint64_t heap_bytes;") \
     X("uint32_t gen0_collections;") \
     X("uint32_t gen2_collections;") \
+    X("};") \
+    X("struct conjure_anti_aliasing {") \
+    X("uint32_t msaa_sample_count;") \
+    X("uint8_t post;") \
+    X("uint8_t pad[3];") \
+    X("float fxaa_subpixel;") \
     X("};") \
     X("enum class conjure_query_flags : uint32_t {") \
     X("NONE = 0,") \

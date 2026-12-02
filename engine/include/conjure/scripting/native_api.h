@@ -345,6 +345,20 @@ struct conjure_managed_memory {
 };
 
 /// <summary>
+/// The anti-aliasing of every view the renderer draws, as rendering_get_anti_aliasing reports it and
+/// rendering_set_anti_aliasing takes it (renderer::anti_aliasing_settings, whose layout it shares: 12 bytes, post at
+/// 4, fxaa_subpixel at 8). msaa_sample_count is 1 (off), 2, 4 or 8; post is 0 (none) or 1 (FXAA); fxaa_subpixel is
+/// in [0, 1], 0 sharpest and 1 softest. The two filters are independent: either, both or neither can be on. pad is
+/// written as 0 and ignored when read.
+/// </summary>
+struct conjure_anti_aliasing {
+    uint32_t msaa_sample_count;
+    uint8_t post;
+    uint8_t pad[3];
+    float fxaa_subpixel;
+};
+
+/// <summary>
 /// conjure_ray_query::flags and the flags of the overlap entries, as bits: NONE (0) skips trigger volumes and
 /// hits static bodies; INCLUDE_TRIGGERS (1) also hits trigger volumes, EXCLUDE_STATIC (2) skips static bodies.
 /// The values are ABI, pinned by the static_asserts of the layout pins below; a new bit is appended with an
@@ -489,6 +503,10 @@ static_assert(sizeof(conjure_spawn_component) == 16);
 static_assert(sizeof(conjure_spawn_desc) == 32);
 static_assert(offsetof(conjure_spawn_desc, parent) == 16);
 static_assert(sizeof(conjure_managed_memory) == 24);
+static_assert(sizeof(conjure_anti_aliasing) == 12);
+static_assert(alignof(conjure_anti_aliasing) == 4);
+static_assert(offsetof(conjure_anti_aliasing, post) == 4);
+static_assert(offsetof(conjure_anti_aliasing, fxaa_subpixel) == 8);
 static_assert(sizeof(conjure_query_flags) == 4);
 static_assert(static_cast<uint32_t>(conjure_query_flags::INCLUDE_TRIGGERS) == 1, "query flag bits are ABI");
 static_assert(static_cast<uint32_t>(conjure_query_flags::EXCLUDE_STATIC) == 2, "query flag bits are ABI");

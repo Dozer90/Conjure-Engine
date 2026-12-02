@@ -84,6 +84,7 @@ set(CONJURE_MANAGED_SDK_SOURCES
     Conjure.Managed/Api/Ray.cs
     Conjure.Managed/Api/Screen.cs
     Conjure.Managed/Api/RenderSettings.cs
+    Conjure.Managed/Api/Rendering.cs
 )
 
 # The SDK: building the bootstrap builds Conjure.Managed through its project reference and lays both
@@ -247,6 +248,7 @@ set(CONJURE_TEST_SCRIPT_SOURCES
     Conjure.TestScripts/QueryFlagsProbe.cs
     Conjure.TestScripts/RegressionProbes.cs
     Conjure.TestScripts/RenderSettingsProbe.cs
+    Conjure.TestScripts/RenderingProbe.cs
     Conjure.TestScripts/ReloadProbe.cs
     Conjure.TestScripts/SpawnProbes.cs
     Conjure.TestScripts/Spawner.cs

@@ -204,3 +204,9 @@ CONJURE_NATIVE_FN(camera,    world_to_screen,      int32_t,
 // one renderer::render_settings_component image, with each group's source and ambiguity in outSources.
 CONJURE_NATIVE_FN(render,    resolve_settings,     int32_t,
   (uint64_t camera, void *outSettings, int32_t size, uint64_t layoutHash, uint32_t *outSources))
+// rendering_*  (wave 3 anti-aliasing 3.6): the renderer's anti-aliasing, renderer state rather than scene state.
+// Appended at the end: entries are never reordered within a version. supported_msaa_sample_counts returns a mask
+// whose bit value is the sample count (bit 1 always set, 1 alone without a renderer), never a status.
+CONJURE_NATIVE_FN(rendering, get_anti_aliasing,    int32_t,   (conjure_anti_aliasing *out))
+CONJURE_NATIVE_FN(rendering, set_anti_aliasing,    int32_t,   (const conjure_anti_aliasing *value))
+CONJURE_NATIVE_FN(rendering, supported_msaa_sample_counts, uint32_t, (void))

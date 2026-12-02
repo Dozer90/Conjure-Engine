@@ -17,6 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
+| [`anti_aliasing_config`](engine-config/anti-aliasing-config.md) | The anti-aliasing the renderer starts with (<code>project.json</code> &quot;<code>rendering.anti_aliasing</code>&quot;; anti-aliasing design 3.5): the engine&#x27;s mirror of <code><a href="../renderer/render-settings/anti-aliasing-settings.html">renderer::anti_aliasing_settings</a></code>, which <code>renderer_desc::antiAliasing</code> receives at startup and <code>application::apply_anti_aliasing</code> at run time. msaa and post are independent: either, both or neither can be on. The defaults are off. <code>project.json</code> accepts msaa 1, 2, 4 or 8 and <code>fxaaSubpixel</code> in [0, 1]; a value set in code outside those is sanitised by the renderer (the sample count rounded down to a power of two up to 8, a post outside the enum reset to <code>NONE</code>, the sub-pixel amount clamped, with one <code>WARN</code>), and a device that lacks the sample count renders with the largest one it has below it. |
 | [`assets_settings`](engine-config/assets-settings.md) | The asset pipeline of a development (non-cooked) project. <code>hotReload</code> drives the polling file watcher and the <code><a href="../assets/hot-reload/hot-reload-controller.html">assets::hot_reload_controller</a></code> whose stat passes run on job threads every 500 ms; it is ignored in Distribution (no database there) and off in <code>headless_defaults()</code> so a headless frame stays allocation-free (09 item 15a). A project&#x27;s &quot;assets&quot; section sets it for interactive runs. |
 | [`audio_config`](engine-config/audio-config.md) | The &quot;audio&quot; section of the engine configuration. <code>audio_subsystem</code> maps it field by field onto <code><a href="../audio/audio-engine/audio-settings.html">audio::audio_settings</a></code>: backend through <code><a href="engine-config.html#symbol-audio-backend-choice">audio_backend_choice</a></code> (<code>NULL_DEVICE</code> and every headless run pick the <code>null</code> backend), groups by name; <code>enabled</code> is the engine&#x27;s own switch and has no counterpart there. <code>deviceName</code> is the <code>project.json</code> key &quot;device&quot;. |
 | [`audio_group_setting`](engine-config/audio-group-setting.md) |  |
@@ -56,6 +57,17 @@ enum class gpu_validation_level : u8 {
 ```
 
 How much the graphics device validates (<code>rendering.gpuValidation</code>). The levels are ordered: a later one validates more. <code>OFF</code> creates the device without validation. <code>DEBUG_LAYER</code> turns on the <code>D3D12</code> debug layer or the Vulkan validation layers, plus NVRHI&#x27;s own validation layer (<code>rhi::device_desc::enableDebugLayer</code>). <code>GPU_BASED</code> adds <code>D3D12</code> GPU-based validation (<code>rhi::device_desc::enableGpuValidation</code>); the Vulkan and <code>null</code> backends ignore it, so there it validates as <code>DEBUG_LAYER</code> does. <code>engine_config::defaults()</code> picks <code>DEBUG_LAYER</code> in a Debug build and <code>OFF</code> in the others.
+
+### `post_anti_aliasing_choice` {#symbol-post-anti-aliasing-choice}
+
+```cpp
+enum class post_anti_aliasing_choice : u8 {
+    NONE = 0,
+    FXAA
+};
+```
+
+The filter <code>anti_aliasing_config::post</code> runs on the tonemapped image (<code><a href="../renderer/render-settings.html#symbol-post-anti-aliasing">renderer::post_anti_aliasing</a></code>, which this header cannot name: the renderer may be compiled out). <code>project.json</code> spells it &quot;none&quot; or &quot;fxaa&quot;.
 
 ### `rhi_backend_choice` {#symbol-rhi-backend-choice}
 

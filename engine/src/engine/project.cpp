@@ -255,6 +255,74 @@ namespace {
         return core::result<void>::success();
     }
 
+    // project.json "rendering.anti_aliasing" (anti-aliasing design 3.5): its key, its members and their spellings.
+    constexpr std::string_view ANTI_ALIASING_KEY = "anti_aliasing";
+    constexpr std::string_view MSAA_KEY = "msaa";
+    constexpr std::string_view POST_KEY = "post";
+    constexpr std::string_view FXAA_SUBPIXEL_KEY = "fxaa_subpixel";
+    constexpr std::string_view POST_NONE_TEXT = "none";
+    constexpr std::string_view POST_FXAA_TEXT = "fxaa";
+
+    /// <summary>
+    /// The project.json spelling of a post filter; an enumerator outside the enum is written as "none", which is
+    /// what the renderer makes of it.
+    /// </summary>
+    [[nodiscard]] std::string_view post_anti_aliasing_text(post_anti_aliasing_choice value) noexcept {
+        if (value == post_anti_aliasing_choice::FXAA) {
+            return POST_FXAA_TEXT;
+        }
+        return POST_NONE_TEXT;
+    }
+
+    /// <summary>
+    /// Reads "rendering.anti_aliasing": "msaa" (1, 2, 4 or 8), "post" ("none" or "fxaa", any case) and
+    /// "fxaa_subpixel" (a number in [0, 1]). An absent member keeps its default; a present one of the wrong type or
+    /// out of its range is PROJECT_INVALID naming its key path. Members the engine does not know are ignored here and
+    /// kept by to_json().
+    /// </summary>
+    [[nodiscard]] core::result<void> read_anti_aliasing(const value &rendering, anti_aliasing_config &target) {
+        const value section = rendering[ANTI_ALIASING_KEY];
+        if (!section.is_valid()) {
+            return core::result<void>::success();
+        }
+        if (!section.is_object()) {
+            return invalid("rendering/anti_aliasing", "expected an object");
+        }
+
+        const value msaa = section[MSAA_KEY];
+        if (msaa.is_valid()) {
+            const u64 count = msaa.is_number() && msaa.is_integer() ? msaa.as_u64(0) : 0;
+            if (count != 1 && count != 2 && count != 4 && count != 8) {
+                return invalid("rendering/anti_aliasing/msaa", "expected 1, 2, 4 or 8");
+            }
+            target.msaa = static_cast<u32>(count);
+        }
+
+        const value post = section[POST_KEY];
+        if (post.is_valid()) {
+            // A member that is not a string reads as "", which names no filter.
+            const std::string_view text = post.as_string();
+            if (core::str::iequals(text, POST_NONE_TEXT)) {
+                target.post = post_anti_aliasing_choice::NONE;
+            } else if (core::str::iequals(text, POST_FXAA_TEXT)) {
+                target.post = post_anti_aliasing_choice::FXAA;
+            } else {
+                return invalid("rendering/anti_aliasing/post", "expected \"none\" or \"fxaa\"");
+            }
+        }
+
+        const value subpixel = section[FXAA_SUBPIXEL_KEY];
+        if (subpixel.is_valid()) {
+            // Checked as a double: a value beyond the f32 range must be refused, not narrowed to infinity first.
+            const f64 amount = subpixel.as_f64(std::numeric_limits<f64>::quiet_NaN());
+            if (!(amount >= 0.0 && amount <= 1.0)) {
+                return invalid("rendering/anti_aliasing/fxaa_subpixel", "expected a number in [0, 1]");
+            }
+            target.fxaaSubpixel = static_cast<f32>(amount);
+        }
+        return core::result<void>::success();
+    }
+
     /// <summary>
     /// Reads the engine's keys of "rendering" and keeps the whole section raw, like physics: "defaults" is read by
     /// the renderer subsystem and checked by the export, never here, because the project knows no renderer type.
@@ -277,6 +345,7 @@ namespace {
             settings.backend = parsed.value();
         }
         CONJURE_TRY(read_gpu_validation(section, settings.gpuValidation));
+        CONJURE_TRY(read_anti_aliasing(section, settings.antiAliasing));
         return core::result<void>::success();
     }
 
@@ -598,6 +667,16 @@ core::json::document project::to_json() const {
     rendering.set("enabled", desc.rendering.enabled);
     rendering.set("backend", to_string(desc.rendering.backend));
     rendering.set("gpu_validation", to_string(desc.rendering.gpuValidation));
+    // Written over the raw object the same way, so a member of it the engine does not read is kept too.
+    core::json::document antiAliasing = core::json::document::object();
+    const core::json::value rawAntiAliasing = rendering.root()[ANTI_ALIASING_KEY];
+    if (rawAntiAliasing.is_object()) {
+        antiAliasing = core::json::document::from_value(rawAntiAliasing);
+    }
+    antiAliasing.set(MSAA_KEY, desc.rendering.antiAliasing.msaa);
+    antiAliasing.set(POST_KEY, post_anti_aliasing_text(desc.rendering.antiAliasing.post));
+    antiAliasing.set(FXAA_SUBPIXEL_KEY, number(desc.rendering.antiAliasing.fxaaSubpixel));
+    rendering.set(ANTI_ALIASING_KEY, antiAliasing);
     root.set("rendering", rendering);
 
     core::json::document audio = core::json::document::object();
@@ -687,6 +766,9 @@ void project::apply_to(engine_config &config) const {
     // reading that as a choice would switch off the debug layer a Debug build starts with. --gpu-validation,
     // applied after this merge (D9), sets any level for one run (code sweep F458).
     config.rendering.gpuValidation = std::max(desc.rendering.gpuValidation, config.rendering.gpuValidation);
+    // Every run, headless included: a headless run with rendering on keeps its renderer on the null device, and the
+    // setting changes no device or window (anti-aliasing design 3.5).
+    config.rendering.antiAliasing = desc.rendering.antiAliasing;
     config.window.title = desc.window.title;
     config.window.fullscreen = desc.window.fullscreen;
     config.window.resizable = desc.window.resizable;

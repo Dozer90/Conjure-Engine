@@ -84,5 +84,6 @@
     <Compile Include="Api/Ray.cs" />
     <Compile Include="Api/Screen.cs" />
     <Compile Include="Api/RenderSettings.cs" />
+    <Compile Include="Api/Rendering.cs" />
   </ItemGroup>
 </Project>

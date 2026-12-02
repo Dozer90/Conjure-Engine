@@ -10,6 +10,7 @@
     #include "conjure/ecs/query.h"
     #include "conjure/renderer/components.h"
     #include "conjure/renderer/render_settings.h"
+    #include "conjure/renderer/renderer.h"
     #include "conjure/scene/components.h"
 
     #include <cstring>
@@ -17,6 +18,10 @@
     #include <vector>
 #endif
 
+#include "conjure/core/types.h"
+#include "conjure/engine/engine_config.h"
+
+#include <cstddef>
 #include <cstdint>
 #include <string_view>
 
@@ -29,6 +34,12 @@
 // every configuration: without CONJURE_WITH_RENDERER the entry answers -NOT_SUPPORTED itself. No configuration
 // compiles that branch today: CONJURE_WITH_RENDERER OFF also drops rhi, and with it the engine and the bindings
 // (engine/src/rhi/CMakeLists.txt, engine/src/engine/CMakeLists.txt).
+//
+// rendering_* (wave 3 anti-aliasing 3.6, decision 14): the renderer's anti-aliasing, which is renderer state, one
+// value for every view (renderer::set_anti_aliasing), not a scene layer. Without a renderer instance (rendering
+// disabled, or a build without the renderer) the entries still answer: supported_msaa_sample_counts gives 1 (one
+// sample is all there is, which is no failure), get the defaults (engine::anti_aliasing_config, the values the
+// renderer starts with when the project names none) and set validates its value and succeeds with no effect.
 
 using namespace conjure;
 using namespace conjure::bindings;
@@ -117,6 +128,53 @@ namespace {
         return bits;
     }
 #endif
+
+    /// <summary>
+    /// The record of an anti-aliasing value, its padding zero.
+    /// </summary>
+    [[nodiscard]] conjure_anti_aliasing anti_aliasing_record(u32 sampleCount, u8 post, f32 fxaaSubpixel) noexcept {
+        conjure_anti_aliasing record = {};
+        record.msaa_sample_count = sampleCount;
+        record.post = post;
+        record.fxaa_subpixel = fxaaSubpixel;
+        return record;
+    }
+
+    /// <summary>
+    /// The reason a record is not a valid anti-aliasing value, naming its first bad field in declaration order, or ""
+    /// when it is valid. The pad bytes are not looked at.
+    /// </summary>
+    [[nodiscard]] std::string_view invalid_anti_aliasing_field(const conjure_anti_aliasing &value) noexcept {
+        const u32 count = value.msaa_sample_count;
+        if (count != 1 && count != 2 && count != 4 && count != 8) {
+            return "msaa_sample_count must be 1, 2, 4 or 8";
+        }
+        if (value.post > static_cast<u8>(engine::post_anti_aliasing_choice::FXAA)) {
+            return "post must be 0 (none) or 1 (FXAA)";
+        }
+        // The negated range test also refuses NaN; an infinity is outside it.
+        if (!(value.fxaa_subpixel >= 0.0f && value.fxaa_subpixel <= 1.0f)) {
+            return "fxaa_subpixel must be a finite number in [0, 1]";
+        }
+        return {};
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    // Without a renderer the defaults come from the engine's mirror of the setting: both must start from one value.
+    static_assert(
+      renderer::anti_aliasing_settings{}.msaaSampleCount == engine::anti_aliasing_config{}.msaa
+        && static_cast<u8>(renderer::anti_aliasing_settings{}.post)
+             == static_cast<u8>(engine::anti_aliasing_config{}.post)
+        && renderer::anti_aliasing_settings{}.fxaaSubpixel == engine::anti_aliasing_config{}.fxaaSubpixel,
+      "renderer::anti_aliasing_settings and engine::anti_aliasing_config have the same defaults"
+    );
+    static_assert(
+      sizeof(renderer::anti_aliasing_settings) == sizeof(conjure_anti_aliasing)
+        && offsetof(renderer::anti_aliasing_settings, post) == offsetof(conjure_anti_aliasing, post)
+        && offsetof(renderer::anti_aliasing_settings, fxaaSubpixel) == offsetof(conjure_anti_aliasing, fxaa_subpixel),
+      "conjure_anti_aliasing shares the layout of renderer::anti_aliasing_settings (anti-aliasing design 2.5)"
+    );
+#endif
 }
 
 int32_t conjure::bindings::entries::render_resolve_settings(
@@ -197,4 +255,61 @@ int32_t conjure::bindings::entries::render_resolve_settings(
     CONJURE_UNUSED(outSources);
     return unavailable(ID, "renderer");
 #endif
+}
+
+int32_t conjure::bindings::entries::rendering_get_anti_aliasing(conjure_anti_aliasing *out) {
+    constexpr native_function_id ID = native_function_id::rendering_get_anti_aliasing;
+    CONJURE_BINDINGS_GUARD_STATUS(ID);
+    if (out == nullptr) {
+        return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "null output");
+    }
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    const renderer::renderer *instance = active_context().renderer;
+    if (instance != nullptr) {
+        const renderer::anti_aliasing_settings &current = instance->anti_aliasing();
+        *out = anti_aliasing_record(current.msaaSampleCount, static_cast<u8>(current.post), current.fxaaSubpixel);
+        return 0;
+    }
+#endif
+    const engine::anti_aliasing_config defaults = {};
+    *out = anti_aliasing_record(defaults.msaa, static_cast<u8>(defaults.post), defaults.fxaaSubpixel);
+    return 0;
+}
+
+int32_t conjure::bindings::entries::rendering_set_anti_aliasing(const conjure_anti_aliasing *value) {
+    constexpr native_function_id ID = native_function_id::rendering_set_anti_aliasing;
+    CONJURE_BINDINGS_GUARD_STATUS(ID);
+    if (value == nullptr) {
+        return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "null value");
+    }
+    const std::string_view invalidField = invalid_anti_aliasing_field(*value);
+    if (!invalidField.empty()) {
+        return fail_entry(ID, bindings_error::INVALID_ARGUMENT, invalidField);
+    }
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    renderer::renderer *instance = active_context().renderer;
+    if (instance != nullptr) {
+        renderer::anti_aliasing_settings settings = {};
+        settings.msaaSampleCount = value->msaa_sample_count;
+        settings.post = static_cast<renderer::post_anti_aliasing>(value->post);
+        settings.fxaaSubpixel = value->fxaa_subpixel;
+        instance->set_anti_aliasing(settings);
+    }
+#endif
+    return 0;
+}
+
+uint32_t conjure::bindings::entries::rendering_supported_msaa_sample_counts() {
+    constexpr native_function_id ID = native_function_id::rendering_supported_msaa_sample_counts;
+    // Off the main thread the answer is one sample, the count every renderer has; the guard logs the misuse.
+    if (!check_main_thread(ID)) {
+        return 1u;
+    }
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    const renderer::renderer *instance = active_context().renderer;
+    if (instance != nullptr) {
+        return instance->supported_msaa_sample_counts();
+    }
+#endif
+    return 1u;
 }

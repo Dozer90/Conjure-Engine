@@ -219,6 +219,7 @@ core::result<void> renderer_subsystem::startup(engine_context &context) {
     desc.shaders = mServices->shaders.get();
     desc.jobs = &mServices->jobs;
     desc.enableImGui = config.editor;
+    desc.antiAliasing = to_render_anti_aliasing(config.rendering.antiAliasing);
     core::result<std::unique_ptr<renderer::renderer>> created = renderer::renderer::create(desc);
     if (!created.has_value()) {
         mServices->shaders.reset();
@@ -716,6 +717,24 @@ void render_extract_runner::run(renderer::render_scene &target) {
     target.clear();
     mSubsystem->extract(context, target);
     mSinceVersion = runVersion;
+}
+
+
+/*===========================================================================*/
+/*===========================================================================*/
+// Free functions
+
+renderer::anti_aliasing_settings conjure::engine::to_render_anti_aliasing(const anti_aliasing_config &config) noexcept {
+    static_assert(
+      static_cast<u8>(post_anti_aliasing_choice::NONE) == static_cast<u8>(renderer::post_anti_aliasing::NONE)
+        && static_cast<u8>(post_anti_aliasing_choice::FXAA) == static_cast<u8>(renderer::post_anti_aliasing::FXAA),
+      "post_anti_aliasing_choice mirrors renderer::post_anti_aliasing enumerator for enumerator"
+    );
+    renderer::anti_aliasing_settings settings = {};
+    settings.msaaSampleCount = config.msaa;
+    settings.post = static_cast<renderer::post_anti_aliasing>(static_cast<u8>(config.post));
+    settings.fxaaSubpixel = config.fxaaSubpixel;
+    return settings;
 }
 
 #endif

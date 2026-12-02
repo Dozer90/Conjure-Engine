@@ -536,6 +536,7 @@ public sealed class BindingRecordSizeProbe : ScriptBehaviour
     public int SpawnComponent;
     public int SpawnDesc;
     public int ManagedMemory;
+    public int AntiAliasingData;
     public int FrameBlock;
     public int PublicRaycastHit;
     public int NativeFunctionCount;
@@ -570,11 +571,12 @@ public sealed class BindingRecordSizeProbe : ScriptBehaviour
         SpawnComponent = Unsafe.SizeOf<SpawnComponent>();
         SpawnDesc = Unsafe.SizeOf<SpawnDesc>();
         ManagedMemory = Unsafe.SizeOf<ManagedMemory>();
+        AntiAliasingData = Unsafe.SizeOf<AntiAliasingData>();
         FrameBlock = Unsafe.SizeOf<FrameBlock>();
         PublicRaycastHit = Unsafe.SizeOf<Conjure.RaycastHit>();
         NativeFunctionCount = Enum.GetValues(typeof(NativeFunction)).Length;
         EntryCount = NativeApi.EntryCount;
-        LastFunction = (int)NativeFunction.RenderResolveSettings;
+        LastFunction = (int)NativeFunction.RenderingSupportedMsaaSampleCounts;
     }
 
     // Field names are string literals, not nameof: several are pointers or fixed buffers, which this project
@@ -616,6 +618,8 @@ public sealed class BindingRecordSizeProbe : ScriptBehaviour
         Add<SpawnDesc>("SpawnDesc", "Components", "ComponentCount", "Count", "Parent", "Flags", "Pad");
         Add<ManagedMemory>("ManagedMemory",
             "ThreadAllocatedBytes", "HeapBytes", "Gen0Collections", "Gen2Collections");
+        Add<AntiAliasingData>("AntiAliasingData",
+            "MsaaSampleCount", "Post", "Pad0", "Pad1", "Pad2", "FxaaSubpixel");
     }
 
     private void Add<T>(string record, params string[] fields)

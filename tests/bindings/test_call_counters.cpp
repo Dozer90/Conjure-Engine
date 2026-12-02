@@ -53,11 +53,14 @@ TEST_SUITE("bindings/call_counters") {
         CHECK(NATIVE_FUNCTION_COUNT == scripting::NATIVE_API_ENTRY_COUNT);
         CHECK(static_cast<u32>(native_function_id::log_write) == 0);
         CHECK(static_cast<u32>(native_function_id::transform_get_local) == CONJURE_NATIVE_API_CORE_ENTRY_COUNT);
-        CHECK(static_cast<u32>(native_function_id::entity_get_tag_text) == NATIVE_FUNCTION_COUNT - 7);
-        CHECK(static_cast<u32>(native_function_id::camera_world_to_screen) == NATIVE_FUNCTION_COUNT - 2);
-        CHECK(static_cast<u32>(native_function_id::render_resolve_settings) == NATIVE_FUNCTION_COUNT - 1);
+        CHECK(static_cast<u32>(native_function_id::entity_get_tag_text) == NATIVE_FUNCTION_COUNT - 10);
+        CHECK(static_cast<u32>(native_function_id::camera_world_to_screen) == NATIVE_FUNCTION_COUNT - 5);
+        CHECK(static_cast<u32>(native_function_id::render_resolve_settings) == NATIVE_FUNCTION_COUNT - 4);
+        CHECK(
+          static_cast<u32>(native_function_id::rendering_supported_msaa_sample_counts) == NATIVE_FUNCTION_COUNT - 1
+        );
         CHECK(native_entry_descriptors().size() == NATIVE_FUNCTION_COUNT);
-        CHECK(BINDINGS_ENTRY_COUNT == 113);
+        CHECK(BINDINGS_ENTRY_COUNT == 116);
     }
 
     TEST_CASE("call_counters - descriptor order is the .inl order and matches scripting's table") {

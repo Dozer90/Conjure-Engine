@@ -94,11 +94,38 @@ namespace conjure::engine {
         [[nodiscard]] bool operator==(const pacing_settings &) const = default;
     };
 
+    /// <summary>
+    /// The filter anti_aliasing_config::post runs on the tonemapped image (renderer::post_anti_aliasing, which this
+    /// header cannot name: the renderer may be compiled out). project.json spells it "none" or "fxaa".
+    /// </summary>
+    enum class post_anti_aliasing_choice : u8 {
+        NONE = 0,
+        FXAA
+    };
+
+    /// <summary>
+    /// The anti-aliasing the renderer starts with (project.json "rendering.anti_aliasing"; anti-aliasing design 3.5):
+    /// the engine's mirror of renderer::anti_aliasing_settings, which renderer_desc::antiAliasing receives at startup
+    /// and application::apply_anti_aliasing at run time. msaa and post are independent: either, both or neither can
+    /// be on. The defaults are off. project.json accepts msaa 1, 2, 4 or 8 and fxaaSubpixel in [0, 1]; a value set
+    /// in code outside those is sanitised by the renderer (the sample count rounded down to a power of two up to 8,
+    /// a post outside the enum reset to NONE, the sub-pixel amount clamped, with one WARN), and a device that lacks
+    /// the sample count renders with the largest one it has below it.
+    /// </summary>
+    struct anti_aliasing_config {
+        u32 msaa = 1;                           // MSAA sample count: 1 (off), 2, 4 or 8
+        post_anti_aliasing_choice post = post_anti_aliasing_choice::NONE;
+        f32 fxaaSubpixel = 0.75f;               // FXAA only: 0 = edges only (sharpest), 1 = softest
+
+        [[nodiscard]] bool operator==(const anti_aliasing_config &) const = default;
+    };
+
     struct rendering_settings {
         bool enabled = true;
         rhi_backend_choice backend = rhi_backend_choice::AUTO;
         gpu_validation_level gpuValidation = gpu_validation_level::OFF;    // DEBUG_LAYER in Debug by defaults()
         std::filesystem::path shaderDirectory = {};     // index.json location; empty = <executable>/shaders
+        anti_aliasing_config antiAliasing = {};         // project.json "rendering.anti_aliasing", headless included
 
         [[nodiscard]] bool operator==(const rendering_settings &) const = default;
     };

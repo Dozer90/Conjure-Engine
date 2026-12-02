@@ -30,6 +30,7 @@
     <Compile Include="QueryFlagsProbe.cs" />
     <Compile Include="RegressionProbes.cs" />
     <Compile Include="RenderSettingsProbe.cs" />
+    <Compile Include="RenderingProbe.cs" />
     <Compile Include="ReloadProbe.cs" />
     <Compile Include="SpawnProbes.cs" />
     <Compile Include="Spawner.cs" />

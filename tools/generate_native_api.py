@@ -113,6 +113,7 @@ RECORD_TYPES = {
     "conjure_uuid": "UuidData",
     "conjure_chunk_view": "ChunkViewData",
     "conjure_frame_block": "FrameBlock",
+    "conjure_anti_aliasing": "AntiAliasingData",
 }
 
 
@@ -425,7 +426,7 @@ def generate_hash_header(entries: list[entry], records: list[record], core_count
     lines.extend(typed_macro_lines(entries))
     lines.append("    /* end of table */")
     lines.append("")
-    lines.append("// The same for the entries after the bindings marker only (the twelve bindings groups, R26/R64).")
+    lines.append("// The same for the entries after the bindings marker only (the thirteen bindings groups, R26/R64).")
     lines.append("#define CONJURE_NATIVE_API_FOR_EACH_BINDINGS_ENTRY(X) \\")
     lines.extend(typed_macro_lines(entries[core_count:]))
     lines.append("    /* end of table */")

@@ -25,9 +25,10 @@
 #include <string_view>
 
 // native_api_entries.h (docs/design/15_bindings.md 3.1, B2, B3, 3.6): the table is complete after every
-// fill, stubs answer NOT_SUPPORTED naming the entry, the twelve groups are exactly the documented ones, core
+// fill, stubs answer NOT_SUPPORTED naming the entry, the thirteen groups are exactly the documented ones, core
 // slots are untouched, foreign slots are overridden or kept, the committed manifest matches the table, and the
-// version 3 table holds the wave 3 entries (GAP-CSHARP, GAP-RENDER-SETTINGS) in their place with their signatures.
+// version 3 table holds the wave 3 entries (GAP-CSHARP, GAP-RENDER-SETTINGS, anti-aliasing) in their place with
+// their signatures.
 
 using namespace conjure;
 using namespace conjure::bindings;
@@ -73,8 +74,9 @@ TEST_SUITE("bindings/native_api_entries") {
                 continue;
             }
             CHECK(slots[index] != nullptr);
-            if (native_entry_descriptor_of(id).group == "diagnostics") {
-                // The diagnostics group needs no service: its entries are real in every context.
+            const std::string_view group = native_entry_descriptor_of(id).group;
+            if (group == "diagnostics" || group == "rendering") {
+                // The diagnostics and rendering groups need no service: their entries are real in every context.
                 CHECK(is_implementation_installed(api, id));
                 continue;
             }
@@ -147,11 +149,11 @@ TEST_SUITE("bindings/native_api_entries") {
         CHECK_FALSE(group_compiled("log"));
     }
 
-    TEST_CASE("native_api_entries - owned groups are exactly the documented twelve") {
+    TEST_CASE("native_api_entries - owned groups are exactly the documented thirteen") {
         const std::set<std::string_view> groups = owned_groups();
         const std::set<std::string_view> expected = {
           "transform", "entity", "scene", "prefab", "physics", "audio", "input", "asset", "diagnostics", "modules",
-          "camera", "render"
+          "camera", "render", "rendering"
         };
         CHECK(groups == expected);
         CHECK(groups.size() == BINDINGS_GROUP_COUNT);
@@ -173,6 +175,8 @@ TEST_SUITE("bindings/native_api_entries") {
         CHECK(CONJURE_BINDINGS_OWNS_GROUP(camera) == 1);
         CHECK(CONJURE_BINDINGS_OWNS_GROUP(render) == 1);
         CHECK(CONJURE_BINDINGS_GROUP_COMPILED(render) == 1);
+        CHECK(CONJURE_BINDINGS_OWNS_GROUP(rendering) == 1);
+        CHECK(CONJURE_BINDINGS_GROUP_COMPILED(rendering) == 1);
         CHECK(CONJURE_BINDINGS_OWNS_GROUP(log) == 0);
         CHECK(CONJURE_BINDINGS_OWNS_GROUP(query) == 0);
         // The five core entity entries stay scripting's.
@@ -283,16 +287,18 @@ TEST_SUITE("bindings/native_api_entries") {
         clear_last_error();
     }
 
-    TEST_CASE("native_api_entries - version 3 holds 133 entries and appends the wave 3 entries last") {
+    TEST_CASE("native_api_entries - version 3 holds 136 entries and appends the wave 3 entries last") {
         CHECK(CONJURE_NATIVE_API_VERSION == 3);
-        CHECK(NATIVE_FUNCTION_COUNT == 133);
+        CHECK(NATIVE_FUNCTION_COUNT == 136);
         CHECK(CONJURE_NATIVE_API_CORE_ENTRY_COUNT == 20);
         CHECK(scripting::compute_native_api_hash() == CONJURE_NATIVE_API_HASH);
 
-        // Appended after entity_get_tag_text, in this order; camera and render are bindings groups of their own.
-        constexpr std::array<std::string_view, 7> TAIL = {
+        // Appended after entity_get_tag_text, in this order; camera, render and rendering are bindings groups of
+        // their own.
+        constexpr std::array<std::string_view, 10> TAIL = {
           "entity_get_tag_text", "entity_spawn", "camera_main", "camera_screen_ray", "camera_screen_to_world",
-          "camera_world_to_screen", "render_resolve_settings"
+          "camera_world_to_screen", "render_resolve_settings", "rendering_get_anti_aliasing",
+          "rendering_set_anti_aliasing", "rendering_supported_msaa_sample_counts"
         };
         for (usize offset = 0; offset < TAIL.size(); ++offset) {
             CAPTURE(offset);
@@ -305,8 +311,13 @@ TEST_SUITE("bindings/native_api_entries") {
         CHECK(native_entry_descriptor_of(native_function_id::entity_spawn).group == "entity");
         CHECK(native_entry_descriptor_of(native_function_id::camera_main).group == "camera");
         CHECK(native_entry_descriptor_of(native_function_id::render_resolve_settings).group == "render");
+        CHECK(native_entry_descriptor_of(native_function_id::rendering_get_anti_aliasing).group == "rendering");
+        CHECK(native_entry_descriptor_of(native_function_id::rendering_set_anti_aliasing).group == "rendering");
+        CHECK(
+          native_entry_descriptor_of(native_function_id::rendering_supported_msaa_sample_counts).group == "rendering"
+        );
 
-        // The signatures the generator normalised: the three entries changed in place and the six new ones.
+        // The signatures the generator normalised: the three entries changed in place and the nine new ones.
         CHECK(
           native_entry_descriptor_of(native_function_id::query_begin).signature
           == "int32_t (const uint32_t *ids, int32_t count, const uint32_t *withoutIds, int32_t withoutCount, "
@@ -344,6 +355,40 @@ TEST_SUITE("bindings/native_api_entries") {
           native_entry_descriptor_of(native_function_id::render_resolve_settings).signature
           == "int32_t (uint64_t camera, void *outSettings, int32_t size, uint64_t layoutHash, uint32_t *outSources)"
         );
+        CHECK(
+          native_entry_descriptor_of(native_function_id::rendering_get_anti_aliasing).signature
+          == "int32_t (conjure_anti_aliasing *out)"
+        );
+        CHECK(
+          native_entry_descriptor_of(native_function_id::rendering_set_anti_aliasing).signature
+          == "int32_t (const conjure_anti_aliasing *value)"
+        );
+        CHECK(
+          native_entry_descriptor_of(native_function_id::rendering_supported_msaa_sample_counts).signature
+          == "uint32_t (void)"
+        );
+    }
+
+    TEST_CASE("native_api_entries - the rendering group is always compiled and available without a renderer") {
+        // Its entries answer for a null renderer themselves (one sample, the defaults, a set that only validates:
+        // anti-aliasing design decision 14), so no stub is ever installed for them; test_render_bindings.cpp runs
+        // them.
+        CHECK(group_compiled("rendering"));
+        CHECK(group_available("rendering", binding_context{}));
+        conjure_native_api api = scripting::make_native_api(nullptr);
+        CONJURE_REQUIRE_OK(fill_native_table(api, binding_context{}));
+        constexpr std::array<native_function_id, 3> ENTRIES = {
+          native_function_id::rendering_get_anti_aliasing,
+          native_function_id::rendering_set_anti_aliasing,
+          native_function_id::rendering_supported_msaa_sample_counts,
+        };
+        for (const native_function_id id : ENTRIES) {
+            CAPTURE(function_name(id));
+            CHECK(is_bindings_owned(id));
+            CHECK(is_implementation_installed(api, id));
+            CHECK_FALSE(is_stub_installed(api, id));
+        }
+        clear_active_context();
     }
 
     TEST_CASE("native_api_entries - the render group is always compiled and needs the world only") {

@@ -358,6 +358,23 @@ public struct ManagedMemory
 }
 
 /// <summary>
+/// conjure_anti_aliasing (12 bytes): the renderer's anti-aliasing as rendering_get_anti_aliasing reports it and
+/// rendering_set_anti_aliasing takes it. MsaaSampleCount is 1, 2, 4 or 8; Post is 0 (none) or 1 (FXAA);
+/// FxaaSubpixel is in [0, 1]. Pad0 to Pad2 are written as 0 and ignored when read. Rendering.AntiAliasing is the
+/// public form.
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct AntiAliasingData
+{
+    public uint MsaaSampleCount;
+    public byte Post;
+    public byte Pad0;
+    public byte Pad1;
+    public byte Pad2;
+    public float FxaaSubpixel;
+}
+
+/// <summary>
 /// Expected sizes of the records above (15_bindings.md 2.4); checked once by NativeBridge.Initialize.
 /// The native records' members are part of NativeApi.ExpectedLayoutHash (sweep F445), which catches a stale
 /// build of this assembly; a mirror here that drifts within one build is caught only by this size check and
@@ -387,6 +404,7 @@ internal static class RecordSizes
         if (sizeof(SpawnComponent) != 16) { mismatch = "SpawnComponent"; return false; }
         if (sizeof(SpawnDesc) != 32) { mismatch = "SpawnDesc"; return false; }
         if (sizeof(ManagedMemory) != 24) { mismatch = "ManagedMemory"; return false; }
+        if (sizeof(AntiAliasingData) != 12) { mismatch = "AntiAliasingData"; return false; }
         if (sizeof(GamepadState) != 40) { mismatch = "GamepadState"; return false; }
         if (sizeof(InputBlock) != FrameBlock.ExpectedInputSize) { mismatch = "InputBlock"; return false; }
         if (sizeof(FrameBlock) != FrameBlock.ExpectedSize) { mismatch = "FrameBlock"; return false; }

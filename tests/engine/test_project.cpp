@@ -22,7 +22,8 @@
 #include <vector>
 
 // project.h (docs/design/06_engine_loop.md 2.10, R39, R52, R53): load, validation errors, extensions
-// preservation, fixed_hz round trips, apply_to and the module manifest listing.
+// preservation, fixed_hz round trips, apply_to and the module manifest listing; rendering.anti_aliasing (wave 3
+// anti-aliasing design 3.5): its reading, its errors, its writing and apply_to's copy of it.
 
 using namespace conjure;
 using namespace conjure::engine;
@@ -53,6 +54,22 @@ namespace {
   "extensions": { "physics_layers": { "names": ["default", "player"] }, "build": "distribution" },
   "custom_tool": { "answer": 42 }
 })";
+
+    /// <summary>
+    /// A project whose "rendering" section is 'rendering' (the members inside the braces).
+    /// </summary>
+    [[nodiscard]] core::result<project> parse_rendering(std::string_view rendering) {
+        const std::string text =
+          std::format(R"({{"schema_version": 1, "name": "aa", "rendering": {{{}}}}})", rendering);
+        return project::parse(text, std::filesystem::path("."));
+    }
+
+    /// <summary>
+    /// The project to_json() wrote for 'source', parsed again.
+    /// </summary>
+    [[nodiscard]] core::result<project> reparse(const project &source) {
+        return project::parse(core::json::to_string(source.to_json().root()), std::filesystem::path("."));
+    }
 }
 
 TEST_SUITE("engine/project") {
@@ -483,7 +500,9 @@ TEST_SUITE("engine/project") {
         for (const core::json::member entry : rendering.members()) {
             keys.push_back(entry.key);
         }
-        CHECK(keys == std::vector<std::string_view>{"gpu_validation", "enabled", "defaults", "backend"});
+        CHECK(
+          keys == std::vector<std::string_view>{"gpu_validation", "enabled", "defaults", "backend", "anti_aliasing"}
+        );
 
         SUBCASE("a section that is not an object is replaced by one with the engine's keys") {
             edited.description().renderingSection = core::json::document{};
@@ -503,10 +522,11 @@ TEST_SUITE("engine/project") {
         const core::json::document document = parsed.value().to_json();
         const core::json::value rendering = document.root()["rendering"];
         REQUIRE(rendering.is_object());
-        CHECK(rendering.size() == 3);
+        CHECK(rendering.size() == 4);
         CHECK(rendering.contains("enabled"));
         CHECK(rendering.contains("backend"));
         CHECK(rendering.contains("gpu_validation"));
+        CHECK(rendering.contains("anti_aliasing"));
         CHECK_FALSE(rendering.contains("defaults"));
     }
 
@@ -621,5 +641,177 @@ TEST_SUITE("engine/project") {
         CHECK(asset_path_of("assets://levels/main.scene.json") == "assets://levels/main.scene.json");
         CHECK(asset_path_of("levels/main.scene.json") == "assets://levels/main.scene.json");
         CHECK(asset_path_of("/levels/../levels/main.scene.json") == "assets://levels/main.scene.json");
+    }
+
+    TEST_CASE("project - rendering.anti_aliasing reads every member and round-trips through to_json") {
+        struct sample {
+            std::string_view json = {};
+            anti_aliasing_config expected = {};
+        };
+        const std::array<sample, 6> samples = {{
+            {R"({"msaa": 1, "post": "none", "fxaa_subpixel": 0.75})", {1, post_anti_aliasing_choice::NONE, 0.75f}},
+            {R"({"msaa": 2, "post": "fxaa", "fxaa_subpixel": 0})", {2, post_anti_aliasing_choice::FXAA, 0.0f}},
+            {R"({"msaa": 4, "post": "FXAA", "fxaa_subpixel": 1})", {4, post_anti_aliasing_choice::FXAA, 1.0f}},
+            {R"({"msaa": 8, "post": "None", "fxaa_subpixel": 0.3})", {8, post_anti_aliasing_choice::NONE, 0.3f}},
+            {R"({"msaa": 4})", {4, post_anti_aliasing_choice::NONE, 0.75f}},
+            {R"({"post": "fxaa"})", {1, post_anti_aliasing_choice::FXAA, 0.75f}},
+        }};
+        for (const sample &entry : samples) {
+            CAPTURE(entry.json);
+            const core::result<project> parsed = parse_rendering(std::format(R"("anti_aliasing": {})", entry.json));
+            CONJURE_REQUIRE_OK(parsed);
+            CHECK(parsed.value().description().rendering.antiAliasing == entry.expected);
+
+            // The writer spells post in lower case and writes every member, the defaults of absent ones included.
+            const core::json::document written = parsed.value().to_json();
+            const core::json::value section = written.root()["rendering"]["anti_aliasing"];
+            REQUIRE(section.is_object());
+            CHECK(section.size() == 3);
+            CHECK(section["msaa"].as_u64() == entry.expected.msaa);
+            const std::string_view post = entry.expected.post == post_anti_aliasing_choice::FXAA ? "fxaa" : "none";
+            CHECK(section["post"].as_string() == post);
+            CHECK(section["fxaa_subpixel"].as_f32(-1.0f) == entry.expected.fxaaSubpixel);
+            const core::result<project> reread = reparse(parsed.value());
+            CONJURE_REQUIRE_OK(reread);
+            CHECK(reread.value().description().rendering.antiAliasing == entry.expected);
+        }
+    }
+
+    TEST_CASE("project - an absent rendering.anti_aliasing is off and is saved with the defaults") {
+        // Decision 10: a project that names no anti-aliasing renders as before, one sample and no post filter.
+        const anti_aliasing_config defaults = {};
+        CHECK(defaults.msaa == 1);
+        CHECK(defaults.post == post_anti_aliasing_choice::NONE);
+        CHECK(defaults.fxaaSubpixel == 0.75f);
+        CHECK(rendering_settings{}.antiAliasing == defaults);
+        CHECK(engine_config::defaults().rendering.antiAliasing == defaults);
+        CHECK(engine_config::headless_defaults().rendering.antiAliasing == defaults);
+
+        SUBCASE("no rendering section") {
+            const core::result<project> parsed =
+              project::parse(R"({"schema_version": 1, "name": "bare"})", std::filesystem::path("."));
+            CONJURE_REQUIRE_OK(parsed);
+            CHECK(parsed.value().description().rendering.antiAliasing == defaults);
+            // The view lives as long as the document it reads.
+            const core::json::document written = parsed.value().to_json();
+            const core::json::value section = written.root()["rendering"]["anti_aliasing"];
+            CHECK(section["msaa"].as_u64() == 1);
+            CHECK(section["post"].as_string() == "none");
+            CHECK(section["fxaa_subpixel"].as_f64() == doctest::Approx(0.75));
+        }
+        SUBCASE("a rendering section without the key") {
+            const core::result<project> parsed = parse_rendering(R"("enabled": true)");
+            CONJURE_REQUIRE_OK(parsed);
+            CHECK(parsed.value().description().rendering.antiAliasing == defaults);
+        }
+        SUBCASE("an empty object") {
+            const core::result<project> parsed = parse_rendering(R"("anti_aliasing": {})");
+            CONJURE_REQUIRE_OK(parsed);
+            CHECK(parsed.value().description().rendering.antiAliasing == defaults);
+        }
+    }
+
+    TEST_CASE("project - each invalid rendering.anti_aliasing value is PROJECT_INVALID naming its key path") {
+        constexpr std::string_view OBJECT = "rendering/anti_aliasing: expected an object";
+        constexpr std::string_view MSAA = "rendering/anti_aliasing/msaa: expected 1, 2, 4 or 8";
+        constexpr std::string_view POST = R"(rendering/anti_aliasing/post: expected "none" or "fxaa")";
+        constexpr std::string_view SUBPIXEL = "rendering/anti_aliasing/fxaa_subpixel: expected a number in [0, 1]";
+        struct sample {
+            std::string_view json = {};
+            std::string_view message = {};     // after "project.json "
+        };
+        const std::array<sample, 18> samples = {{
+            {R"(4)", OBJECT},
+            {R"([4])", OBJECT},
+            {R"({"msaa": 0})", MSAA},
+            {R"({"msaa": 3})", MSAA},
+            {R"({"msaa": 16})", MSAA},
+            {R"({"msaa": -4})", MSAA},
+            {R"({"msaa": 4.0})", MSAA},
+            {R"({"msaa": "4"})", MSAA},
+            {R"({"msaa": 4294967300})", MSAA},
+            {R"({"post": "smaa"})", POST},
+            {R"({"post": ""})", POST},
+            {R"({"post": 1})", POST},
+            {R"({"post": null})", POST},
+            {R"({"fxaa_subpixel": -0.01})", SUBPIXEL},
+            {R"({"fxaa_subpixel": 1.5})", SUBPIXEL},
+            {R"({"fxaa_subpixel": 1e300})", SUBPIXEL},
+            {R"({"fxaa_subpixel": "0.5"})", SUBPIXEL},
+            {R"({"fxaa_subpixel": true})", SUBPIXEL},
+        }};
+        for (const sample &entry : samples) {
+            CAPTURE(entry.json);
+            const core::result<project> parsed = parse_rendering(std::format(R"("anti_aliasing": {})", entry.json));
+            CONJURE_CHECK_ERROR(parsed, engine_error::PROJECT_INVALID);
+            REQUIRE_FALSE(parsed.has_value());
+            CHECK(parsed.get_error().message() == std::format("project.json {}", entry.message));
+        }
+    }
+
+    TEST_CASE("project - members of rendering.anti_aliasing the engine does not read survive to_json") {
+        // The section is written over the raw object the file had, as the rendering section itself is (W3-RS-L2).
+        const core::result<project> parsed =
+          parse_rendering(R"("anti_aliasing": {"studio_note": "kept", "msaa": 2})");
+        CONJURE_REQUIRE_OK(parsed);
+        project edited = parsed.value();
+        edited.description().rendering.antiAliasing.msaa = 8;
+        const core::json::document written = edited.to_json();
+        const core::json::value section = written.root()["rendering"]["anti_aliasing"];
+        CHECK(section["studio_note"].as_string() == "kept");
+        CHECK(section["msaa"].as_u64() == 8);
+        std::vector<std::string_view> keys = {};
+        for (const core::json::member entry : section.members()) {
+            keys.push_back(entry.key);
+        }
+        CHECK(keys == std::vector<std::string_view>{"studio_note", "msaa", "post", "fxaa_subpixel"});
+    }
+
+    TEST_CASE("project - a rendering.anti_aliasing post outside the enum is written as none") {
+        // What the renderer makes of such a value; the file then reads back as a valid project.
+        const core::result<project> parsed = parse_rendering(R"("anti_aliasing": {"post": "fxaa"})");
+        CONJURE_REQUIRE_OK(parsed);
+        project edited = parsed.value();
+        edited.description().rendering.antiAliasing.post = static_cast<post_anti_aliasing_choice>(7);
+        const core::json::document written = edited.to_json();
+        CHECK(written.root()["rendering"]["anti_aliasing"]["post"].as_string() == "none");
+        const core::result<project> reread = reparse(edited);
+        CONJURE_REQUIRE_OK(reread);
+        CHECK(reread.value().description().rendering.antiAliasing.post == post_anti_aliasing_choice::NONE);
+    }
+
+    TEST_CASE(
+      "regression - code sweep W3-AA-L5 project::apply_to carries rendering.anti_aliasing into engine_config, "
+      "headless included"
+    ) {
+        // The first draft of the design read the key but apply_to copied rendering fields one at a time and never this
+        // one, so the renderer started without the project's anti-aliasing in every run.
+        const core::result<project> parsed =
+          parse_rendering(R"("anti_aliasing": {"msaa": 4, "post": "fxaa", "fxaa_subpixel": 0.25})");
+        CONJURE_REQUIRE_OK(parsed);
+        const anti_aliasing_config expected = {4, post_anti_aliasing_choice::FXAA, 0.25f};
+
+        SUBCASE("interactive") {
+            engine_config interactive = engine_config::defaults();
+            parsed.value().apply_to(interactive);
+            CHECK(interactive.rendering.antiAliasing == expected);
+        }
+        SUBCASE("headless") {
+            // Headless keeps its null devices and disabled rendering, but a headless run that turns rendering on
+            // renders with the project's anti-aliasing.
+            engine_config headless = engine_config::headless_defaults();
+            parsed.value().apply_to(headless);
+            CHECK(headless.rendering.antiAliasing == expected);
+            CHECK_FALSE(headless.rendering.enabled);
+            CHECK(headless.rendering.backend == rhi_backend_choice::NULL_DEVICE);
+        }
+        SUBCASE("a project without the key puts back the defaults") {
+            const core::result<project> bare = parse_rendering(R"("enabled": true)");
+            CONJURE_REQUIRE_OK(bare);
+            engine_config config = engine_config::headless_defaults();
+            config.rendering.antiAliasing = expected;
+            bare.value().apply_to(config);
+            CHECK(config.rendering.antiAliasing == anti_aliasing_config{});
+        }
     }
 }

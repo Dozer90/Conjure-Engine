@@ -7,6 +7,8 @@
 
 #include "conjure/core/clock.h"
 #include "conjure/core/log.h"
+#include "conjure/core/math.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/types.h"
 #include "conjure/core/vfs/native_file_system.h"
@@ -25,6 +27,13 @@
 #include "conjure/scene/scene_serializer.h"
 #include "engine/executable_path.h"
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/renderer/render_scene.h"
+    #include "conjure/renderer/render_settings.h"
+    #include "conjure/renderer/render_target.h"
+    #include "conjure/renderer/renderer.h"
+#endif
+
 #include <cmath>
 #include <filesystem>
 #include <limits>
@@ -35,7 +44,8 @@
 #include <vector>
 
 // application.h (docs/design/06_engine_loop.md 4.2, R13): the state machine, the simulation modes, the
-// step variants, quit codes, the main-thread queue, the injected clock and the kept startup-scene failure.
+// step variants, quit codes, the main-thread queue, the injected clock, the kept startup-scene failure and the
+// anti-aliasing a project starts the renderer with and apply_anti_aliasing changes (anti-aliasing design 3.5).
 
 using namespace conjure;
 using namespace conjure::engine;
@@ -75,6 +85,34 @@ namespace {
         desc.project = std::move(loaded);
         return desc;
     }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    /// <summary>
+    /// The renderer of a running application; REQUIREs one.
+    /// </summary>
+    [[nodiscard]] renderer::renderer &running_renderer(application &app) {
+        REQUIRE(app.context().renderer != nullptr);
+        return *app.context().renderer;
+    }
+
+    /// <summary>
+    /// Steps one frame that renders one view into a 32 x 32 target (headless there is no swapchain, so a scene
+    /// camera draws nowhere and render_stats::msaaSampleCount would stay 1), then destroys the target.
+    /// </summary>
+    void step_one_view(application &app) {
+        renderer::renderer &instance = running_renderer(app);
+        renderer::render_target_desc targetDesc = {};
+        targetDesc.size = math::uvec2(32, 32);
+        const core::result<renderer::render_target_id> target = instance.create_render_target(targetDesc);
+        CONJURE_REQUIRE_OK(target);
+        renderer::render_view view = {};
+        view.target = target.value();
+        instance.submit_view(view);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(instance.stats().viewsRendered == 1);
+        instance.destroy_render_target(target.value());
+    }
+#endif
 }
 
 TEST_SUITE("engine/application") {
@@ -559,5 +597,103 @@ TEST_SUITE("engine/application") {
             "probe.shutdown", "probe.destroyed"
         };
         CHECK(log == expected);
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("application - a project's rendering.anti_aliasing is the renderer's from startup") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        temp_directory directory("engine_application_anti_aliasing");
+        project loaded = engine_test::write_project(
+          directory.path(),
+          "anti_aliased",
+          {},
+          R"("rendering": {"anti_aliasing": {"msaa": 4, "post": "fxaa", "fxaa_subpixel": 0.5}})"
+        );
+        application_desc desc = project_desc(std::move(loaded), false);
+        engine_test::enable_null_rendering(desc.config);
+        application app(std::move(desc));
+        CONJURE_REQUIRE_OK(app.initialise());
+
+        // renderer_desc::antiAliasing came from the project, so the first frame needs no set_anti_aliasing.
+        const renderer::anti_aliasing_settings &settings = running_renderer(app).anti_aliasing();
+        CHECK(settings.msaaSampleCount == 4);
+        CHECK(settings.post == renderer::post_anti_aliasing::FXAA);
+        CHECK(settings.fxaaSubpixel == 0.5f);
+        step_one_view(app);
+        CHECK(running_renderer(app).stats().msaaSampleCount == 4);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        app.shutdown();
+    }
+
+    TEST_CASE("application - apply_anti_aliasing reaches the renderer from the next frame and the configuration") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        engine_config config = engine_test::inline_config();
+        engine_test::enable_null_rendering(config);
+        application app(engine_test::make_desc(config));
+
+        SUBCASE("while running") {
+            CONJURE_REQUIRE_OK(app.initialise());
+            step_one_view(app);
+            CHECK(running_renderer(app).stats().msaaSampleCount == 1);
+
+            const anti_aliasing_config twoSamples = {2, post_anti_aliasing_choice::NONE, 0.75f};
+            app.apply_anti_aliasing(twoSamples);
+            CHECK(app.desc().config.rendering.antiAliasing == twoSamples);
+            CHECK(app.context().config->rendering.antiAliasing == twoSamples);
+            CHECK(running_renderer(app).anti_aliasing().msaaSampleCount == 2);
+            step_one_view(app);
+            CHECK(running_renderer(app).stats().msaaSampleCount == 2);
+
+            // A script's change is replaced, as the editor's play.stop needs.
+            renderer::anti_aliasing_settings scripted = {};
+            scripted.msaaSampleCount = 8;
+            scripted.post = renderer::post_anti_aliasing::FXAA;
+            running_renderer(app).set_anti_aliasing(scripted);
+            app.apply_anti_aliasing(anti_aliasing_config{});
+            CHECK(running_renderer(app).anti_aliasing() == renderer::anti_aliasing_settings{});
+            step_one_view(app);
+            CHECK(running_renderer(app).stats().msaaSampleCount == 1);
+            CHECK(logs.count(core::log_level::WARN) == 0);
+        }
+        SUBCASE("a value out of range is sanitised by the renderer and kept as given by the configuration") {
+            CONJURE_REQUIRE_OK(app.initialise());
+            const anti_aliasing_config odd = {3, post_anti_aliasing_choice::FXAA, 2.0f};
+            app.apply_anti_aliasing(odd);
+            CHECK(app.desc().config.rendering.antiAliasing == odd);
+            const renderer::anti_aliasing_settings &settings = running_renderer(app).anti_aliasing();
+            CHECK(settings.msaaSampleCount == 2);
+            CHECK(settings.post == renderer::post_anti_aliasing::FXAA);
+            CHECK(settings.fxaaSubpixel == 1.0f);
+            CHECK(logs.count(core::log_level::WARN) == 1);
+        }
+        SUBCASE("before initialise the value is what the renderer is created with") {
+            const anti_aliasing_config eightSamples = {8, post_anti_aliasing_choice::NONE, 0.25f};
+            app.apply_anti_aliasing(eightSamples);
+            CONJURE_REQUIRE_OK(app.initialise());
+            CHECK(running_renderer(app).anti_aliasing().msaaSampleCount == 8);
+            CHECK(running_renderer(app).anti_aliasing().fxaaSubpixel == 0.25f);
+            step_one_view(app);
+            CHECK(running_renderer(app).stats().msaaSampleCount == 8);
+        }
+        app.shutdown();
+    }
+#endif
+
+    TEST_CASE("application - apply_anti_aliasing without a renderer changes the configuration only") {
+        // Rendering disabled (the headless default): there is no renderer to tell, and the call must not need one.
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        REQUIRE(app.context().renderer == nullptr);
+        const anti_aliasing_config fourSamples = {4, post_anti_aliasing_choice::FXAA, 0.5f};
+        app.apply_anti_aliasing(fourSamples);
+        CHECK(app.desc().config.rendering.antiAliasing == fourSamples);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        app.shutdown();
+
+        // After shutdown, too: the next start reads it from the configuration.
+        app.apply_anti_aliasing(anti_aliasing_config{});
+        CHECK(app.desc().config.rendering.antiAliasing == anti_aliasing_config{});
     }
 }

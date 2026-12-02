@@ -5,7 +5,7 @@ Feeds small native_api.inl texts to parse_entries() and C types to cs_type() and
 read, commented entries are ignored (also when one comment kind holds the other's marker), an entry the generator
 cannot read fails the run instead of vanishing from the table, 'const' is dropped only as a word, and an entry of a
 core group appended after the bindings marker is a bindings entry (the real table holds entity_get_tag_text
-after the marker and ends with render_resolve_settings).
+after the marker and ends with rendering_supported_msaa_sample_counts).
 Feeds small native_api.h texts to parse_records() and asserts that every conjure_* struct and enumeration is read as
 normalised lines (padding members included, default member initialisers and comments left out), that a member,
 enumerator, alignment or managed-callback change changes the layout hash while a cosmetic one does not (sweep F445),
@@ -117,15 +117,16 @@ def core_group_entry_after_marker_is_bindings(generator) -> None:
 def real_table_holds_tag_text_after_marker(generator) -> None:
     inl_text = generator.DEFAULT_INL.read_text(encoding="utf-8")
     entries, core_count = generator.parse_entries(inl_text)
-    # Version 2 appended entity_get_tag_text; version 3 appended entity_spawn, the four camera entries and
-    # render_resolve_settings after it.
-    tag_text = entries[-7]
+    # Version 2 appended entity_get_tag_text; version 3 appended entity_spawn, the four camera entries,
+    # render_resolve_settings and the three rendering entries after it.
+    tag_text = entries[-10]
     assert tag_text.c_name == "entity_get_tag_text", tag_text.c_name
     assert tag_text.index >= core_count, (tag_text.index, core_count)
     assert tag_text.signature == "int32_t (uint64_t entity, char *utf8, int32_t capacity)", tag_text.signature
     parameters = [generator.cs_type(kind) for kind, _ in tag_text.parameters()]
     assert parameters == ["ulong", "byte*", "int"], parameters
-    assert entries[-1].c_name == "render_resolve_settings", entries[-1].c_name
+    assert entries[-4].c_name == "render_resolve_settings", entries[-4].c_name
+    assert entries[-1].c_name == "rendering_supported_msaa_sample_counts", entries[-1].c_name
 
 
 def const_removed_as_word(generator) -> None:

@@ -2,6 +2,7 @@
 
 #include "engine/engine_services.h"
 
+#include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_subsystem.h"
 
 #include "conjure/core/platform_detect.h"
@@ -42,6 +43,8 @@
 //     the environment and the debug draw buffer (debug text expanded against the main camera's view: the window's
 //     framebuffer height, 720 pixels while that is 0, and its monitor's UI scale) into the write render_scene the
 //     frame loop obtained from begin_extract().
+// The renderer starts with the project's anti-aliasing (engine_config::rendering.antiAliasing, through
+// to_render_anti_aliasing into renderer_desc::antiAliasing); application::apply_anti_aliasing changes it later.
 // The editor (engine_config::editor) owns its window: no scene camera is presented to the swapchain, where its
 // picture would sit behind the panels (04_editor.md 3.10), and the back buffer is cleared every frame
 // (04_editor.md 3.14, code sweep F374). The runtime presents its cameras and clears nothing, as before.
@@ -174,6 +177,14 @@ namespace conjure::engine {
             void handle_asset_event(const assets::asset_event &event);
             void sync(ecs::system_context &context);
     };
+
+    /// <summary>
+    /// The renderer's form of the engine's anti-aliasing setting, field by field (msaa to msaaSampleCount, post to
+    /// the renderer's enum of the same order, fxaaSubpixel as it is). Nothing is checked or clamped here: the
+    /// renderer sanitises what it is given (renderer::sanitise of anti_aliasing_settings), and a post choice outside
+    /// the enum is passed on as its number, which the renderer reads as NONE.
+    /// </summary>
+    [[nodiscard]] renderer::anti_aliasing_settings to_render_anti_aliasing(const anti_aliasing_config &config) noexcept;
 
     /// <summary>
     /// Runs the body of engine.render_extract outside the scheduler, into a render_scene of the caller's, through a

@@ -1,36 +1,41 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/assert_capture.h"
 #include "bindings_test_support.h"
 
 #include "conjure/bindings/bindings_error.h"
+#include "conjure/bindings/call_counters.h"
 #include "conjure/bindings/native_api_entries.h"
+#include "conjure/core/jobs/dedicated_thread.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/types.h"
 #include "conjure/scripting/native_api.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-    #include "conjure/testing/assert_capture.h"
+    #include "conjure/testing/headless_engine.h"
 
-    #include "conjure/bindings/call_counters.h"
-    #include "conjure/core/jobs/dedicated_thread.h"
+    #include "conjure/core/math.h"
     #include "conjure/core/reflect/type_info.h"
     #include "conjure/core/reflect/type_registry.h"
     #include "conjure/core/uuid.h"
     #include "conjure/renderer/components.h"
     #include "conjure/renderer/render_settings.h"
+    #include "conjure/renderer/render_target.h"
+    #include "conjure/renderer/renderer.h"
     #include "conjure/scene/components.h"
     #include "conjure/scene/scene.h"
     #include "engine/subsystems/renderer_components.h"
-
-    #include <stop_token>
-    #include <string_view>
 #endif
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <limits>
 #include <span>
+#include <stop_token>
+#include <string_view>
 
 // render_* (wave 3 GAP-RENDER-SETTINGS 3.5, 8): render_resolve_settings resolves the project defaults, the scene's
 // render_settings winners per group and a camera's post_process groups and postProcess switch into one
@@ -39,6 +44,11 @@
 // anti-aliasing group's). Every refusal leaves both outputs as they were, NOT_SUPPORTED without the project defaults
 // included. No configuration builds the bindings without the renderer today (the engine needs rhi), so the case of
 // the -NOT_SUPPORTED body of such a build is compiled and run nowhere yet.
+//
+// rendering_* (wave 3 anti-aliasing 3.6, 8): get, set and supported_msaa_sample_counts without a renderer (one
+// sample, the defaults, a set that validates and has no effect: decision 14), every refused field, null pointers and
+// calls off the main thread, and the renderer of a headless engine on the null device taking a set value into its
+// next frame.
 
 using namespace conjure;
 using namespace conjure::bindings;
@@ -48,6 +58,7 @@ using namespace bindings_test;
 namespace {
 
     constexpr int32_t NOT_SUPPORTED = to_status(bindings_error::NOT_SUPPORTED);
+    constexpr int32_t INVALID_ARGUMENT = to_status(bindings_error::INVALID_ARGUMENT);
     // What a refusal must leave in the outputs: the image bytes and the sources word the caller seeded.
     constexpr std::byte SENTINEL_BYTE = std::byte{0x5A};
     constexpr u32 SENTINEL_SOURCES = 0xA5A5A5A5u;
@@ -65,9 +76,87 @@ namespace {
         CHECK(sources == SENTINEL_SOURCES);
     }
 
+    // What get must overwrite: every byte of the record, padding included.
+    constexpr u8 RECORD_SENTINEL = 0xA5;
+
+    /// <summary>
+    /// A record of the given values, its padding zero.
+    /// </summary>
+    [[nodiscard]] conjure_anti_aliasing anti_aliasing(u32 sampleCount, u8 post, float fxaaSubpixel) noexcept {
+        conjure_anti_aliasing record = {};
+        record.msaa_sample_count = sampleCount;
+        record.post = post;
+        record.fxaa_subpixel = fxaaSubpixel;
+        return record;
+    }
+
+    /// <summary>
+    /// What one rendering_get_anti_aliasing call returned and wrote over a record of sentinel bytes.
+    /// </summary>
+    struct anti_aliasing_reading {
+        int32_t status = 0;
+        conjure_anti_aliasing record = {};
+    };
+
+    [[nodiscard]] anti_aliasing_reading read_anti_aliasing(conjure_native_api &api) {
+        anti_aliasing_reading result = {};
+        std::memset(&result.record, RECORD_SENTINEL, sizeof(result.record));
+        result.status = api.rendering_get_anti_aliasing(&result.record);
+        return result;
+    }
+
+    /// <summary>
+    /// Checks a reading is a success holding the values, its padding written as zero.
+    /// </summary>
+    void check_reading(const anti_aliasing_reading &reading, u32 sampleCount, u8 post, float fxaaSubpixel) {
+        CHECK(reading.status == 0);
+        CHECK(reading.record.msaa_sample_count == sampleCount);
+        CHECK(reading.record.post == post);
+        CHECK(reading.record.fxaa_subpixel == fxaaSubpixel);
+        CHECK(reading.record.pad[0] == 0);
+        CHECK(reading.record.pad[1] == 0);
+        CHECK(reading.record.pad[2] == 0);
+    }
+
+    /// <summary>
+    /// A record rendering_set_anti_aliasing must refuse and the detail its last error names.
+    /// </summary>
+    struct refused_value {
+        const char *what = "";
+        conjure_anti_aliasing value = {};
+        std::string_view message = {};
+    };
+
+    constexpr std::string_view SET_COUNT_MESSAGE =
+      "rendering_set_anti_aliasing: msaa_sample_count must be 1, 2, 4 or 8";
+    constexpr std::string_view SET_POST_MESSAGE = "rendering_set_anti_aliasing: post must be 0 (none) or 1 (FXAA)";
+    constexpr std::string_view SET_SUBPIXEL_MESSAGE =
+      "rendering_set_anti_aliasing: fxaa_subpixel must be a finite number in [0, 1]";
+
+    /// <summary>
+    /// Every kind of bad field, each with the other fields valid.
+    /// </summary>
+    [[nodiscard]] std::array<refused_value, 12> refused_values() noexcept {
+        constexpr float NOT_A_NUMBER = std::numeric_limits<float>::quiet_NaN();
+        constexpr float INFINITE_VALUE = std::numeric_limits<float>::infinity();
+        return {{
+            {"count 0", anti_aliasing(0, 0, 0.75f), SET_COUNT_MESSAGE},
+            {"count 3", anti_aliasing(3, 0, 0.75f), SET_COUNT_MESSAGE},
+            {"count 16", anti_aliasing(16, 1, 0.75f), SET_COUNT_MESSAGE},
+            {"count 0xFFFFFFFF (-1 from C#)", anti_aliasing(0xFFFFFFFFu, 0, 0.75f), SET_COUNT_MESSAGE},
+            {"post 2", anti_aliasing(4, 2, 0.75f), SET_POST_MESSAGE},
+            {"post 255", anti_aliasing(4, 255, 0.75f), SET_POST_MESSAGE},
+            {"sub-pixel below 0", anti_aliasing(4, 1, -0.01f), SET_SUBPIXEL_MESSAGE},
+            {"sub-pixel above 1", anti_aliasing(4, 1, 1.01f), SET_SUBPIXEL_MESSAGE},
+            {"sub-pixel NaN", anti_aliasing(4, 1, NOT_A_NUMBER), SET_SUBPIXEL_MESSAGE},
+            {"sub-pixel infinity", anti_aliasing(4, 1, INFINITE_VALUE), SET_SUBPIXEL_MESSAGE},
+            {"sub-pixel minus infinity", anti_aliasing(4, 1, -INFINITE_VALUE), SET_SUBPIXEL_MESSAGE},
+            {"two bad fields name the first", anti_aliasing(5, 9, 2.0f), SET_COUNT_MESSAGE},
+        }};
+    }
+
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     constexpr u32 RESERVED_AA_BITS = (3u << 6) | (1u << 12);
-    constexpr int32_t INVALID_ARGUMENT = to_status(bindings_error::INVALID_ARGUMENT);
     constexpr u32 POST_PROCESS_DISABLED = 1u << 8;
     constexpr u32 POST_PROCESS_AMBIGUOUS = 1u << 9;
     constexpr u32 SHADOWS_AMBIGUOUS = 1u << 10;
@@ -589,4 +678,153 @@ TEST_SUITE("bindings/render_bindings") {
         check_untouched(image, sources);
 #endif
     }
+
+    TEST_CASE("rendering_get_anti_aliasing - without a renderer it reports the defaults with zero padding") {
+        // Decision 14: with nothing rendering there is no active setting, so the defaults are what is in effect.
+        bare_fixture fixture = {};
+        REQUIRE(fixture.context.renderer == nullptr);
+        clear_last_error();
+        const anti_aliasing_reading reading = read_anti_aliasing(fixture.api());
+        check_reading(reading, 1, 0, 0.75f);
+        CHECK(call_count(native_function_id::rendering_get_anti_aliasing) == 1);
+        CHECK(last_error_code() == bindings_error::NONE);
+    }
+
+    TEST_CASE("rendering_supported_msaa_sample_counts - without a renderer it is one sample") {
+        bare_fixture fixture = {};
+        clear_last_error();
+        CHECK(fixture.api().rendering_supported_msaa_sample_counts() == 1u);
+        CHECK(call_count(native_function_id::rendering_supported_msaa_sample_counts) == 1);
+        CHECK(last_error_code() == bindings_error::NONE);
+    }
+
+    TEST_CASE("rendering_set_anti_aliasing - without a renderer a valid value succeeds with no effect") {
+        bare_fixture fixture = {};
+        clear_last_error();
+        conjure_anti_aliasing padded = anti_aliasing(2, 1, 0.5f);
+        padded.pad[0] = 0xFF;
+        padded.pad[2] = 0x01;
+        const std::array<conjure_anti_aliasing, 6> accepted = {
+          anti_aliasing(1, 0, 0.75f), anti_aliasing(2, 1, 0.0f), anti_aliasing(4, 0, 1.0f),
+          anti_aliasing(8, 1, 0.3f), anti_aliasing(4, 1, -0.0f), padded,
+        };
+        for (usize index = 0; index < accepted.size(); ++index) {
+            CAPTURE(index);
+            CHECK(fixture.api().rendering_set_anti_aliasing(&accepted[index]) == 0);
+            CHECK(last_error_code() == bindings_error::NONE);
+            check_reading(read_anti_aliasing(fixture.api()), 1, 0, 0.75f);
+        }
+    }
+
+    TEST_CASE("rendering_set_anti_aliasing - each invalid field is INVALID_ARGUMENT naming the field") {
+        bare_fixture fixture = {};
+        for (const refused_value &entry : refused_values()) {
+            CAPTURE(entry.what);
+            clear_last_error();
+            CHECK(fixture.api().rendering_set_anti_aliasing(&entry.value) == INVALID_ARGUMENT);
+            CHECK(last_error_code() == bindings_error::INVALID_ARGUMENT);
+            CHECK(last_error_message() == entry.message);
+        }
+    }
+
+    TEST_CASE("rendering_* - a null record is INVALID_ARGUMENT") {
+        bare_fixture fixture = {};
+        CHECK(fixture.api().rendering_get_anti_aliasing(nullptr) == INVALID_ARGUMENT);
+        CHECK(last_error_message() == "rendering_get_anti_aliasing: null output");
+        CHECK(fixture.api().rendering_set_anti_aliasing(nullptr) == INVALID_ARGUMENT);
+        CHECK(last_error_message() == "rendering_set_anti_aliasing: null value");
+        clear_last_error();
+    }
+
+    TEST_CASE("rendering_* - off the main thread get and set answer WRONG_THREAD and supported one sample") {
+        bare_fixture fixture = {};
+        clear_last_error();
+        conjure_native_api &api = fixture.api();
+        const conjure_anti_aliasing value = anti_aliasing(4, 1, 0.5f);
+        conjure_anti_aliasing written = anti_aliasing(2, 0, 0.25f);
+        int32_t getStatus = 0;
+        int32_t setStatus = 0;
+        uint32_t supported = 0;
+        {
+            // The guard asserts and logs, then answers itself; only the assert depends on the build.
+#if CONJURE_ASSERTS_ENABLED
+            expect_assert guard = {};
+#endif
+            core::jobs::dedicated_thread caller(
+              "rendering-off-main",
+              [&api, &value, &written, &getStatus, &setStatus, &supported](std::stop_token) {
+                  getStatus = api.rendering_get_anti_aliasing(&written);
+                  setStatus = api.rendering_set_anti_aliasing(&value);
+                  supported = api.rendering_supported_msaa_sample_counts();
+              }
+            );
+            caller.join();
+#if CONJURE_ASSERTS_ENABLED
+            CHECK(guard.count() == 3);
+#endif
+        }
+        CHECK(getStatus == to_status(bindings_error::WRONG_THREAD));
+        CHECK(setStatus == to_status(bindings_error::WRONG_THREAD));
+        CHECK(supported == 1u);
+        // Nothing was written, and the last-error buffer belongs to the main thread.
+        CHECK(written.msaa_sample_count == 2);
+        CHECK(written.fxaa_subpixel == 0.25f);
+        CHECK(last_error_code() == bindings_error::NONE);
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("rendering_* - an engine's renderer takes a set value into its next frame and get reports it") {
+        headless_engine_options options = {};
+        options.jobThreadCount = 0;
+        options.enablePhysics = false;
+        options.enableAudio = false;
+        headless_engine engine(options);
+        // The renderer needs the shader index conjure_shaders writes, which every build with the renderer has: a
+        // renderer that did not start is a failure, never a silent pass.
+        REQUIRE(engine.renderer_enabled());
+        renderer::renderer &instance = *engine.context().renderer;
+        // The table as the bindings subsystem fills it: the engine context's renderer, copied by from().
+        conjure_native_api api = scripting::make_native_api(nullptr);
+        const binding_context context = binding_context::from(engine.context());
+        REQUIRE(context.renderer == &instance);
+        CONJURE_REQUIRE_OK(fill_native_table(api, context));
+
+        // The null device reports every count; the entry is the renderer's mask, bit 1 included.
+        CHECK(api.rendering_supported_msaa_sample_counts() == instance.supported_msaa_sample_counts());
+        CHECK(api.rendering_supported_msaa_sample_counts() == (1u | 2u | 4u | 8u));
+        check_reading(read_anti_aliasing(api), 1, 0, 0.75f);
+
+        const conjure_anti_aliasing value = anti_aliasing(4, 1, 0.5f);
+        REQUIRE(api.rendering_set_anti_aliasing(&value) == 0);
+        CHECK(instance.anti_aliasing().msaaSampleCount == 4);
+        CHECK(instance.anti_aliasing().post == renderer::post_anti_aliasing::FXAA);
+        CHECK(instance.anti_aliasing().fxaaSubpixel == 0.5f);
+        check_reading(read_anti_aliasing(api), 4, 1, 0.5f);
+
+        // A refused value changes nothing. One of each refused field, without a loop: CAPTURE and SUBCASE keep doctest
+        // storage alive past the engine, which its memory check would count as a leak.
+        const conjure_anti_aliasing badCount = anti_aliasing(3, 0, 0.75f);
+        const conjure_anti_aliasing badPost = anti_aliasing(2, 2, 0.75f);
+        const conjure_anti_aliasing badSubpixel = anti_aliasing(2, 0, std::numeric_limits<float>::quiet_NaN());
+        CHECK(api.rendering_set_anti_aliasing(&badCount) == INVALID_ARGUMENT);
+        CHECK(api.rendering_set_anti_aliasing(&badPost) == INVALID_ARGUMENT);
+        CHECK(api.rendering_set_anti_aliasing(&badSubpixel) == INVALID_ARGUMENT);
+        check_reading(read_anti_aliasing(api), 4, 1, 0.5f);
+        clear_last_error();
+
+        // The next frame renders with it (headless there is no swapchain: the view draws into a target).
+        renderer::render_target_desc targetDesc = {};
+        targetDesc.size = math::uvec2(32, 32);
+        const core::result<renderer::render_target_id> target = instance.create_render_target(targetDesc);
+        CONJURE_REQUIRE_OK(target);
+        renderer::render_view view = {};
+        view.target = target.value();
+        instance.submit_view(view);
+        engine.step_frames(1);
+        CHECK(instance.stats().viewsRendered == 1);
+        CHECK(instance.stats().msaaSampleCount == 4);
+        instance.destroy_render_target(target.value());
+        clear_active_context();
+    }
+#endif
 }

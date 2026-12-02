@@ -284,6 +284,16 @@ void application::set_time_scale(f32 timeScale) noexcept {
     mDesc.config.time.timeScale = sanitised;
 }
 
+void application::apply_anti_aliasing(const anti_aliasing_config &config) noexcept {
+    mDesc.config.rendering.antiAliasing = config;
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    if (mServices == nullptr || mServices->renderer == nullptr) {
+        return;
+    }
+    mServices->renderer->set_anti_aliasing(to_render_anti_aliasing(config));
+#endif
+}
+
 void application::set_simulation_mode(simulation_mode mode) noexcept {
     mSimulationMode = mode;
 }

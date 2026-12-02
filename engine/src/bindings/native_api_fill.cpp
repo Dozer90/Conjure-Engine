@@ -127,7 +127,9 @@ namespace {
         if (group == "asset") {
             return context.assets != nullptr;
         }
-        if (group == "diagnostics") {
+        if (group == "diagnostics" || group == "rendering") {
+            // diagnostics draws through an optional drawer; the rendering entries answer for a null renderer with one
+            // sample and the default anti-aliasing (anti-aliasing design decision 14).
             return true;
         }
         if (group == "modules") {
@@ -192,7 +194,8 @@ bool conjure::bindings::group_compiled(std::string_view group) noexcept {
         return CONJURE_BINDINGS_GROUP_COMPILED(camera) == 1;
     }
     return group == "transform" || group == "entity" || group == "scene" || group == "prefab" || group == "input"
-      || group == "asset" || group == "diagnostics" || group == "modules" || group == "render";
+      || group == "asset" || group == "diagnostics" || group == "modules" || group == "render"
+      || group == "rendering";
 }
 
 

@@ -35,15 +35,19 @@
     #include "conjure/physics/components.h"
 #endif
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/testing/headless_engine.h"
+
     #include "conjure/renderer/components.h"
     #include "conjure/renderer/render_scene.h"
     #include "conjure/renderer/render_settings.h"
+    #include "conjure/renderer/renderer.h"
     #include "engine/subsystems/renderer_components.h"
 #endif
 
 #include <cctype>
 #include <charconv>
 #include <cstddef>
+#include <filesystem>
 #include <format>
 #include <memory>
 #include <span>
@@ -117,6 +121,23 @@ namespace {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     constexpr std::string_view NATIVE_STRUCT_HASH_PROBE = "Conjure.TestScripts.NativeStructHashProbe";
     constexpr std::string_view MIRROR_DEFAULTS_PROBE = "Conjure.TestScripts.MirrorDefaultsProbe";
+    constexpr std::string_view RENDERING_PROBE = "Conjure.TestScripts.RenderingProbe";
+
+    /// <summary>
+    /// The headless_engine_options::addSubsystems hook: the scripting bindings, a user subsystem.
+    /// </summary>
+    void add_bindings(engine::application &application) {
+        application.add_subsystem(std::make_unique<scripting_bindings_subsystem>());
+    }
+
+    /// <summary>
+    /// Checks the RenderingProbe field 'field' records an ArgumentOutOfRangeException carrying 'nativeMessage'.
+    /// </summary>
+    void check_refused(const core::json::value &fields, std::string_view field, std::string_view nativeMessage) {
+        const std::string_view recorded = fields[field].as_string();
+        const std::string expected = std::format("ArgumentOutOfRangeException: {}", nativeMessage);
+        CHECK_MESSAGE(recorded.starts_with(expected), field, ": ", recorded);
+    }
 
     /// <summary>
     /// One "name=hash;" pair of NativeStructHashProbe: a registered struct name and the C# layout hash.
@@ -331,6 +352,12 @@ namespace {
         add("ManagedMemory", "HeapBytes", offsetof(conjure_managed_memory, heap_bytes));
         add("ManagedMemory", "Gen0Collections", offsetof(conjure_managed_memory, gen0_collections));
         add("ManagedMemory", "Gen2Collections", offsetof(conjure_managed_memory, gen2_collections));
+        add("AntiAliasingData", "MsaaSampleCount", offsetof(conjure_anti_aliasing, msaa_sample_count));
+        add("AntiAliasingData", "Post", offsetof(conjure_anti_aliasing, post));
+        add("AntiAliasingData", "Pad0", offsetof(conjure_anti_aliasing, pad) + 0);
+        add("AntiAliasingData", "Pad1", offsetof(conjure_anti_aliasing, pad) + 1);
+        add("AntiAliasingData", "Pad2", offsetof(conjure_anti_aliasing, pad) + 2);
+        add("AntiAliasingData", "FxaaSubpixel", offsetof(conjure_anti_aliasing, fxaa_subpixel));
         return text;
     }
 }
@@ -787,6 +814,79 @@ TEST_SUITE("bindings/bindings_managed") {
 #endif
     }
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE(
+      "bindings_managed - Rendering.AntiAliasing round-trips, refuses bad values and reports the counts [dotnet]" *
+      doctest::timeout(120)
+    ) {
+        // Wave 3 anti-aliasing 3.6, 8: the C# facade over rendering_get/set_anti_aliasing and
+        // rendering_supported_msaa_sample_counts, against an engine whose renderer runs on the null device (which
+        // reports every sample count). Each refusal maps INVALID_ARGUMENT to ArgumentOutOfRangeException and leaves
+        // the value as it was; -1 reaches native as a count far above 8 and is refused like any other.
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        const std::filesystem::path assembly = test_scripts_assembly();
+        REQUIRE(std::filesystem::is_regular_file(assembly));
+        headless_engine_options options = {};
+        options.jobThreadCount = 0;
+        options.enablePhysics = false;
+        options.enableAudio = false;
+        options.enableScripting = true;
+        options.gameAssembly = &assembly;
+        options.addSubsystems = &add_bindings;
+        headless_engine engine(options);
+        // Every build with the renderer has the shader index the null device needs: a renderer that did not start
+        // is a failure, never a silent pass.
+        REQUIRE(engine.renderer_enabled());
+        scripting::script_runtime *runtime = engine.context().scripting;
+        REQUIRE(runtime != nullptr);
+        REQUIRE(runtime->is_assembly_loaded());
+
+        const core::result<ecs::entity> probeEntity = engine.active_scene().create_entity(core::string_id("probe"));
+        CONJURE_REQUIRE_OK(probeEntity);
+        const core::result<core::json::document> noFields = core::json::document::parse("{}");
+        REQUIRE(noFields.has_value());
+        const scripting::script_entry_id probe = runtime->add_script(
+          probeEntity.value(),
+          scripting::script_name_hash(RENDERING_PROBE),
+          noFields.value().root()
+        );
+        REQUIRE(probe.is_valid());
+        engine.step_frames(2);
+        const core::result<core::json::document> collected = runtime->collect_entry_fields(probe);
+        REQUIRE(collected.has_value());
+        const core::json::value fields = collected.value().root();
+        CHECK(fields["Ran"].as_i64(-1) == 1);
+        CHECK(fields["Errors"].as_string() == "");
+
+        // "count,post,sub-pixel in thousandths": the defaults, then the value set, unchanged by every refusal.
+        constexpr std::string_view SET_VALUE = "4,1,500";
+        CHECK(fields["Initial"].as_string() == "1,0,750");
+        CHECK(fields["AfterSet"].as_string() == SET_VALUE);
+        constexpr std::string_view COUNT_MESSAGE =
+          "rendering_set_anti_aliasing: msaa_sample_count must be 1, 2, 4 or 8";
+        check_refused(fields, "CountThree", COUNT_MESSAGE);
+        CHECK(fields["AfterCountThree"].as_string() == SET_VALUE);
+        check_refused(fields, "NegativeCount", COUNT_MESSAGE);
+        CHECK(fields["AfterNegativeCount"].as_string() == SET_VALUE);
+        check_refused(fields, "PostOutsideEnum", "rendering_set_anti_aliasing: post must be 0 (none) or 1 (FXAA)");
+        CHECK(fields["AfterPostOutsideEnum"].as_string() == SET_VALUE);
+        check_refused(
+          fields,
+          "SubpixelNaN",
+          "rendering_set_anti_aliasing: fxaa_subpixel must be a finite number in [0, 1]"
+        );
+        CHECK(fields["AfterSubpixelNaN"].as_string() == SET_VALUE);
+        CHECK(fields["Supported"].as_i64(-1) == (1 | 2 | 4 | 8));
+
+        // The value C# set is the renderer's own, not a copy the facade keeps.
+        const renderer::anti_aliasing_settings &applied = engine.context().renderer->anti_aliasing();
+        CHECK(applied.msaaSampleCount == 4);
+        CHECK(applied.post == renderer::post_anti_aliasing::FXAA);
+        CHECK(applied.fxaaSubpixel == 0.5f);
+        CHECK(engine.logs().count(core::log_level::ERR) == 0);
+    }
+#endif
+
     TEST_CASE(
       "bindings_managed - RenderSettings.Resolve refuses a dead, null or non-camera entity and other threads "
       "[dotnet]" *
@@ -873,6 +973,7 @@ TEST_SUITE("bindings/bindings_managed") {
         CHECK(fixture.field_i64(probe, "SpawnComponent") == static_cast<i64>(sizeof(conjure_spawn_component)));
         CHECK(fixture.field_i64(probe, "SpawnDesc") == static_cast<i64>(sizeof(conjure_spawn_desc)));
         CHECK(fixture.field_i64(probe, "ManagedMemory") == static_cast<i64>(sizeof(conjure_managed_memory)));
+        CHECK(fixture.field_i64(probe, "AntiAliasingData") == static_cast<i64>(sizeof(conjure_anti_aliasing)));
         CHECK(fixture.field_i64(probe, "FrameBlock") == static_cast<i64>(sizeof(conjure_frame_block)));
         CHECK(fixture.field_i64(probe, "NativeFunctionCount") == static_cast<i64>(NATIVE_FUNCTION_COUNT));
         CHECK(fixture.field_i64(probe, "EntryCount") == static_cast<i64>(NATIVE_FUNCTION_COUNT));

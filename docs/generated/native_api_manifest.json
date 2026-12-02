@@ -1,7 +1,7 @@
 {
-  "hash": "0x161BA7C7D8DEE78A",
+  "hash": "0x3FDA2B359103D251",
   "version": 3,
-  "entryCount": 133,
+  "entryCount": 136,
   "coreEntryCount": 20,
   "entries": [
     {
@@ -2394,6 +2394,40 @@
         }
       ],
       "signature": "int32_t (uint64_t camera, void *outSettings, int32_t size, uint64_t layoutHash, uint32_t *outSources)"
+    },
+    {
+      "index": 133,
+      "group": "rendering",
+      "name": "get_anti_aliasing",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "conjure_anti_aliasing *",
+          "name": "out"
+        }
+      ],
+      "signature": "int32_t (conjure_anti_aliasing *out)"
+    },
+    {
+      "index": 134,
+      "group": "rendering",
+      "name": "set_anti_aliasing",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "const conjure_anti_aliasing *",
+          "name": "value"
+        }
+      ],
+      "signature": "int32_t (const conjure_anti_aliasing *value)"
+    },
+    {
+      "index": 135,
+      "group": "rendering",
+      "name": "supported_msaa_sample_counts",
+      "returns": "uint32_t",
+      "args": [],
+      "signature": "uint32_t (void)"
     }
   ],
   "records": [
@@ -2700,6 +2734,16 @@
         "uint64_t heap_bytes;",
         "uint32_t gen0_collections;",
         "uint32_t gen2_collections;"
+      ]
+    },
+    {
+      "name": "conjure_anti_aliasing",
+      "declaration": "struct conjure_anti_aliasing {",
+      "members": [
+        "uint32_t msaa_sample_count;",
+        "uint8_t post;",
+        "uint8_t pad[3];",
+        "float fxaa_subpixel;"
       ]
     },
     {

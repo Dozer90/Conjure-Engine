@@ -17,6 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
+| [`conjure_anti_aliasing`](native-api/conjure-anti-aliasing.md) | The anti-aliasing of every view the renderer draws, as <code>rendering_get_anti_aliasing</code> reports it and <code>rendering_set_anti_aliasing</code> takes it (<code><a href="../renderer/render-settings/anti-aliasing-settings.html">renderer::anti_aliasing_settings</a></code>, whose layout it shares: 12 bytes, post at 4, <code>fxaa_subpixel</code> at 8). <code>msaa_sample_count</code> is 1 (off), 2, 4 or 8; post is 0 (none) or 1 (<code>FXAA</code>); <code>fxaa_subpixel</code> is in [0, 1], 0 sharpest and 1 softest. The two filters are independent: either, both or neither can be on. pad is written as 0 and ignored when read. |
 | [`conjure_asset_info`](native-api/conjure-asset-info.md) |  |
 | [`conjure_chunk_view`](native-api/conjure-chunk-view.md) | Columns of one chunk inside a DOD query scope, valid until <code>query_end</code>. |
 | [`conjure_collision_record`](native-api/conjure-collision-record.md) |  |

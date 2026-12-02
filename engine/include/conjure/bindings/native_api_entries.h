@@ -16,8 +16,8 @@
 // The bindings-owned entries of the native table (docs/design/15_bindings.md 2.3, 3.1, B2, B3).
 //
 // Filtered X-macro (B2): CONJURE_BINDINGS_FOR_EACH_ENTRY(X) expands X(group, name, ret, (args)) for the
-// entries of the twelve bindings groups (transform, the hierarchy half of entity, scene, prefab, physics,
-// audio, input, asset, diagnostics, modules, camera, render; R26/R64) and nothing for the core entries of
+// entries of the thirteen bindings groups (transform, the hierarchy half of entity, scene, prefab, physics,
+// audio, input, asset, diagnostics, modules, camera, render, rendering; R26/R64) and nothing for the core entries of
 // scripting. It is the generated CONJURE_NATIVE_API_FOR_EACH_BINDINGS_ENTRY of native_api_hash.h, which the
 // generator cuts at the `// --- bindings (R26) ---` marker of native_api.inl, so a line added there without an
 // implementation here is a link error, never a null slot.
@@ -37,7 +37,7 @@
 #define CONJURE_BINDINGS_FOR_EACH_ENTRY(X) CONJURE_NATIVE_API_FOR_EACH_BINDINGS_ENTRY(X)
 
 /// <summary>
-/// 1 for the twelve bindings groups, 0 for the core groups (the entity group counts as owned: its five core
+/// 1 for the thirteen bindings groups, 0 for the core groups (the entity group counts as owned: its five core
 /// entries sit before the marker and are therefore absent from CONJURE_BINDINGS_FOR_EACH_ENTRY).
 /// </summary>
 #define CONJURE_BINDINGS_OWNS_GROUP(group) CONJURE_BINDINGS_OWNS_GROUP_##group
@@ -57,12 +57,15 @@
 #define CONJURE_BINDINGS_OWNS_GROUP_modules 1
 #define CONJURE_BINDINGS_OWNS_GROUP_camera 1
 #define CONJURE_BINDINGS_OWNS_GROUP_render 1
+#define CONJURE_BINDINGS_OWNS_GROUP_rendering 1
 
 /// <summary>
 /// 1 when the module behind a group is part of this build; the physics, audio and camera groups follow
-/// CONJURE_WITH_PHYSICS, _AUDIO and _RENDERER, every other group is always compiled in. The render group is
-/// compiled in without the renderer too: its entry then answers -NOT_SUPPORTED itself (entries_render.cpp).
-/// No configuration compiles the no-renderer branches of the camera and render groups today:
+/// CONJURE_WITH_PHYSICS, _AUDIO and _RENDERER, every other group is always compiled in. The render and rendering
+/// groups are compiled in without the renderer too (entries_render.cpp): the render entry then answers
+/// -NOT_SUPPORTED itself, and the rendering entries answer as they do without a renderer instance (one sample, the
+/// default anti-aliasing, a set that only validates). No configuration compiles the no-renderer branches of the
+/// camera, render and rendering groups today:
 /// CONJURE_WITH_RENDERER OFF also drops rhi, and with it the engine and the bindings
 /// (engine/src/rhi/CMakeLists.txt, engine/src/engine/CMakeLists.txt).
 /// </summary>
@@ -91,6 +94,7 @@
 #define CONJURE_BINDINGS_GROUP_COMPILED_diagnostics 1
 #define CONJURE_BINDINGS_GROUP_COMPILED_modules 1
 #define CONJURE_BINDINGS_GROUP_COMPILED_render 1
+#define CONJURE_BINDINGS_GROUP_COMPILED_rendering 1
 
 namespace conjure::core::jobs {
     class job_system;
@@ -161,7 +165,7 @@ namespace conjure::bindings {
     /// <summary>
     /// Number of groups the bindings own (R64).
     /// </summary>
-    inline constexpr u32 BINDINGS_GROUP_COUNT = 12;
+    inline constexpr u32 BINDINGS_GROUP_COUNT = 13;
 
     /// <summary>
     /// The real implementations, one per owned entry, with the exact ABI signature of native_api.inl.
@@ -223,7 +227,7 @@ namespace conjure::bindings {
         assets::asset_database *assetDatabase = nullptr;      // asset_path_of; null in cooked projects
         platform::input *input = nullptr;
         platform::window *window = nullptr;                   // cursor mode, clipboard, gamepad names
-        renderer::renderer *renderer = nullptr;
+        renderer::renderer *renderer = nullptr;               // rendering_*: null = no renderer (one sample, defaults)
         renderer::debug_draw *debugDraw = nullptr;            // diagnostics_draw_*; null = silent success
         engine::diagnostics::check_registry *checks = nullptr;
         const modules::module_registry *modules = nullptr;
@@ -245,8 +249,9 @@ namespace conjure::bindings {
     /// True when the group's real implementations have what they need in 'context' (the world and
     /// the scene manager for transform, entity, scene, prefab and camera; the physics world; the audio engine
     /// and the world; the input and the window; the asset manager; the module registry; the world for render,
-    /// whose entry answers NOT_SUPPORTED itself while renderDefaults is null); the diagnostics group is always
-    /// available. Unknown groups are never available.
+    /// whose entry answers NOT_SUPPORTED itself while renderDefaults is null); the diagnostics group and the
+    /// rendering group (whose entries answer for a null renderer themselves) are always available. Unknown groups
+    /// are never available.
     /// </summary>
     [[nodiscard]] CONJURE_API bool group_available(std::string_view group, const binding_context &context) noexcept;
 
