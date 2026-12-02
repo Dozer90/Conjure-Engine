@@ -101,8 +101,11 @@ struct render_view {
     math::vec3 cameraPosition = math::vec3(0.0f);
     math::urect viewport = {};                      // pixels inside the target
     render_target_id target = {};                   // invalid => swapchain
-    view_flags flags = view_flags::NONE;            // DRAW_DEBUG, NO_POST_PROCESS, SKIP_SHADOWS (enum class, R31)
+    view_flags flags = view_flags::NONE;            // DRAW_DEBUG, NO_POST_PROCESS, SKIP_SHADOWS, ISOLATED_SHADOWS,
+                                                    // KEEP_COVERAGE_ALPHA (enum class, R31)
     std::uint32_t layerMask = 0xFFFFFFFFu;
+    // As built, also: settingsOverride, debugMode, postProcess, ssao (the per-view settings) and
+    core::rgba8 background = {};                    // display colour where nothing drew (see below)
 };
 
 struct render_scene {
@@ -123,6 +126,15 @@ struct render_scene {
     void clear() noexcept;
 };
 ```
+
+As built (`render_scene.h`): `render_view::background` is what the view's final image shows where nothing drew (no
+geometry, sprite or debug line and no sky): a display colour, sRGB-encoded 8 bits per channel like a UI colour, whose
+alpha is not used. The tonemap pass composites it by the HDR coverage (3.8), linearised because the pass writes
+linear values that the `RGBA8_SRGB` LDR image encodes. An `RGBA8_UNORM` target stores display values (its blit
+encodes sRGB in the shader, 3.3 and 3.11), so the background reads back as the same bytes from an `RGBA8_SRGB` and
+from an `RGBA8_UNORM` target. `view_flags::KEEP_COVERAGE_ALPHA` (added for the editor's Scene panel, which draws a
+themed backdrop and grid under its picture) keeps the coverage as the final image's alpha and composites no
+background, so that image is transparent where nothing drew; every other view's image is opaque.
 
 `render_scene_pair` holds two scenes and is **owned by the renderer** (R8): `renderer::begin_extract()` clears
 the write slot and returns it as `render_scene &`, the engine's EXTRACT systems fill it, `end_extract()` swaps,
@@ -233,7 +245,11 @@ the cascade or tile frustum. Sorting uses `core::radix_sort_u64`.
 1. `begin_frame`: `swapchain::acquire()` (if present), `device.run_garbage_collection()`,
    `transient_pool.end_frame()`, open the frame command list, `gpu_uploader.flush()` (texture/mesh/
    material/environment uploads and IBL bakes queued since the previous frame, bounded to 64 MB of
-   payload per frame; the remainder waits), `timer_queries.resolve_previous()`. As built (code sweep F374): with
+   payload per frame; the remainder waits), `timer_queries.resolve_previous()`. As built, the timer ring
+   (`timer_ring`) holds `MAX_FRAMES_IN_FLIGHT` (4) frames and `begin_frame` resolves the queries of the frame four
+   frames back, the first frame by which none of that frame's command lists can still be in flight, so reading a
+   query never waits for the GPU and finds it ready; `render_stats::passTimings` and the GPU times of
+   `render_stats::views` are those of that frame (4.2). As built (code sweep F374): with
    a colour from `renderer::set_back_buffer_clear` the acquired back buffer is cleared to it right after the
    command list opens, before every view and the ImGui pass (the editor clears to its theme's panel colour,
    04_editor.md 3.14); the colour is display-referred and converted to the swapchain's encoding; unset, nothing
@@ -279,7 +295,7 @@ so casters behind the camera still cast. Layer masks are tested first.
 | `exposure_adapt` | COMP | `histogram`, `exposure_state` (imported, persistent) | `exposure_state` | one frame of latency, accepted |
 | `bloom_down[0..5]` | COMP | `hdr` / previous mip | `bloom_mip[N]` | 13-tap, Karis on mip 0, starts at half res |
 | `bloom_up[4..0]` | COMP | mip N+1, mip N | mip N | 3x3 tent, additive |
-| `tonemap` | GFX | `hdr`, `bloom_mip[0]`, `exposure_state` | `ldr` RGBA8_SRGB | operator by uniform; `NONE` = clamp |
+| `tonemap` | GFX | `hdr`, `bloom_mip[0]`, `exposure_state` | `ldr` RGBA8_SRGB | operator by uniform; `NONE` = clamp; composites `render_view::background` by the HDR coverage and writes alpha 1 (an opaque image), or with `KEEP_COVERAGE_ALPHA` writes the coverage as alpha and composites nothing (as built, 3.8) |
 | `screen_sprites` | GFX | sprite vertices | `ldr` | pixel-space ortho, y down |
 | `blit` | GFX | `ldr` | swapchain or `render_target` colour | culled when `ldr` is the target texture itself |
 
@@ -355,7 +371,16 @@ Histogram over log2 luminance in `[-10, +16]` EV, 16x16 groups with groupshared 
 mode writes `exposure` on the CPU and culls both passes. Bloom is threshold-free (Karis average kills
 fireflies), `bloomIntensity` default 0.04. `tonemap.hlsl`: `colour = hdr * exposure + bloom *
 intensity`, then `tonemap_aces` (Hill fit), `tonemap_reinhard_extended(whitePoint)`,
-`tonemap_agx(look)` or `NONE`, then sRGB OETF unless the target format is `_SRGB`. The three curves
+`tonemap_agx(look)` or `NONE`, then sRGB OETF unless the target format is `_SRGB`. As built, the pass writes
+linear values into an `RGBA8_SRGB` image (`ldr`, which is the target itself when the target is `RGBA8_SRGB` and a
+transient otherwise, or `ldr_scene` when FXAA filters into `ldr` afterwards) and the hardware applies the OETF on
+write; an `RGBA8_UNORM` target, which stores display values, gets them through the blit's `ENCODE_SRGB=1`
+permutation (3.11). The final image is opaque: the HDR alpha (0 where nothing drew, the
+blended coverage elsewhere, 1 under a solid surface or the sky) is the coverage by which the linearised
+`render_view::background` is added after the tonemap curve (`final = tonemapped + linear(background) * (1 -
+coverage)`), so the background is never exposed, bloomed or tonemapped, and alpha 1 is written. A view with
+`view_flags::KEEP_COVERAGE_ALPHA` writes the saturated coverage as alpha instead and adds no background (2.3). The
+three curves
 are pure functions in `tonemap.hlsli` restricted to `float`, `float3`, `float3x3`, `saturate`,
 `pow`, `exp2`, `log2`, `max`, `min`, `dot`, `mul`, `lerp`; `tests/renderer/hlsl_shim.h` maps those to
 glm so the same file compiles natively.
@@ -755,6 +780,11 @@ namespace conjure::renderer {
     // std::uint64_t uploadBytes;
     // core::small_vector<const char *, MAX_VIEWS * MAX_PASSES_PER_VIEW> passNames (executed, in order);
     // core::small_vector<pass_timing, 48> passTimings (name + GPU milliseconds, Development builds).
+    // As built: passTimings are read four frames back (the timer ring holds MAX_FRAMES_IN_FLIGHT = 4 frames,
+    // 3.1 step 1), so they and the GPU times of views (core::small_vector<view_stats, MAX_VIEWS>: each rendered
+    // view's target, draw calls and the GPU time of the passes timed into that target) describe that frame; a view
+    // loses its GPU time only to a pass of its own that went untimed. bool backBufferCleared reports the
+    // set_back_buffer_clear clear (3.1 step 1).
 
     class renderer {
         private:

@@ -126,7 +126,8 @@ every panel), ImGui's own menus (they would still look like ImGui), colours deri
 themes, and drawing the flame logo as a concave polygon (it has a hole; 3.16.6).
 
 **As built (phase 1, kit core).** The handbook page
-[Editor module: the widget kit](../handbook/modules/editor/widget-kit.md) has the details.
+[Editor: the widget kit](../handbook/editor/widget-kit.md) has the details; the public API is
+`docs/api/editor/widget-kit.md`.
 
 - **Library.** `conjure_editor_kit` as specified (`PUBLIC` `conjure::editor_core`, `PRIVATE` ImGui, whole-archived);
   `conjure_editor_ui` depends on it publicly. `editor_layer` owns the `kit_context` (before its `theme_applier`),
@@ -412,7 +413,9 @@ Ten type roles. Colour is always a separate token.
   the code ligatures in the three mono roles.
 - **Scale** = `fonts.size / 13 × uiScale × content_scale()`. `platform::window::content_scale()` exists; `uiScale` is
   a new member of `editor_settings.json` (percent, default 100). At `fonts.size` 13 the kit draws the mockup's sizes, so
-  body text becomes 12 px instead of today's 13; `docs/api/editor/themes.md` must say so.
+  body text becomes 12 px instead of today's 13; `docs/api/editor/fonts.md` must say so. (Corrected as built: see
+  "Correction to Scale" below. `content_scale()` is the framebuffer to window ratio, not the OS UI scale, so the OS
+  scale comes from the monitor under the window.)
 - **Weights.** `font_loader` looks for `<Family>-Medium` and `<Family>-SemiBold` next to `<Family>-Regular`. A missing
   weight falls back to Regular with one WARN, and the headers then lose their weight.
 - **Mono columns** are measured from the font's own advance, never hard-coded to the mockup's 6.9 px per character, so
@@ -420,7 +423,7 @@ Ten type roles. Colour is always a separate token.
 - Text origins are snapped to whole pixels.
 
 **As built (phase 1).** The typography is `engine/src/editor/kit/typography.{h,cpp}` with `text/`; the handbook page
-[Editor module: typography and code ligatures](../handbook/modules/editor/typography.md) has the details. Where the
+[Editor: the widget kit, typography](../handbook/editor/widget-kit.md#typography) has the details. Where the
 phase 0 memos or the build corrected this section, the build follows them:
 
 - **Sizes are CSS pixels per em,** as the mockup gives them. ImGui's size is the height from ascender to descender
@@ -431,12 +434,21 @@ phase 0 memos or the build corrected this section, the build follows them:
   for CAPTION, BADGE, MONO_SMALL and LOG, the font's own for the others); `draw` takes the top-left corner of the
   line box and centres the glyphs in it with half the leading above, as CSS does, then rounds the origin.
 - **Correction to Scale.** ImGui works in window coordinates and the renderer multiplies by the framebuffer scale, so
-  the content scale alone would double the size on a display whose framebuffer is larger than its window (macOS
-  Retina, Wayland). The scale is `fonts.size / 13 x uiScale x content_scale() / framebuffer scale`
-  (`editor_ui_scale`; a Windows display at 150 % gives 1.5, a Retina display 1), clamped to 0.25 to 6 (`kit_scale`,
-  shared with the tokens), and the framebuffer scale becomes ImGui's `RasterizerDensity`
-  (`editor_rasterizer_density`), so glyphs are rasterised finer instead. `uiScale` is an integer percentage from 50
-  to 300.
+  the OS UI scale alone would double the size on a display whose framebuffer is larger than its window (macOS
+  Retina, Wayland). And `platform::window::content_scale()` is not the OS UI scale: since code sweep F015 it is the
+  framebuffer to window ratio (1 on Windows and X11). The OS UI scale is the `contentScale` of the monitor under the
+  window's centre (`engine::monitor_ui_scale` over `window::monitors()`, `platform::monitor_info::contentScale`; the
+  primary monitor's when none contains the point). The UI scale is therefore
+  `editor_ui_scale = uiScale / 100 x monitor OS scale / editor_rasterizer_density`, computed by the pure
+  `ui::editor_ui_scale_for(uiScale, monitorScale, density)` (`theme_applier.h`; a scale or density that is not a
+  positive finite number counts as 1; headless both are 1). A Windows or X11 display at 150 % gives 1.5 (OS scale 1.5,
+  density 1); a Retina display gives 1 (OS scale 2, density 2), served by a finer raster instead of larger sizes. The
+  kit takes `fonts.size / 13 x editor_ui_scale`, clamped to 0.25 to 6 (`kit_scale`, shared by the tokens and the
+  typography), and the framebuffer scale becomes ImGui's `RasterizerDensity` (`editor_rasterizer_density`), so glyphs
+  are rasterised finer. `uiScale` is an integer percentage from 50 to 300 (`MIN_UI_SCALE`, `MAX_UI_SCALE`). The scale
+  is read again every frame (`editor_layer` calls `theme_applier::apply_style` in each ImGui frame and `load_fonts` at
+  each frame end), because Windows raises no event when a window moves to a monitor with another DPI: the next frame
+  follows the new monitor.
 - **A scale change re-applies the tokens (review fix).** `theme_applier::apply_style` keeps the `editor_ui_scale` it
   last applied and applies the theme again when it differs, so the `uiScale` setting and a window moved to a display
   with another content scale change the kit's tokens as well as its fonts. Before, only `load_fonts` noticed: the
@@ -959,7 +971,7 @@ All containers are RAII scope objects and cannot be copied.
 |---|---|
 | `panel_shell` | the body of every panel. Publishes the tab decoration (icon, badge, status dot, unsaved), adds header actions, wraps the content below its strips in a scrolling child, and offers `footer(start, end)`: 24 px, `CAPTION` in `faint` |
 | `toolbar_strip`, `toolbar_group` | strip sizes MAIN 40, SUB 32, TOOL 30. Groups are PLAIN or SEGMENTED (`sunken`, padding 2, gap 2, radius 1.2r). `spacer()` is flexible; `separator()` |
-| `property_grid`, `property_section`, `property_row` | section header 28: chevron, icon, title, then a trailing pin, checkbox or mono tag. Body padding 8 10 10, row gap 5. Row slots `[change 6][label 78][values...][pin 20]`, gap 6. `row_marks {changedByPlay, persisted, pinnable, pinned}` replaces `property_field_hooks`; `note()` adds an inline `CAPTION` note |
+| `property_grid`, `property_section`, `property_row` | section header 28: chevron, icon, title, then a trailing pin, checkbox or mono tag. Body padding 8 10 10, row gap 5. Row slots `[change 6][label 78][values...][pin 20]`, gap 6. `row_marks {changedByPlay, persisted, pinnable, pinned}` replaces `property_field_hooks`; `note()` adds an inline `CAPTION` note. As built, `property_row_props` holds `label`, `hint` (the row's tooltip), `marks`, `pinLabel`, `changeLabel`, `lines`, `readOnly`, `mixed` and `wrapLabel`: a label its slot would cut wraps between words onto lines of its own, the row as tall as its lines need (3.16.12, Project settings) |
 | `tree_view` | `ImGuiListClipper`, 22 px rows, indent 6 + 16 per depth, chevron, type icon, name, trailing badge, count or dot; selected row `accentSoft` with radius 4; drag and drop with an insert line; inline rename |
 | `list_view` | log rows (time, level, category, message columns) and history rows |
 | `table_view` | column template such as `150 170 1fr 150 26` with gap 10; header 24 in `faint`; rows 30; `line` rules; ImGui's resize and sort kept under kit header cells |
@@ -1000,7 +1012,10 @@ All containers are RAII scope objects and cannot be copied.
   `viewport_bar` holding a strip, so they include no ImGui (3.16.7).
 - **The tooltip** (`popups.h`, added with the migration, ahead of the other popups of phase 2): `tooltip(text)` shows
   a kit label (`CAPTION`, text) in ImGui's tooltip window while the pointer rests on the widget submitted last, also a
-  disabled one (`IsItemHovered(ForTooltip | AllowWhenDisabled)`: ImGui's delay and stationary rule); the window takes
+  disabled one (`IsItemHovered(ForTooltip | AllowWhenDisabled)`: ImGui's delay and stationary rule), never while a
+  mouse button is down or the item is held (ImGui's active item, by the pointer or by Space or Enter), nor where a
+  press left the pointer resting until it moves (`kit::tooltip_due`, `kit_context::tooltip_allowed`; the tooltip
+  ruling of 3.16.12); the window takes
   the popup fill (`head`), a `line2` border, `RADIUS_CONTROL` and padding `PAD_SEARCH` by 4 (`tooltip_size`).
   `show_tooltip(text)` shows one now. The old toolbar's hints survive the migration this way; every control of the
   toolbar has one, also while disabled.
@@ -1030,12 +1045,12 @@ All containers are RAII scope objects and cannot be copied.
 
 **As built (phase 1).** The parser (`icon_svg.cpp`) and the registry (`icons.cpp`) follow this section; the built-ins
 are the 31 icons of the list above in `kit/icons/<name>.svg`, embedded by `embed_builtin_icons.cmake`, and `check.tick`,
-the checkbox's tick (3.16.12), drawn in the same style and shown to the owner in the Widget gallery ([Editor module:
-icons](../handbook/modules/editor/icons.md) has the details). A mesh is what ImGui's own anti-aliased tessellation
-(`AddConcavePolyFilled`, `AddPolyline`) produces for the flattened icon in a scratch draw list, so a cached icon has
-ImGui's fringes. The cache is checked against the draw list's atlas coordinates (the white pixel and the baked line
-texture; a rebuilt atlas rebuilds the meshes in place) and dropped by `kit_context` when the scale changes. Paints are
-`currentColor` (the caller's token), a token (`var(--accent)`: snap.grid, search, entity.script, entity.prefab and
+the checkbox's tick (3.16.12), drawn in the same style and shown to the owner in the Widget gallery ([Editor: the widget
+kit, icons](../handbook/editor/widget-kit.md#icons) has the details). A mesh is what ImGui's own anti-aliased
+tessellation (`AddConcavePolyFilled`, `AddPolyline`) produces for the flattened icon in a scratch draw list, so a cached
+icon has ImGui's fringes. The cache is checked against the draw list's atlas coordinates (the white pixel and the baked
+line texture; a rebuilt atlas rebuilds the meshes in place) and dropped by `kit_context` when the scale changes. Paints
+are `currentColor` (the caller's token), a token (`var(--accent)`: snap.grid, search, entity.script, entity.prefab and
 component.script carry theirs) or a literal. `kit_icon_desc` arrives with the module records (phase 4); until then
 modules call `icon_registry::add`.
 
@@ -1325,8 +1340,10 @@ Tests live in `tests/editor/kit/test_<header>.cpp`, one per public header, with 
      (Cell (19) selected, play paused, four pins) and compares frame-record rectangles within 1 px at 1600 x 867.
      Fills and borders are compared as token names (which absorbs the adjusted palettes) and fonts as type roles; text
      is not compared.
-   - **Visual, nightly and at each owner checkpoint.** A CPU rasteriser of `ImDrawData` writes deterministic PNGs per
-     theme at 100 % and 150 %, kept as goldens in LFS under the tolerances of 08_testing.md. Per theme, a review
+   - **Visual, on every pull request and at each owner checkpoint.** A CPU rasteriser of `ImDrawData` writes
+     deterministic images per theme at 100 % and 150 %, kept as lossless JPEG XL goldens in an ordinary folder outside
+     LFS (`tests/editor/data/kit_golden/`) under the kit's own limits (3.16.12, "Phase 5 goldens and conformance";
+     the plan named PNG in LFS under the tolerances of 08_testing.md). Per theme, a review
      triptych puts the owner's mockup render ([`docs/assets/editor_mockup/`](../assets/editor_mockup/README.md),
      2000 x 1125, scaled to the artboard and cropped below the title row), the kit's render and a difference image
      with text regions masked side by side. It goes to the owner at each checkpoint (look before showing) and is not a
@@ -1398,7 +1415,7 @@ Each surface migrates whole, in its own commit with its tests updated, and then 
 | 2. Shell | Dock chrome (the path phase 0 chose), `panel_shell` and the `editor_panel` signature, menus, popups, modals, tooltips, the sweep test turned on. **Migrate:** workspace menus and dialogs, start screen. **Deliver:** the Persist pill's pinned list, a row selecting its entity and showing the Inspector (below) | 2.5k kit + 1.5k migrated + 2k |
 | 3. Default layout | Tree, property containers, all fields, table, list, overlay card, banner, picture. **Migrate:** hierarchy; inspector with property drawers (`row_marks` replace the hooks); Scene view (32 px options strip, stats and cursor chips, view-axes widget, play banner, selection outline, gizmo axis colours); Persist; console. **Deliver:** a pinned list row scrolling the inspector to its field and highlighting it (below). **Owner checkpoint:** triptychs of the default layout in six themes | 3k kit + 3k migrated + 2.5k |
 | 4. Remaining | Grid view, sparkline, progress, colour picker, gradient stops, ligatures in the active edit field. **Migrate:** Game, Project settings, assets (a table now; tiles when a thumbnail source exists), History, Profiler, AI session, Export, Theme editor (last). Module records and COMPAT; the include rule denies by default; the `support::` look helpers are deleted | 2k kit + 2k migrated + 2k |
-| 5. Proof and docs | Goldens, conformance in CI, budgets, catalogue descriptions, `docs/api/editor/kit/*`, the handbook page "Writing a kit widget", `themes.md` | 1k + data, 1k |
+| 5. Proof and docs | Goldens, conformance in CI, budgets, catalogue descriptions, `docs/api/editor/widget-kit.md`, the handbook page "Writing a kit widget", `docs/api/editor/themes.md` and `docs/api/editor/fonts.md` | 1k + data, 1k |
 | Post-MVP platform track | The integrated 32 px caption bar: borderless window, native hit-testing, caption buttons; Windows first. Until then the breadcrumb and the unsaved dot go into the OS window title | platform-sized |
 
 - **Totals:** about 14k lines of kit code, about 6.5k lines of panels rewritten (expected to end about 25 % shorter),
@@ -2158,7 +2175,10 @@ out as a data gap.
     the footer and the row's tooltip say "Frozen while playing" (4a drew every row disabled, 3.36 to 3.57:1);
   - a count reads as people read it, "1 agent, 2 connections", "1 undo command" (`display::noun_for`), never "(s)";
   - Project settings: rows and sections in sentence words (`display::field_title`: "Max fixed steps per frame"), the
-    row's tooltip naming the member ("time.max_fixed_steps_per_frame in project.json"); the apply note and a refused
+    row's tooltip naming the member ("time.max_fixed_steps_per_frame in project.json"); a unit symbol in a member's
+    name keeps its case ("Fixed Hz": `display::UNIT_SYMBOLS`, Hz, kHz, MHz and GHz); a label its slot would cut wraps
+    between words onto lines of its own (`kit::property_row_props::wrapLabel`, 3.16.5), the row as tall as it needs,
+    and the row's tooltip then names the member alone (before, it led with the cut label); the apply note and a refused
     edit's error wrap into whole lines; an empty section or list says "None" (Layers said "(none)", Extensions nothing);
   - Assets: Type and Status as names ("Material", "Audio clip", "Missing source"), not ids;
   - a colour swatch is HDR (no hex, unclamped) only where its field's limits reach past 0 to 1 or its value already does;
@@ -2250,16 +2270,25 @@ out as a data gap.
     section's title shows their names and summaries in its tooltip (no chrome at rest).
 
 - **Phase 5 goldens and conformance (decided; the owner may overrule):**
-  - kit goldens are lossless images in an ordinary folder, `tests/editor/data/kit_golden/`, outside git LFS until the
-    owner chooses LFS: PNG for now, since this branch forked before main pinned libjxl (561b2ac) and links none; they
-    become lossless JPEG XL once it does. They need no GPU, so CI runs them (label `kit_visual`, which the nightly GPU
-    jobs' `-L golden` cannot match), not nightly. They are stored as 8-bit RGB through zlib's best compression
-    (`kit_triptych.py --compact-references`, checked by `kit.goldens_compact`), about half of stb's PNG, and a gallery
+  - kit goldens are lossless JPEG XL, the repository's image standard, tagged sRGB
+    (`tests/editor/data/kit_golden/<name>/<variant>.jxl`), in an ordinary folder outside git LFS until the owner chooses
+    LFS. They are read with the renderer's decoder and written by update mode at effort 7
+    (`kit_test::REFERENCE_EFFORT`), so the cases that compare them compile with the renderer only, and
+    `editor.kit_labels` is registered with it. (On the branch they were PNG, since it forked before main pinned libjxl;
+    at the landing they became JPEG XL, and the compact PNG storage, `kit_triptych.py --compact-references` with its
+    CTest entry `kit.goldens_compact`, was removed.) The failure images, `actual.png` and `diff.png`, stay PNG so any
+    viewer opens them. They need no GPU, so pull-request CI runs them (label `kit_visual`, which the nightly GPU jobs'
+    `-L golden` cannot match) on its Windows legs, since their references were made with MSVC; not nightly. A gallery
     section is cropped to its content;
   - their limits are the kit's, not D11's GPU limits: 3/255 a channel, at most 64 pixels past it, none in an
     8-connected cluster above 8 pixels, a mean error over the colour channels of 0.25 at most (soft_raster gives the
     same bytes each run; D11 passed four missing 16 px icons). Update mode rewrites a reference whose pixels differ at
-    all, and a layout run leaves its render beside its text mask, the pair the triptych uses;
+    all (`bin/conjure_editor_tests -tc="*[kit_visual]*" --conjure-update-golden`, no other step), and a layout run
+    leaves its render beside its text mask, the pair the triptych uses. The `[kit_visual]` mockup case also leaves the
+    owner's six renders (`docs/assets/editor_mockup/<theme>.jxl`) decoded as `kit_golden/mockup/<theme>.png` in the
+    test output, and `kit_triptych.py --build-dir` reads them from there: the tool reads PNG alone, no longer a
+    committed reference, no longer decodes WebP through Windows Imaging Component, and no longer reports a render
+    that differs from the committed reference (the golden run that left the render compared it);
   - the fixture's console holds its six lines alone: the .NET runtime's warnings on play.start depended on the build;
   - the conformance suite is tagged `[kit_conformance]` in its cases' names, not matched by a pattern;
   - a golden masks with a fixed hatch what differs between runs or builds: each console line's local time, the status
@@ -2323,12 +2352,17 @@ out as a data gap.
     distances in m; the Doppler factor has no unit;
   - a tooltip shows on the pointer, or for the keyboard's focus only after a navigation key put it there and 1 s
     (`KEYBOARD_TOOLTIP_DELAY`), never where a closing popup put the focus or left the pointer resting; a widget that
-    shows its own asks `kit::tooltip_due`;
+    shows its own asks `kit::tooltip_due`. Nor does one show while a mouse button is down or the item is held (ImGui's
+    active item, by the pointer or by Space or Enter), nor where a press left the pointer resting until it moves (the
+    real-window v13 run: a held checkbox showed its tooltip after ImGui's delay);
   - the status bar's pins segment shows only while something is pinned; Save scene as's hint reads "A path under
     assets://, saved as a .scene.json file." (true with or without the suffix);
   - `kit_triptych.py` takes a mockup's top by its theme in both modes, and says why a render is too short for it;
   - Grid, Bounds and Physics are the Scene panel's own overlays, painted with the kit, never through the renderer's
-    debug draw (F519): no Game view, screenshot (the editor camera's too) or game shows them;
+    debug draw (F519): no Game view, screenshot (the editor camera's too) or game shows them. They stack in the options
+    strip's order: the Grid under the scene, then the bounds, then the colliders over them, so a collider as large as
+    its entity's bounds (a box collider on a sprite of its size) still shows where the two lines meet (the real-window
+    v13 run: the bounds were drawn last and hid it);
   - the grid lies behind the scene (a scene that fills the picture covers it): 2D on the XY plane, its step the least
     power of ten 12 px across, faded in to 36 px, every tenth line `gridMajor`; 3D on the ground, fading from 1.25 to 4
     times the target's distance from the eye, the finer lines within 50 cells; an orthographic 3D view fades from the
@@ -2343,6 +2377,12 @@ out as a data gap.
     real window's wider stats chip covered it), moved left at the picture's right edge; while playing, the marks end
     inside the play border;
   - the fixture frames the board at 100 % (`view.focus`, then `view.set_mode 2d`), as the mockup reads (it read 80 %).
+
+- **Facts recorded after the real-window v13 run (no ruling):**
+  - a click on an overlay scrollbar's track is ImGui's: the kit's overlay scrollbar is ImGui's `ScrollbarEx` on the
+    kit's strip, and `io.ConfigScrollbarScrollByPage` keeps ImGui's default, true, so a click pages towards the
+    pointer and Shift+click jumps to it. D28 leaves scrolling behaviour to ImGui and these rulings set nothing else
+    for it; a jump on a plain click would be the owner's call.
 
 ## 3.16.13 Risks
 

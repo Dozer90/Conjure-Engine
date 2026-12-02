@@ -23,6 +23,21 @@ Material version they come from; the build stops when another version is install
 Search is English only. Material's lunr language and segmenter files are not vendored, and the
 build stops when the search plugin asks for another language.
 
+Conjure's own assets
+--------------------
+These folders hold Conjure's own files, not vendored ones, and need no notice:
+
+brand/                               The logo masters and per-size icon drawings.
+diagrams/                            The module dependency graphs of the handbook.
+editor_mockup/                       The six renders of the approved editor mockup, one per built-in
+                                     theme, as lossless JPEG XL: the editor's visual target. The widget
+                                     kit's goldens decode them for the review triptych
+                                     (tools/kit_triptych.py). Its README.md describes the files and is
+                                     kept out of the site; the images are published.
+
+tools/tests/test_docs_site.py checks that every other file here is either one of Conjure's own
+files named in that test or a vendored file listed below.
+
 Third-party licences
 --------------------
 Every vendored file is registered in third_party/CMakeLists.txt and listed in

@@ -72,7 +72,14 @@ Six more followed on 2026-11-24, among them F778 (.NET 10), the first of effort 
 | `4134778` engine | F624, F623 |
 | `54395a9` scripting | F778, F776 |
 
-Still to do: 3 decisions of effort M and 17 of effort L. F130, F195 and F353 (effort M) are documentation only and
+One more of effort L was implemented on the `editor-ux` branch, built, tested and reviewed there, and landed on main
+on 2026-12-01 with the editor UX, in the landing's per-area commits:
+
+| Commit | Decisions |
+|---|---|
+| `2684288` renderer, `113c8f1` engine | F400 (decision B: the editor's swapchain is RGBA8_UNORM, so ImGui blends in sRGB; the renderer encodes sRGB in the shader for every RGBA8_UNORM target, which stores display values) |
+
+Still to do: 3 decisions of effort M and 16 of effort L. F130, F195 and F353 (effort M) are documentation only and
 wait until the code is complete; F194 (audio fixtures) waits for an audio encoder on the build host.
 
 ## Tests and CI

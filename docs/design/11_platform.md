@@ -309,13 +309,19 @@ dropped). `should_close()` is `glfwWindowShouldClose`; `request_close()` sets it
 ### 3.5 Null backend (`null_backend`)
 
 Holds `mLogicalSize`, `mContentScale`, `mFocused = true`, `mMinimised = false`, `mFullscreen`, `mCursorMode`,
-`mClipboard`, one virtual monitor `{"Null Monitor", 1920 x 1080 @ 60, scale nullContentScale}` (kept equal to the
-window's by `simulate_content_scale`), `mPending` and `mDelivered` event vectors. Test controls (all main thread)
+`mClipboard`, one virtual monitor `{"Null Monitor", 1920 x 1080 @ 60, scale nullContentScale}` (set together with
+the window's by `simulate_content_scale`), `mPending` and `mDelivered` event vectors. Test controls (all main thread)
 queue events for the next pump: `push_event(const event &)`, `simulate_resize(u32 width, u32 height)` (logical;
 framebuffer = `round(size * scale)`; queues `framebuffer_resized_event`), `simulate_content_scale(math::vec2)`,
 `simulate_focus(bool)`, `simulate_minimise(bool)`, `simulate_close()`,
-`simulate_drop_files(std::span<const std::string>)`. `pump_events` swaps the two vectors and returns the delivered
-one; with nothing queued it returns an empty span, which is what `06_engine_loop.md` 7 states.
+`simulate_drop_files(std::span<const std::string>)`. One control queues nothing: `simulate_monitor_scale(math::vec2)`
+(added with the editor's UI scale, which reads the OS scale of the monitor under the window's centre through
+`engine::monitor_ui_scale`) changes the
+virtual monitor's `monitor_info::contentScale` alone, as on a Windows or X11 monitor set to 150 %, whose
+framebuffer is as large as the window: `content_scale()`, `framebuffer_size()` and the pending events stay as
+they are, since a real Windows window raises no event when its monitor's scale changes either.
+`simulate_content_scale` sets window and monitor together again. `pump_events` swaps the two vectors and returns
+the delivered one; with nothing queued it returns an empty span, which is what `06_engine_loop.md` 7 states.
 `set_fullscreen(true)` resizes to the virtual monitor mode and queues the resize event; `set_size`, `set_title`,
 `set_cursor_mode`, clipboard setters update state so getters round-trip (so the bindings' `input_clipboard_*` and
 `input_set_cursor_mode` are real implementations on the null window, not stubs; R57). `gamepad_name(i)` returns
@@ -507,7 +513,8 @@ namespace conjure::platform {
 ### 4.4 `null_backend.h`
 
 `class CONJURE_API null_backend final : public window` implements every virtual of 4.2 as described in 3.5 and adds
-`push_event(const event &)`, `simulate_resize(u32, u32)`, `simulate_content_scale(math::vec2)`, `simulate_focus(bool)`,
+`push_event(const event &)`, `simulate_resize(u32, u32)`, `simulate_content_scale(math::vec2)`,
+`simulate_monitor_scale(math::vec2)`, `simulate_focus(bool)`,
 `simulate_minimise(bool)`, `simulate_close()`, `simulate_drop_files(std::span<const std::string>)`,
 `[[nodiscard]] usize pending_event_count() const noexcept`, and `static std::unique_ptr<null_backend> create(const window_desc &)`
 (what `create_window` calls for `NULL_BACKEND`). `as_null()` returns `this`.
@@ -578,6 +585,9 @@ No frame-time call returns an error; `pump_events`, `apply`, `end_frame` and `sn
 - `pump_events()` returns an empty span unless a test queued events; `should_close()` false until `request_close()`
   or `simulate_close()` (`06_engine_loop.md` 7) and again after `cancel_close()`; `is_minimised()` false, `is_focused()` true, `is_visible()` follows
   `window_flags::VISIBLE`, `content_scale()` = `nullContentScale`, `framebuffer_size()` = `round(window_size * scale)`.
+- The virtual monitor's `contentScale` equals the window's content scale until `simulate_monitor_scale(vec2)` sets
+  the monitor's alone (no event, window and framebuffer unchanged); `simulate_content_scale` sets both again. A test
+  of code that reads the OS UI scale (`monitors()[i].contentScale`) rather than the framebuffer ratio uses it.
 - `native_handle().kind == NONE`; `required_vulkan_instance_extensions()` empty; `create_vulkan_surface` ->
   `VULKAN_UNSUPPORTED` (rhi uses its `null` device headless, never a surface).
 - `input` has no backend: `inject` on a null-backed engine produces exactly the snapshot `apply` would on glfw

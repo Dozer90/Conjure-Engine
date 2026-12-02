@@ -38,6 +38,16 @@ mkdocs.yml                               site configuration and navigation
  tools/docs_requirements.txt              pinned documentation dependencies
 ```
 
+`docs/assets/` holds two kinds of file. Conjure's own are `brand/` (the logo masters and per-size icon drawings),
+`diagrams/` (the module dependency graphs), `editor_mockup/` (the six renders of the approved editor mockup, one
+per built-in theme, as lossless JPEG XL: the editor's visual target, which the widget kit's goldens decode for the
+review triptych, `tools/kit_triptych.py`), `README.txt`, the version stamp `material-version.txt`, and Conjure's own
+`stylesheets/conjure-docs.css`, `javascripts/conjure-docs.js` and `javascripts/handbook-redirects.js`.
+Every other file is vendored: it is registered with its notice in `third_party/CMakeLists.txt` and its licence text
+lies under `docs/assets/licenses/`. `tools/tests/test_docs_site.py` holds the folder to that split. The README of an
+asset folder (`editor_mockup/README.md`) describes its files to people browsing the repository and is excluded from
+the site (`exclude_docs` in `mkdocs.yml`); the images themselves are published.
+
 Source and include paths in metadata name actual repository files. The handbook scope is an audience grouping,
 so it does not imply an extra `conjure/` component in implementation paths. Engine implementations live under
 `engine/src/<module>/`. Tests may be nested below `tests/<module>/`.
@@ -104,5 +114,7 @@ repeatability, source updates, safe planning, and read-only drift detection. CTe
 and `docs.generated_up_to_date` run the suite and freshness check. CI also checks generation before building.
 
 `tools/tests/test_docs_site.py` runs with the installed documentation toolchain. It tests metadata tables,
-clickable code signatures, all alert kinds, Mermaid, flat output paths, link rewriting, and a real strict build.
+clickable code signatures, all alert kinds, Mermaid, flat output paths, link rewriting, and a real strict build. It
+also checks that every file under `docs/assets/` is Conjure's own (`brand/`, `diagrams/`, `editor_mockup/` and the
+named files of section 2) or a vendored file whose notice and licence are registered.
 The documentation CI step runs these rendering tests after installing requirements, then builds the full site.
