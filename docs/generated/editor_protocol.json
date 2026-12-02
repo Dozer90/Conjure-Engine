@@ -336,7 +336,7 @@
         },
         {
             "name": "component.add",
-            "summary": "Adds a component (by registered name or alias) with an optional initial value. Without one (absent or null) the component has its defaults, except render_settings, which starts as the scene-level rendering settings in effect (all four groups) with priority 0, and post_process, which starts with the post-process and SSAO groups in effect; every override flag is false, so adding either never changes the picture. Only component.add seeds, and only while the engine has published its rendering defaults (otherwise both have their type's defaults too); a component entity.create adds without a value has its type's defaults.",
+            "summary": "Adds a component (by registered name or alias) with an optional initial value. Without one (absent or null) the component has its defaults, except render_settings, which starts as the scene-level rendering settings in effect (all four groups) with priority 0, and post_process, which starts with the post-process and SSAO groups in effect; every override flag is false, so adding either never changes the picture. entity.create and entity.create_many seed the same way. Seeding happens only while the engine has published its rendering defaults (otherwise both have their type's defaults too).",
             "flags": [
                 "mutates",
                 "requires_scene"
@@ -1285,7 +1285,7 @@
         },
         {
             "name": "entity.create",
-            "summary": "Creates an entity (with name, transform and guid) and the given components.",
+            "summary": "Creates an entity (with name, transform and guid) and the given components. A render_settings or post_process component given without a value (null or not an object) is seeded as component.add seeds it, from the settings in effect when it is added; redo puts back the value it was given.",
             "flags": [
                 "mutates",
                 "requires_scene"
@@ -1334,7 +1334,7 @@
         },
         {
             "name": "entity.create_many",
-            "summary": "Creates count entities sharing the components, named by nameFormat ({i} = index), with per-entity overrides.",
+            "summary": "Creates count entities sharing the components, named by nameFormat ({i} = index), with per-entity overrides. render_settings and post_process given without a value, in components or an override, are seeded as entity.create seeds them.",
             "flags": [
                 "mutates",
                 "requires_scene"
@@ -3410,7 +3410,7 @@
         },
         {
             "name": "project.set_settings",
-            "summary": "Merges members into project.json (startup_scene, window, time, ...) as a JSON merge patch and saves it; replace puts the whole document in place of the file's. A null leaf removes the key; under rendering.defaults that means the engine default. With the renderer, a changed rendering.defaults is checked strictly (INVALID_ARGS naming its slash path, nothing saved) and applies live from the next frame, except that a replace putting back the rendering.defaults the project was opened with (an undo) is read leniently; a build without the renderer saves rendering.defaults unchecked.",
+            "summary": "Merges members into project.json (startup_scene, window, time, ...) as a JSON merge patch and saves it; replace puts the whole document in place of the file's. A null leaf removes the key; under rendering.defaults that means the engine default. With the renderer, a changed rendering.defaults never fails worse: INVALID_ARGS naming the slash path, nothing saved, when a merge adds a problem at a new path or leaves one in a leaf it sets, or when a replace (an undo) holds a problem the rendering.defaults the project was opened with did not; problems already in the file stay until fixed, their leaves at the engine default. The result applies live from the next frame; a build without the renderer saves rendering.defaults unchecked. The legacy rendering.anti_aliasing (msaa) is moved into rendering.defaults.anti_aliasing (msaa_sample_count), and is INVALID_ARGS when the resulting document also holds rendering.defaults.anti_aliasing.",
             "flags": [
                 "mutates",
                 "requires_project",
@@ -4951,5 +4951,5 @@
         "STALE_STATE",
         "INTERNAL"
     ],
-    "schemaHash": "7d74b42d3b7e4ed7"
+    "schemaHash": "987c4f116f395096"
 }

@@ -337,9 +337,8 @@ namespace conjure::editor::support {
             "null) the component has its defaults, except render_settings, which starts as the scene-level rendering "
             "settings in effect (all four groups) with priority 0, and post_process, which starts with the "
             "post-process and SSAO groups in effect; every override flag is false, so adding either never changes "
-            "the picture. Only component.add seeds, and only while the engine has published its rendering defaults "
-            "(otherwise both have their type's defaults too); a component entity.create adds without a value has its "
-            "type's defaults.",
+            "the picture. entity.create and entity.create_many seed the same way. Seeding happens only while the "
+            "engine has published its rendering defaults (otherwise both have their type's defaults too).",
             std::format(
               R"({{"type":"object","properties":{{"entity":{},"type":{{"type":"string"}},)"
               R"("value":{{"type":["object","null"],)"

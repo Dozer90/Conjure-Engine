@@ -27,6 +27,11 @@
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/light.h"
     #include "conjure/renderer/render_settings.h"
+    #include "conjure/renderer/renderer.h"
+
+    #include "conjure/core/reflect/field_info.h"
+    #include "conjure/core/reflect/type_info.h"
+    #include "conjure/core/reflect/type_registry.h"
 #endif
 
 #include <imgui.h>
@@ -326,14 +331,25 @@ namespace {
     }
 
     /// <summary>
+    /// The list rows the last frame drew (an open choice's options), as recorded, in their order.
+    /// </summary>
+    [[nodiscard]] std::vector<kit::record_item> list_row_items() {
+        std::vector<kit::record_item> rows = {};
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kit::widget_kind::LIST_ROW) {
+                rows.push_back(item);
+            }
+        }
+        return rows;
+    }
+
+    /// <summary>
     /// The texts of the list rows the last frame drew (an open choice's options), in their order.
     /// </summary>
     [[nodiscard]] std::vector<std::string> list_rows() {
         std::vector<std::string> rows = {};
-        for (const kit::record_item &item : record().items()) {
-            if (item.kind == kit::widget_kind::LIST_ROW) {
-                rows.emplace_back(record().text_of(item));
-            }
+        for (const kit::record_item &item : list_row_items()) {
+            rows.emplace_back(record().text_of(item));
         }
         return rows;
     }
@@ -365,13 +381,61 @@ namespace {
     }
 
     /// <summary>
-    /// Escape pressed for a frame and let go: an open choice closes without picking, then two frames settle it.
+    /// Closes every open popup (an open choice's list) without picking, as a click elsewhere does but without the
+    /// pointer, then two frames settle it. Escape would close nothing here: ImGui's keyboard navigation is off.
     /// </summary>
-    void press_escape(editor_test::headless_editor &editor, project_settings_panel &panel, imgui_frame_scope &scope) {
-        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
-        draw_pinned(editor, panel, scope);
-        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+    void close_popups(editor_test::headless_editor &editor, project_settings_panel &panel, imgui_frame_scope &scope) {
+        if (ImGui::GetCurrentContext()->OpenPopupStack.Size > 0) {
+            ImGui::ClosePopupToLevel(0, false);
+        }
         frames(editor, panel, scope, 2);
+        REQUIRE(ImGui::GetCurrentContext()->OpenPopupStack.Size == 0);
+    }
+
+    /// <summary>
+    /// A left click at 'at': the pointer there for a frame, the button down for one and up for one, then two frames
+    /// settle what it did; the pointer leaves after.
+    /// </summary>
+    void click_at(
+      editor_test::headless_editor &editor,
+      project_settings_panel &panel,
+      imgui_frame_scope &scope,
+      const math::vec2 &at
+    ) {
+        scope.set_mouse(at, false);
+        draw_pinned(editor, panel, scope);
+        scope.set_mouse(at, true);
+        draw_pinned(editor, panel, scope);
+        scope.set_mouse(at, false);
+        frames(editor, panel, scope, 2);
+        scope.set_mouse(math::vec2(-1000.0f, -1000.0f), false);
+    }
+
+    /// <summary>
+    /// Rests the pointer on the value of the row keyed 'pointer' (its tooltip shows over the value as over the label)
+    /// for 40 frames, so its tooltip shows; the pointer stays.
+    /// </summary>
+    void hover_row(
+      editor_test::headless_editor &editor,
+      project_settings_panel &panel,
+      imgui_frame_scope &scope,
+      std::string_view pointer
+    ) {
+        const kit::record_item *field = field_in(pointer);
+        REQUIRE_MESSAGE(field != nullptr, pointer);
+        scope.set_mouse(field->bounds.centre(), false);
+        frames(editor, panel, scope, 40);
+    }
+
+    /// <summary>
+    /// The MSAA sample count field's own tooltip, as reflection gives it.
+    /// </summary>
+    [[nodiscard]] std::string msaa_field_tooltip() {
+        const core::reflect::type_info *type = core::reflect::type_info_of<renderer::anti_aliasing_settings>();
+        REQUIRE(type != nullptr);
+        const core::reflect::field_info *field = type->find_field("msaaSampleCount");
+        REQUIRE(field != nullptr);
+        return field->attributes.tooltip;
     }
 
     /// <summary>
@@ -1227,16 +1291,10 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK(panel.edits_sent() == 0);
         // The tooltip, over the row's value as over its label: the field's own, its key in the file and, with no key
         // there, the engine's default.
-        const auto hover = [&](std::string_view pointer) {
-            const kit::record_item *field = field_in(pointer);
-            REQUIRE(field != nullptr);
-            scope.set_mouse(field->bounds.centre(), false);
-            frames(editor, panel, scope, 40);
-        };
-        hover(default_row("post_process", "bloom_intensity"));
+        hover_row(editor, panel, scope, default_row("post_process", "bloom_intensity"));
         CHECK(label_holds("Unitless share of the bloom in the image\n"
                           "rendering.defaults.post_process.bloom_intensity in project.json (engine default 0.04)"));
-        hover(default_row("post_process", "tonemap"));
+        hover_row(editor, panel, scope, default_row("post_process", "tonemap"));
         CHECK(label_holds("rendering.defaults.post_process.tonemap in project.json (engine default aces_fitted)"));
     }
 
@@ -1314,7 +1372,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         project_settings_panel panel = {};
         const renderer::render_settings engineDefaults = {};
         const usize undoBefore = editor.context().undo().size();
-        SUBCASE("a value the strict check refuses: the error names the row, nothing changes") {
+        SUBCASE("a value project.set_settings refuses: the error names the row, nothing changes") {
             CHECK_FALSE(panel.apply_render_default(
               editor.context(),
               "ssao",
@@ -1476,10 +1534,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         // Resting on the value: whether the tooltip names the key in the file, and whether it names the engine's
         // default. The pointer leaves after.
         const auto hover = [&]() {
-            const kit::record_item *field = field_in(radius);
-            REQUIRE(field != nullptr);
-            scope.set_mouse(field->bounds.centre(), false);
-            frames(editor, panel, scope, 40);
+            hover_row(editor, panel, scope, radius);
             const std::pair<bool, bool> seen(
               label_holds("rendering.defaults.ssao.radius in project.json"),
               label_holds("(engine default ")
@@ -1613,9 +1668,81 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         }
     }
 
-    TEST_CASE("project_settings_panel - the Anti-aliasing defaults group draws MSAA as Off, 2x, 4x and 8x and one "
-      "choice sends one msaa_sample_count leaf") {
+    TEST_CASE("project_settings_panel - two lenient-load problems are fixed one at a time, each note going with its "
+              "fix") {
+        // project.set_settings never fails worse (owner Q5 B): a fix goes through while the file's other problem stays.
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("rendering": {"defaults": {"ssao": {"radius": 99}, "shadows": {"distance": 0}}})";
+        editor_test::headless_editor editor(options);
+        editor.log().allow_errors();
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const std::string radius = default_row("ssao", "radius");
+        const std::string distance = default_row("shadows", "distance");
+        const auto note_of = [](const std::string &row) {
+            return joined(note_lines(row_index(row), kit::colour_token::ERR));
+        };
+        CHECK(note_of(radius).starts_with("/rendering/defaults/ssao/radius: "));
+        CHECK(note_of(distance).starts_with("/rendering/defaults/shadows/distance: "));
+
+        const kit::record_item *radiusField = field_in(radius);
+        REQUIRE(radiusField != nullptr);
+        type_into(editor, panel, scope, radiusField->id, "2");
+        CHECK(panel.edits_sent() == 1);
+        CHECK(panel.last_error().empty());
+        CHECK(note_of(radius).empty());
+        CHECK(note_of(distance).starts_with("/rendering/defaults/shadows/distance: "));
+        CHECK(record().text_of(*field_in(radius)) == "2");
+        CHECK(live_render_defaults(editor).ssao.radius == 2.0f);
+
+        const kit::record_item *distanceField = field_in(distance);
+        REQUIRE(distanceField != nullptr);
+        type_into(editor, panel, scope, distanceField->id, "40");
+        CHECK(panel.edits_sent() == 2);
+        CHECK(panel.last_error().empty());
+        CHECK(note_of(radius).empty());
+        CHECK(note_of(distance).empty());
+        const std::array<std::string_view, 3> headers = {"ssao", "shadows", project_settings_panel::DEFAULTS_KEY};
+        for (const std::string_view group : headers) {
+            CAPTURE(group);
+            CHECK(note_lines(group_index(group), kit::colour_token::ERR).empty());
+        }
+        CHECK(record().text_of(*field_in(distance)) == "40");
+        CHECK(live_render_defaults(editor).shadows.distance == 40.0f);
+
+        // Each undo brings back the note of the problem its fix took away.
+        (void) editor.ok("history.undo");
+        frames(editor, panel, scope, 2);
+        CHECK(note_of(radius).empty());
+        CHECK(note_of(distance).starts_with("/rendering/defaults/shadows/distance: "));
+        (void) editor.ok("history.undo");
+        frames(editor, panel, scope, 2);
+        CHECK(note_of(radius).starts_with("/rendering/defaults/ssao/radius: "));
+        CHECK(note_of(distance).starts_with("/rendering/defaults/shadows/distance: "));
+
+        // A refused edit's error shows under its own row while the other problem's note stays.
+        CHECK_FALSE(panel.apply_render_default(
+          editor.context(),
+          "ssao",
+          "radius",
+          core::json::init_value(50.0).to_document()
+        ));
+        CHECK(panel.edits_sent() == 3);
+        CHECK(panel.last_error().find("rendering/defaults/ssao/radius") != std::string::npos);
+        frames(editor, panel, scope, 2);
+        CHECK(note_of(radius) == panel.last_error());
+        CHECK(note_of(distance).starts_with("/rendering/defaults/shadows/distance: "));
+        CHECK(rendering_on_disk(editor).root()["defaults"]["ssao"]["radius"].as_i64() == 99);
+    }
+
+    TEST_CASE("project_settings_panel - without a renderer the MSAA choice offers Off alone: 2x, 4x and 8x greyed, "
+      "never sent, the tooltip says why") {
+        // Owner Q1 B: the counts this machine cannot render are greyed. An editor without a renderer renders none but
+        // Off (the binding's answer), so the choice that sent 4x here before now offers Off alone.
         editor_test::headless_editor editor = {};
+        REQUIRE(editor.context().renderer() == nullptr);
         project_settings_panel panel = {};
         imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
         editor_test::ui_kit uiKit;
@@ -1624,18 +1751,88 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         REQUIRE(field_in(msaa) != nullptr);
         CHECK(field_in(msaa)->kind == kit::widget_kind::DROPDOWN);
         CHECK(record().text_of(*field_in(msaa)) == "Off");
-        // Opened, every count is offered and none is disabled; opening sends nothing.
+        // Opened: every count is listed, all but Off disabled; opening sends nothing.
         ImGui::ActivateItemByID(field_in(msaa)->id);
         frames(editor, panel, scope, 2);
-        CHECK(list_rows() == std::vector<std::string>{"Off", "2x", "4x", "8x"});
-        for (const kit::record_item &item : record().items()) {
-            if (item.kind == kit::widget_kind::LIST_ROW) {
-                CAPTURE(record().text_of(item));
-                CHECK_FALSE(item.has(kit::item_state_flags::DISABLED));
+        REQUIRE(list_rows() == std::vector<std::string>{"Off", "2x", "4x", "8x"});
+        for (const kit::record_item &row : list_row_items()) {
+            const bool off = record().text_of(row) == "Off";
+            CAPTURE(record().text_of(row));
+            CHECK(row.has(kit::item_state_flags::DISABLED) == !off);
+            CHECK((row.text == kit::colour_token::DISABLED_TEXT) == !off);
+        }
+        // A click on 4x sends nothing and leaves the file and the live default as they were.
+        click_at(editor, panel, scope, list_row_items()[2].bounds.centre());
+        CHECK(panel.edits_sent() == 0);
+        CHECK(live_render_defaults(editor).antiAliasing.msaaSampleCount == 1);
+        CHECK_FALSE(rendering_on_disk(editor).root()["defaults"]["anti_aliasing"].contains("msaa_sample_count"));
+        CHECK(record().text_of(*field_in(msaa)) == "Off");
+        close_popups(editor, panel, scope);
+        // The row's tooltip: the field's own, why counts are greyed, then its key in the file.
+        const std::string tooltip = msaa_field_tooltip();
+        REQUIRE_FALSE(tooltip.empty());
+        hover_row(editor, panel, scope, msaa);
+        CHECK(label_holds(tooltip + "\n" + std::string(project_settings_panel::MSAA_LIMIT_HINT) + "\n" +
+                          "rendering.defaults.anti_aliasing.msaa_sample_count in project.json (engine default 1)"));
+        scope.set_mouse(math::vec2(-1000.0f, -1000.0f), false);
+        frames(editor, panel, scope, 2);
+        // No other choice greys anything, and no other row's tooltip says it.
+        const std::array<std::string, 2> others = {
+          default_row("post_process", "tonemap"),
+          default_row("shadows", "default_filter"),
+        };
+        for (const std::string &other : others) {
+            CAPTURE(other);
+            REQUIRE(field_in(other) != nullptr);
+            ImGui::ActivateItemByID(field_in(other)->id);
+            frames(editor, panel, scope, 2);
+            const std::vector<kit::record_item> rows = list_row_items();
+            CHECK_FALSE(rows.empty());
+            for (const kit::record_item &row : rows) {
+                CAPTURE(record().text_of(row));
+                CHECK_FALSE(row.has(kit::item_state_flags::DISABLED));
             }
+            close_popups(editor, panel, scope);
+        }
+        hover_row(editor, panel, scope, default_row("post_process", "tonemap"));
+        CHECK(label_holds("rendering.defaults.post_process.tonemap in project.json"));
+        CHECK_FALSE(label_holds(project_settings_panel::MSAA_LIMIT_HINT));
+        CHECK(panel.edits_sent() == 0);
+    }
+
+    TEST_CASE("project_settings_panel - on a renderer its mask decides which MSAA counts are greyed (none on the null "
+      "device) and one choice sends one msaa_sample_count leaf") {
+        editor_test::headless_editor editor(editor_test::offscreen_options({}));
+        const renderer::renderer *drawing = editor.context().renderer();
+        REQUIRE(drawing != nullptr);
+        const u32 mask = drawing->supported_msaa_sample_counts();
+        CAPTURE(mask);
+        // As the scene_project anti-aliasing cases: the path below needs a renderer that has 4x.
+        REQUIRE((mask & 4u) != 0);
+        if ((mask & 15u) == 15u) {
+            // The null device (and most GPUs) renders every count: nothing is greyed here, and the greyed rows and the
+            // tooltip's line are the no-renderer cases' to show.
+            MESSAGE("this renderer renders every MSAA count: no row is greyed and the tooltip adds no line");
+        }
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const std::string msaa = default_row("anti_aliasing", "msaa_sample_count");
+        REQUIRE(field_in(msaa) != nullptr);
+        CHECK(record().text_of(*field_in(msaa)) == "Off");
+        // Opened: a count is disabled exactly when the renderer lacks it; opening sends nothing.
+        ImGui::ActivateItemByID(field_in(msaa)->id);
+        frames(editor, panel, scope, 2);
+        const std::vector<kit::record_item> rows = list_row_items();
+        REQUIRE(rows.size() == 4);
+        constexpr std::array<u32, 4> COUNTS = {1, 2, 4, 8};
+        for (usize index = 0; index < rows.size(); ++index) {
+            CAPTURE(COUNTS[index]);
+            CHECK(rows[index].has(kit::item_state_flags::DISABLED) == ((mask & COUNTS[index]) == 0));
         }
         CHECK(panel.edits_sent() == 0);
-        press_escape(editor, panel, scope);
+        close_popups(editor, panel, scope);
 
         const usize undoBefore = editor.context().undo().size();
         choose(editor, panel, scope, msaa, "4x");
@@ -1659,6 +1856,50 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         // Choosing the count in effect sends nothing.
         choose(editor, panel, scope, msaa, "Off");
         CHECK(panel.edits_sent() == 1);
+        // The tooltip says why counts are greyed only while some are.
+        hover_row(editor, panel, scope, msaa);
+        CHECK(label_holds("rendering.defaults.anti_aliasing.msaa_sample_count in project.json"));
+        CHECK(label_holds(project_settings_panel::MSAA_LIMIT_HINT) == ((mask & 15u) != 15u));
+    }
+
+    TEST_CASE("regression - owner Q1 B a count in project.json this machine cannot render still shows as the value, "
+      "greyed in its list") {
+        // The file is authoritative: an 8x set for stronger GPUs shows as 8x on an editor that cannot render it, its
+        // row greyed and never sent again, and it can still go back to the engine default.
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("rendering": {"defaults": {"anti_aliasing": {"msaa_sample_count": 8}}})";
+        editor_test::headless_editor editor(options);
+        REQUIRE(editor.context().renderer() == nullptr);
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const std::string msaa = default_row("anti_aliasing", "msaa_sample_count");
+        REQUIRE(field_in(msaa) != nullptr);
+        CHECK(record().text_of(*field_in(msaa)) == "8x");
+        CHECK(field_in(msaa)->text == kit::colour_token::STRONG);
+        ImGui::ActivateItemByID(field_in(msaa)->id);
+        frames(editor, panel, scope, 2);
+        const std::vector<kit::record_item> rows = list_row_items();
+        REQUIRE(rows.size() == 4);
+        REQUIRE(record().text_of(rows[3]) == "8x");
+        CHECK(rows[3].has(kit::item_state_flags::DISABLED));
+        CHECK(rows[3].text == kit::colour_token::DISABLED_TEXT);
+        click_at(editor, panel, scope, rows[3].bounds.centre());
+        // A greyed row is never chosen: the list stays open (a chosen row closes it).
+        CHECK(ImGui::GetCurrentContext()->OpenPopupStack.Size == 1);
+        CHECK(panel.edits_sent() == 0);
+        CHECK(rendering_on_disk(editor).root()["defaults"]["anti_aliasing"]["msaa_sample_count"].as_u64() == 8);
+        close_popups(editor, panel, scope);
+        // Use engine default removes the key: one edit.
+        right_click_value(editor, panel, scope, msaa);
+        const kit::record_item *item = record().find(project_settings_panel::ENGINE_DEFAULT_ITEM);
+        REQUIRE(item != nullptr);
+        ImGui::ActivateItemByID(item->id);
+        frames(editor, panel, scope, 2);
+        CHECK(panel.edits_sent() == 1);
+        CHECK_FALSE(rendering_on_disk(editor).root()["defaults"]["anti_aliasing"].contains("msaa_sample_count"));
+        CHECK(record().text_of(*field_in(msaa)) == "Off");
     }
 
     TEST_CASE("project_settings_panel - the default filter never offers Default") {
@@ -1673,11 +1914,11 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         frames(editor, panel, scope, 2);
         // The shadows' own filter cannot be "the shadows' filter": read_render_settings refuses DEFAULT.
         CHECK(list_rows() == std::vector<std::string>{"Hard", "PCF", "PCSS"});
-        press_escape(editor, panel, scope);
+        close_popups(editor, panel, scope);
         choose(editor, panel, scope, filter, "PCSS");
         CHECK(live_render_defaults(editor).shadows.defaultFilter == renderer::shadow_filter::PCSS);
         CHECK(rendering_on_disk(editor).root()["defaults"]["shadows"]["default_filter"].as_string() == "pcss");
-        // Sent by a tool, DEFAULT is refused as the strict check refuses it.
+        // Sent by a tool, DEFAULT is refused: project.set_settings refuses a problem the edit adds.
         CHECK_FALSE(panel.apply_render_default(
           editor.context(),
           "shadows",

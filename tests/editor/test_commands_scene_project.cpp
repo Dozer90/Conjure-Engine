@@ -61,38 +61,11 @@ namespace {
           {"settings", core::json::object({{"window", core::json::object({{"width", width}})}})},
         });
     }
-}
-
-#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-
-using editor_test::live_render_defaults;
-using editor_test::rendering_on_disk;
-
-namespace {
-    // A project.json whose rendering.defaults the editor loads leniently: the SSAO radius is above its range (10 m),
-    // so the editor's startup logs an ERR and keeps the engine default for that leaf.
-    constexpr std::string_view LENIENT_DEFAULTS = R"("rendering": {"defaults": {"ssao": {"radius": 99}}})";
-
-    /// <summary>
-    /// The revision of the live project defaults: it bumps on every push.
-    /// </summary>
-    u64 defaults_revision(editor_test::headless_editor &editor) {
-        const renderer::render_defaults *defaults = editor.context().engine_context().renderDefaults;
-        REQUIRE(defaults != nullptr);
-        return defaults->revision();
-    }
-
-    // A rendering.defaults leaf with a value outside its range; the strict check names it as
-    // rendering/defaults/<group>/<key>.
-    struct bad_default {
-        std::string_view group = {};
-        std::string_view key = {};
-        f64 value = 0.0;
-    };
 
     /// <summary>
     /// project.set_settings arguments in the legacy spelling: rendering.anti_aliasing.msaa, which project::parse
-    /// moves into rendering.defaults.anti_aliasing.msaa_sample_count unless the project already holds that group.
+    /// moves into rendering.defaults.anti_aliasing.msaa_sample_count unless the resulting document holds
+    /// rendering.defaults.anti_aliasing, and then project.set_settings refuses it.
     /// </summary>
     core::json::document legacy_anti_aliasing_patch(u32 samples) {
         return core::json::object({
@@ -106,6 +79,90 @@ namespace {
     // The WARN project::parse logs when a legacy rendering.anti_aliasing meets a rendering.defaults.anti_aliasing.
     constexpr std::string_view LEGACY_DROPPED_WARN =
       "rendering.anti_aliasing is ignored because rendering.defaults.anti_aliasing is set";
+}
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+
+using editor_test::live_render_defaults;
+using editor_test::rendering_on_disk;
+
+namespace {
+    // A project.json whose rendering.defaults the editor loads leniently: the SSAO radius is above its range (10 m),
+    // so the editor's startup logs an ERR and keeps the engine default for that leaf.
+    constexpr std::string_view LENIENT_DEFAULTS = R"("rendering": {"defaults": {"ssao": {"radius": 99}}})";
+
+    // A project.json with two lenient-load problems: the SSAO radius above its range (10 m) and a shadow distance
+    // below its range (1 m). Each fix is taken on its own while the other problem stays (owner Q5 B).
+    constexpr std::string_view TWO_PROBLEM_DEFAULTS =
+      R"("rendering": {"defaults": {"ssao": {"radius": 99}, "shadows": {"distance": 0}}})";
+
+    /// <summary>
+    /// The revision of the live project defaults: it bumps on every push.
+    /// </summary>
+    u64 defaults_revision(editor_test::headless_editor &editor) {
+        const renderer::render_defaults *defaults = editor.context().engine_context().renderDefaults;
+        REQUIRE(defaults != nullptr);
+        return defaults->revision();
+    }
+
+    // A rendering.defaults leaf with a value outside its range; project.set_settings names it as
+    // rendering/defaults/<group>/<key>.
+    struct bad_default {
+        std::string_view group = {};
+        std::string_view key = {};
+        f64 value = 0.0;
+    };
+
+    /// <summary>
+    /// project.set_settings arguments that merge one leaf, rendering.defaults.&lt;group&gt;.&lt;key&gt; = 'value'.
+    /// </summary>
+    core::json::document leaf_patch(std::string_view group, std::string_view key, f64 value) {
+        return defaults_patch(core::json::object({{group, core::json::object({{key, value}})}}));
+    }
+
+    /// <summary>
+    /// Sends project.set_settings with 'args' and checks that it is INVALID_ARGS with the message "&lt;path&gt;:
+    /// &lt;reason&gt;" for 'path', and that project.json, the editor's copy, the live defaults and the history are
+    /// as they were.
+    /// </summary>
+    void check_refused(editor_test::headless_editor &editor, core::json::document args, std::string_view path) {
+        CAPTURE(path);
+        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::string fileBefore = editor_test::read_text_file(file);
+        const core::json::document copyBefore = editor.context().project()->to_json();
+        const renderer::render_settings liveBefore = live_render_defaults(editor);
+        const u64 revisionBefore = defaults_revision(editor);
+        const usize undoBefore = editor.context().undo().size();
+        const protocol_response response = editor.send("project.set_settings", std::move(args));
+        CHECK_FALSE(response.ok);
+        CHECK(response.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK_MESSAGE(
+          response.errorMessage.find(std::format("{}: ", path)) != std::string::npos,
+          response.errorMessage
+        );
+        CHECK(editor_test::read_text_file(file) == fileBefore);
+        CHECK(editor.context().project()->to_json() == copyBefore);
+        CHECK(live_render_defaults(editor) == liveBefore);
+        CHECK(defaults_revision(editor) == revisionBefore);
+        CHECK(editor.context().undo().size() == undoBefore);
+    }
+
+    /// <summary>
+    /// The "rendering.defaults" member of the project.json on disk, as the file holds it.
+    /// </summary>
+    core::json::document defaults_on_disk(editor_test::headless_editor &editor) {
+        return core::json::document::from_value(rendering_on_disk(editor).root()["defaults"]);
+    }
+
+    /// <summary>
+    /// project.set_settings arguments that replace the whole project.json with the editor's copy whose
+    /// rendering.defaults is 'defaults': the shape of the inverse an undo sends.
+    /// </summary>
+    core::json::document replace_defaults(editor_test::headless_editor &editor, core::json::document defaults) {
+        core::json::document whole = editor.context().project()->to_json();
+        whole.set("rendering", core::json::object({{"defaults", std::move(defaults)}}));
+        return core::json::object({{"settings", std::move(whole)}, {"replace", true}});
+    }
 
     /// <summary>
     /// The renderer of an offscreen editor.
@@ -1342,6 +1399,101 @@ TEST_SUITE("editor/commands_scene_project") {
         );
     }
 
+    TEST_CASE("project.set_settings - a legacy rendering.anti_aliasing beside rendering.defaults.anti_aliasing is "
+              "INVALID_ARGS, and an undo over a file that held both still works") {
+        // The file holds the pair; project::parse dropped the legacy member when the project opened, so the editor's
+        // copy, and with it the inverse an undo sends, never holds it.
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson =
+          R"("rendering": {"anti_aliasing": {"msaa": 4}, "defaults": {"anti_aliasing": {"msaa_sample_count": 2}}})";
+        editor_test::headless_editor editor(options);
+        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::string bytes = editor_test::read_text_file(file);
+        const usize undoBefore = editor.context().undo().size();
+
+        editor.log().clear();
+        const protocol_response refused = editor.send("project.set_settings", legacy_anti_aliasing_patch(8));
+        CHECK_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK_MESSAGE(
+          refused.errorMessage.find("rendering.defaults.anti_aliasing") != std::string::npos,
+          refused.errorMessage
+        );
+        CHECK_MESSAGE(refused.errorMessage.find("msaa_sample_count") != std::string::npos, refused.errorMessage);
+        // Refused before project::parse, which would have logged the drop.
+        for (const std::string &message : editor.log().messages(core::log_level::WARN)) {
+            CAPTURE(message);
+            CHECK(message.find(LEGACY_DROPPED_WARN) == std::string::npos);
+        }
+        CHECK(editor_test::read_text_file(file) == bytes);
+        CHECK(editor.context().undo().size() == undoBefore);
+        const core::json::document copy = editor.context().project()->to_json();
+        CHECK(copy.root()["rendering"]["defaults"]["anti_aliasing"]["msaa_sample_count"].as_u64() == 2);
+        CHECK_FALSE(copy.root()["rendering"].contains("anti_aliasing"));
+
+        const u32 width = editor.context().project()->description().window.width;
+        REQUIRE(width != 640);
+        (void) editor.ok("project.set_settings", window_width_patch(640));
+        CHECK(editor.context().project()->description().window.width == 640);
+        // The inverse is a replace with the editor's copy: accepted, as it never holds the pair.
+        (void) editor.ok("history.undo");
+        CHECK(editor.context().project()->description().window.width == width);
+        core::result<core::json::document> onDisk = core::json::document::parse_file(file);
+        REQUIRE_MESSAGE(onDisk.has_value(), testing::describe_error(onDisk));
+        const core::json::value rendering = onDisk.value().root()["rendering"];
+        CHECK(rendering["defaults"]["anti_aliasing"]["msaa_sample_count"].as_u64() == 2);
+        CHECK_FALSE(rendering.contains("anti_aliasing"));
+        (void) editor.ok("history.redo");
+        CHECK(editor.context().project()->description().window.width == 640);
+    }
+
+    TEST_CASE("project.set_settings - a request that brings a legacy rendering.anti_aliasing together with "
+              "rendering.defaults.anti_aliasing is INVALID_ARGS, by merge or replace, while a null legacy leaf is "
+              "not") {
+        // The project holds neither key: the refusal follows from the document the request produces.
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::string bytes = editor_test::read_text_file(file);
+        const usize undoBefore = editor.context().undo().size();
+        const core::json::document rendering = core::json::object({
+          {"anti_aliasing", core::json::object({{"msaa", 4}})},
+          {"defaults", core::json::object({{"anti_aliasing", core::json::object({{"msaa_sample_count", 2}})}})},
+        });
+        core::json::document args = core::json::document{};
+        SUBCASE("a merge patch") {
+            args = core::json::object({{"settings", core::json::object({{"rendering", rendering}})}});
+        }
+        SUBCASE("a replace") {
+            core::json::document replacement = editor.context().project()->to_json();
+            replacement.set("rendering", rendering);
+            args = core::json::object({{"settings", replacement}, {"replace", true}});
+        }
+        const protocol_response refused = editor.send("project.set_settings", std::move(args));
+        CHECK_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK_MESSAGE(
+          refused.errorMessage.find("args.settings.rendering.anti_aliasing") != std::string::npos,
+          refused.errorMessage
+        );
+        CHECK(editor_test::read_text_file(file) == bytes);
+        CHECK(editor.context().undo().size() == undoBefore);
+        CHECK_FALSE(editor.context().project()->to_json().root()["rendering"]["defaults"].contains("anti_aliasing"));
+
+        // A null legacy leaf only removes a key the merged document never held: accepted, the new key saved.
+        const core::json::document nullLegacy = core::json::object({
+          {"anti_aliasing", nullptr},
+          {"defaults", core::json::object({{"anti_aliasing", core::json::object({{"msaa_sample_count", 2}})}})},
+        });
+        (void) editor.ok(
+          "project.set_settings",
+          core::json::object({{"settings", core::json::object({{"rendering", nullLegacy}})}})
+        );
+        core::result<core::json::document> onDisk = core::json::document::parse_file(file);
+        REQUIRE_MESSAGE(onDisk.has_value(), testing::describe_error(onDisk));
+        CHECK(onDisk.value().root()["rendering"]["defaults"]["anti_aliasing"]["msaa_sample_count"].as_u64() == 2);
+        CHECK_FALSE(onDisk.value().root()["rendering"].contains("anti_aliasing"));
+    }
+
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
 
     TEST_CASE("project.set_settings - rendering.defaults applies live and undo restores it") {
@@ -1404,8 +1556,8 @@ TEST_SUITE("editor/commands_scene_project") {
 
     TEST_CASE("project.set_settings - replace:true with bad defaults the opened file did not hold is INVALID_ARGS, "
               "file and live value unchanged") {
-        // replace is a public argument, not an undo-only path: only the defaults the project was opened with (none
-        // here) are read leniently.
+        // replace is a public argument, not an undo-only path: it may put back only problems the defaults the project
+        // was opened with (none here) held.
         editor_test::headless_editor editor = {};
         const std::string fileBefore = editor_test::read_text_file(editor.project_directory() / "project.json");
         const renderer::render_settings liveBefore = live_render_defaults(editor);
@@ -1489,7 +1641,7 @@ TEST_SUITE("editor/commands_scene_project") {
     TEST_CASE("project.set_settings - the legacy rendering.anti_aliasing spelling is validated and pushed from the "
               "parsed project") {
         editor_test::headless_editor editor = {};
-        // The parsed project has moved it into rendering.defaults, where the strict check finds it.
+        // The parsed project has moved it into rendering.defaults, where the check finds it as a new problem.
         const protocol_response refused = editor.send("project.set_settings", legacy_anti_aliasing_patch(3));
         CHECK_FALSE(refused.ok);
         CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
@@ -1538,7 +1690,7 @@ TEST_SUITE("editor/commands_scene_project") {
           defaults_patch(core::json::object({{"ssao", core::json::object({{"radius", 2.0}})}}))
         );
         CHECK(static_cast<f64>(live_render_defaults(editor).ssao.radius) == doctest::Approx(2.0));
-        // The inverse puts back exactly what the project was opened with, which is read leniently as at startup.
+        // The inverse is a replace that puts back the opened problem, which the live defaults read as at startup.
         (void) editor.ok("history.undo");
         CHECK(live_render_defaults(editor).ssao.radius == engineDefaults.ssao.radius);
         CHECK(rendering_on_disk(editor).root()["defaults"]["ssao"]["radius"].as_i64() == 99);
@@ -1550,13 +1702,231 @@ TEST_SUITE("editor/commands_scene_project") {
           defaults_patch(core::json::object({{"ssao", core::json::object({{"radius", 50.0}})}}))
         );
         CHECK(other.errorCode == protocol_error_code::INVALID_ARGS);
-        // A merge is strict even when it puts back the opened value; only a replace (an undo) is read leniently.
+        // A merge that puts back the opened problem is refused, since it sets that leaf; only a replace (an undo) may
+        // put it back.
         const protocol_response opened = editor.send(
           "project.set_settings",
           defaults_patch(core::json::object({{"ssao", core::json::object({{"radius", 99}})}}))
         );
         CHECK(opened.errorCode == protocol_error_code::INVALID_ARGS);
         CHECK(rendering_on_disk(editor).root()["defaults"]["ssao"]["radius"].as_f64() == doctest::Approx(2.0));
+    }
+
+    TEST_CASE("regression - code sweep R4-NEVER-FAILS-WORSE project.set_settings on a file with two lenient-load "
+              "problems takes each fix on its own and never fails worse") {
+        // Owner Q5 B changed the behaviour the whole-defaults strict check had: a fix of one problem was refused while
+        // the file's other problem stood, and so was the undo of the second fix.
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = std::string(TWO_PROBLEM_DEFAULTS);
+        editor_test::headless_editor editor(options);
+        editor.log().allow_errors();
+        const renderer::render_settings engineDefaults = {};
+        const core::json::document opened = defaults_on_disk(editor);
+        const renderer::render_settings openedLive = live_render_defaults(editor);
+        REQUIRE(openedLive.ssao.radius == engineDefaults.ssao.radius);
+        REQUIRE(openedLive.shadows.distance == engineDefaults.shadows.distance);
+
+        // A problem a merge leaves in the leaf it sets is refused, though the file already had it.
+        check_refused(editor, leaf_patch("ssao", "radius", 50.0), "rendering/defaults/ssao/radius");
+
+        (void) editor.ok("project.set_settings", leaf_patch("ssao", "radius", 2.0));
+        CHECK(static_cast<f64>(live_render_defaults(editor).ssao.radius) == doctest::Approx(2.0));
+        CHECK(live_render_defaults(editor).shadows.distance == engineDefaults.shadows.distance);
+        CHECK(rendering_on_disk(editor).root()["defaults"]["shadows"]["distance"].as_f64() == doctest::Approx(0.0));
+        CHECK(rendering_on_disk(editor).root()["defaults"]["ssao"]["radius"].as_f64() == doctest::Approx(2.0));
+
+        // A leaf without a problem is taken while the distance problem stands; one at a new path is refused.
+        (void) editor.ok("project.set_settings", leaf_patch("post_process", "bloom_intensity", 0.2));
+        CHECK(static_cast<f64>(live_render_defaults(editor).postProcess.bloomIntensity) == doctest::Approx(0.2));
+        check_refused(editor, leaf_patch("ssao", "intensity", 50.0), "rendering/defaults/ssao/intensity");
+
+        (void) editor.ok("project.set_settings", leaf_patch("shadows", "distance", 40.0));
+        CHECK(static_cast<f64>(live_render_defaults(editor).shadows.distance) == doctest::Approx(40.0));
+        CHECK(renderer::read_render_settings(rendering_on_disk(editor).root()["defaults"]).errors.empty());
+
+        // The undo of the second fix is a replace to the state with one problem left, which the opened file held.
+        (void) editor.ok("history.undo");
+        CHECK(live_render_defaults(editor).shadows.distance == engineDefaults.shadows.distance);
+        CHECK(static_cast<f64>(live_render_defaults(editor).ssao.radius) == doctest::Approx(2.0));
+        CHECK(rendering_on_disk(editor).root()["defaults"]["shadows"]["distance"].as_f64() == doctest::Approx(0.0));
+        (void) editor.ok("history.undo");
+        (void) editor.ok("history.undo");
+        CHECK(defaults_on_disk(editor) == opened);
+        CHECK(live_render_defaults(editor) == openedLive);
+
+        (void) editor.ok("history.redo");
+        (void) editor.ok("history.redo");
+        (void) editor.ok("history.redo");
+        CHECK(static_cast<f64>(live_render_defaults(editor).ssao.radius) == doctest::Approx(2.0));
+        CHECK(static_cast<f64>(live_render_defaults(editor).postProcess.bloomIntensity) == doctest::Approx(0.2));
+        CHECK(static_cast<f64>(live_render_defaults(editor).shadows.distance) == doctest::Approx(40.0));
+    }
+
+    TEST_CASE("project.set_settings - a group or defaults problem is replaced by an edit beneath it and kept by an "
+              "edit of it") {
+        editor_test::headless_editor_options options = {};
+        SUBCASE("a group that is not an object") {
+            options.extraProjectJson = R"("rendering": {"defaults": {"ssao": 5, "shadows": {"distance": 0}}})";
+            editor_test::headless_editor editor(options);
+            editor.log().allow_errors();
+            // Setting the group keeps its problem in the member the edit sets.
+            check_refused(editor, defaults_patch(core::json::object({{"ssao", 6}})), "rendering/defaults/ssao");
+            // A leaf beneath it replaces the group with an object; the shadows problem stays where it was.
+            (void) editor.ok("project.set_settings", leaf_patch("ssao", "radius", 2.0));
+            const core::json::document rendering = rendering_on_disk(editor);
+            CHECK(rendering.root()["defaults"]["ssao"].is_object());
+            CHECK(rendering.root()["defaults"]["shadows"]["distance"].as_f64() == doctest::Approx(0.0));
+            CHECK(static_cast<f64>(live_render_defaults(editor).ssao.radius) == doctest::Approx(2.0));
+            (void) editor.ok("history.undo");
+            CHECK(rendering_on_disk(editor).root()["defaults"]["ssao"].as_i64() == 5);
+        }
+        SUBCASE("a defaults value that is not an object") {
+            options.extraProjectJson = R"("rendering": {"defaults": 7})";
+            editor_test::headless_editor editor(options);
+            editor.log().allow_errors();
+            const renderer::render_settings engineDefaults = {};
+            const core::json::document eight =
+              core::json::object({{"rendering", core::json::object({{"defaults", 8}})}});
+            check_refused(editor, core::json::object({{"settings", eight}}), "rendering/defaults");
+            // A null defaults removes the key: the engine defaults, no problem left.
+            (void) editor.ok(
+              "project.set_settings",
+              core::json::object({
+                {"settings", core::json::object({{"rendering", core::json::object({{"defaults", nullptr}})}})},
+              })
+            );
+            CHECK_FALSE(rendering_on_disk(editor).root().contains("defaults"));
+            CHECK(live_render_defaults(editor) == engineDefaults);
+            (void) editor.ok("history.undo");
+            CHECK(rendering_on_disk(editor).root()["defaults"].as_i64() == 7);
+            // A leaf merges into a fresh object in place of the 7.
+            (void) editor.ok("project.set_settings", leaf_patch("ssao", "radius", 2.0));
+            CHECK(rendering_on_disk(editor).root()["defaults"]["ssao"]["radius"].as_f64() == doctest::Approx(2.0));
+            CHECK(static_cast<f64>(live_render_defaults(editor).ssao.radius) == doctest::Approx(2.0));
+        }
+    }
+
+    TEST_CASE("project.set_settings - an edit beside a kept problem is taken: a sibling leaf in its group, or a member "
+              "whose name only begins with the problem's") {
+        // An edit overlaps a problem only at the problem's own path, beneath it or holding it: never a sibling in the
+        // same group, and a name prefix counts only at a '/' boundary. Unknown keys are never problems.
+        editor_test::headless_editor_options options = {};
+        SUBCASE("a leaf problem: its group's other leaves and a key beginning with its name") {
+            options.extraProjectJson = std::string(TWO_PROBLEM_DEFAULTS);
+            editor_test::headless_editor editor(options);
+            editor.log().allow_errors();
+            const renderer::render_settings engineDefaults = {};
+            (void) editor.ok("project.set_settings", leaf_patch("ssao", "intensity", 1.5));
+            CHECK(static_cast<f64>(live_render_defaults(editor).ssao.intensity) == doctest::Approx(1.5));
+            CHECK(live_render_defaults(editor).ssao.radius == engineDefaults.ssao.radius);
+            CHECK(rendering_on_disk(editor).root()["defaults"]["ssao"]["radius"].as_f64() == doctest::Approx(99.0));
+            (void) editor.ok("project.set_settings", leaf_patch("ssao", "radius_extra", 1.0));
+            const core::json::document rendering = rendering_on_disk(editor);
+            CHECK(rendering.root()["defaults"]["ssao"]["radius_extra"].as_f64() == doctest::Approx(1.0));
+            CHECK(rendering.root()["defaults"]["ssao"]["radius"].as_f64() == doctest::Approx(99.0));
+            // The problem's own leaf is still refused while it keeps a problem.
+            check_refused(editor, leaf_patch("ssao", "radius", 50.0), "rendering/defaults/ssao/radius");
+        }
+        SUBCASE("a group problem: a group beginning with its name") {
+            options.extraProjectJson = R"("rendering": {"defaults": {"ssao": 5}})";
+            editor_test::headless_editor editor(options);
+            editor.log().allow_errors();
+            (void) editor.ok("project.set_settings", defaults_patch(core::json::object({{"ssao_extra", 1}})));
+            const core::json::document rendering = rendering_on_disk(editor);
+            CHECK(rendering.root()["defaults"]["ssao_extra"].as_i64() == 1);
+            CHECK(rendering.root()["defaults"]["ssao"].as_i64() == 5);
+            check_refused(editor, defaults_patch(core::json::object({{"ssao", 6}})), "rendering/defaults/ssao");
+        }
+    }
+
+    TEST_CASE("project.set_settings - an inverted exposure range is refused only by an edit of the bound its problem "
+              "names") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("rendering": {"defaults": {"post_process": {"min_ev100": 10, "max_ev100": 5}}})";
+        editor_test::headless_editor editor(options);
+        editor.log().allow_errors();
+        // The reader names max_ev100 for the inverted range; min_ev100 8 leaves it inverted at the same path.
+        (void) editor.ok("project.set_settings", leaf_patch("post_process", "min_ev100", 8.0));
+        const core::json::document rendering = rendering_on_disk(editor);
+        CHECK(rendering.root()["defaults"]["post_process"]["min_ev100"].as_f64() == doctest::Approx(8.0));
+        check_refused(
+          editor,
+          leaf_patch("post_process", "max_ev100", 7.0),
+          "rendering/defaults/post_process/max_ev100"
+        );
+        (void) editor.ok("project.set_settings", leaf_patch("post_process", "max_ev100", 12.0));
+        CHECK(renderer::read_render_settings(rendering_on_disk(editor).root()["defaults"]).errors.empty());
+        CHECK(static_cast<f64>(live_render_defaults(editor).postProcess.minEv100) == doctest::Approx(8.0));
+        CHECK(static_cast<f64>(live_render_defaults(editor).postProcess.maxEv100) == doctest::Approx(12.0));
+    }
+
+    TEST_CASE("project.set_settings - an atomic batch that fails after two fixes rolls back to the file as opened") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = std::string(TWO_PROBLEM_DEFAULTS);
+        editor_test::headless_editor editor(options);
+        editor.log().allow_errors();
+        const core::json::document opened = defaults_on_disk(editor);
+        const renderer::render_settings openedLive = live_render_defaults(editor);
+        const usize undoBefore = editor.context().undo().size();
+        const auto child = [](core::json::document args) {
+            return core::json::object({{"cmd", "project.set_settings"}, {"args", std::move(args)}});
+        };
+        editor.log().clear();
+        const protocol_response response = editor.send(
+          "editor.batch",
+          core::json::object({
+            {"atomic", true},
+            {"commands",
+             core::json::array({
+               child(leaf_patch("ssao", "radius", 2.0)),
+               child(leaf_patch("shadows", "distance", 40.0)),
+               child(leaf_patch("ssao", "intensity", 50.0)),
+             })},
+          })
+        );
+        REQUIRE_FALSE(response.ok);
+        CHECK(response.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(response.errorDetails.root()["failedIndex"].as_i64() == 2);
+        // Each inverse put back a state whose problems the opened file held: none was refused.
+        for (const std::string &message : editor.log().messages(core::log_level::ERR)) {
+            CAPTURE(message);
+            CHECK(message.find("rollback") == std::string::npos);
+        }
+        CHECK(defaults_on_disk(editor) == opened);
+        CHECK(live_render_defaults(editor) == openedLive);
+        CHECK(editor.context().undo().size() == undoBefore);
+        const core::json::document copy = editor.context().project()->to_json();
+        CHECK(core::json::document::from_value(copy.root()["rendering"]["defaults"]) == opened);
+    }
+
+    TEST_CASE("project.set_settings - replace:true may put back a problem the opened file held and nothing else") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = std::string(TWO_PROBLEM_DEFAULTS);
+        editor_test::headless_editor editor(options);
+        editor.log().allow_errors();
+        const renderer::render_settings engineDefaults = {};
+        (void) editor.ok("project.set_settings", leaf_patch("ssao", "radius", 2.0));
+        (void) editor.ok("project.set_settings", leaf_patch("shadows", "distance", 40.0));
+
+        (void) editor.ok(
+          "project.set_settings",
+          replace_defaults(editor, core::json::object({{"ssao", core::json::object({{"radius", 99}})}}))
+        );
+        CHECK(live_render_defaults(editor).ssao.radius == engineDefaults.ssao.radius);
+        CHECK(live_render_defaults(editor).shadows.distance == engineDefaults.shadows.distance);
+        CHECK(rendering_on_disk(editor).root()["defaults"]["ssao"]["radius"].as_i64() == 99);
+
+        check_refused(
+          editor,
+          replace_defaults(
+            editor,
+            core::json::object({
+              {"ssao", core::json::object({{"radius", 99}})},
+              {"post_process", core::json::object({{"bloom_intensity", -1.0}})},
+            })
+          ),
+          "rendering/defaults/post_process/bloom_intensity"
+        );
     }
 
     // The anti-aliasing cases below look at the renderer itself, not at renderDefaults: an offscreen editor's frame
@@ -1684,38 +2054,60 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(rendering_on_disk(editor).root()["defaults"]["anti_aliasing"]["msaa_sample_count"].as_u64() == 2);
     }
 
-    TEST_CASE("regression - code sweep W3-AA-L5-EDITOR-LIVE project.set_settings with the legacy "
-              "rendering.anti_aliasing spelling on a project holding rendering.defaults.anti_aliasing leaves it "
-              "unchanged with a WARN") {
-        // Pins the layer-7 behaviour the owner kept (question 2, option (a)): project::parse drops the legacy member
-        // and the command succeeds.
+    TEST_CASE("regression - code sweep R2-LEGACY-AA-REFUSED project.set_settings with the legacy "
+              "rendering.anti_aliasing spelling on a project holding rendering.defaults.anti_aliasing is INVALID_ARGS "
+              "naming rendering.defaults.anti_aliasing") {
+        // Owner Q2 B changed the behaviour this case pinned (success, the legacy member dropped with a WARN): the
+        // request is refused before project::parse, so nothing is saved, recorded or pushed.
         editor_test::headless_editor editor(editor_test::offscreen_options(editor_test::PROJECT_MSAA_2_JSON));
         renderer::renderer &instance = renderer_of(editor);
         editor.pump(1);
         REQUIRE(instance.anti_aliasing().msaaSampleCount == 2);
-        // save() writes the file in the form to_json() gives, so that is the rendering member to compare with.
-        const core::json::document renderingBefore =
-          core::json::document::from_value(editor.context().project()->to_json().root()["rendering"]);
+        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::string fileBefore = editor_test::read_text_file(file);
+        const usize undoBefore = editor.context().undo().size();
         const u64 revision = defaults_revision(editor);
 
         editor.log().clear();
-        (void) editor.ok("project.set_settings", legacy_anti_aliasing_patch(4));
-        u32 dropped = 0;
+        const protocol_response refused = editor.send("project.set_settings", legacy_anti_aliasing_patch(4));
+        CHECK_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK_MESSAGE(
+          refused.errorMessage.find("rendering.defaults.anti_aliasing") != std::string::npos,
+          refused.errorMessage
+        );
+        CHECK_MESSAGE(refused.errorMessage.find("msaa_sample_count") != std::string::npos, refused.errorMessage);
         for (const std::string &message : editor.log().messages(core::log_level::WARN)) {
             CAPTURE(message);
-            if (message.find(LEGACY_DROPPED_WARN) != std::string::npos) {
-                ++dropped;
-            }
+            CHECK(message.find(LEGACY_DROPPED_WARN) == std::string::npos);
         }
-        CHECK(dropped == 1);
+        CHECK(editor_test::read_text_file(file) == fileBefore);
+        CHECK(editor.context().undo().size() == undoBefore);
         CHECK(defaults_revision(editor) == revision);
         editor.pump(1);
         CHECK(instance.anti_aliasing().msaaSampleCount == 2);
 
-        const core::json::document rendering = rendering_on_disk(editor);
-        CHECK(rendering == renderingBefore);
-        CHECK(rendering.root()["defaults"]["anti_aliasing"]["msaa_sample_count"].as_u64() == 2);
-        CHECK_FALSE(rendering.root().contains("anti_aliasing"));
+        SUBCASE("a patch that also removes rendering.defaults.anti_aliasing migrates") {
+            // {"rendering": {"anti_aliasing": {"msaa": 4}, "defaults": {"anti_aliasing": null}}}: the merged document
+            // no longer holds the new key, so parse moves the legacy one into it.
+            const core::json::document rendering = core::json::object({
+              {"anti_aliasing", core::json::object({{"msaa", 4}})},
+              {"defaults", core::json::object({{"anti_aliasing", nullptr}})},
+            });
+            (void) editor.ok(
+              "project.set_settings",
+              core::json::object({{"settings", core::json::object({{"rendering", rendering}})}})
+            );
+            editor.pump(1);
+            CHECK(instance.anti_aliasing().msaaSampleCount == 4);
+            const core::json::document onDisk = rendering_on_disk(editor);
+            CHECK(onDisk.root()["defaults"]["anti_aliasing"]["msaa_sample_count"].as_u64() == 4);
+            CHECK_FALSE(onDisk.root().contains("anti_aliasing"));
+
+            (void) editor.ok("history.undo");
+            editor.pump(1);
+            CHECK(instance.anti_aliasing().msaaSampleCount == 2);
+        }
     }
 
 #endif

@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <format>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <utility>
@@ -22,13 +23,104 @@ namespace conjure::editor::support {
     namespace {
         constexpr u32 MAX_CREATE_MANY = 100000;
 
+        // The registered names of the renderer's two rendering-settings components
+        // (renderer::RENDER_SETTINGS_COMPONENT_TYPE_NAME and POST_PROCESS_COMPONENT_TYPE_NAME). This file builds
+        // without the renderer too, where neither type is registered and both ids stay invalid.
+        constexpr core::string_id RENDER_SETTINGS_TYPE("conjure.renderer.render_settings");
+        constexpr core::string_id POST_PROCESS_TYPE("conjure.renderer.post_process");
+
         /// <summary>
-        /// Adds the components of a {type: json} object to a fresh entity; the transform is written in place.
+        /// The seeds one entity.create or entity.create_many has computed for a render_settings or post_process
+        /// component given without a value (render-settings design 2.5). A seed is the scene-level resolution in effect
+        /// with every override flag false, so a seed never changes what the next one reads; what can is a change to
+        /// which render_settings wins (changes_scene_winner), after which apply_components clears both slots.
+        /// entity.create_many gives every copy its final guid before any override is applied, so a command of 100000
+        /// overrides seeds once per slot unless its overrides change a winner.
+        /// </summary>
+        struct seed_memo {
+            ecs::component_id renderSettingsId = {};
+            ecs::component_id postProcessId = {};
+            std::optional<core::json::document> renderSettings = std::nullopt;
+            std::optional<core::json::document> postProcess = std::nullopt;
+        };
+
+        /// <summary>
+        /// An empty memo for the components the context registers.
+        /// </summary>
+        seed_memo make_seed_memo(const editor_context &context) {
+            seed_memo memo = {};
+            memo.renderSettingsId = context.components().find(RENDER_SETTINGS_TYPE);
+            memo.postProcessId = context.components().find(POST_PROCESS_TYPE);
+            return memo;
+        }
+
+        /// <summary>
+        /// Forgets both seeds, so the next one reads the settings in effect again.
+        /// </summary>
+        void clear_seeds(seed_memo &memo) {
+            memo.renderSettings.reset();
+            memo.postProcess.reset();
+        }
+
+        /// <summary>
+        /// The seed component.add would give a new component of type 'id' that came without a value, from the memo or
+        /// computed into it; nullptr for any other type, in a build without the renderer and while the engine has
+        /// published no rendering defaults.
+        /// </summary>
+        const core::json::document *memo_seed(editor_context &context, seed_memo &memo, ecs::component_id id) {
+            std::optional<core::json::document> *slot = nullptr;
+            if (id == memo.renderSettingsId) {
+                slot = &memo.renderSettings;
+            } else if (id == memo.postProcessId) {
+                slot = &memo.postProcess;
+            }
+            if (slot == nullptr) {
+                return nullptr;
+            }
+            if (!slot->has_value()) {
+                *slot = seed_render_settings_value(context, access::component_name(context.components(), id));
+            }
+            return slot->has_value() ? &slot->value() : nullptr;
+        }
+
+        /// <summary>
+        /// Whether a component of type 'id' just added to or written on 'entity' ('item' as the client gave it) can
+        /// change which render_settings wins, and so what the next seed reads: a render_settings given as an object
+        /// may override a group, and a disabled, inactive or guid component on an entity holding a render_settings
+        /// takes it out of the scene's candidates or moves its tie-break. A seeded render_settings cannot (its
+        /// override flags are false), nor can {} written over one the entity has.
+        /// </summary>
+        bool changes_scene_winner(
+          const scene::scene &scene,
+          const seed_memo &memo,
+          ecs::entity entity,
+          ecs::component_id id,
+          const core::json::value &item
+        ) {
+            if (id == memo.renderSettingsId) {
+                return item.is_object();
+            }
+            const scene::scene_component_ids &ids = scene.ids();
+            const bool candidacy = id == ids.disabled || id == ids.inactive || id == ids.guid;
+            return candidacy && memo.renderSettingsId.is_valid() &&
+              scene.world().has_raw(entity, memo.renderSettingsId);
+        }
+
+        /// <summary>
+        /// Adds the components of a {type: json} object to an entity in member order; one it already has (the
+        /// transform, or a shared component an override names again) is written in place. A render_settings or
+        /// post_process component added without a value (null or not an object) is seeded as component.add seeds it,
+        /// from the settings in effect when it is added, so one listed after a render_settings that overrides a group
+        /// takes that group. 'seeded' receives {key: value} with the client's key for each of those two types added
+        /// without a value: the seed, or {} when nothing was seeded (the type's defaults, as given), so a redo that
+        /// applies them puts back the same values; it stays nullopt when there is none.
         /// </summary>
         core::result<void> apply_components(
           command_invocation &invocation,
           ecs::entity entity,
-          const core::json::value &components
+          const core::json::value &components,
+          seed_memo &memo,
+          std::optional<core::json::document> &seeded
         ) {
             if (!components.is_valid()) {
                 return core::result<void>::success();
@@ -38,24 +130,52 @@ namespace conjure::editor::support {
             }
             editor_context &context = invocation.context;
             scene::scene &scene = context.scene();
+            const core::json::document emptyObject = core::json::document::object();
             for (const core::json::member entry : components.members()) {
                 CONJURE_TRY_ASSIGN(
                   const ecs::component_id id,
                   access::resolve_component_type(context.components(), entry.key, &invocation.errorDetails)
                 );
-                const core::json::document emptyObject = core::json::document::object();
-                const core::json::value value = entry.item.is_object() ? entry.item : emptyObject.root();
+                const bool present = scene.world().has_raw(entity, id);
+                const bool settingsType = id == memo.renderSettingsId || id == memo.postProcessId;
+                const bool seeds = !entry.item.is_object() && !present && settingsType;
+                const core::json::document *seed = seeds ? memo_seed(context, memo, id) : nullptr;
+                const core::json::document &fallback = seed != nullptr ? *seed : emptyObject;
+                const core::json::value value = entry.item.is_object() ? entry.item : fallback.root();
                 // The name component is another way to name the entity: the same rule as args.name applies.
                 if (id == scene.ids().name && value["value"].is_string() && !context.dispatcher().replaying()) {
                     CONJURE_TRY(check_entity_name(value["value"].as_string(), "args.components.name.value"));
                 }
-                if (scene.world().has_raw(entity, id)) {
+                if (present) {
                     CONJURE_TRY(access::write_component(scene, entity, id, value));
                 } else {
                     CONJURE_TRY(access::add_component(scene, entity, id, value));
                 }
+                if (seeds) {
+                    if (!seeded.has_value()) {
+                        seeded = core::json::document::object();
+                    }
+                    seeded->set(entry.key, value);
+                }
+                // A later seed must read the settings in effect after this component.
+                if (changes_scene_winner(scene, memo, entity, id, entry.item)) {
+                    clear_seeds(memo);
+                }
             }
             return core::result<void>::success();
+        }
+
+        /// <summary>
+        /// A copy of the {type: value} object 'components' with the value of every member 'seeded' names replaced
+        /// by the one it holds, in the same member order.
+        /// </summary>
+        core::json::document with_seeds(const core::json::value &components, const core::json::document &seeded) {
+            core::json::document rebuilt = core::json::document::object();
+            for (const core::json::member entry : components.members()) {
+                const core::json::value seed = seeded.root()[entry.key];
+                rebuilt.set(entry.key, seed.is_valid() ? seed : entry.item);
+            }
+            return rebuilt;
         }
 
         core::result<ecs::entity> optional_parent(command_invocation &invocation, const core::json::value &reference) {
@@ -113,7 +233,10 @@ namespace conjure::editor::support {
                     return wrap(renamed.get_error());
                 }
             }
-            const core::result<void> applied = apply_components(invocation, entity, invocation.args["components"]);
+            seed_memo memo = make_seed_memo(context);
+            std::optional<core::json::document> seededComponents = std::nullopt;
+            const core::result<void> applied =
+              apply_components(invocation, entity, invocation.args["components"], memo, seededComponents);
             if (!applied.has_value()) {
                 (void) scene.destroy_now(entity);
                 return core::error(applied.get_error());
@@ -130,6 +253,10 @@ namespace conjure::editor::support {
               invocation.args
             ) : core::json::document::object();
             replay.args.set("guid", guid);
+            // The redo applies the values given, never a new seed.
+            if (seededComponents.has_value()) {
+                replay.args.set("components", with_seeds(invocation.args["components"], *seededComponents));
+            }
             outcome.replay = std::move(replay);
             return outcome;
         }
@@ -173,10 +300,14 @@ namespace conjure::editor::support {
                 return wrap(templateCreated.get_error());
             }
             const ecs::entity templateEntity = templateCreated.value();
+            seed_memo memo = make_seed_memo(context);
+            std::optional<core::json::document> seededShared = std::nullopt;
             const core::result<void> applied = apply_components(
               invocation,
               templateEntity,
-              invocation.args["components"]
+              invocation.args["components"],
+              memo,
+              seededShared
             );
             if (!applied.has_value()) {
                 (void) scene.destroy_now(templateEntity);
@@ -193,11 +324,16 @@ namespace conjure::editor::support {
             if (!report.has_value()) {
                 return wrap(report.get_error());
             }
+            const usize overrideCount = overrides.is_valid() ? overrides.size() : 0;
+            std::vector<std::optional<core::json::document>> seededOverrides(overrideCount);
+            bool overrideSeeded = false;
 
+            // Every copy is named and has its final guid before any override is applied: a guid decides a priority
+            // tie between render_settings components, so a seed an override takes reads the guids the copies keep.
             std::vector<core::uuid> resultGuids = {};
             resultGuids.reserve(count);
             std::optional<core::error> failure = std::nullopt;
-            for (u32 index = 0; index < count && !failure.has_value(); ++index) {
+            for (u32 index = 0; index < count; ++index) {
                 const ecs::entity entity = created[index];
                 const core::result<void> named = scene.set_name(
                   entity,
@@ -220,15 +356,21 @@ namespace conjure::editor::support {
                     break;
                 }
                 resultGuids.push_back(guid.value());
-                if (overrides.is_valid() && index < overrides.size()) {
-                    const core::json::value patch = overrides[index];
+            }
+            if (overrideCount > 0 && !failure.has_value()) {
+                // Walked in order: indexing a JSON array is linear, so overrides[index] would make this quadratic.
+                usize index = 0;
+                for (const core::json::value patch : overrides) {
                     if (patch.is_object()) {
-                        const core::result<void> patched = apply_components(invocation, entity, patch);
+                        const core::result<void> patched =
+                          apply_components(invocation, created[index], patch, memo, seededOverrides[index]);
                         if (!patched.has_value()) {
                             failure = patched.get_error();
                             break;
                         }
+                        overrideSeeded = overrideSeeded || seededOverrides[index].has_value();
                     }
+                    ++index;
                 }
             }
             if (failure.has_value()) {
@@ -251,6 +393,23 @@ namespace conjure::editor::support {
             replay.name = "entity.create_many";
             replay.args = core::json::document::from_value(invocation.args);
             replay.args.set("guids", guid_array(resultGuids));
+            // The redo applies the values given, never a new seed.
+            if (seededShared.has_value()) {
+                replay.args.set("components", with_seeds(invocation.args["components"], *seededShared));
+            }
+            if (overrideSeeded) {
+                core::json::document rebuilt = core::json::document::array();
+                usize index = 0;
+                for (const core::json::value patch : overrides) {
+                    if (seededOverrides[index].has_value()) {
+                        rebuilt.push_back(with_seeds(patch, *seededOverrides[index]));
+                    } else {
+                        rebuilt.push_back(patch);
+                    }
+                    ++index;
+                }
+                replay.args.set("overrides", rebuilt);
+            }
             outcome.replay = std::move(replay);
             return outcome;
         }
@@ -688,7 +847,9 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "entity.create",
-            "Creates an entity (with name, transform and guid) and the given components.",
+            "Creates an entity (with name, transform and guid) and the given components. A render_settings or "
+            "post_process component given without a value (null or not an object) is seeded as component.add seeds "
+            "it, from the settings in effect when it is added; redo puts back the value it was given.",
             std::format(
               R"({{"type":"object","properties":{{"name":{{"type":"string"}},"parent":{},"guid":{{"type":"string"}},)"
               R"("index":{{"type":"integer","minimum":0}},"components":{{"type":"object",)"
@@ -706,7 +867,8 @@ namespace conjure::editor::support {
           make_command(
             "entity.create_many",
             "Creates count entities sharing the components, named by nameFormat ({i} = index), with per-entity "
-            "overrides.",
+            "overrides. render_settings and post_process given without a value, in components or an override, are "
+            "seeded as entity.create seeds them.",
             std::format(
               R"({{"type":"object","properties":{{"count":{{"type":"integer","minimum":1}},)"
               R"("nameFormat":{{"type":"string"}},)"

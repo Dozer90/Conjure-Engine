@@ -17,6 +17,7 @@
     #include "conjure/renderer/components.h"
     #include "conjure/renderer/light.h"
     #include "conjure/renderer/render_settings.h"
+    #include "conjure/renderer/renderer.h"
 
     #include "conjure/core/reflect/field_info.h"
     #include "conjure/core/reflect/json_conversion.h"
@@ -263,16 +264,44 @@ namespace conjure::editor::ui {
         };
 
         // The MSAA sample count is a choice of the four counts the renderer knows, never a number to drag: a drag
-        // would offer 3, 5, 6 and 7 only for project.set_settings to refuse them. Every count stays selectable: a
-        // project's default is not the author's GPU, and one without the count uses the largest it has below (the
-        // field's own tooltip says so).
+        // would offer 3, 5, 6 and 7 only for project.set_settings to refuse them. The counts this machine cannot
+        // render are greyed and cannot be picked from the panel (owner Q1 B); a count the file already holds still
+        // shows as the value, and the renderer lowers it at runtime to the largest it has below. A project that
+        // targets stronger GPUs sets their count in project.json, which project.set_settings accepts too.
         constexpr std::array<std::string_view, 4> MSAA_NAMES = {"Off", "2x", "4x", "8x"};
         constexpr std::array<u32, 4> MSAA_COUNTS = {1, 2, 4, 8};
         static_assert(MSAA_COUNTS.back() == renderer::MAX_MSAA_SAMPLE_COUNT, "the MSAA choice names every count");
 
+        // Every MSAA count of the choice as a mask whose bit value is the count (1 | 2 | 4 | 8).
+        constexpr u32 ALL_MSAA_COUNTS = [] {
+            u32 mask = 0;
+            for (const u32 count : MSAA_COUNTS) {
+                mask |= count;
+            }
+            return mask;
+        }();
+
+        /// <summary>
+        /// The MSAA sample counts this machine can render, as renderer::supported_msaa_sample_counts gives them (bit
+        /// value = count, bit 1 always set); without a renderer Off alone, as the binding answers (anti-aliasing
+        /// design 14). The renderer asks for its render thread: the main thread that created it, which draws the
+        /// panels.
+        /// </summary>
+        [[nodiscard]] u32 msaa_counts_here(editor_context &context) {
+            const renderer::renderer *drawing = context.renderer();
+            return drawing != nullptr ? drawing->supported_msaa_sample_counts() : 1u;
+        }
+
         constexpr std::string_view MSAA_FIELD = "msaaSampleCount";
         constexpr std::string_view FXAA_SUBPIXEL_FIELD = "fxaaSubpixel";
         constexpr std::string_view DEFAULT_FILTER_FIELD = "defaultFilter";
+
+        /// <summary>
+        /// True for the Anti-aliasing group's MSAA sample count, the one row drawn as the MSAA choice.
+        /// </summary>
+        [[nodiscard]] bool is_msaa_row(renderer::render_settings_group group, std::string_view field) noexcept {
+            return group == renderer::render_settings_group::ANTI_ALIASING && field == MSAA_FIELD;
+        }
 
         /// <summary>
         /// A settings group's reflection description and its values inside a render_settings.
@@ -558,8 +587,10 @@ namespace conjure::editor::ui {
             return true;
         }
 
-        // A merge patch of the one leaf: project.set_settings keeps every other member of the file, checks the merged
-        // defaults strictly and pushes them to the live defaults, so the picture follows the edit and its undo.
+        // A merge patch of the one leaf: project.set_settings keeps every other member of the file and refuses the
+        // leaf only when it adds a problem or leaves this one in place, so each of a file's problems is fixed on its
+        // own while the others stay; it pushes the merged defaults, read as the editor reads them at startup, to the
+        // live defaults, so the picture follows the edit and its undo.
         const core::json::document leaf =
           renderer::render_setting_leaf_to_json(*settingsGroup, info->name, value.root());
         const core::json::document settings =
@@ -901,6 +932,12 @@ namespace conjure::editor::ui {
             if (!hint.empty()) {
                 hint += '\n';
             }
+            const bool msaa = is_msaa_row(row.group, row.field->name);
+            if (msaa && (msaa_counts_here(context) & ALL_MSAA_COUNTS) != ALL_MSAA_COUNTS) {
+                // Why some counts are greyed: this machine lacks them, and the file can still name them.
+                hint += MSAA_LIMIT_HINT;
+                hint += '\n';
+            }
             hint += std::format("rendering.defaults.{}.{} in project.json", row.groupKey, row.fileKey);
             if (!row.inFile) {
                 hint += std::format(" (engine default {})", row.engineDefault);
@@ -932,13 +969,19 @@ namespace conjure::editor::ui {
         mEditSeen = mEditSeen || held;
         const core::json::value current = held ? mEditValue.root() : row.live;
         const kit::rect slot = propertyRow.line(0);
-        if (row.group == renderer::render_settings_group::ANTI_ALIASING && field.name == MSAA_FIELD) {
-            // Off, 2x, 4x or 8x: the count sends at once, as any choice does.
+        if (is_msaa_row(row.group, field.name)) {
+            // Off, 2x, 4x or 8x: the count sends at once, as any choice does. The counts this machine cannot render
+            // are greyed; the count in effect shows, whichever it is.
             const u64 count = current.as_u64(1);
             const auto found = std::find(MSAA_COUNTS.begin(), MSAA_COUNTS.end(), count);
             usize selected = static_cast<usize>(found - MSAA_COUNTS.begin());
             const std::string shown = std::to_string(count);
-            const kit::enum_field_props props = {.names = MSAA_NAMES, .placeholder = shown};
+            const u32 here = msaa_counts_here(context);
+            std::array<bool, MSAA_COUNTS.size()> enabled = {};
+            for (usize index = 0; index < MSAA_COUNTS.size(); ++index) {
+                enabled[index] = (here & MSAA_COUNTS[index]) != 0;
+            }
+            const kit::enum_field_props props = {.names = MSAA_NAMES, .enabled = enabled, .placeholder = shown};
             if (kit::enum_field(VALUE_KEY, selected, props, slot).committed && selected < MSAA_COUNTS.size()) {
                 const core::json::document chosen = core::json::init_value(MSAA_COUNTS[selected]).to_document();
                 (void) apply_render_default(context, row.groupKey, field.name, chosen);

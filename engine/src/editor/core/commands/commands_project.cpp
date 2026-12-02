@@ -18,6 +18,7 @@
     #include "conjure/renderer/render_settings.h"
 #endif
 
+#include <algorithm>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -25,6 +26,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 // project.* (docs/design/04_editor.md 4.4): create, open (an engine restart between frames), save, info,
 // scene listing, settings, the export pipeline, and the three commands of project trust (decision D27): trust,
@@ -347,7 +349,10 @@ namespace conjure::editor::support {
 
         /// <summary>
         /// What project.set_settings pushes to the live rendering defaults after it saved: nothing when the edit leaves
-        /// rendering.defaults as it was, otherwise the settings the new value reads to.
+        /// rendering.defaults as it was, otherwise the settings the new value reads to as the editor reads them at
+        /// startup (renderer::read_render_settings): a leaf that still holds a problem the edit was allowed to keep
+        /// stays at its engine default, every valid leaf takes its value. With no problem left that is exactly what
+        /// the strict renderer::render_settings_from_json gives.
         /// </summary>
         struct render_defaults_change {
             bool changed = false;
@@ -355,39 +360,149 @@ namespace conjure::editor::support {
         };
 
         /// <summary>
+        /// The slash paths of a reading's problems ("rendering/defaults/ssao/radius"), sorted and without repeats.
+        /// Unknown keys are never problems.
+        /// </summary>
+        [[nodiscard]] std::vector<std::string> problem_paths(const renderer::render_settings_reading &reading) {
+            std::vector<std::string> paths = {};
+            paths.reserve(reading.errors.size());
+            for (const renderer::render_settings_problem &problem : reading.errors) {
+                paths.push_back(problem.path);
+            }
+            std::sort(paths.begin(), paths.end());
+            paths.erase(std::unique(paths.begin(), paths.end()), paths.end());
+            return paths;
+        }
+
+        /// <summary>
+        /// The slash paths under rendering.defaults a project.set_settings merge patch sets, in the reader's path
+        /// form: nothing when the patch has no "rendering"; "rendering/defaults" when "rendering", or its "defaults",
+        /// is there but is not an object (null included); otherwise "rendering/defaults/&lt;group&gt;" for each member
+        /// of "defaults" that is not an object (null included) and "rendering/defaults/&lt;group&gt;/&lt;key&gt;" for
+        /// each member of one that is. Group and key names are taken as the patch spells them, and nothing deeper is
+        /// walked: a leaf is set as a whole.
+        /// </summary>
+        [[nodiscard]] std::vector<std::string> touched_render_defaults(const core::json::value &patch) {
+            constexpr std::string_view DEFAULTS_PATH = "rendering/defaults";
+            std::vector<std::string> touched = {};
+            if (!patch.contains("rendering")) {
+                return touched;
+            }
+            const core::json::value rendering = patch["rendering"];
+            if (!rendering.is_object()) {
+                touched.emplace_back(DEFAULTS_PATH);
+                return touched;
+            }
+            if (!rendering.contains("defaults")) {
+                return touched;
+            }
+            const core::json::value defaults = rendering["defaults"];
+            if (!defaults.is_object()) {
+                touched.emplace_back(DEFAULTS_PATH);
+                return touched;
+            }
+            for (const core::json::member &group : defaults.members()) {
+                if (!group.item.is_object()) {
+                    touched.push_back(std::format("{}/{}", DEFAULTS_PATH, group.key));
+                    continue;
+                }
+                for (const core::json::member &leaf : group.item.members()) {
+                    touched.push_back(std::format("{}/{}/{}", DEFAULTS_PATH, group.key, leaf.key));
+                }
+            }
+            return touched;
+        }
+
+        /// <summary>
+        /// True when a problem path and a touched path name the same member or one lies beneath the other
+        /// ("rendering/defaults/ssao" and "rendering/defaults/ssao/radius"); a prefix counts only at a '/' boundary,
+        /// so "rendering/defaults/ssao" does not overlap "rendering/defaults/ssao_extra".
+        /// </summary>
+        [[nodiscard]] bool paths_overlap(std::string_view problem, std::string_view touched) noexcept {
+            const std::string_view shorter = problem.size() <= touched.size() ? problem : touched;
+            const std::string_view longer = problem.size() <= touched.size() ? touched : problem;
+            if (!longer.starts_with(shorter)) {
+                return false;
+            }
+            return longer.size() == shorter.size() || longer[shorter.size()] == '/';
+        }
+
+        /// <summary>
         /// Checks the rendering.defaults of a parsed project.set_settings result against the project's current ones,
-        /// before anything is replaced or saved (render-settings design 2.4). Unchanged defaults are not looked at, so
-        /// an edit elsewhere in the file never fails on a problem the editor loaded leniently. Changed defaults must
-        /// pass the strict check (INVALID_ARGS with its message: the slash path and the reason), with one exception:
-        /// a replace (the inverse an undo applies) that puts back exactly the defaults the project was opened with is
-        /// read leniently, because that is the only invalid value an inverse can legitimately carry: every later save
-        /// of the defaults passed this check. Only called while engine_context::renderDefaults is published; a build
-        /// without the renderer checks nothing.
+        /// before anything is replaced or saved (render-settings design 2.4, owner Q5 B): an edit never fails worse.
+        /// Unchanged defaults are not looked at, so an edit elsewhere in the file never fails on a problem the editor
+        /// loaded leniently. Changed defaults are read once with renderer::read_render_settings, and the first problem
+        /// in the reader's order that the edit may not keep is INVALID_ARGS with the strict check's message
+        /// ("&lt;path&gt;: &lt;reason&gt;"). A merge ('replace' false, 'patch' its patch) may keep a problem only at a
+        /// path the current defaults already have a problem at, and only when no member the patch sets
+        /// (touched_render_defaults) is that path, lies beneath it or holds it, so a merge never adds a problem and
+        /// never leaves one in a leaf, group or defaults value it sets. A replace (the inverse an undo or an atomic
+        /// editor.batch rollback applies, or any client's replace; 'patch' is not looked at) may keep a problem at a
+        /// path the current defaults or editor_context::opened_render_defaults() have one at. Every accepted state's
+        /// problem paths are therefore among the opened file's, so every inverse and rollback target passes. The
+        /// exposure range's one cross-field problem keeps its literal path (max_ev100, or min_ev100 when only that
+        /// key is given). Only called while engine_context::renderDefaults is published; a build without the
+        /// renderer checks nothing.
         /// </summary>
         [[nodiscard]] core::result<render_defaults_change> check_render_defaults(
           const editor_context &context,
           const engine::project &current,
           const engine::project &parsed,
+          const core::json::value &patch,
           bool replace
         ) {
             render_defaults_change change = {};
             const core::json::document next = render_defaults_of(parsed);
-            if (next == render_defaults_of(current)) {
+            const core::json::document previous = render_defaults_of(current);
+            if (next == previous) {
                 return change;
+            }
+            const renderer::render_settings_reading reading = renderer::read_render_settings(next.root());
+            std::vector<std::string> allowed = problem_paths(renderer::read_render_settings(previous.root()));
+            std::vector<std::string> touched = {};
+            if (replace) {
+                const std::vector<std::string> opened =
+                  problem_paths(renderer::read_render_settings(context.opened_render_defaults().root()));
+                allowed.insert(allowed.end(), opened.begin(), opened.end());
+                std::sort(allowed.begin(), allowed.end());
+                allowed.erase(std::unique(allowed.begin(), allowed.end()), allowed.end());
+            } else {
+                touched = touched_render_defaults(patch);
+            }
+            for (const renderer::render_settings_problem &problem : reading.errors) {
+                const bool kept = std::binary_search(allowed.begin(), allowed.end(), problem.path);
+                const bool edited = std::any_of(touched.begin(), touched.end(), [&problem](const std::string &path) {
+                    return paths_overlap(problem.path, path);
+                });
+                if (kept && !edited) {
+                    continue;
+                }
+                return core::make_error(protocol_error_code::INVALID_ARGS, "{}: {}", problem.path, problem.reason);
             }
             change.changed = true;
-            if (replace && next == context.opened_render_defaults()) {
-                change.settings = renderer::read_render_settings(next.root()).settings;
-                return change;
-            }
-            core::result<renderer::render_settings> strict = renderer::render_settings_from_json(next.root());
-            if (!strict.has_value()) {
-                return core::make_error(protocol_error_code::INVALID_ARGS, strict.get_error().message());
-            }
-            change.settings = strict.value();
+            change.settings = reading.settings;
             return change;
         }
 #endif
+
+        /// <summary>
+        /// True when a project.set_settings request brings a legacy rendering.anti_aliasing (anything but null) that
+        /// project::parse would drop because 'next', the document the request produced (the merged file, or the
+        /// replacement), also holds rendering.defaults.anti_aliasing in an object rendering.defaults: the drop case of
+        /// the parse's legacy move. 'settings' is the request's patch or replacement document. A legacy key that
+        /// parse moves (no rendering.defaults.anti_aliasing) or keeps (a rendering.defaults that is not an object) is
+        /// not reported.
+        /// </summary>
+        [[nodiscard]] bool legacy_anti_aliasing_would_be_dropped(
+          const core::json::value &settings,
+          const core::json::document &next
+        ) {
+            if (settings["rendering"]["anti_aliasing"].is_null()) {
+                return false;
+            }
+            const core::json::value defaults = next.root()["rendering"]["defaults"];
+            return defaults.is_object() && defaults.contains("anti_aliasing");
+        }
 
         core::result<command_outcome> project_set_settings(command_invocation &invocation) {
             editor_context &context = invocation.context;
@@ -402,6 +517,16 @@ namespace conjure::editor::support {
             if (!replace && !next.merge_patch(settings)) {
                 return internal("merging the settings failed");
             }
+            // Refused rather than saved without the setting the request asked for (owner Q2 B), in every build and
+            // before the parse, which would drop the key with a WARN. A replace gets no exemption: the inverse an
+            // undo sends is project::to_json(), which has already moved the legacy key, so it never holds the pair.
+            if (legacy_anti_aliasing_would_be_dropped(settings, next)) {
+                return invalid_args(
+                  "args.settings.rendering.anti_aliasing: this legacy key would be ignored because the resulting "
+                  "project.json also holds rendering.defaults.anti_aliasing; set rendering.defaults.anti_aliasing "
+                  "instead (msaa is msaa_sample_count there)"
+                );
+            }
             core::result<engine::project> parsed = engine::project::parse(next.to_string(), project->root_directory());
             if (!parsed.has_value()) {
                 return core::make_error(protocol_error_code::INVALID_ARGS, parsed.get_error().message());
@@ -412,7 +537,10 @@ namespace conjure::editor::support {
             renderer::render_defaults *liveDefaults = context.engine_context().renderDefaults;
             render_defaults_change renderChange = {};
             if (liveDefaults != nullptr) {
-                CONJURE_TRY_ASSIGN(renderChange, check_render_defaults(context, *project, parsed.value(), replace));
+                CONJURE_TRY_ASSIGN(
+                  renderChange,
+                  check_render_defaults(context, *project, parsed.value(), settings, replace)
+                );
             }
 #endif
             // Saved before it replaces the editor's copy: the save replaces project.json in one step, so any failed
@@ -726,10 +854,14 @@ namespace conjure::editor::support {
             "project.set_settings",
             "Merges members into project.json (startup_scene, window, time, ...) as a JSON merge patch and saves it; "
             "replace puts the whole document in place of the file's. A null leaf removes the key; under "
-            "rendering.defaults that means the engine default. With the renderer, a changed rendering.defaults is "
-            "checked strictly (INVALID_ARGS naming its slash path, nothing saved) and applies live from the next "
-            "frame, except that a replace putting back the rendering.defaults the project was opened with (an undo) "
-            "is read leniently; a build without the renderer saves rendering.defaults unchecked.",
+            "rendering.defaults that means the engine default. With the renderer, a changed rendering.defaults never "
+            "fails worse: INVALID_ARGS naming the slash path, nothing saved, when a merge adds a problem at a new path "
+            "or leaves one in a leaf it sets, or when a replace (an undo) holds a problem the rendering.defaults the "
+            "project was opened with did not; problems already in the file stay until fixed, their leaves at the "
+            "engine default. The result applies live from the next frame; a build without the renderer saves "
+            "rendering.defaults unchecked. The legacy "
+            "rendering.anti_aliasing (msaa) is moved into rendering.defaults.anti_aliasing (msaa_sample_count), and is "
+            "INVALID_ARGS when the resulting document also holds rendering.defaults.anti_aliasing.",
             R"({"type":"object","properties":{"settings":{"type":"object","additionalProperties":true},)"
             R"("replace":{"type":"boolean"}},"required":["settings"]})",
             ANY_OBJECT_SCHEMA.data(),

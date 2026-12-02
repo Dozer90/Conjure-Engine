@@ -22,19 +22,19 @@
 #include <string_view>
 #include <utility>
 
-// render.resolved_settings and the component.add seeding of the two rendering-settings components (render-settings
-// design 2.5, 3.6; anti-aliasing design 2.5): which layer each group comes from for the editor camera, the game camera
-// and a camera entity, the scene layer's winner and ambiguity per group, and a new component that starts as the
-// settings in effect, and the two types' aliases. The project layer is the live engine_context::renderDefaults the
-// renderer subsystem publishes in the headless editor too. The catalogue fixtures render_resolved_settings*.json pin
-// the replies of an empty scene.
+// render.resolved_settings and the seeding of the two rendering-settings components by component.add, entity.create
+// and entity.create_many (render-settings design 2.5, 3.6; anti-aliasing design 2.5): which layer each group comes
+// from for the editor camera, the game camera and a camera entity, the scene layer's winner and ambiguity per group, a
+// new component that starts as the settings in effect and a redo that puts back the value it was given, and the two
+// types' aliases. The project layer is the live engine_context::renderDefaults the renderer subsystem publishes in the
+// headless editor too. The catalogue fixtures render_resolved_settings*.json pin the replies of an empty scene.
 
 using namespace conjure;
 using namespace conjure::editor;
 
 namespace {
-    // The two rendering-settings component types by alias: component.add seeds them, and a build without the
-    // renderer does not register them.
+    // The two rendering-settings component types by alias: component.add, entity.create and entity.create_many seed
+    // them, and a build without the renderer does not register them.
     constexpr std::array<std::string_view, 2> SEEDED_TYPES = {"render_settings", "post_process"};
 }
 
@@ -44,9 +44,15 @@ namespace {
     // The four groups as the result names them, in render_settings_group order.
     constexpr std::array<std::string_view, 4> GROUPS = {"postProcess", "shadows", "ssao", "antiAliasing"};
 
-    // Two guids in a known order: the scene winner rule sends a priority tie to the lower one.
+    // Guids in a known order: the scene winner rule sends a priority tie to the lower one.
     constexpr std::string_view LOW_GUID = "11111111-1111-5111-8111-111111111111";
     constexpr std::string_view HIGH_GUID = "22222222-2222-5222-8222-222222222222";
+    constexpr std::string_view HIGHER_GUID = "33333333-3333-5333-8333-333333333333";
+    constexpr std::string_view HIGHEST_GUID = "44444444-4444-5444-8444-444444444444";
+
+    // Two guids in a known order, both below a generated (random) guid but for a chance of about 1 in 2^60.
+    constexpr std::string_view FIRST_GUID = "00000000-0000-4000-8000-000000000001";
+    constexpr std::string_view SECOND_GUID = "00000000-0000-4000-8000-000000000002";
 
     // Project defaults that differ from the engine's in three groups.
     constexpr std::string_view PROJECT_DEFAULTS = R"("rendering": {"defaults": {)"
@@ -94,6 +100,42 @@ namespace {
             args.set("camera", camera);
         }
         return editor.ok("render.resolved_settings", std::move(args));
+    }
+
+    /// <summary>
+    /// The value of the component of the given type an entity carries, as component.get reads it.
+    /// </summary>
+    core::json::document component_value(
+      editor_test::headless_editor &editor,
+      std::string_view entity,
+      std::string_view type
+    ) {
+        const core::json::document got =
+          editor.ok("component.get", core::json::object({{"entity", entity}, {"path", type}}));
+        return core::json::document::from_value(got.root()["value"]);
+    }
+
+    /// <summary>
+    /// The value component.add gives a component of the given type that comes without one, added to a new entity of
+    /// its own (a seed changes nothing the scene resolves).
+    /// </summary>
+    core::json::document component_add_seed(editor_test::headless_editor &editor, std::string_view type) {
+        const std::string entity = editor.create_entity("SeedReference");
+        const core::json::document added =
+          editor.ok("component.add", core::json::object({{"entity", entity}, {"type", type}}));
+        return core::json::document::from_value(added.root()["value"]);
+    }
+
+    /// <summary>
+    /// Sets the live project defaults' bloom intensity directly, without a history entry, so what a seed reads
+    /// changes between an undo and its redo.
+    /// </summary>
+    void set_live_bloom_intensity(editor_test::headless_editor &editor, f32 intensity) {
+        renderer::render_defaults *liveDefaults = editor.context().engine_context().renderDefaults;
+        REQUIRE(liveDefaults != nullptr);
+        renderer::render_settings changed = liveDefaults->get();
+        changed.postProcess.bloomIntensity = intensity;
+        liveDefaults->set(changed);
     }
 
     /// <summary>
@@ -498,11 +540,7 @@ TEST_SUITE("editor/commands_render") {
         const core::json::document added =
           editor.ok("component.add", core::json::object({{"entity", entity}, {"type", "render_settings"}}));
         (void) editor.ok("history.undo");
-        renderer::render_defaults *liveDefaults = editor.context().engine_context().renderDefaults;
-        REQUIRE(liveDefaults != nullptr);
-        renderer::render_settings changed = liveDefaults->get();
-        changed.postProcess.bloomIntensity = 0.3f;
-        liveDefaults->set(changed);
+        set_live_bloom_intensity(editor, 0.3f);
         (void) editor.ok("history.redo");
         const core::json::document stored =
           editor.ok("component.get", core::json::object({{"entity", entity}, {"path", "render_settings"}}));
@@ -593,6 +631,418 @@ TEST_SUITE("editor/commands_render") {
           added.root()["value"]["postProcess"]["bloomIntensity"].as_f64() ==
           doctest::Approx(static_cast<f64>(engineDefaults.postProcess.bloomIntensity))
         );
+    }
+
+    TEST_CASE("entity.create - seeds render_settings and post_process given without a value, as component.add does") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = std::string(PROJECT_DEFAULTS);
+        editor_test::headless_editor editor(options);
+        // A scene winner for SSAO, so the seed is the scene level and not the project's alone.
+        (void) add_settings(
+          editor,
+          "Look",
+          core::json::object({{"overrideSsao", true}, {"ssao", core::json::object({{"radius", 2.0}})}})
+        );
+        const core::json::document before = resolved(editor);
+        const core::json::document settingsSeed = component_add_seed(editor, "render_settings");
+        const core::json::document postSeed = component_add_seed(editor, "post_process");
+
+        // Anything that is not an object is no value.
+        constexpr std::array<std::string_view, 3> NO_VALUES = {"null", "true", "0"};
+        constexpr std::array<std::string_view, 4> OVERRIDE_FLAGS = {
+            "overridePostProcess",
+            "overrideShadows",
+            "overrideSsao",
+            "overrideAntiAliasing",
+        };
+        for (const std::string_view item : NO_VALUES) {
+            CAPTURE(item);
+            const core::result<core::json::document> parsed = core::json::document::parse(item);
+            REQUIRE(parsed.has_value());
+            core::json::document components = core::json::document::object();
+            components.set("render_settings", parsed.value());
+            components.set("post_process", parsed.value());
+            const std::string entity = create_entity_with(editor, "Seeded", std::move(components));
+            const core::json::document settings = component_value(editor, entity, "render_settings");
+            const core::json::document post = component_value(editor, entity, "post_process");
+            CHECK(settings == settingsSeed);
+            CHECK(post == postSeed);
+            for (const std::string_view flag : OVERRIDE_FLAGS) {
+                CAPTURE(flag);
+                CHECK_FALSE(settings.root()[flag].as_bool(true));
+            }
+            CHECK_FALSE(post.root()["overridePostProcess"].as_bool(true));
+            CHECK_FALSE(post.root()["overrideSsao"].as_bool(true));
+            CHECK(settings.root()["priority"].as_i64(-1) == 0);
+            CHECK(settings.root()["ssao"]["radius"].as_f64() == doctest::Approx(2.0));
+            CHECK(post.root()["ssao"]["radius"].as_f64() == doctest::Approx(2.0));
+            CHECK(settings.root()["antiAliasing"]["msaaSampleCount"].as_u64() == 4);
+            // The new components change nothing the scene resolves.
+            CHECK(resolved(editor) == before);
+        }
+    }
+
+    TEST_CASE("entity.create - redo puts back the seeded value, not a new seed") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = std::string(PROJECT_DEFAULTS);
+        editor_test::headless_editor editor(options);
+        core::json::document components = core::json::document::object();
+        components.set_null("render_settings");
+        components.set_null("post_process");
+        const std::string entity = create_entity_with(editor, "Redone", std::move(components));
+        const core::json::document settings = component_value(editor, entity, "render_settings");
+        const core::json::document post = component_value(editor, entity, "post_process");
+
+        // Between the undo and the redo what a seed reads changes without a history entry, so a redo that seeded
+        // again would differ.
+        (void) editor.ok("history.undo");
+        set_live_bloom_intensity(editor, 0.3f);
+        (void) editor.ok("history.redo");
+        const core::json::document redoneSettings = component_value(editor, entity, "render_settings");
+        const core::json::document redonePost = component_value(editor, entity, "post_process");
+        CHECK(redoneSettings == settings);
+        CHECK(redonePost == post);
+        CHECK(redoneSettings.root()["postProcess"]["bloomIntensity"].as_f64() == doctest::Approx(0.06));
+        CHECK(redonePost.root()["postProcess"]["bloomIntensity"].as_f64() == doctest::Approx(0.06));
+
+        // A new entity.create seeds from the changed defaults.
+        core::json::document fresh = core::json::document::object();
+        fresh.set_null("render_settings");
+        const std::string freshEntity = create_entity_with(editor, "Fresh", std::move(fresh));
+        CHECK(
+          component_value(editor, freshEntity, "render_settings").root()["postProcess"]["bloomIntensity"].as_f64() ==
+          doctest::Approx(0.3)
+        );
+    }
+
+    TEST_CASE("entity.create - a valueless component listed after a render_settings that overrides a group takes that "
+              "group") {
+        editor_test::headless_editor editor = {};
+        core::json::document components = core::json::object({
+          {"render_settings",
+           core::json::object({
+             {"priority", 50},
+             {"overrideSsao", true},
+             {"ssao", core::json::object({{"radius", 3.0}})},
+           })},
+        });
+        components.set_null("post_process");
+        const std::string entity = create_entity_with(editor, "Ordered", std::move(components));
+        const core::json::document post = component_value(editor, entity, "post_process");
+        CHECK(post.root()["ssao"]["radius"].as_f64() == doctest::Approx(3.0));
+        CHECK_FALSE(post.root()["overrideSsao"].as_bool(true));
+    }
+
+    TEST_CASE("entity.create - a given value is never seeded") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = std::string(PROJECT_DEFAULTS);
+        editor_test::headless_editor editor(options);
+        const renderer::render_settings engineDefaults = {};
+        const std::string entity = create_entity_with(
+          editor,
+          "Given",
+          core::json::object({
+            {"render_settings", core::json::document::object()},
+            {"post_process", core::json::object({{"overrideSsao", true}})},
+          })
+        );
+        // {} keeps every default: the engine's, not the project's.
+        const core::json::document settings = component_value(editor, entity, "render_settings");
+        CHECK(
+          settings.root()["postProcess"]["bloomIntensity"].as_f64() ==
+          doctest::Approx(static_cast<f64>(engineDefaults.postProcess.bloomIntensity))
+        );
+        CHECK(settings.root()["antiAliasing"]["msaaSampleCount"].as_u64() == 1);
+        const core::json::document post = component_value(editor, entity, "post_process");
+        CHECK(post.root()["overrideSsao"].as_bool(false));
+        CHECK(post.root()["ssao"]["radius"].as_f64() == doctest::Approx(static_cast<f64>(engineDefaults.ssao.radius)));
+    }
+
+    TEST_CASE("entity.create - while the engine has published no rendering defaults a valueless render_settings has "
+              "its type's defaults, and so has its redo") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = std::string(PROJECT_DEFAULTS);
+        editor_test::headless_editor editor(options);
+        const renderer::render_settings engineDefaults = {};
+        const f64 engineBloom = static_cast<f64>(engineDefaults.postProcess.bloomIntensity);
+        renderer::render_defaults *&published = editor.context().engine_context().renderDefaults;
+        REQUIRE(published != nullptr);
+        std::string entity = {};
+        {
+            const editor_test::unpublished_defaults unpublished(published);
+            core::json::document components = core::json::document::object();
+            components.set_null("render_settings");
+            entity = create_entity_with(editor, "Unseeded", std::move(components));
+            const core::json::document settings = component_value(editor, entity, "render_settings");
+            CHECK(settings.root()["postProcess"]["bloomIntensity"].as_f64() == doctest::Approx(engineBloom));
+            (void) editor.ok("history.undo");
+        }
+        // Published again, a new seed would be the project's: the redo puts back the type's defaults it was given.
+        REQUIRE(published != nullptr);
+        (void) editor.ok("history.redo");
+        const core::json::document redone = component_value(editor, entity, "render_settings");
+        CHECK(redone.root()["postProcess"]["bloomIntensity"].as_f64() == doctest::Approx(engineBloom));
+        CHECK(redone.root()["antiAliasing"]["msaaSampleCount"].as_u64() == 1);
+    }
+
+    TEST_CASE("entity.create_many - seeds shared components and overrides, and redo is identical") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = std::string(PROJECT_DEFAULTS);
+        editor_test::headless_editor editor(options);
+        const core::json::document settingsSeed = component_add_seed(editor, "render_settings");
+        const core::json::document postSeed = component_add_seed(editor, "post_process");
+        core::json::document components = core::json::document::object();
+        components.set_null("render_settings");
+        core::json::document overridden = core::json::document::object();
+        overridden.set_null("post_process");
+        const core::json::document created = editor.ok(
+          "entity.create_many",
+          core::json::object({
+            {"count", 3},
+            {"components", std::move(components)},
+            {"overrides", core::json::array({core::json::document::object(), std::move(overridden)})},
+          })
+        );
+        std::array<std::string, 3> guids = {};
+        std::array<core::json::document, 3> settings = {};
+        REQUIRE(created.root()["guids"].size() == guids.size());
+        for (usize index = 0; index < guids.size(); ++index) {
+            CAPTURE(index);
+            guids[index] = std::string(created.root()["guids"][index].as_string());
+            settings[index] = component_value(editor, guids[index], "render_settings");
+            CHECK(settings[index] == settingsSeed);
+            if (index != 1) {
+                const core::json::document postOf =
+                  core::json::object({{"entity", guids[index]}, {"path", "post_process"}});
+                CHECK(editor.fail("component.get", postOf) == protocol_error_code::COMPONENT_NOT_FOUND);
+            }
+        }
+        const core::json::document post = component_value(editor, guids[1], "post_process");
+        CHECK(post == postSeed);
+
+        (void) editor.ok("history.undo");
+        set_live_bloom_intensity(editor, 0.3f);
+        (void) editor.ok("history.redo");
+        for (usize index = 0; index < guids.size(); ++index) {
+            CAPTURE(index);
+            CHECK(component_value(editor, guids[index], "render_settings") == settings[index]);
+        }
+        const core::json::document redonePost = component_value(editor, guids[1], "post_process");
+        CHECK(redonePost == post);
+        CHECK(redonePost.root()["postProcess"]["bloomIntensity"].as_f64() == doctest::Approx(0.06));
+    }
+
+    TEST_CASE("entity.create_many - an override's valueless render_settings takes the group an earlier override's "
+              "render_settings overrides") {
+        editor_test::headless_editor editor = {};
+        const renderer::render_settings engineDefaults = {};
+        core::json::document first = core::json::document::object();
+        first.set_null("render_settings");
+        core::json::document last = core::json::document::object();
+        last.set_null("render_settings");
+        const core::json::document created = editor.ok(
+          "entity.create_many",
+          core::json::object({
+            {"count", 3},
+            {"overrides",
+             core::json::array({
+               std::move(first),
+               core::json::object({
+                 {"render_settings",
+                  core::json::object({
+                    {"priority", 50},
+                    {"overrideSsao", true},
+                    {"ssao", core::json::object({{"radius", 3.0}})},
+                  })},
+               }),
+               std::move(last),
+             })},
+          })
+        );
+        const core::json::value guids = created.root()["guids"];
+        REQUIRE(guids.size() == 3);
+        const core::json::document before = component_value(editor, guids[0].as_string(), "render_settings");
+        CHECK(
+          before.root()["ssao"]["radius"].as_f64() == doctest::Approx(static_cast<f64>(engineDefaults.ssao.radius))
+        );
+        const core::json::document after = component_value(editor, guids[2].as_string(), "render_settings");
+        CHECK(after.root()["ssao"]["radius"].as_f64() == doctest::Approx(3.0));
+        CHECK_FALSE(after.root()["overrideSsao"].as_bool(true));
+    }
+
+    TEST_CASE("entity.create_many - an override's valueless post_process reads the settings in effect after an earlier "
+              "override disabled the winner") {
+        editor_test::headless_editor editor = {};
+        const renderer::render_settings engineDefaults = {};
+        core::json::document first = core::json::object({{"disabled", core::json::document::object()}});
+        first.set_null("post_process");
+        core::json::document last = core::json::object({{"disabled", core::json::document::object()}});
+        last.set_null("post_process");
+        const core::json::document created = editor.ok(
+          "entity.create_many",
+          core::json::object({
+            {"count", 3},
+            {"components",
+             core::json::object({
+               {"render_settings",
+                core::json::object({
+                  {"priority", 10},
+                  {"overrideSsao", true},
+                  {"ssao", core::json::object({{"radius", 3.0}})},
+                })},
+             })},
+            {"overrides",
+             core::json::array({
+               std::move(first),
+               core::json::object({{"disabled", core::json::document::object()}}),
+               std::move(last),
+             })},
+          })
+        );
+        const core::json::value guids = created.root()["guids"];
+        REQUIRE(guids.size() == 3);
+        // Copies 1 and 2 still override SSAO when copy 0's post_process is added.
+        const core::json::document before = component_value(editor, guids[0].as_string(), "post_process");
+        CHECK(before.root()["ssao"]["radius"].as_f64() == doctest::Approx(3.0));
+        // Every copy is disabled when copy 2's is added, so no scene component overrides SSAO any more.
+        const core::json::document after = component_value(editor, guids[2].as_string(), "post_process");
+        CHECK(
+          after.root()["ssao"]["radius"].as_f64() == doctest::Approx(static_cast<f64>(engineDefaults.ssao.radius))
+        );
+        CHECK(after == component_add_seed(editor, "post_process"));
+    }
+
+    TEST_CASE("entity.create_many - an override's valueless post_process reads the settings in effect after earlier "
+              "overrides made the winners inactive") {
+        editor_test::headless_editor editor = {};
+        const renderer::render_settings engineDefaults = {};
+        // Copy 0's post_process is seeded before its inactive tag is added: the copies still override SSAO then.
+        core::json::document first = core::json::document::object();
+        first.set_null("post_process");
+        first.set("inactive", core::json::document::object());
+        core::json::document last = core::json::object({{"inactive", core::json::document::object()}});
+        last.set_null("post_process");
+        const core::json::document created = editor.ok(
+          "entity.create_many",
+          core::json::object({
+            {"count", 3},
+            {"components",
+             core::json::object({
+               {"render_settings",
+                core::json::object({
+                  {"priority", 10},
+                  {"overrideSsao", true},
+                  {"ssao", core::json::object({{"radius", 3.0}})},
+                })},
+             })},
+            {"overrides",
+             core::json::array({
+               std::move(first),
+               core::json::object({{"inactive", core::json::document::object()}}),
+               std::move(last),
+             })},
+          })
+        );
+        const core::json::value guids = created.root()["guids"];
+        REQUIRE(guids.size() == 3);
+        const core::json::document before = component_value(editor, guids[0].as_string(), "post_process");
+        CHECK(before.root()["ssao"]["radius"].as_f64() == doctest::Approx(3.0));
+        // Every copy is inactive when copy 2's is added, so no scene component overrides SSAO any more.
+        const core::json::document after = component_value(editor, guids[2].as_string(), "post_process");
+        CHECK(
+          after.root()["ssao"]["radius"].as_f64() == doctest::Approx(static_cast<f64>(engineDefaults.ssao.radius))
+        );
+        CHECK(after == component_add_seed(editor, "post_process"));
+    }
+
+    TEST_CASE("entity.create_many - an override's valueless post_process reads the winner an earlier override's guid "
+              "made") {
+        editor_test::headless_editor editor = {};
+        (void) add_settings(
+          editor,
+          "Look",
+          core::json::object({
+            {"priority", 10},
+            {"overrideSsao", true},
+            {"ssao", core::json::object({{"radius", 2.0}})},
+          }),
+          SECOND_GUID
+        );
+        core::json::document first = core::json::document::object();
+        first.set_null("post_process");
+        core::json::document last = core::json::document::object();
+        last.set_null("post_process");
+        const core::json::document created = editor.ok(
+          "entity.create_many",
+          core::json::object({
+            {"count", 3},
+            {"components",
+             core::json::object({
+               {"render_settings",
+                core::json::object({
+                  {"priority", 10},
+                  {"overrideSsao", true},
+                  {"ssao", core::json::object({{"radius", 3.0}})},
+                })},
+             })},
+            {"guids", core::json::array({HIGH_GUID, HIGHER_GUID, HIGHEST_GUID})},
+            {"overrides",
+             core::json::array({
+               std::move(first),
+               core::json::object({{"guid", core::json::object({{"value", FIRST_GUID}})}}),
+               std::move(last),
+             })},
+          })
+        );
+        const core::json::value guids = created.root()["guids"];
+        REQUIRE(guids.size() == 3);
+        // The priority tie goes to "Look", whose guid is the lowest, when copy 0's post_process is added.
+        const core::json::document before = component_value(editor, guids[0].as_string(), "post_process");
+        CHECK(before.root()["ssao"]["radius"].as_f64() == doctest::Approx(2.0));
+        // Copy 1's guid is then the lowest, so it wins the tie when copy 2's is added.
+        const core::json::document after = component_value(editor, guids[2].as_string(), "post_process");
+        CHECK(after.root()["ssao"]["radius"].as_f64() == doctest::Approx(3.0));
+        CHECK(after == component_add_seed(editor, "post_process"));
+    }
+
+    TEST_CASE("entity.create_many - an override's valueless post_process reads the guids the copies keep") {
+        editor_test::headless_editor editor = {};
+        (void) add_settings(
+          editor,
+          "Look",
+          core::json::object({
+            {"priority", 10},
+            {"overrideSsao", true},
+            {"ssao", core::json::object({{"radius", 2.0}})},
+          }),
+          SECOND_GUID
+        );
+        core::json::document overridden = core::json::document::object();
+        overridden.set_null("post_process");
+        const core::json::document created = editor.ok(
+          "entity.create_many",
+          core::json::object({
+            {"count", 2},
+            {"components",
+             core::json::object({
+               {"render_settings",
+                core::json::object({
+                  {"priority", 10},
+                  {"overrideSsao", true},
+                  {"ssao", core::json::object({{"radius", 3.0}})},
+                })},
+             })},
+            {"guids", core::json::array({HIGH_GUID, FIRST_GUID})},
+            {"overrides", core::json::array({std::move(overridden)})},
+          })
+        );
+        const core::json::value guids = created.root()["guids"];
+        REQUIRE(guids.size() == 2);
+        // The priority tie goes to the lowest guid, the one args.guids gives copy 1, so copy 0's post_process takes
+        // copy 1's SSAO group, as component.add does once the command is done.
+        const core::json::document post = component_value(editor, guids[0].as_string(), "post_process");
+        CHECK(post.root()["ssao"]["radius"].as_f64() == doctest::Approx(3.0));
+        CHECK(post == component_add_seed(editor, "post_process"));
     }
 
     TEST_CASE("reflection.components - lists render_settings and post_process as aliases of the renderer's two "

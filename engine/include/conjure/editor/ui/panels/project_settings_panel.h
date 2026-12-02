@@ -43,9 +43,12 @@
 // then its key in the file, and the engine's default while the file has no key. Each edit is one
 // apply_render_default (one snake_case leaf through project.set_settings, which updates the live defaults); a row
 // whose key is in the file offers "Use engine default" on a right click over its value, which removes the key. The MSAA
-// sample count is a choice of Off, 2x, 4x and 8x; FXAA subpixel shows only while the post filter is FXAA or the file
-// holds its key. The problems the editor's lenient load found in the file's defaults (renderer::read_render_settings)
-// show under their rows, or under the group or the Defaults header a problem names, until the file is fixed.
+// sample count is a choice of Off, 2x, 4x and 8x, the counts this machine cannot render greyed (all but Off in an
+// editor without a renderer); while any count is greyed the row's tooltip adds MSAA_LIMIT_HINT after the field's own.
+// FXAA subpixel shows only while the post filter is FXAA or the file holds its key. The problems the editor's lenient
+// load found in the file's defaults (renderer::read_render_settings) show under their rows, or under the group or the
+// Defaults header a problem names, until the file is fixed. Each fix is taken on its own while the file's other
+// problems stay (project.set_settings never fails worse).
 
 namespace conjure::editor::ui {
 
@@ -69,6 +72,13 @@ namespace conjure::editor::ui {
             static constexpr std::string_view DEFAULTS_KEY = "defaults";
             static constexpr std::string_view ENGINE_DEFAULT_MENU_KEY = "engine_default";
             static constexpr std::string_view ENGINE_DEFAULT_ITEM = "Use engine default";
+
+            /// <summary>
+            /// The line the MSAA sample count row's tooltip adds, after the field's own, while this machine cannot
+            /// render every count (its list greys the others).
+            /// </summary>
+            static constexpr std::string_view MSAA_LIMIT_HINT =
+              "Greyed counts are ones this machine cannot render: set them in project.json for GPUs that can.";
 
         private:
             /// <summary>

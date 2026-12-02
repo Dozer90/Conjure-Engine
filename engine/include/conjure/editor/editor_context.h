@@ -560,10 +560,10 @@ namespace conjure::editor {
             /// The project.json "rendering.defaults" the project held when the engine opened it (at startup and
             /// after project.open's restart, which also clears the history), as the project parsed it (a legacy
             /// rendering.anti_aliasing already moved in); a null document without a project or without the key. In a
-            /// build with the renderer, the one invalid value an undo of project.set_settings may legitimately put
-            /// back: every later save of the defaults passed the strict check. project.set_settings checks nothing
-            /// without the renderer or while engine_context::renderDefaults is null, so there a later save may hold
-            /// invalid values too.
+            /// build with the renderer, the defaults whose problems a replace (an undo) of project.set_settings may
+            /// put back: every accepted edit since opening has problem paths among these. project.set_settings checks
+            /// nothing without the renderer or while engine_context::renderDefaults is null, so there a later save may
+            /// hold invalid values too.
             /// </summary>
             [[nodiscard]] const core::json::document &opened_render_defaults() const noexcept {
                 return mOpenedRenderDefaults;

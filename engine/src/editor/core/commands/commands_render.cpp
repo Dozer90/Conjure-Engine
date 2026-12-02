@@ -30,10 +30,10 @@
 
 // render.* (render-settings design 3.6, anti-aliasing design 2.5): the rendering settings a view resolves from its
 // layers (engine defaults, the project's rendering.defaults, the scene's render_settings components and a camera's
-// post_process component), with where each group came from; and the value component.add seeds a new
-// render_settings or post_process component with. Both read engine_context::renderDefaults, which the renderer
-// subsystem publishes also when rendering is disabled, so they work in a headless editor; a build without the
-// renderer answers NOT_AVAILABLE and seeds nothing.
+// post_process component), with where each group came from; and the value component.add, entity.create and
+// entity.create_many seed a new render_settings or post_process component with. Both read
+// engine_context::renderDefaults, which the renderer subsystem publishes also when rendering is disabled, so they
+// work in a headless editor; a build without the renderer answers NOT_AVAILABLE and seeds nothing.
 
 namespace conjure::editor::support {
 
