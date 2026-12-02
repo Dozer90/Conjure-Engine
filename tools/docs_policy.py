@@ -119,6 +119,29 @@ def findings(text: str) -> list[tuple[int, str]]:
     return result
 
 
+# What a removed citation leaves behind: an empty parenthesis, one that opens on a conjunction or closes after a
+# dangling word, a bare "(decision)", ".NET" glued to the word before it, a list that ends on "and.". Searched in
+# prose only, with inline code read as a word; "update()" and other calls are not empty parentheses.
+BROKEN_PROSE = re.compile(r"(?<![\w>\]*])\(\s*\)|\(\s+(?:and|or|of)\b|[\w,;:][ \t]+\)|\((?:decisions?|decision of)\)"
+                          r"|\b(?!(?:Paint|ASP)\.NET)[A-Za-z]+\.NET\b|,[ \t]+and\.")
+
+
+def broken_prose(text: str) -> list[tuple[int, str]]:
+    """Return lines of prose that hold what a removed citation leaves behind (see BROKEN_PROSE)."""
+    result = []
+    fence = ""
+    for index, line in enumerate(html.unescape(text).splitlines(), 1):
+        opening = FENCE.match(line)
+        if opening and (not fence or opening.group(1).startswith(fence)):
+            fence = "" if fence else opening.group(1)
+            continue
+        if fence:
+            continue
+        if BROKEN_PROSE.search(INLINE_CODE.sub("code", line)):
+            result.append((index, line.strip()))
+    return result
+
+
 def _reference_fragments(text: str, ids: bool = True) -> str:
     """Remove citation fragments; a bare decision id only when ids is set (inside a parenthesis)."""
     text = REFERENCE.sub("", text)
@@ -157,7 +180,8 @@ def _parenthesis(match: re.Match) -> str:
         cleaned = _without_section_items(cleaned)
     cleaned = _reference_fragments(cleaned)
     cleaned = re.sub(r"(?i)\b(?:code sweep|design record|cross-area decisions?|binding design)\b", "", cleaned)
-    meaningful = re.sub(r"(?i)\b(?:and|or|of|the|see|sections?|items?|to|from|as|in|above|below|rule)\b", "", cleaned)
+    meaningful = re.sub(r"(?i)\b(?:and|or|of|the|see|sections?|items?|decisions?|to|from|as|in|above|below|rule)\b",
+                        "", cleaned)
     meaningful = re.sub(r"[\d\W_]+", "", meaningful)
     if not meaningful:
         return ""

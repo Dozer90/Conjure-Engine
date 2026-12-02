@@ -11,14 +11,14 @@ kind: header
 | File Path | `engine/include/conjure/editor/editor_application.h` |
 | API ↗ | [The AI control protocol](../../../api/editor/ai-protocol.md), [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md) |
 
-<p>The editor process object: owns the <code><a href="../../engine/engine/application/application.html">engine::application</a></code>, the <code><a href="editor-context/editor-context.html">editor_context</a></code> and the <code><a href="protocol/protocol-server/protocol-server.html">protocol_server</a></code>, drives the frame integration headless (through a core layer) or with the UI layer the executable injects, restarts the engine when <code>project.open</code> names another project and runs --export / --exec / the interactive loop. The command file of --exec is read and parsed before the engine starts, so a missing or malformed file fails at once (decision). A windowed editor whose --project cannot be opened starts without a project, on the start screen, instead of failing (<code>falls_back_to_start_screen</code>). It also resolves the per-user configuration folder, loads the user settings into the context and keeps the recent-projects list.</p>
+<p>The editor process object: owns the <code><a href="../../engine/engine/application/application.html">engine::application</a></code>, the <code><a href="editor-context/editor-context.html">editor_context</a></code> and the <code><a href="protocol/protocol-server/protocol-server.html">protocol_server</a></code>, drives the frame integration headless (through a core layer) or with the UI layer the executable injects, restarts the engine when <code>project.open</code> names another project and runs --export / --exec / the interactive loop. The command file of --exec is read and parsed before the engine starts, so a missing or malformed file fails at once. A windowed editor whose --project cannot be opened starts without a project, on the start screen, instead of failing (<code>falls_back_to_start_screen</code>). It also resolves the per-user configuration folder, loads the user settings into the context and keeps the recent-projects list.</p>
 
 ## Structs
 
 | File | Description |
 |---|---|
-| [`startup_plan`](editor-application/startup-plan.md) | What <code>initialise()</code> starts from (decision), as <code>editor_application::plan_startup</code> decides it: the one engine description, made over the project the trust check let through and no other, and the project that was left out for the window to ask about (empty when none was). |
-| [`startup_project`](editor-application/startup-project.md) | What a session does about the project its options name (decision), as <code>editor_application::resolve_startup_project</code> decides it. At most one of the two paths is set. |
+| [`startup_plan`](editor-application/startup-plan.md) | What <code>initialise()</code> starts from, as <code>editor_application::plan_startup</code> decides it: the one engine description, made over the project the trust check let through and no other, and the project that was left out for the window to ask about (empty when none was). |
+| [`startup_project`](editor-application/startup-project.md) | What a session does about the project its options name, as <code>editor_application::resolve_startup_project</code> decides it. At most one of the two paths is set. |
 
 ## Classes
 

@@ -105,6 +105,11 @@ class CheckerTests(unittest.TestCase):
         text = "# Page\n\n[x](../../design/design.md)\n"
         self.assertIn("internal planning metadata", self.page_problems(text, "docs/handbook/engine/widgets.md"))
 
+    def test_a_sentence_broken_by_a_removed_citation_is_a_problem(self):
+        text = "# Page\n\nThe CPU IBL bake of ). A module owner ().\n"
+        self.assertIn("broken sentence", self.page_problems(text, "docs/handbook/engine/widgets.md"))
+        self.assertNotIn("broken sentence", self.page_problems("# Page\n\nCall `update()` on .NET 10.\n"))
+
     def test_callout_types_and_syntax(self):
         for kind in ("NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"):
             self.assertEqual(self.page_problems(f"# Page\n\n> [!{kind}]\n> Context.\n"), "")

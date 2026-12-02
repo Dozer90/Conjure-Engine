@@ -337,6 +337,9 @@ def check_page(page: pathlib.Path, problems: list[str]) -> None:
                     problems.append(f"{relative}: redirect anchor does not exist: {target}")
     for line, _ in docs_policy.findings(text):
         problems.append(f"{relative}:{line}: internal planning metadata is not allowed in published documentation")
+    for line, _ in docs_policy.broken_prose(text):
+        problems.append(f"{relative}:{line}: broken sentence, as a removed citation leaves it (\"()\", \"( and\", "
+                        "\"of )\", \"(decision)\", \"word.NET\")")
     for marker in ("TODO", "FIXME", "XXX"):
         if re.search(rf"\b{marker}\b", text):
             problems.append(f"{relative}: contains {marker}")

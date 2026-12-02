@@ -178,6 +178,32 @@ class PublicationPolicyTests(unittest.TestCase):
         self.assertEqual(docs_policy.findings(text), [])
         self.assertTrue(docs_policy.findings("The frame is split in two (3.4)."))
 
+    def test_a_parenthesis_left_with_the_word_decision_alone_is_removed(self):
+        for text, expected in (
+            ("The answers about which projects it opens (decision D22/D27). Valid before initialise().",
+             "The answers about which projects it opens. Valid before initialise()."),
+            ("What a client must have been granted (decision D25 of docs/design/04_editor.md): INSPECT.",
+             "What a client must have been granted: INSPECT."),
+        ):
+            with self.subTest(text=text):
+                cleaned = docs_policy.sanitize(text)
+                self.assertEqual(cleaned, expected)
+                self.assertEqual(docs_policy.broken_prose(cleaned), [])
+        text = "The user's choice (the user's decision) wins."
+        self.assertEqual(docs_policy.sanitize(text), text)
+
+    def test_what_a_removed_citation_leaves_behind_is_reported(self):
+        for text in ("a ticket for the module owner ().", "a command its body cannot take ( and the table).",
+                     "the CPU IBL bake of ).", "no copy-control base class (decision of).",
+                     "a machine without.NET installed", "with the finer behavioural notes, and."):
+            with self.subTest(text=text):
+                self.assertTrue(docs_policy.broken_prose(text))
+        clean = ("Call `update()` once, then update() again; the simulate_*() controls queue events.\n"
+                 "Paint.NET and ASP.NET are products; a .NET runtime is needed.\n"
+                 "```cpp\nif (ready ) { run(); }\n```\n"
+                 "The values (`a`, `b`) and (x, y) are fine.")
+        self.assertEqual(docs_policy.broken_prose(clean), [])
+
     def test_markdown_hard_breaks_survive(self):
         text = "Line one  \nline two (R7)."
         self.assertEqual(docs_policy.sanitize(text), "Line one  \nline two.")

@@ -82,7 +82,7 @@ class editor_context;
 <div class="function-declaration" id="function-required-access-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">constexpr</span> <a href="protocol/access-token.html#symbol-access-level">access_level</a> required_access(
     <a href="command-desc.html#symbol-command-flags">command_flags</a> flags) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>What a client must have been granted to run a command with these flags (decision of): <code>INSPECT</code> for a <code>READ_ONLY</code> command, <code>FULL_CONTROL</code> for every other one. The flags are the whole rule: no command is decided by its name, so a command added later needs full control until it is flagged.</p>
+<p>What a client must have been granted to run a command with these flags: <code>INSPECT</code> for a <code>READ_ONLY</code> command, <code>FULL_CONTROL</code> for every other one. The flags are the whole rule: no command is decided by its name, so a command added later needs full control until it is flagged.</p>
 
 <!-- doc-content:notes:start -->
 

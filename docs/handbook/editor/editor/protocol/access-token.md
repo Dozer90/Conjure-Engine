@@ -25,7 +25,7 @@ enum class access_level : u8 {
 };
 ```
 
-What a connected client may do (decision of). The levels are ordered: a higher one includes everything below it, so callers compare with &lt; and &gt;=. Which level a command asks for is <code>required_access()</code> in conjure/editor/editor_command.h.
+What a connected client may do. The levels are ordered: a higher one includes everything below it, so callers compare with &lt; and &gt;=. Which level a command asks for is <code>required_access()</code> in conjure/editor/editor_command.h.
 
 ## Constants
 
