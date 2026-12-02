@@ -338,7 +338,7 @@ re-fetching on every configure.
 |---|---|---|---|---|
 | `conjure::thirdparty::stb` | nothings/stb | commit `d14d46f6` | always | `src/stb_impl.c`; private to `core_system` and `renderer` (and linked by `conjure_core_system_tests` to decode fixtures) |
 | `conjure::thirdparty::cgltf` | jkuhlmann/cgltf | `v1.14` | always | `src/cgltf_impl.c` |
-| `conjure::thirdparty::miniaudio` | mackron/miniaudio | `0.11.22` | `CONJURE_WITH_AUDIO` | `src/miniaudio_impl.c`; links `dl pthread m` on Linux |
+| `conjure::thirdparty::miniaudio` | mackron/miniaudio | `0.11.26` | `CONJURE_WITH_AUDIO` | `src/miniaudio_impl.c`; links `dl pthread m` on Linux |
 | `conjure::thirdparty::glm` | g-truc/glm | `1.0.1` | always | interface target with `GLM_FORCE_RADIANS`, `GLM_FORCE_DEPTH_ZERO_TO_ONE`, `GLM_ENABLE_EXPERIMENTAL`, `GLM_FORCE_SILENT_WARNINGS`, `GLM_FORCE_EXPLICIT_CTOR`; the only third-party header allowed in a public header, via `conjure/core/math/glm_types.h` |
 | `conjure::thirdparty::yyjson` | ibireme/yyjson | `0.10.0` | always | private to `core_json` |
 | `conjure::thirdparty::jxl` | libjxl/libjxl, with google/highway, google/brotli and google/skcms in its tree | `v0.13.0` tarball, commits `457c8917`, `db24a98a`, `96d9171c`, each by URL and SHA-256 | always (built when linked: `CONJURE_WITH_RENDERER`) | `third_party/jxl.cmake`: libjxl's static `jxl` (encoder, decoder, skcms colour management), checked at configure time; private to `renderer` (its JPEG XL codec); [JPEG XL](../project-reference/third-party-dependencies/jpeg-xl.md) |
