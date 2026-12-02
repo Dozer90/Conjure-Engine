@@ -8,8 +8,8 @@ using Conjure.Interop;
 namespace Conjure.Runtime;
 
 /// <summary>
-/// Writes the field blob of docs/design/03_scripting.md 2.2 into a caller-provided span: two passes, no
-/// allocation. Writes past the end set Overflowed and keep counting so RequiredSize is always right.
+/// Writes the script field blob (the layout below) into a caller-provided span: two passes, no allocation. Writes past
+/// the end set Overflowed and keep counting so RequiredSize is always right.
 ///   header : u32 magic 'CSFB' | u16 version | u16 field_count
 ///   field  : u64 hash | u8 kind | u8 element_kind | u16 reserved | u32 payload_size | payload (padded to 4)
 /// </summary>

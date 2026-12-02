@@ -5,9 +5,9 @@ using System.Text;
 namespace Conjure.Interop;
 
 /// <summary>
-/// The status protocol of the bindings entries (docs/design/15_bindings.md B4, 3.4): an int32 result
-/// &gt;= 0 is a success (0, a count, a bool or a needed length), &lt; 0 is -(int)BindingStatus. ThrowIfFailed
-/// turns a failure into the matching exception with the native last-error message.
+/// The status protocol of the bindings entries: an int32 result &gt;= 0 is a success (0, a count, a bool or a needed
+/// length), &lt; 0 is -(int)BindingStatus. ThrowIfFailed turns a failure into the matching exception with the native
+/// last-error message.
 /// </summary>
 public static unsafe class NativeCheck
 {
@@ -32,8 +32,7 @@ public static unsafe class NativeCheck
     public static bool Is(int status, BindingStatus code) => status < 0 && -status == (int)code;
 
     /// <summary>
-    /// Returns when the status is a success; otherwise reads the last-error message and throws the mapped
-    /// exception (3.4).
+    /// Returns when the status is a success; otherwise reads the last-error message and throws the mapped exception.
     /// </summary>
     public static void ThrowIfFailed(int status)
     {
@@ -105,7 +104,7 @@ public static unsafe class NativeCheck
 }
 
 /// <summary>
-/// BindingStatus to exception type (docs/design/15_bindings.md 3.4).
+/// BindingStatus to exception type.
 /// </summary>
 public static class BindingStatusMap
 {

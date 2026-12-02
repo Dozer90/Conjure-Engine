@@ -13,11 +13,10 @@ public interface IAssetRef
 }
 
 /// <summary>
-/// A reference to an asset of type T by id (docs/design/15_bindings.md 2.5): the ASSET field kind of
-/// scripts and the 24-byte ASSET_REF mirror of assets::asset_ref (the id followed by the bound slot
-/// pointer, which native fills when a component carrying the reference lands). T is an IAssetType tag;
-/// any other T leaves the reference untyped. Residency goes through the asset_* entries (B9): Load holds
-/// the asset for the scripts until Release or the next scene unload.
+/// A reference to an asset of type T by id: the ASSET field kind of scripts and the 24-byte ASSET_REF mirror of
+/// assets::asset_ref (the id followed by the bound slot pointer, which native fills when a component carrying the
+/// reference lands). T is an IAssetType tag; any other T leaves the reference untyped. Residency goes through the
+/// asset_* entries: Load holds the asset for the scripts until Release or the next scene unload.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public readonly struct AssetRef<T> : IAssetRef, IEquatable<AssetRef<T>>
@@ -76,8 +75,8 @@ public readonly struct AssetRef<T> : IAssetRef, IEquatable<AssetRef<T>>
     /// <summary>
     /// True when the slot is LOADED; false for a null id or an asset no source knows. Like State and Version it
     /// throws ConjureNativeException (AssetTypeMismatch) when the id names an asset of another type than T, and
-    /// NotSupportedException when no asset manager runs (every call goes through ThrowIfFailed,
-    /// docs/design/15_bindings.md 2.5; B11 only exempts predicates on dead entities).
+    /// NotSupportedException when no asset manager runs (every call goes through ThrowIfFailed; the dead-entity
+    /// exemption of the entity predicates, finders and identity getters does not apply here).
     /// </summary>
     public bool IsLoaded => State == AssetState.Loaded;
 
@@ -130,10 +129,9 @@ public readonly struct AssetRef<T> : IAssetRef, IEquatable<AssetRef<T>>
     }
 
     /// <summary>
-    /// The asset path; "" when no source knows the id. Throws NotSupportedException where there is no asset
-    /// database: a cooked or exported project has no path table and asset_path_of answers NOT_SUPPORTED
-    /// (docs/design/15_bindings.md 6). Use it for editor tooling and logging, not for gameplay logic that must
-    /// run in a shipped build.
+    /// The asset path; "" when no source knows the id. Throws NotSupportedException where there is no asset database: a
+    /// cooked or exported project has no path table and asset_path_of answers NOT_SUPPORTED. Use it for editor tooling
+    /// and logging, not for gameplay logic that must run in a shipped build.
     /// </summary>
     public unsafe string Path
     {

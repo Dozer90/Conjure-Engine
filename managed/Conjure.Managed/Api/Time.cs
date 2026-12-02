@@ -3,7 +3,7 @@ using Conjure.Interop;
 namespace Conjure;
 
 /// <summary>
-/// Frame timing, read from the shared frame block (D4).
+/// Frame timing, read from the shared frame block.
 /// </summary>
 public static unsafe class Time
 {

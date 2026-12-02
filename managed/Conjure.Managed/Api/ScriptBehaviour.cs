@@ -24,9 +24,9 @@ public struct PhaseIndexSet
 }
 
 /// <summary>
-/// Base class of every script (docs/design/03_scripting.md 4.1). Override the callbacks you need; the
-/// engine calls them on the main thread inside its exclusive scripting systems. Public fields and
-/// [SerializeField] fields of supported types are saved with the scene and survive hot reload.
+/// Base class of every script. Override the callbacks you need; the engine calls them on the main thread inside its
+/// exclusive scripting systems. Public fields and [SerializeField] fields of supported types are saved with the scene
+/// and survive hot reload.
 /// </summary>
 public abstract class ScriptBehaviour
 {
@@ -226,7 +226,7 @@ public abstract class ScriptBehaviour
     }
 
     /// <summary>
-    /// Invokes a lifecycle or phase callback under the fault guard (D11).
+    /// Invokes a lifecycle or phase callback under the fault guard.
     /// </summary>
     internal void Run(ScriptCallback callback, float deltaTime)
     {

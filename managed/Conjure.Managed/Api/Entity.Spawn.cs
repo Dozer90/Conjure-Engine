@@ -23,19 +23,18 @@ public enum SpawnOptions : uint
 }
 
 /// <summary>
-/// Batch spawn (wave 3 GAP-CSHARP 2.3, native entity_spawn): entities.Length entities with up to four
-/// components each in one native call. Each component span holds either one value, which every entity gets, or
-/// one value per entity. The entities equal, component for component, what Entity.Create followed by AddComponent
-/// in argument order makes (with SpawnOptions.SceneEntities: Entity.CreateMany, then SetComponent of a
-/// LocalTransform and AddComponent of the others), and every ADDED observer already sees the given values, except
-/// that with SpawnOptions.SceneEntities outside a ComponentQuery scope the LocalTransform ADDED observers see the
-/// identity transform, which the given value then replaces (as with CreateMany then SetComponent); the AssetRef
-/// fields are bound by native, once per run of equal ids. The transform companions (WorldTransform,
-/// RenderWorldTransform, TransformState, TransformDirty) come with a LocalTransform and are refused beside one or
-/// with SceneEntities; without either they are ordinary components. The components the scene or the script runtime
-/// maintain (the hierarchy, Inactive, Guid, the prefab components, scripts) are refused. Outside a ComponentQuery
-/// scope the call creates all of the entities or none; inside one the ids are reserved and the entities exist once
-/// the scope closes, as for Entity.Create.
+/// Batch spawn (native entity_spawn): entities.Length entities with up to four components each in one native call. Each
+/// component span holds either one value, which every entity gets, or one value per entity. The entities equal,
+/// component for component, what Entity.Create followed by AddComponent in argument order makes (with
+/// SpawnOptions.SceneEntities: Entity.CreateMany, then SetComponent of a LocalTransform and AddComponent of the
+/// others), and every ADDED observer already sees the given values, except that with SpawnOptions.SceneEntities outside
+/// a ComponentQuery scope the LocalTransform ADDED observers see the identity transform, which the given value then
+/// replaces (as with CreateMany then SetComponent); the AssetRef fields are bound by native, once per run of equal ids.
+/// The transform companions (WorldTransform, RenderWorldTransform, TransformState, TransformDirty) come with a
+/// LocalTransform and are refused beside one or with SceneEntities; without either they are ordinary components. The
+/// components the scene or the script runtime maintain (the hierarchy, Inactive, Guid, the prefab components, scripts)
+/// are refused. Outside a ComponentQuery scope the call creates all of the entities or none; inside one the ids are
+/// reserved and the entities exist once the scope closes, as for Entity.Create.
 /// </summary>
 public readonly partial struct Entity
 {

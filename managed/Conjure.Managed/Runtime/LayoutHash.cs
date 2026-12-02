@@ -25,7 +25,7 @@ public readonly struct ComponentFieldLayout
     }
 
     /// <summary>
-    /// The native field name: the C# name with its first letter lower-cased (R31/B10).
+    /// The native field name: the C# name with its first letter lower-cased.
     /// </summary>
     public string Name { get; }
 
@@ -50,10 +50,10 @@ public readonly struct ComponentFieldLayout
 }
 
 /// <summary>
-/// The layout of an unmanaged struct as core::reflect describes it, and its layout hash: FNV-1a 64 over
-/// (name bytes, kind byte, offset u32 LE, size u32 LE) per field in declaration order, exactly as
-/// type_info::layout_hash() (10_core.md 2.11, R61). Fields named Pad&lt;digits&gt; of a [NativeComponent] or
-/// [NativeStruct] mirror are padding and excluded; an [EcsComponent] struct keeps every field.
+/// The layout of an unmanaged struct as core::reflect describes it, and its layout hash: FNV-1a 64 over (name bytes,
+/// kind byte, offset u32 LE, size u32 LE) per field in declaration order, exactly as type_info::layout_hash(). Fields
+/// named Pad&lt;digits&gt; of a [NativeComponent] or [NativeStruct] mirror are padding and excluded; an [EcsComponent]
+/// struct keeps every field.
 ///
 /// Offsets and sizes are those of the managed (blittable) layout that Span&lt;T&gt;, sizeof(T) and the
 /// component_get/set copies use, never the marshalled one: Marshal.OffsetOf/SizeOf widen bool to 4 bytes
@@ -96,9 +96,9 @@ public static class LayoutHash
     }
 
     /// <summary>
-    /// TryDescribe plus the field's natural alignment in the managed layout. Beyond the fixed kinds it
-    /// accepts the mirror primitives of 15_bindings.md 2.6 (NativeBool, StringId, AssetId, EntityHandle,
-    /// AssetRef&lt;T&gt;), enums (their underlying integer) and nested sequential structs of describable fields.
+    /// TryDescribe plus the field's natural alignment in the managed layout. Beyond the fixed kinds it accepts the
+    /// mirror primitives (NativeBool, StringId, AssetId, EntityHandle, AssetRef&lt;T&gt;), enums (their underlying
+    /// integer) and nested sequential structs of describable fields.
     /// </summary>
     public static bool TryDescribe(Type type, out string typeName, out byte kind, out int size, out int alignment)
     {
@@ -286,7 +286,7 @@ public static class LayoutHash
     }
 
     /// <summary>
-    /// True when the struct's Pad&lt;digits&gt; fields are padding (R61): only a mirror of a native type, a
+    /// True when the struct's Pad&lt;digits&gt; fields are padding: only a mirror of a native type, a
     /// [NativeComponent] or a nested [NativeStruct], spells out the native padding (or an unreflected native
     /// field). An [EcsComponent] (or any other) struct keeps every field in its layout, so a user field named
     /// Pad1 is stored, saved and counted in the alignment like any other.
@@ -304,8 +304,8 @@ public static class LayoutHash
     public static ulong ComputeFor(Type structType) => Compute(Describe(structType));
 
     /// <summary>
-    /// True for the padding fields excluded from a mirror's layout (R61): "Pad" followed by digits only, so a
-    /// real field such as character_controller.padding keeps its place in the hash.
+    /// True for the padding fields excluded from a mirror's layout: "Pad" followed by digits only, so a real field such
+    /// as character_controller.padding keeps its place in the hash.
     /// </summary>
     public static bool IsPaddingName(string fieldName)
     {
@@ -402,10 +402,10 @@ public static class LayoutHash
     }
 
     /// <summary>
-    /// The schema JSON of an [EcsComponent] struct for component_register_managed. Its dynamic fields only
-    /// know primitives, math types, string_id, uuid and entity (01_ecs.md 2.2), so an enum field is described
-    /// as its underlying integer. Returns null, with 'refusal' naming the field, for an AssetRef or nested
-    /// struct field, which a dynamic component cannot hold. 'layout' must be Describe(structType).
+    /// The schema JSON of an [EcsComponent] struct for component_register_managed. Its dynamic fields only know
+    /// primitives, math types, string_id, uuid and entity, so an enum field is described as its underlying integer.
+    /// Returns null, with 'refusal' naming the field, for an AssetRef or nested struct field, which a dynamic component
+    /// cannot hold. 'layout' must be Describe(structType).
     /// </summary>
     public static string? DynamicSchemaJson(
         Type structType,
@@ -477,7 +477,7 @@ public static class LayoutHash
     }
 
     /// <summary>
-    /// "LinearVelocity" -> "linearVelocity", "X" -> "x" (R31).
+    /// "LinearVelocity" -> "linearVelocity", "X" -> "x".
     /// </summary>
     public static string NativeName(string csharpName)
     {

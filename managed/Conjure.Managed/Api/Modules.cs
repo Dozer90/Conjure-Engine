@@ -60,8 +60,8 @@ public readonly struct ModuleInfo
 }
 
 /// <summary>
-/// The read-only, index-based view of the module registry (docs/design/15_bindings.md 2.5, B12): the
-/// engine's built-in libraries, the plugins and the game module. Get and Find allocate the record.
+/// The read-only, index-based view of the module registry: the engine's built-in libraries, the plugins and the game
+/// module. Get and Find allocate the record.
 /// </summary>
 public static class Modules
 {

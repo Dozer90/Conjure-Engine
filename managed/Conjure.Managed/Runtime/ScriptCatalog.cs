@@ -7,9 +7,8 @@ using Conjure.Interop;
 namespace Conjure.Runtime;
 
 /// <summary>
-/// The script classes and [EcsComponent] types of one game assembly (docs/design/03_scripting.md 3.7,
-/// 3.9). Built once per load, reported to native through script_register_class/field and
-/// component_register_managed, dropped at unload.
+/// The script classes and [EcsComponent] types of one game assembly. Built once per load, reported to native through
+/// script_register_class/field and component_register_managed, dropped at unload.
 /// </summary>
 public sealed class ScriptCatalog
 {
@@ -169,8 +168,8 @@ public sealed class ScriptCatalog
     }
 
     /// <summary>
-    /// The inclusion rules of 3.7: public or [SerializeField], not static, readonly, const, [NonSerialized]
-    /// or compiler generated (auto-property backing fields).
+    /// Which fields are serialised: public or [SerializeField], not static, readonly, const, [NonSerialized] or
+    /// compiler generated (auto-property backing fields).
     /// </summary>
     private static bool IsSerialisedField(FieldInfo field)
     {

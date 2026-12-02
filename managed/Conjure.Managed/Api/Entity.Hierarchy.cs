@@ -7,10 +7,10 @@ using Conjure.Interop;
 namespace Conjure;
 
 /// <summary>
-/// The hierarchy, identity and enabled-state half of Entity (docs/design/15_bindings.md 2.5): the entity_*
-/// entries beyond the scripting core. Predicates and finders answer false / Null / 0 for a dead entity
-/// (B11); setters throw EntityNotAliveException, except that the Name, Enabled, Tag and Layer setters record
-/// their change on an entity reserved in the current ComponentQuery scope (see Entity).
+/// The hierarchy, identity and enabled-state half of Entity: the entity_* entries beyond the scripting core. Predicates
+/// and finders answer false / Null / 0 for a dead entity; setters throw EntityNotAliveException, except that the Name,
+/// Enabled, Tag and Layer setters record their change on an entity reserved in the current ComponentQuery scope (see
+/// Entity).
 /// </summary>
 public readonly partial struct Entity
 {
@@ -73,9 +73,9 @@ public readonly partial struct Entity
     public int ChildCount => new Transform(this).ChildCount;
 
     /// <summary>
-    /// The self enabled state (scene.disabled absent); false for a dead entity. Setting it inside a query
-    /// scope is deferred to the scope end (R5), also on an entity reserved in that scope, which then exists
-    /// with the state; setting it on a dead entity throws EntityNotAliveException.
+    /// The self enabled state (scene.disabled absent); false for a dead entity. Setting it inside a query scope is
+    /// deferred to the scope end, also on an entity reserved in that scope, which then exists with the state; setting
+    /// it on a dead entity throws EntityNotAliveException.
     /// </summary>
     public unsafe bool Enabled
     {
@@ -281,11 +281,10 @@ public readonly partial struct Entity
     }
 
     /// <summary>
-    /// Creates 'count' entities with identity transforms under 'parent' (Null = roots) into 'entities',
-    /// which must hold at least 'count'; returns the number created. Inside a query scope the ids are
-    /// reserved and the entities exist once the scope closes (R5); AddComponent, SetComponent, RemoveComponent,
-    /// AddScript and Destroy on them are recorded and applied in call order then, and the facade writes on them
-    /// are made right after, as for Entity.Create.
+    /// Creates 'count' entities with identity transforms under 'parent' (Null = roots) into 'entities', which must hold
+    /// at least 'count'; returns the number created. Inside a query scope the ids are reserved and the entities exist
+    /// once the scope closes; AddComponent, SetComponent, RemoveComponent, AddScript and Destroy on them are recorded
+    /// and applied in call order then, and the facade writes on them are made right after, as for Entity.Create.
     /// </summary>
     public static unsafe int CreateMany(int count, Span<Entity> entities, Entity parent = default)
     {

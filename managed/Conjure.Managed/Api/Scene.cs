@@ -4,10 +4,9 @@ using Conjure.Interop;
 namespace Conjure;
 
 /// <summary>
-/// Scene loading and the loaded set through the scene_* entries (docs/design/15_bindings.md 2.5). Loads and
-/// unloads are requests the scene manager applies at the next FRAME_BEGIN, never immediately; a path the
-/// asset sources do not know is KeyNotFoundException. IsLoaded and IsLoadPending never throw for an
-/// unknown path.
+/// Scene loading and the loaded set through the scene_* entries. Loads and unloads are requests the scene manager
+/// applies at the next FRAME_BEGIN, never immediately; a path the asset sources do not know is KeyNotFoundException.
+/// IsLoaded and IsLoadPending never throw for an unknown path.
 /// </summary>
 public static unsafe class Scene
 {

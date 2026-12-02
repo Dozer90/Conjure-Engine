@@ -26,7 +26,7 @@ public struct GamepadStates
 }
 
 /// <summary>
-/// Mirror of conjure_input_block (392 bytes): the full input snapshot of the frame (D4).
+/// Mirror of conjure_input_block (392 bytes): the full input snapshot of the frame.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public unsafe struct InputBlock

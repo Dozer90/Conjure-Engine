@@ -7,9 +7,9 @@ using Conjure.Interop;
 namespace Conjure.Runtime;
 
 /// <summary>
-/// The managed half of script execution (docs/design/03_scripting.md 2.3, 3.2-3.6): the instance
-/// table, the per-class phase lists, batched create/destroy/collision calls and the field codecs.
-/// Everything runs on the main thread inside the native exclusive systems.
+/// The managed half of script execution: the instance table, the per-class phase lists, batched
+/// create/destroy/collision calls and the field codecs. Everything runs on the main thread inside the native exclusive
+/// systems.
 /// </summary>
 public static unsafe class ScriptRuntime
 {
@@ -44,9 +44,9 @@ public static unsafe class ScriptRuntime
     }
 
     /// <summary>
-    /// 0 when the previous context was collected, 1 when it leaked (D8). Native destroyed every instance of
-    /// that context first, so the destroyed ones still waiting for OnStart are pruned here: they would keep
-    /// its types reachable and turn the unload into a zombie.
+    /// 0 when the previous context was collected, 1 when it leaked. Native destroyed every instance of that context
+    /// first, so the destroyed ones still waiting for OnStart are pruned here: they would keep its types reachable and
+    /// turn the unload into a zombie.
     /// </summary>
     public static int UnloadGameAssembly()
     {
@@ -203,9 +203,9 @@ public static unsafe class ScriptRuntime
     }
 
     /// <summary>
-    /// One call per phase (D5): pending OnStart first (FIXED_UPDATE and UPDATE), then every class's list, which
-    /// holds the active instances only. Instances not yet started (created by the flush after this frame's
-    /// UPDATE) are skipped until their OnStart ran. Returns the number of instances visited.
+    /// One call per phase: pending OnStart first (FIXED_UPDATE and UPDATE), then every class's list, which holds the
+    /// active instances only. Instances not yet started (created by the flush after this frame's UPDATE) are skipped
+    /// until their OnStart ran. Returns the number of instances visited.
     /// </summary>
     public static int RunPhase(ScriptPhase phase, float deltaTime)
     {

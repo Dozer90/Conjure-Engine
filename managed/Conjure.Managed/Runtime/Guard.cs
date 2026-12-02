@@ -4,9 +4,9 @@ using Conjure.Interop;
 namespace Conjure.Runtime;
 
 /// <summary>
-/// Fault policy of the callbacks (D11): every exception is logged through native; the third consecutive
-/// fault of one callback on one instance disables that callback until reload; a success resets the
-/// counter; an exception inside OnCreate or OnReload disables every callback of the instance.
+/// Fault policy of the callbacks: every exception is logged through native; the third consecutive fault of one callback
+/// on one instance disables that callback until reload; a success resets the counter; an exception inside OnCreate or
+/// OnReload disables every callback of the instance.
 /// </summary>
 public static class Guard
 {

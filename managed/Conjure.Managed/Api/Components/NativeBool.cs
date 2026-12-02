@@ -4,9 +4,8 @@ using System.Runtime.InteropServices;
 namespace Conjure.Components;
 
 /// <summary>
-/// A one-byte bool for component mirrors (docs/design/15_bindings.md 2.6): the BOOL reflection kind with
-/// the exact size and alignment of a C++ bool, so a mirror's Marshal.SizeOf agrees with its managed size
-/// whatever the interop defaults do to System.Boolean.
+/// A one-byte bool for component mirrors: the BOOL reflection kind with the exact size and alignment of a C++ bool, so
+/// a mirror's Marshal.SizeOf agrees with its managed size whatever the interop defaults do to System.Boolean.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public readonly struct NativeBool : IEquatable<NativeBool>

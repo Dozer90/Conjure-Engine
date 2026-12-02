@@ -8,10 +8,10 @@ using Conjure.Interop;
 namespace Conjure.Runtime;
 
 /// <summary>
-/// A minimal JSON writer for field defaults and inspector metadata. System.Text.Json is avoided on
-/// purpose: its metadata caches root game-assembly types and defeat load-context unloading (D7). JSON has no
-/// NaN or infinity: a NaN float is written as 0 and an infinite one as the largest finite value of its sign
-/// and type, and the 'clamped' flag tells the caller a value was replaced.
+/// A minimal JSON writer for field defaults and inspector metadata. System.Text.Json is avoided on purpose: its
+/// metadata caches root game-assembly types and defeat load-context unloading. JSON has no NaN or infinity: a NaN float
+/// is written as 0 and an infinite one as the largest finite value of its sign and type, and the 'clamped' flag tells
+/// the caller a value was replaced.
 /// </summary>
 internal static class JsonText
 {

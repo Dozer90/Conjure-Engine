@@ -7,17 +7,16 @@ using Conjure.Interop;
 namespace Conjure;
 
 /// <summary>
-/// The transform facade of an entity (docs/design/15_bindings.md 2.5): the local pose through
-/// transform_get_local / set_local, the world pose through transform_get_world / set_world (composed up the
-/// parent chain by native) and the hierarchy edits of transform_set_parent_ex. Position, Rotation and Scale
-/// are two native calls each (a get and a set); batch edits through Local. Forward, Right and Up are the
-/// local axes in parent space, WorldForward, WorldRight and WorldUp the same axes in world space. Every pose
-/// getter and setter, the axes and SetParent throw EntityNotAliveException on a dead entity (3.4); Parent,
-/// ChildCount and GetChildren answer Null / 0 (B11). On an entity Entity.Create or Prefab.Instantiate reserved in
-/// the current ComponentQuery scope the writes (the pose setters, SetParent, Translate, Rotate and LookAt; also
-/// SetParent to such a parent) never throw: they are kept and made in call order once the scope closed and the
-/// entity exists, after every component request of the scope, so they see the pose those requests gave it. The
-/// getters and axes throw EntityNotAliveException until then.
+/// The transform facade of an entity: the local pose through transform_get_local / set_local, the world pose through
+/// transform_get_world / set_world (composed up the parent chain by native) and the hierarchy edits of
+/// transform_set_parent_ex. Position, Rotation and Scale are two native calls each (a get and a set); batch edits
+/// through Local. Forward, Right and Up are the local axes in parent space, WorldForward, WorldRight and WorldUp the
+/// same axes in world space. Every pose getter and setter, the axes and SetParent throw EntityNotAliveException on a
+/// dead entity; Parent, ChildCount and GetChildren answer Null / 0. On an entity Entity.Create or Prefab.Instantiate
+/// reserved in the current ComponentQuery scope the writes (the pose setters, SetParent, Translate, Rotate and LookAt;
+/// also SetParent to such a parent) never throw: they are kept and made in call order once the scope closed and the
+/// entity exists, after every component request of the scope, so they see the pose those requests gave it. The getters
+/// and axes throw EntityNotAliveException until then.
 /// </summary>
 public readonly struct Transform
 {
@@ -205,9 +204,9 @@ public readonly struct Transform
     }
 
     /// <summary>
-    /// Reparents the entity (Entity.Null detaches it to a root) at sibling position 'index' (-1 appends),
-    /// keeping its world pose when 'keepWorld' is set and its local pose otherwise. Inside a query scope
-    /// the edit is deferred to the scope end (R5).
+    /// Reparents the entity (Entity.Null detaches it to a root) at sibling position 'index' (-1 appends), keeping its
+    /// world pose when 'keepWorld' is set and its local pose otherwise. Inside a query scope the edit is deferred to
+    /// the scope end.
     /// </summary>
     public unsafe void SetParent(Entity parent, bool keepWorld = true, int index = -1)
     {
@@ -227,7 +226,7 @@ public readonly struct Transform
     }
 
     /// <summary>
-    /// The number of children (0 for a dead entity, B11).
+    /// The number of children (0 for a dead entity).
     /// </summary>
     public unsafe int ChildCount
     {

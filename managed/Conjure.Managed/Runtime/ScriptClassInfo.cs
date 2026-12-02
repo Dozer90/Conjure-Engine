@@ -10,8 +10,8 @@ using Conjure.Interop;
 namespace Conjure.Runtime;
 
 /// <summary>
-/// One serialised field of a script class: how to read and write it through reflection and the blob
-/// codec (docs/design/03_scripting.md 3.6, 3.7). Boxing is accepted at load and inspector time.
+/// One serialised field of a script class: how to read and write it through reflection and the blob codec. Boxing is
+/// accepted at load and inspector time.
 /// </summary>
 public sealed class FieldAccessor
 {
@@ -191,13 +191,13 @@ public sealed class FieldAccessor
     }
 
     /// <summary>
-    /// {"tooltip","min","max","enumNames","enumValues","enumFlags","assetType","hidden"} from the attributes and
-    /// the field type (3.7); a key with nothing to say is left out. A [Range] bound that is not finite is left out:
-    /// the slider is open on that side. An enum field (or a list of enums) gets enumNames and the parallel
-    /// enumValues, the int32 the blob carries for each name (a uint enum's 0xFFFFFFFF is -1), and enumFlags: true
-    /// when the enum is [Flags]. An asset field (or a list of them) gets assetType, the registered asset type name of
-    /// the AssetRef tag (AssetTypeId&lt;T&gt;.TypeName, for example "conjure.audio.clip"), left out for a tag that
-    /// is not an IAssetType (an untyped reference).
+    /// {"tooltip","min","max","enumNames","enumValues","enumFlags","assetType","hidden"} from the attributes and the
+    /// field type; a key with nothing to say is left out. A [Range] bound that is not finite is left out: the slider is
+    /// open on that side. An enum field (or a list of enums) gets enumNames and the parallel enumValues, the int32 the
+    /// blob carries for each name (a uint enum's 0xFFFFFFFF is -1), and enumFlags: true when the enum is [Flags]. An
+    /// asset field (or a list of them) gets assetType, the registered asset type name of the AssetRef tag
+    /// (AssetTypeId&lt;T&gt;.TypeName, for example "conjure.audio.clip"), left out for a tag that is not an IAssetType
+    /// (an untyped reference).
     /// </summary>
     public string MetaJson()
     {
@@ -328,7 +328,7 @@ public sealed class FieldAccessor
     }
 
     /// <summary>
-    /// Classifies a field type; false for types that are not serialised (3.7).
+    /// Classifies a field type; false for types that are not serialised.
     /// </summary>
     public static bool TryClassify(Type type, out ScriptFieldKind kind, out ScriptFieldKind elementKind, out Type elementType)
     {
@@ -389,8 +389,8 @@ public sealed class FieldAccessor
 }
 
 /// <summary>
-/// Everything the runtime knows about one ScriptBehaviour subclass (docs/design/03_scripting.md 2.3).
-/// Owned by the catalog of its load context and dropped at unload (D9).
+/// Everything the runtime knows about one ScriptBehaviour subclass. Owned by the catalog of its load context and
+/// dropped at unload.
 /// </summary>
 public sealed class ScriptClassInfo
 {

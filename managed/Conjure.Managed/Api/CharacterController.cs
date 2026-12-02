@@ -7,13 +7,13 @@ using Conjure.Interop;
 namespace Conjure;
 
 /// <summary>
-/// The character controller facade of an entity (docs/design/15_bindings.md 2.5): the desired velocity and
-/// the step's ground report through physics_character_*, which need a physics.character_controller on the
-/// entity (ConjureNativeException(ComponentMissing) otherwise; Data goes through Entity.GetComponent /
-/// SetComponent and throws InvalidOperationException instead). IsGrounded never throws (B11). On an entity
-/// Entity.Create or Prefab.Instantiate reserved in the current ComponentQuery scope Move and the Data setter never
-/// throw: they are kept and made in call order once the scope closed and the entity exists (a failure then is
-/// logged at ERROR); Velocity and the Data getter throw EntityNotAliveException until then.
+/// The character controller facade of an entity: the desired velocity and the step's ground report through
+/// physics_character_*, which need a physics.character_controller on the entity
+/// (ConjureNativeException(ComponentMissing) otherwise; Data goes through Entity.GetComponent / SetComponent and throws
+/// InvalidOperationException instead). IsGrounded never throws. On an entity Entity.Create or Prefab.Instantiate
+/// reserved in the current ComponentQuery scope Move and the Data setter never throw: they are kept and made in call
+/// order once the scope closed and the entity exists (a failure then is logged at ERROR); Velocity and the Data getter
+/// throw EntityNotAliveException until then.
 /// </summary>
 public readonly struct CharacterController
 {
@@ -63,14 +63,13 @@ public readonly struct CharacterController
     }
 
     /// <summary>
-    /// The velocity the last step achieved, without the horizontal velocity the ground added to it: relative
-    /// to the ground while the character is grounded, and in the air relative to the motion the ground it left
-    /// gave it (the same as the world velocity after leaving ground that stood still). On a moving platform a
-    /// character that stands still reads Vector3.Zero. The vertical part is not made relative: on a lift that
-    /// rises, or sinks slower than 0.1 m/s, it reads the lift's vertical velocity. On a lift that sinks faster
-    /// the vertical part is left unchanged (zero for a character that stands still) and
-    /// CharacterFlags.StickToFloor steps the character down after the lift, one step of the lift's motion
-    /// behind (see docs/api/physics/bodies-and-colliders.md).
+    /// The velocity the last step achieved, without the horizontal velocity the ground added to it: relative to the
+    /// ground while the character is grounded, and in the air relative to the motion the ground it left gave it (the
+    /// same as the world velocity after leaving ground that stood still). On a moving platform a character that stands
+    /// still reads Vector3.Zero. The vertical part is not made relative: on a lift that rises, or sinks slower than
+    /// 0.1 m/s, it reads the lift's vertical velocity. On a lift that sinks faster the vertical part is left unchanged
+    /// (zero for a character that stands still) and CharacterFlags.StickToFloor steps the character down after the
+    /// lift, one step of the lift's motion behind.
     /// </summary>
     public unsafe Vector3 Velocity
     {

@@ -5,9 +5,8 @@ using Conjure.Interop;
 namespace Conjure;
 
 /// <summary>
-/// Mixer-level audio through the audio_* entries (docs/design/15_bindings.md 2.5): one-shots, the master and
-/// group gains and clip durations. NotSupportedException when the build or the configuration has no audio.
-/// Per-entity playback is AudioSource.
+/// Mixer-level audio through the audio_* entries: one-shots, the master and group gains and clip durations.
+/// NotSupportedException when the build or the configuration has no audio. Per-entity playback is AudioSource.
 /// </summary>
 public static unsafe class Audio
 {

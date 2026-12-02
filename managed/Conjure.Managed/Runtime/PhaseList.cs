@@ -3,8 +3,8 @@ using System;
 namespace Conjure.Runtime;
 
 /// <summary>
-/// Dense array of the live instances of one class that override one phase callback. Removal is swap-
-/// remove O(1); each behaviour remembers its index per phase (docs/design/03_scripting.md 2.3).
+/// Dense array of the live instances of one class that override one phase callback. Removal is swap-remove O(1);
+/// each behaviour remembers its index per phase.
 /// </summary>
 internal sealed class PhaseList
 {

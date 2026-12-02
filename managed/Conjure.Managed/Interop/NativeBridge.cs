@@ -21,8 +21,8 @@ public enum LogLevel : byte
 }
 
 /// <summary>
-/// The native table, the shared frame block and the handshake (docs/design/03_scripting.md 3.1 step 10).
-/// Initialize is idempotent: every script_host::initialise re-validates and refills.
+/// The native table, the shared frame block and the handshake. Initialize is idempotent: every script_host::initialise
+/// re-validates and refills.
 /// </summary>
 public static unsafe class NativeBridge
 {
@@ -47,7 +47,7 @@ public static unsafe class NativeBridge
     public static FrameBlock* Frame => Api == null ? null : Api->Frame;
 
     /// <summary>
-    /// The thread the handshake ran on: the only thread that may call native (D10).
+    /// The thread the handshake ran on: the only thread that may call native.
     /// </summary>
     public static int MainThreadId { get; private set; } = -1;
 
@@ -151,7 +151,7 @@ public static unsafe class NativeBridge
     }
 
     /// <summary>
-    /// Throws when called off the main thread (D10).
+    /// Throws when called off the main thread.
     /// </summary>
     public static void EnsureMainThread()
     {
@@ -175,7 +175,7 @@ public static unsafe class NativeBridge
     }
 
     /// <summary>
-    /// The NotSupportedException raised for an entry native did not provide (D11).
+    /// The NotSupportedException raised for an entry native did not provide.
     /// </summary>
     public static NotSupportedException NotProvided(NativeFunction function)
     {

@@ -6,16 +6,14 @@ using Conjure.Interop;
 namespace Conjure;
 
 /// <summary>
-/// The audio source facade of an entity (docs/design/15_bindings.md 2.5, B8): playback commands land in
-/// audio.audio_source.playbackRequest and the engine's audio sync system applies them at the end of the
-/// frame; IsPlaying is what the engine wrote back last frame and never throws (B11). Volume, Pitch and Loop
-/// edit the component through component_get / component_set (InvalidOperationException without one,
-/// EntityNotAliveException for a dead entity): one component_get and one component_set each, with no asset bind
-/// once the clip is bound; edit many sources through a ComponentQuery span. On an entity Entity.Create or
-/// Prefab.Instantiate reserved in the current ComponentQuery scope the playback commands and the setters never
-/// throw: they are kept and made in call order once the scope closed and the entity exists (a failure then, such
-/// as no audio source, is logged at ERROR); the getters throw EntityNotAliveException until then (IsPlaying is
-/// false).
+/// The audio source facade of an entity: playback commands land in audio.audio_source.playbackRequest and the engine's
+/// audio sync system applies them at the end of the frame; IsPlaying is what the engine wrote back last frame and never
+/// throws. Volume, Pitch and Loop edit the component through component_get / component_set (InvalidOperationException
+/// without one, EntityNotAliveException for a dead entity): one component_get and one component_set each, with no asset
+/// bind once the clip is bound; edit many sources through a ComponentQuery span. On an entity Entity.Create or
+/// Prefab.Instantiate reserved in the current ComponentQuery scope the playback commands and the setters never throw:
+/// they are kept and made in call order once the scope closed and the entity exists (a failure then, such as no audio
+/// source, is logged at ERROR); the getters throw EntityNotAliveException until then (IsPlaying is false).
 /// </summary>
 public readonly struct AudioSource
 {

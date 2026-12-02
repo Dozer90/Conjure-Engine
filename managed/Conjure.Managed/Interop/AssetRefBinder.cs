@@ -6,12 +6,11 @@ using Conjure.Runtime;
 namespace Conjure.Interop;
 
 /// <summary>
-/// The R25 bind pass for component writes from scripts (docs/design/15_bindings.md 2.6): before a mirror
-/// with AssetRef&lt;T&gt; fields lands through component_add / component_set, every field's slot pointer is
-/// filled by asset_ref_bind so the native side reads a bound reference. Each field is bound with its own
-/// AssetRef type argument's asset type id, so an id of another asset type is refused natively
-/// (ASSET_TYPE_MISMATCH), left unbound and logged once per field. Offsets and type arguments are reflected
-/// once per type; a type without such fields costs one static check.
+/// The asset-reference bind pass for component writes from scripts: before a mirror with AssetRef&lt;T&gt; fields lands
+/// through component_add / component_set, every field's slot pointer is filled by asset_ref_bind so the native side
+/// reads a bound reference. Each field is bound with its own AssetRef type argument's asset type id, so an id of
+/// another asset type is refused natively (ASSET_TYPE_MISMATCH), left unbound and logged once per field. Offsets and
+/// type arguments are reflected once per type; a type without such fields costs one static check.
 /// </summary>
 public static unsafe class AssetRefBinder<T> where T : unmanaged
 {

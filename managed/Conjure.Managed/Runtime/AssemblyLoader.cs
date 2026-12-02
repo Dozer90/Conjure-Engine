@@ -7,10 +7,9 @@ using Conjure.Interop;
 namespace Conjure.Runtime;
 
 /// <summary>
-/// The load/unload state machine of the game assembly (docs/design/03_scripting.md 3.8): Load makes a
-/// new context current and keeps the previous one until native, having destroyed its instances, calls
-/// UnloadPrevious. Unload completion is detected with a WeakReference and a bounded GC loop; a context
-/// that survives is a zombie, counted for the editor.
+/// The load/unload state machine of the game assembly: Load makes a new context current and keeps the previous one
+/// until native, having destroyed its instances, calls UnloadPrevious. Unload completion is detected with a
+/// WeakReference and a bounded GC loop; a context that survives is a zombie, counted for the editor.
 /// </summary>
 public static class AssemblyLoader
 {

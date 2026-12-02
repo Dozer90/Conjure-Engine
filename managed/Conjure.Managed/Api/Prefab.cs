@@ -5,16 +5,16 @@ using Conjure.Interop;
 namespace Conjure;
 
 /// <summary>
-/// A prefab asset and its instantiation through the prefab_* entries (docs/design/15_bindings.md 2.5). The
-/// asset must be resident (AssetNotLoadedException otherwise; Load it first and wait for IsLoaded).
-/// Instances exist at once and the roots carry PrefabInstance; inside a query scope the instantiation is
-/// deferred to the scope end and the returned ids become alive then (R5). AddComponent, SetComponent,
-/// RemoveComponent, AddScript, Destroy and the Name, Tag, Layer and Enabled setters on such a root are recorded
-/// behind the instantiation and applied in call order when the scope closes (RemoveComponent always returns true
-/// then: the prefab's components are not known before the flush). The scripts AddScript records join the ones
-/// the prefab brings, and those that would take the root past the maximum of 8 are dropped at the scope end with
-/// a warning. A Destroy cancels the instantiation: neither the root nor any entity of the prefab is created. The
-/// facade writes (Transform and the rest) on the root are made right after the scope closed, in call order.
+/// A prefab asset and its instantiation through the prefab_* entries. The asset must be resident
+/// (AssetNotLoadedException otherwise; Load it first and wait for IsLoaded). Instances exist at once and the roots
+/// carry PrefabInstance; inside a query scope the instantiation is deferred to the scope end and the returned ids
+/// become alive then. AddComponent, SetComponent, RemoveComponent, AddScript, Destroy and the Name, Tag, Layer and
+/// Enabled setters on such a root are recorded behind the instantiation and applied in call order when the scope closes
+/// (RemoveComponent always returns true then: the prefab's components are not known before the flush). The scripts
+/// AddScript records join the ones the prefab brings, and those that would take the root past the maximum of 8 are
+/// dropped at the scope end with a warning. A Destroy cancels the instantiation: neither the root nor any entity of the
+/// prefab is created. The facade writes (Transform and the rest) on the root are made right after the scope closed, in
+/// call order.
 /// </summary>
 public readonly struct Prefab
 {
@@ -111,7 +111,7 @@ public readonly struct Prefab
     }
 
     /// <summary>
-    /// True when the entity is the root of a prefab instance (false for a dead entity, B11).
+    /// True when the entity is the root of a prefab instance (false for a dead entity).
     /// </summary>
     public static unsafe bool IsInstanceRoot(Entity entity)
     {

@@ -8,7 +8,7 @@ namespace Conjure.Interop;
 
 /// <summary>
 /// conjure::bindings::bindings_error: the code behind a negative status of a bindings entry (the status
-/// is -(int)code, 15_bindings.md B4). Append-only; not part of the ABI layout hash.
+/// is -(int)code). Append-only; not part of the ABI layout hash.
 /// </summary>
 public enum BindingStatus : ushort
 {

@@ -7,19 +7,18 @@ using Conjure.Interop;
 namespace Conjure;
 
 /// <summary>
-/// The rigid body facade of an entity (docs/design/15_bindings.md 2.5): velocities, forces and kinematic
-/// moves through the physics_* entries, which need a physics.rigid_body on the entity
-/// (ConjureNativeException(ComponentMissing) otherwise; Data goes through Entity.GetComponent / SetComponent
-/// and throws InvalidOperationException instead) and a physics world (NotSupportedException when physics is
-/// off). A request the entity's kind of body cannot take is an ArgumentException (native
-/// WRONG_BODY_KIND): a force or torque on a body that is not dynamic, a velocity on a static body,
-/// MoveKinematic on anything but a kinematic body that does not follow its transform, and all of these on an
-/// entity that also carries a character controller. The kind is the one the rigid_body component describes
-/// now, so a motion type set this frame already counts; a body the engine has not created yet (added since the
-/// last fixed step) accepts every request and drops, with a count, what it cannot take. IsSleeping never
-/// throws (B11). On an entity Entity.Create or Prefab.Instantiate reserved in the current ComponentQuery scope the
-/// requests and setters never throw: they are kept and made in call order once the scope closed and the entity
-/// exists (a failure then is logged at ERROR); the getters throw EntityNotAliveException until then.
+/// The rigid body facade of an entity: velocities, forces and kinematic moves through the physics_* entries, which need
+/// a physics.rigid_body on the entity (ConjureNativeException(ComponentMissing) otherwise; Data goes through
+/// Entity.GetComponent / SetComponent and throws InvalidOperationException instead) and a physics world
+/// (NotSupportedException when physics is off). A request the entity's kind of body cannot take is an ArgumentException
+/// (native WRONG_BODY_KIND): a force or torque on a body that is not dynamic, a velocity on a static body,
+/// MoveKinematic on anything but a kinematic body that does not follow its transform, and all of these on an entity
+/// that also carries a character controller. The kind is the one the rigid_body component describes now, so a motion
+/// type set this frame already counts; a body the engine has not created yet (added since the last fixed step) accepts
+/// every request and drops, with a count, what it cannot take. IsSleeping never throws. On an entity Entity.Create or
+/// Prefab.Instantiate reserved in the current ComponentQuery scope the requests and setters never throw: they are kept
+/// and made in call order once the scope closed and the entity exists (a failure then is logged at ERROR); the getters
+/// throw EntityNotAliveException until then.
 /// </summary>
 public readonly struct Rigidbody
 {

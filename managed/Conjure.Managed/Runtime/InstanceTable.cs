@@ -4,8 +4,7 @@ using System.Collections.Generic;
 namespace Conjure.Runtime;
 
 /// <summary>
-/// Slot-indexed storage of live instances with LIFO slot reuse. The slot is the only thing native keeps
-/// (D9).
+/// Slot-indexed storage of live instances with LIFO slot reuse. The slot is the only thing native keeps.
 /// </summary>
 internal sealed class InstanceTable
 {

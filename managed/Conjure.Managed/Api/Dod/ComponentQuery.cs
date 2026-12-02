@@ -6,19 +6,18 @@ namespace Conjure.Dod;
 
 /// <summary>
 /// A structural-locked scope over every chunk holding the requested components and none of the excluded ones (the Begin
-/// overloads taking a QueryExclude or excluded ids; docs/design/03_scripting.md 3.9). Use with 'using': the world stays
-/// locked until Dispose; structural requests made inside are deferred to the end of the scope, and a scope still open
-/// at the end of the phase is force-closed with a warning. Entity.Create inside the scope returns a reserved entity
-/// that is not alive until the scope closes (IsAlive, HasComponent and GetComponent answer as for a dead entity); its
-/// AddComponent, SetComponent, RemoveComponent, AddScript and Destroy calls and its Name, Tag, Layer and Enabled
-/// setters are recorded behind the create and applied when the scope closes (the component requests in call order), so
-/// the entity is created with its components and scripts then. The writes of the component facades (Transform,
-/// Rigidbody, CharacterController, AudioSource) on it are kept in call order and made once the scope closes, right
-/// after the flush that created it, so after every component request of the scope; their reads throw as for a dead
-/// entity. The query is a mutable ref struct: a copy keeps the scope's chunk pointers after the original's Dispose, and
-/// the spans of its chunks point into native memory. Neither a copy nor a span may be used after Dispose (undefined;
-/// outside Distribution the native side overwrites the chunk views at the end of the scope, which catches some of these
-/// uses, never all).
+/// overloads taking a QueryExclude or excluded ids). Use with 'using': the world stays locked until Dispose; structural
+/// requests made inside are deferred to the end of the scope, and a scope still open at the end of the phase is
+/// force-closed with a warning. Entity.Create inside the scope returns a reserved entity that is not alive until the
+/// scope closes (IsAlive, HasComponent and GetComponent answer as for a dead entity); its AddComponent, SetComponent,
+/// RemoveComponent, AddScript and Destroy calls and its Name, Tag, Layer and Enabled setters are recorded behind the
+/// create and applied when the scope closes (the component requests in call order), so the entity is created with its
+/// components and scripts then. The writes of the component facades (Transform, Rigidbody, CharacterController,
+/// AudioSource) on it are kept in call order and made once the scope closes, right after the flush that created it, so
+/// after every component request of the scope; their reads throw as for a dead entity. The query is a mutable ref
+/// struct: a copy keeps the scope's chunk pointers after the original's Dispose, and the spans of its chunks point into
+/// native memory. Neither a copy nor a span may be used after Dispose (undefined; outside Distribution the native side
+/// overwrites the chunk views at the end of the scope, which catches some of these uses, never all).
 /// </summary>
 public unsafe ref struct ComponentQuery
 {
@@ -253,15 +252,14 @@ public unsafe ref struct ComponentQuery
 }
 
 /// <summary>
-/// The facade writes made on entities a ComponentQuery scope reserved (owner ruling 2026-11-24, code sweep
-/// OWN-P2: an entity accepts work as soon as it has an id). Entity.Create, Entity.CreateMany,
-/// Prefab.Instantiate and Prefab.InstantiateMany note the ids they return while a scope is open and not alive
-/// yet; a facade write on such an id is kept here instead of failing, and made in call order once the last open
-/// scope closed (its query_end flushed the requests that create the entity). A write whose entity is not alive
-/// then (a Destroy recorded in the scope won) is dropped; one that throws is logged at ERROR and the rest still
-/// run. A scope left open is force-closed by native when the managed call returns, so the next top-level
-/// managed call (a phase, the collision dispatch, a create or destroy batch) makes the writes still kept. Main
-/// thread only, like every native entry.
+/// The facade writes made on entities a ComponentQuery scope reserved (an entity accepts work as soon as it has an id).
+/// Entity.Create, Entity.CreateMany, Prefab.Instantiate and Prefab.InstantiateMany note the ids they return while a
+/// scope is open and not alive yet; a facade write on such an id is kept here instead of failing, and made in call
+/// order once the last open scope closed (its query_end flushed the requests that create the entity). A write whose
+/// entity is not alive then (a Destroy recorded in the scope won) is dropped; one that throws is logged at ERROR and
+/// the rest still run. A scope left open is force-closed by native when the managed call returns, so the next top-level
+/// managed call (a phase, the collision dispatch, a create or destroy batch) makes the writes still kept. Main thread
+/// only, like every native entry.
 /// </summary>
 internal static class ReservedWrites
 {

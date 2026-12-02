@@ -5,11 +5,11 @@ using Conjure.Components;
 namespace Conjure.Dod;
 
 /// <summary>
-/// The components a ComponentQuery skips: an entity holding any of them is not visited (the query_begin
-/// exclusion list, docs/design/03_scripting.md 3.9). Holds up to MaxCount component ids inline, so building one
-/// allocates nothing; each id is resolved when it is added, which throws InvalidOperationException for a type
-/// that is not a registered component (as ComponentType&lt;T&gt;.RequireId does). Excluding a component the query
-/// also requires is refused by ComponentQuery.Begin with ArgumentException.
+/// The components a ComponentQuery skips: an entity holding any of them is not visited (the query_begin exclusion
+/// list). Holds up to MaxCount component ids inline, so building one allocates nothing; each id is resolved when it is
+/// added, which throws InvalidOperationException for a type that is not a registered component (as
+/// ComponentType&lt;T&gt;.RequireId does). Excluding a component the query also requires is refused by
+/// ComponentQuery.Begin with ArgumentException.
 /// </summary>
 public readonly unsafe struct QueryExclude
 {
@@ -87,8 +87,7 @@ public readonly unsafe struct QueryExclude
     }
 
     /// <summary>
-    /// The scene.inactive tag (13_scene.md: set on every descendant of a disabled entity), resolved by name for
-    /// Inactive.
+    /// The scene.inactive tag (set on every descendant of a disabled entity), resolved by name for Inactive.
     /// </summary>
     [NativeComponent("conjure.scene.inactive")]
     [StructLayout(LayoutKind.Sequential)]

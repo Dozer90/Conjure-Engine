@@ -6,10 +6,9 @@ using System.Runtime.Loader;
 namespace Conjure.Runtime;
 
 /// <summary>
-/// The collectible load context of one game assembly (docs/design/03_scripting.md 2.3). Conjure.Managed
-/// resolves to the SDK already loaded in the default context so ScriptBehaviour keeps one identity; the
-/// game's own dependencies load from bytes so dotnet build can overwrite the files while the editor runs;
-/// everything else falls through to the default context.
+/// The collectible load context of one game assembly. Conjure.Managed resolves to the SDK already loaded in the default
+/// context so ScriptBehaviour keeps one identity; the game's own dependencies load from bytes so dotnet build can
+/// overwrite the files while the editor runs; everything else falls through to the default context.
 /// </summary>
 public sealed class GameAssemblyLoadContext : AssemblyLoadContext
 {

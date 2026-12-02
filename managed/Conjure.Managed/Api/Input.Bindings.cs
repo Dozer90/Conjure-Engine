@@ -4,9 +4,9 @@ using Conjure.Interop;
 namespace Conjure;
 
 /// <summary>
-/// The half of Input that goes through the input_* entries (docs/design/15_bindings.md 2.5): the cursor
-/// mode, gamepad names, the clipboard and injection. Everything readable per frame stays in the frame block
-/// (Input.cs, D4). An injected event shows in the next frame's snapshot, never the current one.
+/// The half of Input that goes through the input_* entries: the cursor mode, gamepad names, the clipboard and
+/// injection. Everything readable per frame stays in the frame block (which Input reads). An injected event shows in
+/// the next frame's snapshot, never the current one.
 /// </summary>
 public static unsafe partial class Input
 {

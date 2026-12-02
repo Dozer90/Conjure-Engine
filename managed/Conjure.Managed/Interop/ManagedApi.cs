@@ -5,12 +5,10 @@ using Conjure.Runtime;
 namespace Conjure.Interop;
 
 /// <summary>
-/// Mirror of conjure_managed_api: the functions managed provides to native, filled by
-/// NativeBridge.Initialize with the entry points below. The native members are part of
-/// NativeApi.ExpectedLayoutHash (sweep F445), so a build of this assembly older than a change of
-/// conjure_managed_api fails the handshake; of this hand-written mirror only its size is checked
-/// (validate_managed_api), so a same-size reorder or retype goes unnoticed: change it together with
-/// native_api.h.
+/// Mirror of conjure_managed_api: the functions managed provides to native, filled by NativeBridge.Initialize with the
+/// entry points below. The native members are part of NativeApi.ExpectedLayoutHash, so a build of this assembly older
+/// than a change of conjure_managed_api fails the handshake; of this hand-written mirror only its size is checked
+/// (validate_managed_api), so a same-size reorder or retype goes unnoticed: change it together with native_api.h.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public unsafe struct ManagedApi
@@ -33,9 +31,8 @@ public unsafe struct ManagedApi
 }
 
 /// <summary>
-/// The [UnmanagedCallersOnly] entry points (D9: they exist only in Conjure.Managed). Every one catches
-/// every exception (D11): a failure is logged through native and reported as a negative status, never
-/// thrown across the boundary.
+/// The [UnmanagedCallersOnly] entry points (they exist only in Conjure.Managed). Every one catches every exception: a
+/// failure is logged through native and reported as a negative status, never thrown across the boundary.
 /// </summary>
 internal static unsafe class ManagedEntryPoints
 {

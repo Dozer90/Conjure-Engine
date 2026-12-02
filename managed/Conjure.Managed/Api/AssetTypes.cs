@@ -4,9 +4,9 @@ using Conjure.Interop;
 namespace Conjure;
 
 /// <summary>
-/// Tag of an asset type for AssetRef&lt;T&gt; (docs/design/15_bindings.md 2.5): an empty struct whose TypeName
-/// is the registered asset type name (assets::asset_type_traits). A type parameter that does not implement
-/// it (a plain class) makes the reference untyped: native skips the type check.
+/// Tag of an asset type for AssetRef&lt;T&gt;: an empty struct whose TypeName is the registered asset type name
+/// (assets::asset_type_traits). A type parameter that does not implement it (a plain class) makes the reference
+/// untyped: native skips the type check.
 /// </summary>
 public interface IAssetType
 {
@@ -54,7 +54,7 @@ public readonly struct SceneAsset : IAssetType
 }
 
 /// <summary>
-/// "conjure.physics.collision_mesh" (R44).
+/// The collision mesh asset, "conjure.physics.collision_mesh": triangle geometry for mesh and convex colliders.
 /// </summary>
 public readonly struct CollisionMeshAsset : IAssetType
 {

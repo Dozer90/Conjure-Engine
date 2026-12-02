@@ -9,21 +9,20 @@ using Conjure.Runtime;
 namespace Conjure;
 
 /// <summary>
-/// An entity handle: the packed 64-bit id (index | generation &lt;&lt; 32) and nothing else. Every member
-/// calls native on the main thread. One failure convention (docs/design/15_bindings.md B11): predicates,
-/// finders and getters of identity (IsAlive, HasComponent, TryGetComponent, Name, Tag, GetScript) answer false
-/// / "" / null for a dead entity; GetComponent, AddComponent, SetComponent, AddScript and every setter throw,
-/// EntityNotAliveException for a dead entity and InvalidOperationException when the component is missing or
-/// already present (or the world refuses the change); RemoveComponent and Destroy return false when there was
-/// nothing to do (the List.Remove idiom). An entity Create (or CreateMany, or Prefab.Instantiate) reserved inside
-/// a ComponentQuery scope is not alive until the scope closes: IsAlive, HasComponent, TryGetComponent, Name, Tag
-/// and the other getters answer as for a dead entity and GetComponent throws EntityNotAliveException, while
-/// AddComponent, SetComponent, RemoveComponent, AddScript, Destroy and the Name, Tag, Layer and Enabled setters
-/// on it are recorded and applied when the scope closes (the component requests in call order, Enabled once the
-/// entity exists), so the entity exists with its components then; Destroy on a Prefab.Instantiate root cancels
-/// the instantiation. The writes of the component facades (Transform, Rigidbody, CharacterController,
-/// AudioSource) on a reserved entity are kept and made in call order right after the scope closed, and their
-/// reads throw EntityNotAliveException until then.
+/// An entity handle: the packed 64-bit id (index | generation &lt;&lt; 32) and nothing else. Every member calls native
+/// on the main thread. One failure convention: predicates, finders and getters of identity (IsAlive, HasComponent,
+/// TryGetComponent, Name, Tag, GetScript) answer false / "" / null for a dead entity; GetComponent, AddComponent,
+/// SetComponent, AddScript and every setter throw, EntityNotAliveException for a dead entity and
+/// InvalidOperationException when the component is missing or already present (or the world refuses the change);
+/// RemoveComponent and Destroy return false when there was nothing to do (the List.Remove idiom). An entity Create (or
+/// CreateMany, or Prefab.Instantiate) reserved inside a ComponentQuery scope is not alive until the scope closes:
+/// IsAlive, HasComponent, TryGetComponent, Name, Tag and the other getters answer as for a dead entity and GetComponent
+/// throws EntityNotAliveException, while AddComponent, SetComponent, RemoveComponent, AddScript, Destroy and the Name,
+/// Tag, Layer and Enabled setters on it are recorded and applied when the scope closes (the component requests in call
+/// order, Enabled once the entity exists), so the entity exists with its components then; Destroy on a
+/// Prefab.Instantiate root cancels the instantiation. The writes of the component facades (Transform, Rigidbody,
+/// CharacterController, AudioSource) on a reserved entity are kept and made in call order right after the scope closed,
+/// and their reads throw EntityNotAliveException until then.
 /// </summary>
 public readonly partial struct Entity : IEquatable<Entity>
 {
@@ -179,10 +178,9 @@ public readonly partial struct Entity : IEquatable<Entity>
     }
 
     /// <summary>
-    /// True when the entity carries a T; false for a dead entity (a predicate never throws for that, B11), and for
-    /// one Create reserved inside the current ComponentQuery scope even after an AddComponent of T: the component
-    /// exists once the scope closes. Throws InvalidOperationException when T does not resolve to a registered
-    /// component.
+    /// True when the entity carries a T; false for a dead entity (a predicate never throws for that), and for one
+    /// Create reserved inside the current ComponentQuery scope even after an AddComponent of T: the component exists
+    /// once the scope closes. Throws InvalidOperationException when T does not resolve to a registered component.
     /// </summary>
     public unsafe bool HasComponent<T>() where T : unmanaged
     {

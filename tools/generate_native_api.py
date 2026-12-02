@@ -598,7 +598,7 @@ def generate_status_cs(statuses: list[str]) -> str:
     lines.append("")
     lines.append("/// <summary>")
     lines.append("/// conjure::bindings::bindings_error: the code behind a negative status of a bindings entry (the status")
-    lines.append("/// is -(int)code, 15_bindings.md B4). Append-only; not part of the ABI layout hash.")
+    lines.append("/// is -(int)code). Append-only; not part of the ABI layout hash.")
     lines.append("/// </summary>")
     lines.append("public enum BindingStatus : ushort")
     lines.append("{")

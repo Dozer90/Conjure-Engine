@@ -88,9 +88,8 @@ public enum EnginePhase : byte
 }
 
 /// <summary>
-/// Scripted diagnostics through the diagnostics_* entries (docs/design/15_bindings.md 2.5, B14): checks
-/// that land in the engine's check registry (the feature tests read them), debug drawing (a silent no-op
-/// without a drawer), frame statistics and the native call counters.
+/// Scripted diagnostics through the diagnostics_* entries: checks that land in the engine's check registry (the feature
+/// tests read them), debug drawing (a silent no-op without a drawer), frame statistics and the native call counters.
 /// </summary>
 public static unsafe class Diagnostics
 {

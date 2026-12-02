@@ -4,9 +4,9 @@ using Conjure.Interop;
 namespace Conjure;
 
 /// <summary>
-/// The input snapshot of the frame, read straight from the shared frame block (D4): no native call per
-/// query. Key codes follow GLFW numbering (platform::key). Pressed and Released are true for exactly the frame
-/// the transition happened in; Down stays true from the press frame on and Held from the frame after it.
+/// The input snapshot of the frame, read straight from the shared frame block: no native call per query. Key codes
+/// follow GLFW numbering (platform::key). Pressed and Released are true for exactly the frame the transition happened
+/// in; Down stays true from the press frame on and Held from the frame after it.
 /// </summary>
 public static unsafe partial class Input
 {

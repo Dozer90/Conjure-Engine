@@ -50,8 +50,8 @@ public sealed class HideInInspectorAttribute : Attribute
 }
 
 /// <summary>
-/// Marks a blittable struct as the mirror of a registered native component (R61: the registered name,
-/// e.g. "conjure.scene.local_transform"). Its layout hash must match type_info::layout_hash().
+/// Marks a blittable struct as the mirror of a registered native component (by its registered name, e.g.
+/// "conjure.scene.local_transform"). Its layout hash must match type_info::layout_hash().
 /// </summary>
 [AttributeUsage(AttributeTargets.Struct, AllowMultiple = false)]
 public sealed class NativeComponentAttribute : Attribute
@@ -84,7 +84,7 @@ public sealed class NativeStructAttribute : Attribute
 }
 
 /// <summary>
-/// Marks an unmanaged struct as a user-defined ECS component registered at assembly load (R4).
+/// Marks an unmanaged struct as a user-defined ECS component registered at assembly load.
 /// </summary>
 [AttributeUsage(AttributeTargets.Struct, AllowMultiple = false)]
 public sealed class EcsComponentAttribute : Attribute

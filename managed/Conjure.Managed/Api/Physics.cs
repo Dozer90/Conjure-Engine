@@ -28,13 +28,13 @@ public enum QueryFlags : uint
 }
 
 /// <summary>
-/// Scene queries, gravity and the layer table through the physics_* entries (docs/design/15_bindings.md
-/// 2.5). NotSupportedException when the build or the configuration has no physics. Queries return what
-/// they hit and never throw for "nothing hit"; a short span truncates and the full count comes back. A query
-/// without a mask tests every layer; an explicit mask is used as given, so LayerMask.None hits nothing.
-/// Each query has an overload with a required QueryFlags (right after the hit or result parameter) that can
-/// include trigger volumes or exclude static bodies; the overloads without it skip trigger volumes and include
-/// static bodies (QueryFlags.None). A QueryFlags value outside the defined bits throws ArgumentException.
+/// Scene queries, gravity and the layer table through the physics_* entries. NotSupportedException when the build or
+/// the configuration has no physics. Queries return what they hit and never throw for "nothing hit"; a short span
+/// truncates and the full count comes back. A query without a mask tests every layer; an explicit mask is used as
+/// given, so LayerMask.None hits nothing. Each query has an overload with a required QueryFlags (right after the hit or
+/// result parameter) that can include trigger volumes or exclude static bodies; the overloads without it skip trigger
+/// volumes and include static bodies (QueryFlags.None). A QueryFlags value outside the defined bits throws
+/// ArgumentException.
 /// </summary>
 public static unsafe class Physics
 {

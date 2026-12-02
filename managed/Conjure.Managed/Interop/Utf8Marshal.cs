@@ -20,9 +20,9 @@ public readonly ref struct Utf8Encoded
 }
 
 /// <summary>
-/// String marshalling for the bindings entries (docs/design/15_bindings.md 2.1): UTF-8 both ways, no
-/// terminator, and the needed-length protocol of the entries that fill a caller buffer (the result is the
-/// length required; a result above the capacity means "call again with a bigger buffer").
+/// String marshalling for the bindings entries: UTF-8 both ways, no terminator, and the needed-length protocol of the
+/// entries that fill a caller buffer (the result is the length required; a result above the capacity means "call again
+/// with a bigger buffer").
 /// </summary>
 public static unsafe class Utf8Marshal
 {

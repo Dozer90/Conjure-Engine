@@ -4,8 +4,8 @@ using System.Runtime.InteropServices;
 namespace Conjure.Components;
 
 /// <summary>
-/// Mirror of scene::local_transform (13_scene.md 2.1): position, rotation (x, y, z, w), scale; 40 bytes.
-/// The bindings add the other mirrors (15_bindings.md 2.6).
+/// Mirror of scene::local_transform: position, rotation (x, y, z, w), scale; 40 bytes. The bindings add the other
+/// mirrors.
 /// </summary>
 [NativeComponent("conjure.scene.local_transform")]
 [StructLayout(LayoutKind.Sequential)]
