@@ -19,6 +19,7 @@ kind: header
 |---|---|
 | [`archetype::archetype_edge`](archetype/archetype-archetype-edge.md) | Graph edge to the archetypes that differ by one component. |
 | [`archetype::row_location`](archetype/archetype-row-location.md) | Position of one row. |
+| [`archetype::row_span`](archetype/archetype-row-span.md) | Consecutive rows of one chunk: rows <code>firstRow</code> .. <code>firstRow</code> + <code>rowCount</code> - 1 of chunk <code>chunkIndex</code>. |
 | [`chunk_layout`](archetype/chunk-layout.md) | Where each column of an <code><a href="archetype/archetype.html">archetype</a></code> lives inside a chunk block. The entity column sits at offset 0; columns hold the non-tag components only. |
 
 ## Classes

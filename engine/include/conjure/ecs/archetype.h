@@ -148,6 +148,15 @@ namespace conjure::ecs {
                 u32 row = 0;
             };
 
+            /// <summary>
+            /// Consecutive rows of one chunk: rows firstRow .. firstRow + rowCount - 1 of chunk chunkIndex.
+            /// </summary>
+            struct row_span {
+                u32 chunkIndex = 0;
+                u32 firstRow = 0;
+                u32 rowCount = 0;
+            };
+
             component_mask mMask = {};
             chunk_layout mLayout = {};
             std::vector<std::unique_ptr<chunk>> mChunks{};
@@ -259,5 +268,13 @@ namespace conjure::ecs {
             [[nodiscard]] core::result<void> reserve_row(chunk_pool &pool);
 
             [[nodiscard]] core::result<row_location> push_row(chunk_pool &pool);
+
+            /// <summary>
+            /// Takes up to 'wanted' (at least one) consecutive rows of the chunk the next row goes into,
+            /// allocating a chunk when every chunk is full: all 'wanted' when they fit, else the rest of that
+            /// chunk. The rows count as entities at once; the caller fills or discards every one of them.
+            /// Fails like reserve_row, taking nothing.
+            /// </summary>
+            [[nodiscard]] core::result<row_span> push_rows(chunk_pool &pool, usize wanted);
     };
 }

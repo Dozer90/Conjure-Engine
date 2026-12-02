@@ -169,6 +169,14 @@ class CONJURE_API archetype
 <div class="function-declaration" id="function-push-row-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="archetype-row-location.html">row_location</a>&gt; push_row(
     <a href="../archetype.html">chunk_pool</a> &amp;pool);</code></pre></div>
 
+#### `push_rows` {#function-push-rows}
+
+<div class="function-declaration" id="function-push-rows-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="archetype-row-span.html">row_span</a>&gt; push_rows(
+    <a href="../archetype.html">chunk_pool</a> &amp;pool,
+    <a href="../../core/types.html#symbol-usize">usize</a> wanted);</code></pre></div>
+
+<p>Takes up to <code>wanted</code> (at least one) consecutive rows of the chunk the next row goes into, allocating a chunk when every chunk is full: all <code>wanted</code> when they fit, else the rest of that chunk. The rows count as entities at once; the caller fills or discards every one of them. Fails like <code>reserve_row</code>, taking nothing.</p>
+
 #### `reserve_row` {#function-reserve-row}
 
 <div class="function-declaration" id="function-reserve-row-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; reserve_row(

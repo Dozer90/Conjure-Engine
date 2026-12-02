@@ -228,8 +228,6 @@ flush_report world::flush(command_buffer &commands) {
 // Rows
 
 core::result<void> world::place_rows(archetype &target, std::span<const entity> ids) {
-    const chunk_layout &layout = target.mLayout;
-    const u64 stamp = version();
     // The undo list is the world's scratch (used in place, not a fresh local: a vector object costs an
     // allocation under debug iterators), cleared on exit and kept at capacity, so a bulk create of any
     // size places without allocating once the list has reached that size before. The one call-out below
@@ -238,10 +236,13 @@ core::result<void> world::place_rows(archetype &target, std::span<const entity> 
     std::vector<entity> &placed = mPlacedScratch;
     placed.clear();
 
-    for (const entity id : ids) {
-        const core::result<archetype::row_location> pushed = target.push_row(*mChunkPool);
+    // Chunk by chunk: each pass takes as many of the remaining ids as the open chunk has free rows.
+    usize next = 0;
+    while (next < ids.size()) {
+        const core::result<archetype::row_span> pushed = target.push_rows(*mChunkPool, ids.size() - next);
         if (!pushed.has_value()) {
-            // Undo the rows placed so far so the caller sees an unchanged world.
+            // Undo the rows placed so far so the caller sees an unchanged world. Every one of them was
+            // filled completely by an earlier pass: push_rows fails before it takes any row.
             for (const entity undo : placed) {
                 discard_placed(undo);
             }
@@ -249,23 +250,31 @@ core::result<void> world::place_rows(archetype &target, std::span<const entity> 
             return pushed.get_error();
         }
 
-        const archetype::row_location location = pushed.value();
-        chunk &block = *target.mChunks[location.chunkIndex];
-        block.entities()[location.row] = id;
-        for (u32 column = 0; column < layout.column_count(); ++column) {
-            const component_info &info = mRegistry->info(layout.components[column]);
-            construct_column_default(info, block.cell(layout, column, location.row), 1);
-        }
-        block.stamp_all(stamp);
+        const archetype::row_span span = pushed.value();
+        const std::span<const entity> chunkIds = ids.subspan(next, span.rowCount);
 
-        entity_record &record = mRecords[id.index];
-        record.owner = &target;
-        record.chunkIndex = location.chunkIndex;
-        record.row = location.row;
-        record.generation = id.generation;
-        record.state = entity_state::ALIVE;
-        ++mAliveCount;
-        placed.push_back(id);
+        // Fill the span's rows: the entity ids, then one default construction per column covering every row of
+        // the span, then one version stamp for the chunk.
+        chunk &block = *target.mChunks[span.chunkIndex];
+        std::copy(chunkIds.begin(), chunkIds.end(), block.entities() + span.firstRow);
+        for (u32 column = 0; column < target.mLayout.column_count(); ++column) {
+            const component_info &info = mRegistry->info(target.mLayout.components[column]);
+            construct_column_default(info, block.cell(target.mLayout, column, span.firstRow), span.rowCount);
+        }
+        block.stamp_all(version());
+
+        for (u32 offset = 0; offset < span.rowCount; ++offset) {
+            const entity id = chunkIds[offset];
+            entity_record &record = mRecords[id.index];
+            record.owner = &target;
+            record.chunkIndex = span.chunkIndex;
+            record.row = span.firstRow + offset;
+            record.generation = id.generation;
+            record.state = entity_state::ALIVE;
+            ++mAliveCount;
+            placed.push_back(id);
+        }
+        next += span.rowCount;
     }
     placed.clear();
     return core::result<void>::success();

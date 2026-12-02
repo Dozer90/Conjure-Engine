@@ -247,6 +247,18 @@ core::result<void> archetype::reserve_row(chunk_pool &pool) {
 }
 
 core::result<archetype::row_location> archetype::push_row(chunk_pool &pool) {
+    CONJURE_TRY_ASSIGN(const row_span span, push_rows(pool, 1));
+    row_location location = {};
+    location.chunkIndex = span.chunkIndex;
+    location.row = span.firstRow;
+    return location;
+}
+
+core::result<archetype::row_span> archetype::push_rows(chunk_pool &pool, usize wanted) {
+    if (wanted == 0) {
+        CONJURE_ASSERT(false, "archetype::push_rows takes at least one row");
+        return core::error(core::error_code::INVALID_ARGUMENT, "push_rows asked for no rows");
+    }
     CONJURE_TRY(reserve_row(pool));
     u32 chunkIndex = 0;
     chunk *target = open_chunk(chunkIndex);
@@ -254,10 +266,13 @@ core::result<archetype::row_location> archetype::push_row(chunk_pool &pool) {
         CONJURE_ASSERT(false, "archetype::reserve_row left no open chunk");
         return core::make_error(ecs_error::OUT_OF_MEMORY, "no chunk accepts a row after a successful reservation");
     }
-    row_location location = {};
-    location.chunkIndex = chunkIndex;
-    location.row = target->count();
-    target->set_count(target->count() + 1);
-    ++mEntityCount;
-    return location;
+    // open_chunk never returns a full chunk, so at least one row is free and the span is never empty.
+    const u32 freeRows = mLayout.capacity - target->count();
+    row_span span = {};
+    span.chunkIndex = chunkIndex;
+    span.firstRow = target->count();
+    span.rowCount = static_cast<u32>(std::min<usize>(wanted, freeRows));
+    target->set_count(target->count() + span.rowCount);
+    mEntityCount += span.rowCount;
+    return span;
 }

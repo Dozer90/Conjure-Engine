@@ -685,6 +685,7 @@ nav:
                   - "archetype": handbook/engine/ecs/archetype/archetype.md
                   - "archetype::archetype_edge": handbook/engine/ecs/archetype/archetype-archetype-edge.md
                   - "archetype::row_location": handbook/engine/ecs/archetype/archetype-row-location.md
+                  - "archetype::row_span": handbook/engine/ecs/archetype/archetype-row-span.md
                   - "chunk_layout": handbook/engine/ecs/archetype/chunk-layout.md
               - "chunk_view.h":
                   - handbook/engine/ecs/chunk-view.md

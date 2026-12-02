@@ -6,10 +6,13 @@
 #include "conjure/testing/test_environment.h"
 
 #include "conjure/core/random.h"
+#include "conjure/ecs/archetype.h"
+#include "conjure/ecs/component_type_desc.h"
 #include "conjure/ecs/ecs_error.h"
 #include "conjure/ecs/world.h"
 
 #include <algorithm>
+#include <span>
 #include <thread>
 #include <unordered_set>
 #include <vector>
@@ -17,6 +20,72 @@
 using namespace conjure;
 using namespace conjure::ecs;
 using namespace ecs_test;
+
+namespace {
+
+    /// <summary>
+    /// A component whose default construction is counted through its registered ops.constructDefault.
+    /// </summary>
+    struct counted_component {
+        f32 value = 0.0f;
+    };
+}
+
+CONJURE_REFLECT_STRUCT(counted_component, "test.counted", CONJURE_FIELD(value));
+CONJURE_COMPONENT(counted_component, "test.counted");
+
+namespace {
+
+    constexpr f32 COUNTED_DEFAULT = 7.5f;
+
+    u32 sConstructCalls = 0;
+    usize sConstructedRows = 0;
+
+    /// <summary>
+    /// ops.constructDefault of counted_component: counts the calls and the rows they cover.
+    /// </summary>
+    void construct_counted(void *destination, u32 count) {
+        ++sConstructCalls;
+        sConstructedRows += count;
+        counted_component *values = static_cast<counted_component *>(destination);
+        for (u32 index = 0; index < count; ++index) {
+            values[index].value = COUNTED_DEFAULT;
+        }
+    }
+
+    /// <summary>
+    /// Registers counted_component with the counting constructor and resets the counters.
+    /// </summary>
+    [[nodiscard]] component_id register_counted(component_registry &registry) {
+        component_type_desc desc = describe_component<counted_component>();
+        desc.ops.constructDefault = &construct_counted;
+        const core::result<component_id> registered = registry.register_described(desc);
+        sConstructCalls = 0;
+        sConstructedRows = 0;
+        return registered.has_value() ? registered.value() : component_id{};
+    }
+
+    /// <summary>
+    /// Rows per chunk of the archetype that holds only 'id'.
+    /// </summary>
+    [[nodiscard]] u32 capacity_of(const component_registry &registry, component_id id) {
+        component_mask mask = {};
+        mask.set(id);
+        const core::result<chunk_layout> layout = chunk_layout::compute(mask, registry);
+        return layout.has_value() ? layout.value().capacity : 0;
+    }
+
+    /// <summary>
+    /// Every entity of 'ids' holds the counting constructor's value.
+    /// </summary>
+    void check_counted_defaults(world &target, std::span<const entity> ids) {
+        for (const entity id : ids) {
+            const counted_component *value = target.get<counted_component>(id);
+            REQUIRE(value != nullptr);
+            CHECK(value->value == COUNTED_DEFAULT);
+        }
+    }
+}
 
 TEST_SUITE("ecs/world_entities") {
 
@@ -300,6 +369,97 @@ TEST_SUITE("ecs/world_entities") {
             CHECK(unique.insert(id.to_u64()).second);
         }
         CHECK(world.entity_count() == 700);
+    }
+
+    TEST_CASE("world - create_entities constructs defaults once per chunk") {
+        component_registry registry = {};
+        const component_id countedId = register_counted(registry);
+        REQUIRE(countedId.is_valid());
+        const u32 capacity = capacity_of(registry, countedId);
+        REQUIRE(capacity > 1);
+        world world(registry);
+        component_mask mask = {};
+        mask.set(countedId);
+
+        // Two full chunks and one row of a third: one construction per chunk, every row covered once.
+        std::vector<entity> ids(static_cast<usize>(capacity) * 2 + 1);
+        CONJURE_REQUIRE_OK(world.create_entities(mask, ids));
+        CHECK(sConstructCalls == 3);
+        CHECK(sConstructedRows == ids.size());
+        CHECK(world.stats().chunks == 3);
+
+        // The next batch fills the partial chunk's free rows first, then starts a fourth chunk.
+        std::vector<entity> more(capacity);
+        CONJURE_REQUIRE_OK(world.create_entities(mask, more));
+        CHECK(sConstructCalls == 5);
+        CHECK(sConstructedRows == ids.size() + more.size());
+        CHECK(world.stats().chunks == 4);
+
+        check_counted_defaults(world, ids);
+        check_counted_defaults(world, more);
+        CHECK(world.entity_count() == ids.size() + more.size());
+        CONJURE_CHECK_OK(world.validate());
+    }
+
+    TEST_CASE("world - create_entities constructs the defaults of every column") {
+        ecs_fixture fixture = {};
+        world &world = fixture.world;
+        const component_mask mask = fixture.mask<position, velocity, health>();
+        const core::result<chunk_layout> layout = chunk_layout::compute(mask, fixture.registry);
+        REQUIRE(layout.has_value());
+        REQUIRE(layout.value().column_count() == 3);
+        const u32 capacity = layout.value().capacity;
+        REQUIRE(capacity > 1);
+
+        // The second batch starts in the first batch's partial chunk, so its first span begins past row 0.
+        std::vector<entity> ids(static_cast<usize>(capacity) + 1);
+        CONJURE_REQUIRE_OK(world.create_entities(mask, ids));
+        std::vector<entity> more(capacity);
+        CONJURE_REQUIRE_OK(world.create_entities(mask, more));
+
+        // health defaults to 100, unlike zeroed memory, so a column left unconstructed shows here.
+        ids.insert(ids.end(), more.begin(), more.end());
+        for (const entity id : ids) {
+            const health *life = world.get<health>(id);
+            const position *place = world.get<position>(id);
+            const velocity *speed = world.get<velocity>(id);
+            REQUIRE(life != nullptr);
+            REQUIRE(place != nullptr);
+            REQUIRE(speed != nullptr);
+            CHECK(*life == health{});
+            CHECK(*place == position{});
+            CHECK(*speed == velocity{});
+        }
+        CHECK(world.entity_count() == ids.size());
+        CONJURE_CHECK_OK(world.validate());
+    }
+
+    TEST_CASE("world - create_entities undoes every filled chunk when the pool runs out") {
+        component_registry registry = {};
+        const component_id countedId = register_counted(registry);
+        REQUIRE(countedId.is_valid());
+        const u32 capacity = capacity_of(registry, countedId);
+        REQUIRE(capacity > 1);
+        world_desc desc = {};
+        desc.chunksPerSlab = 2;
+        desc.maxChunkSlabs = 1;
+        world world(registry, desc);
+        component_mask mask = {};
+        mask.set(countedId);
+
+        // Two blocks in total: both chunks are filled, the third is refused and both are undone.
+        std::vector<entity> ids(static_cast<usize>(capacity) * 2 + 1);
+        CONJURE_CHECK_ERROR(world.create_entities(mask, ids), ecs_error::OUT_OF_MEMORY);
+        CHECK(sConstructCalls == 2);
+        CHECK(world.entity_count() == 0);
+        CONJURE_CHECK_OK(world.validate());
+
+        // The undo gave the rows back: the same two blocks hold a batch that fits.
+        std::vector<entity> fits(static_cast<usize>(capacity) * 2);
+        CONJURE_REQUIRE_OK(world.create_entities(mask, fits));
+        CHECK(world.entity_count() == fits.size());
+        check_counted_defaults(world, fits);
+        CONJURE_CHECK_OK(world.validate());
     }
 
     TEST_CASE("world - unknown component in a mask is UNKNOWN_COMPONENT") {
