@@ -95,7 +95,7 @@ After creation, `device.capabilities()` reports what the adapter can do:
 |---|---|
 | `backend` | the backend the device runs on |
 | `adapterName` | the adapter's name (`"Conjure Null Device"` on the null backend) |
-| `maxTextureDimension2d` | largest 2D texture side; 16384 on every current backend |
+| `maxTextureDimension2d` | largest 2D texture side: 16384 on D3D12; on Vulkan the GPU's own limit (at least 4096, as Vulkan requires); on the null device `device_desc::nullMaxTextureDimension2d`, 16384 unless set |
 | `dedicatedVideoMemoryBytes` | video memory the adapter owns; 0 for software adapters |
 | `computeQueue`, `timerQueries` | whether an async compute queue and GPU timers exist |
 | `softwareAdapter` | true for WARP, a CPU Vulkan driver and the null device |
@@ -113,11 +113,14 @@ Fill a `device_desc` and call `device::create()`. The description is kept verbat
 | `adapterIndex` | `0` | index among the hardware adapters, fastest first; software adapters are not counted |
 | `preferSoftwareAdapter` | `false` | WARP on D3D12, a CPU driver on Vulkan: deterministic, GPU-free, for tests and CI |
 | `window` | headless | Vulkan only: picks the surface extensions for the window kind; ignored by D3D12 and the null device |
+| `nullBackBufferTransferDestination` | `true` | null device only: `false` gives its swapchains back buffers that cannot be transfer destinations, like a Vulkan surface without `TRANSFER_DST`, so a test runs the render-pass path of whoever writes them (see [Testing without a GPU](#testing-without-a-gpu)) |
+| `nullMaxTextureDimension2d` | `16384` | null device only: the `maxTextureDimension2d` it reports, so a test can stand in for a GPU with a smaller limit (a Vulkan GPU at the 4096 minimum); it is only reported, and the null device does not refuse a larger texture; 0 is `INVALID_DESC` |
 
 `create()` fails with `core::error_code::UNSUPPORTED` when the backend is not compiled in,
 `rhi_error::INVALID_DESC` when the description contradicts itself (an out-of-range backend,
-`enableGpuValidation` without the debug layer) and `rhi_error::DEVICE_CREATION_FAILED` when the API refuses;
-the message quotes the API's reason, for example an adapter index past the last adapter.
+`enableGpuValidation` without the debug layer, a null device with `nullMaxTextureDimension2d` 0) and
+`rhi_error::DEVICE_CREATION_FAILED` when the API refuses; the message quotes the API's reason, for example an
+adapter index past the last adapter.
 
 Once you have a device: `run_garbage_collection()` once per frame releases what finished command lists no
 longer need, `wait_idle()` blocks until the GPU is idle, the last present included (and marks the device lost
@@ -166,6 +169,21 @@ Each frame, `acquire()` returns the index of the back buffer to draw into and `p
 `back_buffer(index)` is the non-owning NVRHI texture behind that index (nullptr for `index >= buffer_count()`),
 `current_index()` repeats the last `acquire()` result and `desc()` reports the current configuration: the size
 follows `resize()`, the format and buffer count are as created. `owner()` is the device.
+
+`back_buffer_transfer_destination()` tells you whether the back buffers accept transfer commands: a
+`clearTextureFloat`, a copy or a texture write into them.
+
+| Backend | `back_buffer_transfer_destination()` |
+|---|---|
+| D3D12 | always `true` |
+| Vulkan | whether the surface offered `TRANSFER_DST` usage at the last create or resize; only colour-attachment use is guaranteed |
+| Null | `device_desc::nullBackBufferTransferDestination` |
+
+When it is `false`, write the back buffers through render passes only. `renderer::render` reads it every frame and
+then clears the back buffer by drawing the clear colour instead.
+
+> [!WARNING]
+> Ask again after every `resize()`: on Vulkan the answer can change with the surface. Do not cache it at creation.
 
 `resize(width, height)` waits for the GPU (the last present included), recreates the back buffers and discards
 an image that was acquired but not presented. Release everything you hold over a back buffer first (a
@@ -259,6 +277,7 @@ Vulkan) and `reset_null_stats()` clears them. The most useful fields:
 | `texturesCreated`, `buffersCreated`, `shadersCreated`, `graphicsPipelinesCreated`,... | resource creation by type |
 | `commandListsOpened`, `commandListsClosed`, `commandListsSubmitted` | command list lifecycle |
 | `draws`, `instancesDrawn`, `dispatches`, `textureClears`, `bufferWrites`, `bufferWriteBytes`, `textureCopies` | recorded work |
+| `lastTextureClearColour`, `lastPushConstants` / `lastPushConstantBytes` | recorded values: the colour (r, g, b, a) of the last `clearTextureFloat`, and the bytes of the last `setPushConstants` (its first `lastPushConstantBytes`, at most 128, NVRHI's limit); zero until one is recorded |
 | `markersBegun`, `markerNames`, `markerNamesDropped` | debug markers: `markersBegun` counts every `beginMarker`; `markerNames` holds the names in recording order (your pass names), stored only after your first `reset_null_stats()` and at most `MAX_RECORDED_MARKER_NAMES` (4096) per reset, the rest counted in `markerNamesDropped` |
 | `garbageCollections`, `waitsForIdle`, `acquires`, `presents`, `resizes` | device and swapchain calls |
 
@@ -291,6 +310,50 @@ TEST_CASE("my pass - records one draw under its marker") {
 }
 ```
 
+Two `device_desc` switches make the null device stand in for a smaller or stricter GPU:
+
+- `nullBackBufferTransferDestination = false` gives its swapchains back buffers that cannot be transfer
+  destinations, like a Vulkan surface without `TRANSFER_DST`. `back_buffer_transfer_destination()` is then false,
+  also after a resize, and the command list reports a `clearTextureFloat`, `clearTextureUInt`, `copyTexture`,
+  `resolveTexture` or `writeTexture` into one of those back buffers as an error in the log naming the operation and
+  the buffer (the call is still counted). Every other texture keeps taking transfers. Use it to test the path of
+  code that must write the back buffers through render passes.
+- `nullMaxTextureDimension2d` lowers the `maxTextureDimension2d` the device reports, for code that sizes textures
+  by that limit. The null device still creates a larger texture.
+
+`lastTextureClearColour` and `lastPushConstants` let a test check the values a caller recorded, not only that it
+recorded something:
+
+```cpp
+#include "conjure/testing/doctest.h"
+
+#include "conjure/rhi/device.h"
+#include "conjure/rhi/null_device_stats.h"
+
+#include <array>
+#include <memory>
+#include <optional>
+
+using namespace conjure;
+using namespace conjure::rhi;
+
+void clear_to_grey(device &gpu);    // records clearTextureFloat(..., Color(0.5f, 0.5f, 0.5f, 1.0f)) and submits
+
+TEST_CASE("my clear - records the colour it was given") {
+    device_desc desc = {};
+    desc.backend = graphics_backend::NULL_DEVICE;
+    core::result<std::unique_ptr<device>> created = device::create(desc);
+    CONJURE_REQUIRE_OK(created);
+    device &gpu = *created.value();
+
+    gpu.reset_null_stats();
+    clear_to_grey(gpu);
+    const std::optional<null_device_stats> stats = gpu.null_stats();
+    REQUIRE(stats.has_value());
+    CHECK(stats->lastTextureClearColour == std::array<f32, 4>{0.5f, 0.5f, 0.5f, 1.0f});
+}
+```
+
 `inject_null_fault(null_fault::WAIT_IDLE)` makes the next `wait_idle()` fail and mark the device lost;
 `inject_null_fault(null_fault::PRESENT)` makes the next null present report `DEVICE_LOST`.
 `null_fault::ACQUIRE_OUT_OF_DATE` makes the next `acquire()` fail with `OUT_OF_DATE` and
@@ -318,7 +381,7 @@ run in CTest.
 | `std::string_view to_string(graphics_backend)` / `result<graphics_backend> parse_graphics_backend(std::string_view)` | names |
 | `bool is_backend_compiled(graphics_backend)` / `graphics_backend default_graphics_backend()` | availability |
 | `struct device_capabilities { backend, adapterName, maxTextureDimension2d, dedicatedVideoMemoryBytes, computeQueue, timerQueries, softwareAdapter }` | what the adapter can do |
-| `struct device_desc { backend, enableDebugLayer, enableGpuValidation, adapterIndex, preferSoftwareAdapter, window }` | how to create the device |
+| `struct device_desc { backend, enableDebugLayer, enableGpuValidation, adapterIndex, preferSoftwareAdapter, window, nullMsaaSampleCounts, nullBackBufferTransferDestination = true, nullMaxTextureDimension2d = 16384 }` | how to create the device |
 | `static result<std::unique_ptr<device>> device::create(const device_desc &)` | create |
 | `graphics_backend backend()` / `const device_desc &desc()` / `const device_capabilities &capabilities()` | inspect |
 | `bool is_lost()` / `nvrhi::IDevice *native_device()` | state and the NVRHI device |
@@ -331,11 +394,12 @@ run in CTest.
 | `static result<std::unique_ptr<swapchain>> swapchain::create(device &, const native_window &, const swapchain_desc &)` | create |
 | `result<u32> acquire()` / `status present()` / `status resize(u32, u32)` | the frame |
 | `nvrhi::ITexture *back_buffer(u32)` / `u32 buffer_count()` / `u32 current_index()` / `const swapchain_desc &desc()` / `device &owner()` | inspect |
+| `bool back_buffer_transfer_destination()` | whether clears, copies and texture writes into the back buffers are allowed |
 | `enum class texture_format : u8` (21 formats) | the engine's formats |
 | `constexpr u32 bytes_per_pixel(f)` / `block_size(f)` / `bytes_per_block(f)` / `constexpr u64 row_pitch(f, width)` | sizes |
 | `constexpr bool is_depth(f)` / `is_srgb(f)` / `is_compressed(f)` | classification |
 | `std::string_view to_string(texture_format)` / `result<texture_format> parse_texture_format(std::string_view)` | names |
-| `struct null_device_stats { ... u32 counters, std::vector<std::string> markerNames, u32 markerNamesDropped; void reset() }` | what the null device recorded |
+| `struct null_device_stats { ... u32 counters, std::array<f32, 4> lastTextureClearColour, std::array<u8, 128> lastPushConstants, u32 lastPushConstantBytes, std::vector<std::string> markerNames, u32 markerNamesDropped; void reset() }` | what the null device recorded |
 | `inline constexpr u32 MAX_RECORDED_MARKER_NAMES = 4096` | marker names kept per `reset_null_stats()`; the rest count in `markerNamesDropped` |
 <!-- doc-content:functions:end -->
 

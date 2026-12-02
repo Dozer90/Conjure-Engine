@@ -142,15 +142,61 @@ For example, Wayland does not provide the same positioning and cursor-warp contr
 > [!NOTE]
 > The null backend has no display-server dependency. It stores clipboard, monitor, focus, visibility, and
 > cursor state locally, making event and input tests deterministic without opening a native window.
+
+The null backend's virtual monitor starts with the window's content scale. `simulate_content_scale()` changes
+both, queuing a `content_scale_changed_event` and, when the pixel size changes, the coalesced resize.
+[`simulate_monitor_scale()`](platform/null-backend/null-backend.md#function-simulate-monitor-scale) changes only the
+monitor's [`monitor_info::contentScale`](platform/monitor/monitor-info.md) and queues nothing, as on a Windows or
+X11 monitor set to 150 %, whose framebuffer is as large as the window. Tests use it for code that reads the
+monitor's UI scale rather than the framebuffer ratio.
+
+### Close requests
+
+[`should_close()`](platform/window/window.md#function-should-close) is a flag on the window.
+[`request_close()`](platform/window/window.md#function-request-close) sets it without queuing an event, and
+[`cancel_close()`](platform/window/window.md#function-cancel-close) clears it. On GLFW the flag is
+`glfwWindowShouldClose`: GLFW sets it before the close callback queues the `close_event`, so a `cancel_close()`
+withdraws the request but leaves that event to be delivered. The null backend mirrors this: `simulate_close()`
+sets the flag and queues the event, and `cancel_close()` clears the flag only. The engine's frame loop uses
+`cancel_close()` when a layer keeps the window open; see [Engine](engine.md#the-frame-loop).
+
+### Per-user folders
+
+[`user_config_directory()`](platform/user-directories.md#function-user-config-directory) names
+`%APPDATA%/Conjure` on Windows, `$XDG_CONFIG_HOME/conjure` (or `<home>/.config/conjure`) on Linux and
+`<home>/Library/Application Support/Conjure` on macOS. It is split in two so that every system's rule is tested
+on every host, where tests may not read the environment:
+
+| Source | Role |
+|---|---|
+| `user_directories_windows.cpp` | Reads `APPDATA` and `USERPROFILE` through `GetEnvironmentVariableW`, so a user name outside the active code page survives, and ignores a value that is not well-formed UTF-16. |
+| `user_directories_posix.cpp` | Reads `XDG_CONFIG_HOME` (Linux only) and `HOME` with `getenv`, and asks the user database (`getpwuid_r`) only when `HOME` is not absolute, since that lookup may go to a network name service. macOS differs inside this file, behind `CONJURE_PLATFORM_MACOS`, only in the convention it picks. |
+| `user_directories_internal.h`, `user_directories.cpp` | The private resolver: `detail::resolve_user_config_directory(convention, environment)` applies the rule to the values gathered, and `detail::is_absolute_for(convention, path)` judges "absolute" by the target system's rules. |
+
+`engine/src/platform/CMakeLists.txt` compiles the Windows or the POSIX file under `if(WIN32)`, and always the
+resolver. The resolver compares characters instead of calling `std::filesystem::path::is_absolute()`, whose answer
+belongs to the host: on Windows `/home/user` has no root name, and on Linux `C:/Users` is relative. For Windows a
+path is absolute with a drive letter, a colon and a separator, or as a UNC or device path (`\\server\share`,
+`\\?\C:\`); for Linux and macOS it starts with `/`.
+
+The rule, in order: Windows takes `APPDATA` when absolute, then `USERPROFILE/AppData/Roaming`. Linux takes an
+absolute `XDG_CONFIG_HOME` (a relative value is ignored, as the XDG Base Directory specification asks), then
+`<home>/.config`. macOS ignores `XDG_CONFIG_HOME`. `<home>` is `HOME` when absolute, otherwise the user database's
+entry. The folder name is `Conjure` on Windows and macOS and `conjure` under `.config`. The result is
+`lexically_normal()`; nothing is created on disk. When no value the rule needs is absolute, the call fails with
+`core::error_code::NOT_FOUND`, a generic code, so the `platform_error` enumeration and its name table stay
+unchanged.
 <!-- doc-content:breakdown:end -->
 
 ## Threading Model
 
 <!-- doc-content:threading:start -->
 > [!IMPORTANT]
-> Create, destroy, query, and modify windows on the main thread. Input mutation and
-> [`end_frame()`](platform/input/input.md#function-end-frame) also belong to the main thread. These paths
-> assert the main-thread requirement in Debug and Development builds.
+> Create, destroy, query, and modify windows on the main thread. Input mutation,
+> [`end_frame()`](platform/input/input.md#function-end-frame) and
+> [`user_config_directory()`](platform/user-directories.md#function-user-config-directory), which reads the process
+> environment that `setenv` on another thread could change, also belong to the main thread. These paths assert
+> the main-thread requirement in Debug and Development builds.
 
 GLFW callbacks execute while the main thread pumps events or performs an operation that raises them
 synchronously. They append pending events or record state changes; application code consumes the delivered
@@ -181,9 +227,10 @@ be checked without an interactive display.
 
 | Suite | Coverage |
 |---|---|
-| `test_backend_conformance.cpp` | Shared window behaviour across null and GLFW backends, including resize delivery, fullscreen restoration, clipboard, and icons. |
+| `test_backend_conformance.cpp` | Shared window behaviour across null and GLFW backends, including resize delivery, fullscreen restoration, clipboard, icons, and `request_close` / `cancel_close`. |
 | `test_input.cpp` | Input transitions, publication, injection, focus loss, and input diagnostics. |
-| `test_null_backend.cpp` | Headless window state and simulated events. |
+| `test_null_backend.cpp` | Headless window state and simulated events, including `simulate_monitor_scale` and a `cancel_close` that leaves the queued `close_event`. |
+| `test_user_directories.cpp` | Each system's per-user folder rule through the private resolver, with the environment given as values: the `APPDATA` / `USERPROFILE` fallback, UNC folders, `XDG_CONFIG_HOME` absolute, relative or unset, the user database's home, macOS ignoring `XDG_CONFIG_HOME`, user names outside ASCII, lexical normalisation, `NOT_FOUND`, and `is_absolute_for` on every host; then the shape of the host's own answer. |
 | `test_window_events.cpp` | Frame handling of resize, minimise, focus, close, and dropped-file events. |
 
 Run the platform target and its tests from the repository root:

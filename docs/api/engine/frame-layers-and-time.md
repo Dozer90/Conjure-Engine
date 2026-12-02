@@ -33,7 +33,8 @@ Usage and complete examples are described in the reference sections below.
 | Know whether a phase is a fixed one | `is_fixed_phase(phase)`, `FIXED_PHASES`, `to_string(phase)` |
 | Profile the last frames | `application::stats().latest()`, `history()`, `average_frame_milliseconds(n)` |
 | Allocate scratch memory that dies at the next frame | `context.frameMemory->allocate_span<T>(count)` |
-| Quit when the window closes | push a `game_layer` (the runtime does) |
+| Quit when the window closes | nothing: the engine quits with `exit_code::OK` unless a layer keeps the window open |
+| Ask the player before the window closes (unsaved work) | override `layer::on_close_request` and return `true` |
 <!-- doc-content:at_a_glance:end -->
 
 ## Variables and Properties
@@ -50,7 +51,8 @@ scheduler flushes command buffers at every stage boundary, so a structural chang
 in the next, never in the same one.
 
 ```
-begin_frame (engine_time) -> frame_memory.reset -> pump events, layers.on_event, input.end_frame
+begin_frame (engine_time) -> frame_memory.reset -> pump events (a close: layers.on_close_request), layers.on_event,
+   input.end_frame
 -> main-thread queue -> subsystems.begin_frame, layers.on_frame_begin
 -> FRAME_BEGIN
 -> [FIXED_UPDATE, PHYSICS_STEP, FIXED_END] x fixed steps this frame   (skipped while PAUSED)
@@ -69,16 +71,18 @@ while PAUSED, and `cancel_fixed_steps()` drops such a request before that frame 
 
 A `layer` is a named object with virtual hooks: `on_attach` (startup step 19; a failure fails `initialise()`
 with `LAYER_ATTACH_FAILED`), `on_detach`, `on_frame_begin`, `on_update` (after UPDATE, also while paused),
-`on_imgui` and `on_imgui_end` (editor builds, with the ImGui frame open), `on_frame_end` and `on_event`, which
-returns `true` to consume a window or input event before it reaches the input state and the layers below.
+`on_imgui` and `on_imgui_end` (editor builds, with the ImGui frame open), `on_frame_end`, `on_event`, which
+returns `true` to consume a window or input event before it reaches the input state and the layers below, and
+`on_close_request`, which returns `true` to keep the window open (see [Closing the window](#closing-the-window)).
 
 `layer_stack` keeps ordinary layers below overlays: `push_layer` and `push_overlay` (a request made inside a
-frame is applied at the frame boundary), `pop(layer)`, `dispatch_event` (top-down until consumed), `layers()`,
-`overlay_count()`, `pending_count()`. The three built-in layers:
+frame is applied at the frame boundary), `pop(layer)`, `dispatch_event` (top-down until consumed),
+`dispatch_close_request` (top-down until a layer keeps the window open), `layers()`, `overlay_count()`,
+`pending_count()`. The three built-in layers:
 
 | Layer | What it does |
 |---|---|
-| `game_layer` | consumes the window-close event and calls `request_quit(OK)`; `close_requests()` counts them |
+| `game_layer` | sees the window-close event and calls `request_quit(OK)` without consuming it; `close_requests()` counts them |
 | `imgui_layer` | editor builds only: owns the one `ImGuiContext`, begins the frame in `on_frame_begin`, ends it in `on_imgui_end` and hands the draw data to the renderer; `context()`, `is_frame_open()`, `stats()`, clipboard helpers |
 | `debug_overlay_layer` | outside Distribution: the frame-time overlay; `text()`, `set_visible()`, `set_log_interval_frames()`, `format_sample(context)` |
 
@@ -104,6 +108,57 @@ app.layers().push_layer(std::make_unique<fps_layer>());    // before initialise(
 > [!WARNING]
 > Layer hooks run on the main thread between phases. Mutating the world from `on_update` is allowed (no system
 > is running), mutating it from a job is not.
+
+## Closing the window
+
+When the window is asked to close, the engine asks the layers first, top-down, during the event pump of the frame:
+
+- On a `close_event` (the title-bar button, Alt+F4), before any layer's `on_event` sees that event.
+- On `window::should_close()` at the end of the pump when no `close_event` came, which is how a
+  `window::request_close()` from code is noticed.
+
+`on_close_request` returns `false` by default, and the application then quits with `exit_code::OK`. A layer that
+returns `true` keeps the window open. The engine withdraws the window's close request (`window::cancel_close()`),
+requests no quit, and the `close_event` reaches no layer's `on_event` and not the input state. The layers below
+the one that kept the window open are not asked. The layer then asks the player and quits later with
+`context.app->request_quit()`, or not at all. The editor does this while its scene has unsaved changes.
+
+```cpp
+#include "conjure/engine/application.h"
+#include "conjure/engine/layer.h"
+
+// Keeps the window open while there is unsaved work, so the game can ask first.
+class save_prompt_layer final : public conjure::engine::layer {
+    private:
+        bool mAsking = false;
+
+    public:
+        bool unsavedWork = false;
+
+    public:
+        save_prompt_layer() :
+            layer("save_prompt") {}
+
+    public:
+        [[nodiscard]] bool on_close_request(conjure::engine::engine_context &context) override {
+            CONJURE_UNUSED(context);
+            if (!unsavedWork) {
+                return false;      // nothing to ask: the application quits with exit_code::OK
+            }
+            mAsking = true;
+            return true;           // the window stays open
+        }
+
+        // True while the game should show its prompt; the prompt's Quit button calls context.app->request_quit().
+        [[nodiscard]] bool is_asking() const noexcept {
+            return mAsking;
+        }
+};
+```
+
+> [!WARNING]
+> A layer that returns `true` owns the quit. If it never calls `application::request_quit`, the window cannot be
+> closed. Return `false` once there is nothing left to ask about.
 
 ## Subsystems
 
@@ -160,8 +215,9 @@ frame. Jobs of the scheduler may allocate from it; an overflow falls back to the
 
 | Signature (short) | Purpose |
 |---|---|
-| `class layer { virtual on_attach / on_detach / on_frame_begin / on_update / on_imgui / on_imgui_end / on_frame_end / on_event }` | the layer hooks |
-| `layer_stack::push_layer(unique_ptr<layer>)` / `push_overlay` / `pop(layer &)` / `dispatch_event` | the stack |
+| `class layer { virtual on_attach / on_detach / on_frame_begin / on_update / on_imgui / on_imgui_end / on_frame_end / on_event / on_close_request }` | the layer hooks |
+| `bool layer::on_close_request(engine_context &)` | `true` keeps the window open when it is asked to close; the default `false` quits |
+| `layer_stack::push_layer(unique_ptr<layer>)` / `push_overlay` / `pop(layer &)` / `dispatch_event` / `dispatch_close_request` | the stack |
 | `class engine_subsystem { name, startup, post_startup, register_systems, begin_frame, end_frame, shutdown }` | the adapter interface |
 | `struct engine_time` / `make_frame_info(const engine_time &)` | the frame clock |
 | `fixed_step_result fixed_step_clock::advance(f32)` | steps and alpha for this frame |

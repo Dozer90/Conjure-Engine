@@ -278,7 +278,7 @@ keep this honest:
 | Entry | Command | Checks |
 |---|---|---|
 | `exports.check_annotations` | `python tools/check_exports.py` | every header under `engine/include/conjure/<module>/`; a declaration that needs the macro and lacks it is a finding (`python tools/check_exports.py <module>` checks one module) |
-| `exports.count_shared_library` | `python tools/check_exports.py --count-exports <conjure_shared> --limit 52428` | the export count read back from `dumpbin /EXPORTS` or `nm` (5,283 in Debug with every library; a Windows DLL holds at most 65,535) |
+| `exports.count_shared_library` | `python tools/check_exports.py --count-exports <conjure_shared> --limit 52428` | the export count read back from `dumpbin /EXPORTS` or `nm` (a Windows DLL holds at most 65,535) |
 | `exports.check_tool` | `python tools/check_exports.py --self-test` | the checker over embedded headers and tool output |
 
 The fixture `module_surface` links a slice of the public surface through the import side as well, so a missing

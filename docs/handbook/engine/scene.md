@@ -49,21 +49,6 @@ See `engine/src/scene/README.md` for additional implementation notes.
 ## Breakdown
 
 <!-- doc-content:breakdown:start -->
-### Contents
-
-- [1. Shape of the module](#1-shape-of-the-module)
-- [2. Hierarchy storage](#2-hierarchy-storage)
-- [3. One structural change, one flush](#3-one-structural-change-one-flush)
-- [4. Transform propagation](#4-transform-propagation)
-- [5. Instantiation and the link pass](#5-instantiation-and-the-link-pass)
-- [6. Files, prefabs and snapshots](#6-files-prefabs-and-snapshots)
-- [7. Scene manager](#7-scene-manager)
-- [8. Threading model](#8-threading-model)
-- [9. Extension points](#9-extension-points)
-- [10. Tests](#10-tests)
-- [11. Open items](#11-open-items)
-- [Related](#related)
-
 ### Shape of the module
 
 `engine/src/scene/CMakeLists.txt` declares the module with `conjure_add_module(scene... PUBLIC_DEPS conjure::core
@@ -78,9 +63,9 @@ scene's `parent` and transform columns, and scripts travel through `script_compo
 | `hierarchy.h`, `guid_index.h` | `hierarchy` (read-only tree queries), `guid_index` | same |
 | `transform_system.h` | `transform_system`, `propagation_stats`, `compute_world_transform()` | same |
 | `register.h` | `register_components`, `register_asset_types`, `register_systems`, the system and importer names | same |
-| `scene_serializer.h` | `scene_document`, `prefab_document`, `scene_serializer` | [Scene files, prefabs and snapshots](../../api/scene/scene-files-and-prefabs.md) |
+| `scene_serializer.h` | `scene_document`, `prefab_document`, `scene_serializer` (`save_entity` / `capture_entity`: one entity without its children) | [Scene files, prefabs and snapshots](../../api/scene/scene-files-and-prefabs.md) |
 | `prefab.h` | `prefab_asset`, `prefab_diff`, `prefab::*`, `prefab_builder` | same |
-| `scene_snapshot.h` | `scene_snapshot`, `capture`, `restore` | same |
+| `scene_snapshot.h` | `scene_snapshot` (the guid index and its by-guid queries), `snapshot_guid_entry`, `capture`, `restore` | same |
 | `scene_manager.h` | `scene_manager`, `load_mode`, `loaded_scene_info`, `layer_table` | same |
 | `scene_error.h`, `log_category.h` | `scene_error` (17 codes), `LOG_SCENE` | not user-facing |
 
@@ -160,7 +145,8 @@ sprites are not masked. The range check exists because `set_layer` is not the on
 raw component write (the editor's `component.set` goes through `component_from_json`, which ignores the reflected
 maximum) can carry any `u8`, and every archive reaches the world through `instantiate_archive`. Every capture
 runs the same check with the captured entities, so the message names the entity: `capture`, `capture_subtree`
-(and so `duplicate_subtree`, `build_document` and `save_subtree`) and `save_scene`. Without it, play/stop would
+(and so `duplicate_subtree`, `build_document` and `save_subtree`), `capture_entity` (and so `save_entity`) and
+`save_scene`. Without it, play/stop would
 lose the scene (`restore` clears before it instantiates), the editor's undo of `entity.destroy` could not bring
 the subtree back, and a saved file would fail to load.
 
@@ -186,10 +172,47 @@ repeated link guid, as a duplicated entity carries, gets a fresh one) and drops 
 nested instance roots unless recursive. `prefab_builder` produces a document from nodes and components by
 registered name (also reserving `name` and `local_transform`, which come from `add_node`).
 
+`capture_entity` and `save_entity` are `capture_subtree` and `save_subtree` for the entity alone. Both go through
+the same private `capture_rooted` helper with a span of one entity and default `archive_options`: one entry, the
+layer check, and the parent link removed from entry 0 by cloning the archive, so the entry is a root. Every
+reflected entity reference outside the archive is dropped as for any subtree capture, a reference to the entity's
+own child included, since the child is not captured. A component whose serializer owns its form (no reflection,
+a `remapEntities` hook: the script component) is remapped by that hook only, which leaves an entity that is not a
+remap target as it is, so its live ids survive into the archive and the caller retargets them; the editor's
+play-mode persist writes them through their guids. `save_entity` names the prefab document after the entity.
+`INVALID_ENTITY` for a dead entity.
+
 A `scene_snapshot` is the typed archive of every entity in hierarchy order plus the root order, owners, settings,
 name and the structure version at capture (informational, not restored); `restore` clears the scene and
-instantiates with `KEEP` guids, and `capture` refuses a layer of 32 or more (section 5), so a captured snapshot
-never fails its restore that way.
+instantiates with `KEEP` guids, and `capture` refuses a layer of 32 or more (see
+[Instantiation and the link pass](#instantiation-and-the-link-pass)), so a captured snapshot never fails its
+restore that way.
+
+The editor asks a snapshot about single entities while playing, so `capture` ends with `index_guids()`: one pass
+reading each entry's `guid` component into `guidIndex` (`snapshot_guid_entry {guid, entry}`), then a
+`std::stable_sort` by guid. That is a per-capture cost of O(n log n) on top of the archive. Entries without a guid,
+or with the null guid, are not indexed; the stable sort keeps the first of two entries sharing a guid in front, so
+it wins the lookup. `contains`, `find_entry` and `has_component` are `std::lower_bound` searches over the index
+(`has_component` then tests the entry's archive mask, so a tag counts); `entry_guid` reads the archive directly.
+`subtree_guids` walks the archive's parent links (`detail::archive_parents`), repeating the pass until no entry
+joins, so a hand-built archive with children before their parents works too; a capture needs one pass that adds
+entries and one that confirms. A snapshot assembled by hand has no index until it calls `index_guids()`, and every
+by-guid query answers "not found" before that.
+
+`scene_snapshot::component_json(guid, id, live)` answers a component in the form the editor reads the live one:
+
+| Component | How it is written |
+|---|---|
+| A tag | `{}` |
+| Reflected | its default serializer writes the archive bytes, then every entity field (found by walking the reflection) is rewritten: an archive-local index becomes the referenced entry's guid string, an `{"external":"i:g"}` of a hand-built archive becomes the guid of that entity in `live`, and anything else null |
+| Serializer-owned (no reflection, a `remapEntities` hook: the script component) | copied with its copy operation (`detail::component_image`), its references moved by the hook onto the entities of `live` that carry the referenced entries' guids (`NULL_ENTITY` when none does), written and destroyed again; this costs one guid lookup in `live` per indexed entry |
+| No reflection and no hook | its serializer writes the archive bytes as they are |
+
+The serializer-owned form lacks what the copy operation drops: a running script's `started` and `created` flags
+are runtime state that the live JSON writes from the instance, so the editor's `play.persisted` strips them from
+both sides before it compares. A reflected reference to an entity destroyed since the capture reads as the entry's
+guid here and null in the live read. Failures: `GUID_NOT_FOUND`, `UNKNOWN_COMPONENT`, `COMPONENT_NOT_PRESENT`, and
+`ARCHIVE_CORRUPT` when the stored bytes do not match the component's size.
 
 The importers (`conjure.scene.scene_importer`, `conjure.scene.prefab_importer`) canonicalise the file and record
 every asset reference as a dependency, so a `scene_manager::load` brings the referenced assets first. The asset
@@ -260,7 +283,11 @@ structural calls on the owner thread and only enqueue into the deferred buffer o
 (`test_asset_holder`, `test_entity_holder`, `test_speed`), `scene_fixture` (registry, world, asset manager over a
 memory source, `scene_manager`, scheduler with the four scene systems, `step()`, validation in the destructor)
 and `for_each_job_mode`. The 10k propagation is gated for allocations both through a direct `system_context` and
-through the scheduler's whole TRANSFORM phase. The cross-module scenarios live in `tests/integration/`
+through the scheduler's whole TRANSFORM phase. `test_scene_snapshot.cpp` covers the guid index of a capture and of
+a hand-built snapshot (outside references and parents in any order), `has_component`, and `component_json` against
+the live JSON of both component forms, including a reference to an entity destroyed after the capture;
+`test_scene_serializer.cpp` covers `save_entity` / `capture_entity`, their dropped references and a
+serializer-owned form left to the caller. The cross-module scenarios live in `tests/integration/`
 (`test_assets_scene.cpp`, `test_scripting_scene.cpp`).
 
 ```

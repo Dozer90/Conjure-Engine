@@ -95,26 +95,24 @@ already holding its thunk is skipped and the `query_end` interposer is peeled of
 
 ### The status protocol
 
-Every entry returns `int32_t`: `>= 0` success (0, a count, a bool or a needed length), `< 0` is
-`-bindings_error`; `uint64_t` entries return 0 on failure. `fail()` formats `"<entry>: <detail>"` into the
-512-byte main-thread last-error buffer without allocating; `diagnostics_last_error` hands it to managed code,
-where `NativeCheck.ThrowIfFailed` maps codes to exceptions. Predicates never throw on dead entities.
-Hierarchy refusals (`SELF_PARENT`, `HIERARCHY_CYCLE`, `HIERARCHY_TOO_DEEP`, `INVALID_SIBLING_INDEX`) map to
-`INVALID_ARGUMENT`; getters have no side effects (`entity_get_guid` reports `COMPONENT_MISSING` instead of
-generating). Array entries follow the count protocol (capacity 0 = count query); the physics queries fill a
-scratch the physics world writes into (exact up to 1024 results). Lookups by name hash the script's string
-without interning; only `entity_set_name` and `entity_set_tag` intern. The read-only asset entries never bind a
-slot (`find_slot` + `type_of`); only `asset_ref_bind` and the loads create slots, and only after every check
-passed (the type check before `bind_slot`, the `script_residency` check before `asset_manager::load`), since slots
-are never freed. `asset_state_of` answers `UNLOADED` for an unknown uuid where its siblings answer `NOT_FOUND`.
-An unknown layer index is `NOT_FOUND` in `physics_layer_name` and `physics_layers_collide` alike (2.2: layers are
-looked up); the ray and shape casts refuse a non-finite or negative `max_distance` with `INVALID_ARGUMENT`. The
-velocity setters write the `rigid_body` mirror only once `physics_world` queued the command, because the push
-diffs the mirror and would otherwise apply a refused request; a request the entity's kind of body cannot take
-(`physics_error::WRONG_BODY_KIND`) is one of those, mapped to `INVALID_ARGUMENT`
-(`ArgumentException` in C#). `physics_character_move` follows the same rule for
-`character_controller::velocity`, which the step feeds to Jolt whenever no move is queued, plus the horizontal
-velocity of the ground that carries the character.
+Every entry returns `int32_t`: `>= 0` success (0, a count, a bool or a needed length), `< 0` is `-bindings_error`;
+`uint64_t` entries return 0 on failure. `fail()` formats `"<entry>: <detail>"` into the 512-byte main-thread last-error
+buffer without allocating; `diagnostics_last_error` hands it to managed code, where `NativeCheck.ThrowIfFailed` maps
+codes to exceptions. Predicates never throw on dead entities. Hierarchy refusals (`SELF_PARENT`,
+`HIERARCHY_CYCLE`, `HIERARCHY_TOO_DEEP`, `INVALID_SIBLING_INDEX`) map to `INVALID_ARGUMENT`; getters have no side
+effects (`entity_get_guid` reports `COMPONENT_MISSING` instead of generating). Array entries follow the count protocol
+(capacity 0 = count query); the physics queries fill a scratch the physics world writes into (exact up to 1024 results).
+Lookups by name hash the script's string without interning; only `entity_set_name` and `entity_set_tag` intern. The
+read-only asset entries never bind a slot (`find_slot` + `type_of`); only `asset_ref_bind` and the loads create slots,
+and only after every check passed (the type check before `bind_slot`, the `script_residency` check before
+`asset_manager::load`), since slots are never freed. `asset_state_of` answers `UNLOADED` for an unknown uuid where its
+siblings answer `NOT_FOUND`. An unknown layer index is `NOT_FOUND` in `physics_layer_name` and `physics_layers_collide`
+alike (layers are looked up); the ray and shape casts refuse a non-finite or negative `max_distance` with
+`INVALID_ARGUMENT`. The velocity setters write the `rigid_body` mirror only once `physics_world` queued the command,
+because the push diffs the mirror and would otherwise apply a refused request; a request the entity's kind of body
+cannot take (`physics_error::WRONG_BODY_KIND`) is one of those, mapped to `INVALID_ARGUMENT` (`ArgumentException` in
+C#). `physics_character_move` follows the same rule for `character_controller::velocity`, which the step feeds to Jolt
+whenever no move is queued, plus the horizontal velocity of the ground that carries the character.
 
 ### Structural routing
 

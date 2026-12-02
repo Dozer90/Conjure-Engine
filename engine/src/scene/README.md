@@ -19,8 +19,8 @@ of `docs/design/09_cross_area_resolutions.md`. Public dependencies `conjure::cor
 | `guid_index.h` | `guid_index`: `find`, `contains`, `insert` (first wins), `erase`, `rebind`, `reserve`, `clear` |
 | `scene.h` | `scene_id`, `SCENE_ID_AUTHORED`, `root_entry`, `guid_policy`, `instantiate_options`, `instantiate_report`, `scene` |
 | `transform_system.h` | `propagation_stats`, `transform_system` (`run`, `describe`, `set_interpolation_enabled`, `last_stats`), `compute_world_transform` |
-| `scene_serializer.h` | `scene_document` / `scene_asset`, `prefab_document`, format and extension constants, `scene_serializer` (save, parse, load, `save_subtree`, `instantiate_subtree`, `capture_subtree`, `bind_asset_refs`, `bind_entity`) |
-| `scene_snapshot.h` | `scene_snapshot`, `capture`, `restore` |
+| `scene_serializer.h` | `scene_document` / `scene_asset`, `prefab_document`, format and extension constants, `scene_serializer` (save, parse, load, `save_subtree`, `save_entity`, `instantiate_subtree`, `capture_subtree`, `capture_entity`, `bind_asset_refs`, `bind_entity`) |
+| `scene_snapshot.h` | `snapshot_guid_entry`, `scene_snapshot` (`guidIndex`, `index_guids`, `contains`, `find_entry`, `entry_guid`, `subtree_guids`, `has_component`, `component_json`), `capture`, `restore` |
 | `prefab.h` | `prefab_asset`, `entity_diff_kind`, `entity_diff`, `prefab_diff`, namespace `prefab` (`build_document`, `mark_instance`, `instantiate`, `instantiate_many`, `instance_root_of`, `diff`, `revert`, `apply`, `refresh_instances`, `unpack`), `prefab_builder` |
 | `scene_manager.h` | `load_mode`, `load_request_id`, `loaded_scene_info`, `layer_table`, `scene_manager` |
 | `register.h` | `register_components`, `register_asset_types`, `register_systems`, the system and importer name constants |
@@ -106,7 +106,8 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   entity of the archive moves once; archive roots attach under `options.parent`, a live external parent or
   the root list. The bind pass then resolves every `asset_ref` through `asset_manager::bind_slot`.
 - **Captures (S15).** `capture`, `capture_subtree` (and so `duplicate_subtree`, `save_subtree` and the
-  prefab `build_document`, `diff` and `apply`) and `save_scene` run `detail::check_layers` on what they
+  prefab `build_document`, `diff` and `apply`), `capture_entity` (and so `save_entity`) and `save_scene` run
+  `detail::check_layers` on what they
   captured, with the captured entities, so a layer of 32 or more is `BAD_FORMAT` naming the entity before
   anything is destroyed or written. Otherwise play/stop (whose `restore` clears first), the editor's
   destroy undo and a saved file would carry a value that instantiation refuses. `refresh_instances` skips
@@ -122,6 +123,15 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   shared with `build_document`, `instantiate_many` and `revert`: `BAD_FORMAT` for an empty archive,
   `PREFAB_MULTIPLE_ROOTS` otherwise, naming the misplaced root or the root count; the message naming the
   archive is formatted only on failure) and unique entry guids (`DUPLICATE_GUID`).
+  `capture_entity` / `save_entity` (13_scene.md 3.14, added for the editor's play-mode persist, 04_editor.md
+  3.13) are the same capture for the entity alone: the private `capture_rooted` helper over a span of one
+  entity, so one entry, the layer check and the parent link removed from entry 0; every reflected reference
+  outside it is dropped, a reference to its own child included. A component whose serializer owns its form
+  (no reflection, a `remapEntities` hook: the script component) is moved by that hook only, and
+  `ecs::entity_remap::remap` leaves a real entity that is not one of its targets as it is: the live ids of the
+  entities it names stay, and the caller retargets them (the persist writes them through their guids).
+  `save_entity` names the prefab document after the entity; `INVALID_ENTITY` for a dead entity. The editor
+  puts the entity back with `instantiate_subtree(..., keepGuids = true, index)` without touching its children.
 - **Prefabs (S9).** Instances are fully materialised: `prefab_instance` on the root, `prefab_link` on every
   entity. `diff` matches entries by link guid, compares components as canonical JSON with the instance's
   local entity references remapped to the asset's indices (so an added entity never shifts the others),
@@ -136,7 +146,29 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   order, owners, settings, name and the structure version at capture (informational: `restore` cannot
   rewind the counter, its clear and instantiate bump it like any structural change); `restore` clears the
   scene and instantiates with `KEEP` guids (an empty scene stays empty on failure), and `capture` refuses a
-  layer of 32 or more so a captured snapshot never fails that way.
+  layer of 32 or more so a captured snapshot never fails that way. `capture` ends with `index_guids()`: one
+  pass reading every entry's `guid` into `guidIndex` (`snapshot_guid_entry {guid, entry}`) and a
+  `std::stable_sort` by guid, O(n log n) per capture, so the by-guid queries the editor's play-mode persist
+  asks (04_editor.md 3.13) are binary searches: `contains` / `find_entry` (did the entity exist before play),
+  `has_component` (the entry's archive mask; a tag counts, a `TRANSIENT` component is never captured),
+  `subtree_guids` (the entity's subtree before play, through the archive's parent links, repeated until no
+  entry joins so a hand-built archive may list children before parents) and `component_json`. `entry_guid`
+  reads the archive. Entries without a guid or with the null guid are not indexed, and of two entries sharing
+  a guid the first in archive order wins (the sort is stable). A hand-built snapshot calls `index_guids()`
+  once its archive is complete; every by-guid query answers "not found" before that. `component_json(guid, id,
+  live)` answers a component in the form the editor reads the live one: a tag is `{}`; a reflected
+  component is written by its default serializer and every entity field rewritten, an archive-local index
+  to the referenced entry's guid string and an `{"external":"i:g"}` of a hand-built archive to the guid of
+  that entity in `live` (null otherwise); a component whose serializer owns its form (no reflection, a
+  `remapEntities` hook: the script component) is copied (`detail::component_image`), its references moved
+  through the hook onto the entities of `live` that carry the referenced guids (one `find_guid` per indexed
+  entry), written and destroyed again; one with neither is written as stored. An unchanged component
+  therefore reads equal to its live JSON, except for what a serializer writes from outside the component's
+  bytes (a running script's live JSON comes from its instance: its `started` and `created` flags, which the
+  script component's copy drops, and every field of its class) and a reflected reference to an entity
+  destroyed since the capture (the entry's guid here, null in the live read). `GUID_NOT_FOUND`,
+  `UNKNOWN_COMPONENT`, `COMPONENT_NOT_PRESENT` or `ARCHIVE_CORRUPT` (stored bytes of the wrong size) when
+  there is nothing to read.
 - **Scene manager.** `load` goes through `load_blocking` (dependencies first) and keeps the handle in the
   record's `asset_load_batch`; `load_file` parses from a `vfs::file_system` and loads the referenced assets
   as a batch; `request_load` queues a handle that `apply_pending_loads` (FRAME_BEGIN) applies once

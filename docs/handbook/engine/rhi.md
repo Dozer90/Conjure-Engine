@@ -45,20 +45,6 @@ See `engine/src/rhi/README.md` for additional implementation notes.
 ## Breakdown
 
 <!-- doc-content:breakdown:start -->
-### Contents
-
-- [1. Purpose and position](#1-purpose-and-position)
-- [2. Public headers](#2-public-headers)
-- [3. Internals](#3-internals)
-- [4. Swapchains per backend](#4-swapchains-per-backend)
-- [5. Shader pipeline](#5-shader-pipeline)
-- [6. Threading](#6-threading)
-- [7. Extension points](#7-extension-points)
-- [8. Failure handling](#8-failure-handling)
-- [9. Tests](#9-tests)
-- [10. Open items](#10-open-items)
-- [Related](#related)
-
 ### Purpose and position
 
 module; static library `conjure::rhi` built by `conjure_add_module(rhi ...)` in
@@ -160,9 +146,12 @@ it when `waitForIdle()` returns false.
 | Features | `queryFeatureSupport` is true for `ComputeQueue`, `CopyQueue`, `ConstantBufferRanges`, `DeferredCommandLists`, `VirtualResources`, `WaveLaneCountMinMax` (32 lanes); every GPU-only feature is false. `getGraphicsAPI()` reports `D3D12` so API-dependent code takes the zero-based `SV_InstanceID` path |
 | Statistics | `record(fn)` applies `fn(null_device_stats &)` under `mStatsMutex`; `stats()` snapshots; `reset_stats()` clears. Marker names are stored only after the first `reset_stats()` armed the recording and at most `MAX_RECORDED_MARKER_NAMES` (4096) per reset, the rest counted in `markerNamesDropped`, so a headless run that never resets allocates nothing per frame (the renderer's allocation gates measure through this device) |
 | Faults | `inject_fault` arms one `null_fault`; `consume_fault(fault)` returns true once for the armed one and disarms. `waitForIdle` consumes `WAIT_IDLE`; the null swapchain's acquire consumes `ACQUIRE_OUT_OF_DATE` (refused as `OUT_OF_DATE`), its present consumes `PRESENT` (device lost) and `PRESENT_FAILED` (refused, device kept) |
+| Back buffers without transfers | `device_desc::nullBackBufferTransferDestination = false` (kept by `null_device_backend`) makes every `null_swapchain` report `back_buffer_transfer_destination()` false and mark its back buffers `null_texture::transfer_destination()` false, also when a resize recreates them. `null_command_list::check_transfer_destination` then reports a `clearTextureFloat`, `clearTextureUInt`, `copyTexture`, `resolveTexture` or `writeTexture` into one as an `Error` naming the operation and the buffer, and still counts the call, the way the Vulkan validation layer reports a transfer into an image without `TRANSFER_DST`. Every other texture keeps taking transfers. The message is formatted only on that error path, so the allocation gates never pay for it |
+| Texture limit | `device_desc::nullMaxTextureDimension2d` (16384 unless set; 0 is `INVALID_DESC`, checked by `device::create` before the backend exists) is the `maxTextureDimension2d` the capabilities report, so a test stands in for a GPU with a smaller limit, such as Vulkan's 4096 minimum. It is only reported: the null device does not refuse a larger texture |
+| Recorded values | `lastTextureClearColour` keeps the colour of the last `clearTextureFloat`, and `lastPushConstants` / `lastPushConstantBytes` the bytes of the last `setPushConstants` (up to NVRHI's 128), copied into fixed arrays inside `record(fn)` so recording stays allocation-free; both are zero until recorded and after `reset_stats()` |
 
-Capabilities report `"Conjure Null Device"`, 16384, 0 bytes of video memory, compute queue and timer queries
-true, `softwareAdapter` true. `create_null_backend` never fails.
+Capabilities report `"Conjure Null Device"`, `device_desc::nullMaxTextureDimension2d` (16384 by default), 0 bytes
+of video memory, compute queue and timer queries true, `softwareAdapter` true. `create_null_backend` never fails.
 
 ### 3.5 D3D12 backend
 
@@ -223,7 +212,7 @@ number of back buffers that exist now, 0 after a failed resize until one succeed
 | `acquire` | returns the current index | `GetCurrentBackBufferIndex`; `OUT_OF_DATE` while a failed resize left no back buffers | `vkAcquireNextImageKHR` with the frame slot's semaphore; `OUT_OF_DATE` when no usable swapchain exists or the surface changed, `VK_ERROR_DEVICE_LOST` marks lost, anything else is `PRESENT_FAILED` |
 | `present` | advances the index (`0, 1, 2, 0, ...`); consumes a `PRESENT` fault as `DEVICE_LOST` | `Present`, tearing only with `vsync = false` and DXGI support; `DXGI_ERROR_DEVICE_REMOVED` marks lost, `DXGI_ERROR_INVALID_CALL` is `PRESENT_FAILED`; `OUT_OF_DATE` while a failed resize left no back buffers | `vkQueuePresentKHR`; `VK_ERROR_OUT_OF_DATE_KHR` / `VK_ERROR_SURFACE_LOST_KHR` are `OUT_OF_DATE`, `VK_SUBOPTIMAL_KHR` is success, `VK_ERROR_DEVICE_LOST` marks lost, anything else is `PRESENT_FAILED` |
 | `resize` | refuses with `SWAPCHAIN_CREATION_FAILED`, changing nothing, while a back buffer is referenced outside the swapchain (as `ResizeBuffers` does); otherwise recreates buffers, restarts at 0 | waits idle, `flush_queues()` for the last present, releases wrappers, `ResizeBuffers` (refused while the caller still holds a framebuffer over a back buffer), re-wraps | flushes a pending acquire (its semaphore wait is submitted empty), queries the surface and returns `OUT_OF_DATE` for a zero extent without touching the old swapchain, passes the old `VkSwapchainKHR` as `oldSwapchain` and destroys it exactly once; new semaphores are built before the old set is destroyed |
-| Back-buffer usage | - | render target | `COLOR_ATTACHMENT` guaranteed; `TRANSFER_DST` only when the surface offers it, otherwise a WARN says `clearTextureFloat` cannot be used on a back buffer and the renderer must clear through a render pass |
+| Back-buffer usage | transfers allowed unless `device_desc::nullBackBufferTransferDestination` is false | render target; transfers always allowed (`back_buffer_transfer_destination()` is the default `true` of `swapchain_backend`) | `COLOR_ATTACHMENT` guaranteed; `TRANSFER_DST` only when the surface offers it, recorded at every create and resize for `back_buffer_transfer_destination()`; without it a WARN says `clearTextureFloat` cannot be used on a back buffer, and the renderer clears through a render pass |
 
 ### Shader pipeline
 
@@ -353,6 +342,7 @@ one `test_<header>.cpp` per public header plus the topic files (`test_null_devic
 | `[gpu]` cases | start with `CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER)`; `rhi_test_support.cpp` installs the probe from a static initialiser (tries WARP once per process, console muted) so they skip with exit 77 where no software adapter or no D3D12 backend exists ([Testing and Benchmarks](../development/testing-and-benchmarks.md) section 6). They create a WARP device, clear and present a headless composition swapchain for six frames, resize it, force a failed resize (32768 x 32768, past the D3D12 limit) to check `OUT_OF_DATE` until the next resize succeeds, and open the built index to check the DXIL column is selected |
 | Shader pipeline | `add_dependencies(conjure_rhi_tests conjure_shaders)`; `test_shader_library.cpp` opens the real `index.json` from `CONJURE_TEST_SHADER_DIR` and checks the blob magic (`DXBC` or `0x07230203`); every other case writes its own index into a `temp_directory` |
 | NVRHI in tests | `test_null_device.cpp`, `test_null_swapchain.cpp`, `test_device_lost.cpp` and `test_swapchain.cpp` include `<nvrhi/nvrhi.h>` because the null device is an `nvrhi::IDevice` reachable only through `native_device()`: the sanctioned exception to "no third-party headers in tests", to be listed in `tools/style_exceptions.json` once a `third_party_in_tests` section exists |
+| Null-device switches and probes | `test_null_swapchain.cpp` checks that back buffers take transfers by default and that, with `nullBackBufferTransferDestination = false`, `back_buffer_transfer_destination()` stays false across a resize and every transfer into a back buffer logs an error naming the operation while other textures take theirs quietly; `test_device.cpp` checks the reported `nullMaxTextureDimension2d` and `INVALID_DESC` for 0; `test_null_device.cpp` and `test_null_device_stats.cpp` check `lastTextureClearColour` and `lastPushConstants`, their zero defaults and their reset |
 | Format mapping | proven by `static_assert`s in `texture_format.cpp`, not by a test |
 | Leaks | `memory_guard` around device, swapchain and library lifetimes with `LOG_RHI` muted (captured log lines allocate) |
 | Regressions | `TEST_CASE("regression - review F<n> ...")` for review findings and `TEST_CASE("regression - F<n>...")` for findings, next to the behaviour they pin |

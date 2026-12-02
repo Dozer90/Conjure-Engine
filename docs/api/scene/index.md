@@ -35,7 +35,7 @@ alive, and unloads them with one call.
 | Page | Read it when you want to... |
 |---|---|
 | [Scenes and the hierarchy](scenes-and-hierarchy.md) | create, name, parent and move entities; read transforms; find entities by path, name, tag or layer; understand the scene components and the transform system |
-| [Scene files, prefabs and snapshots](scene-files-and-prefabs.md) | save and load `.scene.json`, build and instantiate prefabs, diff and revert instances, snapshot a scene for play and stop, load scenes through the asset manager |
+| [Scene files, prefabs and snapshots](scene-files-and-prefabs.md) | save and load `.scene.json`, build and instantiate prefabs, diff and revert instances, save one entity alone, snapshot a scene for play and stop and ask a snapshot about one entity, load scenes through the asset manager |
 
 ## Headers
 
@@ -46,9 +46,9 @@ alive, and unloads them with one call.
 | `conjure/scene/hierarchy.h` | `hierarchy`: read-only tree queries (`parent_of`, `children_of`, `depth_of`, `root_of`, subtree walks) |
 | `conjure/scene/guid_index.h` | `guid_index`: the guid to entity map the scene maintains |
 | `conjure/scene/transform_system.h` | `transform_system`, `propagation_stats`, `compute_world_transform()` |
-| `conjure/scene/scene_serializer.h` | `scene_document`, `prefab_document`, `scene_serializer` (save, parse, load, subtrees, the asset bind pass) |
+| `conjure/scene/scene_serializer.h` | `scene_document`, `prefab_document`, `scene_serializer` (save, parse, load, subtrees, one entity without its children: `save_entity` and `capture_entity`, the asset bind pass) |
 | `conjure/scene/prefab.h` | `prefab_asset`, `prefab_diff`, the `prefab::` functions, `prefab_builder` |
-| `conjure/scene/scene_snapshot.h` | `scene_snapshot`, `capture()`, `restore()` |
+| `conjure/scene/scene_snapshot.h` | `scene_snapshot` (with the by-guid queries `contains`, `find_entry`, `entry_guid`, `subtree_guids`, `has_component`, `component_json` and `index_guids`), `snapshot_guid_entry`, `capture()`, `restore()` |
 | `conjure/scene/scene_manager.h` | `scene_manager`, `load_mode`, `loaded_scene_info`, `layer_table` |
 | `conjure/scene/register.h` | `register_components()`, `register_asset_types()`, `register_systems()` and the system names |
 

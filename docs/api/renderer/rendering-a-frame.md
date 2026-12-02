@@ -70,6 +70,8 @@ rendered and the frame being extracted never share a buffer.
 | Render a scene you built yourself | `render(scene)` |
 | Render off-screen | `create_render_target(desc)`, set `render_view::target`, `read_back(target)` for the pixels |
 | Add a view of your own to the engine's frame | `submit_view(view)` every frame it should be drawn (an editor viewport, a screenshot) |
+| Give the window a colour wherever no view draws | `set_back_buffer_clear(colour)` (sRGB, as a theme writes it); `std::nullopt` clears nothing |
+| Show a view's picture over a backdrop of your own | `view_flags::KEEP_COVERAGE_ALPHA`: the image stays transparent where nothing drew |
 | React to window events | `resize_swapchain(size)`, `on_device_lost()` |
 | Know what happened | `stats()` (`render_stats`), `frame_count()`, `pending_upload_count()`, `is_lost()` |
 | Draw sprites | push `sprite` values into `render_scene::sprites` (world or screen space) |
@@ -157,6 +159,85 @@ draws with shadows (every view without `SKIP_SHADOWS`).
 > Every view sees the local-light shadows of its own casters, whatever the view order. A view may also see the
 > shadows of casters on layers that only another view renders.
 
+## The window: clearing and colour encoding
+
+### Clearing the back buffer
+
+A view without a `target` draws into the swapchain's back buffer. By default the renderer clears nothing there,
+because a game's cameras cover the whole window. A window that the views do not cover calls
+`set_back_buffer_clear(colour)`: the editor, whose panels cover it, or a game that letterboxes its cameras. Every
+frame then clears the back buffer to that colour right after acquiring it, before any view and before the ImGui
+pass, so a pixel that nothing draws shows the colour instead of an older frame.
+
+- `back_buffer_clear()` returns the colour as you gave it; `set_back_buffer_clear(std::nullopt)` turns the clear off.
+- `render_stats::backBufferCleared` is true for a frame that cleared.
+- Without a swapchain there is nothing to clear, and a frame skipped at the acquire clears nothing.
+- Where the back buffers cannot be transfer destinations (`rhi::swapchain::back_buffer_transfer_destination()` is
+  false, as on a Vulkan surface without `TRANSFER_DST`), the renderer draws the colour over the whole back buffer
+  instead. That stores the same value and counts one more draw call.
+
+The colour is display-referred sRGB in 0 to 1, as a designer or a theme file writes it: `#1E1F24` is
+`(30 / 255, 31 / 255, 36 / 255, 1)`. The renderer converts it to the swapchain's encoding once, when you set it, so
+the window shows exactly that colour whatever the format: linearised for an `RGBA8_SRGB` or float swapchain,
+unchanged for `RGBA8_UNORM`. Alpha is never converted, channels outside 0 to 1 are clamped, and a NaN channel
+reads 0.
+
+```cpp
+#include "conjure/renderer/renderer.h"
+
+#include <optional>
+
+using namespace conjure;
+
+// A letterboxed game: the bars outside the camera's viewport show #1E1F24, never an older frame.
+void set_letterbox(renderer::renderer &frame, bool letterboxed) {
+    if (!letterboxed) {
+        frame.set_back_buffer_clear(std::nullopt);    // the camera covers the window again
+        return;
+    }
+    frame.set_back_buffer_clear(math::vec4(30.0f / 255.0f, 31.0f / 255.0f, 36.0f / 255.0f, 1.0f));
+}
+```
+
+> [!WARNING]
+> `set_back_buffer_clear` belongs to the render thread (the main thread today), like `render()`.
+
+### Display encoding
+
+A colour target stores one of three things:
+
+| Target format | Stores | Who encodes sRGB |
+|---|---|---|
+| `RGBA8_SRGB`, `BGRA8_SRGB` | linear values | the hardware, on write |
+| `RGBA16_FLOAT`, `R11G11B10_FLOAT` | linear values | nobody: the values stay linear |
+| `RGBA8_UNORM` | display values (sRGB-encoded) | the renderer's shaders, before writing |
+
+The game runtime presents through an `RGBA8_SRGB` swapchain: the renderer writes a view's linear values straight
+into the back buffer and the hardware encodes them. The editor presents through `RGBA8_UNORM`, so ImGui's colours
+land as authored and blend in sRGB space, the way ImGui and the editor's themes assume. There, and in any
+`RGBA8_UNORM` render target, the renderer finishes the view's image in an `RGBA8_SRGB` intermediate, and the final
+blit encodes sRGB in its shader on the way in. An `RGBA8_UNORM` image therefore never holds linear values: it holds
+the same display bytes that an `RGBA8_SRGB` image of the same view reads back as.
+
+`render_view::background` is what a view's final image shows where nothing drew: no geometry, sprite, debug line
+or sky. It is a `core::rgba8` display colour, 8 bits per channel like a UI colour, and its alpha is not used. The
+renderer adds it after exposure, bloom and the tonemap curve, so it is never exposed, bloomed or tonemapped, and
+the encoding on the way out turns it back into the bytes you gave: a colour taken from a theme reads back
+unchanged from an `RGBA8_SRGB` and from an `RGBA8_UNORM` target. A scene with an environment covers it with the
+sky. Opaque black, the default, leaves the image as it would be without a background.
+
+### Keeping the coverage: `view_flags::KEEP_COVERAGE_ALPHA`
+
+Every view's final image is opaque: alpha 1 on every pixel of its viewport, so a screenshot or a `read_back` of
+the target holds what the window shows. A view with `view_flags::KEEP_COVERAGE_ALPHA` is the exception. Its image
+keeps the scene's coverage as alpha: 0 where nothing drew, 1 under a solid surface or the sky, and the blended
+coverage in between. `render_view::background` is not added. Use it for a picture you show over a backdrop of your
+own; the editor's Scene panel draws its themed backdrop and grid, and they show wherever the scene drew nothing.
+
+> [!WARNING]
+> A `KEEP_COVERAGE_ALPHA` image is not opaque: where nothing drew, its alpha is 0. Composite it over something,
+> for example in ImGui, which blends by alpha, rather than using it as an opaque picture (a screenshot, a sprite).
+
 ## Targets and read-back
 
 `create_render_target(render_target_desc {size, colourFormat, withDepth})` returns a `render_target_id`;
@@ -167,7 +248,13 @@ resize; `destroy_render_target(id)` frees it. `read_back(id)` waits for the GPU 
 (RGBA8); on the null device the image is zero-filled and the right size. It fails with `NOT_FOUND` for an unknown
 target, `rhi_error::DEVICE_LOST` on a lost device and `RESOURCE_CREATION_FAILED` when the staging texture cannot be
 created or mapped, never with a blank image. `is_render_target_colour_format(format)` tells you which
-`rhi::texture_format`s a target accepts.
+`rhi::texture_format`s a target accepts: `RGBA8_UNORM`, `RGBA8_SRGB` (the default), `BGRA8_SRGB`, `RGBA16_FLOAT` and
+`R11G11B10_FLOAT`.
+
+> [!WARNING]
+> An `RGBA8_UNORM` target holds display values (see [Display encoding](#display-encoding)). `read_back` and ImGui
+> show it right, but a sprite, or anything else that samples it as colour, takes those values as linear and the
+> picture comes out washed out. For a target you draw as a sprite, use `RGBA8_SRGB` or a float format.
 
 ## Sprites and debug drawing
 
@@ -207,7 +294,8 @@ Screen-space sprites draw after the tonemapper and keep their authored colours.
 
 `render_stats` is filled on every device: `viewsRendered`, `passesExecuted` and `passNames` (in order),
 `drawCalls`, `instancesDrawn`, `instancesCulled`, `trianglesDrawn`, `lightsRendered`, `shadowCascadesRendered`,
-`shadowTilesAllocated`, `spritesDrawn`, `uploadsCompleted`, `fallbacksUsed`, `transientTexturesLive` and more.
+`shadowTilesAllocated`, `spritesDrawn`, `uploadsCompleted`, `fallbacksUsed`, `transientTexturesLive`,
+`backBufferCleared` and more.
 What a frame clamped is counted every frame, whether or not a WARN was logged for it: `viewsSkipped`,
 `lightsDropped` (summed over the views drawn), `spritesDropped` (once per frame, both sprite spaces) and
 `shadowTilesDropped`. A frame whose back buffer could not be acquired reports only `viewsSkipped`.
@@ -240,7 +328,21 @@ numbering, so a game can keep them in step). Sprites carry no mask: every view d
 `imgui_renderer` draws `ImDrawData` into a framebuffer: the engine's `imgui_layer` owns the ImGui context and
 hands the draw data to `renderer::set_imgui_draw_data(drawData)`, which draws it after the views of the next
 frame into the swapchain. `renderer::imgui()` returns the backend (null in Distribution, without a swapchain or
-when disabled); `register_texture(gpuTextureId)` returns the `ImTextureID` to show an engine texture in a panel.
+when disabled); `register_texture(gpuTextureId)` returns the `ImTextureID` to show an engine texture in a panel,
+and `target_format()` names the format the backend draws into (the swapchain's).
+
+The backend declares itself in the ImGui context (`io.BackendRendererName` and
+`ImGuiBackendFlags_RendererHasVtxOffset`) with `attach_to_current_context()`. The renderer starts before any layer
+attaches, so `imgui_layer` calls it as soon as it has created its context; `create()` does it for a context that is
+current at the time, and a frame drawn into a context without a renderer backend does it first. Calling it again is
+harmless, and without a current context it does nothing.
+
+On an `RGBA8_UNORM` swapchain (the editor's), ImGui's vertex colours are written as authored. A draw that samples a
+texture holding linear values has the shader encode the texel to sRGB first: an `*_SRGB` texture, such as the
+picture of a render target, which the sampler decodes, or a float texture (an `RGBA16_FLOAT` or `R11G11B10_FLOAT`
+target, an HDR texture). The font atlas and `RGBA8_UNORM` textures, an `RGBA8_UNORM` render target included,
+already hold display values and pass through. `imgui_render_stats::srgbEncodedDraws` counts the encoded draws. On
+an `RGBA8_SRGB` swapchain nothing is converted, because the hardware encodes everything on write.
 <!-- doc-content:body:end -->
 
 ## Functions
@@ -261,6 +363,8 @@ when disabled); `register_texture(gpuTextureId)` returns the `ImTextureID` to sh
 | `result<void> resize_swapchain(math::uvec2 size)` | resize the swapchain the renderer presents to: it drops its framebuffers over the back buffers first, which `swapchain::resize` alone cannot do |
 | `void on_device_lost()`, `bool is_lost() const` | device events |
 | `void set_imgui_draw_data(ImDrawData *)`, `imgui_renderer *imgui()` | editor UI |
+| `void set_back_buffer_clear(std::optional<math::vec4>)`, `std::optional<math::vec4> back_buffer_clear() const` | clear the back buffer every frame to a display-referred colour, before every view and the ImGui pass; `std::nullopt` (the default) clears nothing |
+| `void imgui_renderer::attach_to_current_context()`, `rhi::texture_format imgui_renderer::target_format() const` | declare the ImGui backend in the current context; the format it draws into |
 | `result<core::image> read_back(render_target_id)` | pixels of a target |
 | `const render_stats &stats() const`, `u64 frame_count() const`, `u32 pending_upload_count() const` | statistics |
 | `static result<void> register_asset_types(asset_type_registry &, importer_registry &, job_system * = nullptr)` | the renderer's asset types (see [Renderer assets](renderer-assets.md)) |

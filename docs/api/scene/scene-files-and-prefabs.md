@@ -59,6 +59,8 @@ core::result<void> stamp_crates(scene::scene_manager &scenes, const scene::prefa
 | Stop treating entities as an instance | `prefab::unpack(scene, root, recursive)` |
 | Build a prefab without naming component types (model import) | `prefab_builder` |
 | Snapshot for play, restore on stop | `capture(scene)` then `restore(scene, snapshot)` |
+| Ask a snapshot about one entity (did it exist, what did it hold) | `snapshot.contains(guid)`, `has_component(guid, id)`, `component_json(guid, id, scene)` |
+| Save one entity without its children | `scene_serializer::save_entity(scene, entity, writer)` |
 | Register the scene asset types and importers | `register_asset_types(types, importers, registry)` |
 <!-- doc-content:at_a_glance:end -->
 
@@ -165,6 +167,42 @@ transform)`, then `add_component_json(node, componentName, value)`, `add_compone
 `BUILDER_INVALID` names a bad parent, a second root or a component the builder writes itself (`parent`, `name`,
 `local_transform`, guids, depth tags).
 
+## One entity without its children
+
+`scene_serializer::save_entity(scene, entity, writer)` writes one entity in the prefab format, without its
+subtree: it is `save_subtree` for the entity alone, and `capture_entity(scene, entity)` returns the same thing as
+an `ecs::entity_archive` of one entry. The editor's play-mode persist uses it to restore one entity on its own,
+without touching its children.
+
+- The entity keeps its guid and its name, which also names the document.
+- Its parent link is dropped, so the entry is a root.
+- Every reflected entity reference that points outside the entity is written as null. Since nothing but the entity
+  is in the archive, that includes a reference to its own child.
+- A component whose own serializer writes its JSON (the scripting module's `script_component`) keeps the live ids
+  of the entities it names. Retarget those yourself; the editor writes them through their guids.
+
+`instantiate_subtree(scene, value, parent, true, index)` (`keepGuids` true) puts the entity back with its guid,
+under the parent and at the sibling index you choose, and creates no children; the original must be gone by then,
+or its guid collides (`DUPLICATE_GUID`). `save_entity` and `capture_entity` fail with `INVALID_ENTITY` for a dead
+entity and `BAD_FORMAT` naming the entity for a `layer` index of 32 or more.
+
+```cpp
+#include "conjure/scene/scene_serializer.h"
+
+#include "conjure/core/json/writer.h"
+
+#include <string>
+
+using namespace conjure;
+
+// The entity alone, as prefab-format JSON: its components, its name and its guid.
+core::result<std::string> entity_json(const scene::scene &level, ecs::entity entity) {
+    core::json::writer out = {};
+    CONJURE_TRY(scene::scene_serializer::save_entity(level, entity, out));
+    return out.finish();
+}
+```
+
 ## Snapshots
 
 `capture(scene)` returns a `scene_snapshot`: the typed archive of every entity in hierarchy order plus the root
@@ -176,6 +214,65 @@ scene is left empty rather than half-restored. `snapshot.entity_count()` says ho
 restore cannot give the scene back, `capture` refuses what `restore` would refuse: an entity whose `layer` index is
 32 or more fails the capture with `BAD_FORMAT` naming the entity, so play never starts on a scene that stop would
 lose.
+
+### Asking a snapshot about one entity
+
+A snapshot also answers questions about single entities, by guid: did this entity exist before play, and what
+did it look like then? The editor asks them while playing. `capture` indexes every guid once (`guidIndex`, sorted
+`snapshot_guid_entry {guid, entry}` rows), so each lookup is a binary search.
+
+| Query | Answers |
+|---|---|
+| `contains(guid)` | the entity existed when the snapshot was taken; an entity created later is not in it |
+| `find_entry(guid)` | its archive index, or `std::nullopt` |
+| `entry_guid(entry)` | the guid of an archive entry, or `std::nullopt` (no guid, or out of range) |
+| `subtree_guids(guid)` | the guids of its subtree as it was then, the entity first; empty for an unknown guid |
+| `has_component(guid, id)` | it held that component then (a tag counts; `TRANSIENT` components are never captured) |
+| `component_json(guid, id, scene)` | that component as JSON, in the form the editor reads a live component |
+
+`component_json` writes an entity field of a reflected component as the guid of the entity it names, as the
+editor's live read does. A component whose own serializer writes its JSON (the script component) names the live
+entity of `scene` that carries the referenced guid, as its live JSON does. So a component the play session did
+not change reads equal to its live JSON, with two exceptions:
+
+- A running script's live JSON comes from its instance: its `started` and `created` flags and every field of its
+  class. The snapshot holds the component as it was, with the fields set before play.
+- A reflected field naming an entity destroyed since the capture holds that entity's guid in the snapshot's JSON,
+  and null in the live read.
+
+It fails with `GUID_NOT_FOUND` for a guid the snapshot does not hold, `UNKNOWN_COMPONENT` for an id the registry
+does not know and `COMPONENT_NOT_PRESENT` when the entity did not have the component.
+
+```cpp
+#include "conjure/scene/scene_snapshot.h"
+
+#include <optional>
+#include <string>
+
+using namespace conjure;
+
+// True when the entity existed before play and its component still reads as it did then.
+// 'liveJson' is the component as the editor reads it now.
+bool unchanged_since_play(
+  const scene::scene_snapshot &before,
+  const scene::scene &level,
+  ecs::entity entity,
+  ecs::component_id id,
+  const std::string &liveJson
+) {
+    const std::optional<core::uuid> guid = level.guid_of(entity);
+    if (!guid.has_value() || !before.has_component(*guid, id)) {
+        return false;
+    }
+    const core::result<core::json::document> then = before.component_json(*guid, id, level);
+    return then.has_value() && then.value().to_string() == liveJson;
+}
+```
+
+> [!IMPORTANT]
+> A snapshot you assemble by hand, rather than with `capture`, has no index: every by-guid query answers "not
+> found" until you call `index_guids()` once its archive is complete. Entries without a guid, or with the null guid, are
+> not indexed, and when two entries share a guid the first in archive order wins.
 <!-- doc-content:body:end -->
 
 ## Functions
@@ -193,6 +290,7 @@ lose.
 | `static result<instantiate_report> scene_serializer::load_scene(scene &, const scene_document &, scene_id owner, guid_policy)` | instantiate |
 | `static result<instantiate_report> scene_serializer::load_scene_file(scene &, vfs::file_system &, string_view, scene_id, guid_policy)` | read, parse, load |
 | `static result<void> scene_serializer::save_subtree(const scene &, entity root, json::writer &)` | a subtree in prefab format |
+| `static result<void> scene_serializer::save_entity(const scene &, entity, json::writer &)` / `static result<ecs::entity_archive> capture_entity(const scene &, entity)` | one entity without its children |
 | `static result<entity> scene_serializer::instantiate_subtree(scene &, const json::value &, entity parent, bool keepGuids, u32 index = APPEND_CHILD)` | parse and place |
 | `static result<ecs::entity_archive> scene_serializer::capture_subtree(const scene &, entity root, ecs::archive_options = {})` | hierarchy-ordered capture |
 | `static void scene_serializer::bind_asset_refs(ecs::world &, span<const entity>, assets::asset_manager &, vector<asset_id> *outIds)` / `bind_entity(world &, entity, asset_manager &)` | the bind pass |
@@ -207,6 +305,8 @@ lose.
 | `result<void> prefab::instantiate_many(scene &, const prefab_asset &, u32 count, const instantiate_options &, span<entity> outRoots)` | many |
 | `result<prefab_diff> prefab::diff(const scene &, entity root)`, `result<void> revert(scene &, entity root)`, `result<prefab_document> apply(const scene &, entity root)` | overrides |
 | `result<scene_snapshot> capture(const scene &)`, `result<void> restore(scene &, const scene_snapshot &)` | play / stop |
+| `bool scene_snapshot::contains(const uuid &)`, `optional<u32> find_entry(const uuid &)`, `optional<uuid> entry_guid(u32)`, `vector<uuid> subtree_guids(const uuid &)`, `bool has_component(const uuid &, component_id)`, `void index_guids()` | by-guid queries |
+| `result<json::document> scene_snapshot::component_json(const uuid &, component_id, const scene &live)` | a component as it was, in the live read's form |
 | `result<void> register_asset_types(assets::asset_type_registry &, assets::importer_registry &, const ecs::component_registry &)` | `conjure.scene.scene` (`.scene.json`) and `conjure.scene.prefab` (`.prefab.json`) |
 <!-- doc-content:functions:end -->
 

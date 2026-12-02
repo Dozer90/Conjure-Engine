@@ -62,6 +62,8 @@ core::result<void> run_until_closed() {
 | Process this frame's events | `for (const event &value : target.pump_events())` |
 | Look inside an event | `event_as<key_event>(value)` (`nullptr` when it is something else) |
 | Know when the player closed the window | `should_close()`, or a `close_event` in the batch |
+| Keep the window open after all (ask the player first) | `cancel_close()`; through the engine, `layer::on_close_request` |
+| Close the window from code | `request_close()` |
 | Size a swapchain or viewport | `framebuffer_size()` (pixels); `window_size()` is logical, `content_scale()` the ratio |
 | Go fullscreen | `set_fullscreen(true, monitorIndex)`; `monitors()` lists the choices |
 | Hide or lock the mouse cursor | `set_cursor_mode(cursor_mode::HIDDEN)` / `DISABLED` |
@@ -138,7 +140,7 @@ queued and returns a `std::span<const event>` in arrival order. `event` (`conjur
 | `content_scale_changed_event` | `scale` | the window moved to a display with another DPI |
 | `focus_event` | `focused` | |
 | `minimise_event` | `minimised` | |
-| `close_event` | none | the player asked to close; `should_close()` is already true |
+| `close_event` | none | the player asked to close; `should_close()` is already true, until `cancel_close()` |
 | `drop_files_event` | `paths` | files dropped on the window; the span is valid until the next pump |
 
 The first nine are *input events*; `input_event` is the variant of just those, and `input::apply()` consumes them
@@ -156,12 +158,53 @@ The first nine are *input events*; `input_event` is the variant of just those, a
 > the *next* `pump_events()` overwrites. Copy an `event` by value if you need it later (it is trivially copyable);
 > copy dropped paths into your own strings before the next frame.
 
+## Closing the window
+
+A window does not close itself. When the player clicks the close button (or presses Alt+F4 on Windows), the window
+marks itself as asked to close: `should_close()` becomes true and the next `pump_events()` delivers a
+`close_event`. Your loop decides what happens next.
+
+| Call | Effect |
+|---|---|
+| `should_close()` | true once the player or `request_close()` asked the window to close |
+| `request_close()` | asks the window to close from code; `should_close()` is true afterwards, and no `close_event` is queued |
+| `cancel_close()` | withdraws the request, the player's or your own: `should_close()` is false again and the window stays open |
+
+`cancel_close()` is for a game that asks before it quits, for example when there is unsaved work. A later close
+request works as usual. `cancel_close()` clears the flag only: a `close_event` already queued for the next pump is
+still delivered. So decide on one signal, the event or `should_close()`, rather than reacting to both.
+
+```cpp
+#include "conjure/platform/window.h"
+
+using namespace conjure::platform;
+
+bool has_unsaved_work();
+void show_quit_prompt();    // its Quit button calls target.request_close()
+
+void handle_close(window &target) {
+    for (const event &value : target.pump_events()) {
+        if (event_as<close_event>(value) != nullptr && has_unsaved_work()) {
+            target.cancel_close();    // the window stays open: should_close() is false again
+            show_quit_prompt();
+        }
+    }
+}
+```
+
+> [!TIP]
+> When your game runs through the engine's application loop, do not call `cancel_close()` yourself: override
+> `layer::on_close_request` instead and the engine withdraws the request for you. See 📘 API:
+> [The frame, layers and time](../engine/frame-layers-and-time.md#closing-the-window).
+
 ## Sizes and high-DPI
 
 Two sizes are always available. `window_size()` is in logical screen coordinates, the units the OS uses for window
 placement and the units `mouse_move_event::position` and `set_cursor_position()` use. `framebuffer_size()` is in
-pixels, the size your swapchain and viewport need. `content_scale()` is their ratio per axis (1 on a standard
-display, 2 on a Retina display, 1.5 or 1.25 on many Windows laptops). The default flags `SCALE_TO_MONITOR` and
+pixels, the size your swapchain and viewport need. `content_scale()` is their ratio per axis: 1 on Windows and
+X11, where the framebuffer is as large as the window, and the backing scale on a macOS Retina display or a scaled
+Wayland output (2, for example). It is not the UI scale the player set for the monitor; `monitors()` reports that
+(see [Fullscreen and monitors](#fullscreen-and-monitors)). The default flags `SCALE_TO_MONITOR` and
 `SCALE_FRAMEBUFFER` make this behave the same on Windows, X11, Wayland and macOS.
 
 `set_size(logicalSize)` asks for a new logical size; the pixel change arrives as a `framebuffer_resized_event` on
@@ -183,8 +226,14 @@ plugged in or out. `monitor_info` (`conjure/platform/monitor.h`) carries `name`,
 desktop coordinates), `currentMode` (a `video_mode`: `width`, `height`, `refreshRateHz`, in pixels), `contentScale`
 and `workArea` (logical, excluding task bars). `video_modes(monitorIndex)` lists every mode a monitor supports, for a
 settings screen; it is empty for an unknown index. The null window has one monitor, `"Null Monitor"`,
-1920 x 1080 at 60 Hz, whose `contentScale` is the window's (`nullContentScale`, then whatever
-`simulate_content_scale()` sets).
+1920 x 1080 at 60 Hz, whose `contentScale` starts as the window's (`nullContentScale`). `simulate_content_scale()`
+changes both together, `simulate_monitor_scale()` the monitor's alone.
+
+> [!NOTE]
+> `monitor_info::contentScale` is the operating system's UI scale for that monitor (DPI / 96 on Windows, 2 on a
+> Retina display). `window::content_scale()` is the framebuffer to window ratio instead. The two differ wherever the
+> framebuffer is as large as the window, for example on a Windows monitor set to 150 %: the window reports 1, the
+> monitor 1.5. Read the monitor's value when you size text and UI to the player's display settings.
 
 ## Cursor modes
 
@@ -279,10 +328,11 @@ the slot is not connected.
 |---|---|
 | `push_event(value)` | delivers any `event` verbatim, in order |
 | `simulate_resize(width, height)` | changes the logical size; one `framebuffer_resized_event` with `round(size * scale)` pixels |
-| `simulate_content_scale(scale)` | a `content_scale_changed_event`, plus a resize when the pixel size changed |
+| `simulate_content_scale(scale)` | a `content_scale_changed_event`, plus a resize when the pixel size changed; the virtual monitor's `contentScale` changes with it |
+| `simulate_monitor_scale(scale)` | nothing: it changes only the virtual monitor's OS scale (`monitors()[0].contentScale`) and queues no event, while `content_scale()` and the framebuffer stay as they are, as on a Windows monitor set to 150 % |
 | `simulate_focus(focused)` | a `focus_event`; `is_focused()` changes immediately |
 | `simulate_minimise(minimised)` | a `minimise_event` and a 0 x 0 (or restored) resize |
-| `simulate_close()` | a `close_event`; `should_close()` is true immediately |
+| `simulate_close()` | a `close_event`; `should_close()` is true immediately (and false again after `cancel_close()`, which leaves the event queued) |
 | `simulate_drop_files(paths)` | copies the paths and delivers one `drop_files_event` spanning them |
 
 ```cpp
@@ -322,7 +372,7 @@ back what `set_cursor_position()` and `set_raw_mouse_motion()` stored.
 | `result<std::unique_ptr<window>> create_window(const window_desc &)` | the factory; main thread; one live window |
 | `result<void> validate_window_desc(const window_desc &)` / `u32 live_window_count()` | checks without creating; windows alive |
 | `std::span<const event> pump_events()` | this frame's events; valid until the next call |
-| `bool should_close()` / `void request_close()` | close request from the player or from code |
+| `bool should_close()` / `void request_close()` / `void cancel_close()` | close request from the player or from code; `cancel_close()` withdraws it |
 | `math::uvec2 framebuffer_size()` / `math::uvec2 window_size()` / `math::vec2 content_scale()` | pixels, logical units, ratio |
 | `bool is_minimised()` / `is_focused()` / `is_visible()` / `is_fullscreen()` | state |
 | `void set_title(std::string_view)` / `std::string_view title()` | title |
@@ -338,6 +388,7 @@ back what `set_cursor_position()` and `set_raw_mouse_motion()` stored.
 | `std::span<const char *const> required_vulkan_instance_extensions()` / `result<void> create_vulkan_surface(void *, void **)` | Vulkan presentation helpers |
 | `result<std::string> clipboard_text()` / `result<void> set_clipboard_text(std::string_view)` | text clipboard |
 | `null_backend *as_null()` | the simulation controls, or `nullptr` |
+| `void null_backend::simulate_monitor_scale(math::vec2)` | change the virtual monitor's OS scale alone; queues no event |
 | `template <typename T> const T *event_as(const event &)` | payload access |
 | `bool is_input_event(const event &)` / `std::optional<input_event> to_input_event(const event &)` / `event to_event(const input_event &)` | variant conversions |
 | `std::string_view event_name(const event &)` / `std::string to_string(const event &)` | diagnostics |

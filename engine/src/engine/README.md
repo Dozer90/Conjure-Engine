@@ -89,6 +89,30 @@ folder is shared per project and numbered from 1, so on Windows only one editor 
 game module (open with the 07 D9 owner: a folder per editor instance). The scripting subsystem clears
 `scripting_module_consumer`'s runtime pointer before it destroys the runtime.
 
+How the window is presented follows `engine_config::editor` (04_editor.md 3.10 and 3.14; 02_renderer.md 3.1 and
+3.11). Each choice is a static pure function that the tests call directly, since a swapchain needs a real window:
+
+- `rhi_subsystem::swapchain_format(config)`: `RGBA8_UNORM` for the editor, `RGBA8_SRGB` for the runtime. The editor
+  owns its swapchain format: ImGui's colours are display-referred, so on a UNORM back buffer they land as authored
+  and blend in sRGB space as ImGui intends, and the renderer encodes everything else it writes there (the blit's
+  `ENCODE_SRGB=1` permutation, ImGui's per-draw texel flag). `rhi_subsystem::startup` sets it on the
+  `swapchain_desc` and names the format in its INFO line. `test_rhi_subsystem.cpp` checks both values and that an
+  editor started headless gets a device and no swapchain.
+- `renderer_subsystem::presents_cameras(config, hasSwapchain)`: true only for a runtime with a swapchain, decided
+  once at startup (`mPresentCameras`). The editor's panels cover its window, so a scene camera drawn into the back
+  buffer would only show through the gaps between them; the editor draws the scene into render targets of its own
+  (`renderer::submit_view`). Without a swapchain the views would have nowhere to go. `extract` still selects every
+  camera and counts it in `render_extract_stats::views`; it only skips `target.views.push_back`.
+- `renderer_subsystem::default_back_buffer_clear(config)`: `EDITOR_BACK_BUFFER_CLEAR` (0.06 grey, ImGui's dark
+  window background, display-referred) for the editor, `std::nullopt` for the runtime, whose cameras cover the
+  window. `startup` passes it to `renderer::set_back_buffer_clear` right after creating the renderer, so no editor
+  frame shows the pixels of an older one; the editor's theme applier then replaces it with its panel colour.
+  `test_renderer_subsystem.cpp` checks both functions.
+- `imgui_layer::on_attach` has the renderer's ImGui backend declare its name and
+  `ImGuiBackendFlags_RendererHasVtxOffset` in the context it has just created
+  (`renderer::imgui_renderer::attach_to_current_context`): the renderer starts before any layer attaches, so the backend
+  found no context at creation.
+
 `export_pipeline::run` refuses (`BAD_ARGUMENTS`) the project directory itself and any folder inside the assets
 root as output, ships only `index.json` and the `.dxil` / `.spv` blobs of `shaders/` (subfolders included, `.d`
 depfiles left out), and builds its dotnet command lines in `export_commands.{h,cpp}` (symbols stripped unless
@@ -177,6 +201,15 @@ renderer runs, its `render_frame` verdict is replaced for the next `frames` fram
   relative `managed` to MSBuild, which resolved it against `<project>/scripts`).
 - `layer::on_imgui_end` was added so the ImGui frame can end after every layer drew (R9) without the
   frame loop knowing about ImGui.
+- `layer::on_close_request` lets a layer keep the window open when it is asked to close, so the editor can ask
+  about unsaved changes first (06 2.8, step 3 of 06 3.1). `frame_loop::pump_events` asks the layers top-down
+  (`layer_stack::dispatch_close_request`, which skips layers queued for removal) on a `close_event`, before
+  `handle_window_event`, `dispatch_event` or `input::apply` see it, and once more after `input::end_frame` when
+  `window::should_close()` holds without a `close_event` in that pump (`window::request_close()` from code). A layer
+  that keeps the window open makes `frame_loop::handle_close_request` call `window::cancel_close()` and request no
+  quit, and the `close_event` is skipped; otherwise it calls `request_quit(exit_code::OK)` and the event goes on to
+  the layers (`game_layer` counts it). Without such a layer (the runtime) a close quits with `exit_code::OK` as
+  before. `test_layer_stack.cpp` and `test_application_headless.cpp` cover both paths and the close from code.
 - `engine_error` gained `NONE` and `EXPORT_FAILED`; `project_description` carries the raw `physicsSection`
   (R53) and the scene `layers` list.
 - The renderer and audio component types are registered into the ECS whenever the libraries are compiled,
@@ -226,6 +259,6 @@ python tools/build.py --build-dir build/mod_engine --target conjure_engine_tests
 
 `tests/engine/` mirrors the public headers one to one and adds the topic files of 06 10 (startup order, phase
 order, frame pacer, main-thread queue, the headless application, render transforms) plus one file per adapter
-that has behaviour of its own (renderer, audio, scripting, module consumers, built-in modules, export). The
+that has behaviour of its own (renderer, rhi, audio, scripting, module consumers, built-in modules, export). The
 renderer-backed cases read the shader index `conjure_shaders` built (`CONJURE_TEST_SHADER_DIR`); scripting
 cases run on the null host.

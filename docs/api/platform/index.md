@@ -17,6 +17,7 @@ your game code queries. Everything lives in `namespace conjure::platform`; the u
 | `window` | the game's window: size, title, fullscreen, cursor mode, clipboard, and `pump_events()` | [Windows and events](windows-and-events.md) |
 | `event` | one thing that happened this frame: a key, a mouse move, a resize, a close request | [Windows and events](windows-and-events.md) |
 | `input` and `input_state` | the accumulator that applies events, and the snapshot it publishes (`is_key_pressed(key::SPACE)`) | [Input](input.md) |
+| `user_config_directory()` | the folder for settings that belong to a person, not a project (`%APPDATA%/Conjure` on Windows) | [Per-user folders](#per-user-folders) below |
 
 Three rules hold everywhere:
 
@@ -33,8 +34,14 @@ Three rules hold everywhere:
 When your game runs through the engine's application loop, the engine owns the window and the `input` instance
 and runs the frame steps above for you: it creates the window from the project's window settings, pumps events,
 lets the editor and overlay layers see them first, feeds the rest to `input`, and acts on the window events
-itself (a `close_event` quits, a `framebuffer_resized_event` resizes the swapchain, a `focus_event` slows the frame
-pacer). Gameplay code and scripts only ever read the published snapshot.
+itself (a `framebuffer_resized_event` resizes the swapchain, a `focus_event` slows the frame pacer). Gameplay code
+and scripts only ever read the published snapshot.
+
+When the player closes the window, the engine first asks its layers whether one wants to keep it open, for
+example to ask about unsaved work. If none does, the application quits. If one does, the engine withdraws the
+close request with `window::cancel_close()` and the window stays open until that layer quits the application
+itself. See 📘 API: [The frame, layers and time](../engine/frame-layers-and-time.md#closing-the-window) for the
+layer side, and [Windows and events](windows-and-events.md#closing-the-window) for a window you drive yourself.
 
 You use this module directly when you drive the window yourself: a tool, a test, a custom runtime, or anything that
 needs the raw event list (an in-game console that wants text input, a drag-and-drop importer that wants
@@ -58,11 +65,52 @@ input, so code and tests written against the null window behave the same on a re
 tells you which one a build prefers (`GLFW` when it was compiled in, else `NULL_BACKEND`), and `is_backend_compiled()`
 whether a given one exists in this build.
 
+## Per-user folders
+
+`conjure/platform/user_directories.h` names the folder for per-user configuration: settings that follow a person
+from project to project rather than living inside one. The editor keeps its active theme, its user themes and its
+recent projects there.
+
+| System | `user_config_directory()` |
+|---|---|
+| Windows | `%APPDATA%/Conjure`, or `%USERPROFILE%/AppData/Roaming/Conjure` when `APPDATA` is unset or not an absolute path |
+| Linux | `$XDG_CONFIG_HOME/conjure`, or `~/.config/conjure` when the variable is unset, empty or relative |
+| macOS | `~/Library/Application Support/Conjure` |
+
+On Linux and macOS, `~` is `$HOME`, or the home folder the user database names when `HOME` is unset or relative.
+
+The answer is an absolute, lexically normal path, and a user name outside ASCII comes through unchanged. It is only
+a name: the folder is not created and may not exist yet. The call fails with `core::error_code::NOT_FOUND` when
+neither an absolute application-data folder nor an absolute home folder can be found, for example in a service
+started with an empty environment.
+
+```cpp
+#include "conjure/platform/user_directories.h"
+
+#include <filesystem>
+
+using namespace conjure;
+
+// Where a tool keeps its per-user settings. Fails with NOT_FOUND where the system names no home folder.
+core::result<std::filesystem::path> settings_path() {
+    CONJURE_TRY_ASSIGN(const std::filesystem::path folder, platform::user_config_directory());
+    return folder / "my_tool.json";    // the folder may not exist yet: create it before the first write
+}
+```
+
+> [!WARNING]
+> Call `user_config_directory()` on the main thread, like every other platform call. It reads the process
+> environment, which another thread could be changing; Debug and Development builds assert.
+
+> [!TIP]
+> Keep per-user preferences here and never inside a project folder: a project is shared, and one person's theme
+> or recent-project list should not travel with it.
+
 ## Pages
 
 | Page | Covers |
 |---|---|
-| [Windows and events](windows-and-events.md) | `window_desc` and `create_window()`, choosing a backend, `pump_events()` and every `event` alternative, logical versus pixel sizes, fullscreen and monitors, cursor modes, the clipboard, the native handle and Vulkan helpers, the null backend's simulation controls |
+| [Windows and events](windows-and-events.md) | `window_desc` and `create_window()`, choosing a backend, `pump_events()` and every `event` alternative, closing the window and keeping it open, logical versus pixel sizes, fullscreen and monitors, cursor modes, the clipboard, the native handle and Vulkan helpers, the null backend's simulation controls |
 | [Input](input.md) | `input` and `input_state`, pressed / released / down / held semantics, keys and modifiers, mouse, gamepads, text input, focus loss, injecting input in tests, the bit-level layout |
 
 ## Errors you may meet
@@ -100,5 +148,4 @@ category `"platform"`). Test for one with `error.is(platform_error::X)`; see
 | Include path | Purpose |
 |---|---|
 | `conjure/platform/log_category.h` | Declares the module log category used to filter its diagnostics through core logging. |
-| `conjure/platform/user_directories.h` | The per-user folders of the operating system, where the editor keeps its preferences, themes and recent projects. |
 <!-- doc-content:body:end -->

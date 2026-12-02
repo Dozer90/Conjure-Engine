@@ -109,7 +109,21 @@ cmake/ConjureShaders.cmake         conjure_add_shaders(); cmake/ConjureShaderInd
   (changing nothing) while a back buffer is referenced outside the swapchain, as
   `IDXGISwapChain::ResizeBuffers` does, so a caller that resizes before dropping its framebuffers
   fails headless too. A null command list drops what it references when it is executed,
-  as NVRHI's queue does once the GPU has finished. Zero sizes are `INVALID_DESC`. The window handle is ignored. On every backend `buffer_count()` is the number of
+  as NVRHI's queue does once the GPU has finished. `device_desc::nullBackBufferTransferDestination = false`
+  (kept by `null_device_backend`, passed to every `null_swapchain` it creates) makes the swapchain simulate a
+  Vulkan surface without `TRANSFER_DST`: `back_buffer_transfer_destination()` is false and every back buffer,
+  also after a resize, carries `null_texture::transfer_destination() == false`, so
+  `null_command_list::check_transfer_destination` reports a `clearTextureFloat`, `clearTextureUInt`,
+  `copyTexture`, `resolveTexture` or `writeTexture` into one as an `Error` naming the operation and the buffer
+  (the call is still counted, as Vulkan would record it). Other textures keep taking transfers, and the
+  message is formatted only on that path, so the allocation gates never pay for it. That is how the renderer's
+  render-pass back-buffer clear runs in CTest. The stats also keep the last `clearTextureFloat` colour
+  (`lastTextureClearColour`) and the last push constant bytes (`lastPushConstants`, up to 128, with
+  `lastPushConstantBytes`), copied into fixed arrays, so tests can check recorded values.
+  `device_desc::nullMaxTextureDimension2d` (16384 unless set, at least 1, else `INVALID_DESC` from
+  `device::create`) is the `maxTextureDimension2d` the null device reports, so a test stands in for a smaller
+  GPU (Vulkan guarantees only 4096); the null device does not refuse a larger texture. Zero sizes are
+  `INVALID_DESC`. The window handle is ignored. On every backend `buffer_count()` is the number of
   back buffers that exist right now (`back_buffer(i)` is non-null exactly for `i < buffer_count()`),
   which is 0 after a failed resize until a later one succeeds.
 - **D3D12.** DXGI factory (with `DXGI_CREATE_FACTORY_DEBUG` when the debug layer is on and
@@ -140,7 +154,10 @@ cmake/ConjureShaders.cmake         conjure_add_shaders(); cmake/ConjureShaderInd
   and `acquire()` / `present()` return `OUT_OF_DATE` until a resize succeeds. The swapchain images
   request `TRANSFER_DST` only when `VkSurfaceCapabilitiesKHR::supportedUsageFlags` offers it (only
   `COLOR_ATTACHMENT` is guaranteed); without it NVRHI's `clearTextureFloat` cannot be used on a back
-  buffer and the renderer must clear through a render pass (a WARN says so at creation). The backend
+  buffer, `swapchain::back_buffer_transfer_destination()` reports false (`vulkan_swapchain` records the
+  answer at every create and resize, so read it again after a resize), and the renderer clears through a
+  render pass (a WARN says so at creation). D3D12 back buffers always take transfers (the `true` default of
+  `swapchain_backend::back_buffer_transfer_destination`). The backend
   is compile-checked only until it runs on lavapipe in CI: treat it as unverified. Compile-only on
   the Windows CI runner, where `CONJURE_RHI_VULKAN` is off; see "Testing".
 - **Shader library.** `conjure_add_shaders()` writes `<output>/index.json` (`version` 1, one

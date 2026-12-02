@@ -61,22 +61,6 @@ See `engine/src/engine/README.md` for additional implementation notes.
 ## Breakdown
 
 <!-- doc-content:breakdown:start -->
-### Contents
-
-- [1. Shape of the module](#1-shape-of-the-module)
-- [2. Startup and shutdown](#2-startup-and-shutdown)
-- [3. The frame loop](#3-the-frame-loop)
-- [4. Subsystem adapters](#4-subsystem-adapters)
-- [5. Module consumers and services](#5-module-consumers-and-services)
-- [6. Configuration, project and command line](#6-configuration-project-and-command-line)
-- [7. Export pipeline](#7-export-pipeline)
-- [8. Threading model](#8-threading-model)
-- [9. Failure handling](#9-failure-handling)
-- [10. Extension points](#10-extension-points)
-- [11. Tests](#11-tests)
-- [12. Open items](#12-open-items)
-- [Related](#related)
-
 ### Shape of the module
 
 `engine/src/engine/CMakeLists.txt` declares `conjure_add_module(engine... PUBLIC_DEPS conjure::core conjure::ecs
@@ -135,18 +119,38 @@ the main-thread queue, `subsystems.begin_frame` and `layers.on_frame_begin`, `FR
 `LATE_UPDATE` through `run_phase_filtered(RUNS_WHILE_PAUSED)`; `STEP_ONCE` and `step_fixed` leave the mode
 `PAUSED` afterwards. `frame_memory::reset()` refuses while a phase is marked in flight.
 
+A close request is decided inside the event pump (`frame_loop::pump_events`), before the rest of the frame runs:
+
+1. For each pumped event, a `close_event` goes to `frame_loop::handle_close_request` before `handle_window_event`,
+   `layer_stack::dispatch_event` and `input::apply` see it. That function asks
+   [`layer_stack::dispatch_close_request`](engine/layer-stack/layer-stack.md), which calls
+   [`layer::on_close_request`](engine/layer/layer.md) top-down, overlays first, skips layers already queued for
+   removal, and stops at the first layer that returns `true`.
+2. A layer kept the window open: the loop calls `window::cancel_close()`, requests no quit, and skips the
+   `close_event` with `continue`, so no `on_event`, window handler or input state sees it.
+3. No layer kept it open: the loop calls `application::request_quit(exit_code::OK)`, and the event continues
+   through the normal dispatch, where a pushed `game_layer` counts it and requests the same quit.
+4. After `input::end_frame`, a window that still reports `window::should_close()` without a `close_event` in this
+   pump (a `window::request_close()` from code) is asked about the same way, once per pump.
+
+The default `on_close_request` returns `false`, so a runtime without such a layer quits with `exit_code::OK`
+exactly as before the hook existed. The editor's UI layer overrides it to show the unsaved-changes prompt. Because
+`cancel_close()` clears `should_close()`, a withdrawn request is not asked about again in the next frame. The
+`dispatch_close_request` loop marks the stack as iterating, so a push or pop requested from inside the hook is
+deferred to `layer_stack::apply_pending` like any other.
+
 ### Subsystem adapters
 
 | Adapter | Creates | Owns per frame |
 |---|---|---|
 | `platform_subsystem` | the window (`glfw` or `null`) and the `input` | the event pump, `skip_next_mouse_delta` after a cursor-mode change |
-| `rhi_subsystem` | the device (`AUTO` tries the platform default then the other compiled backend), the swapchain (not headless), the shader library | resize handling (retry once, then `RUNTIME_FAILURE`) |
+| `rhi_subsystem` | the device (`AUTO` tries the platform default then the other compiled backend), the swapchain (not headless; `RGBA8_UNORM` for the editor, `RGBA8_SRGB` for the runtime: `swapchain_format`), the shader library | resize handling (retry once, then `RUNTIME_FAILURE`) |
 | `assets_subsystem` | importer registry, `asset_manager`, `asset_database` (development) or `pack_reader` (cooked), the file watcher and `hot_reload_controller` when `assets_settings::hotReload` is set (off in `headless_defaults()`: the watcher's stat pass allocates on a job thread) | `begin_frame` (manager begin + update + hot reload), `end_frame` |
 | `ecs_subsystem` | `component_registry`, `world`, `scheduler` | nothing per frame; the scheduler runs the phases |
 | `scene_subsystem` | `scene_manager`, the layer table from `project.json` | registers the four scene systems, loads the startup scene, `time.interpolatePhysics` -> `transform_system::set_interpolation_enabled` |
 | `audio_subsystem` | `audio_engine` (`engine::audio_config` mapped field by field onto `audio::audio_settings`, `NULL_DEVICE` -> null backend) | registers the audio components and `engine.audio_sync` (SYNC) / `engine.audio_finish_one_shots` (FRAME_END); owns the component voices through an `entity -> voice_id` record and releases each when it ends, is replaced by a `PLAY` or loses its component (a `REMOVED` observer on `audio_source`), and resets a component whose handle names a voice its entity does not own |
 | `physics_subsystem` | `physics_world` from `physics::physics_settings::from_json(project.physics, extensions.physics_layers)`; `engine::physics_config` supplies `enabled`, and `gravity` / `maxBodies` when the section does not name them | attaches the world, registers the physics systems and asset types, forwards `RELOADED`, and after a scene unload (`on_before_unload`) runs `collect_shapes()` at the next `end_frame` |
-| `renderer_subsystem` | `renderer`, `debug_draw` | registers the renderer components and `engine.render_sync` / `engine.render_extract`, drives `upload_*` / `release_*` from asset events, converts `model_asset` to prefabs |
+| `renderer_subsystem` | `renderer`, `debug_draw` | registers the renderer components and `engine.render_sync` / `engine.render_extract`, drives `upload_*` / `release_*` from asset events, converts `model_asset` to prefabs; submits camera views only for a runtime with a swapchain (`presents_cameras`) and gives the editor's renderer a back-buffer clear (`default_back_buffer_clear`) |
 | `scripting_subsystem` | `script_runtime` over the .NET host or the null host, `hot_reload_controller` | `initialize` + `load_game_assembly` in `post_startup` (after the bindings filled the table), the six scripting systems, `destroy_all` on `on_before_unload` |
 | `modules_subsystem` | `module_manager` with the three consumers, the manifest-only static modules, the project's manifests and search paths | `apply_pending` per frame; `allowSharedLibraries` for a windowed host or a headless host with a project; an `EDITOR` host with a project shadow-copies binaries into `<project>/.conjure/module_cache`; the folder is shared and numbered from 1, so on Windows only one editor per project can load a native game module (a second editor's copy over the locked binary is `BINARY_COPY_FAILED`) |
 
@@ -250,20 +254,20 @@ WARN per interval; frame-arena overflow falls back to the heap and counts; a mis
 
 ### Open items
 
-Recorded in and `engine/src/engine/README.md`: a Debug test executable
-still sees one debug-iterator block per frame (`assets::detail::completion_queue::drain`) and the prefab churn
-of `test_prefab_spawn_destroy` 20 blocks per frame in Development (`prefab::instantiate_many`), both outside this
-module; off-screen rendering without a swapchain (`validate()` refuses a real backend headless, `renderer_subsystem` drops swapchain views) is one task
+`engine/src/engine/README.md` records these too: a Debug test executable still sees one debug-iterator block per
+frame (`assets::detail::completion_queue::drain`) and the prefab churn of `test_prefab_spawn_destroy` 20 blocks per
+frame in Development (`prefab::instantiate_many`), both outside this module; off-screen rendering without a
+swapchain (`validate()` refuses a real backend headless, `renderer_subsystem` drops swapchain views) is one task
 shared with the renderer; `script_runtime` has no entry point for the assemblies `scripting_module_consumer`
-records; `executable_path.{h,cpp}` duplicates a platform shim core could own; `ecs::world`, `asset_database` and
+records; `executable_path.{h,cpp}` duplicates a platform shim core could own; `ecs::world`, `asset_database`, and
 `scene_manager` are not module services because the service tag lives in `modules`; the Debug allocation-epoch
-check of is not implemented; `bench_engine_frame.cpp` (empty-frame overhead) is owed.
+check is not implemented; and there is no empty-frame benchmark yet.
 
 ### Related
 
 - README: `engine/src/engine/README.md`
 - 📘 API: [Engine: the application and the frame](../../api/engine/index.md)
-- 🛠 Handbook: Architecture, [Bindings module](bindings.md), [Editor module](../editor/editor.md), [Runtime](runtime.md), [Testing and Benchmarks](../development/testing-and-benchmarks.md)
+- 🛠 Handbook: [Architecture](../architecture-and-design/architecture.md), [Bindings module](bindings.md), [Editor Architecture](../editor/editor.md), [Runtime](runtime.md), [Testing and Benchmarks](../development/testing-and-benchmarks.md)
 <!-- doc-content:breakdown:end -->
 
 ## Threading Model

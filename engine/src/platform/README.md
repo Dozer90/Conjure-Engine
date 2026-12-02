@@ -9,8 +9,8 @@ test harness - consumes three types: `window`, `event` and `input_state`.
 
 | Header | Contents |
 |---|---|
-| `window.h` | `window` (abstract; `pump_events() -> std::span<const event>`, sizes in logical and pixel units, title / size / position / fullscreen / cursor mode / clipboard / icon, `native_handle()`, Vulkan helpers, `as_null()`), `window_desc`, `window_flags`, `cursor_mode`, `display_server_hint`, `validate_window_desc`, `validate_window_icon`, `create_window(desc) -> result<unique_ptr<window>>`, `live_window_count` |
-| `null_backend.h` | `null_backend final : window` - the virtual window: no OS calls, one "Null Monitor" 1920x1080@60, in-memory clipboard / cursor mode / gamepad names / icon images (`icons()`), test controls `push_event`, `simulate_resize / content_scale / focus / minimise / close / drop_files`, `pending_event_count` |
+| `window.h` | `window` (abstract; `pump_events() -> std::span<const event>`, `should_close` / `request_close` / `cancel_close`, sizes in logical and pixel units, title / size / position / fullscreen / cursor mode / clipboard / icon, `native_handle()`, Vulkan helpers, `as_null()`), `window_desc`, `window_flags`, `cursor_mode`, `display_server_hint`, `validate_window_desc`, `validate_window_icon`, `create_window(desc) -> result<unique_ptr<window>>`, `live_window_count` |
+| `null_backend.h` | `null_backend final : window` - the virtual window: no OS calls, one "Null Monitor" 1920x1080@60, in-memory clipboard / cursor mode / gamepad names / icon images (`icons()`), test controls `push_event`, `simulate_resize / content_scale / monitor_scale / focus / minimise / close / drop_files`, `pending_event_count` |
 | `event.h` | the trivially copyable event structs, `input_event` (nine input alternatives) and `event` (plus six window alternatives, same prefix order), `is_input_event`, `to_input_event`, `to_event`, `event_as<T>`, `event_name`, `to_string(event)` |
 | `input.h` | `input`: `apply(event)` and `inject(input_event)` run the same state machine, `end_frame()` publishes the snapshot, `snapshot()`, `release_all()`, `skip_next_mouse_delta()`, `input_stats` |
 | `input_state.h` | `input_state` (512-key `key_bitset`s for down / pressed / released, modifiers, mouse position / delta / scroll, button masks, four `gamepad_state`, up to 16 text code points per frame); the shape `conjure_input_block` matches (the `key_bitset` shape the frame block copies is pinned in `input_state.cpp`) |
@@ -18,6 +18,7 @@ test harness - consumes three types: `window`, `event` and `input_state`.
 | `backend.h` | `backend_kind` (`NULL_BACKEND`, `GLFW`), `parse_backend_kind` (`UNKNOWN_BACKEND`), `is_backend_compiled`, `default_backend_kind` |
 | `monitor.h`, `native_handle.h` | `video_mode`, `monitor_info`; `native_handle_kind` (`WINDOWS`, `COCOA`, `X11`, `WAYLAND`), `native_window_handle` |
 | `platform_error.h`, `log_category.h`, `platform.h` | `platform_error` bound to the `"platform"` category; `LOG_PLATFORM`; umbrella plus `backend_version_string` |
+| `user_directories.h` | `user_config_directory()`: the per-user configuration folder (`%APPDATA%/Conjure`, `$XDG_CONFIG_HOME/conjure` or `~/.config/conjure`, `~/Library/Application Support/Conjure`), design P16 |
 
 ## Behaviour worth knowing
 
@@ -64,14 +65,35 @@ test harness - consumes three types: `window`, `event` and `input_state`.
   disconnect, the next pump rescans the joysticks before it polls, so the connect arrives one pump later, the
   disconnect's released edges are never wiped by the reset on connect and `gamepad_name()` stays empty until the
   connect is delivered.
-- **Null backend** reports `framebuffer_size() == round(window_size() * nullContentScale)`, the same content scale
-  on its virtual monitor, `is_focused() == true`, `is_visible()` following `window_flags::VISIBLE`,
-  `native_handle().kind == NONE`, no Vulkan extensions and `VULKAN_UNSUPPORTED` from `create_vulkan_surface`. Its
-  error contracts mirror glfw: `clipboard_text()` is `CLIPBOARD_UNAVAILABLE` until `set_clipboard_text` has been
-  called (an empty copy counts as text, as on the OS clipboards) and `create_vulkan_surface` rejects a null
-  `surface` or `instance` with `core::error_code::INVALID_ARGUMENT` before answering `VULKAN_UNSUPPORTED`.
-  `gamepad_name(i)` is `"Null Gamepad <i>"` once a `gamepad_connection_event` for slot `i` has been delivered.
-  Leaving fullscreen restores the last windowed position, not one set while fullscreen, as on glfw.
+- **Null backend** reports `framebuffer_size() == round(window_size() * nullContentScale)`, the same content scale on
+  its virtual monitor (until `simulate_monitor_scale(vec2)` changes the monitor's `contentScale` alone: the window's
+  `content_scale()` and framebuffer stay, no event is queued, as on a Windows or X11 monitor at 150 %, whose framebuffer
+  is as large as the window), `is_focused() == true`, `is_visible()` following `window_flags::VISIBLE`,
+  `native_handle().kind == NONE`, no Vulkan extensions and `VULKAN_UNSUPPORTED` from `create_vulkan_surface`. Its error
+  contracts mirror glfw: `clipboard_text()` is `CLIPBOARD_UNAVAILABLE` until `set_clipboard_text` has been called (an
+  empty copy counts as text, as on the OS clipboards) and `create_vulkan_surface` rejects a null `surface` or `instance`
+  with `core::error_code::INVALID_ARGUMENT` before answering `VULKAN_UNSUPPORTED`. `gamepad_name(i)` is
+  `"Null Gamepad <i>"` once a `gamepad_connection_event` for slot `i` has been delivered. Leaving fullscreen restores
+  the last windowed position, not one set while fullscreen, as on glfw.
+- **Close requests.** `should_close()` is a flag: `glfwWindowShouldClose` on glfw, `mShouldClose` on the null
+  backend. `request_close()` sets it and queues no event; `cancel_close()` clears it (11_platform.md 3.4, 4.2).
+  GLFW sets the flag before its close callback queues the `close_event`, so a `cancel_close()` withdraws the
+  request and leaves the queued event to be delivered; the null backend's `simulate_close()` does the same (flag
+  set, event queued). The engine's frame loop calls `cancel_close()` when a layer keeps the window open
+  (`layer::on_close_request`, 06_engine_loop.md 2.8). `test_backend_conformance.cpp` checks the flag on both
+  backends, `test_null_backend.cpp` that the queued event survives.
+- **Per-user folders (P16).** `user_config_directory()` is two halves: `user_directories_windows.cpp` or
+  `user_directories_posix.cpp` (picked by `if(WIN32)` in `CMakeLists.txt`; macOS differs inside the POSIX file
+  behind `CONJURE_PLATFORM_MACOS`) gathers the environment, and the private `detail::resolve_user_config_directory`
+  (`user_directories.cpp`, `user_directories_internal.h`) applies the rule, so tests check every system's rule on
+  every host without reading the environment. Windows reads `APPDATA`, then `USERPROFILE`/AppData/Roaming, through
+  the wide API and ignores a value that is not well-formed UTF-16; Linux takes an absolute `XDG_CONFIG_HOME` and
+  otherwise `<home>/.config` (a relative value is ignored, as the XDG specification asks); macOS takes
+  `<home>/Library/Application Support` and ignores `XDG_CONFIG_HOME`. `<home>` is `HOME`, or `getpwuid_r`'s entry
+  when `HOME` is unset or relative (the user database is asked only then: the lookup may reach a network name
+  service). "Absolute" is judged by the target system's rules (`detail::is_absolute_for`), not the host's
+  `std::filesystem::path::is_absolute()`. The answer is lexically normal and the folder is never created;
+  `core::error_code::NOT_FOUND` when no value the rule needs is absolute.
 - `CONJURE_PLATFORM_GLFW=OFF` builds a null-only library: `create_window(GLFW)` returns `BACKEND_NOT_COMPILED`,
   `is_backend_compiled(GLFW)` is false and `default_backend_kind()` is `NULL_BACKEND`. The editor requires the
   option ON (checked in the root `CMakeLists.txt`).
@@ -79,7 +101,8 @@ test harness - consumes three types: `window`, `event` and `input_state`.
 ## Threading model
 
 Every window call (`create_window`, destruction, `pump_events`, every setter and getter that touches GLFW,
-clipboard, monitors) and every `input` mutation (`apply`, `inject`, `end_frame`, `release_all`) is **main thread
+clipboard, monitors), `user_config_directory()` (it reads the process environment, which `setenv` on another
+thread could change) and every `input` mutation (`apply`, `inject`, `end_frame`, `release_all`) is **main thread
 only** and asserts `core::jobs::is_main_thread()` in Debug and Development. `input::snapshot()` may be read from
 any thread between two `end_frame()` calls; the reference must not be held across one. GLFW callbacks run on the
 main thread inside `glfwPollEvents` and only append to the window's event vector. The module creates no threads.
@@ -93,15 +116,15 @@ main thread inside `glfwPollEvents` and only append to the window's event vector
 
 ## Testing
 
-`tests/platform/` builds `conjure_platform_tests`: one file per public header plus `test_window_events.cpp`
-(the engine's frame step 3 against a null window), `test_backend_selection.cpp` (option gating, the
-`window_settings -> window_desc` mapping) and `test_backend_conformance.cpp` (`TEST_CASE_TEMPLATE` over a null
-and a glfw factory; the glfw instantiations carry `[window]` in their name, require `CONJURE_TEST_WINDOW=1` and
-skip with exit 77 otherwise, so CI never opens a window). The conformance suite covers the events that
-programmatic changes produce (`set_size`, `set_fullscreen` round trip, `show` / `hide`), not just the state they
-leave behind, because the glfw instantiation is the only place a setter-driven event can be observed; the show /
-hide case briefly shows the window. Review fixes carry `regression - platform-review-<n> ...` cases. Everything
-else is headless and deterministic.
+`tests/platform/` builds `conjure_platform_tests`: one file per public header plus `test_window_events.cpp` (the
+engine's frame step 3 against a null window), `test_user_directories.cpp` (each system's per-user folder rule through
+the private resolver, with the environment given as values), `test_backend_selection.cpp` (option gating, the
+`window_settings -> window_desc` mapping) and `test_backend_conformance.cpp` (`TEST_CASE_TEMPLATE` over a null and a
+glfw factory; the glfw instantiations carry `[window]` in their name, require `CONJURE_TEST_WINDOW=1` and skip with exit
+77 otherwise, so CI never opens a window). The conformance suite covers the events that programmatic changes produce
+(`set_size`, `set_fullscreen` round trip, `show` / `hide`), not just the state they leave behind, because the glfw
+instantiation is the only place a setter-driven event can be observed; the show / hide case briefly shows the window.
+Review fixes carry `regression - platform-review-<n> ...` cases. Everything else is headless and deterministic.
 
 ```
 python tools/build.py --build-dir build/mod_platform --target conjure_platform_tests --test -R platform

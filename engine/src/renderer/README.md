@@ -24,7 +24,7 @@ Private: NVRHI (through `rhi::device::native_device()`), cgltf, stb (image and H
 | 2D and debug | `sprite_batch.h`, `debug_draw.h` | `sprite_batcher.cpp`, `debug_draw.cpp`, `passes/sprite_pass.cpp`, `passes/debug_draw_pass.cpp` |
 | Assets | `mesh_asset.h`, `texture_asset.h`, `material_asset.h`, `model_asset.h`, `environment_asset.h`, `shader_asset.h`, `gltf_importer.h`, `jpeg_xl.h` | `assets/*.cpp`, `import/*` (tangents, mips, image decoding, JPEG XL codec, IBL bake, cgltf) |
 | Components | `components.h` | `components.cpp` |
-| The frame | `renderer.h`, `render_target.h` | `renderer.cpp`, `renderer_impl.h`, `render_graph.*`, `transient_pool.*`, `framebuffer_cache.*`, `binding_layouts.*`, `pipeline_cache.*`, `shader_program_loader.*`, `frame_resources.*`, `timer_ring.*`, `warn_latch.h`, `gpu_types.*`, `culling.*`, `draw_list_builder.*`, `exposure_math.*`, `shadows/*`, `passes/*` |
+| The frame | `renderer.h`, `render_target.h` | `renderer.cpp`, `renderer_impl.h`, `render_graph.*`, `transient_pool.*`, `framebuffer_cache.*`, `binding_layouts.*`, `pipeline_cache.*`, `shader_program_loader.*`, `frame_resources.*`, `timer_ring.*`, `warn_latch.h`, `gpu_types.*`, `culling.*`, `draw_list_builder.*`, `exposure_math.*`, `display_encoding.*`, `shadows/*`, `passes/*` |
 | ImGui | `imgui_renderer.h` | `imgui/imgui_renderer.cpp` |
 
 Shaders live in `engine/shaders/` and are compiled by `conjure_add_shaders` into
@@ -41,8 +41,13 @@ There are two lists and no third (design R18, code sweep F395):
   pixel and vertex define strings).
 
 No other source names a shader blob. `pipeline_cache.cpp` maps every `graphics_variant` and
-`compute_variant`, and the blit, to the identity of a table entry (`key_of`, exposed to the tests as
-`pipeline_cache::program_of` / `blit_program`); `imgui/imgui_renderer.cpp` asks for the `imgui` program.
+`compute_variant` to the identity of a table entry (`key_of`), and the blits and the clear to three fixed ones
+(`blit` with `ENCODE_SRGB=0`, `blit` with `ENCODE_SRGB=1`, `clear`). The tests look them up through
+`pipeline_cache::program_of` (graphics and compute variants), `blit_program()` (`ENCODE_SRGB=0`, the blit into an
+`*_SRGB` or float target; every blit pipeline takes its vertex stage from it), `encoding_blit_program()`
+(`ENCODE_SRGB=1`, the pixel stage of the blit into an `RGBA8_UNORM` target, see "Display encoding") and
+`clear_program()` (`clear.hlsl`, the back-buffer clear's render pass); `imgui/imgui_renderer.cpp` asks for the
+`imgui` program.
 Both go through `shader_program_loader.h`: `resolve_built_in_program` is `shader_asset::find_built_in`
 plus `validate` against the shader library, so a program is refused whole, before any of its device
 shaders exists, when the table lacks it or the index lacks one of its stages; `create_program_shader`
@@ -91,7 +96,15 @@ the option on gets the same tangents unreported. An output change of the importe
 `renderer::render(scene)` (render thread) does, in order:
 
 1. `begin_frame`: acquire the back buffer (when a swapchain exists), open the frame command list,
-   flush the queued asset uploads under the 64 MB budget, collect the graveyard.
+   clear the back buffer when `set_back_buffer_clear` gave a colour (before every view and the ImGui
+   pass; marker `clear_back_buffer`, code sweep F374), flush the queued asset uploads under the 64 MB
+   budget, collect the graveyard. The clear is `clearTextureFloat` where the swapchain's back buffers can be
+   transfer destinations (`rhi::swapchain::back_buffer_transfer_destination`) and otherwise a render pass:
+   `pipeline_cache::clear`'s fullscreen triangle (`clear.hlsl`, layout `clear`: 16 bytes of push constants)
+   writes the same value, one more draw call. `renderer::create` builds that pipeline and its binding set for
+   every swapchain, because the capability is read each frame and a Vulkan resize may change it. The colour
+   was converted to the swapchain's encoding once, by `set_back_buffer_clear` (`display_clear_value`), so the
+   frame only records it; `render_stats::backBufferCleared` reports it.
 2. `prepare`: build sprites and debug lines once (past `MAX_SPRITES_PER_FRAME` the batcher keeps the
    `SCREEN` sprites and drops the `WORLD` sprites last in sort order), allocate the local-light shadow
    atlas scene-wide (importance measured from view 0; casters culled with `atlasLayerMask`, the union
@@ -103,7 +116,8 @@ the option on gets the same tangents unreported. An output change of the importe
    `shadow_cascade_0..3`, `shadow_atlas`, `depth_prepass`, `light_cull`, `ssao_gtao`, `ssao_blur_h/v`,
    `forward_opaque`, `skybox`, `forward_blend`, `world_sprites`, `debug_draw`, `exposure_histogram`,
    `exposure_adapt`, `bloom_down_0..5`, `bloom_up_4..0`, `tonemap`, `screen_sprites` and `blit` (only
-   when the target is not `RGBA8_SRGB`). The graph validates (read before write asserts in Debug,
+   when the target is not `RGBA8_SRGB`; the `ENCODE_SRGB=1` permutation for `RGBA8_UNORM`, see "Display
+   encoding"). The graph validates (read before write asserts in Debug,
    logs an ERROR and skips the pass), culls backwards, computes lifetimes and takes its transients
    from the pool (no aliasing, NVRHI automatic barriers). The shadow passes bind 1x1 stand-ins in place
    of the shadow maps they render into (`pass_shared::shadow_view_set`), since a subresource cannot be
@@ -140,12 +154,23 @@ therefore owned by the renderer and reset in place:
   and `compile` works in member scratch; `pass_shared::binding_desc()` hands every pass the one
   `nvrhi::BindingSetDesc` (NVRHI's holds a `std::vector`) to fill before it looks the set up in the cache.
 - `shadow_atlas_allocator` keeps its all-or-nothing node backup and the settled flags as members.
-- `timer_ring` creates a query for all three slots at once the first time a frame needs one more than
-  any frame before it (never per slot on its first use, which would allocate in frames 1..3), so a
+- `timer_ring` holds `MAX_FRAMES_IN_FLIGHT` (4) slots: the queries of frame N are read when frame N + 4
+  begins, once none of its command lists can still be in flight, so reading them never waits for the GPU
+  and a query is ready when it is read (a shorter ring would read a frame still in flight and lose its
+  views' times). It creates a query for all four slots at once the first time a frame needs one more than
+  any frame before it (never per slot on its first use, which would allocate in frames 1..4), so a
   steady pass count creates nothing after its first frame and an idle ring holds no query: NVRHI's
   default timer-query budget is 256 per device and every renderer on the device shares it (at most
-  `MAX_QUERIES_PER_FRAME` x 3 = 144 per ring). One WARN names the query the device refused; the passes
-  beyond it go untimed. `query_count()` exposes the total for tests.
+  `MAX_QUERIES_PER_FRAME` x 4 = 48 x 4 = 192 per ring). One WARN names the query the device refused; the
+  passes beyond it go untimed. `query_count()` exposes the total for tests. Each query records the target
+  of the view whose pass it timed (`set_target`), and a pass that went untimed (past
+  `MAX_QUERIES_PER_FRAME`, a query the device refused, one not ready when its frame came round) records
+  its target as incomplete. `timer_ring::resolve_views` is the one call the renderer resolves the views'
+  GPU times through: it runs the pure `resolve_view_gpu` over the resolved timings, `incomplete()` and
+  `is_every_incomplete_named()`, so a view's time is the sum of its own target's passes and a view loses
+  its GPU time only to a pass of its own that went untimed, never to another view's; only when more
+  targets went untimed than the ring can name does every view count as incomplete. A view's time is
+  therefore never a partial sum.
 - Lights and shadow casters are ordered with `std::sort` and the scene index as the tie-break, which
   is the stable order without the temporary buffer `std::stable_sort` allocates (libstdc++ always
   allocates one). `light_importance` maps a NaN result (NaN intensity, range or position in user data)
@@ -156,8 +181,59 @@ The null device the gates measure through is allocation-free in steady state as 
 
 Conventions: reverse-Z everywhere (near = 1, far = 0, `GreaterOrEqual`), classic NVRHI binding sets
 with `registerSpaceIsDescriptorSet`, a volatile constant buffer at `b0` and 16 bytes of push constants
-at `b1` in space 0, the material set in space 1, matrices uploaded verbatim from glm and consumed with
-`mul(vector, matrix)` under `-Zpr`.
+at `b1` in space 0 (32 for `imgui.hlsl`: `gpu::imgui_constants`, the display rectangle and a flags word,
+compared with the shader by `test_gpu_types.cpp`), the material set in space 1, matrices uploaded verbatim
+from glm and consumed with `mul(vector, matrix)` under `-Zpr`.
+
+### Display encoding
+
+`display_encoding.h` (code sweep F374 and F400 option B; 02_renderer.md 3.1 and 3.11) holds the
+decisions as pure functions. A colour target stores linear values (float formats), linear values the
+hardware encodes on write (`*_SRGB`) or display values the hardware leaves alone (`RGBA8_UNORM`: the
+editor's swapchain, which the engine's `rhi_subsystem::swapchain_format` picks so ImGui's
+display-referred colours blend in sRGB space). `shader_encodes_srgb` names the last kind:
+
+- `pipeline_cache::blit` builds the blit into it from `blit.hlsl` `ENCODE_SRGB=1` (every other format from
+  `ENCODE_SRGB=0`); the tonemapper (or `fxaa` after it) writes such a target only through the `RGBA8_SRGB` LDR
+  transient and the blit (`ldrIsTarget` holds for `RGBA8_SRGB` only), so a UNORM back buffer or render target never
+  holds linear values and `read_back` of an `RGBA8_UNORM` target returns the bytes an `RGBA8_SRGB` one of the same view
+  does. `render_view::background` is an 8-bit display colour that the tonemap pass adds linearised, so it reads back as
+  the same bytes from both (render_scene.h).
+- `imgui_renderer` records per texture, when it builds the binding set, whether the resolved texture
+  samples as linear values (`texture_samples_linear`: an `*_SRGB` format, which the sampler decodes, or a
+  float format, which stores linear values) and sets `CONJURE_IMGUI_FLAG_ENCODE_SRGB` for its draws when the
+  target stores display values (`imgui_encodes_texture`): `imgui.hlsl` encodes the texel before multiplying
+  by the vertex colour. An `RGBA8_UNORM` texture (the font atlas, an `RGBA8_UNORM` render target) holds
+  display values and passes through; that also means a sprite must not sample an `RGBA8_UNORM` render
+  target as colour (it would be encoded twice), which `render_target_desc::colourFormat` documents. Vertex
+  colours are never converted, and on an `*_SRGB` target nothing is (the hardware encodes).
+  `imgui_render_stats::srgbEncodedDraws` counts the encoded draws.
+- `display_clear_value` turns `set_back_buffer_clear`'s display-referred colour into the swapchain's
+  encoding (as given for `RGBA8_UNORM`, linear otherwise; alpha never converted, channels clamped to
+  [0, 1], NaN read as 0) once, when the colour is set; the frame only records the clear.
+
+`shared/colour.hlsli` has `srgb_to_linear` / `linear_to_srgb` for those shaders;
+`test_display_encoding.cpp` compiles the file through `hlsl_shim.h` and compares both with the CPU
+reference in `import/mip_generator`; on WARP, `test_renderer_gpu.cpp` reads an `RGBA8_UNORM` target back
+against an `RGBA8_SRGB` one and `test_imgui_renderer.cpp` reads ImGui's colours and sRGB images back from
+a UNORM target. The ImGui backend declares itself in its context with `attach_to_current_context()`:
+`create()` for a context current then, `engine::imgui_layer::on_attach` for the context it creates after
+the renderer, and `render()` for a context that has no renderer backend yet; the destructor withdraws the
+declaration from a context that outlives it.
+
+### The tonemap pass and the view's background
+
+`tonemap.hlsl` decides the alpha of every view's final image (`fxaa.hlsl`, when the view filters, returns it unchanged),
+opaque by default: alpha 1 on every pixel of the view's viewport, so a screenshot and `read_back` of a target the views
+cover hold what the window shows. The HDR alpha (0 where nothing drew, the blended coverage elsewhere, 1 under a solid
+surface or the sky) is the coverage by which `render_view::background` (linear, in the view constants'
+`exposureParams2.yzw`) shows through, added after exposure, bloom and the tonemap curve, so the background is never
+exposed, bloomed or tonemapped. The one exception is `view_flags::KEEP_COVERAGE_ALPHA`
+(`CONJURE_VIEW_FLAG_KEEP_COVERAGE_ALPHA`, render_scene.h): the image keeps the saturated coverage as its alpha and no
+background is added, so it is transparent where nothing drew. The editor's Scene panel sets it to show its picture over
+a themed backdrop and grid of its own; every other view, the editor's `view.screenshot` views included, stays opaque.
+The `[gpu]` case `render_view - KEEP_COVERAGE_ALPHA leaves the image transparent where nothing drew, ...` in
+`test_renderer_gpu.cpp` pins it.
 
 ## Threading
 
@@ -258,7 +334,8 @@ using a refused texture rebind that slot to its fallback (white, flat normal or 
 `tests/renderer/` holds one file per public header plus the topic files of the design (`culling`,
 `draw_list_builder`, `cascade_builder`, `shadow_atlas_allocator`, `render_graph`, `transient_pool`,
 `gpu_types`, `tonemap_reference`, `exposure_math`, `pipeline_cache`, `gpu_resource_cache`,
-`warn_latch`, `renderer_null_frame`, `renderer_failures`, `renderer_gpu`). Everything runs on the null device; the
+`warn_latch`, `display_encoding`, `renderer_null_frame`, `renderer_failures`, `renderer_gpu`). Everything
+runs on the null device; the
 `[gpu]` cases use WARP and skip without `precondition::SOFTWARE_GPU_ADAPTER`. Test glTF, PNG, HDR,
 JPEG XL and ICC inputs are generated in the tests (no binary assets): `test_jpeg_xl.cpp` writes every JPEG XL
 layout through the private encoder, a 16-bit PNG and ICC v2 profiles by hand. The allocation gates
