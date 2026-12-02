@@ -348,9 +348,10 @@ namespace {
         return std::find(passes.begin(), passes.end(), pass) != passes.end();
     }
 
-    // The two caster layers of the isolated-shadow cases.
+    // The two caster layers of the isolated-shadow cases, and a layer that holds only meshes that cast no shadow.
     constexpr u32 LAYER_A = 1u << 1;
     constexpr u32 LAYER_B = 1u << 2;
+    constexpr u32 LAYER_NO_CASTERS = 1u << 3;
 
     /// <summary>
     /// The grid view with its own layer mask and flags.
@@ -397,6 +398,18 @@ namespace {
             instance.layerMask = LAYER_A;
         }
         scene.lights.push_back(caster_light(light_type::POINT, math::vec3(0.0f, 2.0f, -4.0f), 10.0f, 1));
+    }
+
+    /// <summary>
+    /// The caster scene with every other mesh moved to LAYER_NO_CASTERS and casting no shadow: the casters stay
+    /// on LAYER_A, so a mask with or without LAYER_NO_CASTERS culls the same atlas casters.
+    /// </summary>
+    void fill_mixed_caster_scene(render_scene &scene, const scene_assets &assets) {
+        fill_caster_scene(scene, assets);
+        for (usize index = 1; index < scene.meshes.size(); index += 2) {
+            scene.meshes[index].layerMask = LAYER_NO_CASTERS;
+            scene.meshes[index].castsShadows = false;
+        }
     }
 
     /// <summary>
@@ -1471,12 +1484,7 @@ TEST_SUITE("renderer/null_frame") {
         const scene_assets assets = upload_assets(*fixture);
         const render_target_id target = make_target(*fixture, math::uvec2(64, 64));
         render_scene scene = {};
-        fill_caster_scene(scene, assets);
-        constexpr u32 LAYER_NO_CASTERS = 1u << 3;
-        for (usize index = 1; index < scene.meshes.size(); index += 2) {
-            scene.meshes[index].layerMask = LAYER_NO_CASTERS;
-            scene.meshes[index].castsShadows = false;
-        }
+        fill_mixed_caster_scene(scene, assets);
         const render_view allLayers = layered_view(target, ~0u, view_flags::NONE);
         const render_view allIsolated = layered_view(target, ~0u, view_flags::ISOLATED_SHADOWS);
         const render_view withoutNonCasters = layered_view(target, ~LAYER_NO_CASTERS, view_flags::NONE);
@@ -1499,6 +1507,58 @@ TEST_SUITE("renderer/null_frame") {
             scene.meshes[1].castsShadows = true;
             const atlas_frame isolated = render_views(*fixture, scene, {withoutNonCasters, allIsolated});
             CHECK(isolated.atlasRenders == 2);
+        }
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("null_frame - a lone isolated view renders the atlas as a lone shared view with its mask does") {
+        // A frame with one shadowing view has one atlas key, so prepare_frame skips the caster-layer scan and
+        // keys the view with its whole caster mask. Once the editor's Scene view is isolated over all layers,
+        // that is the editor's usual frame. That mask culls the casters the scanned layers would, so nothing
+        // drawn may change.
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer();
+        const scene_assets assets = upload_assets(*fixture);
+        const render_target_id target = make_target(*fixture, math::uvec2(64, 64));
+        render_scene scene = {};
+        fill_mixed_caster_scene(scene, assets);
+        const render_view allIsolated = layered_view(target, ~0u, view_flags::ISOLATED_SHADOWS);
+
+        SUBCASE("alone, an isolated view draws what a shared view with the same mask draws") {
+            // ~0u is the editor's mask; LAYER_A holds every caster; LAYER_NO_CASTERS gives an empty atlas. The
+            // point light is the only shadow caster, so the atlas draws what the view draws beyond a view with
+            // the same mask that skips shadows: something under the first two masks, nothing under the last
+            // (the one mask whose unscanned key is not 0 where the scanned key was).
+            const std::array<u32, 3> masks = {~0u, LAYER_A, LAYER_NO_CASTERS};
+            for (const u32 mask : masks) {
+                CAPTURE(mask);
+                const render_view isolatedView = layered_view(target, mask, view_flags::ISOLATED_SHADOWS);
+                const render_view sharedView = layered_view(target, mask, view_flags::NONE);
+                const render_view skippingView = layered_view(target, mask, view_flags::SKIP_SHADOWS);
+                const atlas_frame isolated = render_views(*fixture, scene, {isolatedView});
+                const atlas_frame shared = render_views(*fixture, scene, {sharedView});
+                const atlas_frame skipping = render_views(*fixture, scene, {skippingView});
+                CHECK(isolated.atlasRenders == 1);
+                CHECK(shared.atlasRenders == 1);
+                CHECK(skipping.atlasRenders == 0);
+                CHECK(isolated.instancesDrawn == shared.instancesDrawn);
+                if (mask == LAYER_NO_CASTERS) {
+                    CHECK(isolated.instancesDrawn == skipping.instancesDrawn);
+                } else {
+                    CHECK(isolated.instancesDrawn > skipping.instancesDrawn);
+                }
+            }
+        }
+        SUBCASE("a view that skips shadows beside it neither renders the atlas nor changes what it draws") {
+            const render_view skippingA = layered_view(target, LAYER_A, view_flags::SKIP_SHADOWS);
+            const atlas_frame alone = render_views(*fixture, scene, {allIsolated});
+            const atlas_frame skippingAlone = render_views(*fixture, scene, {skippingA});
+            CHECK(skippingAlone.atlasRenders == 0);
+            const atlas_frame frame = render_views(*fixture, scene, {allIsolated, skippingA});
+            CHECK(frame.atlasRenders == 1);
+            CHECK(frame.instancesDrawn == alone.instancesDrawn + skippingAlone.instancesDrawn);
+            CHECK(ran(view_passes(fixture->stats(), 0), "shadow_atlas"));
+            CHECK_FALSE(ran(view_passes(fixture->stats(), 1), "shadow_atlas"));
         }
         CHECK(logs.count(core::log_level::ERR) == 0);
     }

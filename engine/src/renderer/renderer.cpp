@@ -847,8 +847,10 @@ namespace {
 
     /// <summary>
     /// The atlas content key of a shadowing view: its caster mask (its own layerMask with ISOLATED_SHADOWS,
-    /// else the frame's shared mask) ANDed with the layers that hold shadow-casting meshes. Two views with the
-    /// same key cull the same casters into every atlas tile, since a caster's mask lies inside those layers.
+    /// else the frame's shared mask) ANDed with atlasCasterLayers, the layers that hold shadow-casting meshes
+    /// when prepare_frame scanned them, else ~0u (fewer than two shadowing views, or no isolated mask that
+    /// differs from the shared one), which leaves the caster mask whole. Two views with the same key cull the
+    /// same casters into every atlas tile, since a caster's mask lies inside those layers.
     /// </summary>
     [[nodiscard]] u32 atlas_content_key(const renderer_state &state, const render_view &view) noexcept {
         const u32 casterMask = has_flag(view.flags, view_flags::ISOLATED_SHADOWS) ? view.layerMask
@@ -1071,10 +1073,13 @@ void prepare_frame(renderer_state &state, const render_scene &scene, nvrhi::ITex
     // do not depend on the view order: it sees at least its own casters' shadows, possibly also those of
     // casters on layers it does not render itself. An isolated view takes them from its own layerMask, as
     // its cascades do, and stays out of the union. The atlas content is keyed by the caster mask ANDed with
-    // the layers that hold casting meshes (atlas_content_key; scanned only when an isolated mask differs
-    // from the shared one, as raw-equal masks give equal keys anyway); prepare_view re-renders the atlas in
-    // each view whose key differs from what it holds. A frame with more than one key caches the per-tile
-    // candidates of its first render under the union of the keys, which later renders filter.
+    // the layers that hold casting meshes (atlas_content_key). Those layers are scanned only when the frame
+    // has two or more shadowing views and an isolated mask differs from the shared one: raw-equal masks give
+    // equal keys anyway, and a lone shadowing view has the only key, under which ~0u culls the same casters
+    // as the scanned layers would (so a lone isolated view, such as an editor Scene view over all layers, pays
+    // no scan). prepare_view re-renders the atlas in each view whose key differs from what it holds. A frame
+    // with more than one key caches the per-tile candidates of its first render under the union of the keys,
+    // which later renders filter.
     const shadow_settings &shadowSettings = state.frameSettings.settings.shadows;
     const math::vec3 primaryCamera = viewCount > 0 ? scene.views[0].cameraPosition : math::vec3(0.0f);
     state.atlasRequests.clear();
@@ -1092,21 +1097,29 @@ void prepare_frame(renderer_state &state, const render_scene &scene, nvrhi::ITex
         // of every shared view that is drawn; a skipped isolated view can still turn on the caster-layer scan
         // and the multi-key path; and any skipped view can only widen the candidates of a multi-key frame,
         // which the filter removes again.
+        u32 shadowingViews = 0;
         for (u32 viewIndex = 0; viewIndex < viewCount; ++viewIndex) {
             const render_view &view = scene.views[viewIndex];
-            if (shadowing_view(view) && !has_flag(view.flags, view_flags::ISOLATED_SHADOWS)) {
+            if (!shadowing_view(view)) {
+                continue;
+            }
+            ++shadowingViews;
+            if (!has_flag(view.flags, view_flags::ISOLATED_SHADOWS)) {
                 state.atlasSharedMask |= view.layerMask;
             }
         }
-        bool isolatedMaskDiffers = false;
-        for (u32 viewIndex = 0; viewIndex < viewCount; ++viewIndex) {
-            const render_view &view = scene.views[viewIndex];
-            if (shadowing_view(view) && has_flag(view.flags, view_flags::ISOLATED_SHADOWS)) {
-                isolatedMaskDiffers = isolatedMaskDiffers || view.layerMask != state.atlasSharedMask;
+        // Fewer than two shadowing views have at most one key, so atlasCasterLayers stays ~0u.
+        if (shadowingViews >= 2) {
+            bool isolatedMaskDiffers = false;
+            for (u32 viewIndex = 0; viewIndex < viewCount; ++viewIndex) {
+                const render_view &view = scene.views[viewIndex];
+                if (shadowing_view(view) && has_flag(view.flags, view_flags::ISOLATED_SHADOWS)) {
+                    isolatedMaskDiffers = isolatedMaskDiffers || view.layerMask != state.atlasSharedMask;
+                }
             }
-        }
-        if (isolatedMaskDiffers) {
-            state.atlasCasterLayers = caster_layers(scene.meshes);
+            if (isolatedMaskDiffers) {
+                state.atlasCasterLayers = caster_layers(scene.meshes);
+            }
         }
         bool firstKeySeen = false;
         u32 firstKey = 0;
