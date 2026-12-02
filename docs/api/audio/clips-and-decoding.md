@@ -166,6 +166,13 @@ Errors: `INVALID_CLIP` (empty input), `UNSUPPORTED_FORMAT` (unknown magic), `DEC
 the data; the message names the reason). Random bytes never assert. Decoding is the same on every backend and
 callable from any thread; one `streaming_decoder` is used by one thread at a time.
 
+A clip's length is what the file itself declares. A WAV reports its header's frame count, and a header that
+declares more frames than the file could hold is `DECODE_FAILED`. A WAV cut short still streams: reading stops
+where the data ends, and `seek()` past the frames the data really holds is `DECODE_FAILED` (the engine then logs
+the frame playback resumes from). An MP3's length leaves out the encoder's delay and padding, so a one-second
+tone at 24 kHz is exactly 24,000 frames; a length tag that declares more frames than the file could hold is
+`DECODE_FAILED`, and a `seek()` the decoder refuses leaves the position where it was.
+
 > [!WARNING]
 > `streaming_decoder` reads the bytes you passed to `open()` on every `read()`: keep them alive until `close()`.
 > Opening an Ogg Vorbis stream without a known length decodes the whole file once to count it; pass
