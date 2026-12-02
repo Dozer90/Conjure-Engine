@@ -18,7 +18,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`kit_drawer_desc`](kit-panel-desc/kit-drawer-desc.md) | A property drawer for the values of one reflected type, named as <code><a href="../../engine/core/reflect/type-info/reflect-type-info.html">core::reflect::type_info</a></code> names it. One module at a time may draw a type. |
-| [`kit_icon_desc`](kit-panel-desc/kit-icon-desc.md) | An icon added to the kit&#x27;s registry while its module is loaded, under its name, for the module&#x27;s panels (their tab icon) and widgets. The SVG is the kit&#x27;s subset; a file the kit refuses, or a name already taken (a built-in, another module&#x27;s), is left out with a <code>WARN</code>, and a widget drawing it shows the crossed box. |
+| [`kit_icon_desc`](kit-panel-desc/kit-icon-desc.md) | An icon added to the kit&#x27;s registry while its module is loaded, under its name, for the module&#x27;s panels (their tab icon) and widgets. The SVG is the kit&#x27;s subset; a file the kit refuses, or a built-in icon&#x27;s name, is left out with a <code>WARN</code>, and a widget drawing it shows the crossed box. A name another attached module registers fails the attach with <code>REGISTRATION_CONFLICT</code>. |
 | [`kit_panel_desc`](kit-panel-desc/kit-panel-desc.md) | A panel drawn with the widget kit. The editor registers it as &quot;&lt;module&gt;.&lt;name&gt;&quot;, the identity of its window and its key in the saved layout, so a new title keeps its place; the Window menu lists it by its title. |
 
 ## Type Aliases

@@ -56,8 +56,9 @@ namespace conjure::editor {
 
     /// <summary>
     /// An icon added to the kit's registry while its module is loaded, under its name, for the module's panels (their
-    /// tab icon) and widgets. The SVG is the kit's subset (04b 3.16.6); a file the kit refuses, or a name already taken
-    /// (a built-in, another module's), is left out with a WARN, and a widget drawing it shows the crossed box.
+    /// tab icon) and widgets. The SVG is the kit's subset (04b 3.16.6); a file the kit refuses, or a built-in icon's
+    /// name, is left out with a WARN, and a widget drawing it shows the crossed box. A name another attached module
+    /// registers fails the attach with REGISTRATION_CONFLICT.
     /// </summary>
     struct kit_icon_desc {
         static constexpr core::string_id EXTENSION_POINT{"editor.kit_icon"};
