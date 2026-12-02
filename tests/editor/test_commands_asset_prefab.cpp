@@ -10,6 +10,7 @@
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/result.h"
 #include "conjure/core/uuid.h"
 #include "conjure/editor/command_dispatcher.h"
@@ -23,6 +24,7 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <optional>
 #include <string>
@@ -2174,5 +2176,190 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(editor.ok("play.stop").root()["fileChanges"].as_u64() == 0);
         (void) editor.ok("prefab.create", core::json::document::from_value(request.root()));
         CHECK(std::filesystem::is_regular_file(file));
+    }
+
+    TEST_CASE("regression - B3-ATOMIC-SAVE asset.restore that cannot replace the asset answers IO_ERROR and leaves "
+              "the asset as it was") {
+        // asset.restore (the undo of asset.set, prefab.apply and asset.delete) wrote the asset and its .meta in
+        // place, so a write that failed part way left a short file. Each is now replaced in one step. Where the
+        // replace is refused (Windows: a reader that does not share deletion; POSIX: a write-protected folder, where
+        // the temporary cannot be created) the command answers IO_ERROR and both files keep every byte; the
+        // in-place write went through both and changed the asset. The snapshot also shows that no temporary
+        // ('<name>.tmp-<uuid>') is left beside them.
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path folder = editor.project_directory() / "assets" / "textures";
+        const std::filesystem::path file = editor_test::write_tiny_png(folder / "kept.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "textures/kept.png"}}));
+        const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
+        const usize entries = editor.context().undo().size();
+
+        protocol_response response = {};
+        {
+            const editor_test::replace_blocker blocker(file);
+            if (!blocker.active()) {
+                return;
+            }
+            response = editor.send(
+              "asset.restore",
+              core::json::object({
+                {"path", "assets://textures/kept.png"},
+                {"contentBase64", "b3RoZXI="},
+                {"metaBase64", "e30="},
+              })
+            );
+        }
+
+        CHECK_FALSE(response.ok);
+        CHECK(response.errorCode == protocol_error_code::IO_ERROR);
+        CHECK(response.errorMessage.find("kept.png") != std::string::npos);
+        const editor_test::editor_snapshot after = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
+        CHECK(editor.context().undo().size() == entries);
+    }
+
+    TEST_CASE("regression - B3-ATOMIC-SAVE asset.import over an existing destination that cannot be replaced keeps "
+              "the old asset") {
+        // asset.import's copy-in wrote args.destination in place, over an asset already there. It now replaces it
+        // in one step, so a refused replace answers IO_ERROR and the asset and its .meta keep every byte, with no
+        // temporary left beside them.
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path folder = editor.project_directory() / "assets" / "textures";
+        const std::filesystem::path file = editor_test::write_tiny_png(folder / "cell.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "textures/cell.png"}}));
+        const std::filesystem::path source = editor.project_directory() / "incoming" / "cell.png";
+        write_file(source, "not the asset that is there");
+        const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
+        const usize entries = editor.context().undo().size();
+
+        protocol_response response = {};
+        {
+            const editor_test::replace_blocker blocker(file);
+            if (!blocker.active()) {
+                return;
+            }
+            response = editor.send(
+              "asset.import",
+              core::json::object({{"source", source.generic_string()}, {"destination", "textures/cell.png"}})
+            );
+        }
+
+        CHECK_FALSE(response.ok);
+        CHECK(response.errorCode == protocol_error_code::IO_ERROR);
+        CHECK(response.errorMessage.find("textures/cell.png") != std::string::npos);
+        const editor_test::editor_snapshot after = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
+        CHECK(editor.context().undo().size() == entries);
+    }
+
+    TEST_CASE("regression - B3-ATOMIC-SAVE asset.restore whose .meta cannot be replaced puts the asset back") {
+        // The asset is replaced before its .meta. When the .meta is refused after that, the command gives the asset
+        // its old bytes back, or removes it when there was none, instead of leaving the new asset beside the old
+        // .meta. A directory at the .meta path refuses it on every platform; on Windows a program that holds the
+        // .meta open without sharing deletion refuses it too.
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path folder = editor.project_directory() / "assets" / "textures";
+        std::string name = "";
+        std::optional<editor_test::replace_blocker> reader = std::nullopt;
+        std::error_code ignored = {};
+
+        SUBCASE("a directory at the .meta: an asset that was there gets its old bytes back") {
+            name = "held.png";
+            (void) editor_test::write_tiny_png(folder / name);
+            (void) editor.ok("asset.import", core::json::object({{"source", "textures/held.png"}}));
+            REQUIRE(std::filesystem::remove(folder / "held.png.meta", ignored));
+            REQUIRE(std::filesystem::create_directories(folder / "held.png.meta", ignored));
+        }
+        SUBCASE("a directory at the .meta: an asset that was not there is removed again") {
+            name = "gone.png";
+            REQUIRE(std::filesystem::create_directories(folder / "gone.png.meta", ignored));
+        }
+        SUBCASE("a reader of the .meta that does not share deletion: the asset gets its old bytes back") {
+            if constexpr (CONJURE_PLATFORM_WINDOWS == 0) {
+                // POSIX renames over an open file; replace_blocker write-protects the whole folder there instead,
+                // which refuses the asset before its .meta. The directory subcases cover the put-back here.
+                MESSAGE("only Windows refuses to replace a file another program holds open: this subcase did not run");
+                return;
+            }
+            name = "read.png";
+            (void) editor_test::write_tiny_png(folder / name);
+            (void) editor.ok("asset.import", core::json::object({{"source", "textures/read.png"}}));
+            reader.emplace(folder / "read.png.meta");
+            REQUIRE(reader->active());
+        }
+        CAPTURE(name);
+        const std::filesystem::path meta = folder / (name + ".meta");
+        const bool metaWasDirectory = std::filesystem::is_directory(meta, ignored);
+        const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
+        const usize entries = editor.context().undo().size();
+
+        const protocol_response response = editor.send(
+          "asset.restore",
+          core::json::object({
+            {"path", std::format("assets://textures/{}", name)},
+            {"contentBase64", "b3RoZXI="},
+            {"metaBase64", "e30K"},
+          })
+        );
+        reader.reset();
+
+        CHECK_FALSE(response.ok);
+        CHECK(response.errorCode == protocol_error_code::IO_ERROR);
+        CHECK(response.errorMessage.find(std::format("cannot write the .meta of 'assets/textures/{}': ", name))
+              != std::string::npos);
+        CHECK(response.errorMessage.find("could not be put back") == std::string::npos);
+        // Every file keeps its bytes (the asset its old ones, a new asset is gone again) and no temporary is left.
+        const editor_test::editor_snapshot after = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
+        CHECK(std::filesystem::is_directory(meta, ignored) == metaWasDirectory);
+        CHECK(editor.context().undo().size() == entries);
+    }
+
+    TEST_CASE("regression - B3-ATOMIC-SAVE asset.restore refused before its first write changes no file") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path folder = editor.project_directory() / "assets" / "textures";
+
+        SUBCASE("a malformed metaBase64 leaves the asset as it was") {
+            // The .meta was decoded only after the asset had been written, so a bad .meta payload answered
+            // INVALID_ARGS with the asset already changed.
+            (void) editor_test::write_tiny_png(folder / "plain.png");
+            (void) editor.ok("asset.import", core::json::object({{"source", "textures/plain.png"}}));
+            const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
+            const usize entries = editor.context().undo().size();
+            CHECK(editor.fail(
+              "asset.restore",
+              core::json::object({
+                {"path", "assets://textures/plain.png"},
+                {"contentBase64", "b3RoZXI="},
+                {"metaBase64", "!!!!"},
+              })
+            ) == protocol_error_code::INVALID_ARGS);
+            const editor_test::editor_snapshot after = editor_test::capture_snapshot(editor);
+            CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
+            CHECK(editor.context().undo().size() == entries);
+        }
+        SUBCASE("a directory at the asset's path is IO_ERROR and no .meta is written") {
+            // Not a regression (the in-place write refused a directory too): the edge case of current_contents,
+            // which takes an entry that is no regular file for "nothing to put back" instead of reading it, so the
+            // answer is the write's refusal ("cannot write"), not a read failure.
+            std::error_code ignored = {};
+            REQUIRE(std::filesystem::create_directories(folder / "taken.png", ignored));
+            const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
+            const usize entries = editor.context().undo().size();
+            const protocol_response response = editor.send(
+              "asset.restore",
+              core::json::object({
+                {"path", "assets://textures/taken.png"},
+                {"contentBase64", "b3RoZXI="},
+                {"metaBase64", "e30="},
+              })
+            );
+            CHECK_FALSE(response.ok);
+            CHECK(response.errorCode == protocol_error_code::IO_ERROR);
+            CHECK(response.errorMessage.find("cannot write 'assets/textures/taken.png'") != std::string::npos);
+            CHECK(std::filesystem::is_directory(folder / "taken.png", ignored));
+            const editor_test::editor_snapshot after = editor_test::capture_snapshot(editor);
+            CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
+            CHECK(editor.context().undo().size() == entries);
+        }
     }
 }

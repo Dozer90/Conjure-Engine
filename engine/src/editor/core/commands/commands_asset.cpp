@@ -25,8 +25,10 @@
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -165,6 +167,60 @@ namespace conjure::editor::support {
                 inverse.args.set("metaBase64", base64_encode(meta.value()));
             }
             return inverse;
+        }
+
+        /// <summary>
+        /// The bytes of the file at 'filePath' as they are now, for asset.restore to put back. std::nullopt when
+        /// nothing is there, and when the entry there is no regular file: a directory, which the write that follows
+        /// refuses, or a special file on POSIX (a FIFO, a socket), which the restore replaces and a refused .meta
+        /// then removes. A path that cannot be examined, and a file that cannot be read, are the error
+        /// read_failure gives.
+        /// </summary>
+        [[nodiscard]] core::result<std::optional<std::vector<std::byte>>> current_contents(
+          core::vfs::file_system &files,
+          std::string_view filePath
+        ) {
+            const core::result<core::vfs::file_stat> status = files.stat(filePath);
+            if (!status.has_value()) {
+                if (status.get_error().generic_code() == core::error_code::NOT_FOUND) {
+                    return std::optional<std::vector<std::byte>>();
+                }
+                return read_failure(filePath, status.get_error());
+            }
+            if (!status.value().isRegular) {
+                return std::optional<std::vector<std::byte>>();
+            }
+            core::result<std::vector<std::byte>> bytes = files.read_file(filePath);
+            if (!bytes.has_value()) {
+                return read_failure(filePath, bytes.get_error());
+            }
+            return std::optional<std::vector<std::byte>>(std::move(bytes).value());
+        }
+
+        /// <summary>
+        /// The answer of an asset.restore whose .meta could not be replaced after its asset was ('metaFailure': a
+        /// directory at the .meta path, or on Windows a program that holds the .meta open without sharing deletion,
+        /// which refuses the replace while the asset beside it is replaced). The asset gets 'previous' back, or is
+        /// removed when there was none, so the failed command leaves both files as they were (D4). IO_ERROR naming
+        /// the asset and the cause; the message also says when the asset could not be put back, and why.
+        /// </summary>
+        [[nodiscard]] core::error refused_meta(
+          core::vfs::file_system &files,
+          std::string_view filePath,
+          const core::error &metaFailure,
+          const std::optional<std::vector<std::byte>> &previous
+        ) {
+            const core::result<void> putBack = previous.has_value() ? files.write_file_atomic(filePath, *previous)
+                                                                    : files.remove(filePath);
+            if (!putBack.has_value()) {
+                return io_error(std::format(
+                  "cannot write the .meta of '{}': {}; the asset could not be put back: {}",
+                  filePath,
+                  metaFailure.message(),
+                  putBack.get_error().message()
+                ));
+            }
+            return io_error(std::format("cannot write the .meta of '{}': {}", filePath, metaFailure.message()));
         }
 
         core::result<assets::asset_id> register_and_import(
@@ -400,7 +456,9 @@ namespace conjure::editor::support {
                 const std::string fileName = source.filename().generic_string();
                 CONJURE_TRY_ASSIGN(assetPath, checked_asset_path(destination.empty() ? fileName : destination));
                 CONJURE_TRY_ASSIGN(const std::string content, read_source_file(source));
-                const core::result<void> written = context.filesystem().write_file(
+                // An asset already at the destination is replaced in one step (docs/design/10_core.md C11): a copy
+                // that fails part way, or a replace the system refuses, leaves it as it was.
+                const core::result<void> written = context.filesystem().write_file_atomic(
                   assetPath,
                   std::span<const std::byte>(reinterpret_cast<const std::byte *>(content.data()), content.size())
                 );
@@ -807,18 +865,30 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(const std::string assetPath, checked_asset_path(pathText));
             CONJURE_TRY_ASSIGN(const std::string filePath, file_path_for(*database, assetPath));
             CONJURE_TRY_ASSIGN(const std::vector<std::byte> content, base64_decode(contentText));
-            const core::result<void> written = database->vfs().write_file(filePath, content);
+            // Both payloads are decoded before anything is written, so a malformed .meta changes no file.
+            std::optional<std::vector<std::byte>> meta = std::nullopt;
+            if (invocation.args.contains("metaBase64")) {
+                CONJURE_TRY_ASSIGN(meta, base64_decode(string_or(invocation.args, "metaBase64", "")));
+            }
+            // What the asset holds now, kept while a .meta is to follow it: should the .meta be refused once the
+            // asset was replaced, the asset gets these bytes back (D4).
+            std::optional<std::vector<std::byte>> previous = std::nullopt;
+            if (meta.has_value()) {
+                CONJURE_TRY_ASSIGN(previous, current_contents(database->vfs(), filePath));
+            }
+            // Each file is replaced in one step (docs/design/10_core.md C11): a write that fails part way, or a
+            // replace the system refuses, leaves that file as it was.
+            const core::result<void> written = database->vfs().write_file_atomic(filePath, content);
             if (!written.has_value()) {
                 return io_error(std::format("cannot write '{}': {}", filePath, written.get_error().message()));
             }
-            if (invocation.args.contains("metaBase64")) {
-                CONJURE_TRY_ASSIGN(
-                  const std::vector<std::byte> meta,
-                  base64_decode(string_or(invocation.args, "metaBase64", ""))
+            if (meta.has_value()) {
+                const core::result<void> metaWritten = database->vfs().write_file_atomic(
+                  assets::meta_path_of(filePath),
+                  *meta
                 );
-                const core::result<void> metaWritten = database->vfs().write_file(assets::meta_path_of(filePath), meta);
                 if (!metaWritten.has_value()) {
-                    return io_error(std::format("cannot write the .meta of '{}'", filePath));
+                    return refused_meta(database->vfs(), filePath, metaWritten.get_error(), previous);
                 }
             }
             CONJURE_TRY_ASSIGN(const assets::asset_id id, register_and_import(context, *database, assetPath));
