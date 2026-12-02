@@ -423,7 +423,9 @@ font atlas only outside that frame ([Threading Model](widget-kit.md#threading-mo
 <!-- doc-content:testing:start -->
 `tests/editor/` (`conjure_editor_tests`, label `editor`): one `test_<header>.cpp` per public header of the
 three libraries, the command catalogue fixtures under `tests/editor/data/commands/` (`test_command_catalogue.cpp`
-runs the inverse round trip of every mutating command), `test_batch_command`, the per-area command files,
+runs the inverse round trip of every mutating command; a fixture's `expectWithoutRenderer` replaces `expect` and
+`expectAnyOf` in a build without the renderer, and `error.messageContains` requires a part of the error
+message), `test_batch_command`, the per-area command files,
 `test_protocol_robustness` (the corpus of broken lines), `test_ai_protocol_e2e` (a loopback session),
 `test_headless_runner`, `test_ai_builds_grid_sweeper` (the Grid Sweeper command file, also the integration
 scenario `tests/integration/test_ai_protocol_e2e.cpp`), the UI panels drawn inside `imgui_frame_scope` on the

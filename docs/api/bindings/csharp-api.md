@@ -210,7 +210,8 @@ public sealed class QualityOptions : ScriptBehaviour
 - `Rendering.AntiAliasing` reads the value in effect. Until a script sets it, that is the resolved anti-aliasing group
   of the last rendered frame: the project's `rendering.defaults.anti_aliasing`, or the winning `RenderSettingsData`
   that overrides the group. Setting it applies from the next frame and overrides both layers until it is set again;
-  loading a scene keeps it, and nothing saves it, so a game keeps its own options and sets them at start-up. While a
+  loading a scene keeps it, and nothing saves it, so a game keeps its own options and sets them at start-up. In the
+  editor, stopping play ends it. While a
   script has set it, the anti-aliasing group `RenderSettings.Resolve` reports is the scene's, not the one in effect.
 - `AntiAliasingSettings` has `MsaaSampleCount` (1 is off, then 2, 4 or 8), `Post` (`PostAntiAliasing.None` or `Fxaa`)
   and `FxaaSubpixel` (0 filters edges only, 1 is the softest). A sample count the GPU lacks renders with the largest

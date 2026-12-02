@@ -127,17 +127,17 @@ line `--export`, `--distribution` and `--exec` are relative to the working direc
 
 ## The catalogue
 
-120 commands in 19 groups (`editor.schema` lists each with its summary, flags and the JSON schemas of its
-arguments and result): `session.*`, `editor.*` (`schema`, `state`, `batch`, `begin_transaction`,
-`end_transaction`, `wait_frames`, `exec_file`, `quit`, `layout.reset`, `theme.list`, `theme.get`, `theme.set`,
-`theme.save`, `theme.delete`, `preferences.get`, `preferences.set`), `history.*`, `project.*` (incl. `export`,
-`trust`, `revoke_trust`, `trust_state`), `scene.*`, `entity.*` (`create`, `create_many`, `destroy`, `destroy_many`,
-`restore`, `duplicate`, `rename`, `set_parent`, `set_transform`, `set_enabled`, `get`, `find`, `bounds`),
-`component.*` (`add`, `remove`, `set`, `set_many`, `get`, `list`), `selection.*`, `asset.*`, `prefab.*`
-(`create`, `instantiate`, `apply`, `revert`, `unpack`), `script.*` (`create`, `read`, `write`, `delete`, `list`,
-`compile`, `reload`, `gc`, `attach`), `play.*` (`start`, `stop`, `pause`, `resume`, `step`, `state`, `persist`,
-`unpersist`, `persisted`), `input.*`, `view.*` (`screenshot`, `set_camera`, `get_camera`, `focus`, `pick`, `mode`,
-`set_mode`, `debug_draw`), `physics.*`, `reflection.*`, `module.*`, `profiler.frame_stats`, `console.*`.
+123 commands in 20 groups (`editor.schema` lists each with its summary, flags and the JSON schemas of its arguments and
+result): `session.*`, `editor.*` (`schema`, `state`, `batch`, `begin_transaction`, `end_transaction`, `wait_frames`,
+`exec_file`, `quit`, `layout.reset`, `theme.list`, `theme.get`, `theme.set`, `theme.save`, `theme.delete`,
+`preferences.get`, `preferences.set`), `history.*`, `project.*` (incl. `export`, `trust`, `revoke_trust`,
+`trust_state`), `scene.*`, `entity.*` (`create`, `create_many`, `destroy`, `destroy_many`, `restore`, `duplicate`,
+`rename`, `set_parent`, `set_transform`, `set_enabled`, `get`, `find`, `bounds`), `component.*` (`add`, `remove`, `set`,
+`set_many`, `get`, `list`), `selection.*`, `asset.*`, `prefab.*` (`create`, `instantiate`, `apply`, `revert`, `unpack`),
+`script.*` (`create`, `read`, `write`, `delete`, `list`, `compile`, `reload`, `gc`, `attach`), `play.*` (`start`,
+`stop`, `pause`, `resume`, `step`, `state`, `persist`, `unpersist`, `persisted`), `input.*`, `render.resolved_settings`,
+`view.*` (`screenshot`, `set_camera`, `get_camera`, `focus`, `pick`, `mode`, `set_mode`, `debug_draw`, `set_debug_view`,
+`debug_view`), `physics.*`, `reflection.*`, `module.*`, `profiler.frame_stats`, `console.*`.
 
 Flags: `mutates`, `no_undo`, `async`, `sync_in_batch` (an `async` command that answers at once inside a batch),
 `requires_project`, `requires_scene`, `editing_only`, `playing_only`, `not_in_batch`, `on_disk` (an undoable
@@ -147,11 +147,12 @@ change to the project's files, see the warning below), `read_only` (open to insp
 `script.compiled`, `script.reloaded`, `asset.imported`, `module.state`, `command.executed`, `client.connected`,
 `client.disconnected`, `events.dropped`, `warning`, `persist.changed`, `persist.applied`, `theme.changed`.
 
-`view.screenshot {path, width?, height?, camera?, format?, waitFrames?}` answers `{path, width, height, frame,
-format}`. It writes a PNG unless the path ends in `.jxl` or `format` is `"jxl"`: then a lossless JPEG XL with the
+`view.screenshot {path, width?, height?, camera?, format?, debugView?, waitFrames?}` answers `{path, width, height,
+frame, format}`. It writes a PNG unless the path ends in `.jxl` or `format` is `"jxl"`: then a lossless JPEG XL with the
 same pixels, usually a third to a half of the PNG's size. A `format` that contradicts a `.png` or `.jxl` path is
 `INVALID_ARGS` (details in
-[Headless mode and the command model](headless-and-commands.md#picking-screenshots-camera-console)).
+[Headless mode and the command model](headless-and-commands.md#picking-screenshots-camera-console)). `debugView`
+(`"lit"` by default, or `"ambient_occlusion"`) is the picture's own shading, whatever the Scene panel shows.
 
 `view.get_camera` and `view.mode` are `read_only`, so an inspect-only client may run them. Both answer `zoom`: in
 the 2D view its zoom in percent (100 at the orthographic height `view.set_mode {"mode":"2d"}` sets), null in 3D.
@@ -174,6 +175,37 @@ stays.
   {codeLigatures}` switches the code font's ligatures and saves the choice (`persisted` false when it is kept for
   this session only). Both work headless too
   ([Fonts and code ligatures](fonts.md#code-ligatures)).
+
+### Rendering settings
+
+The rendering settings a view uses resolve from layers: the engine defaults, the project's `rendering.defaults`,
+per group the scene's winning `render_settings` component, and a camera's `post_process` overrides. These commands
+read and write those layers:
+
+- `render.resolved_settings {camera?}` answers `{settings, sources, sceneEntities, ambiguous, postProcessDisabled}`.
+  `camera` is `"editor"` (the default: what the Scene panel renders with), `"game"`, or a camera entity by guid,
+  hierarchy path or name. `settings` holds all four groups (post process, shadows, SSAO, anti-aliasing), `sources` names
+  each group's layer (`"project"`, `"scene"` or `"camera"`; shadows and anti-aliasing have no camera layer),
+  `sceneEntities` the guid of the scene layer's winner per group, and `ambiguous` whether two components share a group's
+  top priority. `postProcessDisabled` is true when the camera turns post-processing off; it does not report the Scene
+  panel's 2D view, which also skips post-processing. The anti-aliasing group is the layers' value: a script's override
+  (`Rendering.AntiAliasing`) is not reflected, and the sample count actually used shows as `profiler.frame_stats`
+  `renderer.msaaSampleCount`. It is `read_only` and works headless. Errors: `SCENE_NOT_OPEN` (a camera other than the
+  editor's without a scene), `ENTITY_NOT_FOUND`, `COMPONENT_NOT_FOUND` (an entity without a camera, or `"game"` when the
+  scene has no enabled camera), `INVALID_ARGS`, and `NOT_AVAILABLE` without the renderer or before the engine has
+  published its rendering defaults.
+- `project.set_settings` with a changed `rendering.defaults` checks it strictly, with the renderer: a bad value is
+  `INVALID_ARGS` naming its slash path, and nothing is saved. Otherwise the new defaults apply live from the next
+  frame. A `null` leaf removes the key, which means the engine default. A `replace` that puts back the defaults the
+  project was opened with (an undo) is read leniently. A build without the renderer saves `rendering.defaults`
+  unchecked.
+- `component.add` of `render_settings` or `post_process` without a value seeds it with the settings in effect: all
+  four groups and priority 0 for `render_settings`, the post-process and SSAO groups for `post_process`, every
+  override flag false, so adding one never changes the picture. Only `component.add` seeds, and only once the engine
+  has published its rendering defaults; `entity.create` adds components with their type's defaults.
+- `view.set_debug_view {mode}` sets the Scene panel's shading (editor state, no undo): `"lit"` or
+  `"ambient_occlusion"`, the ambient-occlusion term alone as grey, white where nothing occludes and without shadows,
+  for tuning SSAO. The panel's Shaded menu sends it. `view.debug_view` answers `{mode}`.
 
 ### Prefabs
 
@@ -200,12 +232,16 @@ other three are the clocks of the play session.
 stand still while paused except for a `play.step`, and `simulationFrame` counts the frames simulated. `play.stop`
 answers with the ended session's values, and `play.state` keeps reporting them until the next `play.start`.
 `play.stop` alone adds `fileChanges`, how many file edits the ended session made (0 when none), and what it did
-with the pinned values: `applied`, `skipped` and `undoLabel`.
+with the pinned values: `applied`, `skipped` and `undoLabel`. A script's anti-aliasing override
+(`Rendering.AntiAliasing`) ends with the session.
 `profiler.frame_stats` has two fields of the same names that are instead the engine's clocks (`engine_time.time` and
 `fixedStepIndex`, the clocks game code reads) since the engine started: they run on across play sessions, and
-`project.open` restarts them. In a session with a renderer its `renderer` object holds the last frame's counters;
+`project.open` restarts them. In a session with a renderer its `renderer` object holds the last frame's counters,
+`msaaSampleCount` among them (the count the frame used, after any override and the device's fallback);
 `viewsSkipped`, `lightsDropped` and `spritesDropped` count what that frame left out, every frame, while the log
-warns only once when it starts.
+warns only once when it starts. `managedAllocatedBytes` (the main thread's managed allocation in the latest frame),
+`managedHeapBytes`, `managedCollections` and `managedFullCollections` are the script host's figures, 0 without a
+ready script host.
 
 ```
 -> {"id":40,"cmd":"play.step","args":{"fixedSteps":3}}

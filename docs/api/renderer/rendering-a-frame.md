@@ -116,7 +116,7 @@ frame); `render_stats::uploadsPending` says how many wait.
 
 | `render_scene` member | Meaning |
 |---|---|
-| `views` | up to `MAX_VIEWS` `render_view`s: `cameraData` (`camera`), `viewFromWorld`, `cameraPosition`, `viewport` (empty = whole target), `target` (invalid = swapchain), `flags` (`DRAW_DEBUG`, `NO_POST_PROCESS`, `SKIP_SHADOWS`), `layerMask` |
+| `views` | up to `MAX_VIEWS` `render_view`s: `cameraData` (`camera`), `viewFromWorld`, `cameraPosition`, `viewport` (empty = whole target), `target` (invalid = swapchain), `flags` (`DRAW_DEBUG`, `NO_POST_PROCESS`, `SKIP_SHADOWS`, `ISOLATED_SHADOWS`, `KEEP_COVERAGE_ALPHA`), `layerMask` |
 | `meshes` | `mesh_instance`: `mesh`, `materials[MAX_MATERIAL_SLOTS]`, `worldFromLocal`, `worldBounds` (used for culling: fill it), `entityId`, `layerMask`, `castsShadows`, `receivesShadows`; `allocate_meshes(count)` sizes the array once so jobs can fill ranges |
 | `lights` | `light`: `type` (`DIRECTIONAL`, `POINT`, `SPOT`), `position`, `direction`, `colour`, `intensity` (lux or candela), `range`, cone angles, `sourceRadius`, `castsShadows`, `filter`, `shadowResolution` (256, 512 or 1024) |
 | `sprites` | `sprite` values in `WORLD` or `SCREEN` space; sorted and batched by the renderer |
@@ -154,7 +154,9 @@ renderer does not know, for example one that was destroyed, is skipped and count
 A view draws an instance when the two layer masks share a bit (`instance.layerMask & view.layerMask`). The sun's
 shadow cascades are culled with each view's own mask. The shadows of spot and point lights live in one atlas
 shared by every view of the frame, so its casters are culled with the union of the masks of every view that
-draws with shadows (every view without `SKIP_SHADOWS`).
+draws with shadows (every view without `SKIP_SHADOWS`). A view with `view_flags::ISOLATED_SHADOWS` uses only the
+casters on its own mask for those shadows too, as its cascades do, and its mask stays out of the union; the atlas
+is drawn again once at each change of caster set along the view order. The editor's camera views are isolated.
 
 > [!NOTE]
 > Every view sees the local-light shadows of its own casters, whatever the view order. A view may also see the

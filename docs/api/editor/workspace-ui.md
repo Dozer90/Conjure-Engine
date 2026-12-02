@@ -256,7 +256,7 @@ its window; a panel drawn on its own (a test) keeps its title. The built-in pane
 | `persist_panel` (`conjure/editor/ui/panels/persist_panel.h`) | Persist | the pins of the play session, and after a stop what it kept and skipped ([Persist in the workspace](#persist-in-the-workspace)) |
 | `console_panel` (`conjure/editor/ui/panels/console_panel.h`) | Console | the `console_buffer` ring with a level and a category filter, auto-scroll and clear; its tab counts the warnings and errors since the last clear |
 | `history_panel` (`conjure/editor/ui/panels/history_panel.h`) | History | a Start row and the undo entries, oldest first, each with its label and who made it; a click steps the stack to that entry (`history.undo` or `history.redo` with a count); Clear. Closed by default |
-| `profiler_panel` (`conjure/editor/ui/panels/profiler_panel.h`) | Profiler | the frame times from `engine::frame_stats` as a plot, the latest frame's phases, the world's entities and the frame memory's high water; Pause holds the plot. Closed by default |
+| `profiler_panel` (`conjure/editor/ui/panels/profiler_panel.h`) | Profiler | the frame times from `engine::frame_stats` as a plot, the latest frame's phases, the world's entities and the frame memory's high water, and with a script runtime a Scripts section (the main thread's managed allocation, the heap size and the collections of the latest frame); Pause holds the plot. Closed by default |
 | `ai_session_panel` (`conjure/editor/ui/panels/ai_session_panel.h`) | AI session | a request line sent through an in-process loopback client and the transcript of what was sent and what came back. When it connects, the transcript notes the paths of the token file, the inspect-only token file and the audit log as INFO lines (never a token), then the panel says `session.hello`, with the full-control token only when `--ai-token` or `--ai-inspect-token` set one. The footer shows the server's port, its agents and all its connections, whether a token is set, and the port file. Closed by default |
 | `export_dialog` (`conjure/editor/ui/panels/export_dialog.h`) | Export | the output directory (a relative one is relative to the project root, as in the command), Export, a progress bar from the `progress` events and a status line (an export is always a Distribution export, so there is no configuration to pick). Closed by default |
 | `theme_editor_panel` (`conjure/editor/ui/panels/theme_editor_panel.h`) | Themes | the themes, the active one and a working copy to edit, opened from Edit > Preferences > Themes... ([Themes](themes.md)). Closed by default |
@@ -310,8 +310,11 @@ The Scene view keeps rendering behind a Game tab in front, so close the Scene pa
 time. Without a window there is no ImGui renderer: the views are still drawn when a renderer exists, and nothing is
 shown (`pictures_drawn()` stays 0).
 
-**Scene panel** (`viewport_panel`, registry name `viewport`). Under its options strip (2D, Orthographic, Grid,
-Bounds, Physics, Gizmos and Focus) it shows the scene through the editor camera. The panel paints the theme's
+**Scene panel** (`viewport_panel`, registry name `viewport`). Under its options strip (2D, Orthographic, Shaded,
+Grid, Bounds, Physics, Gizmos and Focus) it shows the scene through the editor camera. The Shaded menu, labelled
+with the shading mode, picks Lit or Ambient occlusion (the ambient-occlusion term alone as grey, for tuning SSAO)
+through `view.set_debug_view`, and the picture is drawn in that mode; its label takes the accent colour while the
+mode is not Lit. The panel paints the theme's
 viewport backdrop and the Grid first and draws the picture over them. The picture keeps the scene's coverage as
 alpha (`renderer::view_flags::KEEP_COVERAGE_ALPHA`), so the backdrop and the Grid show only where the scene draws
 nothing, and the scene covers the Grid. A `view.screenshot` of the `"editor"` camera keeps an opaque grey there
@@ -333,8 +336,9 @@ transaction. The picture, the pick ray and the gizmo use the same camera and rec
 seen.
 
 **Game panel** (`game_panel`, registry name `game`). It draws the camera the engine shows first, `view.screenshot`'s
-`"game"` (the main camera of the highest priority, any enabled camera when none is main), as the runtime presents
-it: with that camera's post-processing and the debug lines the game draws. It has no gizmo, no picking and no editor
+`"game"` (the camera `engine::find_main_camera` picks, as the runtime does: a main camera first, then the highest
+priority), as the runtime presents it: with that camera's post-processing, its `post_process` overrides included,
+and the debug lines the game draws. It has no gizmo, no picking and no editor
 overlays. Where the game draws nothing it shows black, as a game window does; game pixels never take the theme's
 colours. Playing or paused, the picture has the play border. Without a scene or an enabled camera the panel says why
 on its own background (`status()`: `game_view_status::NO_SCENE`, `NO_CAMERA` or `CAMERA`).
@@ -370,6 +374,16 @@ edit that leaves the value as it was sends nothing, and a refused value keeps th
 under its row. The project folder, the schema and engine versions, the asset and cooked roots, `cooked`, every
 nested object and every other list are shown read only. `apply_setting(context, section, key, value)` is what a
 committed field calls.
+
+The rendering section's **Defaults** are the exception, in a build with the renderer: one group per settings group
+(Post process, Shadows, Ambient occlusion, Anti-aliasing) with a row for every field, whether the file has its key
+or not, showing the value in effect. A row's tooltip names its key in the file and, while the file has no such key,
+the engine default. Each edit sends one leaf of `rendering.defaults` (`apply_render_default`), which the renderer
+checks and applies from the next frame, so the picture follows the edit and its undo. A row whose key is in the
+file offers "Use engine default" on a right click over its value, which removes the key. The MSAA sample count
+is a choice of Off, 2x, 4x and 8x; FXAA subpixel shows only while the post filter is FXAA or the file holds its
+key. Problems the editor found when it read the file's defaults show under their row, their group or the
+Defaults header until the file is fixed.
 
 ## Property drawers, gizmo, hierarchy cache
 
@@ -497,6 +511,7 @@ one). Nothing is rendered, so every panel can be drawn against the null device i
 | `gizmo_controller &viewport_panel::gizmo()` / `void pick_at(editor_context &, const math::vec2 &, bool)` / `pictures_drawn()` / `views_submitted()` / `is_shown()` | the Scene panel |
 | `game_view_status game_panel::status()` / `pictures_drawn()` / `views_submitted()` / `routes_mouse_to_game()` / `routes_keyboard_to_game()` | the Game panel |
 | `bool project_settings_panel::apply_setting(editor_context &, string_view section, string_view key, const json::document &)` / `last_error()` | Project settings |
+| `bool project_settings_panel::apply_render_default(editor_context &, string_view group, string_view field, const json::document &value)`; `DEFAULTS_KEY`, `ENGINE_DEFAULT_MENU_KEY`, `ENGINE_DEFAULT_ITEM` | one leaf of `rendering.defaults` (`group` its project key, `field` the reflected name, a null value for the engine default); the Defaults group's key, and the right-click menu's key and item |
 | `static string persist_panel::value_summary(editor_context &, const persist_entry &, usize)` / `before_summary(...)` / `target_text(...)` / `rows_drawn()` / `skips_drawn()` | the Persist panel |
 | `void inspector_panel::reveal_pin(const persist_entry &)` / `bool changed_in_play(string_view)` | the inspector's pins and markers |
 | `bool hierarchy_cache::refresh_if_dirty(const scene::scene &, const selection_set &, const play_controller * = nullptr)` / `invalidate()` / `set_filter` / `set_expanded(const scene::scene &, entity, bool)` / `reveal` / `refresh_labels` / `rows()` | the hierarchy rows |

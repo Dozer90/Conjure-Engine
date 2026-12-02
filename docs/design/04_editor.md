@@ -905,14 +905,17 @@ As built (2026-11-17), the Scene, Game and Project settings panels:
   hovered ImGui item, so before this no gizmo drag could start from the mouse. The wheel, F and right or middle drags
   still work over a handle (ImGuizmo uses the left button only): a camera drag is the panel's from its press over the
   picture to its release, wherever the cursor goes.
-- **Project settings.** Shows `project.json` (the project block of `project.info` and one section per settings
-  object) and edits a member at a time through `project.set_settings` with a merge patch, so the engine's parser
-  validates it, the file is saved and the edit is undoable. Read only: the project folder, `schema_version`,
-  `engine_version`, `assets_root` and `cooked_root` (the file system is mounted on them while the project is open),
-  `cooked`, every nested object and every list (layers, module paths, audio groups, extension sections) except a list
-  of three numbers such as `physics.gravity`, which is three number fields. Text and number fields send on commit,
-  check boxes and choices at once. The engine applies most settings when the project opens
-  next; the panel says so.
+- **Project settings.** Shows `project.json` (the project block of `project.info` and one section per settings object)
+  and edits a member at a time through `project.set_settings` with a merge patch, so the engine's parser validates it,
+  the file is saved and the edit is undoable. Read only: the project folder, `schema_version`, `engine_version`,
+  `assets_root` and `cooked_root` (the file system is mounted on them while the project is open), `cooked`, every nested
+  object and every list (layers, module paths, audio groups, extension sections) except a list of three numbers such as
+  `physics.gravity`, which is three number fields, and except `rendering.defaults` in a build with the renderer (wave 3
+  layer 9): one group per settings group with a row per field, each edit one leaf through `project.set_settings` applied
+  live, "Use engine default" on a right click removing a key. Its Anti-aliasing rows read "Post" and "FXAA subpixel"
+  (the render-settings design says "Post anti-aliasing" and "FXAA softness"), FXAA subpixel is a number field rather
+  than a slider, and every MSAA count is selectable. Text and number fields send on commit, check boxes and choices at
+  once. The engine applies most settings when the project opens next; the panel says so.
 
 ### 3.15 Themes
 

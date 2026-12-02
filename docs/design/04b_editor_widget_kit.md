@@ -2012,8 +2012,9 @@ out as a data gap.
 - **The Scene view on the kit (phase 3b, decided):**
   - the options strip holds 2D and Orthographic (value buttons in the accent tone while on, as Snap; Orthographic is
     disabled in 2D, which is always orthographic), Grid, Bounds, Physics and Focus with its "F";
-  - left out, never faked: the mockup's Shaded menu (the renderer draws one shading) and Gizmos checkbox (nothing hides
-    the gizmo); Grid, Bounds and Physics keep the context's flags `view.debug_draw` reports (drawn since pre-landing);
+  - left out, never faked at the time: the mockup's Shaded menu (the renderer drew one shading; it followed in wave 3
+    layer 9, 3.16.12) and Gizmos checkbox (nothing hid the gizmo); Grid, Bounds and Physics keep the context's flags
+    `view.debug_draw` reports (drawn since pre-landing);
   - the stats chip: the play session's frame and time while playing or paused, the frames' CPU time (less the pacer's
     sleep, over 30 frames), the scene's sprites and entities (its guids, as the Hierarchy's footer counts them, not a
     script's raw entities); GPU milliseconds and draw calls are data gaps;
@@ -2187,7 +2188,7 @@ out as a data gap.
     `view.get_camera`, `view.mode` and `view.set_mode` report `zoom` in percent, null in 3D;
   - Gizmos is the options strip's fourth flag, after Physics: `view.debug_draw`'s `gizmos` (on by default); off, the
     transform gizmo (a drag in progress ends with its transaction) and the game camera's frame are not drawn, the
-    selection outline is. The Shaded menu stays out (the renderer has no view modes).
+    selection outline is. The Shaded menu followed in wave 3 layer 9 (3.16.12).
 
 - **Module records, COMPAT and the include rule (phase 4b, decided):**
   - the kit-only rule covers every C++ source under `engine/include/conjure/editor/`, `engine/src/editor/` and
@@ -2383,6 +2384,11 @@ out as a data gap.
     kit's strip, and `io.ConfigScrollbarScrollByPage` keeps ImGui's default, true, so a click pages towards the
     pointer and Shift+click jumps to it. D28 leaves scrolling behaviour to ImGui and these rulings set nothing else
     for it; a jump on a plain click would be the owner's call.
+
+- **The Shaded menu (2026-12-02, wave 3 layer 9).** The Scene panel's options strip holds the mockup's Shaded menu
+  after Orthographic, a dropdown labelled with the view's shading mode, Lit or Ambient occlusion, the two the
+  renderer has (`view.set_debug_view`); the label takes the accent tone while the mode is not Lit. The panel draws
+  in that mode, and `view.screenshot` takes its own `debugView`.
 
 ## 3.16.13 Risks
 
