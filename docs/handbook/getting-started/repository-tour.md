@@ -22,7 +22,7 @@ generated or downloaded and therefore never committed.
 | `CMakeLists.txt` | root build: options, configurations, global compiler settings, `add_subdirectory` order |
 | `CMakePresets.json` | configure, build, test and workflow presets per platform and configuration |
 | `cmake/` | build helpers: `ConjureConfigs.cmake`, `ConjureModule.cmake` (modules, core areas, executables, `conjure_add_game_module`), `ConjureSharedLibrary.cmake` (the umbrella `conjure_shared`, `abi_identity.h`), `ConjureShaders.cmake` and `ConjureShaderIndex.cmake` (shader compilation and `index.json`), `ConjureTesting.cmake`, `ConjureWarnings.cmake`, `ConjureSanitizers.cmake`, `FindNetHost.cmake`, `ConjureNotices.cmake` (licence notices: registration, the runtime `THIRD_PARTY_NOTICES.txt`, the `notices.*` CTest entries) and its probe `ConjureNoticesProbe.cmake` |
-| `third_party/` | `CMakeLists.txt` with every pinned dependency and its licence notice (`conjure_third_party_notice()`), `jxl.cmake` (libjxl and the three libraries it builds, pinned by archive SHA-256, with their four notices) and its configure checks `jxl_checks.cmake`, `src/` with the single-file implementation units (`stb_impl.c`, `cgltf_impl.c`, `miniaudio_impl.c`) and `licenses/` with the licence texts of software that is followed, not fetched (the two tonemap fits) |
+| `third_party/` | `CMakeLists.txt` with every pinned dependency and its licence notice (`conjure_third_party_notice()`), the editor's fonts included (the Inter, Fira Code and JetBrains Mono release archives and Fira Code's licence file, each pinned by SHA-256, installed into `bin/fonts` by `conjure::thirdparty::editor_fonts`), `jxl.cmake` (libjxl and the three libraries it builds, pinned by archive SHA-256, with their four notices) and its configure checks `jxl_checks.cmake`, `src/` with the single-file implementation units (`stb_impl.c`, `cgltf_impl.c`, `miniaudio_impl.c`) and `licenses/` with the licence texts of software that is followed, not fetched (the two tonemap fits) |
 | `engine/` | the engine: `include/conjure/<module>/` public headers, `src/<module>/` implementation, `shaders/` the engine's HLSL sources and their `CMakeLists.txt` (`conjure_add_shaders`), `CMakeLists.txt` with the module list |
 | `editor/` | the `conjure_editor` executable: `src/main.cpp` over `conjure::shared` ([Editor module](../editor/editor.md)); `resources/` the Windows icon resource and its generated `.ico` |
 | `runtime/` | the `conjure_runtime` executable: `src/main.cpp` over `conjure::shared` ([Runtime](../engine/runtime.md)); `cmake/` holds `ConjureMsvcRuntime.cmake` (which Visual C++ redistributable folder a Distribution build ships) and its probe |
@@ -37,9 +37,18 @@ generated or downloaded and therefore never committed.
 
 Engine modules in dependency order, as listed in `engine/CMakeLists.txt` (`CONJURE_ENGINE_MODULES`):
 `core`, `ecs`, `platform`, `rhi`, `assets`, `audio`, `modules`, `scene`, `renderer`, `physics`,
-`scripting`, `engine`, `bindings`, `editor` (the last declares `conjure_editor_core` and `conjure_editor_ui`
-and returns early unless `CONJURE_BUILD_EDITOR`). All of them are in the tree since; a module directory
-that does not exist is still skipped with a status message. `editor/` and `runtime/` hold the two executables'
+`scripting`, `engine`, `bindings`, `editor`. The last returns early unless `CONJURE_BUILD_EDITOR` and declares
+three libraries and one archive:
+
+| Target | What it is |
+|---|---|
+| `conjure_editor_core` | commands, undo, the protocol, play mode, the headless runner and the editor application; no ImGui and no sockets in a public header |
+| `conjure_editor_kit` | the widget kit every panel and module draws with (`engine/include/conjure/editor/kit/`, `engine/src/editor/kit/`): tokens, typography and code ligatures, icons, the painter, widgets, containers and the frame record; public dependency `conjure::editor_core`, ImGui private |
+| `conjure_editor_ui` | the ImGui workspace, the panels, the property drawers and the gizmos; links the kit and the bundled fonts |
+| `conjure_editor_kit_hooks` | a small static archive (`kit/imgui_test_hooks.cpp`) holding ImGui's four test-engine hooks, linked into the ImGui target's interface so every link that holds ImGui resolves them ([ImGui and the widget kit's hooks](../development/building-and-configuration.md#imgui-and-the-widget-kits-hooks)) |
+
+Every module directory is in the tree; a listed directory without its `CMakeLists.txt` stops the configure with a
+`FATAL_ERROR`. `editor/` and `runtime/` hold the two executables'
 `main.cpp`, `tests/integration/` the cross-module scenarios, `tests/benchmarks/` the benchmark harness and
 scenarios, `tests/support/engine/` the engine-level test fixtures. Modules that talk to
 hardware keep each backend's files together: `rhi` under `src/rhi/backends/{d3d12,vulkan,null}/`, `platform`
@@ -122,6 +131,13 @@ tests/modules/fixtures/<name>/         one fixture plugin per directory (module.
                                        conjure_add_game_module() into build/<preset>/test_modules/<name>/
 tests/third_party/                     configure probes of the third-party pin checks and of jxl.cmake
                                        (third_party.jxl_*): no executable, no download
+tests/editor/                          conjure_editor_tests: the editor_core headers at the top level and in
+                                       protocol/, ui/ and ui/panels/ for the UI library, kit/ for the widget kit
+tests/editor/kit/                      test_<header>.cpp per public header of conjure/editor/kit; support/ (the kit's
+                                       test frame and probes), text/ (the font loader, GSUB reader and code
+                                       ligatures, private headers), golden/ (the kit goldens)
+tests/editor/data/                     command files, the protocol corpus, kit_mockup/ (the structural layout
+                                       references) and kit_golden/ (the golden references, lossless JPEG XL)
 ```
 
 Conventions worth knowing when looking for something:
@@ -134,8 +150,9 @@ Conventions worth knowing when looking for something:
   `conjure_process_child`, `conjure_test_shared_library` and `conjure_test_dependent_library` (the two
   libraries go to `bin/core_system_libraries/` on purpose); `tests/support/tests/` builds
   `conjure_support_child`. Their paths reach the tests as compile definitions.
-- `tools/style_exceptions.json` lists the public headers that have no test file (macro-only headers) and
-  the test files allowed to use otherwise forbidden constructs, each with its reason.
+- `tools/style_exceptions.json` lists, each with its reason, the public headers that have no test file
+  (macro-only headers), the editor sources allowed to reach ImGui (`kit_only_exceptions`), and the test files
+  allowed to use otherwise forbidden constructs or to include a third-party header.
 - `tests/assets/` is both the `assets` module unit-test directory and the in-repo fixture root: `projects/`, `scenes/` and `prefabs/` hold the read-only fixtures
   `conjure::testing::repo_asset()` resolves through `CONJURE_TEST_REPO_ASSET_ROOT` (`tests/assets/README.md`
   lists each).
@@ -150,7 +167,7 @@ Conventions worth knowing when looking for something:
 | `tools/build.py` | cross-platform build driver: default preset per host, MSVC environment import, `--build-dir`, `--target`, `--test -R/-L`, `--clean` |
 | `tools/prune_builds.py` | lists the build trees directly under `build/` with size and last change, and removes stale or named ones (`--older-than`, `--all`, `--keep`, `--delete`) while keeping the presets' binary directories ([Private Build Directories](../development/building-and-configuration.md#6-private-build-directories)) |
 | `tools/check_style.py` | mechanical style rules over `engine/`, `editor/`, `runtime/`, `tests/`, `samples/`; `--tests-mirror-headers`; CTest entry `style.check` |
-| `tools/style_exceptions.json` | the two exception tables read by `check_style.py` |
+| `tools/style_exceptions.json` | the exception tables read by `check_style.py`: `tests_mirror_headers`, `kit_only_exceptions`, `forbidden_in_tests`, `third_party_in_tests` |
 | `tools/check_exports.py` | reports public classes, free functions and `extern` variables without `CONJURE_API`; every module by default (or the modules named); CTest `exports.check_annotations`, `exports.check_tool`, `exports.count_shared_library` |
 | `tools/check_docs.py` | documentation structure and coverage checks; CTest entry `docs.check` |
 | `tools/tests/test_check_docs.py` | documentation checker tests over temporary repositories; CTest entry `docs.check_tool` |
@@ -164,6 +181,7 @@ Conventions worth knowing when looking for something:
 | `tools/ctest_check_skips.py` | fails a CI run when a skipped test carries no allowed label or name tag, reading the ctest JUnit output; used in `ci.yml` and `nightly.yml`, with `--self-test` in `style-and-headers` |
 | `tools/generate_native_api.py` | generates `native_api_hash.h`, `NativeApi.g.cs` and `docs/generated/native_api_manifest.json` from `native_api.inl`, and `BindingStatus.g.cs` from `bindings_error.inl`; CTest `conjure_scripting_api_generated_up_to_date` runs `--check` |
 | `tools/generate_brand_icons.py`, `tools/tests/test_generate_brand_icons.py` | the editor icon ([Branding and Application Icons](../project-reference/branding-and-application-icons.md)); CTest `brand.icons_up_to_date` and `brand.icons_tool` |
+| `tools/kit_triptych.py`, `tools/tests/test_kit_triptych.py` | the widget kit's review triptychs (the approved mockup's render, the kit's render and their difference) from what a run of the kit goldens left in a build tree ([Widget kit goldens](../development/testing-and-benchmarks.md#widget-kit-goldens)); CTest `kit.triptych_tool` |
 | `tools/third_party_notices.py`, `tools/tests/test_third_party_notices.py` | writes and checks `THIRD_PARTY_NOTICES.md` from a build tree's notices manifest (`--build-dir`, `--manifest`, `--check`); CTest `notices.up_to_date` and `notices.tool` |
 | `tools/tests/test_build.py`, `test_prune_builds.py`, `test_check_style.py`, `test_download_test_assets.py`, `test_generate_native_api.py` | the self-tests of `build.py`, `prune_builds.py`, `check_style.py`, `download_test_assets.py` and `generate_native_api.py`; CTest `build.driver_tool`, `build.prune_tool`, `style.check_tool`, `test_assets.downloader_tool`, `native_api.generator_tool` |
 | `tools/docs.py` | `install`, `serve`, `build`, `check` for the documentation site |
@@ -176,7 +194,6 @@ Conventions worth knowing when looking for something:
 
 | Path | Content |
 |---|---|
-|... | the, one note per area; linked from the handbook, never from the wiki |
 | `docs/index.md` | landing page of the site: pick your document set |
 | `docs/api/` | 📘 Public API wiki, one directory per module |
 | `docs/handbook/` | 🛠 Engineering handbook (this set); `engine/` and `editor/` contain scoped module/header pages, `module-system/` is the module system chapter |
@@ -194,6 +211,7 @@ Nothing in this table is committed; `.gitignore` covers all of it.
 | `build/<preset>/generated/include/conjure/core/build_info.h` | `configure_file()` in `engine/src/core/CMakeLists.txt` | edit `build_info.h.in` or the `project()` version, never the output |
 | `build/<preset>/generated/include/conjure/modules/abi_identity.h` | the `conjure_abi_identity` target (`cmake/ConjureSharedLibrary.cmake`) | header hash, compiler major and runtime facts; rewritten at build time when a public header changes |
 | `build/<preset>/bin/shaders/` (`*.dxil`, `*.spv`, `index.json`) | `conjure_add_shaders()` from `engine/shaders/CMakeLists.txt` | read by `rhi::shader_library` from next to the executable; depfiles make a changed `.hlsli` rebuild its permutations |
+| `build/<preset>/bin/fonts/` (`*.ttf`, `LICENSE-<Family>.txt`) | `conjure_thirdparty_editor_font_files` in `third_party/CMakeLists.txt` (editor builds only) | the editor's bundled fonts, read by its font loader from next to the executable; never in a Distribution tree or an export |
 | `build/<preset>/test_modules/<name>/` | `tests/modules/CMakeLists.txt` | the fixture plugins' `module.json` copies and `bin/<platform>-<arch>-<config>/` binaries |
 | `build/<preset>/_deps/` | FetchContent | cached in CI keyed by the hash of `third_party/CMakeLists.txt` and `third_party/*.cmake`; libjxl unpacks into `libjxl-<version>-src` with Highway, Brotli and skcms inside its `third_party/` |
 | `build/<preset>/notices/` | every configure (`cmake/ConjureNotices.cmake`) | the notices manifest `third_party_notices.json` and the runtime notices |

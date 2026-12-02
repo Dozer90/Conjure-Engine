@@ -42,13 +42,14 @@ Use the six supported page kinds from `tools/docs_templates/`:
 | `header` | `docs/handbook/<scope>/<module>/<header>.md` | Breadcrumbs, file/API metadata, purpose, and Structs and Classes indexes. |
 | `type` | `docs/handbook/<scope>/<module>/<header>/<type>.md` | Type/source/API metadata, Syntax, applicable inheritance, Constructors, Destructors, Variables, Functions, and supported Operator Overloads. |
 
-Scopes are `engine` and `editor`. The sidebar presents Engineering Handbook, Engine, and Editor as sibling
-sections. Contributor chapters and general workflows sit under Engineering Handbook. Engine contains modules;
-Editor contains Applications, Commands and Undo, Protocol, User Interface, and Editor Architecture.
-The editor libraries remain in `engine/src/editor/`, but their documentation groups follow their functional
-ownership in `tools/docs_components.py`. Existing editor header/type URLs remain stable; breadcrumbs and
-navigation point to component overviews. Include and source metadata always describe real repository paths. Badges, numbered
-headings, explicit contents lists, and a fixed page-line limit are optional rather than checker requirements.
+Scopes are `engine` and `editor`. The sidebar presents Engineering Handbook, Engine, and Editor as sibling sections.
+Contributor chapters and general workflows sit under Engineering Handbook. Engine contains modules; Editor contains
+Applications, Commands and Undo, Protocol, User Interface, Widget Kit, and Editor Architecture. The editor libraries
+(`conjure::editor_core`, `conjure::editor_kit`, and `conjure::editor_ui`) remain in `engine/src/editor/`, but their
+documentation groups follow their functional ownership in `tools/docs_components.py`: the Widget Kit component holds the
+`conjure/editor/kit/` headers. Existing editor header/type URLs remain stable; breadcrumbs and navigation point to
+component overviews. Include and source metadata always describe real repository paths. Badges, numbered headings,
+explicit contents lists, and a fixed page-line limit are optional rather than checker requirements.
 
 Tables use automatic column sizing. Metadata labels are bold and non-italic; column headings share bold
 italic styling. Variable tables separate Access, Name, Type, Default, and Description. Functions are alphabetical

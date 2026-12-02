@@ -49,15 +49,19 @@ Build products land in predictable places so executables find each other without
 
 | Path | Content |
 |---|---|
-| `build/<preset>/bin/` | `conjure_editor`, `conjure_runtime`, `conjure_shared`, the test executables and helper programs (`conjure_process_child`); `managed/` holds the C# assemblies; `THIRD_PARTY_NOTICES.txt` holds the licence notices of what the tree links (section 11); a `windows-msvc-dist` tree also holds the Visual C++ runtime DLLs (`vcruntime140*.dll`, `msvcp140*.dll`) that an export ships |
+| `build/<preset>/bin/` | `conjure_editor`, `conjure_runtime`, `conjure_shared`, the test executables and helper programs (`conjure_process_child`); `managed/` holds the C# assemblies; `THIRD_PARTY_NOTICES.txt` holds the licence notices of what the tree links ([Licence and third-party notices](../project-reference/third-party-dependencies/index.md#11-licence-and-third-party-notices)); a `windows-msvc-dist` tree also holds the Visual C++ runtime DLLs (`vcruntime140*.dll`, `msvcp140*.dll`) that an export ships |
 | `build/<preset>/bin/shaders/` | compiled shaders and `index.json` (target `conjure_shaders`), next to the executables that open them |
+| `build/<preset>/bin/fonts/` | the editor's bundled fonts (Inter, Fira Code and JetBrains Mono, each in Regular, Medium and SemiBold) and their `LICENSE-<Family>.txt` files, copied from the pinned archives in `_deps` when the editor is built; Distribution trees have none |
 | `build/<preset>/lib/` | the static library of every engine module and core area (`conjure_<module>.lib`, `conjure_core_<area>.lib` on MSVC; `lib*.a` on GCC and Clang) |
 | `build/<preset>/generated/include/conjure/core/build_info.h` | generated from `engine/src/core/foundation/build_info.h.in` |
 | `build/<preset>/_deps/` | FetchContent sources and builds of the pinned third-party libraries |
 | `build/<preset>/compile_commands.json` | `CMAKE_EXPORT_COMPILE_COMMANDS` is on for every preset |
 
 The first configure downloads every pinned dependency (`third_party/CMakeLists.txt`), which takes a few
-minutes; later configures reuse `_deps` (`FETCHCONTENT_UPDATES_DISCONNECTED ON`).
+minutes; later configures reuse `_deps` (`FETCHCONTENT_UPDATES_DISCONNECTED ON`). With the editor on, the downloads
+include the three font release archives and Fira Code's licence file, each checked against its pinned SHA-256. The
+build then copies the fonts into `bin/fonts/`, where the editor looks for them
+([The editor fonts](../development/building-and-configuration.md#the-editor-fonts)).
 
 > [!TIP]
 > Useful variants of the one command:
@@ -108,7 +112,8 @@ chapter lists every `--conjure-*` flag, environment variable and precondition, a
 ## IDE notes
 
 - **Visual Studio.** `cmake --preset windows-vs` writes `build/windows-vs/Conjure.sln` with the `Debug` and
-  `Development` configurations (`Distribution` appears only with `-DCONJURE_BUILD_EDITOR=OFF`, section 4).
+  `Development` configurations (`Distribution` appears only with `-DCONJURE_BUILD_EDITOR=OFF`, see
+  [Choosing a Configuration](../development/building-and-configuration.md#4-configurations)).
   Targets are grouped by the `FOLDER` property (`Engine`, `Engine/core`, `ThirdParty`,
   `Tests`, `Tests/HeaderChecks`, `Executables`) and sources by `source_group(TREE ...)`. Opening the
   repository folder directly also works because Visual Studio reads `CMakePresets.json`.
@@ -148,7 +153,7 @@ build/<preset>/bin/conjure_runtime --project build/minimal_project --headless --
 A windowed start opens `shaders/index.json` next to the executable, which is where `conjure_shaders` builds it
 (`build/<preset>/bin/shaders/`), so both executables run from a fresh single-configuration build tree as they are.
 The multi-configuration `windows-vs` tree is the exception: its executables land in `bin/<Config>/` and do not find
-the shaders.
+the shaders. The editor's fonts are copied next to them, into `bin/<Config>/fonts/`.
 
 The first editor line opens a window over the project; the second runs the requests of a
 JSON array or NDJSON file without a window and exits with 0 when every command succeeded and 1 when one failed

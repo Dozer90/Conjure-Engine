@@ -51,7 +51,8 @@ whole-archives every library registered through `conjure_register_static_library
 | [`scripting`](../engine/scripting.md) | `conjure::scripting` |.NET host, native/managed tables, script components, hot reload |
 | [`engine`](../engine/engine.md) | `conjure::engine` | application, frame loop, subsystems, `project.json`, export pipeline, layers |
 | [`bindings`](../engine/bindings.md) | `conjure::bindings` | the non-core native table entries, C# facades, `[NativeComponent]` mirrors, call counters |
-| [`editor_core`, `editor_ui`](../editor/editor.md) | `conjure::editor` | commands, undo, protocol, headless runner; ImGui workspace |
+| [`editor_core`, `editor_ui`](../editor/editor.md) | `conjure::editor` | commands, undo, protocol, headless runner; the ImGui workspace drawn with the widget kit |
+| [`editor_kit`](../editor/widget-kit.md) | `conjure::editor::kit` | the widget kit: tokens, typography, icons, painter, widgets, containers, popups, and views |
 | `conjure_editor`, [`conjure_runtime`](../engine/runtime.md) | - | thin `main.cpp` executables |
 | `conjure_shared` | - | SHARED umbrella that whole-archives every enabled module |
 
@@ -77,7 +78,8 @@ scene --+        |        |        |        |                (scene -> ecs, asse
 engine ----------+--------+--------+--------+                enabled modules, by CONJURE_WITH_* option
 bindings    -> scripting, scene, assets, engine (public); physics, audio, renderer, modules, platform (private)
 editor_core -> engine, scene, assets, ecs, (renderer, physics, scripting), modules
-editor_ui   -> editor_core, renderer (imgui_renderer), ImGui, ImGuizmo
+editor_kit  -> editor_core (public), ImGui, editor_kit_hooks (private)
+editor_ui   -> editor_core, editor_kit (public), renderer (imgui_renderer), ImGui, ImGuizmo, editor fonts (private)
 conjure_editor / conjure_runtime / game modules -> conjure_shared only
 ```
 

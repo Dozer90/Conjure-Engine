@@ -31,9 +31,9 @@ The root `CMakeLists.txt` (CMake 3.28+) runs in this order:
    (static libraries). MSVC additionally gets `/MP /utf-8 /Zc:__cplusplus /Zc:preprocessor /EHsc /bigobj`.
 6. `include(ConjureWarnings)`, `include(ConjureModule)`, `include(ConjureSharedLibrary)`, `include(ConjureTesting)`,
    `include(ConjureSanitizers)`.
-7. `add_subdirectory(third_party)`, then `engine`, then `conjure_finalize_engine()` (section 4.4: every engine
-   library is declared by now), then `managed` (when `CONJURE_BUILD_MANAGED AND CONJURE_WITH_SCRIPTING`),
-   `editor`, `runtime`, `tests` (after `enable_testing()`), `samples`, each behind its option.
+7. `add_subdirectory(third_party)`, then `engine`, then `conjure_finalize_engine()` (every engine library is declared by
+   now), then `managed` (when `CONJURE_BUILD_MANAGED AND CONJURE_WITH_SCRIPTING`), `editor`, `runtime`, `tests` (after
+   `enable_testing()`), `samples`, each behind its option.
 8. `conjure_print_configuration_summary()` prints the resulting matrix.
 
 `engine/CMakeLists.txt` walks `CONJURE_ENGINE_MODULES` in dependency order and adds every module directory, as do
@@ -119,12 +119,12 @@ conjure_add_module(<name>
 )
 ```
 
-Creates the static library `conjure_<name>` with alias `conjure::<name>`; public include directories
-`engine/include` and `${PROJECT_BINARY_DIR}/generated/include`, private `engine/src`; the private define
-`CONJURE_MODULE_NAME="<name>"`; `FOLDER "Engine"`; the target property `CONJURE_PUBLIC_HEADERS` (read by
-`conjure_header_check()`); registration in the global property `CONJURE_STATIC_LIBRARIES` through
-`conjure_register_static_library()` (whole-archived into `conjure_shared` by `conjure_finalize_engine()`,
-section 4.4); and a `source_group(TREE engine)` for IDEs. Unknown arguments and a missing `SOURCES` are fatal.
+Creates the static library `conjure_<name>` with alias `conjure::<name>`; public include directories `engine/include`
+and `${PROJECT_BINARY_DIR}/generated/include`, private `engine/src`; the private define `CONJURE_MODULE_NAME="<name>"`;
+`FOLDER "Engine"`; the target property `CONJURE_PUBLIC_HEADERS` (read by `conjure_header_check()`); registration in the
+global property `CONJURE_STATIC_LIBRARIES` through `conjure_register_static_library()` (whole-archived into
+`conjure_shared` by `conjure_finalize_engine()`); and a `source_group(TREE engine)` for IDEs. Unknown arguments and a
+missing `SOURCES` are fatal.
 
 <a id="42-conjure_add_core_area"></a>
 
@@ -189,7 +189,7 @@ after `add_subdirectory(engine)` (idempotent). It creates two targets:
 | Target | What it is |
 |---|---|
 | `conjure_abi_identity` | custom target writing `${PROJECT_BINARY_DIR}/generated/include/conjure/modules/abi_identity.h`: `CONJURE_ABI_HEADER_HASH` (a hash over every public header of every engine module, recomputed at build time), `CONJURE_ABI_COMPILER_MAJOR` and the runtime facts `CONJURE_ABI_RUNTIME_DYNAMIC_CRT` / `_ASAN` / `_UBSAN`; `conjure_modules` and `conjure_shared` depend on it |
-| `conjure_shared` (alias `conjure::shared`) | `SHARED` library whole-archiving every library in `CONJURE_STATIC_LIBRARIES` (every engine module; `editor_core` and `editor_ui` outside Distribution), so one copy of every engine symbol and global exists in the process; consumers get `CONJURE_SHARED_IMPORTS`, the engine include directories, every engine library's interface definitions, `conjure::platform_defines` and glm |
+| `conjure_shared` (alias `conjure::shared`) | `SHARED` library whole-archiving every library in `CONJURE_STATIC_LIBRARIES` (every engine module; `editor_core`, `editor_kit` and `editor_ui` outside Distribution), so one copy of every engine symbol and global exists in the process; consumers get `CONJURE_SHARED_IMPORTS`, the engine include directories, every engine library's interface definitions, `conjure::platform_defines` and glm |
 
 Every static library is compiled with `CONJURE_SHARED_EXPORTS` and hidden visibility (`conjure_apply_export_settings()`
 in `cmake/ConjureModule.cmake`), so `conjure_shared` exports exactly the declarations that carry `CONJURE_API`
@@ -297,12 +297,13 @@ chapter documents them in full; the build-relevant facts are:
   `conjure_header_check`, which is part of `ALL`. A header that does not compile alone therefore breaks the
   default build.
 - `tests/CMakeLists.txt` registers `tools/check_style.py --tests-mirror-headers` plus its self-test as the
-  CTest entries `style.check` and `style.check_tool` (label `style`), `tools/check_docs.py` plus its self-test
+  CTest entries `style.check` and `style.check_tool` (labels `style` and `kit_conformance`: the checker holds the
+  editor's sources to the widget kit's `kit-only` include rule), `tools/check_docs.py` plus its self-test
   as `docs.check` and `docs.check_tool` (label `docs`), and the self-tests of `tools/build.py`,
-  `tools/prune_builds.py`, `tools/download_test_assets.py` and `tools/generate_native_api.py` as
-  `build.driver_tool`, `build.prune_tool`, `test_assets.downloader_tool` and `native_api.generator_tool` (label
-  `tools`), each with a 120 s timeout, when a Python 3 interpreter is found. The self-tests live in `tools/tests/`
-  and never touch the network.
+  `tools/prune_builds.py`, `tools/download_test_assets.py`, `tools/generate_native_api.py` and
+  `tools/kit_triptych.py` as `build.driver_tool`, `build.prune_tool`, `test_assets.downloader_tool`,
+  `native_api.generator_tool` and `kit.triptych_tool` (label `tools`), each with a 120 s timeout, when a Python 3
+  interpreter is found. The self-tests live in `tools/tests/` and never touch the network.
 - Independently of Python, it registers `build.abi_identity_non_ascii_path` (label `build`, 60 s timeout):
   `cmake/ConjureSharedLibrary.cmake` in script mode over a header list that names a path with a non-ASCII
   directory, which fails if the list is read back truncated.
@@ -322,11 +323,16 @@ chapter documents them in full; the build-relevant facts are:
 ## Third-party dependencies
 
 Every dependency is declared exactly once in `third_party/CMakeLists.txt` or a file it includes (`jxl.cmake`) with
-`FetchContent`, pinned to a tag, a commit or an archive SHA-256, declared `SYSTEM` and (where upstream CMake is used)
-`EXCLUDE_FROM_ALL`, and exposed as a `conjure::thirdparty::<name>` target. Engine code never names an upstream target,
-so a dependency can be swapped or vendored in one place. `BUILD_SHARED_LIBS` is forced `OFF` for the duration and
-restored; `CMAKE_POLICY_VERSION_MINIMUM 3.5` keeps old upstream `cmake_minimum_required` lines configurable under CMake
-4; `FETCHCONTENT_UPDATES_DISCONNECTED ON` stops re-fetching on every configure.
+`FetchContent`, pinned to an archive that its `URL_HASH SHA256` verifies, and exposed as a `conjure::thirdparty::<name>`
+target. Code dependencies are also declared `SYSTEM` and (where upstream CMake is used) `EXCLUDE_FROM_ALL`. Most pins
+name the archive of one commit (`https://github.com/<owner>/<repo>/archive/<commit>.tar.gz`), with the release tag,
+where the commit has one, in a `# tag <name>` comment on the `FetchContent_Declare` line; `jxl.cmake` and the editor
+fonts name release archives. `conjure_check_third_party_pins()` (`cmake/ConjureNotices.cmake`) fails the configure,
+before anything is downloaded, when a declaration names no URL with `URL_HASH SHA256=<64 hex digits>` or fetches from a
+version control system. Engine code never names an upstream target, so a dependency can be swapped or vendored in one
+place. `BUILD_SHARED_LIBS` is forced `OFF` for the duration and restored; `CMAKE_POLICY_VERSION_MINIMUM 3.5` keeps old
+upstream `cmake_minimum_required` lines configurable under CMake 4; `FETCHCONTENT_UPDATES_DISCONNECTED ON` stops
+re-fetching on every configure.
 
 | Target | Upstream | Pin | Built when | Notes |
 |---|---|---|---|---|
@@ -341,22 +347,83 @@ restored; `CMAKE_POLICY_VERSION_MINIMUM 3.5` keeps old upstream `cmake_minimum_r
 | `conjure::thirdparty::nvrhi` | NVIDIA-RTX/NVRHI | commit `bf0bbd9b` | `CONJURE_WITH_RENDERER` | D3D12 (`d3d12 dxgi dxguid`) and/or Vulkan per `CONJURE_RHI_*`; validation layer on |
 | glslang (`CONJURE_GLSLANG_EXECUTABLE`) | KhronosGroup/glslang | `15.1.0` | `CONJURE_WITH_RENDERER AND CONJURE_RHI_VULKAN` | HLSL front-end for SPIR-V; the default `CONJURE_SPIRV_COMPILER` of `conjure_add_shaders()` (section 4.6, [RHI module](../engine/rhi.md#5-shader-pipeline)) |
 | `conjure::thirdparty::jolt` | jrouwe/JoltPhysics | `v5.3.0` | `CONJURE_WITH_PHYSICS` | `SOURCE_SUBDIR Build`; object stream and debug renderer on, profiler off |
-| `conjure::thirdparty::imgui` | ocornut/imgui + CedricGuillemet/ImGuizmo | `v1.91.9b-docking`, commit `105e4fde` | `CONJURE_BUILD_EDITOR` | one static library from the listed `.cpp` files, GLFW backend, `IMGUI_DEFINE_MATH_OPERATORS`, obsolete functions disabled |
-| `conjure::thirdparty::nethost` |.NET SDK host pack | found, not fetched | `CONJURE_WITH_SCRIPTING` | `cmake/FindNetHost.cmake` picks the newest pack of the lowest major >= 8 and defines `NETHOST_USE_AS_STATIC` |
+| `conjure::thirdparty::imgui` | ocornut/imgui + CedricGuillemet/ImGuizmo | `v1.91.9b-docking`, commit `105e4fde` | `CONJURE_BUILD_EDITOR` | one static library from the listed `.cpp` files, GLFW backend; `PUBLIC` definitions `IMGUI_DEFINE_MATH_OPERATORS`, `IMGUI_DISABLE_OBSOLETE_FUNCTIONS`, `IMGUI_DISABLE_OBSOLETE_KEYIO` and `IMGUI_ENABLE_TEST_ENGINE` (below) |
+| `conjure::thirdparty::editor_fonts` | rsms/inter, tonsky/FiraCode, JetBrains/JetBrainsMono | release archives `v4.1`, `6.2`, `v2.304`, each by URL and SHA-256 | `CONJURE_BUILD_EDITOR` | data, no code: an `INTERFACE` target whose dependency `conjure_thirdparty_editor_font_files` copies the fonts and their licences into `bin/fonts` (below) |
+| `conjure::thirdparty::nethost` | .NET SDK host pack | found, not fetched | `CONJURE_WITH_SCRIPTING` | `cmake/FindNetHost.cmake` picks the newest pack of the lowest major >= 8 and defines `NETHOST_USE_AS_STATIC` |
 
-Adding a dependency: declare it here with a pinned `GIT_TAG`, `SYSTEM` and `EXCLUDE_FROM_ALL`, turn
-off its tests, docs and install, create the `conjure::thirdparty::<name>` alias, give it `FOLDER "ThirdParty"`, add its
-`conjure_third_party_notice()` beside the pin ([Setup and First Run](../getting-started/setup-and-first-run.md) section 11), list it in
-`PRIVATE_DEPS` of the consuming module, and extend `THIRD_PARTY_INCLUDE_ROOTS` in `tools/check_style.py` so the
-include-order rule requires angle brackets for the new headers (and `THIRD_PARTY_FLAT_HEADER_PREFIXES` for headers
+### ImGui and the widget kit's hooks
+
+ImGui is compiled with `IMGUI_ENABLE_TEST_ENGINE`, which turns on ImGui's item hooks; the editor's widget kit reads
+them to count the stock ImGui items a frame submits. The definition is `PUBLIC` because every user of ImGui's headers
+must agree on it, and it obliges every link that holds ImGui's objects to define the four `ImGuiTestEngineHook_*`
+functions. The engine and renderer tests link ImGui without the editor, so the kit cannot define them in its own
+library.
+
+`engine/src/editor/CMakeLists.txt` therefore builds the small static archive `conjure_editor_kit_hooks` (alias
+`conjure::editor_kit_hooks`, from `kit/imgui_test_hooks.cpp`) and adds it to the ImGui target's interface:
+
+```cmake
+target_link_libraries(conjure_thirdparty_imgui INTERFACE conjure_editor_kit_hooks)
+```
+
+Every consumer of `conjure::thirdparty::imgui` then resolves the hooks, whether or not it links the editor. The hooks
+forward to the probe a test installs and do nothing otherwise. The archive takes ImGui's include directories and
+definitions, never its code, so it does not link ImGui back.
+
+> [!WARNING]
+> The `target_link_libraries` line above runs in `engine/src/editor/CMakeLists.txt`, after ImGui is declared and only
+> when `conjure_thirdparty_imgui` exists. Moving it, or removing the editor directory from a tree that still builds
+> ImGui, leaves the engine and renderer test executables with four unresolved `ImGuiTestEngineHook_*` symbols.
+
+### The editor fonts
+
+The editor bundles three font families, all under the SIL Open Font License 1.1: Inter for the interface, Fira Code
+for numbers, logs, paths and code, and JetBrains Mono as a selectable code font. Each is its family's official release
+archive, pinned by version and SHA-256. FetchContent refuses a download that does not match, so a new release changes
+`URL` and `URL_HASH` together.
+
+Nothing is compiled. `conjure_thirdparty_editor_font_files` copies the static Regular, Medium and SemiBold `.ttf` files
+of each family, never the variable fonts or the `.ttc` collection, with `copy_if_different`. Each family's licence is
+copied beside them as `LICENSE-<Family>.txt`:
+
+| Family | Files in `bin/fonts` | Licence file |
+|---|---|---|
+| Inter | `Inter-Regular.ttf`, `Inter-Medium.ttf`, `Inter-SemiBold.ttf` | `LICENSE-Inter.txt`, the archive's `LICENSE.txt` |
+| Fira Code | `FiraCode-Regular.ttf`, `FiraCode-Medium.ttf`, `FiraCode-SemiBold.ttf` | `LICENSE-FiraCode.txt`, the repository's `LICENSE` at tag `6.2` |
+| JetBrains Mono | `JetBrainsMono-Regular.ttf`, `JetBrainsMono-Medium.ttf`, `JetBrainsMono-SemiBold.ttf` | `LICENSE-JetBrainsMono.txt`, the archive's `OFL.txt` |
+
+The Fira Code release archive carries no licence file. Its licence is fetched as one more pinned download,
+`font_fira_code_license` (`DOWNLOAD_NO_EXTRACT TRUE`, its own `URL_HASH`), and has a notice of its own. The files keep
+their release names, which the editor's font loader matches by family.
+
+The copies are declared outputs of a custom command, so a deleted `bin/fonts` is filled again on the next build. On a
+multi-configuration generator they land in `bin/<Config>/fonts`, next to that configuration's executables. A file the
+pinned archive does not hold stops the configure with a `FATAL_ERROR` naming it. `conjure_editor_ui` links
+`conjure::thirdparty::editor_fonts` privately; the interface target's dependency orders the copy before the editor and
+before every test or benchmark executable that links the editor's UI.
+
+The fonts are editor-only. A Distribution tree has `CONJURE_BUILD_EDITOR` off, so it neither downloads nor installs
+them, and an export copies named runtime files only, never `fonts/`.
+
+### Adding a dependency
+
+Declare it here by the URL of its archive with `URL_HASH SHA256=<hash>` (the archive of the tag's commit, with
+`# tag <name>` on the `FetchContent_Declare` line), `SYSTEM` and `EXCLUDE_FROM_ALL`. Turn off its tests, docs and
+install, create the `conjure::thirdparty::<name>` alias and give it `FOLDER "ThirdParty"`. Add its
+`conjure_third_party_notice()` beside the pin, with `VERSION` repeating the tag, or the commit where there is no tag
+([Licence and third-party notices](../project-reference/third-party-dependencies/index.md#11-licence-and-third-party-notices)).
+List it in `PRIVATE_DEPS` of the consuming module, and extend `THIRD_PARTY_INCLUDE_ROOTS` in `tools/check_style.py` so
+the include-order rule requires angle brackets for the new headers (and `THIRD_PARTY_FLAT_HEADER_PREFIXES` for headers
 included without a directory, so they are grouped as third-party rather than standard library). The public-header rule
 needs no entry: it accepts only Conjure and C++ standard library headers and rejects every other include on its own.
 
+To bump a pin, take the commit the new tag points to, put it in the URL, the tag in the comment and the notice's
+`VERSION`, and record the archive's hash. The configure prints the actual hash when the recorded one no longer matches.
+
 > [!NOTE]
-> The name the file
-> `cmake/Dependencies.cmake` (and the warning file `CompilerWarnings.cmake`); the implementation put the
-> declarations in `third_party/CMakeLists.txt` and the warnings in `cmake/ConjureWarnings.cmake`. The rules are
-> identical; CI keys its `_deps` cache on the hash of `third_party/CMakeLists.txt` and `third_party/*.cmake`.
+> There is no `cmake/Dependencies.cmake` or `CompilerWarnings.cmake`: the declarations live in
+> `third_party/CMakeLists.txt` and its included files, and the warnings in `cmake/ConjureWarnings.cmake`. CI keys its
+> `_deps` cache on the hash of `third_party/CMakeLists.txt` and `third_party/*.cmake`.
 
 <a id="9-generated-build-info"></a>
 
@@ -432,9 +499,11 @@ only. Binary directories are `build/<presetName>`. In-source builds are rejected
 | `macos-debug` / `-dev` / `-dist` | macOS | `clang++`, deployment target 14.0 | Debug / Development / Distribution | default on macOS; `macos-dist` has no test preset (build only) |
 
 Test presets inherit `base-test`: output on failure, four parallel jobs, `noTestsAction: error`, and the
-label filter `exclude benchmark|golden|downloaded|slow|process`. The hidden `nightly-test` preset excludes
-only `benchmark` (used by `windows-msvc-debug-nightly`, `linux-gcc-debug-nightly` and `linux-clang-tsan`,
-which also restricts itself to the labels `core|ecs|scene|engine|integration`). Two workflow presets,
+label filter `exclude benchmark|golden|kit_visual|downloaded|slow|process`. The hidden `nightly-test` preset
+excludes only `benchmark|kit_visual` (used by `windows-msvc-debug-nightly`, `linux-gcc-debug-nightly` and
+`linux-clang-tsan`, which restricts itself to the labels `core|ecs|scene|engine|integration` and excludes only
+`benchmark`). `kit_visual` is the widget kit's goldens, which pull-request CI runs in a step of its own
+([Widget kit goldens](testing-and-benchmarks.md#widget-kit-goldens)). Two workflow presets,
 `windows-msvc-debug` and `linux-gcc-debug`, chain configure, build and test for `cmake --workflow`.
 
 <a id="4-configurations"></a>
