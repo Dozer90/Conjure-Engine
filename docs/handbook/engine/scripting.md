@@ -87,7 +87,7 @@ registration, faults, entities, components, queries), and one `.cpp` per public 
 ### The two tables and the handshake
 
 `conjure_native_api` is filled by the engine (the core entries by `fill_core_native_entries` inside
-`script_runtime::initialize`, the ten bindings groups by the `scripting_bindings_subsystem` before it);
+`script_runtime::initialize`, the thirteen bindings groups by the `scripting_bindings_subsystem` before it);
 `conjure_managed_api` is filled by `Conjure.Bootstrap.Initialize`. Both carry size, version and layout hash;
 `validate_native_api` / `validate_managed_api` and the managed side compare them, so any drift is
 `ABI_MISMATCH` at start-up. The entry list is the X-macro table `native_api.inl` (`CONJURE_NATIVE_FN(group,

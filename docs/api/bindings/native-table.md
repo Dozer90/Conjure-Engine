@@ -3,7 +3,7 @@
 [API](../index.md) → [Bindings](index.md)
 
 <!-- doc-content:purpose:start -->
-The native half of the bindings: how the 106 bindings-owned entries of the scripting table are filled, counted
+The native half of the bindings: how the 116 bindings-owned entries of the scripting table are filled, counted
 and marshalled. Headers: `conjure/bindings/bindings.h` (umbrella), `conjure/bindings/bindings_subsystem.h`,
 `conjure/bindings/native_api_entries.h`, `conjure/bindings/call_counters.h`, `conjure/bindings/marshal.h` and
 `conjure/bindings/bindings_error.h` with its `conjure/bindings/bindings_error.inl` status list. A game never
@@ -103,10 +103,9 @@ protocol: a capacity of 0 asks for the count, a larger capacity fills the caller
 Outside Distribution each slot is a `counting_thunk<Id, Ret(Args...)>::invoke` that increments
 `call_counters()[Id]` and forwards. `native_function_id` has one enumerator per line of the native table
 (`NATIVE_FUNCTION_COUNT` of them), `native_entry_descriptors()` lists `{ id, group, name, signature, ownedByBindings }`,
-`function_name(id)` and `find_function("transform_set_local")` translate, `is_bindings_owned(id)` separates the
-ten groups from scripting's core entries. The feature-test scene asserts every counter is positive except the
-entries listed with a reason in `tests/binding_exclusions.json`; `Diagnostics.CallCount` reads the same span
-from C#.
+`function_name(id)` and `find_function("transform_set_local")` translate, `is_bindings_owned(id)` separates the thirteen
+bindings groups from scripting's 20 core entries. The feature-test scene asserts every counter is positive except the
+entries listed with a reason in `tests/binding_exclusions.json`; `Diagnostics.CallCount` reads the same span from C#.
 
 ```cpp
 bindings::reset_call_counters();

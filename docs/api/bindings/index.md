@@ -82,7 +82,7 @@ public sealed class Bouncer : ScriptBehaviour
 
 | Term | Meaning here |
 |---|---|
-| native table | the `conjure_native_api` struct of function pointers the managed side calls; filled by scripting (core entries) and bindings (the ten groups) |
+| native table | the `conjure_native_api` struct of function pointers the managed side calls; filled by scripting (core entries) and bindings (the thirteen bindings groups) |
 | mirror | a C# struct with the exact layout of a native component (`[NativeComponent("conjure.scene.local_transform")]`) |
 | facade | a C# wrapper struct or static class over native entries (`Transform`, `Rigidbody`, `Physics`) |
 | DOD scope | a `ComponentQuery` between `Begin` and `Dispose`: the world is locked, spans are live, structural requests are deferred |
