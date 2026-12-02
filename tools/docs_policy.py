@@ -54,7 +54,10 @@ SWEEP_ID = re.compile(r"(?i)\bcode[- ]sweep\s+(?-i:F\d{3,}|FT\d+)\b")
 # Rollout labels and the owner's sign-offs: the plan's phases and grafts, its memos, and the owner's decisions.
 ROLLOUT = re.compile(r"(?i)\b(?:phase[ \t]+\d+[a-z]?(?:[ \t]+(?:memo(?:,[ \t]*correction[ \t]+\d+)?"
                      r"|owner[ \t]+checkpoint|as[ \t]+built))?|graft[ \t]+\d+|owner[ \t]+checkpoint"
-                     r"|owner[ \t]+decision(?:[ \t]+[A-Z]+(?:-[A-Z]+)+)?|the[ \t]+owner's[ \t]+render)\b")
+                     r"|owner[ \t]+decision(?:[ \t]+[A-Z]+(?:-[A-Z]+)+)?|the[ \t]+owner's[ \t]+render"
+                     r"|lane[ \t]+L\d+)\b")
+# A design record named by its topic with a section: "(anti-aliasing design 3.5)", "render-settings design 3.5".
+DESIGN_SECTION = re.compile(r"(?i)(?:\b[\w-]+[ \t]+)?\bdesign[ \t]+\d+(?:\.\d+)+\b")
 APPROVAL = re.compile(r"(?i)\bthe owner can approve\b")
 # A design section is cited bare: "3.16.12" anywhere (three levels, a section of 3 or above), or "3.14" as an item of
 # a parenthesis, "(3.14, 3.15)", "(3.16.12: why)". Two-level numbers count only in parentheses that hold no plain
@@ -113,7 +116,8 @@ def findings(text: str) -> list[tuple[int, str]]:
         else:
             in_code = bool(fence)
         if any(pattern.search(line) for pattern in (
-            PLANNING_FILE, DECISION_ID, WAVE, PROVENANCE, BARE_AUTHORITY, SHORTHAND, AUTHORING, ROLLOUT, APPROVAL
+            PLANNING_FILE, DECISION_ID, WAVE, PROVENANCE, BARE_AUTHORITY, SHORTHAND, AUTHORING, ROLLOUT, APPROVAL,
+            DESIGN_SECTION
         )) or (not in_code and _cites_sections(line)):
             result.append((index, line.strip()))
     return result
@@ -152,6 +156,7 @@ def _reference_fragments(text: str, ids: bool = True) -> str:
         text = DECISION_ID.sub("", text)
     text = WAVE.sub("", text)
     text = ROLLOUT.sub("", text)
+    text = DESIGN_SECTION.sub("", text)
     text = NESTED_SECTION.sub("", text)
     return text
 
@@ -172,7 +177,8 @@ def _parenthesis(match: re.Match) -> str:
     content = match.group(1)
     sections = _section_items(content)
     if not sections and not any(pattern.search(content) for pattern in (
-        PLANNING_FILE, DECISION_ID, WAVE, PROVENANCE, BARE_AUTHORITY, SHORTHAND, ROLLOUT, NESTED_SECTION
+        PLANNING_FILE, DECISION_ID, WAVE, PROVENANCE, BARE_AUTHORITY, SHORTHAND, ROLLOUT, NESTED_SECTION,
+        DESIGN_SECTION
     )):
         return match.group(0)
     cleaned = " ".join(content.split())

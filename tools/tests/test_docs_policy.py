@@ -204,6 +204,22 @@ class PublicationPolicyTests(unittest.TestCase):
                  "The values (`a`, `b`) and (x, y) are fine.")
         self.assertEqual(docs_policy.broken_prose(clean), [])
 
+    def test_design_records_named_by_topic_and_lane_labels_are_removed(self):
+        for text, expected in (
+            ("Makes it the anti-aliasing of the run (anti-aliasing design 3.5): the renderer renders it.",
+             "Makes it the anti-aliasing of the run: the renderer renders it."),
+            ("Starts with (project.json \"rendering.anti_aliasing\"; anti-aliasing design 3.5): the mirror.",
+             "Starts with (project.json \"rendering.anti_aliasing\"): the mirror."),
+            ("The values the anti-aliasing work adds (lane L5), so one struct holds them.",
+             "The values the anti-aliasing work adds, so one struct holds them."),
+        ):
+            with self.subTest(text=text):
+                self.assertTrue(docs_policy.findings(text))
+                cleaned = docs_policy.sanitize(text)
+                self.assertEqual(cleaned, expected)
+                self.assertEqual(docs_policy.findings(cleaned), [])
+        self.assertEqual(docs_policy.findings("A good design choice, and 3.5 times faster."), [])
+
     def test_markdown_hard_breaks_survive(self):
         text = "Line one  \nline two (R7)."
         self.assertEqual(docs_policy.sanitize(text), "Line one  \nline two.")
