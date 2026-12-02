@@ -1611,6 +1611,7 @@ nav:
               - "project_settings_panel.h":
                   - handbook/editor/editor/ui/panels/project-settings-panel.md
                   - "ui::project_settings_panel": handbook/editor/editor/ui/panels/project-settings-panel/ui-project-settings-panel.md
+                  - "ui::project_settings_panel::defaults_problem": handbook/editor/editor/ui/panels/project-settings-panel/ui-project-settings-panel-defaults-problem.md
               - "property_drawer.h":
                   - handbook/editor/editor/ui/property-drawer.md
                   - "ui::property_draw_context": handbook/editor/editor/ui/property-drawer/ui-property-draw-context.md

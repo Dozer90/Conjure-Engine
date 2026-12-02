@@ -802,7 +802,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(editor.context().viewport_aspect() != doctest::Approx(editor_context::DEFAULT_VIEWPORT_ASPECT));
     }
 
-    TEST_CASE("viewport_panel - the options strip: 2D, Orthographic, spacer, Grid, Bounds, Physics, Gizmos, Focus") {
+    TEST_CASE("viewport_panel - the options strip: 2D, Orthographic, Shaded, spacer, Grid, Bounds, Physics, Gizmos, "
+      "Focus") {
         editor_test::headless_editor editor = {};
         viewport_panel panel = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
@@ -810,9 +811,10 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         draw_pinned(editor, panel, scope);
         draw_pinned(editor, panel, scope);
         const kit::rect strip = recorded(viewport_panel::STRIP_KEY).bounds;
-        const std::array<std::string_view, 7> order = {
+        const std::array<std::string_view, 8> order = {
             viewport_panel::TWO_D_KEY,
             viewport_panel::ORTHOGRAPHIC_KEY,
+            viewport_panel::SHADED_KEY,
             viewport_panel::GRID_KEY,
             viewport_panel::BOUNDS_KEY,
             viewport_panel::PHYSICS_KEY,
@@ -834,26 +836,100 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         // The buttons are the small value buttons (24 tall); the checkboxes their labels; Focus ends 8 px in.
         CHECK(recorded(viewport_panel::TWO_D_KEY).bounds.height() == 24.0f);
         CHECK(recorded(viewport_panel::FOCUS_KEY).bounds.height() == 24.0f);
+        CHECK(recorded(viewport_panel::SHADED_KEY).bounds.height() == 24.0f);
         CHECK(recorded(viewport_panel::FOCUS_KEY).bounds.max.x == doctest::Approx(strip.max.x - 8.0f));
         CHECK(recorded(viewport_panel::GRID_KEY).kind == kit::widget_kind::CHECKBOX);
         CHECK(recorded_text(viewport_panel::GRID_KEY) == "Grid");
         CHECK(recorded_text(viewport_panel::TWO_D_KEY) == "2D");
         CHECK(recorded_text(viewport_panel::ORTHOGRAPHIC_KEY) == "Orthographic");
         CHECK(recorded_text(viewport_panel::FOCUS_KEY).find("Focus") != std::string::npos);
-        // The spacer puts the flags at the right: a gap after Orthographic.
+        // The spacer puts the flags at the right: a gap after Shaded.
         const f32 spacer =
-          recorded(viewport_panel::GRID_KEY).bounds.min.x - recorded(viewport_panel::ORTHOGRAPHIC_KEY).bounds.max.x;
+          recorded(viewport_panel::GRID_KEY).bounds.min.x - recorded(viewport_panel::SHADED_KEY).bounds.max.x;
         CHECK(spacer > 100.0f);
         // The mockup's Gizmos checkbox, ticked as the mockup draws it (the flag is on by default).
         CHECK(recorded(viewport_panel::GIZMOS_KEY).kind == kit::widget_kind::CHECKBOX);
         CHECK(recorded_text(viewport_panel::GIZMOS_KEY) == "Gizmos");
         CHECK(recorded(viewport_panel::GIZMOS_KEY).fill == recorded(viewport_panel::GRID_KEY).fill);
         CHECK(editor.context().debug_draw().gizmos);
-        // The mockup's Shaded menu has no feature behind it (the renderer draws one shading): left out, never faked.
-        CHECK_FALSE(has_recorded("shaded"));
-        for (const kit::record_item &item : record().items()) {
-            CHECK(record().text_of(item) != "Shaded");
-        }
+    }
+
+    TEST_CASE("viewport_panel - the Shaded menu sits after Orthographic, shows the mode and its two entries send "
+      "view.set_debug_view") {
+        editor_test::headless_editor editor = {};
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const testing::log_capture logs;
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        const auto menu_open = [] {
+            return has_recorded(viewport_panel::LIT_ITEM) && has_recorded(viewport_panel::AMBIENT_OCCLUSION_ITEM);
+        };
+        const auto debug_view = [&editor] {
+            return std::string(editor.ok("view.debug_view").root()["mode"].as_string());
+        };
+
+        // The mockup's small value button with its chevron, right after Orthographic, named after the mode it draws in
+        // (the lit scene to begin with), in the control tone; nothing is open and nothing was sent.
+        const kit::record_item &shaded = recorded(viewport_panel::SHADED_KEY);
+        CHECK(shaded.kind == kit::widget_kind::BUTTON);
+        CHECK(recorded_text(viewport_panel::SHADED_KEY) == "Lit");
+        CHECK(shaded.fill == kit::colour_token::CONTROL);
+        CHECK(shaded.bounds.min.x >= recorded(viewport_panel::ORTHOGRAPHIC_KEY).bounds.max.x);
+        CHECK(shaded.bounds.max.x < recorded(viewport_panel::GRID_KEY).bounds.min.x);
+        CHECK_FALSE(shaded.has(kit::item_state_flags::DISABLED));
+        CHECK_FALSE(menu_open());
+        CHECK(editor.context().current_shading_mode() == editor_context::shading_mode::LIT);
+
+        // A press opens the menu under it with the two modes, and sends nothing yet.
+        click(editor, panel, scope, viewport_panel::SHADED_KEY);
+        REQUIRE(menu_open());
+        CHECK(recorded(viewport_panel::LIT_ITEM).kind == kit::widget_kind::MENU_ITEM);
+        CHECK(recorded(viewport_panel::AMBIENT_OCCLUSION_ITEM).kind == kit::widget_kind::MENU_ITEM);
+        CHECK(recorded_text(viewport_panel::LIT_ITEM) == "Lit");
+        CHECK(recorded_text(viewport_panel::AMBIENT_OCCLUSION_ITEM) == "Ambient occlusion");
+        CHECK(
+          recorded(viewport_panel::LIT_ITEM).bounds.min.y >= recorded(viewport_panel::SHADED_KEY).bounds.max.y
+        );
+        CHECK(
+          recorded(viewport_panel::AMBIENT_OCCLUSION_ITEM).bounds.min.y >=
+          recorded(viewport_panel::LIT_ITEM).bounds.max.y
+        );
+        CHECK(editor.context().current_shading_mode() == editor_context::shading_mode::LIT);
+
+        // Ambient occlusion: view.set_debug_view sets the mode, the menu closes and the button names the mode.
+        click(editor, panel, scope, viewport_panel::AMBIENT_OCCLUSION_ITEM);
+        CHECK(editor.context().current_shading_mode() == editor_context::shading_mode::AMBIENT_OCCLUSION);
+        CHECK(debug_view() == "ambient_occlusion");
+        CHECK_FALSE(menu_open());
+        CHECK(recorded_text(viewport_panel::SHADED_KEY) == "Ambient occlusion");
+        // The 800 px strip holds the longest mode name: once the spacer has the new width (it uses the previous
+        // frame's total), Shaded still ends before Grid and Focus still ends 8 px in.
+        draw_pinned(editor, panel, scope);
+        CHECK(recorded(viewport_panel::SHADED_KEY).bounds.max.x < recorded(viewport_panel::GRID_KEY).bounds.min.x);
+        CHECK(
+          recorded(viewport_panel::FOCUS_KEY).bounds.max.x ==
+          doctest::Approx(recorded(viewport_panel::STRIP_KEY).bounds.max.x - 8.0f)
+        );
+
+        // In 2D the menu stays enabled: the mode applies there too.
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        draw_pinned(editor, panel, scope);
+        CHECK_FALSE(recorded(viewport_panel::SHADED_KEY).has(kit::item_state_flags::DISABLED));
+
+        // Lit again from the menu, and choosing the mode in effect keeps it.
+        click(editor, panel, scope, viewport_panel::SHADED_KEY);
+        REQUIRE(menu_open());
+        click(editor, panel, scope, viewport_panel::LIT_ITEM);
+        CHECK(editor.context().current_shading_mode() == editor_context::shading_mode::LIT);
+        CHECK(debug_view() == "lit");
+        CHECK(recorded_text(viewport_panel::SHADED_KEY) == "Lit");
+        click(editor, panel, scope, viewport_panel::SHADED_KEY);
+        REQUIRE(menu_open());
+        click(editor, panel, scope, viewport_panel::LIT_ITEM);
+        CHECK(editor.context().current_shading_mode() == editor_context::shading_mode::LIT);
+        CHECK(logs.count(core::log_level::WARN) == 0);
     }
 
     TEST_CASE("viewport_panel - the options strip's controls send their commands and show their state") {
@@ -2256,6 +2332,65 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+
+    TEST_CASE("viewport_panel - the Shaded button takes the accent while ambient occlusion is on, and the submitted "
+      "view carries debugMode") {
+        editor_test::picture_editor fixture = {};
+        fixture.use_window_renderer(true);
+        editor_context &context = fixture.context();
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        viewport_panel panel = {};
+        const auto frame = [&] {
+            panel.update(context);
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame kitFrame(context);
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(640.0f, 480.0f), ImGuiCond_Always);
+                panel.draw(context);
+            }
+            scope.end_frame();
+            fixture.end_frame();
+        };
+        // The view the window renderer drew last: the Scene panel's, its only one.
+        const auto drawn_view = [&fixture]() -> const renderer::render_view & {
+            REQUIRE(fixture.last_window_scene() != nullptr);
+            REQUIRE(fixture.last_window_scene()->views.size() == 1);
+            return fixture.last_window_scene()->views[0];
+        };
+        frame();
+        frame();
+        frame();
+        // Lit: no debug mode, the view's shadows its own to render, the button in the control tone.
+        CHECK(drawn_view().debugMode == renderer::view_debug_mode::NONE);
+        CHECK_FALSE(has_flag(drawn_view().flags, renderer::view_flags::SKIP_SHADOWS));
+        CHECK(recorded(viewport_panel::SHADED_KEY).fill == kit::colour_token::CONTROL);
+
+        // 3D and 2D alike.
+        for (const bool twoD : {false, true}) {
+            CAPTURE(twoD);
+            (void) fixture.ok("view.set_mode", core::json::object({{"mode", twoD ? "2d" : "3d"}}));
+            (void) fixture.ok("view.set_debug_view", core::json::object({{"mode", "ambient_occlusion"}}));
+            frame();
+            frame();
+            // The ambient-occlusion term alone, without shadows (apply_debug_view), and the button lit in the accent.
+            CHECK(drawn_view().debugMode == renderer::view_debug_mode::AMBIENT_OCCLUSION);
+            CHECK(has_flag(drawn_view().flags, renderer::view_flags::SKIP_SHADOWS));
+            CHECK(has_flag(drawn_view().flags, renderer::view_flags::KEEP_COVERAGE_ALPHA));
+            CHECK(recorded(viewport_panel::SHADED_KEY).fill == kit::colour_token::ACCENT_SOFT);
+            CHECK(recorded(viewport_panel::SHADED_KEY).line == kit::colour_token::ACCENT);
+            CHECK(recorded_text(viewport_panel::SHADED_KEY) == "Ambient occlusion");
+
+            // Back to lit: the next view is the lit scene again.
+            (void) fixture.ok("view.set_debug_view", core::json::object({{"mode", "lit"}}));
+            frame();
+            frame();
+            CHECK(drawn_view().debugMode == renderer::view_debug_mode::NONE);
+            CHECK_FALSE(has_flag(drawn_view().flags, renderer::view_flags::SKIP_SHADOWS));
+            CHECK(recorded(viewport_panel::SHADED_KEY).fill == kit::colour_token::CONTROL);
+        }
+    }
 
     TEST_CASE("viewport_panel - the editor camera is drawn every frame the panel is open and shown when visible") {
         editor_test::picture_editor fixture = {};

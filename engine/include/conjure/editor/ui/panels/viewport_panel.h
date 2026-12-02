@@ -27,22 +27,24 @@
 // camera; a camera drag goes on from its press over the picture until its release, wherever the cursor goes.
 //
 // The options strip holds the controls whose features exist: 2D (view.set_mode), Orthographic (the 3D camera's
-// projection, view.set_camera), the Grid, Bounds, Physics and Gizmos flags of the editor context (view.debug_draw), and
-// Focus (view.focus, F). Grid, Bounds and Physics are the editor's own overlays (04b 3.16.12, code sweep F519), painted
-// with the kit into this panel alone and never into the renderer's debug draw, so the Game view, no screenshot (the
-// editor camera's included) and no exported game show them: Grid draws the theme's grid and gridMajor lines behind the
-// scene (2D on the XY plane at the camera's scale step, 3D on the ground fading with the distance from the eye, an
-// orthographic eye's as a perspective one showing the same height would), Bounds each entity's world bounds (muted, a
-// selected one's in the accent), Physics each body's collision shape as the physics world builds it (in script, a
-// trigger's dashed, a convex collider's hull, a character's capsule), each only where the view may show it; while
-// either leaves shapes out (more than a frame draws) the stats chip says so in a line of its own. Over the picture: the
-// selection outline around each selected entity's screen bounds, the game camera's frame when it is orthographic with
-// its label (placed clear of the overlays), the stats chip (the play session's frame and time, the frame's CPU time,
-// the GPU time of this view's passes where a GPU timed them and the draw calls the renderer recorded for it, the
-// scene's sprites and entities), the view-axes disc (whose balls snap the 3D camera to an axis), the cursor chip (the
-// world point under the pointer, and in 2D the view's zoom: 100 % at the height view.set_mode 2d sets), the play banner
-// with the pin count while playing or paused, and the play border. With Gizmos off the transform gizmo and the game
-// camera's frame are not drawn (a gizmo drag in progress ends with its transaction); the selection outline still is.
+// projection, view.set_camera), Shaded (the mockup's menu, labelled with the Scene view's shading mode: Lit or Ambient
+// occlusion, chosen through view.set_debug_view; the picture is drawn in it, apply_debug_view), the Grid, Bounds,
+// Physics and Gizmos flags of the editor context (view.debug_draw), and Focus (view.focus, F). Grid, Bounds and Physics
+// are the editor's own overlays (04b 3.16.12, code sweep F519), painted with the kit into this panel alone and never
+// into the renderer's debug draw, so the Game view, no screenshot (the editor camera's included) and no exported game
+// show them: Grid draws the theme's grid and gridMajor lines behind the scene (2D on the XY plane at the camera's scale
+// step, 3D on the ground fading with the distance from the eye, an orthographic eye's as a perspective one showing the
+// same height would), Bounds each entity's world bounds (muted, a selected one's in the accent), Physics each body's
+// collision shape as the physics world builds it (in script, a trigger's dashed, a convex collider's hull, a
+// character's capsule), each only where the view may show it; while either leaves shapes out (more than a frame draws)
+// the stats chip says so in a line of its own. Over the picture: the selection outline around each selected entity's
+// screen bounds, the game camera's frame when it is orthographic with its label (placed clear of the overlays), the
+// stats chip (the play session's frame and time, the frame's CPU time, the GPU time of this view's passes where a GPU
+// timed them and the draw calls the renderer recorded for it, the scene's sprites and entities), the view-axes disc
+// (whose balls snap the 3D camera to an axis), the cursor chip (the world point under the pointer, and in 2D the view's
+// zoom: 100 % at the height view.set_mode 2d sets), the play banner with the pin count while playing or paused, and the
+// play border. With Gizmos off the transform gizmo and the game camera's frame are not drawn (a gizmo drag in progress
+// ends with its transaction); the selection outline still is.
 //
 // The picture is submitted in update(), before any panel draws, every frame the panel is open, also while its
 // tab is hidden behind another one: the editor camera's view is then always the first view the renderer draws
@@ -66,6 +68,10 @@ namespace conjure::editor::ui {
             static constexpr std::string_view STRIP_KEY = "options";
             static constexpr std::string_view TWO_D_KEY = "2d";
             static constexpr std::string_view ORTHOGRAPHIC_KEY = "orthographic";
+            static constexpr std::string_view SHADED_KEY = "shaded";
+            static constexpr std::string_view SHADED_MENU_KEY = "shaded_menu";
+            static constexpr std::string_view LIT_ITEM = "Lit";
+            static constexpr std::string_view AMBIENT_OCCLUSION_ITEM = "Ambient occlusion";
             static constexpr std::string_view GRID_KEY = "grid";
             static constexpr std::string_view BOUNDS_KEY = "bounds";
             static constexpr std::string_view PHYSICS_KEY = "physics";
@@ -152,8 +158,9 @@ namespace conjure::editor::ui {
             /// <summary>
             /// Runs every frame, open or not, before the panels draw. Ends a gizmo drag (and its undo
             /// transaction) when the window was not visible in the last frame: a docked tab switched away or a
-            /// closed panel cannot finish the drag itself. Queues the editor camera's picture for this frame
-            /// while the panel is open and has been laid out once.
+            /// closed panel cannot finish the drag itself. Queues the editor camera's picture for this frame, in the
+            /// editor context's shading mode (current_shading_mode), while the panel is open and has been laid out
+            /// once.
             /// </summary>
             void update(editor_context &context) override;
 
@@ -268,6 +275,7 @@ namespace conjure::editor::ui {
 
         private:
             void draw_options_strip(editor_context &context, kit::rect &strip);
+            void draw_shading_menu(editor_context &context);
             void draw_grid(editor_context &context, const kit::rect &picture);
             void draw_scene_marks(editor_context &context, const kit::rect &picture);
             void draw_editor_overlays(editor_context &context, const kit::rect &picture);

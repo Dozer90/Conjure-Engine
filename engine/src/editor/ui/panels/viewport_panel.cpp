@@ -465,6 +465,9 @@ namespace conjure::editor::ui {
         // coverage as alpha instead of the Scene view's opaque grey, which view.screenshot keeps (04_editor.md 3.15).
         renderer::render_view view = make_editor_camera_view(context.camera(), {}, !twoD);
         view.flags |= renderer::view_flags::KEEP_COVERAGE_ALPHA;
+        // In the shading the strip's Shaded menu chose (view.set_debug_view): the ambient-occlusion term alone, for
+        // tuning SSAO, or the lit scene.
+        apply_debug_view(view, context.current_shading_mode());
         mPicture->render(context.renderer(), view);
 #endif
     }
@@ -617,9 +620,8 @@ namespace conjure::editor::ui {
     }
 
     void viewport_panel::draw_options_strip(editor_context &context, kit::rect &strip) {
-        // The view-options strip (3.16.3): the view's mode and projection, a spacer, the editor's debug-draw flags, a
-        // separator and Focus. The mockup's Shaded menu has no feature behind it (the renderer draws one shading), so
-        // it is left out (3.16.12).
+        // The view-options strip (3.16.3): the view's mode, projection and shading, a spacer, the editor's debug-draw
+        // flags, a separator and Focus.
         kit::toolbar_strip options(STRIP_KEY, kit::strip_size::SUB);
         strip = options.bounds();
         const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
@@ -653,6 +655,7 @@ namespace conjure::editor::ui {
                 );
             }
         }
+        draw_shading_menu(context);
         (void) options.spacer();
 
         // The flags are the editor context's own, as view.debug_draw reports them.
@@ -684,6 +687,38 @@ namespace conjure::editor::ui {
                 support::fire_command(context, "view.focus", core::json::document::object());
             }
             (void) kit::tooltip("Frame the selection, or the whole scene without one (F)");
+        }
+    }
+
+    void viewport_panel::draw_shading_menu(editor_context &context) {
+        // The mockup's Shaded menu (3.16.3), labelled with the mode it draws in rather than the fixed word, since the
+        // label is then the state ("mockup not sacred", 3.16.12); in the accent tone while it is not the lit scene.
+        // Enabled in 2D too: there the ambient-occlusion term of flat sprites simply reads white.
+        const editor_context::shading_mode mode = context.current_shading_mode();
+        const bool occlusion = mode == editor_context::shading_mode::AMBIENT_OCCLUSION;
+        kit::button_props shaded = {};
+        shaded.label = occlusion ? AMBIENT_OCCLUSION_ITEM : LIT_ITEM;
+        shaded.emphasis = occlusion ? kit::tone::ACCENT : kit::tone::NONE;
+        shaded.height = kit::control_height::SMALL;
+        shaded.dropdown = true;
+        shaded.open = kit::is_popup_open(SHADED_MENU_KEY);
+        if (kit::button(SHADED_KEY, shaded)) {
+            // In the strip's window, at the button's id level, where the menu below is drawn.
+            kit::open_popup(SHADED_MENU_KEY);
+        }
+        (void) kit::tooltip("Shading of the Scene view: lit, or the ambient-occlusion term alone (for tuning SSAO)");
+        // Under the button (the item submitted last; the tooltip's window gives it back).
+        const kit::popup_menu menu(SHADED_MENU_KEY);
+        if (!menu.open()) {
+            return;
+        }
+        if (kit::menu_item(LIT_ITEM, {.label = LIT_ITEM, .checked = !occlusion})) {
+            const editor_context::shading_mode lit = editor_context::shading_mode::LIT;
+            support::fire_command(context, "view.set_debug_view", core::json::object({{"mode", to_string(lit)}}));
+        }
+        if (kit::menu_item(AMBIENT_OCCLUSION_ITEM, {.label = AMBIENT_OCCLUSION_ITEM, .checked = occlusion})) {
+            const editor_context::shading_mode chosen = editor_context::shading_mode::AMBIENT_OCCLUSION;
+            support::fire_command(context, "view.set_debug_view", core::json::object({{"mode", to_string(chosen)}}));
         }
     }
 

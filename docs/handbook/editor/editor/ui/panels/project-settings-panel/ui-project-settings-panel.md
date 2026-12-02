@@ -48,7 +48,12 @@ class CONJURE_API project_settings_panel final : public editor_panel
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">DEFAULTS_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"defaults"</span></code></td><td>The rendering section&#x27;s Defaults group (keyed by its member&#x27;s name; each of its groups by its project key, &quot;ssao&quot;), the context menu a Defaults row whose key is in the file opens on a right click over its value, and that menu&#x27;s one item.</td></tr>
+<tr><td>public</td><td><code class="signature">ENGINE_<wbr>DEFAULT_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"Use engine default"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">ENGINE_<wbr>DEFAULT_<wbr>MENU_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"engine_default"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">GRID_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"settings"</span></code></td><td>The keys of the panel&#x27;s kit containers (tests and automation find them in the frame record): the grid, the project&#x27;s own section (each other section is keyed by its member&#x27;s name, &quot;window&quot;) and the empty state shown without a project. A row is keyed by <code>field_pointer()</code> and its field by <code>VALUE_KEY</code> inside it.</td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Defaults<wbr>Problems</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="ui-project-settings-panel-defaults-problem.html">defaults_<wbr>problem</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Defaults<wbr>Source</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEditPointer</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEditSeen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEditsSent</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -65,6 +70,16 @@ class CONJURE_API project_settings_panel final : public editor_panel
 ## Functions
 
 ### Public
+
+#### `apply_render_default` {#function-apply-render-default}
+
+<div class="function-declaration" id="function-apply-render-default-1"><pre><code><span class="k">bool</span> apply_render_default(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    std::string_view group,
+    std::string_view field,
+    <span class="k">const</span> <a href="../../../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;value);</code></pre></div>
+
+<p>Sends <code>project.set_settings</code> with one leaf of <code>rendering.defaults</code>: <code>group</code> is the settings group&#x27;s project key (&quot;ssao&quot;), <code>field</code> the field&#x27;s reflected camelCase name (&quot;radius&quot;) and <code>value</code> its value as reflection JSON gives it (an enumerator upper case, &quot;<code>ACES_FITTED</code>&quot;), or <code>null</code> (an invalid root, a moved-from document&#x27;s, counts as <code>null</code>) for the engine default, which removes the key from the file. Exactly one <code>snake_case</code> leaf is sent (<code>renderer::render_setting_leaf_to_json</code>: {&quot;rendering&quot;: {&quot;defaults&quot;: {&quot;ssao&quot;: {&quot;radius&quot;: 2}}}}), and the command updates the live defaults, so the picture follows the edit and its undo. Nothing is sent, and <code>true</code> is returned, when the value equals the live one and the file&#x27;s defaults hold no problem at that leaf, its group or the defaults themselves, or when the value is <code>null</code> and the file has no such key (whatever problem its group or the defaults hold). False without a project, while the live defaults are not published (<code>engine_context::renderDefaults</code> <code>null</code>), for a group or field the settings do not have, in a build without the renderer (&quot;the renderer is not in this build&quot;, before any other check) and when the command refuses the value; <code><a href="#function-last-error-1">last_error</a>()</code> then says why, and a refusal shows under the row it is about.</p>
 
 #### `apply_setting` {#function-apply-setting}
 
@@ -108,7 +123,7 @@ class CONJURE_API project_settings_panel final : public editor_panel
 
 <div class="function-declaration" id="function-fields-drawn-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-u32">u32</a> fields_drawn() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Rows drawn in the last frame (editable or not, the folder&#x27;s and each layer name&#x27;s included); 0 without a project.</p>
+<p>Rows drawn in the last frame (editable or not, the folder&#x27;s, each layer name&#x27;s and each rendering Defaults field&#x27;s included; the Defaults group headers are no rows); 0 without a project.</p>
 
 #### `last_error` {#function-last-error}
 
@@ -117,6 +132,27 @@ class CONJURE_API project_settings_panel final : public editor_panel
 <p>The error of the last refused edit, &quot;&quot; after a successful one.</p>
 
 ### Private
+
+#### `draw_default_field` {#function-draw-default-field}
+
+<div class="function-declaration" id="function-draw-default-field-1"><pre><code><span class="k">void</span> draw_default_field(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../project-settings-panel.html">default_row</a> &amp;row,
+    <span class="k">const</span> <a href="../../../kit/containers/kit-property-row.html">kit::property_row</a> &amp;propertyRow);</code></pre></div>
+
+#### `draw_default_row` {#function-draw-default-row}
+
+<div class="function-declaration" id="function-draw-default-row-1"><pre><code><span class="k">void</span> draw_default_row(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../kit/containers/kit-property-section.html">kit::property_section</a> &amp;section,
+    <span class="k">const</span> <a href="../project-settings-panel.html">default_row</a> &amp;row);</code></pre></div>
+
+#### `draw_defaults_notes` {#function-draw-defaults-notes}
+
+<div class="function-declaration" id="function-draw-defaults-notes-1"><pre><code><span class="k">void</span> draw_defaults_notes(
+    <a href="../../../kit/containers/kit-property-section.html">kit::property_section</a> &amp;section,
+    std::string_view pointer,
+    <span class="k">bool</span> row);</code></pre></div>
 
 #### `draw_field` {#function-draw-field}
 
@@ -141,6 +177,13 @@ class CONJURE_API project_settings_panel final : public editor_panel
     <span class="k">const</span> <a href="../../../kit/containers/kit-property-row.html">kit::property_row</a> &amp;row,
     std::string_view text);</code></pre></div>
 
+#### `draw_render_defaults` {#function-draw-render-defaults}
+
+<div class="function-declaration" id="function-draw-render-defaults-1"><pre><code><span class="k">void</span> draw_render_defaults(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../kit/containers/kit-property-section.html">kit::property_section</a> &amp;section,
+    <span class="k">const</span> <a href="../../../../../engine/core/json/value/json-value.html">core::json::value</a> &amp;stored);</code></pre></div>
+
 #### `draw_row` {#function-draw-row}
 
 <div class="function-declaration" id="function-draw-row-1"><pre><code><span class="k">void</span> draw_row(
@@ -159,6 +202,12 @@ class CONJURE_API project_settings_panel final : public editor_panel
     std::string_view section,
     <span class="k">const</span> <a href="../../../../../engine/core/json/value/json-value.html">core::json::value</a> &amp;members);</code></pre></div>
 
+#### `draws_render_defaults` {#function-draws-render-defaults}
+
+<div class="function-declaration" id="function-draws-render-defaults-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> draws_render_defaults(
+    <span class="k">const</span> <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    std::string_view section) <span class="k">const</span>;</code></pre></div>
+
 #### `end_edit` {#function-end-edit}
 
 <div class="function-declaration" id="function-end-edit-1"><pre><code><span class="k">void</span> end_edit();</code></pre></div>
@@ -168,6 +217,18 @@ class CONJURE_API project_settings_panel final : public editor_panel
 <div class="function-declaration" id="function-hold-edit-1"><pre><code><span class="k">void</span> hold_edit(
     std::string_view pointer,
     <a href="../../../../../engine/core/json/document/json-document.html">core::json::document</a> value);</code></pre></div>
+
+#### `refresh_defaults_problems` {#function-refresh-defaults-problems}
+
+<div class="function-declaration" id="function-refresh-defaults-problems-1"><pre><code><span class="k">void</span> refresh_defaults_problems(
+    <span class="k">const</span> <a href="../../../../../engine/core/json/value/json-value.html">core::json::value</a> &amp;stored);</code></pre></div>
+
+#### `track_number_edit` {#function-track-number-edit}
+
+<div class="function-declaration" id="function-track-number-edit-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> track_number_edit(
+    <span class="k">const</span> <a href="../../../kit/widget/kit-edit-result.html">kit::edit_result</a> &amp;edit,
+    std::string_view pointer,
+    <span class="k">const</span> <a href="../../../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;value);</code></pre></div>
 
 <!-- doc-content:notes:start -->
 

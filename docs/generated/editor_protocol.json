@@ -2738,7 +2738,7 @@
         },
         {
             "name": "play.stop",
-            "summary": "Stops the simulation and restores the scene snapshot taken by play.start (guids preserved), which discards the scene edits made while playing. The file changes made while playing (on_disk commands) stay on disk and become one undo entry, 'File changes during play'; fileChanges counts them. The values pinned with play.persist are read before the restore and applied after it as one more undo entry, undoLabel; applied counts them and skipped says why the others were not.",
+            "summary": "Stops the simulation and restores the scene snapshot taken by play.start (guids preserved), which discards the scene edits made while playing. The file changes made while playing (on_disk commands) stay on disk and become one undo entry, 'File changes during play'; fileChanges counts them. The values pinned with play.persist are read before the restore and applied after it as one more undo entry, undoLabel; applied counts them and skipped says why the others were not. A script's anti-aliasing override (Rendering.AntiAliasing) ends with the session.",
             "flags": [
                 "requires_scene",
                 "playing_only",
@@ -3122,7 +3122,7 @@
         },
         {
             "name": "profiler.frame_stats",
-            "summary": "Frame timings: the latest CPU frame, the average over the last n frames, per-system ({name, phase, ms}) and per-phase milliseconds, the GPU time when the device reports it, fixed steps, renderer counters and the entity count. simulationTime and fixedStepIndex are the engine's clocks (engine_time.time and fixedStepIndex) since the engine started, which project.open restarts; they are not the play session's clocks play.state reports.",
+            "summary": "Frame timings: the latest CPU frame, the average over the last n frames, per-system ({name, phase, ms}) and per-phase milliseconds, the GPU time when the device reports it, fixed steps, renderer counters, the entity count and the managed heap figures (managed*: the latest frame's main-thread allocation, heap size and collections; 0 without a ready script host). simulationTime and fixedStepIndex are the engine's clocks (engine_time.time and fixedStepIndex) since the engine started, which project.open restarts; they are not the play session's clocks play.state reports.",
             "flags": [
                 "read_only"
             ],
@@ -3160,9 +3160,25 @@
                     "entityCount": {
                         "type": "integer"
                     },
+                    "managedAllocatedBytes": {
+                        "type": "integer",
+                        "description": "bytes the main thread allocated on the managed heap in the latest frame (exact; threads scripts start are not counted); 0 without a ready script host"
+                    },
+                    "managedHeapBytes": {
+                        "type": "integer",
+                        "description": "the managed heap size after the latest frame, in bytes; 0 without a ready script host"
+                    },
+                    "managedCollections": {
+                        "type": "integer",
+                        "description": "garbage collections of any generation in the latest frame"
+                    },
+                    "managedFullCollections": {
+                        "type": "integer",
+                        "description": "generation 2 collections in the latest frame"
+                    },
                     "renderer": {
                         "type": "object",
-                        "description": "the last frame's renderer counters, in a session with a renderer: viewsRendered, viewsSkipped, passesExecuted, drawCalls, dispatches, instancesDrawn, instancesCulled, trianglesDrawn, lightsRendered, lightsDropped and spritesDropped; viewsSkipped, lightsDropped and spritesDropped count what the frame left out, every frame, while the log warns once when that starts"
+                        "description": "the last frame's renderer counters, in a session with a renderer: viewsRendered, viewsSkipped, passesExecuted, drawCalls, dispatches, instancesDrawn, instancesCulled, trianglesDrawn, lightsRendered, lightsDropped, spritesDropped and msaaSampleCount; viewsSkipped, lightsDropped and spritesDropped count what the frame left out, every frame, while the log warns once when that starts; msaaSampleCount is the MSAA sample count the frame's views rendered with after the device's fallback, 1 when no view rendered"
                     },
                     "simulationTime": {
                         "type": "number",
@@ -3580,7 +3596,7 @@
         },
         {
             "name": "render.resolved_settings",
-            "summary": "The rendering settings a view resolves from its layers, the anti-aliasing group included, with where each group came from. camera omitted or \"editor\": the engine defaults, the project's rendering.defaults and per group the scene's winning render_settings component, the settings the Scene panel renders with (in the 2D view mode the Scene panel also skips post-processing, which postProcessDisabled does not report); \"game\" or a camera entity (guid, path or name): that camera's post_process groups on top, postProcessDisabled when the camera turns post-processing off (settings keep the configured values). sources name the layer of each group (\"project\", \"scene\" or \"camera\"; shadows and antiAliasing have no camera layer), sceneEntities the guid of the scene layer's winner per group (null when none wins or it has no guid), ambiguous whether two components share that group's top priority. The antiAliasing group is the layers' value: a script's run-time override (renderer::set_anti_aliasing) is not reflected here. Without a scene the omitted or editor camera gives the project level, any other SCENE_NOT_OPEN; NOT_AVAILABLE without the renderer or before the engine has published its rendering defaults.",
+            "summary": "The rendering settings a view resolves from its layers, the anti-aliasing group included, with where each group came from. camera omitted or \"editor\": the engine defaults, the project's rendering.defaults and per group the scene's winning render_settings component, the settings the Scene panel renders with (in the 2D view mode the Scene panel also skips post-processing, which postProcessDisabled does not report); \"game\" or a camera entity (guid, path or name): that camera's post_process groups on top, postProcessDisabled when the camera turns post-processing off (settings keep the configured values). sources name the layer of each group (\"project\", \"scene\" or \"camera\"; shadows and antiAliasing have no camera layer), sceneEntities the guid of the scene layer's winner per group (null when none wins or it has no guid), ambiguous whether two components share that group's top priority. The antiAliasing group is the layers' value: a script's run-time override (renderer::set_anti_aliasing) is not reflected here. The MSAA sample count actually in use, after a script override and the device's fallback, shows as profiler.frame_stats renderer.msaaSampleCount. Without a scene the omitted or editor camera gives the project level, any other SCENE_NOT_OPEN; NOT_AVAILABLE without the renderer or before the engine has published its rendering defaults.",
             "flags": [
                 "read_only"
             ],
@@ -4463,7 +4479,7 @@
         },
         {
             "name": "view.debug_view",
-            "summary": "The shading mode set for the Scene panel (editor state): \"lit\" or \"ambient_occlusion\" (the ambient-occlusion term alone as grey). Only view.debug_view reads it: the Scene panel does not draw with it, and a screenshot takes its own debugView (default \"lit\").",
+            "summary": "The shading mode set for the Scene panel (editor state): \"lit\" or \"ambient_occlusion\" (the ambient-occlusion term alone as grey). The Scene panel draws in it, and a screenshot takes its own debugView (default \"lit\").",
             "flags": [
                 "read_only"
             ],
@@ -4820,7 +4836,7 @@
         },
         {
             "name": "view.set_debug_view",
-            "summary": "Sets the shading mode for the Scene panel (editor state, no undo): \"lit\" or \"ambient_occlusion\" (the ambient-occlusion term alone as grey, white where nothing occludes, without shadows: for tuning SSAO). Only view.debug_view reads it: the Scene panel does not draw with it, and a screenshot takes its own debugView (default \"lit\").",
+            "summary": "Sets the shading mode for the Scene panel (editor state, no undo): \"lit\" or \"ambient_occlusion\" (the ambient-occlusion term alone as grey, white where nothing occludes, without shadows: for tuning SSAO). The Scene panel draws in it (its Shaded menu sends this command), and a screenshot takes its own debugView (default \"lit\").",
             "flags": [],
             "owner": "editor",
             "args": {
@@ -4935,5 +4951,5 @@
         "STALE_STATE",
         "INTERNAL"
     ],
-    "schemaHash": "da26b803a301d968"
+    "schemaHash": "7d74b42d3b7e4ed7"
 }

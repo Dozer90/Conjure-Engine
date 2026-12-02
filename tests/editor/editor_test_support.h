@@ -38,6 +38,17 @@ namespace conjure::editor::net {
     class socket_handle;
 }
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+namespace conjure::editor {
+    class scene_view;
+}
+
+namespace conjure::renderer {
+    class render_defaults;
+    struct render_settings;
+}
+#endif
+
 namespace editor_test {
 
     struct headless_editor_options {
@@ -45,6 +56,8 @@ namespace editor_test {
         bool withScene = true;                          // scene.new after start (needs a project)
         bool scripting = true;                          // the null-host script runtime
         bool dotnetHost = false;                        // --dotnet: the real .NET host (DOTNET_RUNTIME cases)
+        // --offscreen: a renderer on a device without a window, the null device where the build refuses a real one
+        bool offscreen = false;
         bool recordRecentProjects = false;              // record opened projects as a windowed editor does
         std::string projectName = "editor_test";
         std::string extraProjectJson = "";              // extra members of project.json
@@ -598,6 +611,66 @@ namespace editor_test {
     /// built.
     /// </summary>
     [[nodiscard]] std::filesystem::path test_scripts_assembly();
+
+    /// <summary>
+    /// Options for an editor on the real .NET host (--dotnet) with test_scripts_assembly() as the game assembly, so
+    /// its script host is ready. For [dotnet] cases, which first require testing::precondition::DOTNET_RUNTIME.
+    /// </summary>
+    [[nodiscard]] headless_editor_options dotnet_test_scripts_options();
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    /// <summary>
+    /// project.json members giving the project an anti-aliasing group with a 2x count, so the project's value differs
+    /// from the engine default and from the counts the anti-aliasing cases set as a script's override.
+    /// </summary>
+    inline constexpr std::string_view PROJECT_MSAA_2_JSON =
+      R"("rendering": {"defaults": {"anti_aliasing": {"msaa_sample_count": 2}}})";
+
+    /// <summary>
+    /// Options for an editor with a renderer (--offscreen; the null device where the build refuses a real device
+    /// without a window) over a project.json holding 'extraProjectJson'.
+    /// </summary>
+    [[nodiscard]] headless_editor_options offscreen_options(std::string_view extraProjectJson);
+
+    /// <summary>
+    /// Renders one frame with 'view' submitted through the editor camera (a headless editor draws no panel, so
+    /// nothing else renders a view), requires that a view rendered and returns profiler.frame_stats
+    /// renderer.msaaSampleCount: the sample count the frame's views used after the device's fallback.
+    /// </summary>
+    [[nodiscard]] conjure::i64 rendered_msaa_sample_count(
+      headless_editor &editor,
+      conjure::editor::scene_view &view
+    );
+
+    /// <summary>
+    /// The live project rendering defaults the renderer subsystem publishes (engine_context::renderDefaults); fails
+    /// the case when none are published.
+    /// </summary>
+    [[nodiscard]] const conjure::renderer::render_settings &live_render_defaults(headless_editor &editor);
+
+    /// <summary>
+    /// The "rendering" member of the project.json on disk, parsed as the file holds it (no legacy key moved); fails
+    /// the case when the file does not parse.
+    /// </summary>
+    [[nodiscard]] conjure::core::json::document rendering_on_disk(headless_editor &editor);
+
+    /// <summary>
+    /// Unpublishes the engine context's rendering defaults for its lifetime and publishes them again when it ends,
+    /// so a failed REQUIRE does not leave the editor without them.
+    /// </summary>
+    class unpublished_defaults {
+        private:
+            conjure::renderer::render_defaults *&mPublished;
+            conjure::renderer::render_defaults *mSaved = nullptr;
+
+        public:
+            explicit unpublished_defaults(conjure::renderer::render_defaults *&published) noexcept;
+            ~unpublished_defaults();
+
+            unpublished_defaults(const unpublished_defaults &) = delete;
+            unpublished_defaults &operator=(const unpublished_defaults &) = delete;
+    };
+#endif
 
     /// <summary>
     /// A tiny valid PNG (2x2 RGBA) for asset.import fixtures.

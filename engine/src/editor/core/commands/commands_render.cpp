@@ -305,8 +305,10 @@ namespace conjure::editor::support {
             "have no camera layer), sceneEntities the guid of the scene layer's winner per group (null when none wins "
             "or it has no guid), ambiguous whether two components share that group's top priority. The antiAliasing "
             "group is the layers' value: a script's run-time override (renderer::set_anti_aliasing) is not reflected "
-            "here. Without a scene the omitted or editor camera gives the project level, any other SCENE_NOT_OPEN; "
-            "NOT_AVAILABLE without the renderer or before the engine has published its rendering defaults.",
+            "here. The MSAA sample count actually in use, after a script override and the device's fallback, shows "
+            "as profiler.frame_stats renderer.msaaSampleCount. Without a scene the omitted or editor camera gives the "
+            "project level, any other SCENE_NOT_OPEN; NOT_AVAILABLE without the renderer or before the engine has "
+            "published its rendering defaults.",
             R"({"type":"object","properties":{"camera":{"type":"string",)"
             R"("description":"\"editor\" (default), \"game\" or a camera entity by guid, hierarchy path or name"}}})",
             R"({"type":"object","properties":{"settings":{"type":"object"},"sources":{"type":"object"},)"

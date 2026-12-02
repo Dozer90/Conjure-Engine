@@ -21,13 +21,20 @@
 #include "conjure/editor/ui/panels/project_settings_panel.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/engine/engine_config.h"
+#include "conjure/engine/engine_context.h"
 #include "conjure/engine/project.h"
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/renderer/light.h"
+    #include "conjure/renderer/render_settings.h"
+#endif
 
 #include <imgui.h>
 #include <imgui_internal.h>
 
 #include <array>
 #include <filesystem>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -37,11 +44,18 @@
 // section by section, rows and sections in sentence words with the member's place in the file in the row's tooltip,
 // every edit one project.set_settings request (validated, saved, undoable), the refused edit's error under its row and
 // the apply note, both wrapped, read-only members and lists as text, one wording for every empty section, nothing
-// without a project, and the enforcement sweep.
+// without a project, and the enforcement sweep. The rendering section's Defaults (render-settings design 5): a row per
+// reflected field of the four settings groups, one leaf per edit (apply_render_default), Use engine default, the MSAA
+// choice, FXAA subpixel only for FXAA, and the lenient-load problems under their rows or headers.
 
 using namespace conjure;
 using namespace conjure::editor;
 using namespace conjure::editor::ui;
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+using editor_test::live_render_defaults;
+using editor_test::rendering_on_disk;
+#endif
 
 namespace {
     constexpr std::array<std::string_view, 6> THEMES = {
@@ -273,6 +287,116 @@ namespace {
         REQUIRE(editor.context().project() != nullptr);
         return editor.context().project()->description();
     }
+
+    /// <summary>
+    /// The rendering Defaults rows the last frame drew.
+    /// </summary>
+    [[nodiscard]] usize default_rows_drawn() {
+        usize rows = 0;
+        for (const kit::record_item &item : record().items()) {
+            const bool row = item.kind == kit::widget_kind::PROPERTY_ROW;
+            if (row && record().key_of(item).starts_with("/rendering/defaults/")) {
+                ++rows;
+            }
+        }
+        return rows;
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    /// <summary>
+    /// The record index of the property group keyed 'key' (the rendering Defaults' "defaults" or a group's "ssao");
+    /// REQUIREd to be drawn.
+    /// </summary>
+    [[nodiscard]] usize group_index(std::string_view key) {
+        const std::span<const kit::record_item> items = record().items();
+        for (usize index = 0; index < items.size(); ++index) {
+            if (items[index].kind == kit::widget_kind::PROPERTY_GROUP && record().key_of(items[index]) == key) {
+                return index;
+            }
+        }
+        FAIL("no group " << key);
+        return 0;
+    }
+
+    /// <summary>
+    /// The key of a rendering Defaults row: "/rendering/defaults/<group>/<key>" (the key as project.json spells it).
+    /// </summary>
+    [[nodiscard]] std::string default_row(std::string_view group, std::string_view key) {
+        return project_settings_panel::field_pointer("rendering/defaults", std::string(group) + "/" + std::string(key));
+    }
+
+    /// <summary>
+    /// The texts of the list rows the last frame drew (an open choice's options), in their order.
+    /// </summary>
+    [[nodiscard]] std::vector<std::string> list_rows() {
+        std::vector<std::string> rows = {};
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kit::widget_kind::LIST_ROW) {
+                rows.emplace_back(record().text_of(item));
+            }
+        }
+        return rows;
+    }
+
+    /// <summary>
+    /// Opens the choice of the row keyed 'pointer' and picks its option 'option': the choice sends at once.
+    /// </summary>
+    void choose(
+      editor_test::headless_editor &editor,
+      project_settings_panel &panel,
+      imgui_frame_scope &scope,
+      std::string_view pointer,
+      std::string_view option
+    ) {
+        const kit::record_item *choice = field_in(pointer);
+        REQUIRE_MESSAGE(choice != nullptr, pointer);
+        REQUIRE(choice->kind == kit::widget_kind::DROPDOWN);
+        ImGui::ActivateItemByID(choice->id);
+        frames(editor, panel, scope, 2);
+        const kit::record_item *row = nullptr;
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kit::widget_kind::LIST_ROW && record().text_of(item) == option) {
+                row = &item;
+            }
+        }
+        REQUIRE_MESSAGE(row != nullptr, option);
+        ImGui::ActivateItemByID(row->id);
+        frames(editor, panel, scope, 2);
+    }
+
+    /// <summary>
+    /// Escape pressed for a frame and let go: an open choice closes without picking, then two frames settle it.
+    /// </summary>
+    void press_escape(editor_test::headless_editor &editor, project_settings_panel &panel, imgui_frame_scope &scope) {
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+        draw_pinned(editor, panel, scope);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+        frames(editor, panel, scope, 2);
+    }
+
+    /// <summary>
+    /// A right click over the value of the row keyed 'pointer': the pointer there for a frame, the right button down
+    /// for one and up for one, then a frame for the menu it opens; the pointer leaves after.
+    /// </summary>
+    void right_click_value(
+      editor_test::headless_editor &editor,
+      project_settings_panel &panel,
+      imgui_frame_scope &scope,
+      std::string_view pointer
+    ) {
+        const kit::record_item *field = field_in(pointer);
+        REQUIRE_MESSAGE(field != nullptr, pointer);
+        const math::vec2 at = field->bounds.centre();
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddMousePosEvent(at.x, at.y);
+        draw_pinned(editor, panel, scope);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        draw_pinned(editor, panel, scope);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        frames(editor, panel, scope, 2);
+        io.AddMousePosEvent(-1000.0f, -1000.0f);
+    }
+#endif
 }
 
 TEST_SUITE("editor/ui/panels/project_settings_panel") {
@@ -319,9 +443,18 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         usize sections = 1;
         const core::json::document file = editor.context().project()->to_json();
         for (const auto [key, item] : file.root().members()) {
-            (void) key;
             expected += item.is_object() ? item.size() : (item.is_array() ? item.size() : 1);
             sections += item.is_object() || item.is_array() ? 1u : 0u;
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            // The rendering defaults are no member row: their Defaults group draws a row per reflected field (26
+            // with the engine's defaults, the FXAA subpixel hidden while the post filter is none).
+            if (key == "rendering") {
+                expected -= item.contains(project_settings_panel::DEFAULTS_KEY) ? 1u : 0u;
+                expected += 26;
+            }
+#else
+            (void) key;
+#endif
         }
         CHECK(panel.fields_drawn() == expected);
         CHECK(record().count(kit::widget_kind::SECTION) == sections);
@@ -433,16 +566,21 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         const kit::record_item *widthField = field_in("/window/width");
         REQUIRE(widthField != nullptr);
         CHECK(widthField->bounds.width() >= kit::PROPERTY_VALUES_WIDTH);
-        // Only a label the slot cannot hold wraps: a row is taller than a line exactly when its label is wider.
+        // Only a label the slot cannot hold wraps: a row is taller than a line exactly when its label is wider. A row
+        // inside groups (the rendering Defaults' rows, two groups deep) has its label indented by a chevron and its gap
+        // per group, so its slot is that much narrower.
         const f32 slot = widthField->bounds.min.x - tokens.px(kit::metric::GAP_ROW) -
           (width.bounds.min.x + tokens.px(kit::metric::DOT) + tokens.px(kit::metric::GAP_ROW));
+        const f32 groupIndent = tokens.px(kit::metric::ICON_TINY) + tokens.px(kit::metric::GAP_ICON_TEXT);
         CHECK(metrics.measure(kit::type_role::BODY, "Max frame delta seconds").x > slot);
         for (const kit::record_item &item : record().items()) {
             if (item.kind != kit::widget_kind::PROPERTY_ROW || record().text_of(item).empty()) {
                 continue;
             }
             CAPTURE(record().text_of(item));
-            const bool fits = metrics.measure(kit::type_role::BODY, record().text_of(item)).x <= slot;
+            const bool nested = record().key_of(item).starts_with("/rendering/defaults/");
+            const f32 rowSlot = nested ? slot - 2.0f * groupIndent : slot;
+            const bool fits = metrics.measure(kit::type_role::BODY, record().text_of(item)).x <= rowSlot;
             CHECK((item.bounds.height() > line + 0.5f) == !fits);
         }
     }
@@ -1028,5 +1166,624 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
             const std::string bare = shown(section, key);
             CHECK(bare.find_first_not_of("0123456789.-") == std::string::npos);
         }
+    }
+}
+
+TEST_SUITE("editor/ui/panels/project_settings_panel") {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+
+    TEST_CASE("project_settings_panel - the rendering section's Defaults rows exist for every reflected field with no "
+      "key in the file (26 drawn, FXAA subpixel hidden while post is none)") {
+        editor_test::headless_editor editor = {};
+        REQUIRE_FALSE(description(editor).renderingSection.root().contains("defaults"));
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        // The Defaults group after the engine keys, holding the four groups in the renderer's order, all open.
+        const usize defaults = group_index(project_settings_panel::DEFAULTS_KEY);
+        CHECK(record().text_of(record().items()[defaults]) == "Defaults");
+        CHECK(defaults > row_index("/rendering/gpu_validation"));
+        constexpr std::array<std::pair<std::string_view, std::string_view>, 4> GROUPS = {{
+            {"post_process", "Post process"},
+            {"shadows", "Shadows"},
+            {"ssao", "Ambient occlusion"},
+            {"anti_aliasing", "Anti-aliasing"},
+        }};
+        usize previous = defaults;
+        for (const auto &[key, title] : GROUPS) {
+            CAPTURE(key);
+            const usize group = group_index(key);
+            CHECK(record().text_of(record().items()[group]) == title);
+            CHECK(group > previous);
+            previous = group;
+        }
+        // Every reflected field but the FXAA subpixel (post is none): 12 + 8 + 4 + 2 rows, each counted as drawn.
+        CHECK(default_rows_drawn() == 26);
+        CHECK_FALSE(has_row(default_row("anti_aliasing", "fxaa_subpixel")));
+        CHECK_FALSE(has_row("/rendering/defaults"));
+        // Labels in sentence words with the rendering acronyms; values from the live defaults, by field kind.
+        const auto label_of = [](std::string_view pointer) {
+            return std::string(record().text_of(record().items()[row_index(pointer)]));
+        };
+        CHECK(label_of(default_row("post_process", "manual_ev100")) == "Manual EV100");
+        CHECK(label_of(default_row("anti_aliasing", "msaa_sample_count")) == "MSAA sample count");
+        CHECK(label_of(default_row("anti_aliasing", "post")) == "Post");
+        CHECK(label_of(default_row("shadows", "pcf_radius_texels")) == "PCF radius texels");
+        CHECK(label_of(default_row("ssao", "radius")) == "Radius");
+        const auto value_of = [](std::string_view pointer, kit::widget_kind kind) {
+            const kit::record_item *field = field_in(pointer);
+            REQUIRE_MESSAGE(field != nullptr, pointer);
+            CHECK(field->kind == kind);
+            return std::string(record().text_of(*field));
+        };
+        CHECK(value_of(default_row("post_process", "bloom_intensity"), kit::widget_kind::NUMBER_FIELD) == "0.04");
+        CHECK(value_of(default_row("post_process", "tonemap"), kit::widget_kind::DROPDOWN) == "ACES fitted");
+        CHECK(value_of(default_row("shadows", "cascade_count"), kit::widget_kind::NUMBER_FIELD) == "4");
+        CHECK(value_of(default_row("shadows", "default_filter"), kit::widget_kind::DROPDOWN) == "PCF");
+        CHECK(value_of(default_row("anti_aliasing", "msaa_sample_count"), kit::widget_kind::DROPDOWN) == "Off");
+        CHECK(value_of(default_row("anti_aliasing", "post"), kit::widget_kind::DROPDOWN) == "None");
+        CHECK(field_in(default_row("ssao", "enabled"))->kind == kit::widget_kind::CHECKBOX);
+        CHECK(panel.edits_sent() == 0);
+        // The tooltip, over the row's value as over its label: the field's own, its key in the file and, with no key
+        // there, the engine's default.
+        const auto hover = [&](std::string_view pointer) {
+            const kit::record_item *field = field_in(pointer);
+            REQUIRE(field != nullptr);
+            scope.set_mouse(field->bounds.centre(), false);
+            frames(editor, panel, scope, 40);
+        };
+        hover(default_row("post_process", "bloom_intensity"));
+        CHECK(label_holds("Unitless share of the bloom in the image\n"
+                          "rendering.defaults.post_process.bloom_intensity in project.json (engine default 0.04)"));
+        hover(default_row("post_process", "tonemap"));
+        CHECK(label_holds("rendering.defaults.post_process.tonemap in project.json (engine default aces_fitted)"));
+    }
+
+    TEST_CASE("project_settings_panel - apply_render_default sends one snake_case leaf and the live defaults follow") {
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        const renderer::render_settings engineDefaults = {};
+        const usize undoBefore = editor.context().undo().size();
+
+        // A number: one leaf, saved, live, undoable.
+        CHECK(panel.apply_render_default(
+          editor.context(),
+          "post_process",
+          "bloomIntensity",
+          core::json::init_value(0.2).to_document()
+        ));
+        CHECK(panel.edits_sent() == 1);
+        CHECK(panel.last_error().empty());
+        CHECK(static_cast<f64>(live_render_defaults(editor).postProcess.bloomIntensity) == doctest::Approx(0.2));
+        CHECK(editor.context().undo().size() == undoBefore + 1);
+        {
+            const core::json::document rendering = rendering_on_disk(editor);
+            const core::json::value defaults = rendering.root()["defaults"];
+            REQUIRE(defaults.is_object());
+            CHECK(defaults.size() == 1);
+            CHECK(defaults["post_process"].size() == 1);
+            CHECK(defaults["post_process"]["bloom_intensity"].as_f64() == doctest::Approx(0.2));
+        }
+
+        // An enumerator as reflection names it is written lower case, beside the first leaf.
+        CHECK(panel.apply_render_default(
+          editor.context(),
+          "post_process",
+          "tonemap",
+          core::json::init_value("AGX").to_document()
+        ));
+        CHECK(live_render_defaults(editor).postProcess.tonemap == renderer::tonemap_operator::AGX);
+        CHECK(rendering_on_disk(editor).root()["defaults"]["post_process"]["tonemap"].as_string() == "agx");
+        CHECK(rendering_on_disk(editor).root()["defaults"]["post_process"].size() == 2);
+        CHECK(panel.edits_sent() == 2);
+
+        // Nothing to send: the live value again (an enumerator in any case), or the engine default of a key the file
+        // does not have.
+        CHECK(panel.apply_render_default(
+          editor.context(),
+          "post_process",
+          "tonemap",
+          core::json::init_value("agx").to_document()
+        ));
+        CHECK(panel.apply_render_default(
+          editor.context(),
+          "post_process",
+          "bloomIntensity",
+          core::json::init_value(0.2).to_document()
+        ));
+        CHECK(panel.apply_render_default(
+          editor.context(),
+          "ssao",
+          "radius",
+          core::json::init_value(nullptr).to_document()
+        ));
+        CHECK(panel.edits_sent() == 2);
+        CHECK(editor.context().undo().size() == undoBefore + 2);
+
+        // Undo puts the file and the live defaults back, one edit at a time.
+        (void) editor.ok("history.undo");
+        CHECK(live_render_defaults(editor).postProcess.tonemap == engineDefaults.postProcess.tonemap);
+        CHECK_FALSE(rendering_on_disk(editor).root()["defaults"]["post_process"].contains("tonemap"));
+        (void) editor.ok("history.undo");
+        CHECK(live_render_defaults(editor) == engineDefaults);
+    }
+
+    TEST_CASE("project_settings_panel - apply_render_default refuses what the defaults cannot take and says why") {
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        const renderer::render_settings engineDefaults = {};
+        const usize undoBefore = editor.context().undo().size();
+        SUBCASE("a value the strict check refuses: the error names the row, nothing changes") {
+            CHECK_FALSE(panel.apply_render_default(
+              editor.context(),
+              "ssao",
+              "radius",
+              core::json::init_value(99.0).to_document()
+            ));
+            CHECK(panel.edits_sent() == 1);
+            CHECK(panel.last_error().starts_with("/rendering/defaults/ssao/radius: "));
+            CHECK(panel.last_error().find("INVALID_ARGS") != std::string::npos);
+            CHECK(panel.last_error().find("rendering/defaults/ssao/radius") != std::string::npos);
+        }
+        SUBCASE("a group the settings do not have") {
+            CHECK_FALSE(panel.apply_render_default(
+              editor.context(),
+              "teapot",
+              "radius",
+              core::json::init_value(1.0).to_document()
+            ));
+            CHECK(panel.edits_sent() == 0);
+            CHECK(panel.last_error() == "rendering.defaults has no field teapot.radius");
+        }
+        SUBCASE("a field its group does not have, or a snake_case key instead of the field's name") {
+            for (const std::string_view field : {"teapot", "bloom_intensity", ""}) {
+                CAPTURE(field);
+                CHECK_FALSE(panel.apply_render_default(
+                  editor.context(),
+                  "post_process",
+                  field,
+                  core::json::init_value(1.0).to_document()
+                ));
+                CHECK(panel.last_error().starts_with("rendering.defaults has no field post_process."));
+            }
+            CHECK(panel.edits_sent() == 0);
+        }
+        SUBCASE("a value of the wrong type") {
+            CHECK_FALSE(panel.apply_render_default(
+              editor.context(),
+              "shadows",
+              "enabled",
+              core::json::init_value("yes").to_document()
+            ));
+            CHECK(panel.last_error().starts_with("/rendering/defaults/shadows/enabled: "));
+        }
+        CHECK(live_render_defaults(editor) == engineDefaults);
+        CHECK(editor.context().undo().size() == undoBefore);
+        CHECK_FALSE(rendering_on_disk(editor).root().contains("defaults"));
+        // The next good edit clears the error.
+        CHECK(panel.apply_render_default(
+          editor.context(),
+          "ssao",
+          "enabled",
+          core::json::init_value(false).to_document()
+        ));
+        CHECK(panel.last_error().empty());
+    }
+
+    TEST_CASE("project_settings_panel - without published live defaults the rendering section has no Defaults rows "
+      "and apply_render_default refuses") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("rendering": {"defaults": {"ssao": {"radius": 2}}})";
+        editor_test::headless_editor editor(options);
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        renderer::render_defaults *&published = editor.context().engine_context().renderDefaults;
+        REQUIRE(published != nullptr);
+        {
+            const editor_test::unpublished_defaults unpublished(published);
+            frames(editor, panel, scope, 2);
+            // As before the rows existed: the file's defaults are a read-only object, and no group is drawn.
+            CHECK(has_row("/rendering/defaults"));
+            CHECK(field_in("/rendering/defaults") == nullptr);
+            CHECK(default_rows_drawn() == 0);
+            CHECK(record().find(project_settings_panel::DEFAULTS_KEY) == nullptr);
+            CHECK_FALSE(panel.apply_render_default(
+              editor.context(),
+              "ssao",
+              "radius",
+              core::json::init_value(3.0).to_document()
+            ));
+            CHECK(panel.last_error() == "the live rendering defaults are not published");
+            CHECK(panel.edits_sent() == 0);
+        }
+        frames(editor, panel, scope, 2);
+        CHECK(default_rows_drawn() == 26);
+        CHECK_FALSE(has_row("/rendering/defaults"));
+    }
+
+    TEST_CASE("project_settings_panel - a Defaults number sends one edit when committed") {
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const usize undoBefore = editor.context().undo().size();
+        const auto field_of = [](std::string_view group, std::string_view key) {
+            const kit::record_item *field = field_in(default_row(group, key));
+            REQUIRE(field != nullptr);
+            CHECK(field->kind == kit::widget_kind::NUMBER_FIELD);
+            return field->id;
+        };
+        SUBCASE("a float typed: the file holds the number the field showed") {
+            type_into(editor, panel, scope, field_of("post_process", "bloom_intensity"), "0.06");
+            CHECK(live_render_defaults(editor).postProcess.bloomIntensity == 0.06f);
+            CHECK(panel.edits_sent() == 1);
+            CHECK(editor.context().undo().size() == undoBefore + 1);
+            CHECK(rendering_on_disk(editor).root()["defaults"]["post_process"]["bloom_intensity"].as_f64() == 0.06);
+            CHECK(record().text_of(*field_in(default_row("post_process", "bloom_intensity"))) == "0.06");
+        }
+        SUBCASE("a whole number typed") {
+            type_into(editor, panel, scope, field_of("shadows", "cascade_count"), "2");
+            CHECK(live_render_defaults(editor).shadows.cascadeCount == 2);
+            CHECK(rendering_on_disk(editor).root()["defaults"]["shadows"]["cascade_count"].as_u64() == 2);
+            CHECK(panel.edits_sent() == 1);
+        }
+        SUBCASE("a number is held inside its range") {
+            type_into(editor, panel, scope, field_of("ssao", "radius"), "50");
+            const f64 radius = static_cast<f64>(live_render_defaults(editor).ssao.radius);
+            CHECK(radius == doctest::Approx(static_cast<f64>(renderer::MAX_SSAO_RADIUS)));
+            CHECK(panel.last_error().empty());
+        }
+        SUBCASE("the value in effect typed again sends nothing") {
+            type_into(editor, panel, scope, field_of("ssao", "radius"), "1");
+            CHECK(panel.edits_sent() == 0);
+            CHECK(editor.context().undo().size() == undoBefore);
+        }
+        SUBCASE("a drag shows its value live and sends one edit when let go") {
+            const f32 radius = live_render_defaults(editor).ssao.radius;
+            const kit::rect bounds = field_in(default_row("ssao", "radius"))->bounds;
+            const math::vec2 start(bounds.min.x + 20.0f, bounds.centre().y);
+            scope.set_mouse(start, false);
+            draw_pinned(editor, panel, scope);
+            scope.set_mouse(start, true);
+            draw_pinned(editor, panel, scope);
+            for (int step = 1; step <= 4; ++step) {
+                CAPTURE(step);
+                scope.set_mouse(start + math::vec2(10.0f * static_cast<f32>(step), 0.0f), true);
+                draw_pinned(editor, panel, scope);
+            }
+            CHECK(panel.edits_sent() == 0);
+            CHECK(live_render_defaults(editor).ssao.radius == radius);
+            CHECK(record().text_of(*field_in(default_row("ssao", "radius"))) != "1");
+            scope.set_mouse(start + math::vec2(40.0f, 0.0f), false);
+            frames(editor, panel, scope, 2);
+            CHECK(panel.edits_sent() == 1);
+            CHECK(live_render_defaults(editor).ssao.radius > radius);
+            CHECK(editor.context().undo().size() == undoBefore + 1);
+        }
+    }
+
+    TEST_CASE("project_settings_panel - Use engine default is offered only for a key in the file and removes it") {
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        const renderer::render_settings engineDefaults = {};
+        frames(editor, panel, scope, 2);
+        const std::string radius = default_row("ssao", "radius");
+        // Resting on the value: whether the tooltip names the key in the file, and whether it names the engine's
+        // default. The pointer leaves after.
+        const auto hover = [&]() {
+            const kit::record_item *field = field_in(radius);
+            REQUIRE(field != nullptr);
+            scope.set_mouse(field->bounds.centre(), false);
+            frames(editor, panel, scope, 40);
+            const std::pair<bool, bool> seen(
+              label_holds("rendering.defaults.ssao.radius in project.json"),
+              label_holds("(engine default ")
+            );
+            scope.set_mouse(math::vec2(-1000.0f, -1000.0f), false);
+            frames(editor, panel, scope, 2);
+            return seen;
+        };
+        // No key in the file: the tooltip names the engine's default, and a right click opens nothing.
+        CHECK(hover() == std::pair<bool, bool>(true, true));
+        right_click_value(editor, panel, scope, radius);
+        CHECK(record().find(project_settings_panel::ENGINE_DEFAULT_ITEM) == nullptr);
+
+        const core::json::document tuned = core::json::init_value(2.5).to_document();
+        REQUIRE(panel.apply_render_default(editor.context(), "ssao", "radius", tuned));
+        frames(editor, panel, scope, 2);
+        // The key in the file: the tooltip names it alone, as the value shown is the file's.
+        CHECK(hover() == std::pair<bool, bool>(true, false));
+        const usize undoBefore = editor.context().undo().size();
+        right_click_value(editor, panel, scope, radius);
+        const kit::record_item *item = record().find(project_settings_panel::ENGINE_DEFAULT_ITEM);
+        REQUIRE(item != nullptr);
+        CHECK(item->kind == kit::widget_kind::MENU_ITEM);
+        CHECK(record().text_of(*item) == "Use engine default");
+        // The menu's one item: the key leaves the file, the engine's default is live again, one undo entry.
+        ImGui::ActivateItemByID(item->id);
+        frames(editor, panel, scope, 2);
+        CHECK(live_render_defaults(editor).ssao.radius == engineDefaults.ssao.radius);
+        CHECK_FALSE(rendering_on_disk(editor).root()["defaults"]["ssao"].contains("radius"));
+        CHECK(editor.context().undo().size() == undoBefore + 1);
+        CHECK(record().find(project_settings_panel::ENGINE_DEFAULT_ITEM) == nullptr);
+        CHECK(record().text_of(*field_in(radius)) == "1");
+        // Undone, the tuned value is back.
+        (void) editor.ok("history.undo");
+        CHECK(static_cast<f64>(live_render_defaults(editor).ssao.radius) == doctest::Approx(2.5));
+        // apply_render_default with null is what the item sends; a key the file lacks sends nothing.
+        const core::json::document engineDefault = core::json::init_value(nullptr).to_document();
+        CHECK(panel.apply_render_default(editor.context(), "ssao", "radius", engineDefault));
+        CHECK(live_render_defaults(editor).ssao.radius == engineDefaults.ssao.radius);
+        const u32 sent = panel.edits_sent();
+        CHECK(panel.apply_render_default(editor.context(), "ssao", "radius", engineDefault));
+        CHECK(panel.edits_sent() == sent);
+    }
+
+    TEST_CASE("project_settings_panel - a lenient-load problem shows under its row") {
+        editor_test::headless_editor_options options = {};
+        SUBCASE("a leaf out of range: under its row, until an edit replaces it") {
+            options.extraProjectJson = R"("rendering": {"defaults": {"ssao": {"radius": 99}}})";
+            editor_test::headless_editor editor(options);
+            editor.log().allow_errors();
+            project_settings_panel panel = {};
+            imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+            editor_test::ui_kit uiKit;
+            frames(editor, panel, scope, 2);
+            const std::string radius = default_row("ssao", "radius");
+            const std::vector<kit::record_item> note = note_lines(row_index(radius), kit::colour_token::ERR);
+            REQUIRE_FALSE(note.empty());
+            CHECK(joined(note).starts_with("/rendering/defaults/ssao/radius: "));
+            CHECK(note_lines(row_index(default_row("ssao", "intensity")), kit::colour_token::ERR).empty());
+            CHECK(note_lines(group_index("ssao"), kit::colour_token::ERR).empty());
+            // The row shows the value in effect, the engine's default.
+            CHECK(record().text_of(*field_in(radius)) == "1");
+            // A refused edit's error wins on its own row.
+            CHECK_FALSE(panel.apply_render_default(
+              editor.context(),
+              "ssao",
+              "radius",
+              core::json::init_value(50.0).to_document()
+            ));
+            frames(editor, panel, scope, 2);
+            CHECK(joined(note_lines(row_index(radius), kit::colour_token::ERR)) == panel.last_error());
+            // The value in effect is sent all the same over a problem, replacing it: the note goes.
+            const core::json::document inEffect = core::json::init_value(1.0).to_document();
+            CHECK(panel.apply_render_default(editor.context(), "ssao", "radius", inEffect));
+            CHECK(panel.edits_sent() == 2);
+            frames(editor, panel, scope, 2);
+            CHECK(note_lines(row_index(radius), kit::colour_token::ERR).empty());
+            CHECK(rendering_on_disk(editor).root()["defaults"]["ssao"]["radius"].as_f64() == 1.0);
+        }
+        SUBCASE("a group that is not an object: under the group's header") {
+            options.extraProjectJson = R"("rendering": {"defaults": {"ssao": 5}})";
+            editor_test::headless_editor editor(options);
+            editor.log().allow_errors();
+            project_settings_panel panel = {};
+            imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+            editor_test::ui_kit uiKit;
+            frames(editor, panel, scope, 2);
+            const std::vector<kit::record_item> note = note_lines(group_index("ssao"), kit::colour_token::ERR);
+            REQUIRE_FALSE(note.empty());
+            CHECK(joined(note).starts_with("/rendering/defaults/ssao: "));
+            CHECK(note.front().bounds.min.y >= record().items()[group_index("ssao")].bounds.max.y);
+            CHECK(default_rows_drawn() == 26);
+            CHECK(note_lines(group_index(project_settings_panel::DEFAULTS_KEY), kit::colour_token::ERR).empty());
+            // The value in effect is sent all the same over a problem of its group, replacing the group: the note goes.
+            CHECK(panel.apply_render_default(
+              editor.context(),
+              "ssao",
+              "radius",
+              core::json::init_value(1.0).to_document()
+            ));
+            CHECK(panel.edits_sent() == 1);
+            frames(editor, panel, scope, 2);
+            CHECK(note_lines(group_index("ssao"), kit::colour_token::ERR).empty());
+            CHECK(rendering_on_disk(editor).root()["defaults"]["ssao"].is_object());
+        }
+        SUBCASE("defaults that are not an object: under the Defaults header") {
+            options.extraProjectJson = R"("rendering": {"defaults": 7})";
+            editor_test::headless_editor editor(options);
+            editor.log().allow_errors();
+            project_settings_panel panel = {};
+            imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+            editor_test::ui_kit uiKit;
+            frames(editor, panel, scope, 2);
+            const std::vector<kit::record_item> note =
+              note_lines(group_index(project_settings_panel::DEFAULTS_KEY), kit::colour_token::ERR);
+            REQUIRE_FALSE(note.empty());
+            CHECK(joined(note).starts_with("/rendering/defaults: "));
+            CHECK_FALSE(has_row("/rendering/defaults"));
+            CHECK(default_rows_drawn() == 26);
+            // The value in effect is sent all the same over a problem of the defaults, replacing them: the note goes.
+            CHECK(panel.apply_render_default(
+              editor.context(),
+              "ssao",
+              "radius",
+              core::json::init_value(1.0).to_document()
+            ));
+            CHECK(panel.edits_sent() == 1);
+            frames(editor, panel, scope, 2);
+            CHECK(note_lines(group_index(project_settings_panel::DEFAULTS_KEY), kit::colour_token::ERR).empty());
+            CHECK(rendering_on_disk(editor).root()["defaults"].is_object());
+        }
+    }
+
+    TEST_CASE("project_settings_panel - the Anti-aliasing defaults group draws MSAA as Off, 2x, 4x and 8x and one "
+      "choice sends one msaa_sample_count leaf") {
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const std::string msaa = default_row("anti_aliasing", "msaa_sample_count");
+        REQUIRE(field_in(msaa) != nullptr);
+        CHECK(field_in(msaa)->kind == kit::widget_kind::DROPDOWN);
+        CHECK(record().text_of(*field_in(msaa)) == "Off");
+        // Opened, every count is offered and none is disabled; opening sends nothing.
+        ImGui::ActivateItemByID(field_in(msaa)->id);
+        frames(editor, panel, scope, 2);
+        CHECK(list_rows() == std::vector<std::string>{"Off", "2x", "4x", "8x"});
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kit::widget_kind::LIST_ROW) {
+                CAPTURE(record().text_of(item));
+                CHECK_FALSE(item.has(kit::item_state_flags::DISABLED));
+            }
+        }
+        CHECK(panel.edits_sent() == 0);
+        press_escape(editor, panel, scope);
+
+        const usize undoBefore = editor.context().undo().size();
+        choose(editor, panel, scope, msaa, "4x");
+        CHECK(panel.edits_sent() == 1);
+        CHECK(live_render_defaults(editor).antiAliasing.msaaSampleCount == 4);
+        CHECK(editor.context().undo().size() == undoBefore + 1);
+        {
+            const core::json::document rendering = rendering_on_disk(editor);
+            const core::json::value defaults = rendering.root()["defaults"];
+            CHECK(defaults.size() == 1);
+            CHECK(defaults["anti_aliasing"].size() == 1);
+            CHECK(defaults["anti_aliasing"]["msaa_sample_count"].as_u64() == 4);
+        }
+        CHECK(record().text_of(*field_in(msaa)) == "4x");
+        // Undo: back to 1, and the key leaves the file.
+        (void) editor.ok("history.undo");
+        frames(editor, panel, scope, 2);
+        CHECK(live_render_defaults(editor).antiAliasing.msaaSampleCount == 1);
+        CHECK_FALSE(rendering_on_disk(editor).root()["defaults"]["anti_aliasing"].contains("msaa_sample_count"));
+        CHECK(record().text_of(*field_in(msaa)) == "Off");
+        // Choosing the count in effect sends nothing.
+        choose(editor, panel, scope, msaa, "Off");
+        CHECK(panel.edits_sent() == 1);
+    }
+
+    TEST_CASE("project_settings_panel - the default filter never offers Default") {
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const std::string filter = default_row("shadows", "default_filter");
+        REQUIRE(field_in(filter) != nullptr);
+        ImGui::ActivateItemByID(field_in(filter)->id);
+        frames(editor, panel, scope, 2);
+        // The shadows' own filter cannot be "the shadows' filter": read_render_settings refuses DEFAULT.
+        CHECK(list_rows() == std::vector<std::string>{"Hard", "PCF", "PCSS"});
+        press_escape(editor, panel, scope);
+        choose(editor, panel, scope, filter, "PCSS");
+        CHECK(live_render_defaults(editor).shadows.defaultFilter == renderer::shadow_filter::PCSS);
+        CHECK(rendering_on_disk(editor).root()["defaults"]["shadows"]["default_filter"].as_string() == "pcss");
+        // Sent by a tool, DEFAULT is refused as the strict check refuses it.
+        CHECK_FALSE(panel.apply_render_default(
+          editor.context(),
+          "shadows",
+          "defaultFilter",
+          core::json::init_value("DEFAULT").to_document()
+        ));
+        CHECK(live_render_defaults(editor).shadows.defaultFilter == renderer::shadow_filter::PCSS);
+    }
+
+    TEST_CASE("project_settings_panel - FXAA subpixel is drawn only while the post filter is FXAA or the file holds "
+      "its key") {
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const std::string subpixel = default_row("anti_aliasing", "fxaa_subpixel");
+        CHECK_FALSE(has_row(subpixel));
+        // FXAA chosen through the panel: the row shows, a number in [0, 1].
+        choose(editor, panel, scope, default_row("anti_aliasing", "post"), "FXAA");
+        CHECK(live_render_defaults(editor).antiAliasing.post == renderer::post_anti_aliasing::FXAA);
+        CHECK(rendering_on_disk(editor).root()["defaults"]["anti_aliasing"]["post"].as_string() == "fxaa");
+        REQUIRE(has_row(subpixel));
+        CHECK(record().text_of(record().items()[row_index(subpixel)]) == "FXAA subpixel");
+        CHECK(field_in(subpixel)->kind == kit::widget_kind::NUMBER_FIELD);
+        CHECK(record().text_of(*field_in(subpixel)) == "0.75");
+        CHECK(default_rows_drawn() == 27);
+        // Back to none: hidden again.
+        choose(editor, panel, scope, default_row("anti_aliasing", "post"), "None");
+        CHECK_FALSE(has_row(subpixel));
+        // A key in the file shows it whatever the filter, so it can be reset.
+        REQUIRE(panel.apply_render_default(
+          editor.context(),
+          "anti_aliasing",
+          "fxaaSubpixel",
+          core::json::init_value(0.5).to_document()
+        ));
+        frames(editor, panel, scope, 2);
+        CHECK(live_render_defaults(editor).antiAliasing.post == renderer::post_anti_aliasing::NONE);
+        REQUIRE(has_row(subpixel));
+        CHECK(record().text_of(*field_in(subpixel)) == "0.5");
+    }
+
+    TEST_CASE("regression - anti-aliasing design 2.5 a project holding the legacy rendering.anti_aliasing shows it "
+      "under Defaults and no read-only anti_aliasing row") {
+        // A project saved before anti-aliasing joined the defaults holds rendering.anti_aliasing; the project moves it
+        // into rendering.defaults, where it was a read-only object row instead of the Defaults rows.
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("rendering": {"anti_aliasing": {"msaa": 4}})";
+        editor_test::headless_editor editor(options);
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        CHECK_FALSE(has_row("/rendering/anti_aliasing"));
+        CHECK_FALSE(has_row("/rendering/defaults"));
+        const std::string msaa = default_row("anti_aliasing", "msaa_sample_count");
+        REQUIRE(field_in(msaa) != nullptr);
+        CHECK(record().text_of(*field_in(msaa)) == "4x");
+        CHECK(live_render_defaults(editor).antiAliasing.msaaSampleCount == 4);
+        CHECK(default_rows_drawn() == 26);
+        // In the file: it can go back to the engine default.
+        right_click_value(editor, panel, scope, msaa);
+        CHECK(record().find(project_settings_panel::ENGINE_DEFAULT_ITEM) != nullptr);
+    }
+
+#else
+
+    TEST_CASE("project_settings_panel - without the renderer apply_render_default refuses and no Defaults rows exist") {
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        CHECK(record().find(project_settings_panel::DEFAULTS_KEY) == nullptr);
+        CHECK(default_rows_drawn() == 0);
+        CHECK_FALSE(panel.apply_render_default(
+          editor.context(),
+          "ssao",
+          "radius",
+          core::json::init_value(2.0).to_document()
+        ));
+        CHECK(panel.last_error() == "the renderer is not in this build");
+        CHECK(panel.edits_sent() == 0);
+    }
+
+#endif
+
+    TEST_CASE("project_settings_panel - apply_render_default without a project refuses") {
+        editor_test::headless_editor_options options = {};
+        options.withProject = false;
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        project_settings_panel panel = {};
+        CHECK_FALSE(panel.apply_render_default(
+          editor.context(),
+          "ssao",
+          "radius",
+          core::json::init_value(2.0).to_document()
+        ));
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        CHECK(panel.last_error() == "no project is open");
+#else
+        MESSAGE("without the renderer apply_render_default refuses before it reads the project");
+        CHECK(panel.last_error() == "the renderer is not in this build");
+#endif
+        CHECK(panel.edits_sent() == 0);
     }
 }

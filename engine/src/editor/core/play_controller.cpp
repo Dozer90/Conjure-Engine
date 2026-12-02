@@ -9,6 +9,10 @@
 
 #include "conjure/core/platform_detect.h"
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/renderer/renderer.h"
+#endif
+
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     #include "conjure/scripting/script_runtime.h"
 #endif
@@ -120,6 +124,15 @@ namespace conjure::editor {
             captured = mPersist.capture(*mContext, *mSnapshot);
         }
         set_script_mode(false);
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        // After OnDestroy, which may set it again: a script's Rendering.AntiAliasing override ends with the play
+        // session, the project's and the scene's group render again from the next frame, and the scene's
+        // render_settings components come back with the snapshot restored below.
+        renderer::renderer *activeRenderer = mContext->renderer();
+        if (activeRenderer != nullptr) {
+            activeRenderer->clear_anti_aliasing_override();
+        }
+#endif
         std::string restoreFailure = "";
         if (mSnapshot.has_value()) {
             const core::result<void> restored = scene::restore(mContext->scene(), *mSnapshot);

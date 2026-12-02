@@ -457,7 +457,23 @@
         "line": "disabledLine",
         "text": "disabledText"
       },
-      "note": "2D is always orthographic (3.16.12); the mockup's Shaded menu is left out"
+      "note": "2D is always orthographic (3.16.12)"
+    },
+    {
+      "name": "Scene: Shaded",
+      "select": {
+        "kind": "button",
+        "key": "shaded"
+      },
+      "rect": {
+        "y": 101,
+        "h": 24
+      },
+      "tokens": {
+        "fill": "control",
+        "line": "controlLine"
+      },
+      "note": "the mockup's Shaded menu, an unpressed small value button labelled with the shading mode (Lit) instead of the word Shaded (mockup not sacred, 3.16.12)"
     },
     {
       "name": "Scene: Grid, ticked",

@@ -19,12 +19,26 @@
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/editor_options.h"
 #include "conjure/editor/event_broadcaster.h"
+#include "conjure/engine/application.h"
 #include "conjure/engine/engine_context.h"
+#include "conjure/engine/frame_stats.h"
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "editor/core/scene_view.h"
+
+    #include "conjure/core/math.h"
+    #include "conjure/renderer/renderer.h"
+#endif
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/scripting/script_runtime.h"
+#endif
 
 #include <array>
 #include <chrono>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // builtin_commands.h: the catalogue of docs/design/04_editor.md 4.4 is registered completely and consistently.
@@ -66,6 +80,23 @@ namespace {
         "module.list", "module.discover", "module.load", "module.unload", "module.reload", "module.build",
         "profiler.frame_stats",
     };
+
+    /// <summary>
+    /// profiler.frame_stats' four managed keys are integers equal to the latest sample's figures.
+    /// </summary>
+    void check_managed_figures(const core::json::value &root, const engine::frame_sample &latest) {
+        const std::array<std::pair<std::string_view, u64>, 4> expected = {{
+            {"managedAllocatedBytes", latest.managedAllocatedBytes},
+            {"managedHeapBytes", latest.managedHeapBytes},
+            {"managedCollections", latest.managedCollections},
+            {"managedFullCollections", latest.managedFullCollections},
+        }};
+        for (const std::pair<std::string_view, u64> &figure : expected) {
+            CAPTURE(figure.first);
+            CHECK(root[figure.first].is_integer());
+            CHECK(root[figure.first].as_u64(~u64{0}) == figure.second);
+        }
+    }
 }
 
 TEST_SUITE("editor/builtin_commands") {
@@ -354,6 +385,51 @@ TEST_SUITE("editor/builtin_commands") {
         }
     }
 
+    TEST_CASE("profiler.frame_stats - the managed figures are the latest sample's") {
+        editor_test::headless_editor editor = {};
+        editor.pump(2);
+        const core::json::document stats = editor.ok("profiler.frame_stats");
+        const engine::frame_sample &latest = editor.context().engine().stats().latest();
+        check_managed_figures(stats.root(), latest);
+        // The default headless editor's null host is never ready (and a build without scripting has none): all 0.
+        CHECK(latest.managedAllocatedBytes == 0);
+        CHECK(latest.managedHeapBytes == 0);
+        CHECK(latest.managedCollections == 0);
+        CHECK(latest.managedFullCollections == 0);
+    }
+
+    TEST_CASE("profiler.frame_stats - the managed figures read 0 without scripting") {
+        editor_test::headless_editor_options options = {};
+        options.scripting = false;
+        editor_test::headless_editor editor(options);
+        REQUIRE(editor.context().scripting() == nullptr);
+        editor.pump(2);
+        const core::json::document stats = editor.ok("profiler.frame_stats");
+        const core::json::value root = stats.root();
+        for (const std::string_view key :
+          {"managedAllocatedBytes", "managedHeapBytes", "managedCollections", "managedFullCollections"}) {
+            CAPTURE(key);
+            CHECK(root[key].is_integer());
+            CHECK(root[key].as_u64(~u64{0}) == 0);
+        }
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("profiler.frame_stats - with a ready .NET host the managed heap reads its size [dotnet]"
+      * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(testing::precondition::DOTNET_RUNTIME);
+        editor_test::headless_editor editor(editor_test::dotnet_test_scripts_options());
+        REQUIRE(editor.context().scripting() != nullptr);
+        REQUIRE(editor.context().scripting()->is_assembly_loaded());
+        editor.pump(3);
+        const core::json::document stats = editor.ok("profiler.frame_stats");
+        const engine::frame_sample &latest = editor.context().engine().stats().latest();
+        check_managed_figures(stats.root(), latest);
+        // The heap holds at least the loaded assemblies' objects; the null host's 0 would fail here.
+        CHECK(latest.managedHeapBytes > 0);
+    }
+#endif
+
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     TEST_CASE("regression - code sweep F612 profiler.frame_stats reports what the renderer's frame left out") {
         testing::log_capture logs = {};
@@ -382,6 +458,31 @@ TEST_SUITE("editor/builtin_commands") {
             CHECK(counters[counter].as_i64(-1) == 0);
         }
         application.shutdown();
+    }
+
+    TEST_CASE("profiler.frame_stats - renderer.msaaSampleCount is the sample count the frame's views rendered with") {
+        editor_test::headless_editor editor(
+          editor_test::offscreen_options(R"("rendering": {"defaults": {"anti_aliasing": {"msaa_sample_count": 4}}})")
+        );
+        renderer::renderer *instance = editor.context().renderer();
+        REQUIRE(instance != nullptr);
+        REQUIRE((instance->supported_msaa_sample_counts() & 4u) != 0);
+
+        // A headless editor draws no panel: until a view is submitted, no view renders and the count reads 1.
+        editor.pump(1);
+        const core::json::document idle = editor.ok("profiler.frame_stats");
+        const core::json::value idleCounters = idle.root()["renderer"];
+        REQUIRE(idleCounters.is_object());
+        CHECK(idleCounters["viewsRendered"].as_i64(-1) == 0);
+        CHECK(idleCounters["msaaSampleCount"].as_i64(-1) == 1);
+
+        scene_view view = {};
+        CONJURE_REQUIRE_OK(view.ensure(*instance, math::uvec2(64, 64)));
+        const i64 rendered = editor_test::rendered_msaa_sample_count(editor, view);
+        CHECK(rendered == 4);
+        CHECK(rendered == static_cast<i64>(instance->stats().msaaSampleCount));
+        // The target belongs to this editor's renderer: it goes before the editor does.
+        view.release();
     }
 #endif
 }

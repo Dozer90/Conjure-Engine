@@ -14,8 +14,10 @@
 // with Pause, then a property grid of the engine's frame_stats: the Frame section's plot of the frame times (the kit's
 // sparkline, 80 px across) over the latest frame's time, the average over the last 60 frames, its fixed steps, jobs
 // and whether it dropped fixed time; the Phases section's time of each system phase, the submit and the pacer's sleep
-// in the latest frame; the World section's entities and the frame memory's high water. Pause holds the plot on the
-// frames it showed (the numbers stay live).
+// in the latest frame; the World section's entities and the frame memory's high water; and, only in an editor with a
+// script runtime (not --no-scripting, not a build without scripting), the Scripts section's managed figures of the
+// latest frame: the bytes the main thread allocated on the managed heap, the heap's size and the collections (all 0
+// while no script host is ready). Pause holds the plot on the frames it showed (the numbers stay live).
 
 namespace conjure::editor::ui {
 

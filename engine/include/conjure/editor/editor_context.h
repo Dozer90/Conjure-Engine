@@ -181,8 +181,9 @@ namespace conjure::editor {
             /// <summary>
             /// A shading mode, as view.set_debug_view and view.screenshot's debugView name it: the lit scene, or the
             /// ambient-occlusion term alone as grey (white = unoccluded), for tuning SSAO. The editor keeps one for
-            /// the Scene panel (current_shading_mode, which only view.debug_view reads); a screenshot applies its own
-            /// (apply_debug_view).
+            /// the Scene panel (current_shading_mode): the panel draws its picture in it (viewport_panel::update,
+            /// apply_debug_view), its options strip's Shaded menu shows and sets it, and view.debug_view reports it;
+            /// a screenshot applies its own (debugView).
             /// </summary>
             enum class shading_mode : u8 {
                 LIT = 0,
@@ -686,7 +687,8 @@ namespace conjure::editor {
 
             /// <summary>
             /// The shading mode set for the Scene panel; LIT until view.set_debug_view changes it. Kept across rebind,
-            /// as the view mode is. Only view.debug_view reads it: the Scene panel does not draw with it.
+            /// as the view mode is. The Scene panel draws in it (viewport_panel::update, apply_debug_view) and the
+            /// options strip's Shaded menu shows and sets it.
             /// </summary>
             [[nodiscard]] shading_mode current_shading_mode() const noexcept {
                 return mShadingMode;

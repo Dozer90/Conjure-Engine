@@ -38,7 +38,7 @@ enum class shading_mode : u8 {
 };
 ```
 
-A shading mode, as <code>view.set_debug_view</code> and <code>view.screenshot</code>&#x27;s debugView name it: the lit scene, or the ambient-occlusion term alone as grey (white = unoccluded), for tuning <code>SSAO</code>. The editor keeps one for the Scene panel (<code>current_shading_mode</code>, which only <code>view.debug_view</code> reads); a screenshot applies its own (<code>apply_debug_view</code>).
+A shading mode, as <code>view.set_debug_view</code> and <code>view.screenshot</code>&#x27;s debugView name it: the lit scene, or the ambient-occlusion term alone as grey (white = unoccluded), for tuning <code>SSAO</code>. The editor keeps one for the Scene panel (<code>current_shading_mode</code>): the panel draws its picture in it (<code>viewport_panel::update</code>, <code>apply_debug_view</code>), its options strip&#x27;s Shaded menu shows and sets it, and <code>view.debug_view</code> reports it; a screenshot applies its own (debugView).
 
 ### `editor_context::view_mode` {#symbol-editor-context-view-mode}
 

@@ -33,6 +33,7 @@ namespace conjure::editor::ui {
         constexpr std::string_view FRAME_SECTION = "frame";
         constexpr std::string_view PHASES_SECTION = "phases";
         constexpr std::string_view WORLD_SECTION = "world";
+        constexpr std::string_view SCRIPTS_SECTION = "scripts";
 
         constexpr std::array<std::string_view, ecs::SYSTEM_PHASE_COUNT> PHASE_LABELS = {
             "Frame begin", "Fixed update", "Physics step", "Fixed end", "Update", "Late update", "Transform", "Sync",
@@ -49,9 +50,12 @@ namespace conjure::editor::ui {
         constexpr std::string_view PACER_LABEL = "Pacer sleep";
         constexpr std::string_view ENTITIES_LABEL = "Entities";
         constexpr std::string_view MEMORY_LABEL = "Frame memory";
-        constexpr std::array<std::string_view, 9> ROW_LABELS = {
+        constexpr std::string_view ALLOCATED_LABEL = "Allocated";
+        constexpr std::string_view HEAP_LABEL = "Heap";
+        constexpr std::string_view COLLECTIONS_LABEL = "Collections";
+        constexpr std::array<std::string_view, 12> ROW_LABELS = {
             TIME_LABEL, AVERAGE_LABEL, FIXED_STEPS_LABEL, JOBS_LABEL, DROPPED_LABEL, SUBMIT_LABEL, PACER_LABEL,
-            ENTITIES_LABEL, MEMORY_LABEL,
+            ENTITIES_LABEL, MEMORY_LABEL, ALLOCATED_LABEL, HEAP_LABEL, COLLECTIONS_LABEL,
         };
 
         /// <summary>
@@ -219,5 +223,27 @@ namespace conjure::editor::ui {
                 ));
             }
         }
+        // Only an editor with a script runtime has managed figures to show (not --no-scripting, not a build without
+        // scripting). The rows read 0 while no script host is ready, as the debug overlay's do.
+        if (context.scripting() == nullptr) {
+            return;
+        }
+        kit::property_section section(grid, SCRIPTS_SECTION, {.title = "Scripts"});
+        if (!section.open()) {
+            return;
+        }
+        // Exact bytes, not KiB: a leak of one small object a frame has to show.
+        stat_row(section, "managed_allocated", ALLOCATED_LABEL, write_value(
+          text,
+          "{} B this frame",
+          latest.managedAllocatedBytes
+        ));
+        stat_row(section, "managed_heap", HEAP_LABEL, write_value(text, "{} KiB", latest.managedHeapBytes / 1024));
+        stat_row(section, "managed_collections", COLLECTIONS_LABEL, write_value(
+          text,
+          "{} this frame ({} full)",
+          latest.managedCollections,
+          latest.managedFullCollections
+        ));
     }
 }

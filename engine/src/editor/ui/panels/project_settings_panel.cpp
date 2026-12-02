@@ -6,17 +6,35 @@
 
 #include "conjure/editor/kit/kit.h"
 
+#include "conjure/core/assert.h"
 #include "conjure/core/json/value.h"
+#include "conjure/core/string_utils.h"
 #include "conjure/engine/engine_config.h"
+#include "conjure/engine/engine_context.h"
 #include "conjure/engine/project.h"
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/renderer/components.h"
+    #include "conjure/renderer/light.h"
+    #include "conjure/renderer/render_settings.h"
+
+    #include "conjure/core/reflect/field_info.h"
+    #include "conjure/core/reflect/json_conversion.h"
+    #include "conjure/core/reflect/type_info.h"
+#endif
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <format>
+#include <limits>
+#include <optional>
 #include <span>
 #include <string>
+#include <system_error>
 #include <utility>
+#include <vector>
 
 namespace conjure::editor::ui {
 
@@ -213,7 +231,222 @@ namespace conjure::editor::ui {
             const f32 scale = kit.tokens().scale;
             return std::ceil((widest + 0.5f) / scale);
         }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        constexpr std::string_view RENDERING_SECTION = "rendering";
+
+        /// <summary>
+        /// The key of a row, group or header of the rendering section's Defaults: "/rendering/defaults" alone,
+        /// "/rendering/defaults/ssao" for a group, "/rendering/defaults/ssao/radius" for a field's row (its key in the
+        /// file): the slash path of a read_render_settings problem after a '/'.
+        /// </summary>
+        [[nodiscard]] std::string defaults_pointer(std::string_view group = {}, std::string_view key = {}) {
+            std::string pointer =
+              project_settings_panel::field_pointer(RENDERING_SECTION, project_settings_panel::DEFAULTS_KEY);
+            if (!group.empty()) {
+                pointer += '/';
+                pointer += group;
+            }
+            if (!key.empty()) {
+                pointer += '/';
+                pointer += key;
+            }
+            return pointer;
+        }
+
+        constexpr std::string_view DEFAULTS_TITLE = "Defaults";
+
+        // The Defaults groups' titles in render_settings_group order: the words people read, where the file's keys
+        // are the engine's ("ssao" is the ambient occlusion).
+        constexpr std::array<std::string_view, renderer::SETTINGS_GROUP_COUNT> GROUP_TITLES = {
+            "Post process", "Shadows", "Ambient occlusion", "Anti-aliasing",
+        };
+
+        // The MSAA sample count is a choice of the four counts the renderer knows, never a number to drag: a drag
+        // would offer 3, 5, 6 and 7 only for project.set_settings to refuse them. Every count stays selectable: a
+        // project's default is not the author's GPU, and one without the count uses the largest it has below (the
+        // field's own tooltip says so).
+        constexpr std::array<std::string_view, 4> MSAA_NAMES = {"Off", "2x", "4x", "8x"};
+        constexpr std::array<u32, 4> MSAA_COUNTS = {1, 2, 4, 8};
+        static_assert(MSAA_COUNTS.back() == renderer::MAX_MSAA_SAMPLE_COUNT, "the MSAA choice names every count");
+
+        constexpr std::string_view MSAA_FIELD = "msaaSampleCount";
+        constexpr std::string_view FXAA_SUBPIXEL_FIELD = "fxaaSubpixel";
+        constexpr std::string_view DEFAULT_FILTER_FIELD = "defaultFilter";
+
+        /// <summary>
+        /// A settings group's reflection description and its values inside a render_settings.
+        /// </summary>
+        struct group_view {
+            const core::reflect::type_info *type = nullptr;
+            const void *data = nullptr;
+        };
+
+        /// <summary>
+        /// The group of 'settings' that 'group' names, with its type's description; empty for COUNT.
+        /// </summary>
+        [[nodiscard]] group_view group_of(
+          const renderer::render_settings &settings,
+          renderer::render_settings_group group
+        ) noexcept {
+            switch (group) {
+                case renderer::render_settings_group::POST_PROCESS: {
+                    return {core::reflect::type_info_of<renderer::post_process_settings>(), &settings.postProcess};
+                }
+                case renderer::render_settings_group::SHADOWS: {
+                    return {core::reflect::type_info_of<renderer::shadow_settings>(), &settings.shadows};
+                }
+                case renderer::render_settings_group::SSAO: {
+                    return {core::reflect::type_info_of<renderer::ssao_settings>(), &settings.ssao};
+                }
+                case renderer::render_settings_group::ANTI_ALIASING: {
+                    return {core::reflect::type_info_of<renderer::anti_aliasing_settings>(), &settings.antiAliasing};
+                }
+                case renderer::render_settings_group::COUNT: {
+                    return {};
+                }
+            }
+            return {};
+        }
+
+        /// <summary>
+        /// The group whose project key is 'key' ("ssao"); nullopt for a key no group has.
+        /// </summary>
+        [[nodiscard]] std::optional<renderer::render_settings_group> group_named(std::string_view key) noexcept {
+            for (usize index = 0; index < renderer::SETTINGS_GROUP_COUNT; ++index) {
+                const renderer::render_settings_group group = static_cast<renderer::render_settings_group>(index);
+                if (renderer::to_string(group) == key) {
+                    return group;
+                }
+            }
+            return std::nullopt;
+        }
+
+        /// <summary>
+        /// A group of 'settings' as reflection JSON (camelCase members, enumerators in upper case), what the
+        /// Inspector's drawers read; an empty object for a group without a description. A description that cannot
+        /// write the group is a programmer error: it asserts and gives the empty object, so the group's rows show no
+        /// value (null as text, the MSAA choice Off).
+        /// </summary>
+        [[nodiscard]] core::json::document reflected_group(
+          const renderer::render_settings &settings,
+          renderer::render_settings_group group
+        ) {
+            const group_view view = group_of(settings, group);
+            if (view.type == nullptr) {
+                return core::json::document::object();
+            }
+            core::result<core::json::document> values = core::reflect::to_json_document(*view.type, view.data);
+            if (!values.has_value()) {
+                CONJURE_ASSERT(
+                  false,
+                  "the reflection of the {} settings cannot write them: {}",
+                  renderer::to_string(group),
+                  support::error_text(values.get_error())
+                );
+                return core::json::document::object();
+            }
+            return std::move(values).value();
+        }
+
+        /// <summary>
+        /// The key of a field in project.json ("manual_ev100" of "manualEv100"): the one member of the group object
+        /// render_setting_leaf_to_json writes, so the panel spells keys as the renderer reads them.
+        /// </summary>
+        [[nodiscard]] std::string file_key_of(renderer::render_settings_group group, std::string_view field) {
+            const core::json::document leaf = renderer::render_setting_leaf_to_json(group, field, core::json::value{});
+            for (const auto [key, item] : leaf.root()[renderer::to_string(group)].members()) {
+                (void) item;
+                return std::string(key);
+            }
+            return {};
+        }
+
+        /// <summary>
+        /// False for the one enumerator the settings refuse although the enum has it: a shadow filter of DEFAULT
+        /// ("the shadow settings' filter", a light's choice) as the shadows' own filter (read_render_settings refuses
+        /// it), so the choice never offers it.
+        /// </summary>
+        [[nodiscard]] bool is_offered(
+          renderer::render_settings_group group,
+          const core::reflect::field_info &field,
+          i64 enumerator
+        ) noexcept {
+            return group != renderer::render_settings_group::SHADOWS || field.name != DEFAULT_FILTER_FIELD ||
+              enumerator != static_cast<i64>(renderer::shadow_filter::DEFAULT);
+        }
+
+        /// <summary>
+        /// An f32 as the f64 its shortest text reads (0.06f as 0.06, not 0.0599999986...), so project.json holds the
+        /// number the field showed; it reads back to the same f32.
+        /// </summary>
+        [[nodiscard]] f64 decimal_f64(f32 number) {
+            std::array<char, 32> digits = {};
+            const std::to_chars_result written = std::to_chars(digits.data(), digits.data() + digits.size(), number);
+            if (written.ec != std::errc()) {
+                return static_cast<f64>(number);
+            }
+            const std::string_view text(digits.data(), static_cast<usize>(written.ptr - digits.data()));
+            return core::str::parse_double(text).value_or(static_cast<f64>(number));
+        }
+
+        /// <summary>
+        /// A field's value in project.json form as a row's tooltip shows it: an enumerator bare ("aces_fitted"), an f32
+        /// as its shortest text ("0.04", as the field shows it), anything else as core::json writes it ("4", "true").
+        /// </summary>
+        [[nodiscard]] std::string file_value_text(
+          const core::reflect::field_info &field,
+          const core::json::value &item
+        ) {
+            if (item.is_string()) {
+                return std::string(item.as_string());
+            }
+            if (field.kind == core::reflect::field_kind::F32 && item.is_number()) {
+                return core::json::init_value(decimal_f64(item.as_f32())).to_document().to_string(false);
+            }
+            return core::json::document::from_value(item).to_string(false);
+        }
+
+        /// <summary>
+        /// True when an edited Defaults value equals the live one: an f32 field's as an f32 (a field that showed 0.06
+        /// sends 0.06, which the live 0.0599999986 is), an enumerator without regard to ASCII case (as the renderer
+        /// reads it), the rest as same_value compares them.
+        /// </summary>
+        [[nodiscard]] bool same_default(
+          const core::reflect::field_info &field,
+          const core::json::value &live,
+          const core::json::value &edited
+        ) {
+            if (!live.is_valid()) {
+                return false;
+            }
+            if (field.kind == core::reflect::field_kind::F32 && live.is_number() && edited.is_number()) {
+                return live.as_f32() == static_cast<f32>(edited.as_f64());
+            }
+            if (live.is_string() && edited.is_string()) {
+                return core::str::iequals(live.as_string(), edited.as_string());
+            }
+            return same_value(live, edited);
+        }
+#endif
     }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    /// <summary>
+    /// One Defaults row: its field, where it is in the file and what it shows.
+    /// </summary>
+    struct project_settings_panel::default_row {
+        renderer::render_settings_group group = renderer::render_settings_group::POST_PROCESS;
+        const core::reflect::field_info *field = nullptr;
+        std::string_view groupKey = {};                 // the group's project key, "ssao"
+        std::string fileKey = {};                       // the field's key in the file, "radius"
+        std::string pointer = {};                       // the row's key, "/rendering/defaults/ssao/radius"
+        std::string label = {};                         // "Radius"
+        std::string engineDefault = {};                 // the engine's default in project.json form, "1"
+        core::json::value live = {};                    // the live value as reflection JSON
+        bool inFile = false;                            // the file holds the key
+    };
+#endif
 
     project_settings_panel::project_settings_panel() :
         editor_panel("Project settings") {}
@@ -269,6 +502,90 @@ namespace conjure::editor::ui {
         mLastError.clear();
         mErrorPointer.clear();
         return true;
+    }
+
+    bool project_settings_panel::apply_render_default(
+      editor_context &context,
+      std::string_view group,
+      std::string_view field,
+      const core::json::document &value
+    ) {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        mErrorPointer.clear();
+        const engine::project *project = context.project();
+        if (project == nullptr) {
+            mLastError = "no project is open";
+            return false;
+        }
+        const renderer::render_defaults *defaults = context.engine_context().renderDefaults;
+        if (defaults == nullptr) {
+            mLastError = "the live rendering defaults are not published";
+            return false;
+        }
+        const std::optional<renderer::render_settings_group> settingsGroup = group_named(group);
+        const group_view view = settingsGroup.has_value() ? group_of(defaults->get(), *settingsGroup) : group_view{};
+        const core::reflect::field_info *info = view.type == nullptr ? nullptr : view.type->find_field(field);
+        if (info == nullptr) {
+            mLastError = std::format("rendering.defaults has no field {}.{}", group, field);
+            return false;
+        }
+        const std::string fileKey = file_key_of(*settingsGroup, info->name);
+        const std::string pointer = defaults_pointer(group, fileKey);
+
+        // Nothing to send when the edit leaves the file and the picture as they are: the live value already, or the
+        // engine default for a key the file does not have. A leaf the editor loaded leniently is sent all the same, so
+        // the edit replaces the problem in the file (a problem of its group or of the whole defaults counts too).
+        const core::json::document file = project->to_json();
+        const core::json::value stored = file.root()[RENDERING_SECTION][DEFAULTS_KEY];
+        // An invalid root (a moved-from document) is null too, as render_setting_leaf_to_json writes it.
+        const bool engineDefault = value.root().is_null();
+        if (engineDefault && !stored[group].contains(fileKey)) {
+            mLastError.clear();
+            return true;
+        }
+        const renderer::render_settings_reading reading = renderer::read_render_settings(stored);
+        const std::array<std::string, 3> covering = {
+            pointer.substr(1), defaults_pointer(group).substr(1), defaults_pointer().substr(1),
+        };
+        const bool problem = std::any_of(reading.errors.begin(), reading.errors.end(), [&covering](
+          const renderer::render_settings_problem &error
+        ) {
+            return std::find(covering.begin(), covering.end(), error.path) != covering.end();
+        });
+        const core::json::document live = reflected_group(defaults->get(), *settingsGroup);
+        if (!engineDefault && !problem && same_default(*info, live.root()[info->name], value.root())) {
+            mLastError.clear();
+            return true;
+        }
+
+        // A merge patch of the one leaf: project.set_settings keeps every other member of the file, checks the merged
+        // defaults strictly and pushes them to the live defaults, so the picture follows the edit and its undo.
+        const core::json::document leaf =
+          renderer::render_setting_leaf_to_json(*settingsGroup, info->name, value.root());
+        const core::json::document settings =
+          core::json::object({{RENDERING_SECTION, core::json::object({{DEFAULTS_KEY, leaf}})}});
+        ++mEditsSent;
+        const core::result<core::json::document> result = support::run_command(
+          context,
+          "project.set_settings",
+          core::json::object({{"settings", settings}})
+        );
+        if (!result.has_value()) {
+            mErrorPointer = pointer;
+            mLastError = std::format("{}: {}", pointer, support::error_text(result.get_error()));
+            return false;
+        }
+        mLastError.clear();
+        return true;
+#else
+        (void) context;
+        (void) group;
+        (void) field;
+        (void) value;
+        mErrorPointer.clear();
+        mLastError = "the renderer is not in this build";
+        return false;
+#endif
     }
 
     void project_settings_panel::decorate(editor_context &context, kit::panel_shell &shell) {
@@ -373,8 +690,17 @@ namespace conjure::editor::ui {
             return;
         }
         const bool editable = section != EXTENSIONS_SECTION;
+        // The rendering defaults are no read-only object while the renderer publishes them: after the engine keys,
+        // their own group, a row per reflected field.
+        const bool renderDefaults = draws_render_defaults(context, section);
         for (const auto [key, item] : members.members()) {
+            if (renderDefaults && key == DEFAULTS_KEY) {
+                continue;
+            }
             draw_row(context, body, section, key, item, editable);
+        }
+        if (renderDefaults) {
+            draw_render_defaults(context, body, members[DEFAULTS_KEY]);
         }
     }
 
@@ -456,14 +782,9 @@ namespace conjure::editor::ui {
             i64 number = current.as_i64();
             const kit::number_field_props props = {.speed = INTEGER_SPEED, .unit = unit};
             const kit::edit_result edit = kit::number_field(VALUE_KEY, number, props, slot);
-            if (edit.started || edit.changed) {
-                hold_edit(pointer, core::json::init_value(number).to_document());
-            }
-            if (edit.committed) {
-                end_edit();
-                (void) apply_setting(context, section, key, core::json::init_value(number).to_document());
-            } else if (edit.cancelled) {
-                end_edit();
+            const core::json::document edited = core::json::init_value(number).to_document();
+            if (track_number_edit(edit, pointer, edited)) {
+                (void) apply_setting(context, section, key, edited);
             }
             return;
         }
@@ -471,14 +792,9 @@ namespace conjure::editor::ui {
             f64 number = current.as_f64();
             const kit::number_field_props props = {.speed = FLOAT_SPEED, .unit = unit};
             const kit::edit_result edit = kit::number_field(VALUE_KEY, number, props, slot);
-            if (edit.started || edit.changed) {
-                hold_edit(pointer, core::json::init_value(number).to_document());
-            }
-            if (edit.committed) {
-                end_edit();
-                (void) apply_setting(context, section, key, core::json::init_value(number).to_document());
-            } else if (edit.cancelled) {
-                end_edit();
+            const core::json::document edited = core::json::init_value(number).to_document();
+            if (track_number_edit(edit, pointer, edited)) {
+                (void) apply_setting(context, section, key, edited);
             }
             return;
         }
@@ -487,14 +803,8 @@ namespace conjure::editor::ui {
             const kit::vector_field_props props = {.number = {.speed = FLOAT_SPEED}};
             const kit::edit_result edit = kit::vector_field(VALUE_KEY, vector, props, slot);
             const core::json::document edited = core::json::array({vector[0], vector[1], vector[2]});
-            if (edit.started || edit.changed) {
-                hold_edit(pointer, core::json::array({vector[0], vector[1], vector[2]}));
-            }
-            if (edit.committed) {
-                end_edit();
+            if (track_number_edit(edit, pointer, edited)) {
                 (void) apply_setting(context, section, key, edited);
-            } else if (edit.cancelled) {
-                end_edit();
             }
             return;
         }
@@ -509,6 +819,271 @@ namespace conjure::editor::ui {
         if (kit::require_kit().metrics().measure(kit::type_role::BODY, text).x > slot.width()) {
             (void) kit::tooltip(text);
         }
+    }
+
+    bool project_settings_panel::draws_render_defaults(const editor_context &context, std::string_view section) const {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        return section == RENDERING_SECTION && context.engine_context().renderDefaults != nullptr;
+#else
+        (void) context;
+        (void) section;
+        return false;
+#endif
+    }
+
+    void project_settings_panel::draw_render_defaults(
+      editor_context &context,
+      kit::property_section &section,
+      const core::json::value &stored
+    ) {
+        refresh_defaults_problems(stored);
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        const renderer::render_settings &live = context.engine_context().renderDefaults->get();
+        const renderer::render_settings engineDefaults = {};
+        const kit::property_group defaults(section, DEFAULTS_KEY, {.label = DEFAULTS_TITLE, .defaultOpen = true});
+        draw_defaults_notes(section, defaults_pointer(), false);
+        if (!defaults.open()) {
+            return;
+        }
+        for (usize index = 0; index < renderer::SETTINGS_GROUP_COUNT; ++index) {
+            const renderer::render_settings_group group = static_cast<renderer::render_settings_group>(index);
+            const std::string_view groupKey = renderer::to_string(group);
+            const kit::property_group body(section, groupKey, {.label = GROUP_TITLES[index], .defaultOpen = true});
+            draw_defaults_notes(section, defaults_pointer(groupKey), false);
+            const group_view view = group_of(live, group);
+            if (!body.open() || view.type == nullptr) {
+                continue;
+            }
+            // Every reflected field has a row, whether the file has its key or not, showing the value in effect.
+            const core::json::document values = reflected_group(live, group);
+            const core::json::document defaultValues = reflected_group(engineDefaults, group);
+            const core::json::value storedGroup = stored[groupKey];
+            for (const core::reflect::field_info &field : view.type->fields) {
+                default_row row = {};
+                row.group = group;
+                row.field = &field;
+                row.groupKey = groupKey;
+                row.fileKey = file_key_of(group, field.name);
+                row.pointer = defaults_pointer(groupKey, row.fileKey);
+                row.label = display::field_title(field.name);
+                row.live = values.root()[field.name];
+                row.inFile = storedGroup.contains(row.fileKey);
+                const core::json::document engineLeaf =
+                  renderer::render_setting_leaf_to_json(group, field.name, defaultValues.root()[field.name]);
+                row.engineDefault = file_value_text(field, engineLeaf.root()[groupKey][row.fileKey]);
+                // The FXAA subpixel does nothing without FXAA: shown only for it, or while the file holds the key, so a
+                // stray key can still be reset or its problem fixed.
+                const bool fxaaSubpixel =
+                  group == renderer::render_settings_group::ANTI_ALIASING && field.name == FXAA_SUBPIXEL_FIELD;
+                if (fxaaSubpixel && live.antiAliasing.post != renderer::post_anti_aliasing::FXAA && !row.inFile) {
+                    continue;
+                }
+                draw_default_row(context, section, row);
+            }
+        }
+#else
+        (void) context;
+        (void) section;
+#endif
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    void project_settings_panel::draw_default_row(
+      editor_context &context,
+      kit::property_section &section,
+      const default_row &row
+    ) {
+        // The row ends with this block, before its notes, which the section draws under it.
+        {
+            // The field's own tooltip, then its key in the file as every row names it, and the engine's default while
+            // the file has no key (the value shown is then that default).
+            std::string hint = row.field->attributes.tooltip;
+            if (!hint.empty()) {
+                hint += '\n';
+            }
+            hint += std::format("rendering.defaults.{}.{} in project.json", row.groupKey, row.fileKey);
+            if (!row.inFile) {
+                hint += std::format(" (engine default {})", row.engineDefault);
+            }
+            const kit::property_row_props props = {.label = row.label, .hint = hint, .wrapLabel = true};
+            const kit::property_row propertyRow(section, row.pointer, props);
+            draw_default_field(context, row, propertyRow);
+            ++mFieldsDrawn;
+            if (row.inFile) {
+                // A right click over the value: back to the engine's default without remembering the number. The key
+                // leaves the file (a null leaf, which the merge patch removes), one undo entry.
+                const kit::context_menu menu(ENGINE_DEFAULT_MENU_KEY);
+                if (menu.open() && kit::menu_item(ENGINE_DEFAULT_ITEM, {.label = ENGINE_DEFAULT_ITEM})) {
+                    const core::json::document engineDefault = core::json::init_value(nullptr).to_document();
+                    (void) apply_render_default(context, row.groupKey, row.field->name, engineDefault);
+                }
+            }
+        }
+        draw_defaults_notes(section, row.pointer, true);
+    }
+
+    void project_settings_panel::draw_default_field(
+      editor_context &context,
+      const default_row &row,
+      const kit::property_row &propertyRow
+    ) {
+        const core::reflect::field_info &field = *row.field;
+        const bool held = mEditPointer == row.pointer;
+        mEditSeen = mEditSeen || held;
+        const core::json::value current = held ? mEditValue.root() : row.live;
+        const kit::rect slot = propertyRow.line(0);
+        if (row.group == renderer::render_settings_group::ANTI_ALIASING && field.name == MSAA_FIELD) {
+            // Off, 2x, 4x or 8x: the count sends at once, as any choice does.
+            const u64 count = current.as_u64(1);
+            const auto found = std::find(MSAA_COUNTS.begin(), MSAA_COUNTS.end(), count);
+            usize selected = static_cast<usize>(found - MSAA_COUNTS.begin());
+            const std::string shown = std::to_string(count);
+            const kit::enum_field_props props = {.names = MSAA_NAMES, .placeholder = shown};
+            if (kit::enum_field(VALUE_KEY, selected, props, slot).committed && selected < MSAA_COUNTS.size()) {
+                const core::json::document chosen = core::json::init_value(MSAA_COUNTS[selected]).to_document();
+                (void) apply_render_default(context, row.groupKey, field.name, chosen);
+            }
+            return;
+        }
+        if (field.kind == core::reflect::field_kind::BOOL && current.is_bool()) {
+            // A check box sends at once.
+            const bool checked = current.as_bool();
+            if (kit::checkbox(VALUE_KEY, {.checked = checked, .name = row.label}, slot)) {
+                const core::json::document flipped = core::json::init_value(!checked).to_document();
+                (void) apply_render_default(context, row.groupKey, field.name, flipped);
+            }
+            return;
+        }
+        if (field.kind == core::reflect::field_kind::ENUM && field.enumType != nullptr && current.is_string()) {
+            // A choice sends at once, its enumerators in sentence words ("ACES fitted"), sent as reflection names them.
+            std::vector<std::string_view> names = {};
+            std::vector<std::string> labels = {};
+            for (const std::pair<std::string, i64> &entry : field.enumType->values) {
+                if (!is_offered(row.group, field, entry.second)) {
+                    continue;
+                }
+                names.emplace_back(entry.first);
+                labels.push_back(display::sentence_words(entry.first));
+            }
+            const std::vector<std::string_view> shown(labels.begin(), labels.end());
+            const std::string_view text = current.as_string();
+            const auto found = std::find_if(names.begin(), names.end(), [text](std::string_view name) {
+                return core::str::iequals(name, text);
+            });
+            usize selected = static_cast<usize>(found - names.begin());
+            const std::string placeholder = display::sentence_words(text);
+            const kit::enum_field_props props = {.names = shown, .placeholder = placeholder};
+            if (kit::enum_field(VALUE_KEY, selected, props, slot).committed && selected < names.size()) {
+                const core::json::document chosen = core::json::init_value(names[selected]).to_document();
+                (void) apply_render_default(context, row.groupKey, field.name, chosen);
+            }
+            return;
+        }
+        const f64 minimum = field.attributes.min.value_or(-std::numeric_limits<f64>::infinity());
+        const f64 maximum = field.attributes.max.value_or(std::numeric_limits<f64>::infinity());
+        if (field.kind == core::reflect::field_kind::F32 && current.is_number()) {
+            // Sent when the edit is committed, the drag shown live meanwhile, as the file's other numbers are.
+            f32 number = current.as_f32();
+            const kit::number_field_props props = {.speed = FLOAT_SPEED, .minimum = minimum, .maximum = maximum};
+            const kit::edit_result edit = kit::number_field(VALUE_KEY, number, props, slot);
+            const core::json::document edited = core::json::init_value(decimal_f64(number)).to_document();
+            if (track_number_edit(edit, row.pointer, edited)) {
+                (void) apply_render_default(context, row.groupKey, field.name, edited);
+            }
+            return;
+        }
+        if (field.kind == core::reflect::field_kind::U32 && current.is_number()) {
+            // The cascade count: whole steps.
+            i64 number = current.as_i64();
+            const kit::number_field_props props = {.speed = INTEGER_SPEED, .minimum = minimum, .maximum = maximum};
+            const kit::edit_result edit = kit::number_field(VALUE_KEY, number, props, slot);
+            const core::json::document edited = core::json::init_value(number).to_document();
+            if (track_number_edit(edit, row.pointer, edited)) {
+                (void) apply_render_default(context, row.groupKey, field.name, edited);
+            }
+            return;
+        }
+        draw_read_only(propertyRow, display_text(current));
+    }
+#endif
+
+    void project_settings_panel::refresh_defaults_problems(const core::json::value &stored) {
+        // Read again only when the file's defaults changed (an edit, its undo, another project), not every frame.
+        std::string source = stored.is_valid() ? core::json::document::from_value(stored).to_string(false) : "";
+        if (source == mDefaultsSource) {
+            return;
+        }
+        mDefaultsSource = std::move(source);
+        mDefaultsProblems.clear();
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        // Where a problem can show: under its row, its group's header or the Defaults header. A path that is none of
+        // them shows under the Defaults header, so none is lost.
+        std::vector<std::string> places = {defaults_pointer()};
+        const renderer::render_settings engineDefaults = {};
+        for (usize index = 0; index < renderer::SETTINGS_GROUP_COUNT; ++index) {
+            const renderer::render_settings_group group = static_cast<renderer::render_settings_group>(index);
+            const std::string_view groupKey = renderer::to_string(group);
+            places.push_back(defaults_pointer(groupKey));
+            const group_view view = group_of(engineDefaults, group);
+            if (view.type == nullptr) {
+                continue;
+            }
+            for (const core::reflect::field_info &field : view.type->fields) {
+                places.push_back(defaults_pointer(groupKey, file_key_of(group, field.name)));
+            }
+        }
+        const renderer::render_settings_reading reading = renderer::read_render_settings(stored);
+        for (const renderer::render_settings_problem &problem : reading.errors) {
+            const std::string pointer = std::format("/{}", problem.path);
+            const bool placed = std::find(places.begin(), places.end(), pointer) != places.end();
+            mDefaultsProblems.push_back({
+              .pointer = placed ? pointer : places.front(),
+              .text = std::format("{}: {}", pointer, problem.reason),
+            });
+        }
+#endif
+    }
+
+    void project_settings_panel::draw_defaults_notes(
+      kit::property_section &section,
+      std::string_view pointer,
+      bool row
+    ) {
+        // Under the row it is about, as a refused edit's (which wins on its own row), or under a group's header or the
+        // Defaults header: in the error colour, wrapped, so it is read whole.
+        if (row && !mLastError.empty() && mErrorPointer == pointer) {
+            support::section_note(section, mLastError, kit::colour_token::ERR);
+            return;
+        }
+        for (const defaults_problem &problem : mDefaultsProblems) {
+            if (problem.pointer != pointer) {
+                continue;
+            }
+            support::section_note(section, problem.text, kit::colour_token::ERR);
+            if (row) {
+                // A row shows its first problem.
+                return;
+            }
+        }
+    }
+
+    bool project_settings_panel::track_number_edit(
+      const kit::edit_result &edit,
+      std::string_view pointer,
+      const core::json::document &value
+    ) {
+        // Held while it is dragged or typed, so the field shows it live; true once the edit is committed.
+        if (edit.started || edit.changed) {
+            hold_edit(pointer, core::json::document::from_value(value.root()));
+        }
+        if (edit.committed) {
+            end_edit();
+            return true;
+        }
+        if (edit.cancelled) {
+            end_edit();
+        }
+        return false;
     }
 
     void project_settings_panel::hold_edit(std::string_view pointer, core::json::document value) {

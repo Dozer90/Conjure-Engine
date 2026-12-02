@@ -256,7 +256,8 @@ namespace conjure::editor::support {
             "discards the scene edits made while playing. The file changes made while playing (on_disk commands) "
             "stay on disk and become one undo entry, 'File changes during play'; fileChanges counts them. The values "
             "pinned with play.persist are read before the restore and applied after it as one more undo entry, "
-            "undoLabel; applied counts them and skipped says why the others were not.",
+            "undoLabel; applied counts them and skipped says why the others were not. A script's anti-aliasing "
+            "override (Rendering.AntiAliasing) ends with the session.",
             std::string(EMPTY_SCHEMA),
             stopSchema,
             command_flags::REQUIRES_SCENE | command_flags::PLAYING_ONLY | command_flags::NOT_IN_BATCH,

@@ -97,29 +97,6 @@ namespace {
     }
 
     /// <summary>
-    /// Unpublishes the engine context's rendering defaults for its lifetime and publishes them again when it ends,
-    /// so a failed REQUIRE does not leave the editor without them.
-    /// </summary>
-    class unpublished_defaults {
-        private:
-            renderer::render_defaults *&mPublished;
-            renderer::render_defaults *mSaved = nullptr;
-
-        public:
-            explicit unpublished_defaults(renderer::render_defaults *&published) noexcept
-                : mPublished(published), mSaved(published) {
-                mPublished = nullptr;
-            }
-
-            ~unpublished_defaults() {
-                mPublished = mSaved;
-            }
-
-            unpublished_defaults(const unpublished_defaults &) = delete;
-            unpublished_defaults &operator=(const unpublished_defaults &) = delete;
-    };
-
-    /// <summary>
     /// The guid string a result names in sceneEntities for a group, "" for null.
     /// </summary>
     std::string scene_entity(const core::json::document &result, std::string_view group) {
@@ -603,7 +580,7 @@ TEST_SUITE("editor/commands_render") {
 
         renderer::render_defaults *&published = editor.context().engine_context().renderDefaults;
         REQUIRE(published != nullptr);
-        const unpublished_defaults unpublished(published);
+        const editor_test::unpublished_defaults unpublished(published);
         CHECK(editor.fail("render.resolved_settings") == protocol_error_code::NOT_AVAILABLE);
         CHECK(
           editor.fail("render.resolved_settings", core::json::object({{"camera", "game"}})) ==

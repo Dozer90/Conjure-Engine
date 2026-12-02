@@ -16,8 +16,8 @@
 // view.* (docs/design/04_editor.md 3.8, 3.10, 4.4, 7): the editor camera lives in core, so set_camera, focus
 // and pick work headless; screenshots need a device (NOT_AVAILABLE on the null rhi) and are PNG or lossless JPEG
 // XL files; debug_draw's flags are the editor context's, which the Scene panel draws (its grid, bounds and
-// colliders: 04b 3.16.12, code sweep F519); set_debug_view sets the editor context's shading mode, which only
-// view.debug_view reads (the Scene panel does not draw with it), and a screenshot names its own (debugView).
+// colliders: 04b 3.16.12, code sweep F519); set_debug_view sets the editor context's shading mode, which the Scene
+// panel draws in (apply_debug_view) and view.debug_view reports, and a screenshot names its own (debugView).
 
 namespace conjure::editor::support {
 
@@ -409,8 +409,8 @@ namespace conjure::editor::support {
           make_command(
             "view.debug_view",
             "The shading mode set for the Scene panel (editor state): \"lit\" or \"ambient_occlusion\" (the "
-            "ambient-occlusion term alone as grey). Only view.debug_view reads it: the Scene panel does not draw with "
-            "it, and a screenshot takes its own debugView (default \"lit\").",
+            "ambient-occlusion term alone as grey). The Scene panel draws in it, and a screenshot takes its own "
+            "debugView (default \"lit\").",
             std::string(EMPTY_SCHEMA),
             debugViewSchema,
             command_flags::READ_ONLY,
@@ -423,8 +423,8 @@ namespace conjure::editor::support {
             "view.set_debug_view",
             "Sets the shading mode for the Scene panel (editor state, no undo): \"lit\" or \"ambient_occlusion\" "
             "(the ambient-occlusion term alone as grey, white where nothing occludes, without shadows: for tuning "
-            "SSAO). Only view.debug_view reads it: the Scene panel does not draw with it, and a screenshot takes its "
-            "own debugView (default \"lit\").",
+            "SSAO). The Scene panel draws in it (its Shaded menu sends this command), and a screenshot takes its own "
+            "debugView (default \"lit\").",
             R"({"type":"object","properties":{"mode":{"type":"string","enum":["lit","ambient_occlusion"]}},)"
             R"("required":["mode"]})",
             debugViewSchema,

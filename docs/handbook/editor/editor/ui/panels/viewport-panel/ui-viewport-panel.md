@@ -48,6 +48,7 @@ class CONJURE_API viewport_panel final : public editor_panel
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">AMBIENT_<wbr>OCCLUSION_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"Ambient occlusion"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">BOUNDS_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"bounds"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">CAMERA_<wbr>FRAME_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"camera_frame"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">CAMERA_<wbr>LABEL_<wbr>CAPACITY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">64</span></code></td><td>The longest camera frame label kept between the frame&#x27;s drawing and its placement among the overlays, in bytes (the overlays&#x27; text capacity: <code>format_camera_label</code> cuts a longer name with an ellipsis).</td></tr>
@@ -56,6 +57,7 @@ class CONJURE_API viewport_panel final : public editor_panel
 <tr><td>public</td><td><code class="signature">FOCUS_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"focus"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">GIZMOS_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"gizmos"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">GRID_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"grid"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">LIT_ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"Lit"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mBoundsDrawn</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Bounds<wbr>Partial</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mCameraDrag</code></td><td><code class="signature"><a href="../viewport-panel.html#symbol-ui-viewport-panel-camera-drag">camera_drag</a></code></td><td><code class="signature">camera_<wbr>drag::<wbr>NONE</code></td><td></td></tr>
@@ -84,6 +86,8 @@ class CONJURE_API viewport_panel final : public editor_panel
 <tr><td>public</td><td><code class="signature">PHYSICS_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"physics"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">PICTURE_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"picture"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">PLAY_<wbr>BANNER_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"play"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">SHADED_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"shaded"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">SHADED_<wbr>MENU_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"shaded_menu"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">STATS_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"stats"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">STRIP_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"options"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">SURFACE_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"surface"</span></code></td><td></td></tr>
@@ -210,7 +214,7 @@ class CONJURE_API viewport_panel final : public editor_panel
 <div class="function-declaration" id="function-update-1"><pre><code><span class="k">void</span> update(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context) <span class="k">override</span>;</code></pre></div>
 
-<p>Runs every frame, open or not, before the panels draw. Ends a gizmo drag (and its undo transaction) when the window was not visible in the last frame: a docked tab switched away or a closed panel cannot finish the drag itself. Queues the editor camera&#x27;s picture for this frame while the panel is open and has been laid out once.</p>
+<p>Runs every frame, open or not, before the panels draw. Ends a gizmo drag (and its undo transaction) when the window was not visible in the last frame: a docked tab switched away or a closed panel cannot finish the drag itself. Queues the editor camera&#x27;s picture for this frame, in the editor context&#x27;s shading mode (<code>current_shading_mode</code>), while the panel is open and has been laid out once.</p>
 
 #### `views_submitted` {#function-views-submitted}
 
@@ -267,6 +271,11 @@ class CONJURE_API viewport_panel final : public editor_panel
 <div class="function-declaration" id="function-draw-scene-marks-1"><pre><code><span class="k">void</span> draw_scene_marks(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;picture);</code></pre></div>
+
+#### `draw_shading_menu` {#function-draw-shading-menu}
+
+<div class="function-declaration" id="function-draw-shading-menu-1"><pre><code><span class="k">void</span> draw_shading_menu(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
 #### `draw_view_axes` {#function-draw-view-axes}
 

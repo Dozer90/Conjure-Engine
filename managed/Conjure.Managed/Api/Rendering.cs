@@ -73,11 +73,11 @@ public static class Rendering
     /// The anti-aliasing in effect. Until it is set, that is the resolved anti-aliasing group of the last rendered
     /// frame: project.json "rendering.defaults.anti_aliasing", or the winning RenderSettingsData that overrides the
     /// group (RenderSettings.Resolve). Setting it applies from the next frame and overrides both layers until it is
-    /// set again; loading a scene keeps it, and nothing saves it (a game keeps its own options). The value read is
-    /// the one in effect, not lowered to what the GPU supports. Without a renderer (rendering disabled) it reads the
-    /// defaults (AntiAliasingSettings.Default) and a set has no effect. Throws ArgumentOutOfRangeException for a
-    /// sample count other than 1, 2, 4 or 8, a Post outside the enum or an FxaaSubpixel that is not a number in
-    /// [0, 1]; nothing changes then.
+    /// set again (in the editor, also until the play session ends: play.stop clears it); loading a scene keeps it,
+    /// and nothing saves it (a game keeps its own options). The value read is the one in effect, not lowered to what
+    /// the GPU supports. Without a renderer (rendering disabled) it reads the defaults (AntiAliasingSettings.Default)
+    /// and a set has no effect. Throws ArgumentOutOfRangeException for a sample count other than 1, 2, 4 or 8, a Post
+    /// outside the enum or an FxaaSubpixel that is not a number in [0, 1]; nothing changes then.
     /// </summary>
     public static unsafe AntiAliasingSettings AntiAliasing
     {

@@ -16,6 +16,10 @@
 #include "conjure/engine/application.h"
 #include "conjure/engine/frame_stats.h"
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/scripting/script_runtime.h"
+#endif
+
 #include <imgui.h>
 #include <imgui_internal.h>
 
@@ -27,8 +31,8 @@
 #include <string_view>
 
 // profiler_panel.h: the engine's frame timings drawn with the widget kit (04b 3.16.11, phase 4): the frame-time
-// sparkline, Pause holding it, every number the stock panel showed as a row of its property grid, and the enforcement
-// sweep.
+// sparkline, Pause holding it, every number the stock panel showed as a row of its property grid, the Scripts section's
+// managed figures in an editor with a script runtime, and the enforcement sweep.
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -94,6 +98,28 @@ namespace {
         }
         return std::nullopt;
     }
+
+    /// <summary>
+    /// The sections the panel draws: Frame, Phases and World, and Scripts in an editor with a script runtime.
+    /// </summary>
+    [[nodiscard]] usize expected_sections(editor_test::headless_editor &editor) {
+        return editor.context().scripting() != nullptr ? 4 : 3;
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    /// <summary>
+    /// The Scripts section's rows read the latest sample's managed figures, under their labels.
+    /// </summary>
+    void check_scripts_section(const engine::frame_sample &latest) {
+        CHECK(label_of("managed_allocated") == "Allocated");
+        CHECK(label_of("managed_heap") == "Heap");
+        CHECK(label_of("managed_collections") == "Collections");
+        CHECK(value_of("managed_allocated") == std::format("{} B this frame", latest.managedAllocatedBytes));
+        CHECK(value_of("managed_heap") == std::format("{} KiB", latest.managedHeapBytes / 1024));
+        CHECK(value_of("managed_collections") ==
+          std::format("{} this frame ({} full)", latest.managedCollections, latest.managedFullCollections));
+    }
+#endif
 }
 
 TEST_SUITE("editor/ui/panels/profiler_panel") {
@@ -203,7 +229,69 @@ TEST_SUITE("editor/ui/panels/profiler_panel") {
         // World: the entities and the frame memory's high water.
         CHECK(value_of("entities") == std::to_string(editor.context().world().entity_count()));
         CHECK(value_of("memory") == std::format("{} KiB high water", latest.frameMemoryHighWater / 1024));
+        CHECK(record().count(kit::widget_kind::SECTION) == expected_sections(editor));
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("profiler_panel - the Scripts section shows the managed figures of the latest frame") {
+        editor_test::headless_editor editor = {};
+        REQUIRE(editor.context().scripting() != nullptr);
+        editor.pump(2);
+        profiler_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const kit::record_item *section = record().find("scripts");
+        REQUIRE(section != nullptr);
+        CHECK(section->kind == kit::widget_kind::SECTION);
+        CHECK(record().text_of(*section) == "Scripts");
+        CHECK(record().count(kit::widget_kind::SECTION) == 4);
+        // The null host of the default headless editor is never ready: the rows read 0, with no placeholder.
+        const engine::frame_sample &latest = editor.context().engine().stats().latest();
+        CHECK(latest.managedHeapBytes == 0);
+        check_scripts_section(latest);
+        CHECK(value_of("managed_allocated") == "0 B this frame");
+        CHECK(value_of("managed_collections") == "0 this frame (0 full)");
+    }
+
+    TEST_CASE("profiler_panel - the Scripts section shows a ready .NET host's heap [dotnet]" * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(testing::precondition::DOTNET_RUNTIME);
+        editor_test::headless_editor editor(editor_test::dotnet_test_scripts_options());
+        REQUIRE(editor.context().scripting() != nullptr);
+        REQUIRE(editor.context().scripting()->is_assembly_loaded());
+        editor.pump(3);
+        profiler_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        // Drawing pumps no engine frame: the rows show this sample, whose heap is the loaded assemblies' at least.
+        const engine::frame_sample &latest = editor.context().engine().stats().latest();
+        REQUIRE(latest.managedHeapBytes >= 1024);
+        check_scripts_section(latest);
+        CHECK(value_of("managed_heap") != "0 KiB");
+    }
+#endif
+
+    TEST_CASE("profiler_panel - no Scripts section in an editor without scripting") {
+        editor_test::headless_editor_options options = {};
+        options.scripting = false;
+        editor_test::headless_editor editor(options);
+        REQUIRE(editor.context().scripting() == nullptr);
+        editor.pump(2);
+        profiler_panel panel = {};
+        panel.set_open(true);
+        imgui_frame_scope scope(math::vec2(1280.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        CHECK(record().find("scripts") == nullptr);
+        CHECK_FALSE(label_of("managed_allocated").has_value());
+        CHECK_FALSE(label_of("managed_heap").has_value());
+        CHECK_FALSE(label_of("managed_collections").has_value());
         CHECK(record().count(kit::widget_kind::SECTION) == 3);
+        // The other sections are whole without it.
+        CHECK(label_of("memory") == "Frame memory");
     }
 
     TEST_CASE("profiler_panel - the average names the frames it ran over, fewer than 60 at first") {
@@ -265,7 +353,9 @@ TEST_SUITE("editor/ui/panels/profiler_panel") {
                 CHECK(value.bounds.width() >= kit::PROPERTY_VALUES_WIDTH);
                 ++rows;
             }
-            CHECK(rows == 5 + ecs::SYSTEM_PHASE_COUNT + 2 + 2);
+            // Frame, Phases and World, and the Scripts section's three in an editor with a script runtime.
+            const usize scriptRows = editor.context().scripting() != nullptr ? 3 : 0;
+            CHECK(rows == 5 + ecs::SYSTEM_PHASE_COUNT + 2 + 2 + scriptRows);
         }
     }
 

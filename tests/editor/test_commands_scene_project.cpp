@@ -7,6 +7,7 @@
 
 #include "conjure/core/dynamic_library.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/log.h"
 #include "conjure/core/process.h"
 #include "conjure/editor/editor_application.h"
 #include "conjure/editor/editor_options.h"
@@ -19,8 +20,12 @@
 #include "conjure/modules/module_abi.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "editor/core/scene_view.h"
+
+    #include "conjure/core/math.h"
     #include "conjure/engine/engine_context.h"
     #include "conjure/renderer/render_settings.h"
+    #include "conjure/renderer/renderer.h"
 #endif
 
 #include <array>
@@ -60,19 +65,13 @@ namespace {
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
 
+using editor_test::live_render_defaults;
+using editor_test::rendering_on_disk;
+
 namespace {
     // A project.json whose rendering.defaults the editor loads leniently: the SSAO radius is above its range (10 m),
     // so the editor's startup logs an ERR and keeps the engine default for that leaf.
     constexpr std::string_view LENIENT_DEFAULTS = R"("rendering": {"defaults": {"ssao": {"radius": 99}}})";
-
-    /// <summary>
-    /// The live project defaults the renderer subsystem publishes (engine_context::renderDefaults).
-    /// </summary>
-    const renderer::render_settings &live_defaults(editor_test::headless_editor &editor) {
-        const renderer::render_defaults *defaults = editor.context().engine_context().renderDefaults;
-        REQUIRE(defaults != nullptr);
-        return defaults->get();
-    }
 
     /// <summary>
     /// The revision of the live project defaults: it bumps on every push.
@@ -92,13 +91,29 @@ namespace {
     };
 
     /// <summary>
-    /// The "rendering" member of the project.json on disk.
+    /// project.set_settings arguments in the legacy spelling: rendering.anti_aliasing.msaa, which project::parse
+    /// moves into rendering.defaults.anti_aliasing.msaa_sample_count unless the project already holds that group.
     /// </summary>
-    core::json::document rendering_on_disk(editor_test::headless_editor &editor) {
-        core::result<core::json::document> file =
-          core::json::document::parse_file(editor.project_directory() / "project.json");
-        REQUIRE_MESSAGE(file.has_value(), testing::describe_error(file));
-        return core::json::document::from_value(file.value().root()["rendering"]);
+    core::json::document legacy_anti_aliasing_patch(u32 samples) {
+        return core::json::object({
+          {"settings",
+           core::json::object({
+             {"rendering", core::json::object({{"anti_aliasing", core::json::object({{"msaa", samples}})}})},
+           })},
+        });
+    }
+
+    // The WARN project::parse logs when a legacy rendering.anti_aliasing meets a rendering.defaults.anti_aliasing.
+    constexpr std::string_view LEGACY_DROPPED_WARN =
+      "rendering.anti_aliasing is ignored because rendering.defaults.anti_aliasing is set";
+
+    /// <summary>
+    /// The renderer of an offscreen editor.
+    /// </summary>
+    renderer::renderer &renderer_of(editor_test::headless_editor &editor) {
+        renderer::renderer *instance = editor.context().renderer();
+        REQUIRE(instance != nullptr);
+        return *instance;
     }
 }
 
@@ -1279,7 +1294,7 @@ TEST_SUITE("editor/commands_scene_project") {
         const core::json::document copyBefore = editor.context().project()->to_json();
         const usize undoBefore = editor.context().undo().size();
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-        const renderer::render_settings liveBefore = live_defaults(editor);
+        const renderer::render_settings liveBefore = live_render_defaults(editor);
         const u64 revisionBefore = defaults_revision(editor);
 #endif
         core::json::document patch = core::json::document{};
@@ -1300,7 +1315,7 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(editor.context().project()->to_json() == copyBefore);
         CHECK(editor.context().undo().size() == undoBefore);
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-        CHECK(live_defaults(editor) == liveBefore);
+        CHECK(live_render_defaults(editor) == liveBefore);
         CHECK(defaults_revision(editor) == revisionBefore);
 #endif
 
@@ -1331,13 +1346,13 @@ TEST_SUITE("editor/commands_scene_project") {
           "project.set_settings",
           defaults_patch(core::json::object({{"post_process", core::json::object({{"bloom_intensity", 0.2}})}}))
         );
-        CHECK(static_cast<f64>(live_defaults(editor).postProcess.bloomIntensity) == doctest::Approx(0.2));
+        CHECK(static_cast<f64>(live_render_defaults(editor).postProcess.bloomIntensity) == doctest::Approx(0.2));
         CHECK(defaults_revision(editor) > revision);
-        CHECK(live_defaults(editor).ssao == engineDefaults.ssao);
+        CHECK(live_render_defaults(editor).ssao == engineDefaults.ssao);
         (void) editor.ok("history.undo");
-        CHECK(live_defaults(editor) == engineDefaults);
+        CHECK(live_render_defaults(editor) == engineDefaults);
         (void) editor.ok("history.redo");
-        CHECK(static_cast<f64>(live_defaults(editor).postProcess.bloomIntensity) == doctest::Approx(0.2));
+        CHECK(static_cast<f64>(live_render_defaults(editor).postProcess.bloomIntensity) == doctest::Approx(0.2));
         // An edit elsewhere leaves the live defaults alone: nothing is pushed.
         const u64 before = defaults_revision(editor);
         (void) editor.ok("project.set_settings", window_width_patch(800));
@@ -1351,7 +1366,7 @@ TEST_SUITE("editor/commands_scene_project") {
           defaults_patch(core::json::object({{"post_process", core::json::object({{"bloom_intensity", 0.2}})}}))
         );
         const std::string fileBefore = editor_test::read_text_file(editor.project_directory() / "project.json");
-        const renderer::render_settings liveBefore = live_defaults(editor);
+        const renderer::render_settings liveBefore = live_render_defaults(editor);
         const usize undoBefore = editor.context().undo().size();
         const std::array<bad_default, 3> bad = {
             bad_default{"ssao", "radius", 99.0},
@@ -1369,7 +1384,7 @@ TEST_SUITE("editor/commands_scene_project") {
             const std::string path = std::format("rendering/defaults/{}/{}", entry.group, entry.key);
             CHECK_MESSAGE(response.errorMessage.find(path) != std::string::npos, response.errorMessage);
             CHECK(editor_test::read_text_file(editor.project_directory() / "project.json") == fileBefore);
-            CHECK(live_defaults(editor) == liveBefore);
+            CHECK(live_render_defaults(editor) == liveBefore);
             CHECK(editor.context().undo().size() == undoBefore);
         }
         // The refusal left nothing behind in the editor's copy either: the next edit elsewhere saves the old defaults.
@@ -1387,7 +1402,7 @@ TEST_SUITE("editor/commands_scene_project") {
         // here) are read leniently.
         editor_test::headless_editor editor = {};
         const std::string fileBefore = editor_test::read_text_file(editor.project_directory() / "project.json");
-        const renderer::render_settings liveBefore = live_defaults(editor);
+        const renderer::render_settings liveBefore = live_render_defaults(editor);
         const core::json::document copyBefore = editor.context().project()->to_json();
         core::json::document whole = editor.context().project()->to_json();
         core::json::document rendering = core::json::object({
@@ -1403,7 +1418,7 @@ TEST_SUITE("editor/commands_scene_project") {
           response.errorMessage
         );
         CHECK(editor_test::read_text_file(editor.project_directory() / "project.json") == fileBefore);
-        CHECK(live_defaults(editor) == liveBefore);
+        CHECK(live_render_defaults(editor) == liveBefore);
         CHECK(editor.context().project()->to_json() == copyBefore);
     }
 
@@ -1423,7 +1438,7 @@ TEST_SUITE("editor/commands_scene_project") {
         REQUIRE(defaults["post_process"].is_object());
         CHECK(defaults["post_process"].size() == 1);
         CHECK(defaults["post_process"]["tonemap"].as_string() == "agx");
-        CHECK(live_defaults(editor).postProcess.tonemap == renderer::tonemap_operator::AGX);
+        CHECK(live_render_defaults(editor).postProcess.tonemap == renderer::tonemap_operator::AGX);
     }
 
     TEST_CASE("project.set_settings - a null leaf removes the key and restores the engine default live") {
@@ -1439,60 +1454,52 @@ TEST_SUITE("editor/commands_scene_project") {
         core::json::document removed = core::json::document::object();
         removed.set_null("bloom_intensity");
         (void) editor.ok("project.set_settings", defaults_patch(core::json::object({{"post_process", removed}})));
-        CHECK(live_defaults(editor).postProcess.bloomIntensity == engineDefaults.postProcess.bloomIntensity);
-        CHECK(static_cast<f64>(live_defaults(editor).postProcess.manualEv100) == doctest::Approx(13.0));
+        CHECK(live_render_defaults(editor).postProcess.bloomIntensity == engineDefaults.postProcess.bloomIntensity);
+        CHECK(static_cast<f64>(live_render_defaults(editor).postProcess.manualEv100) == doctest::Approx(13.0));
         const core::json::document rendering = rendering_on_disk(editor);
         CHECK_FALSE(rendering.root()["defaults"]["post_process"].contains("bloom_intensity"));
         CHECK(rendering.root()["defaults"]["post_process"].contains("manual_ev100"));
         (void) editor.ok("history.undo");
-        CHECK(static_cast<f64>(live_defaults(editor).postProcess.bloomIntensity) == doctest::Approx(0.2));
+        CHECK(static_cast<f64>(live_render_defaults(editor).postProcess.bloomIntensity) == doctest::Approx(0.2));
     }
 
     TEST_CASE("project.set_settings - the anti-aliasing group applies live (renderDefaults msaaSampleCount 4) and undo "
               "returns 1") {
         editor_test::headless_editor editor = {};
-        CHECK(live_defaults(editor).antiAliasing.msaaSampleCount == 1);
+        CHECK(live_render_defaults(editor).antiAliasing.msaaSampleCount == 1);
         (void) editor.ok(
           "project.set_settings",
           defaults_patch(core::json::object({
             {"anti_aliasing", core::json::object({{"msaa_sample_count", 4}, {"post", "fxaa"}})},
           }))
         );
-        CHECK(live_defaults(editor).antiAliasing.msaaSampleCount == 4);
-        CHECK(live_defaults(editor).antiAliasing.post == renderer::post_anti_aliasing::FXAA);
+        CHECK(live_render_defaults(editor).antiAliasing.msaaSampleCount == 4);
+        CHECK(live_render_defaults(editor).antiAliasing.post == renderer::post_anti_aliasing::FXAA);
         (void) editor.ok("history.undo");
-        CHECK(live_defaults(editor).antiAliasing.msaaSampleCount == 1);
-        CHECK(live_defaults(editor).antiAliasing.post == renderer::post_anti_aliasing::NONE);
+        CHECK(live_render_defaults(editor).antiAliasing.msaaSampleCount == 1);
+        CHECK(live_render_defaults(editor).antiAliasing.post == renderer::post_anti_aliasing::NONE);
     }
 
     TEST_CASE("project.set_settings - the legacy rendering.anti_aliasing spelling is validated and pushed from the "
               "parsed project") {
         editor_test::headless_editor editor = {};
-        const auto legacy = [](u32 samples) {
-            return core::json::object({
-              {"settings",
-               core::json::object({
-                 {"rendering", core::json::object({{"anti_aliasing", core::json::object({{"msaa", samples}})}})},
-               })},
-            });
-        };
         // The parsed project has moved it into rendering.defaults, where the strict check finds it.
-        const protocol_response refused = editor.send("project.set_settings", legacy(3));
+        const protocol_response refused = editor.send("project.set_settings", legacy_anti_aliasing_patch(3));
         CHECK_FALSE(refused.ok);
         CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
         CHECK_MESSAGE(
           refused.errorMessage.find("rendering/defaults/anti_aliasing/msaa_sample_count") != std::string::npos,
           refused.errorMessage
         );
-        CHECK(live_defaults(editor).antiAliasing.msaaSampleCount == 1);
+        CHECK(live_render_defaults(editor).antiAliasing.msaaSampleCount == 1);
 
-        (void) editor.ok("project.set_settings", legacy(4));
-        CHECK(live_defaults(editor).antiAliasing.msaaSampleCount == 4);
+        (void) editor.ok("project.set_settings", legacy_anti_aliasing_patch(4));
+        CHECK(live_render_defaults(editor).antiAliasing.msaaSampleCount == 4);
         const core::json::document rendering = rendering_on_disk(editor);
         CHECK_FALSE(rendering.root().contains("anti_aliasing"));
         CHECK(rendering.root()["defaults"]["anti_aliasing"]["msaa_sample_count"].as_u64() == 4);
         (void) editor.ok("history.undo");
-        CHECK(live_defaults(editor).antiAliasing.msaaSampleCount == 1);
+        CHECK(live_render_defaults(editor).antiAliasing.msaaSampleCount == 1);
     }
 
     TEST_CASE("project.set_settings - an edit outside rendering.defaults succeeds while the file holds a lenient-load "
@@ -1503,7 +1510,7 @@ TEST_SUITE("editor/commands_scene_project") {
         editor.log().allow_errors();
         const renderer::render_settings engineDefaults = {};
         // The editor opened the project with the engine default for the bad leaf.
-        CHECK(live_defaults(editor).ssao.radius == engineDefaults.ssao.radius);
+        CHECK(live_render_defaults(editor).ssao.radius == engineDefaults.ssao.radius);
         const u64 revision = defaults_revision(editor);
         (void) editor.ok("project.set_settings", window_width_patch(800));
         (void) editor.ok("history.undo");
@@ -1524,13 +1531,13 @@ TEST_SUITE("editor/commands_scene_project") {
           "project.set_settings",
           defaults_patch(core::json::object({{"ssao", core::json::object({{"radius", 2.0}})}}))
         );
-        CHECK(static_cast<f64>(live_defaults(editor).ssao.radius) == doctest::Approx(2.0));
+        CHECK(static_cast<f64>(live_render_defaults(editor).ssao.radius) == doctest::Approx(2.0));
         // The inverse puts back exactly what the project was opened with, which is read leniently as at startup.
         (void) editor.ok("history.undo");
-        CHECK(live_defaults(editor).ssao.radius == engineDefaults.ssao.radius);
+        CHECK(live_render_defaults(editor).ssao.radius == engineDefaults.ssao.radius);
         CHECK(rendering_on_disk(editor).root()["defaults"]["ssao"]["radius"].as_i64() == 99);
         (void) editor.ok("history.redo");
-        CHECK(static_cast<f64>(live_defaults(editor).ssao.radius) == doctest::Approx(2.0));
+        CHECK(static_cast<f64>(live_render_defaults(editor).ssao.radius) == doctest::Approx(2.0));
         // Any other invalid value is still refused.
         const protocol_response other = editor.send(
           "project.set_settings",
@@ -1544,6 +1551,165 @@ TEST_SUITE("editor/commands_scene_project") {
         );
         CHECK(opened.errorCode == protocol_error_code::INVALID_ARGS);
         CHECK(rendering_on_disk(editor).root()["defaults"]["ssao"]["radius"].as_f64() == doctest::Approx(2.0));
+    }
+
+    // The anti-aliasing cases below look at the renderer itself, not at renderDefaults: an offscreen editor's frame
+    // brings the pushed group to renderer::anti_aliasing() through the next extraction (anti-aliasing design 5).
+
+    TEST_CASE("project.set_settings - anti-aliasing applies live and undo takes it back") {
+        editor_test::headless_editor editor(editor_test::offscreen_options({}));
+        renderer::renderer &instance = renderer_of(editor);
+        REQUIRE((instance.supported_msaa_sample_counts() & 4u) != 0);
+        const renderer::anti_aliasing_settings engineDefault = {};
+        editor.pump(1);
+        REQUIRE(instance.anti_aliasing() == engineDefault);
+        scene_view view = {};
+        CONJURE_REQUIRE_OK(view.ensure(instance, math::uvec2(64, 64)));
+
+        (void) editor.ok(
+          "project.set_settings",
+          defaults_patch(core::json::object({
+            {"anti_aliasing", core::json::object({{"msaa_sample_count", 4}, {"post", "fxaa"}})},
+          }))
+        );
+        editor.pump(1);
+        const renderer::anti_aliasing_settings edited = {4, renderer::post_anti_aliasing::FXAA, 0.75f};
+        CHECK(instance.anti_aliasing() == edited);
+        // The device supports 4x, so the frame's views render with the project's count.
+        CHECK(editor_test::rendered_msaa_sample_count(editor, view) == 4);
+
+        (void) editor.ok("history.undo");
+        editor.pump(1);
+        CHECK(instance.anti_aliasing() == engineDefault);
+        CHECK(editor_test::rendered_msaa_sample_count(editor, view) == 1);
+
+        (void) editor.ok("history.redo");
+        editor.pump(1);
+        CHECK(instance.anti_aliasing() == edited);
+        // The target belongs to this editor's renderer: it goes before the editor does.
+        view.release();
+    }
+
+    TEST_CASE("project.set_settings - msaa_sample_count 3 is INVALID_ARGS naming "
+              "rendering/defaults/anti_aliasing/msaa_sample_count") {
+        editor_test::headless_editor editor(editor_test::offscreen_options(editor_test::PROJECT_MSAA_2_JSON));
+        renderer::renderer &instance = renderer_of(editor);
+        editor.pump(1);
+        const renderer::anti_aliasing_settings before = instance.anti_aliasing();
+        REQUIRE(before.msaaSampleCount == 2);
+        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::string fileBefore = editor_test::read_text_file(file);
+        const usize undoBefore = editor.context().undo().size();
+        // 3 lies inside the reflected [1, 8] but is not a sample count; 0 and 16 lie outside it.
+        u32 samples = 0;
+        SUBCASE("3") {
+            samples = 3;
+        }
+        SUBCASE("0") {
+            samples = 0;
+        }
+        SUBCASE("16") {
+            samples = 16;
+        }
+        CAPTURE(samples);
+        const protocol_response response = editor.send(
+          "project.set_settings",
+          defaults_patch(core::json::object({
+            {"anti_aliasing", core::json::object({{"msaa_sample_count", samples}})},
+          }))
+        );
+        CHECK_FALSE(response.ok);
+        CHECK(response.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK_MESSAGE(
+          response.errorMessage.find("rendering/defaults/anti_aliasing/msaa_sample_count") != std::string::npos,
+          response.errorMessage
+        );
+        CHECK(editor_test::read_text_file(file) == fileBefore);
+        CHECK(editor.context().undo().size() == undoBefore);
+        CHECK(instance.anti_aliasing() == before);
+        editor.pump(1);
+        CHECK(instance.anti_aliasing() == before);
+    }
+
+    TEST_CASE("regression - code sweep W3-AA-L5-EDITOR-LIVE project.set_settings with the legacy "
+              "rendering.anti_aliasing spelling applies live") {
+        // The push reads the parsed project, which has moved the legacy member into rendering.defaults; the merged
+        // document before the parse still holds it under rendering.anti_aliasing, where no renderer reads it.
+        editor_test::headless_editor editor(editor_test::offscreen_options({}));
+        renderer::renderer &instance = renderer_of(editor);
+        editor.pump(1);
+        REQUIRE(instance.anti_aliasing().msaaSampleCount == 1);
+
+        (void) editor.ok("project.set_settings", legacy_anti_aliasing_patch(4));
+        editor.pump(1);
+        CHECK(instance.anti_aliasing().msaaSampleCount == 4);
+        // The file is saved with the group in its new home only.
+        const core::json::document rendering = rendering_on_disk(editor);
+        CHECK(rendering.root()["defaults"]["anti_aliasing"]["msaa_sample_count"].as_u64() == 4);
+        CHECK_FALSE(rendering.root().contains("anti_aliasing"));
+
+        (void) editor.ok("history.undo");
+        editor.pump(1);
+        CHECK(instance.anti_aliasing().msaaSampleCount == 1);
+    }
+
+    TEST_CASE("project.set_settings - during play changes the project's anti-aliasing below a script override") {
+        editor_test::headless_editor editor(editor_test::offscreen_options({}));
+        renderer::renderer &instance = renderer_of(editor);
+        editor.pump(1);
+        (void) editor.ok("play.start");
+        // What the setter of a script's Rendering.AntiAliasing does.
+        const renderer::anti_aliasing_settings scripted = {8, renderer::post_anti_aliasing::NONE, 0.75f};
+        instance.set_anti_aliasing(scripted);
+
+        (void) editor.ok(
+          "project.set_settings",
+          defaults_patch(core::json::object({{"anti_aliasing", core::json::object({{"msaa_sample_count", 2}})}}))
+        );
+        editor.pump(1);
+        // The project's group changed under the override, which still wins while the session lasts.
+        CHECK(live_render_defaults(editor).antiAliasing.msaaSampleCount == 2);
+        CHECK(instance.anti_aliasing() == scripted);
+
+        (void) editor.ok("play.stop");
+        editor.pump(1);
+        // The override ended with the session and the edit, kept by play.stop, renders.
+        CHECK(instance.anti_aliasing().msaaSampleCount == 2);
+        CHECK(rendering_on_disk(editor).root()["defaults"]["anti_aliasing"]["msaa_sample_count"].as_u64() == 2);
+    }
+
+    TEST_CASE("regression - code sweep W3-AA-L5-EDITOR-LIVE project.set_settings with the legacy "
+              "rendering.anti_aliasing spelling on a project holding rendering.defaults.anti_aliasing leaves it "
+              "unchanged with a WARN") {
+        // Pins the layer-7 behaviour the owner kept (question 2, option (a)): project::parse drops the legacy member
+        // and the command succeeds.
+        editor_test::headless_editor editor(editor_test::offscreen_options(editor_test::PROJECT_MSAA_2_JSON));
+        renderer::renderer &instance = renderer_of(editor);
+        editor.pump(1);
+        REQUIRE(instance.anti_aliasing().msaaSampleCount == 2);
+        // save() writes the file in the form to_json() gives, so that is the rendering member to compare with.
+        const core::json::document renderingBefore =
+          core::json::document::from_value(editor.context().project()->to_json().root()["rendering"]);
+        const u64 revision = defaults_revision(editor);
+
+        editor.log().clear();
+        (void) editor.ok("project.set_settings", legacy_anti_aliasing_patch(4));
+        u32 dropped = 0;
+        for (const std::string &message : editor.log().messages(core::log_level::WARN)) {
+            CAPTURE(message);
+            if (message.find(LEGACY_DROPPED_WARN) != std::string::npos) {
+                ++dropped;
+            }
+        }
+        CHECK(dropped == 1);
+        CHECK(defaults_revision(editor) == revision);
+        editor.pump(1);
+        CHECK(instance.anti_aliasing().msaaSampleCount == 2);
+
+        const core::json::document rendering = rendering_on_disk(editor);
+        CHECK(rendering == renderingBefore);
+        CHECK(rendering.root()["defaults"]["anti_aliasing"]["msaa_sample_count"].as_u64() == 2);
+        CHECK_FALSE(rendering.root().contains("anti_aliasing"));
     }
 
 #endif

@@ -1639,12 +1639,7 @@ TEST_SUITE("editor/editor_application") {
         // The real CLR inside the editor application (--dotnet) with Conjure.TestScripts as the game assembly:
         // BindingFacadeProbe writes Transform.Position and reads one entry of every other facade group in its
         // first OnUpdate, recording any exception in its Errors field instead of letting it escape.
-        editor_test::headless_editor_options options = {};
-        options.dotnetHost = true;
-        options.extraProjectJson = std::format(
-          R"("scripting": {{"enabled": true, "assembly": "{}"}})",
-          editor_test::test_scripts_assembly().generic_string()
-        );
+        editor_test::headless_editor_options options = editor_test::dotnet_test_scripts_options();
         editor_test::headless_editor editor(options);
         scripting::script_runtime *runtime = editor.context().scripting();
         REQUIRE(runtime != nullptr);

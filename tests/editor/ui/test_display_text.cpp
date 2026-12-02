@@ -10,10 +10,12 @@
 #include "conjure/editor/kit/paint.h"
 #include "conjure/editor/kit/tokens.h"
 
+#include <algorithm>
 #include <array>
 #include <limits>
 #include <string>
 #include <string_view>
+#include <utility>
 
 // editor/ui/display_text.h (04b 3.16.12): the private header that words what the editor shows, the names people see
 // (a component's title, a field's label), a value in short, a guid shortened and a path shown in a width. The Persist
@@ -54,6 +56,42 @@ TEST_SUITE("editor/ui/display_text") {
         // Only a whole word: a word that holds the letters stays a word.
         CHECK(display::sentence_words("hzone") == "Hzone");
         CHECK(display::sentence_words("width_px") == "Width px");
+    }
+
+    TEST_CASE("sentence_words - the rendering acronyms keep their capitals") {
+        // The rendering settings' fields and enumerators, as the Project settings panel's Defaults rows and the
+        // Inspector show them: an acronym reads in capitals wherever it stands, first or not, in camelCase or in upper
+        // case.
+        constexpr std::array<std::pair<std::string_view, std::string_view>, 12> NAMES = {{
+            {"manualEv100", "Manual EV100"},
+            {"minEv100", "Min EV100"},
+            {"msaaSampleCount", "MSAA sample count"},
+            {"fxaaSubpixel", "FXAA subpixel"},
+            {"FXAA", "FXAA"},
+            {"pcfRadiusTexels", "PCF radius texels"},
+            {"ACES_FITTED", "ACES fitted"},
+            {"PCSS", "PCSS"},
+            {"AGX", "AGX"},
+            {"agxLook", "AGX look"},
+            {"ssao", "SSAO"},
+            {"post_process", "Post process"},
+        }};
+        for (const auto &[identifier, expected] : NAMES) {
+            CAPTURE(identifier);
+            CHECK(display::sentence_words(identifier) == expected);
+        }
+        // Only a whole word: a word that merely holds the letters stays a word.
+        CHECK(display::sentence_words("acesses") == "Acesses");
+        CHECK(display::sentence_words("ev1000") == "Ev1000");
+        CHECK(display::sentence_words("pcfx") == "Pcfx");
+        // The list is lower case and sorted, as is_acronym's readers expect to find it.
+        CHECK(std::is_sorted(display::detail::ACRONYMS.begin(), display::detail::ACRONYMS.end()));
+        for (const std::string_view acronym : display::detail::ACRONYMS) {
+            CAPTURE(acronym);
+            CHECK(std::none_of(acronym.begin(), acronym.end(), [](char c) {
+                return c >= 'A' && c <= 'Z';
+            }));
+        }
     }
 
     TEST_CASE("display_text - component_title gives the inspector's section title, script_title a class's name") {

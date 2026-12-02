@@ -19,9 +19,12 @@
 
 // profiler.* (docs/design/04_editor.md 4.4, 7): the engine's frame_stats ring averaged over the last n frames,
 // the per-system timings of the scheduler's last run (systems), the per-phase breakdown of the latest sample
-// (phases) and the renderer's counters when a renderer exists. gpuMs sums the renderer's per-pass GPU timings and
-// is null without a device that measures them (render_stats::gpuTimed: the null device's timer queries read 0) and
-// for a frame with a pass that went untimed (render_stats::passTimingsWhole).
+// (phases), the managed heap figures of the latest sample (managedAllocatedBytes, managedHeapBytes, managedCollections
+// and managedFullCollections: what the main thread allocated on the managed heap, the heap's size after the frame and
+// the collections in it; 0 without a ready script host or in a build without scripting) and the renderer's counters
+// when a renderer exists. gpuMs sums the renderer's per-pass GPU timings and is null without a device that measures
+// them (render_stats::gpuTimed: the null device's timer queries read 0) and for a frame with a pass that went untimed
+// (render_stats::passTimingsWhole).
 
 namespace conjure::editor::support {
 
@@ -91,6 +94,10 @@ namespace conjure::editor::support {
               {"droppedFixedTimeFrames", droppedFixedTime},
               {"jobsExecuted", latest.jobsExecuted},
               {"frameMemoryHighWater", latest.frameMemoryHighWater},
+              {"managedAllocatedBytes", latest.managedAllocatedBytes},
+              {"managedHeapBytes", latest.managedHeapBytes},
+              {"managedCollections", latest.managedCollections},
+              {"managedFullCollections", latest.managedFullCollections},
               {"systems", systems},
               {"phases", phases},
               {"history", history},
@@ -127,6 +134,7 @@ namespace conjure::editor::support {
                     // What the frame clamped, every frame: the WARN about it is logged once, when it starts.
                     {"lightsDropped", render.lightsDropped},
                     {"spritesDropped", render.spritesDropped},
+                    {"msaaSampleCount", render.msaaSampleCount},
                   })
                 );
             }
@@ -143,19 +151,30 @@ namespace conjure::editor::support {
           make_command(
             "profiler.frame_stats",
             "Frame timings: the latest CPU frame, the average over the last n frames, per-system ({name, phase, ms}) "
-            "and per-phase milliseconds, the GPU time when the device reports it, fixed steps, renderer counters and "
-            "the entity count. simulationTime and fixedStepIndex are the engine's clocks (engine_time.time and "
-            "fixedStepIndex) since the engine started, which project.open restarts; they are not the play session's "
-            "clocks play.state reports.",
+            "and per-phase milliseconds, the GPU time when the device reports it, fixed steps, renderer counters, "
+            "the entity count and the managed heap figures (managed*: the latest frame's main-thread allocation, heap "
+            "size and collections; 0 without a ready script host). simulationTime and fixedStepIndex are the engine's "
+            "clocks (engine_time.time and fixedStepIndex) since the engine started, which project.open restarts; they "
+            "are not the play session's clocks play.state reports.",
             R"({"type":"object","properties":{"frames":{"type":"integer","minimum":1}}})",
             R"({"type":"object","properties":{"cpuMs":{"type":"number"},"gpuMs":{"type":["number","null"]},)"
             R"("systems":{"type":"array"},"phases":{"type":"array"},)"
             R"("drawCalls":{"type":"integer"},"entityCount":{"type":"integer"},)"
+            R"("managedAllocatedBytes":{"type":"integer","description":"bytes the main thread allocated on the )"
+            R"(managed heap in the latest frame (exact; threads scripts start are not counted); 0 without a ready )"
+            R"(script host"},)"
+            R"("managedHeapBytes":{"type":"integer",)"
+            R"("description":"the managed heap size after the latest frame, in bytes; 0 without a ready script host"},)"
+            R"("managedCollections":{"type":"integer",)"
+            R"("description":"garbage collections of any generation in the latest frame"},)"
+            R"("managedFullCollections":{"type":"integer",)"
+            R"("description":"generation 2 collections in the latest frame"},)"
             R"("renderer":{"type":"object","description":"the last frame's renderer counters, in a session with )"
             R"(a renderer: viewsRendered, viewsSkipped, passesExecuted, drawCalls, dispatches, instancesDrawn, )"
-            R"(instancesCulled, trianglesDrawn, lightsRendered, lightsDropped and spritesDropped; viewsSkipped, )"
-            R"(lightsDropped and spritesDropped count what the frame left out, every frame, while the log warns )"
-            R"(once when that starts"},)"
+            R"(instancesCulled, trianglesDrawn, lightsRendered, lightsDropped, spritesDropped and msaaSampleCount; )"
+            R"(viewsSkipped, lightsDropped and spritesDropped count what the frame left out, every frame, while the )"
+            R"(log warns once when that starts; msaaSampleCount is the MSAA sample count the frame's views rendered )"
+            R"(with after the device's fallback, 1 when no view rendered"},)"
             R"("simulationTime":{"type":"number",)"
             R"("description":"the engine's scaled seconds since it started, which project.open restarts"},)"
             R"("fixedStepIndex":{"type":"integer",)"

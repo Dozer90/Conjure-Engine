@@ -21,13 +21,13 @@
 
 // Play mode in the editing world (docs/design/04_editor.md D9, 3.7). EDITING keeps the engine PAUSED and the
 // script runtime in EDIT mode; play.start captures a scene snapshot, freezes the undo stack and runs the engine;
-// play.stop restores the snapshot (guids preserved), remaps the selection and thaws the undo stack. A scene edit
-// made while playing is not recorded and goes with the restore; a file edit (an ON_DISK command, D21) stays on
-// disk, so the controller keeps its inverse and play.stop pushes all of them as one undo entry. play.step
-// runs exactly n fixed steps through application::step_fixed and answers once they ran. The clocks play.* report
-// belong to the play session: play.start records the engine's fixedTime and fixedStepIndex, the session's time
-// and fixed steps count from there (they stop while paused), and the ended session's values stay until the next
-// play.start.
+// play.stop ends a script's anti-aliasing override, restores the snapshot (guids preserved), remaps the selection
+// and thaws the undo stack. A scene edit made while playing is not recorded and goes with the restore; a file edit
+// (an ON_DISK command, D21) stays on disk, so the controller keeps its inverse and play.stop pushes all of them as
+// one undo entry. play.step runs exactly n fixed steps through application::step_fixed and answers once they ran.
+// The clocks play.* report belong to the play session: play.start records the engine's fixedTime and
+// fixedStepIndex, the session's time and fixed steps count from there (they stop while paused), and the ended
+// session's values stay until the next play.start.
 //
 // The controller also owns the play-mode persist list (D16, 3.13, persist_list.h): pins made while playing are read
 // before the restore and applied after it as one undo entry, by the stop paths that keep the scene. It remembers the
@@ -112,14 +112,17 @@ namespace conjure::editor {
 
             /// <summary>
             /// PLAYING or PAUSED -> EDITING: PAUSED engine; with APPLY_PINS the pinned values read (before the script
-            /// runtime leaves play mode, since OnDestroy may change the scene); EDIT scripts; snapshot restored (a
-            /// failed restore logs an ERROR, leaves the scene empty and drops the read values); selection remapped;
-            /// undo thawed; the file edits kept by keep_file_edit() pushed as one undo entry labelled FILE_EDITS_LABEL
-            /// (also after a failed restore: the files do not depend on the scene); the read values applied as one
-            /// more entry (persist_list::apply) and the selection of before play put back once more, since the apply
-            /// may destroy entities; the pins cleared. Emits persist.applied (APPLY_PINS with pins), persist.changed
-            /// (when there were pins), play.state with the ended session's clocks, which stay until the next start(),
-            /// and selection.changed. The default discards the pins: only the paths that keep the scene apply them.
+            /// runtime leaves play mode, since OnDestroy may change the scene); EDIT scripts; then, when the engine has
+            /// a renderer, its anti-aliasing override (renderer::set_anti_aliasing, C# Rendering.AntiAliasing)
+            /// cleared, so one set in the session or by OnDestroy does not outlive it and the project's and the
+            /// scene's group render again; snapshot restored (a failed restore logs an ERROR, leaves the scene empty
+            /// and drops the read values); selection remapped; undo thawed; the file edits kept by keep_file_edit()
+            /// pushed as one undo entry labelled FILE_EDITS_LABEL (also after a failed restore: the files do not
+            /// depend on the scene); the read values applied as one more entry (persist_list::apply) and the
+            /// selection of before play put back once more, since the apply may destroy entities; the pins cleared.
+            /// Emits persist.applied (APPLY_PINS with pins), persist.changed (when there were pins), play.state with
+            /// the ended session's clocks, which stay until the next start(), and selection.changed. The default
+            /// discards the pins: only the paths that keep the scene apply them.
             /// </summary>
             [[nodiscard]] core::result<void> stop(play_stop_mode mode = play_stop_mode::DISCARD_PINS);
 

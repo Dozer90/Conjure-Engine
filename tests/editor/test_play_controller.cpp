@@ -17,6 +17,11 @@
 #include "conjure/scripting/script_class_registry.h"
 #include "conjure/scripting/script_runtime.h"
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/renderer/render_settings.h"
+    #include "conjure/renderer/renderer.h"
+#endif
+
 #include <filesystem>
 #include <format>
 #include <optional>
@@ -28,6 +33,16 @@
 
 using namespace conjure;
 using namespace conjure::editor;
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+
+namespace {
+    // The anti-aliasing group editor_test::PROJECT_MSAA_2_JSON gives the project of the play.stop cases: a 2x count,
+    // which differs from both the engine default and the script's override those cases set.
+    constexpr renderer::anti_aliasing_settings PROJECT_ANTI_ALIASING = {2, renderer::post_anti_aliasing::NONE, 0.75f};
+}
+
+#endif
 
 TEST_SUITE("editor/play_controller") {
 
@@ -615,4 +630,95 @@ TEST_SUITE("editor/play_controller") {
         CHECK(editor.fail("play.stop") == protocol_error_code::WRONG_PLAY_STATE);
         CHECK(play.state_changes() == start + 6);
     }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("regression - anti-aliasing design 2.5 play.stop ends a script's anti-aliasing override and the "
+      "project's group renders again") {
+        editor_test::headless_editor editor(editor_test::offscreen_options(editor_test::PROJECT_MSAA_2_JSON));
+        renderer::renderer *instance = editor.context().renderer();
+        REQUIRE(instance != nullptr);
+        editor.pump(1);
+        CHECK(instance->anti_aliasing() == PROJECT_ANTI_ALIASING);
+
+        // anti_aliasing(), not render_stats: an offscreen editor may get a real device, whose mask lowers counts.
+        const renderer::anti_aliasing_settings scripted = {8, renderer::post_anti_aliasing::FXAA, 0.5f};
+        (void) editor.ok("play.start");
+        // What the setter of a script's Rendering.AntiAliasing does.
+        instance->set_anti_aliasing(scripted);
+        editor.pump(1);
+        CHECK(instance->anti_aliasing() == scripted);
+
+        // Every session end goes through play_controller::stop: the command while playing or paused, and the stop
+        // that discards the pins (editor shutdown, project.open).
+        SUBCASE("play.stop while playing") {
+            (void) editor.ok("play.stop");
+        }
+        SUBCASE("play.stop while paused") {
+            (void) editor.ok("play.pause");
+            (void) editor.ok("play.stop");
+        }
+        SUBCASE("stop discarding the pins") {
+            CONJURE_REQUIRE_OK(editor.context().play().stop(play_stop_mode::DISCARD_PINS));
+        }
+        CHECK(editor.context().play().is_editing());
+        // Straight after the stop: the override is gone and the last frame's project group is in effect.
+        CHECK(instance->anti_aliasing() == PROJECT_ANTI_ALIASING);
+        editor.pump(1);
+        CHECK(instance->anti_aliasing() == PROJECT_ANTI_ALIASING);
+    }
+
+    TEST_CASE("regression - anti-aliasing design 2.5 play.stop clears the override without re-applying a layer: the "
+      "scene's group renders again, and the next session starts with no override") {
+        editor_test::headless_editor editor(editor_test::offscreen_options(editor_test::PROJECT_MSAA_2_JSON));
+        renderer::renderer *instance = editor.context().renderer();
+        REQUIRE(instance != nullptr);
+        // A scene component that overrides the project's group with a 4x count, which neither the project's 2x nor
+        // the script's 8x has, so a stop that set the project's group again would show.
+        const core::json::document settings = core::json::object({
+          {"overrideAntiAliasing", true},
+          {"antiAliasing", core::json::object({{"msaaSampleCount", 4}})},
+        });
+        (void) editor.ok(
+          "entity.create",
+          core::json::object({
+            {"name", "Antialiased"},
+            {"components", core::json::object({{"render_settings", settings}})},
+          })
+        );
+        editor.pump(1);
+        REQUIRE(instance->anti_aliasing().msaaSampleCount == 4);
+
+        (void) editor.ok("play.start");
+        instance->set_anti_aliasing({8, renderer::post_anti_aliasing::FXAA, 0.5f});
+        editor.pump(1);
+        CHECK(instance->anti_aliasing().msaaSampleCount == 8);
+        (void) editor.ok("play.stop");
+        editor.pump(1);
+        CHECK(instance->anti_aliasing().msaaSampleCount == 4);
+        CHECK(instance->anti_aliasing().post == renderer::post_anti_aliasing::NONE);
+
+        // A second session that sets nothing renders the scene's group from start to stop.
+        (void) editor.ok("play.start");
+        editor.pump(1);
+        CHECK(instance->anti_aliasing().msaaSampleCount == 4);
+        (void) editor.ok("play.stop");
+        editor.pump(1);
+        CHECK(instance->anti_aliasing().msaaSampleCount == 4);
+    }
+
+    TEST_CASE("play.stop - leaves anti-aliasing alone when no script overrode it") {
+        editor_test::headless_editor editor(editor_test::offscreen_options(editor_test::PROJECT_MSAA_2_JSON));
+        renderer::renderer *instance = editor.context().renderer();
+        REQUIRE(instance != nullptr);
+        editor.pump(1);
+        REQUIRE(instance->anti_aliasing() == PROJECT_ANTI_ALIASING);
+        (void) editor.ok("play.start");
+        editor.pump(1);
+        CHECK(instance->anti_aliasing() == PROJECT_ANTI_ALIASING);
+        (void) editor.ok("play.stop");
+        CHECK(instance->anti_aliasing() == PROJECT_ANTI_ALIASING);
+        editor.pump(1);
+        CHECK(instance->anti_aliasing() == PROJECT_ANTI_ALIASING);
+    }
+#endif
 }

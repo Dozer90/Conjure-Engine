@@ -2,6 +2,7 @@
 
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/kit/containers.h"
+#include "conjure/editor/kit/widget.h"
 #include "conjure/editor/ui/editor_panel.h"
 
 #include "conjure/core/api.h"
@@ -11,6 +12,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 // The Project settings panel (docs/design/04_editor.md 3.14; docs/design/04b_editor_widget_kit.md 3.16.5, 3.16.11;
 // registry name "project_settings"), drawn with the widget kit alone: the open project's project.json, as project.info
@@ -31,8 +33,19 @@
 // (physics.gravity) is a vector field whose components send on commit the same way; an edit that leaves the value as it
 // was sends nothing. A refused edit keeps the stored value and shows the error, wrapped, under the row it is about.
 // Read only, as text: the project folder, the schema and engine versions, the asset and cooked roots (the editor's file
-// system is mounted on them), "cooked", every nested object and every other list (layers, module paths, audio groups,
-// extension sections), each whole in a tooltip. Without a project the panel shows only that none is open.
+// system is mounted on them), "cooked", every other nested object and every other list (layers, module paths, audio
+// groups, extension sections), each whole in a tooltip. Without a project the panel shows only that none is open.
+//
+// The rendering section's "defaults" (render-settings design 2.4, 5) is no read-only object while the renderer is in
+// the build and publishes its live defaults (engine_context::renderDefaults): after the engine keys a Defaults group
+// holds one group per settings group (Post process, Shadows, Ambient occlusion, Anti-aliasing) with a row for every
+// reflected field, whether the file has its key or not, showing the live value. A row's tooltip is the field's own,
+// then its key in the file, and the engine's default while the file has no key. Each edit is one
+// apply_render_default (one snake_case leaf through project.set_settings, which updates the live defaults); a row
+// whose key is in the file offers "Use engine default" on a right click over its value, which removes the key. The MSAA
+// sample count is a choice of Off, 2x, 4x and 8x; FXAA subpixel shows only while the post filter is FXAA or the file
+// holds its key. The problems the editor's lenient load found in the file's defaults (renderer::read_render_settings)
+// show under their rows, or under the group or the Defaults header a problem names, until the file is fixed.
 
 namespace conjure::editor::ui {
 
@@ -48,7 +61,31 @@ namespace conjure::editor::ui {
             static constexpr std::string_view VALUE_KEY = "value";
             static constexpr std::string_view NO_PROJECT_KEY = "no_project";
 
+            /// <summary>
+            /// The rendering section's Defaults group (keyed by its member's name; each of its groups by its project
+            /// key, "ssao"), the context menu a Defaults row whose key is in the file opens on a right click over its
+            /// value, and that menu's one item.
+            /// </summary>
+            static constexpr std::string_view DEFAULTS_KEY = "defaults";
+            static constexpr std::string_view ENGINE_DEFAULT_MENU_KEY = "engine_default";
+            static constexpr std::string_view ENGINE_DEFAULT_ITEM = "Use engine default";
+
         private:
+            /// <summary>
+            /// A problem of the file's rendering.defaults the lenient load found: the row, group or Defaults header it
+            /// shows under (a field_pointer, "/rendering/defaults/ssao/radius") and its note ("<pointer>: <reason>").
+            /// </summary>
+            struct defaults_problem {
+                std::string pointer = {};
+                std::string text = {};
+            };
+
+            /// <summary>
+            /// What one Defaults row draws (the renderer's types, defined in the .cpp where the renderer is in the
+            /// build).
+            /// </summary>
+            struct default_row;
+
             std::string mEditPointer = "";                  // the field being dragged ("/window/width"); "": none
             core::json::document mEditValue = core::json::document::object();  // its value while it is dragged
             std::string mLastError = "";
@@ -56,6 +93,8 @@ namespace conjure::editor::ui {
             u32 mEditsSent = 0;
             u32 mFieldsDrawn = 0;
             bool mEditSeen = false;                         // the dragged field was drawn this frame
+            std::string mDefaultsSource = "";               // the file's rendering.defaults, serialised ("": absent)
+            std::vector<defaults_problem> mDefaultsProblems = {};   // read from mDefaultsSource
 
         public:
             project_settings_panel();
@@ -84,6 +123,28 @@ namespace conjure::editor::ui {
             );
 
             /// <summary>
+            /// Sends project.set_settings with one leaf of rendering.defaults: 'group' is the settings group's project
+            /// key ("ssao"), 'field' the field's reflected camelCase name ("radius") and 'value' its value as
+            /// reflection JSON gives it (an enumerator upper case, "ACES_FITTED"), or null (an invalid root, a
+            /// moved-from document's, counts as null) for the engine default, which removes the key from the file.
+            /// Exactly one snake_case leaf is sent (renderer::render_setting_leaf_to_json: {"rendering": {"defaults":
+            /// {"ssao": {"radius": 2}}}}), and the command updates the live defaults, so the picture follows the edit
+            /// and its undo. Nothing is sent, and true is returned, when the value equals the live one and the file's
+            /// defaults hold no problem at that leaf, its group or the defaults themselves, or when the value is null
+            /// and the file has no such key (whatever problem its group or the defaults hold). False without a project,
+            /// while the live defaults are not published (engine_context::renderDefaults null), for a group or field
+            /// the settings do not have, in a build without the renderer ("the renderer is not in this build", before
+            /// any other check) and when the command refuses the value; last_error() then says why, and a refusal shows
+            /// under the row it is about.
+            /// </summary>
+            bool apply_render_default(
+              editor_context &context,
+              std::string_view group,
+              std::string_view field,
+              const core::json::document &value
+            );
+
+            /// <summary>
             /// The error of the last refused edit, "" after a successful one.
             /// </summary>
             [[nodiscard]] const std::string &last_error() const noexcept {
@@ -98,8 +159,8 @@ namespace conjure::editor::ui {
             }
 
             /// <summary>
-            /// Rows drawn in the last frame (editable or not, the folder's and each layer name's included); 0 without
-            /// a project.
+            /// Rows drawn in the last frame (editable or not, the folder's, each layer name's and each rendering
+            /// Defaults field's included; the Defaults group headers are no rows); 0 without a project.
             /// </summary>
             [[nodiscard]] u32 fields_drawn() const noexcept {
                 return mFieldsDrawn;
@@ -140,6 +201,25 @@ namespace conjure::editor::ui {
               const core::json::value &stored
             );
             void draw_read_only(const kit::property_row &row, std::string_view text);
+            [[nodiscard]] bool draws_render_defaults(const editor_context &context, std::string_view section) const;
+            void draw_render_defaults(
+              editor_context &context,
+              kit::property_section &section,
+              const core::json::value &stored
+            );
+            void draw_default_row(editor_context &context, kit::property_section &section, const default_row &row);
+            void draw_default_field(
+              editor_context &context,
+              const default_row &row,
+              const kit::property_row &propertyRow
+            );
+            void refresh_defaults_problems(const core::json::value &stored);
+            void draw_defaults_notes(kit::property_section &section, std::string_view pointer, bool row);
+            [[nodiscard]] bool track_number_edit(
+              const kit::edit_result &edit,
+              std::string_view pointer,
+              const core::json::document &value
+            );
             void hold_edit(std::string_view pointer, core::json::document value);
             void end_edit();
     };

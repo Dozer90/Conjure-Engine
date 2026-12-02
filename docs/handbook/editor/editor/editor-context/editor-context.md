@@ -156,7 +156,7 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-current-shading-mode-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../editor-context.html#symbol-editor-context-shading-mode">shading_mode</a> current_shading_mode() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The shading mode set for the Scene panel; <code>LIT</code> until <code>view.set_debug_view</code> changes it. Kept across rebind, as the view mode is. Only <code>view.debug_view</code> reads it: the Scene panel does not draw with it.</p>
+<p>The shading mode set for the Scene panel; <code>LIT</code> until <code>view.set_debug_view</code> changes it. Kept across rebind, as the view mode is. The Scene panel draws in it (<code>viewport_panel::update</code>, <code>apply_debug_view</code>) and the options strip&#x27;s Shaded menu shows and sets it.</p>
 
 #### `current_view_mode` {#function-current-view-mode}
 

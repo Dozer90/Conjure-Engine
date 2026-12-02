@@ -44,11 +44,12 @@ namespace conjure::editor::ui::display {
     namespace detail {
 
         /// <summary>
-        /// The words people read in an identifier written in upper case: acronyms keep their capitals ("UV rect").
+        /// The words people read in an identifier written in upper case: acronyms keep their capitals ("UV rect"),
+        /// the rendering settings' among them ("Manual EV100", "MSAA sample count", "ACES fitted", "PCSS").
         /// </summary>
-        inline constexpr std::array<std::string_view, 21> ACRONYMS = {
-            "2d", "3d", "ai", "ao", "cpu", "fov", "fps", "gpu", "hdr", "id", "ik", "lod", "rgb", "rgba", "ui", "uri",
-            "url", "uuid", "uv", "vr", "xr",
+        inline constexpr std::array<std::string_view, 29> ACRONYMS = {
+            "2d", "3d", "aces", "agx", "ai", "ao", "cpu", "ev100", "fov", "fps", "fxaa", "gpu", "hdr", "id", "ik",
+            "lod", "msaa", "pcf", "pcss", "rgb", "rgba", "ssao", "ui", "uri", "url", "uuid", "uv", "vr", "xr",
         };
 
         /// <summary>

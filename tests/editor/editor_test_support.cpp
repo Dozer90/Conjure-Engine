@@ -18,6 +18,14 @@
 #include "conjure/scene/scene_serializer.h"
 #include "editor/core/net/socket.h"
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "editor/core/scene_view.h"
+
+    #include "conjure/editor/editor_camera.h"
+    #include "conjure/engine/engine_context.h"
+    #include "conjure/renderer/render_settings.h"
+#endif
+
 #if defined(CONJURE_EDITOR_TEST_HAS_DOTNET) && CONJURE_EDITOR_TEST_HAS_DOTNET
     #include "conjure/scripting/script_host.h"
 #endif
@@ -193,6 +201,7 @@ namespace editor_test {
         editor::editor_options editorOptions = scratch_editor_options(mUserConfig.path());
         editorOptions.noScripting = !options.scripting;
         editorOptions.dotnetHost = options.dotnetHost;
+        editorOptions.offscreen = options.offscreen;
         editorOptions.timeoutSeconds = 30.0;
         // The test's own engine arguments first: the log level after them still applies.
         editorOptions.engineArguments.insert(
@@ -821,6 +830,57 @@ namespace editor_test {
         }
         return root / "v1" / "Conjure.TestScripts.dll";
     }
+
+    headless_editor_options dotnet_test_scripts_options() {
+        headless_editor_options options = {};
+        options.dotnetHost = true;
+        options.extraProjectJson = std::format(
+          R"("scripting": {{"enabled": true, "assembly": "{}"}})",
+          test_scripts_assembly().generic_string()
+        );
+        return options;
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    headless_editor_options offscreen_options(std::string_view extraProjectJson) {
+        headless_editor_options options = {};
+        options.offscreen = true;
+        options.extraProjectJson = std::string(extraProjectJson);
+        return options;
+    }
+
+    i64 rendered_msaa_sample_count(headless_editor &editor, conjure::editor::scene_view &view) {
+        view.submit(conjure::editor::make_editor_camera_view(conjure::editor::editor_camera{}, view.target(), true));
+        editor.pump(1);
+        const core::json::document stats = editor.ok("profiler.frame_stats");
+        const core::json::value counters = stats.root()["renderer"];
+        REQUIRE(counters.is_object());
+        REQUIRE(counters["viewsRendered"].as_i64(-1) >= 1);
+        return counters["msaaSampleCount"].as_i64(-1);
+    }
+
+    const renderer::render_settings &live_render_defaults(headless_editor &editor) {
+        const renderer::render_defaults *defaults = editor.context().engine_context().renderDefaults;
+        REQUIRE(defaults != nullptr);
+        return defaults->get();
+    }
+
+    core::json::document rendering_on_disk(headless_editor &editor) {
+        core::result<core::json::document> file =
+          core::json::document::parse_file(editor.project_directory() / "project.json");
+        REQUIRE_MESSAGE(file.has_value(), testing::describe_error(file));
+        return core::json::document::from_value(file.value().root()["rendering"]);
+    }
+
+    unpublished_defaults::unpublished_defaults(renderer::render_defaults *&published) noexcept
+        : mPublished(published), mSaved(published) {
+        mPublished = nullptr;
+    }
+
+    unpublished_defaults::~unpublished_defaults() {
+        mPublished = mSaved;
+    }
+#endif
 
     std::vector<std::byte> tiny_png_bytes() {
         core::image image(2, 2);
