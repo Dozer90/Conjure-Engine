@@ -136,7 +136,7 @@ so shipping the folder as it is covers the engine. The complete list for all pla
 > [!WARNING]
 > A `distributionDirectory` without the file still exports, with a warning in `export_report::warnings` that the
 > game carries no licence notices: point the export at the `bin` folder of a build, which holds it, or copy the
-> file yourself. An export that does not copy the runtime copies no notices either. The.NET entry is the licence
+> file yourself. An export that does not copy the runtime copies no notices either. The .NET entry is the licence
 > of the .NET installation on the machine that built the engine, also when another machine exports the game.
 
 > [!WARNING]

@@ -144,7 +144,7 @@ properties from the shape, damping, gravity factor, motion quality, sleeping and
 flags, and a shape rebuild re-applies the same mass properties after `SetShape`. A pose that differs from the
 last pulled pose is a teleport: `TELEPORT_EPSILON` (1e-4) per position component and, through
 `math::same_rotation`, per quaternion component, which is a turn of 2e-4 to 4e-4 rad depending on the axis (it
-was a cosine tolerance, 1.6 degrees, before ). A character whose rotation alone differs is turned
+used to be a cosine tolerance of 1.6 degrees). A character whose rotation alone differs is turned
 in place and keeps what its ground carries it with (section 7). The chunk filter only sees a row's own columns, so `push_hierarchy_rows` walks the
 records every push for the rows it cannot cover: `KINEMATIC_MOVES_WITH_TRANSFORM` rows get `MoveKinematic` and
 their `interpolated_transform` written, and parented bodies and characters are composed through their ancestors
@@ -183,8 +183,8 @@ documented); a static trigger, being an active sensor, keeps its pairs with slee
 Forces, impulses, velocities, teleports, wake / sleep, gravity and `character_move` are queued
 (`COMMAND_QUEUE_FULL` when `maxQueuedCommands` is reached, core `INVALID_ARGUMENT` for a non-finite value) and
 applied in the next push; a command on a pending entity is kept for one push. Since `queue()`
-also refuses, with `WRONG_BODY_KIND`, a command the entity's kind of body cannot take ( and
-the table of 3.4). `command_applies(kind, command_target)` in `physics_world_internal.h` is the one table: the
+also refuses, with `WRONG_BODY_KIND`, a command the entity's kind of body cannot take.
+`command_applies(kind, command_target)` in `physics_world_internal.h` is the one table: the
 call asks it with `target_of_components` (the kind the components describe, which is what the row will be after
 the next push: that push applies motion type and `rigid_body` changes before the commands), `apply_commands`
 asks it with `target_of_row` and counts a mismatch in `droppedCommands` (a command queued for a pending entity,

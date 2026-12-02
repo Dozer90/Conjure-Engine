@@ -221,7 +221,7 @@ helpers (`namespace conjure::core::vfs`).
   them) or `std::filesystem::rename`.
 - `write_file_atomic` is durable on the native backend: the temporary is written by
   `internal::write_file_flushed` (`CreateFileW` + `WriteFile` + `FlushFileBuffers`; `open` + `write` + `fsync`
-  on every POSIX platform; macOS gets `fsync` too, not `F_FULLFSYNC`, decision ) and only then renamed over
+  on every POSIX platform; macOS gets `fsync` too, not `F_FULLFSYNC`) and only then renamed over
   the target, so after a power cut the path holds the old contents or the new ones, never a file whose name
   reached the disk before its data. The directory entry is not flushed: a lost rename leaves the old file,
   one of the two allowed outcomes, and possibly the temporary (the asset scan never takes a `*.tmp-<uuid>`
@@ -294,7 +294,8 @@ Purpose: operating-system services the rest of the engine must not touch directl
 ### 5.3 Threading
 
 `read_output`, `read_error`, `is_running` and `kill` may be called while another thread blocks in `wait()`. The
-pipe readers are `jobs::dedicated_thread`s (`system` links `jobs` privately, as amended by ), started by both backends through `detail::pipe_reader` in `system_internal.h`. Debuggers and profilers
+pipe readers are `jobs::dedicated_thread`s (`system` links `jobs` privately), started by both backends through
+`detail::pipe_reader` in `system_internal.h`. Debuggers and profilers
 show them as `process-stdout` and `process-stderr` on Windows and `process-pipes` on POSIX. A reader ends when
 the last writer of its pipe is gone, not on a stop request (a blocking read cannot be interrupted), so the
 destructor kills the process tree before it joins, and `wait()` does once its timeout has passed.
@@ -342,7 +343,7 @@ mirror (`namespace conjure::core::reflect`).
 - Floats without a JSON number have their own spelling, in `write_float` / `read_float` of
   `json_conversion.cpp`, which every float of every kind goes through (scalars, the components of vectors,
   quaternions, matrices and transforms): +infinity is the string `"inf"`, -infinity is `"-inf"`, NaN is `null`,
-  and each reads back as the value written (decision). Before that an infinity was
+  and each reads back as the value written. Before that an infinity was
   written as `null` and came back as NaN. Reading takes exactly the two spellings, a number or `null`; any
   other string is `INVALID_ARGUMENT`. Old data with `null` still loads (as NaN); data holding one of the
   strings does not load in a build from before the change. `json::writer` itself still asserts on a

@@ -15,12 +15,11 @@ kind: module
 
 <!-- doc-content:purpose:start -->
 `conjure_runtime` (`runtime/src/main.cpp`, `runtime/src/runtime_platform.h`, `runtime/CMakeLists.txt`) is the
-standalone game executable of: one thin `main` over `engine::application` that maps outcomes to exit codes,
+standalone game executable: one thin `main` over `engine::application` that maps outcomes to exit codes,
 makes sure the message behind an outcome reaches someone, and links `conjure::shared` and nothing else from the
 engine. Every decision about configuration, startup, the frame and shutdown is the engine's (🛠 Handbook:
 [Engine module](engine.md)); this chapter covers what the executable adds, its build, the Distribution stripping
-check and its tests.
-8; `runtime/README.md` carries the finer notes.
+check and its tests. `runtime/README.md` carries the finer notes.
 <!-- doc-content:purpose:end -->
 
 ## Dependency Graph
@@ -196,10 +195,10 @@ python tools/check_distribution_symbols.py --build-dir build/windows-msvc-dist
 `core::process`; `runtime_test_support.{h,cpp}` generates a tiny project (one authored startup scene, one data
 blob) into a `temp_directory` and exports it with `engine::export_pipeline`, and a scripted variant whose scene
 carries one `Conjure.TestScripts.DestroyProbe` (authored through the script runtime on the null host, so it needs
-the scripting module but no.NET). Every case spawns a process, so the
-module carries the `process` label of: the default presets skip it and CI runs
-`-L "downloaded|process"` in its own step (🛠 Handbook: [Continuous Integration](../development/continuous-integration.md)). The files follow
-:
+the scripting module but no .NET). Every case spawns a process, so the
+module carries the `process` label: the default presets skip it and CI runs
+`-L "downloaded|process"` in its own step (🛠 Handbook: [Continuous Integration](../development/continuous-integration.md)).
+The test files:
 
 - `test_runtime_boot.cpp`: the exported folder boots headless for 60 frames with exit 0, with the build's runtime
   and with the copy the pipeline placed into the folder; that copy also runs without `--project` (and in
@@ -212,12 +211,12 @@ module carries the `process` label of: the default presets skip it and CI runs
   `--headless` and logs the `--scripting` hint; with `--headless --scripting` the same project fails the start in
   the scripting subsystem with exit 1 (which of `SCRIPT_RUNTIME_NOT_FOUND`, `SCRIPT_RUNTIME_INIT_FAILED` or
   `SCRIPT_ASSEMBLY_LOAD_FAILED` depends on what the machine has; with the child's `DOTNET_ROOT` pointed at an empty
-  directory it is `SCRIPT_RUNTIME_NOT_FOUND`, the start on a machine without.NET, and a host that finds a runtime
+  directory it is `SCRIPT_RUNTIME_NOT_FOUND`, the start on a machine without .NET, and a host that finds a runtime
   all the same makes that subcase report a `MESSAGE` and return), and `--scripting --no-scripting` exits 3; the
   `[dotnet]` case runs the probe on the real CLR and finds its `OnDestroy` line on the output. That case is compiled
   only in a build with the scripting module, the managed SDK and the test scripts
   (`CONJURE_RUNTIME_TEST_HAS_DOTNET`), so a build without them has no entry to skip; where it is compiled it is
-  skipped only without `precondition::DOTNET_RUNTIME` (no.NET runtime installed, or `managed/` missing next to the
+  skipped only without `precondition::DOTNET_RUNTIME` (no .NET runtime installed, or `managed/` missing next to the
   runtime). The two others report a `MESSAGE` and return in a build without the scripting module. The case
   holds an MSVC Distribution build to 06: the build's `bin/` holds `vcruntime140.dll` and `msvcp140.dll`, the
   exported folder holds every `vcruntime140*.dll` and `msvcp140*.dll` of `bin/` at full size, and the exported

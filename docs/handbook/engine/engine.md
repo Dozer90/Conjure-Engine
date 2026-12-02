@@ -189,7 +189,7 @@ use-after-free. Services a module entry may require: `engine::engine_context`, `
 jobs, memory, pacing and log settings alone, and under `headless` also the null backends, the window size, the disabled
 scripting and the disabled asset hot reload), the flags, `validate()`. Scripting is the one headless default a flag
 brings back: `--scripting` sets `scripting.enabled` after the project, so `--headless --scripting` runs C# (and fails
-with `SCRIPT_RUNTIME_NOT_FOUND` without.NET while `scripting.required` is true), a plain `--headless` boot needs no
+with `SCRIPT_RUNTIME_NOT_FOUND` without .NET while `scripting.required` is true), a plain `--headless` boot needs no
 .NET, and `--scripting` with `--no-scripting` is `BAD_ARGUMENTS`. When a headless run leaves a scripted
 project's scripts off, `scripting_subsystem` logs an INFO line that names the flag
 (`scripting_subsystem::headless_holds_scripts_back`; scripted means scripting enabled and a game assembly named, so
@@ -249,7 +249,7 @@ in reverse; a resize failure retries once; `render_frame` device loss logs, call
 with `DEVICE_LOST`; any other `render_frame` error is logged once per distinct message and three consecutive
 failures quit with `RUNTIME_FAILURE` (`application::inject_render_failure(error, frames)` drives it in tests,
 `rhi::device::simulate_device_loss()` the loss); the spiral-of-death guard drops the leftover fixed time with one
-WARN per interval; frame-arena overflow falls back to the heap and counts; a missing.NET runtime is fatal when
+WARN per interval; frame-arena overflow falls back to the heap and counts; a missing .NET runtime is fatal when
 `scripting.required`, else a WARN; a required module that does not load is `MODULE_LOAD_FAILED`.
 
 ### Open items
@@ -276,7 +276,7 @@ check is not implemented; and there is no empty-frame benchmark yet.
 Everything the engine does itself happens on the main thread: the pump, the phases, the layer hooks,
 `render_frame`, the resize. The scheduler fans `PARALLEL` systems over `core::jobs` and the main thread executes
 jobs while it waits. A steady-state frame allocates nothing in Development, inline or with workers (the
-`engine.full_frame_10k_*` gates of ): the main-thread queues are drained only when they hold
+`engine.full_frame_10k_*` gates): the main-thread queues are drained only when they hold
 a task, `layer_stack::apply_pending` returns early when nothing is queued, the extraction keeps its camera list
 as a member and sorts it without `std::stable_sort`'s buffer, and the asset watcher is opt-in
 (`engine/src/engine/README.md` "Allocation-free frames"). `post_to_main_thread()` is the one thread-safe entry: tasks run at frame step 4, a task

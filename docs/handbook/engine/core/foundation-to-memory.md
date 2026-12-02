@@ -52,7 +52,7 @@ Purpose: the part of core every other area and module builds on.
   anything else. It never answers `OFF` for a name it does not know: a caller tests
   `has_value()` and, where `OFF` is no sensible answer (a filter's minimum level), rejects `OFF` itself.
 - `wrong_result_alternative` asserts, breaks and aborts: a mis-accessed `result` is never continued.
-- There is no copy-control base class (decision of). A type that
+- There is no copy-control base class. A type that
   must not be copied or moved deletes the operations itself and defaults the ones it keeps; `docs/CODE_STYLE.cpp`
   has the example. Do not add such a base: it hides in a base-class list what the class body can say directly.
 

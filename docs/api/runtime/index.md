@@ -39,7 +39,7 @@ the wide command line and the process runs with the UTF-8 code page.
 > A `--headless` run does not execute C# scripts, whatever `project.json` says: it starts without the scripting
 > subsystem, so it needs neither a .NET runtime nor the game assembly, and for a project that names a game assembly
 > the log says `scripting: disabled; a headless run leaves the project's scripts off unless --scripting is given`.
-> Add `--scripting` to run them. The start then fails with exit code 1 when no.NET runtime is found
+> Add `--scripting` to run them. The start then fails with exit code 1 when no .NET runtime is found
 > (`SCRIPT_RUNTIME_NOT_FOUND`) or the game assembly does not load, unless the project sets `"scripting": {
 > "required": false }`. `--scripting` with `--no-scripting` is `BAD_ARGUMENTS`. A windowed run follows
 > `project.json` and needs neither flag.

@@ -188,11 +188,11 @@ Declare the runtime after the world and `shutdown()` it before the world dies.
 ## Testing
 
 <!-- doc-content:testing:start -->
-`tests/scripting/` builds `conjure_scripting_tests` (one `test_<header>.cpp` per public header plus the topic
-files of ) and `conjure_scripting_slow_tests` (the self-contained publish and the
+`tests/scripting/` builds `conjure_scripting_tests` (one `test_<header>.cpp` per public header plus topic
+files) and `conjure_scripting_slow_tests` (the self-contained publish and the
 test-scripts build, labels `scripting;dotnet;slow`, excluded by the default presets). The null-host cases run
 everywhere; the `[dotnet]` cases start the real runtime from `bin/managed` and skip through
-`precondition::DOTNET_RUNTIME` when no.NET 8+ runtime is installed. `scripting_test_support.h` provides
+`precondition::DOTNET_RUNTIME` when no .NET 8+ runtime is installed. `scripting_test_support.h` provides
 `scripting_fixture` (null host) and `dotnet_fixture` (the CLR with `Conjure.TestScripts` loaded).
 
 ```

@@ -316,7 +316,7 @@ is deferred (`hot_reload_report::deferred`) and reloaded by a later `update()` o
 unknown root), `scan()`, roots = `roots` + `alwaysInclude` + every `engine://` record (or all records with
 `includeAll`, minus the `NO_IMPORTER` and `MISSING_SOURCE` strays that `roots` and `alwaysInclude` do not name;
 a skipped stray outside the final closure becomes a `cook_report::warnings` entry and a WARN, one a member
-depends on gets the usual non-cookable failure; sweep ), then **alternate** `dependency_closure` and
+depends on gets the usual non-cookable failure), then **alternate** `dependency_closure` and
 `import` until no member of the closure is left to import (each source at most once per cook,
 `importedThisCook`), because a source's dependencies are only known once it has been imported; only members of
 the final closure are reported as non-cookable. Drop `EXCLUDE_FROM_PACK` types, fail with `IMPORT_FAILED` and

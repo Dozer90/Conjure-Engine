@@ -25,7 +25,7 @@ tests) are documented on two sub-pages:
 
 Public headers live under `engine/include/conjure/core/`, sources under `engine/src/core/<area>/`, tests under
 `tests/core/<area>/`; every area has a README at `engine/src/core/<area>/README.md` with the finer behavioural
-notes, and.
+notes.
 
 See `engine/src/core/README.md` for additional implementation notes.
 <!-- doc-content:purpose:end -->

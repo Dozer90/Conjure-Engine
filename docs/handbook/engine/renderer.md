@@ -209,7 +209,7 @@ when the texture changes), so a handle taken before the resize follows it.
 
 The five asset types (`mesh`, `texture`, `material`, `model`, `environment`) have CPU-only loaders (no device
 in `finalise`) and four importers (glTF with cgltf, textures with stb and libjxl, `.cmat` JSON, `.hdr` with the CPU
-IBL bake of ). `register_asset_types(types, importers, jobs)` registers them; the engine's `renderer_subsystem`
+IBL bake). `register_asset_types(types, importers, jobs)` registers them; the engine's `renderer_subsystem`
 subscribes to `asset_manager` events and calls `upload_*` on LOADED / RELOADED and `release_*` on UNLOADED.
 The glTF adapter makes the model the primary asset with meshes, materials and textures as sub-assets with stable
 uuids and declared dependencies, so a blocking load of the model brings everything
