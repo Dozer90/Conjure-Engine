@@ -244,7 +244,7 @@ class CONJURE_API audio_engine
     <a href="../voice/voice-id.html">voice_id</a> voice,
     <span class="k">const</span> <a href="../spatialisation/attenuation-params.html">attenuation_params</a> &amp;params);</code></pre></div>
 
-<p>Attenuation model and distances of a spatial voice, clamped per (minDistance &gt;= 0.01, maxDistance &gt;= minDistance, rolloff in [0, 10]); applied by the next <code><a href="#function-update-1">update</a>()</code>. No-op on a stale id.</p>
+<p>Attenuation model and distances of a spatial voice, clamped to minDistance &gt;= 0.01, maxDistance &gt;= minDistance and a rolloff in [0, 10]; applied by the next <code><a href="#function-update-1">update</a>()</code>. No-op on a stale id.</p>
 
 #### `set_group` {#function-set-group}
 
@@ -345,7 +345,7 @@ class CONJURE_API audio_engine
     <a href="../voice/voice-id.html">voice_id</a> voice,
     <span class="k">bool</span> spatial);</code></pre></div>
 
-<p>Switches between flat playback (pan, unity gain) and 3D playback (attenuation and pan from <code><a href="#function-set-position-1">set_position</a>()</code>; a stereo clip is downmixed to mono). No-op on a stale id.</p>
+<p>Switches between flat playback (pan, unity gain) and 3D playback: attenuation and pan from <code><a href="#function-set-position-1">set_position</a>()</code>, with a stereo clip downmixed to mono. No-op on a stale id.</p>
 
 #### `set_volume` {#function-set-volume}
 

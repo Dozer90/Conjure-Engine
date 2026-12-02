@@ -49,7 +49,7 @@ namespace conjure::audio {
     };
 
     /// <summary>
-    /// Clamp rules of A15: minDistance >= 0.01, maxDistance >= minDistance, rolloff [0, 10]; NaN
+    /// Clamp rules (A15): minDistance >= 0.01, maxDistance >= minDistance, rolloff [0, 10]; NaN
     /// becomes the default.
     /// </summary>
     [[nodiscard]] CONJURE_API attenuation_params clamp_attenuation(const attenuation_params &params) noexcept;

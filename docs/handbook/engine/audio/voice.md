@@ -40,7 +40,7 @@ kind: header
 <div class="function-declaration" id="function-clamp-play-params-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="voice/play-params.html">play_params</a> clamp_play_params(
     <span class="k">const</span> <a href="voice/play-params.html">play_params</a> &amp;params) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Clamp rules of applied to every field: volume [0, 2], pitch [0.25, 4], pan [-1, 1], <code>minDistance</code> &gt;= 0.01, <code>maxDistance</code> &gt;= <code>minDistance</code>, rolloff [0, 10], <code>startSeconds</code> &gt;= 0; NaN becomes the field&#x27;s default.</p>
+<p>Clamp rules applied to every field: volume [0, 2], pitch [0.25, 4], pan [-1, 1], <code>minDistance</code> &gt;= 0.01, <code>maxDistance</code> &gt;= <code>minDistance</code>, rolloff [0, 10], <code>startSeconds</code> &gt;= 0; NaN becomes the field&#x27;s default.</p>
 
 #### `clamp_volume` {#function-clamp-volume}
 

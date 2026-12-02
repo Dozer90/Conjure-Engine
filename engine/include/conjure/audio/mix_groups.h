@@ -74,7 +74,7 @@ namespace conjure::audio {
     };
 
     /// <summary>
-    /// Clamp rule of A15 for group gains: [0, 2], NaN becomes 1.
+    /// Clamp rule for group gains (A15): [0, 2], NaN becomes 1.
     /// </summary>
     [[nodiscard]] CONJURE_API f32 clamp_group_gain(f32 gain) noexcept;
 }

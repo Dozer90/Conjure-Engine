@@ -82,7 +82,7 @@ namespace conjure::audio {
     };
 
     /// <summary>
-    /// Clamp rules of A15 applied to every field: volume [0, 2], pitch [0.25, 4], pan [-1, 1],
+    /// Clamp rules (A15) applied to every field: volume [0, 2], pitch [0.25, 4], pan [-1, 1],
     /// minDistance >= 0.01, maxDistance >= minDistance, rolloff [0, 10], startSeconds >= 0; NaN
     /// becomes the field's default.
     /// </summary>

@@ -272,8 +272,8 @@ namespace conjure::audio {
             void set_loop(voice_id voice, bool loop);
 
             /// <summary>
-            /// Switches between flat playback (pan, unity gain) and 3D playback (attenuation and
-            /// pan from set_position(); a stereo clip is downmixed to mono, A10). No-op on a stale id.
+            /// Switches between flat playback (pan, unity gain) and 3D playback: attenuation and pan
+            /// from set_position(), with a stereo clip downmixed to mono (A10). No-op on a stale id.
             /// </summary>
             void set_spatial(voice_id voice, bool spatial);
 
@@ -299,9 +299,9 @@ namespace conjure::audio {
             void set_positions(std::span<const voice_transform> transforms);
 
             /// <summary>
-            /// Attenuation model and distances of a spatial voice, clamped per A15 (minDistance
-            /// >= 0.01, maxDistance >= minDistance, rolloff in [0, 10]); applied by the next
-            /// update(). No-op on a stale id.
+            /// Attenuation model and distances of a spatial voice, clamped (A15) to minDistance >= 0.01,
+            /// maxDistance >= minDistance and a rolloff in [0, 10]; applied by the next update(). No-op
+            /// on a stale id.
             /// </summary>
             void set_attenuation(voice_id voice, const attenuation_params &params);
 

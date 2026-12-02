@@ -30,7 +30,7 @@ kind: header
 <div class="function-declaration" id="function-clamp-attenuation-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="spatialisation/attenuation-params.html">attenuation_params</a> clamp_attenuation(
     <span class="k">const</span> <a href="spatialisation/attenuation-params.html">attenuation_params</a> &amp;params) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Clamp rules of: <code>minDistance</code> &gt;= 0.01, <code>maxDistance</code> &gt;= <code>minDistance</code>, rolloff [0, 10]; NaN becomes the default.</p>
+<p>Clamp rules: <code>minDistance</code> &gt;= 0.01, <code>maxDistance</code> &gt;= <code>minDistance</code>, rolloff [0, 10]; NaN becomes the default.</p>
 
 #### `clamp_listener` {#function-clamp-listener}
 

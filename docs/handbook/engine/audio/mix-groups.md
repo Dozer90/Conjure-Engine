@@ -36,7 +36,7 @@ kind: header
 <div class="function-declaration" id="function-clamp-group-gain-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/types.html#symbol-f32">f32</a> clamp_group_gain(
     <a href="../core/types.html#symbol-f32">f32</a> gain) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Clamp rule of for group gains: [0, 2], NaN becomes 1.</p>
+<p>Clamp rule for group gains: [0, 2], NaN becomes 1.</p>
 
 <!-- doc-content:notes:start -->
 
