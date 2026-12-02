@@ -31,6 +31,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -1156,5 +1157,99 @@ TEST_SUITE("core/native_file_system") {
         const result<bool> plain = is_private_file(ordinary);
         CONJURE_REQUIRE_OK(plain);
         CHECK_FALSE(*plain);
+    }
+
+    TEST_CASE("write_native_file_atomic - replaces an on-disk file in one step and flushes it") {
+        const testing::temp_directory directory("core_vfs_native");
+        const std::filesystem::path target = directory.write_file("save.bin", "old contents, longer than the new");
+        native_file_system fileSystem(directory.path());
+        const result<std::unique_ptr<file>> held = fileSystem.open_read("save.bin");
+        CONJURE_REQUIRE_OK(held);
+        const u64 before = internal::flushed_file_count();
+
+        CONJURE_REQUIRE_OK(write_native_file_atomic(target, to_bytes("new contents")));
+
+        CHECK(internal::flushed_file_count() == before + 1);
+        // The reader opened the old file, and the old file is what it still reads, all of it.
+        std::vector<std::byte> oldBytes(static_cast<usize>(held.value()->size()));
+        const result<usize> read = held.value()->read_at(0, oldBytes);
+        CONJURE_REQUIRE_OK(read);
+        CHECK(read.value() == oldBytes.size());
+        CHECK(to_string(oldBytes) == "old contents, longer than the new");
+        CHECK(read_native(target) == "new contents");
+        CHECK(native_entries(directory.path()) == std::vector<std::string>{"save.bin"});
+    }
+
+    TEST_CASE(
+      "write_native_file_atomic - an empty path or a directory at the path is INVALID_ARGUMENT, a file as parent is "
+      "IO_FAILURE, and nothing is left behind"
+    ) {
+        const testing::temp_directory directory("core_vfs_native");
+        const std::filesystem::path blocker = directory.write_file("blocker", "x");
+        const std::filesystem::path folder = directory.path() / "folder";
+        std::error_code ignored = {};
+        REQUIRE(std::filesystem::create_directories(folder, ignored));
+        const u64 before = internal::flushed_file_count();
+
+        SUBCASE("an empty path") {
+            const result<void> written = write_native_file_atomic(std::filesystem::path(), to_bytes("y"));
+            CONJURE_CHECK_ERROR(written, error_code::INVALID_ARGUMENT);
+        }
+        SUBCASE("a path that ends in a separator") {
+            CONJURE_CHECK_ERROR(write_native_file_atomic(folder / "", to_bytes("y")), error_code::INVALID_ARGUMENT);
+            CONJURE_CHECK_ERROR(
+              write_native_file_atomic(directory.path() / "new_folder" / "", to_bytes("y")),
+              error_code::INVALID_ARGUMENT
+            );
+        }
+        SUBCASE("a directory at the path") {
+            const result<void> written = write_native_file_atomic(folder, to_bytes("y"));
+            CONJURE_CHECK_ERROR(written, error_code::INVALID_ARGUMENT);
+            CHECK(written.get_error().message().find("folder") != std::string::npos);
+        }
+        SUBCASE("a file as the parent") {
+            const result<void> written = write_native_file_atomic(blocker / "below.bin", to_bytes("y"));
+            CONJURE_CHECK_ERROR(written, error_code::IO_FAILURE);
+            CHECK(written.get_error().message().find("below.bin") != std::string::npos);
+        }
+        SUBCASE("a file further up") {
+            const result<void> written = write_native_file_atomic(blocker / "deeper" / "below.bin", to_bytes("y"));
+            CONJURE_CHECK_ERROR(written, error_code::IO_FAILURE);
+            CHECK(written.get_error().message().find("below.bin") != std::string::npos);
+        }
+
+        CHECK(internal::flushed_file_count() == before);
+        std::vector<std::string> entries = native_entries(directory.path());
+        std::sort(entries.begin(), entries.end());
+        CHECK(entries == std::vector<std::string>{"blocker", "folder"});
+        CHECK(native_entries(folder).empty());
+        CHECK(read_native(blocker) == "x");
+    }
+
+    TEST_CASE("write_native_file_atomic - a relative path is resolved against the working directory") {
+        const testing::temp_directory directory("core_vfs_native");
+        const std::filesystem::path target = directory.path() / "nested" / "relative.bin";
+        std::error_code failure = {};
+        const std::filesystem::path workingDirectory = std::filesystem::current_path(failure);
+        std::filesystem::path relativeFolder = {};
+        if (!failure) {
+            relativeFolder = std::filesystem::relative(directory.path(), workingDirectory, failure);
+        }
+        if (failure || relativeFolder.empty()) {
+            // Windows only: no relative path leads from one drive to another.
+            MESSAGE("the temporary folder is not reachable from the working directory by a relative path (another "
+                    "drive): only the absolute path was written");
+            CONJURE_REQUIRE_OK(write_native_file_atomic(target, to_bytes("absolute")));
+            CHECK(read_native(target) == "absolute");
+            CHECK(native_entries(target.parent_path()) == std::vector<std::string>{"relative.bin"});
+            return;
+        }
+        REQUIRE(relativeFolder.is_relative());
+
+        CONJURE_REQUIRE_OK(write_native_file_atomic(relativeFolder / "nested" / "relative.bin", to_bytes("relative")));
+
+        CHECK(read_native(target) == "relative");
+        CHECK(native_entries(target.parent_path()) == std::vector<std::string>{"relative.bin"});
+        CHECK(native_entries(directory.path()) == std::vector<std::string>{"nested"});
     }
 }

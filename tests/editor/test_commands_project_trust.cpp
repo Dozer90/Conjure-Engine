@@ -22,7 +22,8 @@
 
 // project.trust, project.revoke_trust, project.trust_state and what project.open and project.create do about
 // trust (docs/design/04_editor.md D27, 4.4). The store itself is covered in test_project_trust.cpp, the start of
-// the editor in test_editor_application.cpp.
+// the editor in test_editor_application.cpp. Beside the trust store that cannot be rewritten sits the one
+// project.set_settings case that needs the same replace_blocker: a project.json the save cannot replace.
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -455,5 +456,42 @@ TEST_SUITE("editor/commands_project_trust") {
             (void) editor.ok("project.trust_state", path_args(first));
             CHECK(editor.context().trust_prompt().has_value());
         }
+    }
+
+    TEST_CASE("regression - B3-ATOMIC-SAVE project.set_settings whose save cannot replace project.json answers "
+              "IO_ERROR and keeps the old file and settings") {
+        // project::save truncated project.json and wrote it again in place, so a save that failed part way left a
+        // short file with the old settings gone. It now replaces the file in one step. Where the replace is refused
+        // (Windows: a reader that does not share deletion; POSIX: a write-protected project folder, where the
+        // temporary cannot be created) the command answers IO_ERROR and the file keeps every byte; the in-place
+        // write went through both and the command answered OK.
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::string fileBefore = editor_test::read_text_file(file);
+        const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
+        const u64 widthBefore = editor.ok("project.info").root()["window"]["width"].as_u64();
+        const core::json::document settings = core::json::object({
+          {"settings", core::json::object({{"window", core::json::object({{"width", widthBefore + 64}})}})},
+        });
+        const usize entries = editor.context().undo().size();
+
+        protocol_response response = {};
+        {
+            const editor_test::replace_blocker blocker(file);
+            if (!blocker.active()) {
+                return;
+            }
+            response = editor.send("project.set_settings", settings);
+        }
+
+        CHECK_FALSE(response.ok);
+        CHECK(response.errorCode == protocol_error_code::IO_ERROR);
+        CHECK(response.errorMessage.find("project.json") != std::string::npos);
+        CHECK(editor_test::read_text_file(file) == fileBefore);
+        CHECK(editor.ok("project.info").root()["window"]["width"].as_u64() == widthBefore);
+        // No file changed, and the temporary the refused replace wrote beside project.json is gone again.
+        const editor_test::editor_snapshot after = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
+        CHECK(editor.context().undo().size() == entries);
     }
 }

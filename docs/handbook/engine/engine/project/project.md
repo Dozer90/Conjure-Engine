@@ -118,7 +118,7 @@ class CONJURE_API project
 
 <div class="function-declaration" id="function-save-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; save() <span class="k">const</span>;</code></pre></div>
 
-<p>Writes &lt;root&gt;/project.json (pretty printed) from <code><a href="#function-to-json-1">to_json</a>()</code>. <code>IO_FAILURE</code> from the file system.</p>
+<p>Writes &lt;root&gt;/project.json (pretty printed) from <code><a href="#function-to-json-1">to_json</a>()</code> through <code>core::json::document::write_file</code>, which replaces the file in one step after flushing the new contents to the storage device (one device flush per save): a failed save leaves the previous <code><a href="project.html">project</a>.json</code> whole. <code>INVALID_STATE</code> when the document cannot be serialised, <code>INVALID_ARGUMENT</code> when a directory (or a link to one) is at <code><a href="project.html">project</a>.json</code>, <code>IO_FAILURE</code> for anything else (on Windows also a read-only <code><a href="project.html">project</a>.json</code>, or one another program holds open without sharing deletion).</p>
 
 #### `to_json` {#function-to-json}
 

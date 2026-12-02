@@ -93,6 +93,36 @@ namespace conjure::core::vfs {
     };
 
     /// <summary>
+    /// Replaces the file at the on-disk path 'path' with 'data' in one step, the way
+    /// native_file_system::write_file_atomic does inside its root: the data goes into a new file beside 'path'
+    /// ("&lt;name&gt;.tmp-&lt;uuid&gt;") that is flushed to the storage device (FlushFileBuffers, fsync) and
+    /// then renamed over 'path'. After a failure, a crash or a power cut the path holds the old contents (none,
+    /// for a file that did not exist) or the new ones, never a part. The cost is one device flush per call. The
+    /// limits of write_file_atomic's flush apply: a volume whose driver has no flush at all takes the write
+    /// without the guarantee and logs one warning per process, and on macOS fsync does not wait for the drive's
+    /// own write cache. Missing parent directories are created. A relative path is resolved against the working
+    /// directory, and a bare file name is written there. No VFS rule applies: the path is not normalised,
+    /// confined to a root or checked for portable names; the caller owns it. INVALID_ARGUMENT, with nothing
+    /// written, for an empty path, a path that ends in a separator and a directory at the path (a symbolic link
+    /// to a directory counts as one); IO_FAILURE for everything else (a parent that is a file, a refused open,
+    /// write, flush or rename). Every message names the file: the path as given, except a refused rename's, which
+    /// names it in the form handed to the system ("./save.json" for a bare name; on Windows the extended-length
+    /// form, "//?/C:/...", where the path needed or already had it) beside the temporary. A failure removes the
+    /// new file again; should that removal fail as well, it stays beside 'path'.
+    ///
+    /// Replacing is not writing through. POSIX: the file at 'path' afterwards is a new one with mode 0666 less
+    /// the umask; a read-only file in a writable folder is replaced, and the old file's custom mode, access
+    /// control lists, extended attributes and hard links are not kept; a symbolic link to a file (or a dangling
+    /// one) at 'path' is replaced by a regular file and the file it named is not written. Windows: a file with
+    /// the read-only attribute, or one that another program holds open without sharing deletion, is not replaced
+    /// (IO_FAILURE); the new file takes the access control list the folder hands down, not the old file's.
+    /// </summary>
+    [[nodiscard]] CONJURE_API result<void> write_native_file_atomic(
+      const std::filesystem::path &path,
+      std::span<const std::byte> data
+    );
+
+    /// <summary>
     /// Writes 'data' to the file at the on-disk path 'path' so that only the user the process runs as may
     /// open it: the place for a secret that other accounts of the machine must not read. The data goes
     /// into a new file beside 'path' that is created with the restriction already in place (POSIX: mode

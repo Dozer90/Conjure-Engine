@@ -117,7 +117,12 @@ namespace conjure::engine {
             );
 
             /// <summary>
-            /// Writes &lt;root&gt;/project.json (pretty printed) from to_json(). IO_FAILURE from the file system.
+            /// Writes &lt;root&gt;/project.json (pretty printed) from to_json() through
+            /// core::json::document::write_file, which replaces the file in one step after flushing the new
+            /// contents to the storage device (one device flush per save): a failed save leaves the previous
+            /// project.json whole. INVALID_STATE when the document cannot be serialised, INVALID_ARGUMENT when a
+            /// directory (or a link to one) is at project.json, IO_FAILURE for anything else (on Windows also a
+            /// read-only project.json, or one another program holds open without sharing deletion).
             /// </summary>
             [[nodiscard]] core::result<void> save() const;
 

@@ -4,15 +4,18 @@
 
 #include "conjure/core/assert.h"
 #include "conjure/core/log.h"
+#include "conjure/core/vfs/native_file_system.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -770,22 +773,10 @@ result<void> document::write_file(const std::filesystem::path &path, bool pretty
         return error(error_code::INVALID_STATE, "document cannot be serialised");
     }
 
-    const std::filesystem::path parent = path.parent_path();
-    if (!parent.empty()) {
-        std::error_code ignored = {};
-        std::filesystem::create_directories(parent, ignored);
-    }
-
-    std::ofstream stream(path, std::ios::binary | std::ios::trunc);
-    if (!stream.is_open()) {
-        return error(error_code::IO_FAILURE, std::format("cannot open '{}' for writing", path_to_utf8(path)));
-    }
-    stream.write(text.data(), static_cast<std::streamsize>(text.size()));
-    stream.flush();
-    if (!stream.good()) {
-        return error(error_code::IO_FAILURE, std::format("cannot write '{}'", path_to_utf8(path)));
-    }
-    return result<void>::success();
+    // Replaced, not truncated and rewritten: a save that fails part way (a full disk, an I/O error) or a crash
+    // in the middle leaves the previous file whole (code sweep B3-ATOMIC-SAVE-A).
+    const std::span<const std::byte> bytes = std::as_bytes(std::span<const char>(text.data(), text.size()));
+    return vfs::write_native_file_atomic(path, bytes);
 }
 
 

@@ -16,8 +16,8 @@ set(CONJURE_CORE_AREAS
     memory          # arena, pool_allocator, frame_allocator, allocation_counters, tracked allocation
     time            # clock, steady_clock, manual_clock, sleep_until, random, event, delegate, event_bus
     jobs            # job_system, parallel_for, main-thread queue, dedicated_thread
-    json            # yyjson wrapper: value, document, writer, parse, canonical to_string
     vfs             # file_system interface, native and memory file systems, mounts
+    json            # yyjson wrapper: value, document, writer, parse, canonical to_string
     system          # process, dynamic_library, image
     reflect         # type_id, type_info, field_info, type_registry, json conversion
 )

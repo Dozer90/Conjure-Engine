@@ -10,8 +10,8 @@ set(CONJURE_CORE_TEST_AREAS
     memory
     time
     jobs
-    json
     vfs
+    json
     system
     reflect
 )

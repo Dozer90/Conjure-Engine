@@ -4,7 +4,9 @@
 
 #include "conjure/core/result.h"
 
+#include <cstddef>
 #include <filesystem>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -83,4 +85,23 @@ namespace conjure::core::vfs::internal {
     /// Converts a file time to nanoseconds since the Unix epoch (0 for times before it).
     /// </summary>
     [[nodiscard]] u64 file_time_to_nanoseconds(std::filesystem::file_time_type time) noexcept;
+
+    /// <summary>
+    /// Replaces the file at 'nativePath' with 'data' in one step, durably: the data goes into a sibling
+    /// "&lt;name&gt;.tmp-&lt;uuid&gt;" that write_file_flushed pushes to the storage device, and replace_file then
+    /// moves it over the target, so after a failure, a crash or a power cut the path holds the old contents or
+    /// the new ones (code sweep F243, decision C11). One device flush per call. Missing parent directories are
+    /// created. 'nativePath' is used as given (no VFS rule applies); the caller has already put it in the form
+    /// the operating system needs (extend_native_path). INVALID_ARGUMENT when a directory (or a symbolic link to
+    /// one) is at the path, IO_FAILURE for everything else (a parent that is a file, a refused open, write, flush
+    /// or rename); the temporary is removed on every failure, with a WARN when it cannot be removed after a
+    /// refused rename. Shared by native_file_system::write_file_atomic and write_native_file_atomic; 'displayPath'
+    /// is used in every message except a refused rename's, which replace_file words with the native target and
+    /// temporary.
+    /// </summary>
+    [[nodiscard]] result<void> replace_native_file_durably(
+      const std::filesystem::path &nativePath,
+      std::span<const std::byte> data,
+      std::string_view displayPath
+    );
 }

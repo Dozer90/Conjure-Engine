@@ -179,6 +179,55 @@ namespace {
     };
 }
 
+result<void> internal::replace_native_file_durably(
+  const std::filesystem::path &nativePath,
+  std::span<const std::byte> data,
+  std::string_view displayPath
+) {
+    const std::string temporaryName = std::format(
+      "{}.tmp-{}",
+      internal::path_to_utf8(nativePath.filename()),
+      uuid::generate().to_string()
+    );
+    // The destination came in the form its own length needs, but the temporary is 41 characters longer: a
+    // target just under the classic Windows limit has a temporary beyond it, which the standard library cannot
+    // open without the extended-length form (performance round: the integration tests' scratch path in a build
+    // directory four characters longer failed every meta write with "open for writing failed" while the shorter
+    // tree passed).
+    const std::filesystem::path temporary =
+      internal::extend_native_path(nativePath.parent_path() / internal::path_from_utf8(temporaryName));
+
+    // Validate the destination before the temporary is created so a rejected call leaves
+    // nothing behind.
+    std::error_code ignored = {};
+    const std::filesystem::file_status targetStatus = std::filesystem::status(nativePath, ignored);
+    if (std::filesystem::is_directory(targetStatus)) {
+        return is_a_directory(displayPath);
+    }
+
+    CONJURE_TRY(ensure_parent_directory(nativePath, displayPath));
+
+    // The temporary is on its device before it takes the target's place: after a crash or a power cut
+    // the path holds the old contents or the new ones, never a file the rename made visible while its
+    // data was still in a cache (code sweep F243). The directory entry itself is not flushed: losing the
+    // rename leaves the old file, which is one of the two allowed outcomes.
+    const result<void> written = internal::write_file_flushed(temporary, data, displayPath);
+    if (!written.has_value()) {
+        std::filesystem::remove(temporary, ignored);
+        return written.get_error();
+    }
+
+    const result<void> replaced = internal::replace_file(temporary, nativePath);
+    if (!replaced.has_value()) {
+        ignored.clear();
+        std::filesystem::remove(temporary, ignored);
+        if (ignored) {
+            CONJURE_LOG_WARN(LOG_CORE, "vfs: could not remove temporary file '{}'", internal::path_to_utf8(temporary));
+        }
+    }
+    return replaced;
+}
+
 
 /*===========================================================================*/
 /*===========================================================================*/
@@ -228,49 +277,8 @@ result<void> native_file_system::write_file(std::string_view path, std::span<con
 
 result<void> native_file_system::write_file_atomic(std::string_view path, std::span<const std::byte> data) {
     CONJURE_TRY_ASSIGN(const std::filesystem::path nativePath, resolve_writable(path));
-
-    const std::string temporaryName = std::format(
-      "{}.tmp-{}",
-      internal::path_to_utf8(nativePath.filename()),
-      uuid::generate().to_string()
-    );
-    // The destination came back from resolve_writable in the form its own length needs, but the
-    // temporary is 41 characters longer: a target just under the classic Windows limit has a temporary
-    // beyond it, which the standard library cannot open without the extended-length form (performance
-    // round: the integration tests' scratch path in a build directory four characters longer failed
-    // every meta write with "open for writing failed" while the shorter tree passed).
-    const std::filesystem::path temporary =
-      internal::extend_native_path(nativePath.parent_path() / internal::path_from_utf8(temporaryName));
-
-    // Validate the destination before the temporary is created so a rejected call leaves
-    // nothing behind.
-    std::error_code ignored = {};
-    const std::filesystem::file_status targetStatus = std::filesystem::status(nativePath, ignored);
-    if (std::filesystem::is_directory(targetStatus)) {
-        return is_a_directory(path);
-    }
-
-    CONJURE_TRY(ensure_parent_directory(nativePath, path));
-
-    // The temporary is on its device before it takes the target's place: after a crash or a power cut
-    // the path holds the old contents or the new ones, never a file the rename made visible while its
-    // data was still in a cache (code sweep F243). The directory entry itself is not flushed: losing the
-    // rename leaves the old file, which is one of the two allowed outcomes.
-    const result<void> written = internal::write_file_flushed(temporary, data, path);
-    if (!written.has_value()) {
-        std::filesystem::remove(temporary, ignored);
-        return written.get_error();
-    }
-
-    const result<void> replaced = internal::replace_file(temporary, nativePath);
-    if (!replaced.has_value()) {
-        ignored.clear();
-        std::filesystem::remove(temporary, ignored);
-        if (ignored) {
-            CONJURE_LOG_WARN(LOG_CORE, "vfs: could not remove temporary file '{}'", internal::path_to_utf8(temporary));
-        }
-    }
-    return replaced;
+    // resolve_writable returned the path in the form its own length needs; the temporary gets its own.
+    return internal::replace_native_file_durably(nativePath, data, path);
 }
 
 result<file_stat> native_file_system::stat(std::string_view path) {
@@ -550,6 +558,30 @@ result<void> native_file_system::write_bytes(
         return make_error(error_code::IO_FAILURE, std::format("write '{}' failed", displayPath));
     }
     return result<void>::success();
+}
+
+
+/*===========================================================================*/
+/*===========================================================================*/
+// On-disk files
+
+result<void> conjure::core::vfs::write_native_file_atomic(
+  const std::filesystem::path &path,
+  std::span<const std::byte> data
+) {
+    const std::string displayPath = internal::path_to_utf8(path);
+    if (!path.has_filename()) {
+        // An empty path, or one that ends in a separator: there is no name to give the file, and the
+        // temporary would be created in whatever directory the remainder happens to mean.
+        return make_error(error_code::INVALID_ARGUMENT, std::format("'{}' does not name a file", displayPath));
+    }
+
+    // A bare file name ("save.json") is written in the working directory. Its parent would be empty, which
+    // the parent check below hands to status() and create_directories(); libstdc++ answers both with EINVAL.
+    const std::filesystem::path located = path.has_parent_path() ? path : std::filesystem::path(".") / path;
+    // No std::filesystem::absolute here: a path already in the extended-length form (\\?\) must reach
+    // extend_native_path as it is, which keeps that literal form and only normalises it.
+    return internal::replace_native_file_durably(internal::extend_native_path(located), data, displayPath);
 }
 
 

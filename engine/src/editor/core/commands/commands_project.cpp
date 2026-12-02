@@ -415,10 +415,8 @@ namespace conjure::editor::support {
                 CONJURE_TRY_ASSIGN(renderChange, check_render_defaults(context, *project, parsed.value(), replace));
             }
 #endif
-            // Saved before it replaces the editor's copy: a project.json that cannot be opened for writing leaves the
-            // copy, the file and the live rendering defaults as they were. A write that fails part way may leave the
-            // file short, but the copy and the live defaults still hold the last good settings, so project.save can
-            // write them again.
+            // Saved before it replaces the editor's copy: the save replaces project.json in one step, so any failed
+            // save leaves project.json, the editor's copy and the live rendering defaults agreeing on the old settings.
             engine::project edited = std::move(parsed).value();
             const core::result<void> saved = edited.save();
             if (!saved.has_value()) {

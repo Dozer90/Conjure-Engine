@@ -320,7 +320,7 @@ class CONJURE_API document
     <span class="k">const</span> std::filesystem::path &amp;path,
     <span class="k">bool</span> pretty = false) <span class="k">const</span>;</code></pre></div>
 
-<p>Writes <code><a href="#function-to-string-1">to_string</a>(pretty)</code> to a file, creating parent directories. <code>IO_FAILURE</code> when the file cannot be written.</p>
+<p>Writes <code><a href="#function-to-string-1">to_string</a>(pretty)</code> to the file at <code>path</code>, replacing it in one step through a temporary sibling that is flushed to the storage device first (<code>core::vfs::write_native_file_atomic</code>), so after a failure, a crash or a power cut the path holds the old contents or the new ones, never a part. The cost is one device flush per call. Missing parent directories are created; a relative path is resolved against the working directory. Replacing is not writing through: what it does to the file&#x27;s permissions, links and attributes is listed at <code>write_native_file_atomic</code> (a read-only file is refused on Windows and replaced on POSIX). <code>INVALID_STATE</code> when the document cannot be serialised (nothing is written), <code>INVALID_ARGUMENT</code> when the path is empty or ends in a separator or a directory (or a link to one) is at the path, <code>IO_FAILURE</code> for anything else; messages name the file (a refused rename in the form handed to the system, see <code>write_native_file_atomic</code>).</p>
 
 ### Private
 

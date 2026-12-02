@@ -6,16 +6,21 @@
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
+#include "conjure/core/vfs/native_file_system.h"
+#include "core/vfs/native_platform.h"
 
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <limits>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -45,6 +50,22 @@ namespace {
         text.append(depth, '[');
         text.append(depth, ']');
         return text;
+    }
+
+    /// <summary>
+    /// Every entry below the root of 'files', directories included, in the sorted order enumerate reports.
+    /// </summary>
+    std::vector<std::string> entries_of(vfs::native_file_system &files) {
+        std::vector<std::string> paths = {};
+        const result<void> listed = files.enumerate(
+          "",
+          vfs::enumerate_flags::RECURSIVE,
+          [&paths](std::string_view path, const vfs::file_stat &) {
+              paths.emplace_back(path);
+          }
+        );
+        CHECK(listed.has_value());
+        return paths;
     }
 }
 
@@ -786,6 +807,86 @@ TEST_SUITE("core/document") {
         REQUIRE_FALSE(written.has_value());
         CHECK(written.get_error().generic_code() == error_code::IO_FAILURE);
         CHECK(written.get_error().message().find("out.json") != std::string::npos);
+    }
+
+    TEST_CASE("regression - B3-ATOMIC-SAVE write_file replaces the file in one step instead of truncating it") {
+        // write_file truncated the file and wrote it again in place: a save that failed part way (a full disk, an
+        // I/O error) or a crash in between left a short project.json with the old settings gone. The new text now
+        // takes the file's place in one rename, so a reader that opened the old file still reads all of it.
+        constexpr std::string_view OLD_TEXT = R"({"saved":"the old settings, longer than the new ones"})";
+        const testing::temp_directory directory("core_json_replace");
+        const std::filesystem::path target = directory.write_file("save.json", OLD_TEXT);
+        vfs::native_file_system files(directory.path());
+        const result<std::unique_ptr<vfs::file>> held = files.open_read("save.json");
+        CONJURE_REQUIRE_OK(held);
+        const document doc = parse_or_fail(R"({"saved":"new"})");
+
+        CONJURE_REQUIRE_OK(doc.write_file(target));
+
+        std::vector<std::byte> oldBytes(static_cast<usize>(held.value()->size()));
+        const result<usize> read = held.value()->read_at(0, oldBytes);
+        CONJURE_REQUIRE_OK(read);
+        CHECK(read.value() == OLD_TEXT.size());
+        CHECK(std::string_view(reinterpret_cast<const char *>(oldBytes.data()), read.value()) == OLD_TEXT);
+        CHECK(read_file(target) == doc.to_string());
+        CHECK(entries_of(files) == std::vector<std::string>{"save.json"});
+    }
+
+    TEST_CASE("regression - B3-ATOMIC-SAVE write_file is durable") {
+        // The in-place write ended in a stream flush, which hands the text to the system cache only: a power cut
+        // soon after a save could still lose it. Every call now pushes the new file to the device once before the
+        // rename.
+        const testing::temp_directory directory("core_json_durable");
+        const std::filesystem::path target = directory.path() / "save.json";
+        const document first = parse_or_fail(R"({"n":1})");
+        const document second = parse_or_fail(R"({"n":2})");
+        const u64 before = vfs::internal::flushed_file_count();
+
+        CONJURE_REQUIRE_OK(first.write_file(target));
+        CHECK(vfs::internal::flushed_file_count() == before + 1);
+        CHECK(read_file(target) == first.to_string());
+
+        CONJURE_REQUIRE_OK(second.write_file(target, true));
+        CHECK(vfs::internal::flushed_file_count() == before + 2);
+        CHECK(read_file(target) == second.to_string(true));
+    }
+
+    TEST_CASE("document - write_file into a file-blocked parent or onto a directory leaves nothing behind") {
+        const testing::temp_directory directory("core_json_refused");
+        const std::filesystem::path blocker = directory.write_file("blocker", "x");
+        const std::filesystem::path folder = directory.path() / "folder";
+        std::error_code ignored = {};
+        REQUIRE(std::filesystem::create_directories(folder, ignored));
+        vfs::native_file_system files(directory.path());
+        const std::vector<std::string> entriesBefore = entries_of(files);
+        const document doc = parse_or_fail(R"({"a":1})");
+        const u64 before = vfs::internal::flushed_file_count();
+
+        SUBCASE("a file as the parent is IO_FAILURE naming the path") {
+            const result<void> written = doc.write_file(blocker / "out.json");
+            CONJURE_CHECK_ERROR(written, error_code::IO_FAILURE);
+            CHECK(written.get_error().message().find("out.json") != std::string::npos);
+        }
+        SUBCASE("a file further up is IO_FAILURE naming the path") {
+            const result<void> written = doc.write_file(blocker / "deeper" / "out.json");
+            CONJURE_CHECK_ERROR(written, error_code::IO_FAILURE);
+            CHECK(written.get_error().message().find("out.json") != std::string::npos);
+        }
+        SUBCASE("a directory at the path is INVALID_ARGUMENT naming it") {
+            const result<void> written = doc.write_file(folder);
+            CONJURE_CHECK_ERROR(written, error_code::INVALID_ARGUMENT);
+            CHECK(written.get_error().message().find("folder") != std::string::npos);
+        }
+        SUBCASE("a path that ends in a separator is INVALID_ARGUMENT") {
+            CONJURE_CHECK_ERROR(doc.write_file(directory.path() / "new_folder" / ""), error_code::INVALID_ARGUMENT);
+        }
+        SUBCASE("an empty path is INVALID_ARGUMENT") {
+            CONJURE_CHECK_ERROR(doc.write_file(std::filesystem::path()), error_code::INVALID_ARGUMENT);
+        }
+
+        CHECK(entries_of(files) == entriesBefore);
+        CHECK(vfs::internal::flushed_file_count() == before);
+        CHECK(read_file(blocker) == "x");
     }
 
     TEST_CASE("document - object() and array() builders accept every argument kind") {
