@@ -37,6 +37,7 @@ Usage and complete examples are described in the reference sections below.
 | Read input | `Input.IsKeyDown / Pressed / Released`, `MousePosition`, `MouseDelta`, gamepads, `Input.CursorMode`, `Input.Clipboard` |
 | Spawn a prefab, load a scene | `Prefab.Find(path).Instantiate(parent)`, `InstantiateMany`, `Scene.Load(path, additive)`, `Scene.Unload`, `Scene.IsLoaded` |
 | Reference an asset | `AssetRef<T>`: `Load`, `LoadBlocking`, `Release`, `IsLoaded`, `State`, `AssetRef<T>.Find(path)` |
+| Set the anti-aliasing from an options menu | `Rendering.AntiAliasing = new AntiAliasingSettings { ... }`, `Rendering.SupportedMsaaSampleCounts` |
 | Report a self-check, read frame statistics | `Diagnostics.Check(name, passed, detail)`, `Diagnostics.Stats`, `Diagnostics.LastError` |
 | See which modules are loaded | `Modules.Registry` (read-only `ModuleInfo` list) |
 | Iterate thousands of components without per-entity calls | `ComponentQuery.Begin<T1, T2>()`, `NextChunk`, `ChunkView.Get<T>(column)` |
@@ -181,6 +182,48 @@ drift also logs a native ERROR, so drift stays loud.
 `MousePosition`, `MouseDelta`, `ScrollDelta`, `IsMouseButtonDown`, the gamepad buttons and axes; the bindings
 half adds `CursorMode`, `GamepadName(index)`, `Clipboard` and `Input.Inject.*` (keys, buttons, mouse moves and
 gamepad events a script or a test feeds into the next frame).
+
+## Rendering settings
+
+`Rendering` holds the renderer's settings that belong to the game rather than to a scene, one value for every view,
+the kind an options menu changes. Today that is the [anti-aliasing](../renderer/rendering-a-frame.md#anti-aliasing):
+
+```csharp
+using Conjure;
+
+public sealed class QualityOptions : ScriptBehaviour
+{
+    // The options menu's "High": 4x MSAA where the GPU has it, 2x otherwise, and FXAA.
+    public void ApplyHigh()
+    {
+        int counts = Rendering.SupportedMsaaSampleCounts;    // bit value = sample count: 4 means 4x
+        Rendering.AntiAliasing = new AntiAliasingSettings
+        {
+            MsaaSampleCount = (counts & 4) != 0 ? 4 : 2,
+            Post = PostAntiAliasing.Fxaa,
+            FxaaSubpixel = 0.75f,
+        };
+    }
+}
+```
+
+- `Rendering.AntiAliasing` reads the value in effect: the project's `rendering.anti_aliasing` until something sets it.
+  Setting it applies from the next frame and stays until something sets it again; loading a scene keeps it, and
+  nothing saves it, so a game keeps its own options and sets them at start-up.
+- `AntiAliasingSettings` has `MsaaSampleCount` (1 is off, then 2, 4 or 8), `Post` (`PostAntiAliasing.None` or `Fxaa`)
+  and `FxaaSubpixel` (0 filters edges only, 1 is the softest). A sample count the GPU lacks renders with the largest
+  one it has below it; the value you read back is the one you set.
+- Setting a sample count other than 1, 2, 4 or 8, a `Post` outside the enum or an `FxaaSubpixel` that is not a number
+  in [0, 1] throws `ArgumentOutOfRangeException` with the engine's message naming the field, and changes nothing.
+- `Rendering.SupportedMsaaSampleCounts` is a mask of the counts the GPU supports, whose bit value is the count:
+  `1 | 2 | 4 | 8` when all are. Bit 1 is always set.
+- Without a renderer (rendering disabled) `AntiAliasing` reads the defaults (1 sample, no filter, 0.75), setting it
+  changes nothing, and `SupportedMsaaSampleCounts` is 1.
+
+> [!WARNING]
+> `Rendering` is main-thread only, like the rest of the API. Called from elsewhere, each member asserts in Debug and
+> Development builds and logs an error; `AntiAliasing` then throws `InvalidOperationException` and
+> `SupportedMsaaSampleCounts` answers 1.
 
 ## Assets, scenes and prefabs
 

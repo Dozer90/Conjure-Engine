@@ -216,6 +216,9 @@ one at 1.42 ms; Debug only reports thresholds.
   grid's centre so about half the instances are behind it (the scenario skips unless 40-60 % pass).
 - `renderer.null_frame_10k`: the same 10,000 instances and camera with a shadow-casting sun, one
   `renderer::render()` on the null device per iteration.
+- `renderer.null_frame_10k_aa`: `renderer.null_frame_10k` with MSAA 4x and FXAA. The difference of the two is the
+  CPU cost of anti-aliasing on one view: the two resolve passes, the FXAA pass and the multisampled targets. Its
+  desktop threshold is `renderer.null_frame_10k`'s times 1.05 (3.15 ms at p50), with no steady-state allocation.
 - `scripting.update_10k` `[dotnet]`: 10,000 `Conjure.TestScripts.Mover` instances, one
   `script_runtime::run_phase(UPDATE)` on the real CLR; `scripting.update_10k_dod` `[dotnet]`: one
   `PositionWriter` walking 10,000 `test.scripting.position` rows through a `Span<T>` query scope.

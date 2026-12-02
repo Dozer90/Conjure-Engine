@@ -61,6 +61,7 @@ int run_game(std::span<const std::string_view> arguments) {
 | Start, step, run, stop | `application::initialise()`, `step_frame()`, `run()`, `shutdown()` |
 | Reach the world, the scenes, the assets, the renderer | `application::context()` (an `engine_context`) |
 | Stop from inside a frame | `application::request_quit(exit_code)` |
+| Change the anti-aliasing while the game runs | `application::apply_anti_aliasing(anti_aliasing_config)` |
 | Pause, resume, step the simulation | `set_simulation_mode(PAUSED / RUNNING / STEP_ONCE)`, `step_fixed(n)` |
 | Run jobs inline for a deterministic run | `config.jobs.workerCount = 0` (`AUTO_WORKER_COUNT` picks the machine's count) |
 <!-- doc-content:at_a_glance:end -->
@@ -162,6 +163,25 @@ desc.config.projectPath = loaded->root_directory();
 loaded->apply_to(desc.config);
 desc.project = std::move(loaded).value();
 ```
+
+`rendering.anti_aliasing` sets the renderer's [anti-aliasing](../renderer/rendering-a-frame.md#anti-aliasing) in
+every run, headless included:
+
+```json
+"rendering": {
+    "anti_aliasing": { "msaa": 4, "post": "fxaa", "fxaa_subpixel": 0.75 }
+}
+```
+
+`msaa` is 1 (off), 2, 4 or 8; `post` is `"none"` or `"fxaa"` in any case; `fxaa_subpixel` is a number in [0, 1]. A
+member left out keeps its default (no MSAA, no filter, 0.75). A member of the wrong type or out of range fails the load
+with `PROJECT_INVALID`, and the message names its key path:
+`project.json rendering/anti_aliasing/msaa: expected 1, 2, 4 or 8`. Members the engine does not know are kept by
+`save()`. The value lands in
+`engine_config::rendering.antiAliasing` (`anti_aliasing_config`). `application::apply_anti_aliasing(config)` changes
+it while the game runs: the renderer uses it from the next frame, and the configuration keeps it, so a later
+`initialise()` of the same application starts with it. Without a renderer only the configuration changes. It replaces
+whatever a script set before.
 
 ## Startup, frames and shutdown
 
