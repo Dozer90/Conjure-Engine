@@ -63,7 +63,7 @@ class CONJURE_API project
 <div class="function-declaration" id="function-apply-to-1"><pre><code><span class="k">void</span> apply_to(
     <a href="../engine-config/engine-config.html">engine_config</a> &amp;config) <span class="k">const</span>;</code></pre></div>
 
-<p>Copies the settings sections, the module settings and <code>startupScene</code> (as startupSceneOverride when the config has none) into a config; headless, editor, maxFrames, jobs, memory, pacing, log settings and projectPath are untouched. <code>rendering.enabled</code>, the rendering and audio backends, <code>assets.hotReload</code>, <code>scripting.enabled</code> and the window size are copied only when the config is not headless, so <code>headless_defaults()</code> survive a <code><a href="project.html">project</a></code> (the command line turns scripting back on with --scripting); <code>audio.enabled</code> is copied either way, and so is <code>rendering.antiAliasing</code> (a headless run that turns rendering on renders on the <code>null</code> device with the <code><a href="project.html">project</a></code>&#x27;s anti-aliasing). <code>rendering.gpuValidation</code> is only raised, to the higher of the two levels: a saved <code><a href="project.html">project</a></code> always names one, usually <code>OFF</code>, and that must not drop the debug layer of a Debug build (--gpu-validation sets any level).</p>
+<p>Copies the settings sections, the module settings and <code>startupScene</code> (as startupSceneOverride when the config has none) into a config; headless, editor, maxFrames, jobs, memory, pacing, log settings and projectPath are untouched. <code>rendering.enabled</code>, the rendering and audio backends, <code>assets.hotReload</code>, <code>scripting.enabled</code> and the window size are copied only when the config is not headless, so <code>headless_defaults()</code> survive a <code><a href="project.html">project</a></code> (the command line turns scripting back on with --scripting); <code>audio.enabled</code> is copied either way. <code>rendering.gpuValidation</code> is only raised, to the higher of the two levels: a saved <code><a href="project.html">project</a></code> always names one, usually <code>OFF</code>, and that must not drop the debug layer of a Debug build (--gpu-validation sets any level).</p>
 
 #### `assets_directory` {#function-assets-directory}
 
@@ -108,7 +108,7 @@ class CONJURE_API project
     std::string_view text,
     std::filesystem::path rootDirectory);</code></pre></div>
 
-<p>Parses <code><a href="project.html">project</a>.json</code> text for a <code><a href="project.html">project</a></code> rooted at <code>rootDirectory</code>. <code>PROJECT_PARSE_FAILED</code> (with yyjson&#x27;s line and column), <code>PROJECT_SCHEMA_TOO_NEW</code>, <code>PROJECT_INVALID</code> (a non-object root, a missing or empty &quot;name&quot;, a member of the wrong type).</p>
+<p>Parses <code><a href="project.html">project</a>.json</code> text for a <code><a href="project.html">project</a></code> rooted at <code>rootDirectory</code>. <code>PROJECT_PARSE_FAILED</code> (with yyjson&#x27;s line and column), <code>PROJECT_SCHEMA_TOO_NEW</code>, <code>PROJECT_INVALID</code> (a non-object root, a missing or empty &quot;name&quot;, a member of the wrong type). A legacy <code>rendering.anti_aliasing</code> is moved into <code>rendering.defaults</code>, or dropped or kept as <code>renderingSection</code> describes, with one <code>WARN</code>; its values are not checked here.</p>
 
 #### `root_directory` {#function-root-directory}
 
@@ -124,7 +124,7 @@ class CONJURE_API project
 
 <div class="function-declaration" id="function-to-json-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/json/document/json-document.html">core::json::document</a> to_json() <span class="k">const</span>;</code></pre></div>
 
-<p>The document <code><a href="#function-save-1">save</a>()</code> writes: every section in schema order, &quot;<code>fixed_hz</code>&quot; instead of the delta, unknown keys inside &quot;extensions&quot;. &quot;physics&quot; and &quot;rendering&quot; are the raw sections the file had (<code>physicsSection</code>, <code>renderingSection</code>) with the engine&#x27;s own keys written over them, so keys the engine does not read, <code>rendering.defaults</code> among them, are kept as they were.</p>
+<p>The document <code><a href="#function-save-1">save</a>()</code> writes: every section in schema order, &quot;<code>fixed_hz</code>&quot; instead of the delta, unknown keys inside &quot;extensions&quot;. &quot;physics&quot; and &quot;rendering&quot; are the raw sections the file had (<code>physicsSection</code>, <code>renderingSection</code>) with the engine&#x27;s own keys written over them, so keys the engine does not read, <code>rendering.defaults</code> among them, are kept as they were; a legacy <code>rendering.anti_aliasing</code> is written as <code>rendering.defaults.anti_aliasing</code>, dropped when <code>rendering.defaults.anti_aliasing</code> is already there, and kept beside a <code>rendering.defaults</code> that is present and not an object (<code>renderingSection</code>). Logs nothing.</p>
 
 ## Operator Overloads
 

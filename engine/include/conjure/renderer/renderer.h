@@ -32,10 +32,10 @@
 // mirror of the renderer asset types (R10), the render targets and the ImGui backend (R16).
 //
 // Threading: create, render, destroy, find_*, create_render_target, read_back, read_back_depth, set_anti_aliasing,
-// anti_aliasing, supported_msaa_sample_counts and the extract calls belong to the render thread (the main thread
-// in v1). upload_* and release_* may be called from any thread: the payload is copied at enqueue time and the GPU
-// objects are created at the start of the next render(). Culling, sorting and instance filling run on jobs inside
-// render().
+// clear_anti_aliasing_override, anti_aliasing, supported_msaa_sample_counts and the extract calls belong to the
+// render thread (the main thread in v1). upload_* and release_* may be called from any thread: the payload is
+// copied at enqueue time and the GPU objects are created at the start of the next render(). Culling, sorting and
+// instance filling run on jobs inside render().
 
 struct ImDrawData;
 
@@ -52,10 +52,11 @@ namespace conjure::renderer {
         // Edge of the local-light shadow atlas; clamped to [256, 16384] and rounded down to a power of
         // two (WARN when changed). desc() reports the value given here.
         u32 atlasResolution = 4096;
-        // The anti-aliasing every view renders with until set_anti_aliasing() changes it. create() sanitises it (WARN
-        // when changed) and builds the MSAA pipelines of the count the device gives for it (effective_msaa_sample_count
-        // over rhi::device_capabilities::msaaSampleCounts, so a count the device lacks creates at the largest supported
-        // one below it without failing). desc() reports the value given here.
+        // The anti-aliasing the renderer is created for (the engine passes the project's default): anti_aliasing()
+        // until the first render() brings a scene's group or set_anti_aliasing() an override. create() sanitises it
+        // (WARN when changed) and builds the MSAA pipelines of the count the device gives for it
+        // (effective_msaa_sample_count over rhi::device_capabilities::msaaSampleCounts, so a count the device lacks
+        // creates at the largest supported one below it without failing). desc() reports the value given here.
         anti_aliasing_settings antiAliasing = {};
         bool enableImGui = true;                    // ignored outside editor builds
     };
@@ -91,7 +92,7 @@ namespace conjure::renderer {
     /// settings group out of its range is logged when the problem starts and not again while it lasts
     /// (renderer::render), and dropped shadow tiles are not logged at all. Read the counters to follow a
     /// problem that lasts. A frame whose back buffer could not be acquired counts every view of the scene
-    /// as skipped and fills nothing else.
+    /// as skipped and the scene's settings groups it clamped (settingsClamped), and fills nothing else.
     /// </summary>
     struct CONJURE_API render_stats {
         u32 viewsRendered = 0;
@@ -282,29 +283,32 @@ namespace conjure::renderer {
             /// logged (WARN) by the frame in which it starts and not again until a frame has seen it end,
             /// whatever its size does in between: more views than MAX_VIEWS, more lights than
             /// MAX_LIGHTS_PER_VIEW, more sprites than MAX_SPRITES_PER_FRAME; per settings group, a scene
-            /// group (render_scene::postProcess, shadows, ssao) out of its range; per view index and group,
-            /// a camera that had to be clamped, an override group out of its range
+            /// group (render_scene::postProcess, shadows, ssao, antiAliasing) out of its range; per view index and
+            /// group, a camera that had to be clamped, an override group out of its range
             /// (render_view::settingsOverride) or a render target the renderer does not know; a swapchain
             /// that refuses the acquire (the frame is skipped) or the present. Out-of-range settings are
-            /// clamped (sanitise): the scene's groups once per frame, a view's override groups once per
-            /// view. Only a frame that looks at a problem can see it end: a frame skipped by a refused
-            /// acquire looks at nothing else, the per-view problems are looked at only while the scene has
-            /// a view at that index (the camera and the override groups only when that view is drawn), and
-            /// the light budget only when a view is drawn. A view with debugMode AMBIENT_OCCLUSION renders
-            /// the SSAO term instead of its lit output; a view with any debugMode but NONE draws no shadows
-            /// (as SKIP_SHADOWS).
+            /// clamped (sanitise): the scene's groups once per frame, before the acquire (so also in a frame the
+            /// acquire skips), a view's override groups once per view. Only a frame that looks at a problem can see
+            /// it end: a frame skipped by a refused acquire looks at nothing but the scene's groups and the
+            /// anti-aliasing it settles before the acquire (the MSAA fallback below), the per-view problems are
+            /// looked at only while the scene has a view at that index (the camera and the override groups only when
+            /// that view is drawn), and the light budget only when a view is drawn. A view with
+            /// debugMode AMBIENT_OCCLUSION renders the SSAO term instead of its lit output; a view with any
+            /// debugMode but NONE draws no shadows (as SKIP_SHADOWS).
             /// A view targeting the swapchain of a renderer without one is logged once per renderer.
             /// stats() counts what every frame clamped.
-            /// Anti-aliasing (set_anti_aliasing) is settled before the back buffer is acquired, for every view of the
-            /// frame alike: the requested MSAA sample count is lowered to the largest the device supports and the
-            /// renderer has not refused (one WARN when that starts, armed again by a frame that renders the
-            /// requested count), and a count whose pipelines do not exist yet is created then. Refusals are kept for
-            /// the renderer's lifetime and never retried, and the renderer logs each once: a count the device refuses
-            /// a pipeline of falls back to the next lower count in the same frame (one ERROR); a multisampled frame
-            /// target the device refuses skips the passes that need it in that frame (the render graph logs that
-            /// skip with an ERROR of its own) and refuses its count and every lower count above one (one ERROR from
-            /// the renderer), so the next frame renders at one sample. FXAA runs on every view that post-processes (not
-            /// NO_POST_PROCESS, not the ambient-occlusion debug view); MSAA on every view.
+            /// Anti-aliasing (anti_aliasing(): the set_anti_aliasing override while one is set, else this scene's
+            /// antiAliasing group) is settled before the back buffer is acquired, for every view of the frame alike,
+            /// so a scene that changes the group renders the new count from its own frame on: the requested MSAA
+            /// sample count is lowered to the largest the device supports and the renderer has not refused (one
+            /// WARN when that starts, armed again by a frame that renders the requested count), and a count whose
+            /// pipelines do not exist yet is created then. Refusals are kept for the renderer's lifetime and never
+            /// retried, and the renderer logs each once: a count the device refuses a pipeline of falls back to the
+            /// next lower count in the same frame (one ERROR); a multisampled frame target the device refuses skips
+            /// the passes that need it in that frame (the render graph logs that skip with an ERROR of its own) and
+            /// refuses its count and every lower count above one (one ERROR from the renderer), so the next frame
+            /// renders at one sample. FXAA runs on every view that post-processes (not NO_POST_PROCESS, not the
+            /// ambient-occlusion debug view); MSAA on every view.
             /// render_stats::msaaSampleCount reports the count used.
             /// </summary>
             [[nodiscard]] core::result<void> render(const render_scene &scene);
@@ -353,8 +357,9 @@ namespace conjure::renderer {
             [[nodiscard]] std::optional<math::vec4> back_buffer_clear() const noexcept;
 
             /// <summary>
-            /// Sets the anti-aliasing of every view from the next render() on (renderer state, not scene state:
-            /// one value for every view and target). The value is sanitised first (the sanitise() of
+            /// Overrides the anti-aliasing of every view from the next render() on (one value for every view and
+            /// target): the value replaces the scene's antiAliasing group, whatever later scenes carry, until
+            /// clear_anti_aliasing_override() or another call. The value is sanitised first (the sanitise() of
             /// anti_aliasing_settings: the sample count becomes the largest of 1, 2, 4 or 8 not above it (0 becomes
             /// 1), a post filter outside the enum NONE, and the FXAA sub-pixel amount is clamped to [0, 1]), with
             /// one WARN when a call changes it, armed again by a call whose value is already valid. A sample count
@@ -363,9 +368,16 @@ namespace conjure::renderer {
             void set_anti_aliasing(const anti_aliasing_settings &settings) noexcept;
 
             /// <summary>
-            /// The anti-aliasing last set (renderer_desc::antiAliasing until set_anti_aliasing is called), as
-            /// sanitised, not lowered to what the device supports: render_stats::msaaSampleCount reports the
-            /// count a frame used. Render thread.
+            /// Drops the set_anti_aliasing override, if any: from the next render() on, every view renders the
+            /// scene's antiAliasing group again. Render thread.
+            /// </summary>
+            void clear_anti_aliasing_override() noexcept;
+
+            /// <summary>
+            /// The anti-aliasing in effect, as sanitised: the set_anti_aliasing override while one is set, otherwise
+            /// the antiAliasing group of the scene the last render() was given (renderer_desc::antiAliasing before
+            /// the first render()). Not lowered to what the device supports: render_stats::msaaSampleCount reports
+            /// the count a frame used. Render thread.
             /// </summary>
             [[nodiscard]] const anti_aliasing_settings &anti_aliasing() const noexcept;
 

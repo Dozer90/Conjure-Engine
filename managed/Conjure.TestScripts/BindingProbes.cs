@@ -536,7 +536,7 @@ public sealed class BindingRecordSizeProbe : ScriptBehaviour
     public int SpawnComponent;
     public int SpawnDesc;
     public int ManagedMemory;
-    public int AntiAliasingData;
+    public int AntiAliasingSettings;
     public int FrameBlock;
     public int PublicRaycastHit;
     public int NativeFunctionCount;
@@ -571,7 +571,7 @@ public sealed class BindingRecordSizeProbe : ScriptBehaviour
         SpawnComponent = Unsafe.SizeOf<SpawnComponent>();
         SpawnDesc = Unsafe.SizeOf<SpawnDesc>();
         ManagedMemory = Unsafe.SizeOf<ManagedMemory>();
-        AntiAliasingData = Unsafe.SizeOf<AntiAliasingData>();
+        AntiAliasingSettings = Unsafe.SizeOf<Conjure.AntiAliasingSettings>();
         FrameBlock = Unsafe.SizeOf<FrameBlock>();
         PublicRaycastHit = Unsafe.SizeOf<Conjure.RaycastHit>();
         NativeFunctionCount = Enum.GetValues(typeof(NativeFunction)).Length;
@@ -618,7 +618,7 @@ public sealed class BindingRecordSizeProbe : ScriptBehaviour
         Add<SpawnDesc>("SpawnDesc", "Components", "ComponentCount", "Count", "Parent", "Flags", "Pad");
         Add<ManagedMemory>("ManagedMemory",
             "ThreadAllocatedBytes", "HeapBytes", "Gen0Collections", "Gen2Collections");
-        Add<AntiAliasingData>("AntiAliasingData",
+        Add<Conjure.AntiAliasingSettings>("AntiAliasingSettings",
             "MsaaSampleCount", "Post", "Pad0", "Pad1", "Pad2", "FxaaSubpixel");
     }
 

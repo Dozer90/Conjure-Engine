@@ -2211,6 +2211,22 @@ TEST_SUITE("renderer/gpu") {
             }
         }
         CHECK(subpixelDifferences > 0);
+
+        // Without the override the scene's antiAliasing group supplies the amount, and it reaches the shader as the
+        // override's does: the most and none through the scene give the images they gave through the override.
+        fixture->clear_anti_aliasing_override();
+        const std::array<usize, 2> sceneAmountIndices = {2, 1};
+        for (const usize index : sceneAmountIndices) {
+            CAPTURE(subpixelAmounts[index]);
+            scene.antiAliasing = anti_aliasing_settings{
+              .post = post_anti_aliasing::FXAA,
+              .fxaaSubpixel = subpixelAmounts[index]
+            };
+            const core::image throughScene = render_and_read(*fixture, scene, target);
+            CHECK(fixture->stats().executed("fxaa"));
+            const bool sameAsOverride = throughScene == filtered[index];
+            CHECK(sameAsOverride);
+        }
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 

@@ -45,7 +45,7 @@
 
 // application.h (docs/design/06_engine_loop.md 4.2, R13): the state machine, the simulation modes, the
 // step variants, quit codes, the main-thread queue, the injected clock, the kept startup-scene failure and the
-// anti-aliasing a project starts the renderer with and apply_anti_aliasing changes (anti-aliasing design 3.5).
+// anti-aliasing a project starts the renderer with (anti-aliasing design 2.5).
 
 using namespace conjure;
 using namespace conjure::engine;
@@ -600,100 +600,39 @@ TEST_SUITE("engine/application") {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-    TEST_CASE("application - a project's rendering.anti_aliasing is the renderer's from startup") {
+    TEST_CASE("application - a project's rendering.defaults.anti_aliasing is the renderer's from startup") {
         REQUIRE_FALSE(engine_test::shader_directory().empty());
         log_capture logs = {};
         temp_directory directory("engine_application_anti_aliasing");
-        project loaded = engine_test::write_project(
-          directory.path(),
-          "anti_aliased",
-          {},
-          R"("rendering": {"anti_aliasing": {"msaa": 4, "post": "fxaa", "fxaa_subpixel": 0.5}})"
-        );
+        std::string_view rendering = {};
+        u32 expectedWarnings = 0;
+        SUBCASE("in rendering.defaults") {
+            rendering = R"("rendering": {"defaults": {"anti_aliasing":
+              {"msaa_sample_count": 4, "post": "fxaa", "fxaa_subpixel": 0.5}}})";
+        }
+        SUBCASE("in the legacy rendering.anti_aliasing") {
+            rendering = R"("rendering": {"anti_aliasing": {"msaa": 4, "post": "fxaa", "fxaa_subpixel": 0.5}})";
+            expectedWarnings = 1;   // project::parse says it read the legacy key in its new home
+        }
+        CAPTURE(rendering);
+        project loaded = engine_test::write_project(directory.path(), "anti_aliased", {}, rendering);
         application_desc desc = project_desc(std::move(loaded), false);
         engine_test::enable_null_rendering(desc.config);
         application app(std::move(desc));
         CONJURE_REQUIRE_OK(app.initialise());
 
-        // renderer_desc::antiAliasing came from the project, so the first frame needs no set_anti_aliasing.
+        // renderer_desc::antiAliasing came from the project's defaults, so the first frame needs no set_anti_aliasing.
         const renderer::anti_aliasing_settings &settings = running_renderer(app).anti_aliasing();
         CHECK(settings.msaaSampleCount == 4);
         CHECK(settings.post == renderer::post_anti_aliasing::FXAA);
         CHECK(settings.fxaaSubpixel == 0.5f);
+        REQUIRE(app.context().renderDefaults != nullptr);
+        CHECK(app.context().renderDefaults->get().antiAliasing == settings);
         step_one_view(app);
         CHECK(running_renderer(app).stats().msaaSampleCount == 4);
-        CHECK(logs.count(core::log_level::WARN) == 0);
-        app.shutdown();
-    }
-
-    TEST_CASE("application - apply_anti_aliasing reaches the renderer from the next frame and the configuration") {
-        REQUIRE_FALSE(engine_test::shader_directory().empty());
-        log_capture logs = {};
-        engine_config config = engine_test::inline_config();
-        engine_test::enable_null_rendering(config);
-        application app(engine_test::make_desc(config));
-
-        SUBCASE("while running") {
-            CONJURE_REQUIRE_OK(app.initialise());
-            step_one_view(app);
-            CHECK(running_renderer(app).stats().msaaSampleCount == 1);
-
-            const anti_aliasing_config twoSamples = {2, post_anti_aliasing_choice::NONE, 0.75f};
-            app.apply_anti_aliasing(twoSamples);
-            CHECK(app.desc().config.rendering.antiAliasing == twoSamples);
-            CHECK(app.context().config->rendering.antiAliasing == twoSamples);
-            CHECK(running_renderer(app).anti_aliasing().msaaSampleCount == 2);
-            step_one_view(app);
-            CHECK(running_renderer(app).stats().msaaSampleCount == 2);
-
-            // A script's change is replaced, as the editor's play.stop needs.
-            renderer::anti_aliasing_settings scripted = {};
-            scripted.msaaSampleCount = 8;
-            scripted.post = renderer::post_anti_aliasing::FXAA;
-            running_renderer(app).set_anti_aliasing(scripted);
-            app.apply_anti_aliasing(anti_aliasing_config{});
-            CHECK(running_renderer(app).anti_aliasing() == renderer::anti_aliasing_settings{});
-            step_one_view(app);
-            CHECK(running_renderer(app).stats().msaaSampleCount == 1);
-            CHECK(logs.count(core::log_level::WARN) == 0);
-        }
-        SUBCASE("a value out of range is sanitised by the renderer and kept as given by the configuration") {
-            CONJURE_REQUIRE_OK(app.initialise());
-            const anti_aliasing_config odd = {3, post_anti_aliasing_choice::FXAA, 2.0f};
-            app.apply_anti_aliasing(odd);
-            CHECK(app.desc().config.rendering.antiAliasing == odd);
-            const renderer::anti_aliasing_settings &settings = running_renderer(app).anti_aliasing();
-            CHECK(settings.msaaSampleCount == 2);
-            CHECK(settings.post == renderer::post_anti_aliasing::FXAA);
-            CHECK(settings.fxaaSubpixel == 1.0f);
-            CHECK(logs.count(core::log_level::WARN) == 1);
-        }
-        SUBCASE("before initialise the value is what the renderer is created with") {
-            const anti_aliasing_config eightSamples = {8, post_anti_aliasing_choice::NONE, 0.25f};
-            app.apply_anti_aliasing(eightSamples);
-            CONJURE_REQUIRE_OK(app.initialise());
-            CHECK(running_renderer(app).anti_aliasing().msaaSampleCount == 8);
-            CHECK(running_renderer(app).anti_aliasing().fxaaSubpixel == 0.25f);
-            step_one_view(app);
-            CHECK(running_renderer(app).stats().msaaSampleCount == 8);
-        }
+        CHECK(logs.count(core::log_level::WARN) == expectedWarnings);
+        CHECK(logs.contains(core::log_level::WARN, "rendering.anti_aliasing is read as") == (expectedWarnings == 1));
         app.shutdown();
     }
 #endif
-
-    TEST_CASE("application - apply_anti_aliasing without a renderer changes the configuration only") {
-        // Rendering disabled (the headless default): there is no renderer to tell, and the call must not need one.
-        application app(engine_test::make_desc(engine_test::inline_config()));
-        CONJURE_REQUIRE_OK(app.initialise());
-        REQUIRE(app.context().renderer == nullptr);
-        const anti_aliasing_config fourSamples = {4, post_anti_aliasing_choice::FXAA, 0.5f};
-        app.apply_anti_aliasing(fourSamples);
-        CHECK(app.desc().config.rendering.antiAliasing == fourSamples);
-        CONJURE_REQUIRE_OK(app.step_frame());
-        app.shutdown();
-
-        // After shutdown, too: the next start reads it from the configuration.
-        app.apply_anti_aliasing(anti_aliasing_config{});
-        CHECK(app.desc().config.rendering.antiAliasing == anti_aliasing_config{});
-    }
 }

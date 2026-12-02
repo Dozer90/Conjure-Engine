@@ -36,14 +36,16 @@
 #include <span>
 #include <stop_token>
 #include <string_view>
+#include <vector>
 
 // render_* (wave 3 GAP-RENDER-SETTINGS 3.5, 8): render_resolve_settings resolves the project defaults, the scene's
 // render_settings winners per group and a camera's post_process groups and postProcess switch into one
 // render_settings_component image (priority 0, every override flag set), with each group's source in two bits from
-// bit 0, postProcessDisabled at bit 8 and the scene layer's ambiguity from bit 9; bits 6-7 and 12 stay 0 (the
-// anti-aliasing group's). Every refusal leaves both outputs as they were, NOT_SUPPORTED without the project defaults
-// included. No configuration builds the bindings without the renderer today (the engine needs rhi), so the case of
-// the -NOT_SUPPORTED body of such a build is compiled and run nowhere yet.
+// bit 0 (the anti-aliasing group's at bits 6-7, never CAMERA), postProcessDisabled at bit 8 and the scene layer's
+// ambiguity from bit 9 (the anti-aliasing group's at 12); the image's padding bytes are written as 0. Every refusal
+// leaves both outputs as they were, NOT_SUPPORTED without the project defaults included. No configuration builds the
+// bindings without the renderer today (the engine needs rhi), so the case of the -NOT_SUPPORTED body of such a build
+// is compiled and run nowhere yet.
 //
 // rendering_* (wave 3 anti-aliasing 3.6, 8): get, set and supported_msaa_sample_counts without a renderer (one
 // sample, the defaults, a set that validates and has no effect: decision 14), every refused field, null pointers and
@@ -156,11 +158,13 @@ namespace {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-    constexpr u32 RESERVED_AA_BITS = (3u << 6) | (1u << 12);
     constexpr u32 POST_PROCESS_DISABLED = 1u << 8;
     constexpr u32 POST_PROCESS_AMBIGUOUS = 1u << 9;
     constexpr u32 SHADOWS_AMBIGUOUS = 1u << 10;
     constexpr u32 SSAO_AMBIGUOUS = 1u << 11;
+    constexpr u32 ANTI_ALIASING_AMBIGUOUS = 1u << 12;
+    // Every bit the layout defines (render-settings design 3.5): four source pairs, the disabled flag, four ties.
+    constexpr u32 DEFINED_SOURCE_BITS = 0x1FFFu;
     constexpr u32 SOURCE_PROJECT = static_cast<u32>(renderer::render_settings_source::PROJECT);
     constexpr u32 SOURCE_SCENE = static_cast<u32>(renderer::render_settings_source::SCENE);
     constexpr u32 SOURCE_CAMERA = static_cast<u32>(renderer::render_settings_source::CAMERA);
@@ -173,10 +177,15 @@ namespace {
     }
 
     /// <summary>
-    /// The sources word of three groups (post-process, shadows, SSAO) with no flag set.
+    /// The sources word of the four groups (post-process, shadows, SSAO, anti-aliasing) with no flag set.
     /// </summary>
-    [[nodiscard]] constexpr u32 sources_word(u32 postProcess, u32 shadows, u32 ssao) noexcept {
-        return postProcess | (shadows << 2u) | (ssao << 4u);
+    [[nodiscard]] constexpr u32 sources_word(
+      u32 postProcess,
+      u32 shadows,
+      u32 ssao,
+      u32 antiAliasing = SOURCE_PROJECT
+    ) noexcept {
+        return postProcess | (shadows << 2u) | (ssao << 4u) | (antiAliasing << 6u);
     }
 
     /// <summary>
@@ -229,6 +238,7 @@ namespace {
     struct resolution {
         int32_t status = 0;
         renderer::render_settings_component image = {};
+        std::array<std::byte, sizeof(renderer::render_settings_component)> bytes = {};  // as written, padding too
         u32 sources = 0;
     };
 
@@ -237,16 +247,52 @@ namespace {
     /// </summary>
     [[nodiscard]] resolution resolve(conjure_native_api &api, u64 camera = 0) {
         resolution result = {};
+        // Seeded with the sentinel, so a padding byte the call leaves unwritten is not 0.
+        result.bytes.fill(SENTINEL_BYTE);
         const core::reflect::type_info *info = core::reflect::type_info_of<renderer::render_settings_component>();
         REQUIRE(info != nullptr);
         result.status = api.render_resolve_settings(
           camera,
-          &result.image,
-          static_cast<int32_t>(sizeof(renderer::render_settings_component)),
+          result.bytes.data(),
+          static_cast<int32_t>(result.bytes.size()),
           info->layout_hash(),
           &result.sources
         );
+        std::memcpy(&result.image, result.bytes.data(), result.bytes.size());
         return result;
+    }
+
+    /// <summary>
+    /// Marks the bytes the reflected fields of a struct cover, from 'offset', nested structs field by field.
+    /// </summary>
+    void mark_field_bytes(const core::reflect::type_info &info, usize offset, std::span<bool> covered) {
+        for (const core::reflect::field_info &field : info.fields) {
+            const usize start = offset + field.offset;
+            if (field.kind == core::reflect::field_kind::STRUCT) {
+                REQUIRE(field.structType != nullptr);
+                mark_field_bytes(*field.structType, start, covered);
+                continue;
+            }
+            REQUIRE(start + field.size <= covered.size());
+            std::fill_n(covered.begin() + static_cast<std::ptrdiff_t>(start), field.size, true);
+        }
+    }
+
+    /// <summary>
+    /// The offsets of the padding bytes of render_settings_component: the bytes no field covers.
+    /// </summary>
+    [[nodiscard]] std::vector<usize> image_padding_offsets() {
+        const core::reflect::type_info *info = core::reflect::type_info_of<renderer::render_settings_component>();
+        REQUIRE(info != nullptr);
+        std::array<bool, sizeof(renderer::render_settings_component)> covered = {};
+        mark_field_bytes(*info, 0, covered);
+        std::vector<usize> padding = {};
+        for (usize offset = 0; offset < covered.size(); ++offset) {
+            if (!covered[offset]) {
+                padding.push_back(offset);
+            }
+        }
+        return padding;
     }
 
     /// <summary>
@@ -277,7 +323,9 @@ namespace {
     }
 
     /// <summary>
-    /// Checks the fixed part of every image: priority 0, every override flag set, no reserved bit.
+    /// Checks the fixed part of every image: priority 0, every override flag set, every padding byte 0 (the C#
+    /// mirrors spell them as Pad fields to leave 0), no bit beyond the layout's, and an anti-aliasing source that is
+    /// never the camera's.
     /// </summary>
     void check_image_frame(const resolution &result) {
         CHECK(result.status == 0);
@@ -285,7 +333,16 @@ namespace {
         CHECK(result.image.overridePostProcess);
         CHECK(result.image.overrideShadows);
         CHECK(result.image.overrideSsao);
-        CHECK((result.sources & RESERVED_AA_BITS) == 0u);
+        CHECK(result.image.overrideAntiAliasing);
+        // Two after the shadow group, three after the SSAO group and three inside the anti-aliasing group.
+        const std::vector<usize> padding = image_padding_offsets();
+        CHECK(padding.size() == 8);
+        for (const usize offset : padding) {
+            CAPTURE(offset);
+            CHECK(result.bytes[offset] == std::byte{0});
+        }
+        CHECK((result.sources & ~DEFINED_SOURCE_BITS) == 0u);
+        CHECK(source_of(result.sources, renderer::render_settings_group::ANTI_ALIASING) != SOURCE_CAMERA);
     }
 #endif
 }
@@ -303,6 +360,7 @@ TEST_SUITE("bindings/render_bindings") {
         CHECK(result.image.postProcess == expected.postProcess);
         CHECK(result.image.shadows == expected.shadows);
         CHECK(result.image.ssao == expected.ssao);
+        CHECK(result.image.antiAliasing == expected.antiAliasing);
         CHECK(call_count(native_function_id::render_resolve_settings) == 1);
         CHECK(last_error_code() == bindings_error::NONE);
     }
@@ -350,6 +408,43 @@ TEST_SUITE("bindings/render_bindings") {
         CHECK(result.image.ssao == custom_render_defaults().ssao);
     }
 
+    TEST_CASE("regression - code sweep W3-AA-L8 the anti-aliasing group's scene winner is reported in bits 6-7") {
+        // Anti-aliasing joined the rendering-settings layers (anti-aliasing design 2.5): its group resolves like the
+        // others, its source in the bits kept for it, all three fields from the winner, and no camera layer.
+        render_fixture fixture = {};
+        renderer::render_defaults &defaults = fixture.defaults;
+        renderer::render_settings project = custom_render_defaults();
+        project.antiAliasing.msaaSampleCount = 8;
+        project.antiAliasing.post = renderer::post_anti_aliasing::FXAA;
+        defaults.set(project);
+        const resolution before = resolve(fixture.api());
+        check_image_frame(before);
+        CHECK(before.sources == sources_word(SOURCE_PROJECT, SOURCE_PROJECT, SOURCE_PROJECT, SOURCE_PROJECT));
+        CHECK(before.image.antiAliasing == project.antiAliasing);
+
+        renderer::render_settings_component menu = {};
+        menu.overrideAntiAliasing = true;
+        menu.antiAliasing.msaaSampleCount = 2;
+        menu.antiAliasing.fxaaSubpixel = 0.25f;
+        static_cast<void>(fixture.add_settings("menu", menu));
+        const resolution after = resolve(fixture.api());
+        check_image_frame(after);
+        CHECK(after.sources == sources_word(SOURCE_PROJECT, SOURCE_PROJECT, SOURCE_PROJECT, SOURCE_SCENE));
+        CHECK(after.image.antiAliasing == menu.antiAliasing);
+        CHECK(after.image.postProcess == project.postProcess);
+
+        // A camera's post_process component, whatever it overrides, leaves the group the scene's.
+        const ecs::entity camera = fixture.add_camera("camera");
+        renderer::post_process_component overrides = {};
+        overrides.overridePostProcess = true;
+        overrides.overrideSsao = true;
+        CONJURE_REQUIRE_OK(fixture.base.world.add<renderer::post_process_component>(camera, overrides));
+        const resolution viewed = resolve(fixture.api(), camera.to_u64());
+        check_image_frame(viewed);
+        CHECK(viewed.sources == sources_word(SOURCE_CAMERA, SOURCE_PROJECT, SOURCE_CAMERA, SOURCE_SCENE));
+        CHECK(viewed.image.antiAliasing == menu.antiAliasing);
+    }
+
     TEST_CASE("render_resolve_settings - a tie at the top priority sets the group's ambiguity bit") {
         render_fixture fixture = {};
         renderer::render_settings_component first = {};
@@ -357,10 +452,12 @@ TEST_SUITE("bindings/render_bindings") {
         first.postProcess.bloomIntensity = 0.5f;
         first.shadows.distance = 30.0f;
         first.ssao.radius = 0.5f;
+        first.antiAliasing.msaaSampleCount = 2;
         renderer::render_settings_component second = first;
         second.postProcess.bloomIntensity = 0.75f;
         second.shadows.distance = 45.0f;
         second.ssao.radius = 2.0f;
+        second.antiAliasing.msaaSampleCount = 4;
         renderer::render_settings_group group = renderer::render_settings_group::POST_PROCESS;
         u32 ambiguousBit = 0;
         // Each group ties on its own, so a bit written for the wrong group fails its variant.
@@ -382,6 +479,12 @@ TEST_SUITE("bindings/render_bindings") {
             group = renderer::render_settings_group::SSAO;
             ambiguousBit = SSAO_AMBIGUOUS;
         }
+        SUBCASE("anti-aliasing") {
+            first.overrideAntiAliasing = true;
+            second.overrideAntiAliasing = true;
+            group = renderer::render_settings_group::ANTI_ALIASING;
+            ambiguousBit = ANTI_ALIASING_AMBIGUOUS;
+        }
         const u32 groupIndex = static_cast<u32>(group);
         CAPTURE(groupIndex);
         const ecs::entity a = fixture.add_settings("a", first);
@@ -401,6 +504,7 @@ TEST_SUITE("bindings/render_bindings") {
         CHECK(result.image.postProcess == (first.overridePostProcess ? winner.postProcess : project.postProcess));
         CHECK(result.image.shadows == (first.overrideShadows ? winner.shadows : project.shadows));
         CHECK(result.image.ssao == (first.overrideSsao ? winner.ssao : project.ssao));
+        CHECK(result.image.antiAliasing == (first.overrideAntiAliasing ? winner.antiAliasing : project.antiAliasing));
     }
 
     TEST_CASE("render_resolve_settings - disabled, inactive and flagless components take part in no group") {
@@ -410,6 +514,7 @@ TEST_SUITE("bindings/render_bindings") {
         strong.overridePostProcess = true;
         strong.overrideShadows = true;
         strong.overrideSsao = true;
+        strong.overrideAntiAliasing = true;
         strong.postProcess.bloomEnabled = false;
         const ecs::entity disabled = fixture.add_settings("disabled", strong);
         CONJURE_REQUIRE_OK(fixture.base.active().set_enabled(disabled, false));
@@ -432,7 +537,7 @@ TEST_SUITE("bindings/render_bindings") {
         CONJURE_REQUIRE_OK(fixture.base.active().set_enabled(disabled, true));
         const resolution enabled = resolve(fixture.api());
         check_image_frame(enabled);
-        CHECK(enabled.sources == sources_word(SOURCE_SCENE, SOURCE_SCENE, SOURCE_SCENE));
+        CHECK(enabled.sources == sources_word(SOURCE_SCENE, SOURCE_SCENE, SOURCE_SCENE, SOURCE_SCENE));
         CHECK_FALSE(enabled.image.postProcess.bloomEnabled);
     }
 
@@ -663,7 +768,7 @@ TEST_SUITE("bindings/render_bindings") {
         );
 #else
         // sizeof(renderer::render_settings_component), whose header this build does not have.
-        constexpr usize RENDER_SETTINGS_IMAGE_SIZE = 88;
+        constexpr usize RENDER_SETTINGS_IMAGE_SIZE = 100;
         bare_fixture fixture = {};
         conjure_native_api &api = fixture.api();
         CHECK(group_compiled("render"));

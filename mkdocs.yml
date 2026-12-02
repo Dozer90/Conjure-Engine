@@ -800,7 +800,6 @@ nav:
                   - "debug_overlay_layer": handbook/engine/engine/debug-overlay-layer/debug-overlay-layer.md
               - "engine_config.h":
                   - handbook/engine/engine/engine-config.md
-                  - "anti_aliasing_config": handbook/engine/engine/engine-config/anti-aliasing-config.md
                   - "assets_settings": handbook/engine/engine/engine-config/assets-settings.md
                   - "audio_config": handbook/engine/engine/engine-config/audio-config.md
                   - "audio_group_setting": handbook/engine/engine/engine-config/audio-group-setting.md

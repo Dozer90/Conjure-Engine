@@ -55,10 +55,10 @@
 // components exist even headless, a LOADED mesh asset becomes a GPU mirror through the asset events, the
 // extraction fills views, instances and lights from render_world_transform, and a model_asset converts into
 // a prefab document through prefab_builder. The project's rendering defaults (render-settings design 2.3, 2.4)
-// are read at startup, strictly by a runtime and leniently by the editor, and the extraction resolves them with
-// the render_settings and post_process components into the scene's settings groups and the camera views. The
-// editor presents no camera to the swapchain and starts with a back-buffer clear (04_editor.md 3.10, 3.14); the
-// runtime presents its cameras and clears nothing.
+// are read at startup, strictly by a runtime and leniently by the editor, their anti-aliasing group is what the
+// renderer is created with, and the extraction resolves them with the render_settings and post_process components
+// into the scene's settings groups and the camera views. The editor presents no camera to the swapchain and starts
+// with a back-buffer clear (04_editor.md 3.10, 3.14); the runtime presents its cameras and clears nothing.
 
 using namespace conjure;
 using namespace conjure::engine;
@@ -519,6 +519,130 @@ TEST_SUITE("engine/renderer_subsystem") {
         app.shutdown();
     }
 
+    TEST_CASE("renderer_subsystem - the renderer is created with the anti-aliasing group of the rendering defaults") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        temp_directory directory("engine_renderer_anti_aliasing_defaults");
+        renderer::anti_aliasing_settings expected = {};
+        std::string_view rendering = {};
+        SUBCASE("a project naming the group") {
+            rendering = R"({"defaults": {"anti_aliasing": {"msaa_sample_count": 2, "post": "FXAA"}}})";
+            expected.msaaSampleCount = 2;
+            expected.post = renderer::post_anti_aliasing::FXAA;
+        }
+        SUBCASE("a project without it: the engine defaults, one sample and no filter") {
+            rendering = R"({"defaults": {"ssao": {"radius": 0.75}}})";
+        }
+        CAPTURE(rendering);
+        application app(rendering_project_desc(directory, rendering, false, true));
+        CONJURE_REQUIRE_OK(app.initialise());
+        REQUIRE(app.context().renderer != nullptr);
+        REQUIRE(app.context().renderDefaults != nullptr);
+        CHECK(app.context().renderDefaults->get().antiAliasing == expected);
+        CHECK(app.context().renderer->desc().antiAliasing == expected);
+        CHECK(app.context().renderer->anti_aliasing() == expected);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        app.shutdown();
+    }
+
+    TEST_CASE(
+      "renderer_subsystem - the extracted anti-aliasing group reaches the renderer from the next frame, below a "
+      "set_anti_aliasing override"
+    ) {
+        // Anti-aliasing design 2.5 (W3-AA-L8): render_defaults::set (the push that replaced
+        // application::apply_anti_aliasing) and a render_settings component that overrides the group both reach the
+        // picture through the extraction, and the renderer's run-time override wins over them until it is cleared.
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        temp_directory directory("engine_renderer_anti_aliasing_live");
+        constexpr std::string_view RENDERING = R"({"defaults": {"anti_aliasing": {"msaa_sample_count": 2}}})";
+        application app(rendering_project_desc(directory, RENDERING, false, true));
+        CONJURE_REQUIRE_OK(app.initialise());
+        REQUIRE(app.context().renderer != nullptr);
+        REQUIRE(app.context().renderDefaults != nullptr);
+        renderer::renderer &instance = *app.context().renderer;
+        renderer::render_target_desc targetDesc = {};
+        targetDesc.size = math::uvec2(32, 32);
+        const core::result<renderer::render_target_id> target = instance.create_render_target(targetDesc);
+        CONJURE_REQUIRE_OK(target);
+        // One frame that renders a view into the target (headless, a scene camera draws nowhere): its sample count.
+        const auto step = [&]() {
+            renderer::render_view view = {};
+            view.target = target.value();
+            instance.submit_view(view);
+            CONJURE_REQUIRE_OK(app.step_frame());
+            REQUIRE(instance.stats().viewsRendered == 1);
+            return instance.stats().msaaSampleCount;
+        };
+        CHECK(step() == 2);
+
+        renderer::render_settings changed = app.context().renderDefaults->get();
+        changed.antiAliasing.msaaSampleCount = 4;
+        app.context().renderDefaults->set(changed);
+        CHECK(instance.anti_aliasing().msaaSampleCount == 2);   // the frame that extracts it brings it
+        CHECK(step() == 4);
+        CHECK(instance.anti_aliasing() == changed.antiAliasing);
+
+        renderer::render_settings_component menu = {};
+        menu.overrideAntiAliasing = true;
+        menu.antiAliasing.msaaSampleCount = 8;
+        menu.antiAliasing.post = renderer::post_anti_aliasing::FXAA;
+        CONJURE_UNUSED(create_settings_entity(app, core::uuid(0, 1), menu));
+        CHECK(step() == 8);
+        CHECK(instance.stats().executed("fxaa"));
+        CHECK(instance.anti_aliasing() == menu.antiAliasing);
+
+        instance.set_anti_aliasing(renderer::anti_aliasing_settings{});
+        CHECK(step() == 1);
+        CHECK_FALSE(instance.stats().executed("fxaa"));
+        instance.clear_anti_aliasing_override();
+        CHECK(step() == 8);
+        CHECK(instance.anti_aliasing() == menu.antiAliasing);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        instance.destroy_render_target(target.value());
+        app.shutdown();
+    }
+
+    TEST_CASE("renderer_subsystem - an anti-aliasing default outside its set fails a runtime, the editor falls back") {
+        // The sample count is checked with the other defaults: strictly by a runtime, leniently by the editor, which
+        // keeps the engine default for that leaf only. A project saved with the legacy key fails the same way, at the
+        // path it is read from (project::parse moved it there and said so with a WARN).
+        log_capture logs = {};
+        logs.allow_errors();
+        temp_directory directory("engine_renderer_anti_aliasing_invalid");
+        constexpr std::string_view PATH = "rendering/defaults/anti_aliasing/msaa_sample_count";
+        const auto check_both_hosts = [&](std::string_view rendering) {
+            CAPTURE(rendering);
+            SUBCASE("runtime") {
+                application app(rendering_project_desc(directory, rendering, false, false));
+                const core::result<void> started = app.initialise();
+                CONJURE_CHECK_ERROR(started, engine_error::RENDERER_INIT_FAILED);
+                REQUIRE_FALSE(started.has_value());
+                CHECK(started.get_error().message().find(PATH) != std::string::npos);
+                CHECK(started.get_error().message().find("expected 1, 2, 4 or 8, got 3") != std::string::npos);
+            }
+            SUBCASE("editor") {
+                application app(rendering_project_desc(directory, rendering, true, false));
+                CONJURE_REQUIRE_OK(app.initialise());
+                REQUIRE(app.context().renderDefaults != nullptr);
+                const renderer::anti_aliasing_settings &antiAliasing =
+                  app.context().renderDefaults->get().antiAliasing;
+                CHECK(antiAliasing.msaaSampleCount == 1);
+                CHECK(antiAliasing.fxaaSubpixel == 0.25f);
+                CHECK(logs.count(core::log_level::ERR) == 1);
+                CHECK(count_containing(logs, core::log_level::ERR, PATH) == 1);
+                app.shutdown();
+            }
+        };
+        SUBCASE("in rendering.defaults.anti_aliasing") {
+            check_both_hosts(R"({"defaults": {"anti_aliasing": {"msaa_sample_count": 3, "fxaa_subpixel": 0.25}}})");
+        }
+        SUBCASE("in the legacy rendering.anti_aliasing") {
+            check_both_hosts(R"({"anti_aliasing": {"msaa": 3, "fxaa_subpixel": 0.25}})");
+            CHECK(count_containing(logs, core::log_level::WARN, "rendering.anti_aliasing is read as") == 1);
+        }
+    }
+
     TEST_CASE("renderer_subsystem - renderDefaults is published also headless and is null after shutdown") {
         log_capture logs = {};
         temp_directory directory("engine_renderer_published_defaults");
@@ -660,6 +784,7 @@ TEST_SUITE("engine/renderer_subsystem") {
         first.priority = 3;
         first.overridePostProcess = true;
         first.overrideSsao = true;
+        first.overrideAntiAliasing = true;
         first.postProcess.bloomIntensity = 0.1f;
         renderer::render_settings_component second = first;
         second.postProcess.bloomIntensity = 0.2f;
@@ -690,18 +815,19 @@ TEST_SUITE("engine/renderer_subsystem") {
 
         extraction.run(extracted);
         CHECK(extracted.postProcess == first.postProcess);
-        CHECK(count_containing(logs, core::log_level::WARN, TIE) == 2);
+        CHECK(count_containing(logs, core::log_level::WARN, TIE) == 3);
         CHECK(count_containing(logs, core::log_level::WARN, "post_process group") == 1);
         CHECK(count_containing(logs, core::log_level::WARN, "ssao group") == 1);
+        CHECK(count_containing(logs, core::log_level::WARN, "anti_aliasing group") == 1);
         CHECK(count_containing(logs, core::log_level::WARN, "shadows group") == 0);
-        CHECK(count_containing(logs, core::log_level::WARN, lowGuid.to_string()) == 2);
-        CHECK(count_containing(logs, core::log_level::WARN, secondName) == 2);
+        CHECK(count_containing(logs, core::log_level::WARN, lowGuid.to_string()) == 3);
+        CHECK(count_containing(logs, core::log_level::WARN, secondName) == 3);
         // The WARN names the winner, so it is right also where the guid order is not the rule.
-        CHECK(count_containing(logs, core::log_level::WARN, std::format("); {} wins", lowGuid.to_string())) == 2);
+        CHECK(count_containing(logs, core::log_level::WARN, std::format("); {} wins", lowGuid.to_string())) == 3);
 
         // While the tie lasts nothing more is logged.
         extraction.run(extracted);
-        CHECK(count_containing(logs, core::log_level::WARN, TIE) == 2);
+        CHECK(count_containing(logs, core::log_level::WARN, TIE) == 3);
 
         // An extraction without the tie re-arms the latch; the next tie is logged again.
         renderer::render_settings_component *raised =
@@ -710,10 +836,10 @@ TEST_SUITE("engine/renderer_subsystem") {
         raised->priority = 4;
         extraction.run(extracted);
         CHECK(extracted.postProcess == second.postProcess);
-        CHECK(count_containing(logs, core::log_level::WARN, TIE) == 2);
+        CHECK(count_containing(logs, core::log_level::WARN, TIE) == 3);
         raised->priority = 3;
         extraction.run(extracted);
-        CHECK(count_containing(logs, core::log_level::WARN, TIE) == 4);
+        CHECK(count_containing(logs, core::log_level::WARN, TIE) == 6);
         // No app.shutdown() here: the application shuts down when it goes out of scope, after the runner
         // that reads its world.
     }

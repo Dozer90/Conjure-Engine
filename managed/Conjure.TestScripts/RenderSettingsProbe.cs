@@ -17,8 +17,9 @@ namespace Conjure.TestScripts;
 /// <summary>
 /// The layouts the native test compares with the reflection registry: the layout hash of each nested settings
 /// mirror without its Pad fields ("registered name=hash;" in 16 hex digits), each mirrored enum as
-/// "registered name=size:name=value,...;" with the names lower case and without underscores, and the component
-/// ids of the two component mirrors (0 when their layout does not match the native one).
+/// "registered name=size:name=value,...;" with the names lower case and without underscores, the component
+/// ids of the two component mirrors (0 when their layout does not match the native one), and the managed size of
+/// RenderSettingsData with the offsets of its anti-aliasing flag and group.
 /// </summary>
 public sealed class RenderSettingsLayoutProbe : ScriptBehaviour
 {
@@ -26,6 +27,9 @@ public sealed class RenderSettingsLayoutProbe : ScriptBehaviour
     public string Enums = "";
     public long RenderSettingsDataId = -1;
     public long PostProcessDataId = -1;
+    public long RenderSettingsDataSize = -1;
+    public long OverrideAntiAliasingOffset = -1;
+    public long AntiAliasingOffset = -1;
     public string Errors = "";
     public int Ran;
 
@@ -38,13 +42,27 @@ public sealed class RenderSettingsLayoutProbe : ScriptBehaviour
         Ran = 1;
         try
         {
-            Structs = Hash(typeof(PostProcessSettings)) + Hash(typeof(ShadowSettings)) + Hash(typeof(SsaoSettings));
+            Structs = Hash(typeof(PostProcessSettings)) + Hash(typeof(ShadowSettings)) + Hash(typeof(SsaoSettings)) +
+                Hash(typeof(AntiAliasingSettings));
             Enums = Describe(typeof(ExposureMode), "conjure.renderer.exposure_mode") +
                 Describe(typeof(TonemapOperator), "conjure.renderer.tonemap_operator") +
                 Describe(typeof(AgxLook), "conjure.renderer.agx_look") +
-                Describe(typeof(ShadowFilter), "conjure.renderer.shadow_filter");
+                Describe(typeof(ShadowFilter), "conjure.renderer.shadow_filter") +
+                Describe(typeof(PostAntiAliasing), "conjure.renderer.post_anti_aliasing");
             RenderSettingsDataId = ComponentType<RenderSettingsData>.Id;
             PostProcessDataId = ComponentType<PostProcessData>.Id;
+            RenderSettingsDataSize = LayoutHash.ManagedSizeOf(typeof(RenderSettingsData));
+            foreach (ComponentFieldLayout field in LayoutHash.Describe(typeof(RenderSettingsData)))
+            {
+                if (field.Name == "overrideAntiAliasing")
+                {
+                    OverrideAntiAliasingOffset = field.Offset;
+                }
+                else if (field.Name == "antiAliasing")
+                {
+                    AntiAliasingOffset = field.Offset;
+                }
+            }
         }
         catch (Exception exception)
         {
@@ -106,6 +124,7 @@ public sealed class RenderSettingsDefaultsProbe : ScriptBehaviour
             seen.PostProcess = resolved.PostProcess;
             seen.Shadows = resolved.Shadows;
             seen.Ssao = resolved.Ssao;
+            seen.AntiAliasing = resolved.AntiAliasing;
             ResolvedEntity.AddComponent(seen);
             SettingsEntity.AddComponent(RenderSettingsData.Default);
             PostProcessEntity.AddComponent(PostProcessData.Default);
@@ -123,9 +142,11 @@ public sealed class RenderSettingsDefaultsProbe : ScriptBehaviour
 /// PostProcessData overriding the post-process group with an exposure compensation of 2 EV; NoPostCamera (a camera
 /// with PostProcess off) one overriding the ambient occlusion group with a 2 m radius. Then the probe's own
 /// component also overrides the post-process group (bloom intensity 0.3), and clearing OverridePostProcess on
-/// Camera's PostProcessData hands that group back to the scene. Last, TieA and TieB get a RenderSettingsData each,
-/// both priority 3, and tie on one group at a time (post-process, shadows, ambient occlusion), each resolved on its
-/// own. Every resolution is reported as sources and flags, with the values that show which layer won.
+/// Camera's PostProcessData hands that group back to the scene. Then the probe's own component overrides the
+/// anti-aliasing group alone (4 samples, FXAA, sub-pixel 0.25), resolved at the scene level and for Camera, which has
+/// no anti-aliasing of its own. Last, TieA and TieB get a RenderSettingsData each, both priority 3, and tie on one
+/// group at a time (post-process, shadows, ambient occlusion, anti-aliasing), each resolved on its own. Every
+/// resolution is reported as sources and flags, with the values that show which layer won.
 /// </summary>
 public sealed class RenderSettingsOverrideProbe : ScriptBehaviour
 {
@@ -147,6 +168,10 @@ public sealed class RenderSettingsOverrideProbe : ScriptBehaviour
     public string CameraOverSceneSources = "";
     public string ClearedSources = "";
     public int ClearedBloomIntensity = -1;
+    public string AntiAliasingSources = "";
+    public string AntiAliasingValue = "";
+    public string AntiAliasingCameraSources = "";
+    public string AntiAliasingCameraValue = "";
     public string TiePostProcessSources = "";
     public string TiePostProcessFlags = "";
     public int TieBloomIntensity = -1;
@@ -156,6 +181,9 @@ public sealed class RenderSettingsOverrideProbe : ScriptBehaviour
     public string TieSsaoSources = "";
     public string TieSsaoFlags = "";
     public int TieSsaoRadius = -1;
+    public string TieAntiAliasingSources = "";
+    public string TieAntiAliasingFlags = "";
+    public int TieMsaaSampleCount = -1;
     public string Errors = "";
     public int Ran;
 
@@ -171,6 +199,7 @@ public sealed class RenderSettingsOverrideProbe : ScriptBehaviour
             SceneLayer();
             CameraLayer();
             CameraCleared();
+            AntiAliasingLayer();
             Ties();
         }
         catch (Exception exception)
@@ -233,6 +262,29 @@ public sealed class RenderSettingsOverrideProbe : ScriptBehaviour
         ClearedBloomIntensity = ProbeSupport.Thousandths(cleared.PostProcess.BloomIntensity);
     }
 
+    private void AntiAliasingLayer()
+    {
+        RenderSettingsData settings = GetComponent<RenderSettingsData>();
+        settings.OverrideAntiAliasing = true;
+        settings.AntiAliasing = new AntiAliasingSettings
+        {
+            MsaaSampleCount = 4,
+            Post = PostAntiAliasing.Fxaa,
+            FxaaSubpixel = 0.25f,
+        };
+        SetComponent(settings);
+        ResolvedRenderSettings scene = RenderSettings.Resolve();
+        AntiAliasingSources = RenderSettingsReport.SourcesOf(scene);
+        AntiAliasingValue = RenderSettingsReport.AntiAliasingOf(scene);
+        ResolvedRenderSettings camera = RenderSettings.Resolve(Camera);
+        AntiAliasingCameraSources = RenderSettingsReport.SourcesOf(camera);
+        AntiAliasingCameraValue = RenderSettingsReport.AntiAliasingOf(camera);
+
+        // Off again, so the ties below compete for the anti-aliasing group on their own.
+        settings.OverrideAntiAliasing = false;
+        SetComponent(settings);
+    }
+
     private void Ties()
     {
         RenderSettingsData first = RenderSettingsData.Default;
@@ -240,10 +292,12 @@ public sealed class RenderSettingsOverrideProbe : ScriptBehaviour
         first.PostProcess.BloomIntensity = 0.5f;
         first.Shadows.Distance = 30.0f;
         first.Ssao.Radius = 0.5f;
+        first.AntiAliasing.MsaaSampleCount = 2;
         RenderSettingsData second = first;
         second.PostProcess.BloomIntensity = 0.75f;
         second.Shadows.Distance = 45.0f;
         second.Ssao.Radius = 0.75f;
+        second.AntiAliasing.MsaaSampleCount = 8;
         TieA.AddComponent(first);
         TieB.AddComponent(second);
 
@@ -271,6 +325,15 @@ public sealed class RenderSettingsOverrideProbe : ScriptBehaviour
         TieSsaoSources = RenderSettingsReport.SourcesOf(ssao);
         TieSsaoFlags = RenderSettingsReport.FlagsOf(ssao);
         TieSsaoRadius = ProbeSupport.Thousandths(ssao.Ssao.Radius);
+
+        first.OverrideSsao = false;
+        second.OverrideSsao = false;
+        first.OverrideAntiAliasing = true;
+        second.OverrideAntiAliasing = true;
+        ResolvedRenderSettings antiAliasing = ResolveTie(first, second);
+        TieAntiAliasingSources = RenderSettingsReport.SourcesOf(antiAliasing);
+        TieAntiAliasingFlags = RenderSettingsReport.FlagsOf(antiAliasing);
+        TieMsaaSampleCount = (int)antiAliasing.AntiAliasing.MsaaSampleCount;
     }
 
     private ResolvedRenderSettings ResolveTie(in RenderSettingsData first, in RenderSettingsData second)
@@ -314,17 +377,23 @@ public sealed class RenderSettingsErrorsProbe : ScriptBehaviour
 }
 
 /// <summary>
-/// How the probes print a resolution: "PostProcessSource,ShadowsSource,SsaoSource" and
-/// "disabled=0 ambiguous=000" (post-process, shadows, ambient occlusion).
+/// How the probes print a resolution: "PostProcessSource,ShadowsSource,SsaoSource,AntiAliasingSource",
+/// "disabled=0 ambiguous=0000" (post-process, shadows, ambient occlusion, anti-aliasing) and the anti-aliasing group
+/// as "samples,post,sub-pixel in thousandths".
 /// </summary>
 internal static class RenderSettingsReport
 {
     public static string SourcesOf(in ResolvedRenderSettings resolved) =>
-        resolved.PostProcessSource + "," + resolved.ShadowsSource + "," + resolved.SsaoSource;
+        resolved.PostProcessSource + "," + resolved.ShadowsSource + "," + resolved.SsaoSource + "," +
+        resolved.AntiAliasingSource;
 
     public static string FlagsOf(in ResolvedRenderSettings resolved) =>
         "disabled=" + Bit(resolved.PostProcessDisabled) + " ambiguous=" + Bit(resolved.PostProcessAmbiguous) +
-        Bit(resolved.ShadowsAmbiguous) + Bit(resolved.SsaoAmbiguous);
+        Bit(resolved.ShadowsAmbiguous) + Bit(resolved.SsaoAmbiguous) + Bit(resolved.AntiAliasingAmbiguous);
+
+    public static string AntiAliasingOf(in ResolvedRenderSettings resolved) =>
+        resolved.AntiAliasing.MsaaSampleCount + "," + (int)resolved.AntiAliasing.Post + "," +
+        ProbeSupport.Thousandths(resolved.AntiAliasing.FxaaSubpixel);
 
     private static string Bit(bool value) => value ? "1" : "0";
 }

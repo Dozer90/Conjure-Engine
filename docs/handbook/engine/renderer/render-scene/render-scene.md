@@ -31,6 +31,7 @@ struct CONJURE_API render_scene
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">antiAliasing</code></td><td><code class="signature"><a href="../render-settings/anti-aliasing-settings.html">anti_aliasing_settings</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">debugDraw</code></td><td><code class="signature"><a href="../debug-draw/debug-draw-buffer.html">debug_draw_buffer</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">deltaSeconds</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">environment</code></td><td><code class="signature"><a href="../render-settings/environment-settings.html">environment_settings</a></code></td><td><code class="signature">{}</code></td><td></td></tr>

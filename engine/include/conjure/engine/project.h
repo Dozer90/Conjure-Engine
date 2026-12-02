@@ -54,7 +54,11 @@ namespace conjure::engine {
         std::vector<std::string> layers = {};       // scene layer names, index order (at most 32)
         core::json::document physicsSection = core::json::document::object();   // the raw "physics" object (R53)
         // The raw "rendering" object as the file has it: "defaults" (read by the renderer subsystem and checked by
-        // the export, never by parse()) and every key the engine does not read survive to_json().
+        // the export, never by parse()) and every key the engine does not read survive to_json(). parse() and
+        // to_json() move a legacy "anti_aliasing" member into "defaults" ("msaa" renamed "msaa_sample_count"), where
+        // the renderer reads the anti-aliasing group. A "defaults.anti_aliasing" already there wins over it, and a
+        // "defaults" that is present but not an object leaves both members as they are (the renderer reports that
+        // "defaults"). parse() logs one WARN for each of these cases.
         core::json::document renderingSection = core::json::document::object();
         core::json::document extensions = core::json::document::object();       // opaque per-module sections
         bool cooked = false;                        // true in an exported build: only cookedRoot is mounted
@@ -103,7 +107,9 @@ namespace conjure::engine {
             /// <summary>
             /// Parses project.json text for a project rooted at 'rootDirectory'. PROJECT_PARSE_FAILED (with
             /// yyjson's line and column), PROJECT_SCHEMA_TOO_NEW, PROJECT_INVALID (a non-object root, a
-            /// missing or empty "name", a member of the wrong type).
+            /// missing or empty "name", a member of the wrong type). A legacy rendering.anti_aliasing is moved
+            /// into rendering.defaults, or dropped or kept as renderingSection describes, with one WARN; its values are
+            /// not checked here.
             /// </summary>
             [[nodiscard]] static core::result<project> parse(
               std::string_view text,
@@ -119,7 +125,10 @@ namespace conjure::engine {
             /// The document save() writes: every section in schema order, "fixed_hz" instead of the delta,
             /// unknown keys inside "extensions". "physics" and "rendering" are the raw sections the file had
             /// (physicsSection, renderingSection) with the engine's own keys written over them, so keys the
-            /// engine does not read, rendering.defaults among them, are kept as they were.
+            /// engine does not read, rendering.defaults among them, are kept as they were; a legacy
+            /// rendering.anti_aliasing is written as rendering.defaults.anti_aliasing, dropped when
+            /// rendering.defaults.anti_aliasing is already there, and kept beside a rendering.defaults that is present
+            /// and not an object (renderingSection). Logs nothing.
             /// </summary>
             [[nodiscard]] core::json::document to_json() const;
 
@@ -156,11 +165,9 @@ namespace conjure::engine {
             /// log settings and projectPath are untouched. rendering.enabled, the rendering and audio
             /// backends, assets.hotReload, scripting.enabled and the window size are copied only when the
             /// config is not headless, so headless_defaults() survive a project (the command line turns
-            /// scripting back on with --scripting); audio.enabled is copied either way, and so is
-            /// rendering.antiAliasing (a headless run that turns rendering on renders on the null device with the
-            /// project's anti-aliasing). rendering.gpuValidation is only raised, to the higher of the two levels:
-            /// a saved project always names one, usually OFF, and that must not drop the debug layer of a Debug
-            /// build (--gpu-validation sets any level).
+            /// scripting back on with --scripting); audio.enabled is copied either way. rendering.gpuValidation is
+            /// only raised, to the higher of the two levels: a saved project always names one, usually OFF, and that
+            /// must not drop the debug layer of a Debug build (--gpu-validation sets any level).
             /// </summary>
             void apply_to(engine_config &config) const;
 

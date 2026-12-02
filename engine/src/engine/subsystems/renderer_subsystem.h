@@ -43,8 +43,11 @@
 //     the environment and the debug draw buffer (debug text expanded against the main camera's view: the window's
 //     framebuffer height, 720 pixels while that is 0, and its monitor's UI scale) into the write render_scene the
 //     frame loop obtained from begin_extract().
-// The renderer starts with the project's anti-aliasing (engine_config::rendering.antiAliasing, through
-// to_render_anti_aliasing into renderer_desc::antiAliasing); application::apply_anti_aliasing changes it later.
+// The renderer is created with the anti-aliasing group of the project defaults (renderer_desc::antiAliasing), so the
+// pipelines of its MSAA sample count exist from the first frame. From then on the extraction hands it the group as it
+// does the others (render_scene::antiAliasing: the project defaults, live through renderDefaults, or a
+// render_settings component's override of the group), and renderer::set_anti_aliasing, from a script among others,
+// overrides that until renderer::clear_anti_aliasing_override.
 // The editor (engine_config::editor) owns its window: no scene camera is presented to the swapchain, where its
 // picture would sit behind the panels (04_editor.md 3.10), and the back buffer is cleared every frame
 // (04_editor.md 3.14, code sweep F374). The runtime presents its cameras and clears nothing, as before.
@@ -160,9 +163,9 @@ namespace conjure::engine {
             /// <summary>
             /// Fills a render_scene from the world (the body of engine.render_extract), public so tests can run
             /// it against a scene of their own: the views of the selected cameras, each with its post_process
-            /// override groups; the scene's post-process, shadow and SSAO groups, which are the project defaults
-            /// with each group that a render_settings component overrides replaced by that group's winner
-            /// (renderer::choose_scene_settings); the instances, lights, sprites, environment and debug draw.
+            /// override groups; the scene's post-process, shadow, SSAO and anti-aliasing groups, which are the
+            /// project defaults with each group that a render_settings component overrides replaced by that group's
+            /// winner (renderer::choose_scene_settings); the instances, lights, sprites, environment and debug draw.
             /// Every selected camera is counted in stats().views; its view is submitted only when
             /// presents_cameras held at startup. Logs one WARN per group when two or more candidates start to tie
             /// at its top priority, and one when post_process components on entities without a camera start to be
@@ -177,14 +180,6 @@ namespace conjure::engine {
             void handle_asset_event(const assets::asset_event &event);
             void sync(ecs::system_context &context);
     };
-
-    /// <summary>
-    /// The renderer's form of the engine's anti-aliasing setting, field by field (msaa to msaaSampleCount, post to
-    /// the renderer's enum of the same order, fxaaSubpixel as it is). Nothing is checked or clamped here: the
-    /// renderer sanitises what it is given (renderer::sanitise of anti_aliasing_settings), and a post choice outside
-    /// the enum is passed on as its number, which the renderer reads as NONE.
-    /// </summary>
-    [[nodiscard]] renderer::anti_aliasing_settings to_render_anti_aliasing(const anti_aliasing_config &config) noexcept;
 
     /// <summary>
     /// Runs the body of engine.render_extract outside the scheduler, into a render_scene of the caller's, through a

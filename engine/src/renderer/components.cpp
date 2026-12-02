@@ -79,6 +79,9 @@ namespace {
             case render_settings_group::SSAO: {
                 return component.overrideSsao;
             }
+            case render_settings_group::ANTI_ALIASING: {
+                return component.overrideAntiAliasing;
+            }
             case render_settings_group::COUNT: {
                 return false;
             }
@@ -117,6 +120,10 @@ namespace {
             }
             case render_settings_group::SSAO: {
                 target.ssao = component.ssao;
+                return;
+            }
+            case render_settings_group::ANTI_ALIASING: {
+                target.antiAliasing = component.antiAliasing;
                 return;
             }
             case render_settings_group::COUNT: {
@@ -246,11 +253,13 @@ core::result<void> conjure::renderer::register_components(core::reflect::type_re
     CONJURE_TRY(register_enum<exposure_mode>(registry));
     CONJURE_TRY(register_enum<tonemap_operator>(registry));
     CONJURE_TRY(register_enum<agx_look>(registry));
+    CONJURE_TRY(register_enum<post_anti_aliasing>(registry));
     CONJURE_TRY(register_struct<camera>(registry));
     CONJURE_TRY(register_struct<light>(registry));
     CONJURE_TRY(register_struct<post_process_settings>(registry));
     CONJURE_TRY(register_struct<shadow_settings>(registry));
     CONJURE_TRY(register_struct<ssao_settings>(registry));
+    CONJURE_TRY(register_struct<anti_aliasing_settings>(registry));
     CONJURE_TRY(register_struct<render_settings>(registry));
     CONJURE_TRY(register_struct<mesh_renderer_component>(registry));
     CONJURE_TRY(register_struct<sprite_component>(registry));

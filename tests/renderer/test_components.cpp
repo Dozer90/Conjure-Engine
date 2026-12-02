@@ -58,23 +58,30 @@ namespace {
     }
 
     /// <summary>
-    /// A scene component overriding the groups given, with values that tell the components apart.
+    /// A scene component overriding the groups given, with values that tell the components apart ('marker' in
+    /// (0, 1]: every anti-aliasing field differs from the default; fxaaSubpixel, marker * 0.5, tells two markers
+    /// apart).
     /// </summary>
     [[nodiscard]] render_settings_component scene_component(
       i32 priority,
       bool postProcess,
       bool shadows,
       bool ssao,
-      f32 marker
+      f32 marker,
+      bool antiAliasing = false
     ) {
         render_settings_component component = {};
         component.priority = priority;
         component.overridePostProcess = postProcess;
         component.overrideShadows = shadows;
         component.overrideSsao = ssao;
+        component.overrideAntiAliasing = antiAliasing;
         component.postProcess.bloomIntensity = marker;
         component.shadows.distance = marker * 100.0f;
         component.ssao.radius = marker * 10.0f;
+        component.antiAliasing.msaaSampleCount = marker < 0.5f ? 2u : 8u;
+        component.antiAliasing.post = post_anti_aliasing::FXAA;
+        component.antiAliasing.fxaaSubpixel = marker * 0.5f;
         return component;
     }
 
@@ -93,6 +100,7 @@ namespace {
     constexpr usize POST_PROCESS_GROUP = static_cast<usize>(render_settings_group::POST_PROCESS);
     constexpr usize SHADOWS_GROUP = static_cast<usize>(render_settings_group::SHADOWS);
     constexpr usize SSAO_GROUP = static_cast<usize>(render_settings_group::SSAO);
+    constexpr usize ANTI_ALIASING_GROUP = static_cast<usize>(render_settings_group::ANTI_ALIASING);
 
     [[nodiscard]] post_process_settings random_post_process(core::random::engine &engine) {
         post_process_settings settings = {};
@@ -221,11 +229,12 @@ TEST_SUITE("renderer/components") {
         CHECK(registry.find_enum("conjure.renderer.sprite_space") != nullptr);
         CHECK(registry.find(RENDER_SETTINGS_COMPONENT_TYPE_NAME) != nullptr);
         CHECK(registry.find(POST_PROCESS_COMPONENT_TYPE_NAME) != nullptr);
-        // Two nested camera and light structs, four settings structs and seven components; seven enums.
+        // Two nested camera and light structs, five settings structs (the four groups and render_settings) and seven
+        // components; eight enums.
         const usize types = registry.type_count();
         const usize enums = registry.enum_count();
-        CHECK(types == 13);
-        CHECK(enums == 7);
+        CHECK(types == 14);
+        CHECK(enums == 8);
         // Registering again is harmless and adds nothing.
         CONJURE_REQUIRE_OK(register_components(registry));
         CHECK(registry.type_count() == types);
@@ -313,35 +322,39 @@ TEST_SUITE("renderer/components") {
 
     TEST_CASE("render_settings_component - defaults, size and field order are pinned") {
         static_assert(std::is_trivially_copyable_v<render_settings_component>, "memcpy relocated");
-        static_assert(sizeof(render_settings_component) == 88);
+        static_assert(sizeof(render_settings_component) == 100);
         CHECK(offsetof(render_settings_component, priority) == 0);
         CHECK(offsetof(render_settings_component, overridePostProcess) == 4);
         CHECK(offsetof(render_settings_component, overrideShadows) == 5);
         CHECK(offsetof(render_settings_component, overrideSsao) == 6);
-        // Byte 7 stays padding for a later group's flag.
+        // The anti-aliasing flag took byte 7, the padding kept for it, so the groups did not move.
+        CHECK(offsetof(render_settings_component, overrideAntiAliasing) == 7);
         CHECK(offsetof(render_settings_component, postProcess) == 8);
         CHECK(offsetof(render_settings_component, shadows) == 44);
         CHECK(offsetof(render_settings_component, ssao) == 72);
+        CHECK(offsetof(render_settings_component, antiAliasing) == 88);
         const render_settings_component component = {};
         CHECK(component.priority == 0);
         CHECK_FALSE(component.overridePostProcess);
         CHECK_FALSE(component.overrideShadows);
         CHECK_FALSE(component.overrideSsao);
+        CHECK_FALSE(component.overrideAntiAliasing);
         CHECK(component.postProcess == post_process_settings());
         CHECK(component.shadows == shadow_settings());
         CHECK(component.ssao == ssao_settings());
+        CHECK(component.antiAliasing == anti_aliasing_settings());
         CHECK(core::reflect::reflect_traits<render_settings_component>::NAME == RENDER_SETTINGS_COMPONENT_TYPE_NAME);
         CHECK(RENDER_SETTINGS_COMPONENT_TYPE_NAME == "conjure.renderer.render_settings");
 
         const core::reflect::type_info description = core::reflect::describe_struct<render_settings_component>();
-        const std::vector<std::string> expected = {
-          "priority", "overridePostProcess", "overrideShadows", "overrideSsao", "postProcess", "shadows", "ssao"};
+        const std::vector<std::string> expected = {"priority", "overridePostProcess", "overrideShadows", "overrideSsao",
+          "overrideAntiAliasing", "postProcess", "shadows", "ssao", "antiAliasing"};
         std::vector<std::string> names = {};
         for (const core::reflect::field_info &field : description.fields) {
             names.push_back(field.name);
         }
         CHECK(names == expected);
-        CHECK(description.size == 88);
+        CHECK(description.size == 100);
     }
 
     TEST_CASE("post_process_component - defaults, size and field order are pinned") {
@@ -381,6 +394,7 @@ TEST_SUITE("renderer/components") {
           {"conjure.renderer.post_process_settings", sizeof(post_process_settings)},
           {"conjure.renderer.shadow_settings", sizeof(shadow_settings)},
           {"conjure.renderer.ssao_settings", sizeof(ssao_settings)},
+          {"conjure.renderer.anti_aliasing_settings", sizeof(anti_aliasing_settings)},
           {"conjure.renderer.render_settings_data", sizeof(render_settings)},
           {RENDER_SETTINGS_COMPONENT_TYPE_NAME, sizeof(render_settings_component)},
           {POST_PROCESS_COMPONENT_TYPE_NAME, sizeof(post_process_component)},
@@ -396,6 +410,7 @@ TEST_SUITE("renderer/components") {
           "conjure.renderer.exposure_mode",
           "conjure.renderer.tonemap_operator",
           "conjure.renderer.shadow_filter",
+          "conjure.renderer.post_anti_aliasing",
         };
         for (const std::string_view name : enums) {
             CAPTURE(name);
@@ -420,6 +435,14 @@ TEST_SUITE("renderer/components") {
         const core::reflect::field_info *shadows = component->find_field("shadows");
         REQUIRE(shadows != nullptr);
         CHECK(shadows->structType == registry.find("conjure.renderer.shadow_settings"));
+        const core::reflect::field_info *antiAliasing = component->find_field("antiAliasing");
+        REQUIRE(antiAliasing != nullptr);
+        CHECK(antiAliasing->structType == registry.find("conjure.renderer.anti_aliasing_settings"));
+        const core::reflect::type_info *antiAliasingType = registry.find("conjure.renderer.anti_aliasing_settings");
+        REQUIRE(antiAliasingType != nullptr);
+        const core::reflect::field_info *post = antiAliasingType->find_field("post");
+        REQUIRE(post != nullptr);
+        CHECK(post->enumType == registry.find_enum("conjure.renderer.post_anti_aliasing"));
 
         // Registering twice changes nothing.
         const usize typeCount = registry.type_count();
@@ -442,13 +465,15 @@ TEST_SUITE("renderer/components") {
     }
 
     TEST_CASE("components - the settings components round-trip through reflected JSON") {
-        render_settings_component sceneValue = scene_component(5, true, false, true, 0.25f);
+        render_settings_component sceneValue = scene_component(5, true, false, true, 0.25f, true);
         sceneValue.postProcess.tonemap = tonemap_operator::AGX;
         sceneValue.postProcess.agxLook = agx_look::GOLDEN;
         sceneValue.shadows.defaultFilter = shadow_filter::PCSS;
         const std::string sceneText = to_json_text(sceneValue);
         CHECK(sceneText.find("\"GOLDEN\"") != std::string::npos);
         CHECK(sceneText.find("\"overrideShadows\"") != std::string::npos);
+        CHECK(sceneText.find("\"overrideAntiAliasing\":true") != std::string::npos);
+        CHECK(sceneText.find("\"FXAA\"") != std::string::npos);
         CHECK(from_json_text<render_settings_component>(sceneText) == sceneValue);
 
         post_process_component cameraValue = {};
@@ -469,7 +494,83 @@ TEST_SUITE("renderer/components") {
         CHECK(choice.winner[POST_PROCESS_GROUP] == 1);
         CHECK(choice.winner[SHADOWS_GROUP] == 0);
         CHECK(choice.winner[SSAO_GROUP] == 0);
+        CHECK(choice.winner[ANTI_ALIASING_GROUP] == NO_SETTINGS_CANDIDATE);
         CHECK(choice.ambiguous == std::array<bool, SETTINGS_GROUP_COUNT>{});
+    }
+
+    TEST_CASE("regression - code sweep W3-AA-L8 a component overriding anti-aliasing alone wins that group only") {
+        // Anti-aliasing joins the scene layer (anti-aliasing design 2.5): one all-or-nothing flag for the group, so a
+        // component with overrideAntiAliasing alone wins that group and no other, and one without it never takes
+        // part in the group, however high its priority.
+        const render_settings_component other = scene_component(100, true, true, true, 0.2f);
+        const render_settings_component antiAliasing = scene_component(-3, false, false, false, 0.8f, true);
+        const std::array<scene_settings_candidate, 2> candidates = {
+          candidate_of(other, core::uuid(0, 1), 0),
+          candidate_of(antiAliasing, core::uuid(0, 2), 1),
+        };
+        const scene_settings_choice choice = choose_scene_settings(candidates);
+        CHECK(choice.winner[POST_PROCESS_GROUP] == 0);
+        CHECK(choice.winner[SHADOWS_GROUP] == 0);
+        CHECK(choice.winner[SSAO_GROUP] == 0);
+        CHECK(choice.winner[ANTI_ALIASING_GROUP] == 1);
+        CHECK(choice.ambiguous == std::array<bool, SETTINGS_GROUP_COUNT>{});
+        render_settings project = {};
+        project.antiAliasing.fxaaSubpixel = 0.1f;
+        const resolved_render_settings resolved = resolve_scene_settings(project, candidates, choice);
+        CHECK(resolved.settings.antiAliasing == antiAliasing.antiAliasing);
+        CHECK(resolved.source[ANTI_ALIASING_GROUP] == render_settings_source::SCENE);
+        CHECK(resolved.sceneWinner[ANTI_ALIASING_GROUP] == 1);
+        CHECK(resolved.settings.postProcess == other.postProcess);
+
+        const std::array<scene_settings_candidate, 1> withoutFlag = {candidate_of(other, core::uuid(0, 1), 0)};
+        const resolved_render_settings untouched =
+          resolve_scene_settings(project, withoutFlag, choose_scene_settings(withoutFlag));
+        CHECK(untouched.settings.antiAliasing == project.antiAliasing);
+        CHECK(untouched.source[ANTI_ALIASING_GROUP] == render_settings_source::PROJECT);
+        CHECK(untouched.sceneWinner[ANTI_ALIASING_GROUP] == NO_SETTINGS_CANDIDATE);
+    }
+
+    TEST_CASE("choose_scene_settings - a higher anti-aliasing override replaces all three fields together") {
+        // One override bool per group (owner answer): the winner's whole group replaces the layer below, so a field
+        // the winner leaves at its default does not fall through to a lower component or the project.
+        render_settings_component lower = scene_component(0, false, false, false, 0.2f, true);
+        lower.antiAliasing = anti_aliasing_settings{.msaaSampleCount = 8, .post = post_anti_aliasing::FXAA,
+          .fxaaSubpixel = 0.1f};
+        render_settings_component higher = scene_component(1, false, false, false, 0.9f, true);
+        higher.antiAliasing = anti_aliasing_settings{.msaaSampleCount = 2};
+        render_settings project = {};
+        project.antiAliasing = anti_aliasing_settings{.msaaSampleCount = 4, .post = post_anti_aliasing::FXAA,
+          .fxaaSubpixel = 0.3f};
+        const std::array<scene_settings_candidate, 2> candidates = {
+          candidate_of(lower, core::uuid(0, 1), 0),
+          candidate_of(higher, core::uuid(0, 2), 1),
+        };
+        const scene_settings_choice choice = choose_scene_settings(candidates);
+        CHECK(choice.winner[ANTI_ALIASING_GROUP] == 1);
+        CHECK_FALSE(choice.ambiguous[ANTI_ALIASING_GROUP]);
+        const resolved_render_settings resolved = resolve_scene_settings(project, candidates, choice);
+        CHECK(resolved.settings.antiAliasing.msaaSampleCount == 2);
+        CHECK(resolved.settings.antiAliasing.post == post_anti_aliasing::NONE);
+        CHECK(resolved.settings.antiAliasing.fxaaSubpixel == 0.75f);
+    }
+
+    TEST_CASE("choose_scene_settings - two anti-aliasing overrides at the top priority are ambiguous") {
+        const render_settings_component first = scene_component(4, false, false, false, 0.2f, true);
+        const render_settings_component second = scene_component(4, false, false, false, 0.8f, true);
+        const std::array<scene_settings_candidate, 2> candidates = {
+          candidate_of(first, core::uuid(0, 9), 0),
+          candidate_of(second, core::uuid(0, 3), 1),
+        };
+        const scene_settings_choice choice = choose_scene_settings(candidates);
+        CHECK(choice.winner[ANTI_ALIASING_GROUP] == 1);
+        CHECK(choice.ambiguous[ANTI_ALIASING_GROUP]);
+        // Only that group's flag: the others have no candidate.
+        CHECK_FALSE(choice.ambiguous[POST_PROCESS_GROUP]);
+        CHECK_FALSE(choice.ambiguous[SHADOWS_GROUP]);
+        CHECK_FALSE(choice.ambiguous[SSAO_GROUP]);
+        const resolved_render_settings resolved = resolve_scene_settings(render_settings(), candidates, choice);
+        CHECK(resolved.ambiguous[ANTI_ALIASING_GROUP]);
+        CHECK(resolved.settings.antiAliasing == second.antiAliasing);
     }
 
     TEST_CASE("choose_scene_settings - a component without override flags never wins") {
@@ -512,9 +613,9 @@ TEST_SUITE("renderer/components") {
     }
 
     TEST_CASE("choose_scene_settings - a priority tie goes to the lowest guid, guid-less last, then the entity index") {
-        const render_settings_component first = scene_component(3, true, true, true, 0.1f);
-        const render_settings_component second = scene_component(3, true, true, true, 0.2f);
-        const render_settings_component third = scene_component(3, true, true, true, 0.3f);
+        const render_settings_component first = scene_component(3, true, true, true, 0.1f, true);
+        const render_settings_component second = scene_component(3, true, true, true, 0.2f, true);
+        const render_settings_component third = scene_component(3, true, true, true, 0.3f, true);
 
         SUBCASE("lowest guid, whatever the order") {
             const std::array<scene_settings_candidate, 3> candidates = {
@@ -604,14 +705,16 @@ TEST_SUITE("renderer/components") {
         project.postProcess.tonemap = tonemap_operator::REINHARD_EXTENDED;
         project.shadows.cascadeCount = 2;
         project.ssao.intensity = 2.0f;
-        for (u32 mask = 0; mask < 8; ++mask) {
+        project.antiAliasing.msaaSampleCount = 4;
+        for (u32 mask = 0; mask < 16; ++mask) {
             CAPTURE(mask);
             const render_settings_component component = scene_component(
               0,
               (mask & 1u) != 0,
               (mask & 2u) != 0,
               (mask & 4u) != 0,
-              0.5f
+              0.5f,
+              (mask & 8u) != 0
             );
             const std::array<scene_settings_candidate, 1> candidates = {candidate_of(component, core::uuid(0, 1), 0)};
             const resolved_render_settings resolved = resolve_scene_settings(
@@ -623,10 +726,12 @@ TEST_SUITE("renderer/components") {
               (mask & 1u) != 0,
               (mask & 2u) != 0,
               (mask & 4u) != 0,
+              (mask & 8u) != 0,
             };
             CHECK(resolved.settings.postProcess == (overridden[0] ? component.postProcess : project.postProcess));
             CHECK(resolved.settings.shadows == (overridden[1] ? component.shadows : project.shadows));
             CHECK(resolved.settings.ssao == (overridden[2] ? component.ssao : project.ssao));
+            CHECK(resolved.settings.antiAliasing == (overridden[3] ? component.antiAliasing : project.antiAliasing));
             for (usize group = 0; group < SETTINGS_GROUP_COUNT; ++group) {
                 CAPTURE(group);
                 const render_settings_source source = overridden[group] ? render_settings_source::SCENE
@@ -659,7 +764,7 @@ TEST_SUITE("renderer/components") {
     }
 
     TEST_CASE("resolve_camera_settings - each override group takes the camera's values and source CAMERA") {
-        const render_settings_component sceneComponent = scene_component(0, true, true, true, 0.5f);
+        const render_settings_component sceneComponent = scene_component(0, true, true, true, 0.5f, true);
         const std::array<scene_settings_candidate, 1> candidates = {candidate_of(sceneComponent, core::uuid(0, 1), 0)};
         const resolved_render_settings scene = resolve_scene_settings(
           render_settings(),
@@ -690,6 +795,9 @@ TEST_SUITE("renderer/components") {
                 CHECK(resolved.settings.postProcess == expectedPostProcess);
                 CHECK(resolved.settings.ssao == (ownSsao ? overrides.ssao : scene.settings.ssao));
                 CHECK(resolved.settings.shadows == scene.settings.shadows);
+                // Anti-aliasing has no camera layer: the scene's group stays, whatever the camera overrides.
+                CHECK(resolved.settings.antiAliasing == scene.settings.antiAliasing);
+                CHECK(resolved.source[ANTI_ALIASING_GROUP] == render_settings_source::SCENE);
                 const render_settings_source postProcessSource = ownPostProcess ? render_settings_source::CAMERA
                                                                                 : render_settings_source::SCENE;
                 const render_settings_source ssaoSource = ownSsao ? render_settings_source::CAMERA

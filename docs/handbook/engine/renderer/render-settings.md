@@ -11,16 +11,16 @@ kind: header
 | File Path | `engine/include/conjure/renderer/render_settings.h` |
 | API ↗ | [Rendering](../../../api/renderer/index.md), [Rendering a frame](../../../api/renderer/rendering-a-frame.md) |
 
-<p>What the project and scene layers resolve, one member per <code><a href="render-settings.html#symbol-render-settings-group">render_settings_group</a></code> (80 bytes). Not <code><a href="../engine/engine-config/engine-config.html">engine_config</a>.h</code>&#x27;s <code><a href="../engine/engine-config/rendering-settings.html">rendering_settings</a></code>, which holds the backend and validation choices.</p>
+<p>What the project and scene layers resolve, one member per <code><a href="render-settings.html#symbol-render-settings-group">render_settings_group</a></code> (92 bytes). Not <code><a href="../engine/engine-config/engine-config.html">engine_config</a>.h</code>&#x27;s <code><a href="../engine/engine-config/rendering-settings.html">rendering_settings</a></code>, which holds the backend and validation choices.</p>
 
 ## Structs
 
 | File | Description |
 |---|---|
-| [`anti_aliasing_settings`](render-settings/anti-aliasing-settings.md) | Anti-aliasing settings for every view the renderer draws: <code>msaaSampleCount</code> is the sample count of the HDR, depth and normal targets; post is the filter for the tonemapped image before the screen sprites (views without post-processing skip it). The two are independent: either, both or neither can be on. 12 bytes, align 4: <code>msaaSampleCount</code> at 0, post at 4, three padding bytes, <code>fxaaSubpixel</code> at 8. |
+| [`anti_aliasing_settings`](render-settings/anti-aliasing-settings.md) | Anti-aliasing settings for every view the renderer draws: <code>msaaSampleCount</code> is the sample count of the HDR, depth and normal targets; post is the filter for the tonemapped image before the screen sprites (views without post-processing skip it). The two are independent: either, both or neither can be on. The anti-aliasing group of <code><a href="render-settings/render-settings.html">render_settings</a></code> (<code>project.json</code> &quot;<code>rendering.defaults.anti_aliasing</code>&quot;, the scene&#x27;s <code><a href="render-settings/render-settings.html">render_settings</a></code> component, <code>render_scene::antiAliasing</code>) and the value of <code>renderer::set_anti_aliasing</code>, which overrides the scene&#x27;s group while it is set (see the top of this header). 12 bytes, align 4: <code>msaaSampleCount</code> at 0, post at 4, three padding bytes, <code>fxaaSubpixel</code> at 8. |
 | [`environment_settings`](render-settings/environment-settings.md) | The image-based lighting environment of the scene. |
 | [`post_process_settings`](render-settings/post-process-settings.md) | HDR chain settings: exposure, bloom and the tonemap operator. 36 bytes. |
-| [`render_settings`](render-settings/render-settings.md) | What the project and scene layers resolve, one member per <code><a href="render-settings.html#symbol-render-settings-group">render_settings_group</a></code> (80 bytes). Not <code><a href="../engine/engine-config/engine-config.html">engine_config</a>.h</code>&#x27;s <code><a href="../engine/engine-config/rendering-settings.html">rendering_settings</a></code>, which holds the backend and validation choices. |
+| [`render_settings`](render-settings/render-settings.md) | What the project and scene layers resolve, one member per <code><a href="render-settings.html#symbol-render-settings-group">render_settings_group</a></code> (92 bytes). Not <code><a href="../engine/engine-config/engine-config.html">engine_config</a>.h</code>&#x27;s <code><a href="../engine/engine-config/rendering-settings.html">rendering_settings</a></code>, which holds the backend and validation choices. |
 | [`render_settings_problem`](render-settings/render-settings-problem.md) | One problem of a &quot;<code>rendering.defaults</code>&quot; value: the slash path of the member (&quot;rendering/defaults/ssao/radius&quot;) and what is wrong with it. |
 | [`render_settings_reading`](render-settings/render-settings-reading.md) | What <code>read_render_settings()</code> found. |
 | [`shadow_settings`](render-settings/shadow-settings.md) | Shadow settings shared by every light and every view. 28 bytes. |
@@ -73,11 +73,12 @@ enum class render_settings_group : u8 {
     POST_PROCESS = 0,
     SHADOWS,
     SSAO,
+    ANTI_ALIASING,
     COUNT
 };
 ```
 
-The settings groups, in the order <code><a href="render-settings/render-settings.html">render_settings</a></code> holds them. Each group is overridden as a whole by the scene and camera components. <code>COUNT</code> is the number of groups, not a group.
+The settings groups, in the order <code><a href="render-settings/render-settings.html">render_settings</a></code> holds them. Each group is overridden as a whole by the scene component; the camera component overrides <code>POST_PROCESS</code> and <code>SSAO</code> only (shadows and anti-aliasing are shared by every view). <code>COUNT</code> is the number of groups, not a group.
 
 ### `tonemap_operator` {#symbol-tonemap-operator}
 
@@ -159,7 +160,7 @@ CONJURE_REFLECT_STRUCT(conjure::renderer::post_process_settings, "conjure.render
 <div class="function-declaration" id="function-read-render-settings-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="render-settings/render-settings-reading.html">render_settings_reading</a> read_render_settings(
     <span class="k">const</span> <a href="../core/json/value/json-value.html">core::json::value</a> &amp;defaults);</code></pre></div>
 
-<p>Reads a <code>project.json</code> &quot;<code>rendering.defaults</code>&quot; value: an object with the optional members &quot;<code>post_process</code>&quot;, &quot;shadows&quot; and &quot;ssao&quot;, each an object of <code>snake_case</code> keys (<code>render_settings_to_json</code> lists them all). Numbers must be finite and inside the field&#x27;s range, whole for <code>cascade_count</code>; booleans are <code>true</code> or <code>false</code>; enumerators are strings matched without regard to ASCII case. Never fails: a bad leaf keeps its engine default and is listed in errors, a group that is not an object keeps all its defaults, and <code>max_ev100</code> below <code>min_ev100</code> (after the leaves are read) puts both back to their defaults with one error at <code>max_ev100</code> (at <code>min_ev100</code> when only that key is present). Unknown keys are listed, never errors. A <code>null</code> or absent (invalid) value means engine defaults; any other non-object is an error at &quot;rendering/defaults&quot;. The result always passes <code><a href="#function-sanitise-1">sanitise</a>()</code> unchanged.</p>
+<p>Reads a <code>project.json</code> &quot;<code>rendering.defaults</code>&quot; value: an object with the optional members &quot;<code>post_process</code>&quot;, &quot;shadows&quot;, &quot;ssao&quot; and &quot;<code>anti_aliasing</code>&quot;, each an object of <code>snake_case</code> keys (<code>render_settings_to_json</code> lists them all). Numbers must be finite and inside the field&#x27;s range, whole for <code>cascade_count</code>; <code>msaa_sample_count</code> must be 1, 2, 4 or 8; booleans are <code>true</code> or <code>false</code>; enumerators are strings matched without regard to ASCII case. Never fails: a bad leaf keeps its engine default and is listed in errors, a group that is not an object keeps all its defaults, and <code>max_ev100</code> below <code>min_ev100</code> (after the leaves are read) puts both back to their defaults with one error at <code>max_ev100</code> (at <code>min_ev100</code> when only that key is present). Unknown keys are listed, never errors. A <code>null</code> or absent (invalid) value means engine defaults; any other non-object is an error at &quot;rendering/defaults&quot;. The result always passes <code><a href="#function-sanitise-1">sanitise</a>()</code> unchanged.</p>
 
 #### `render_setting_leaf_to_json` {#function-render-setting-leaf-to-json}
 
@@ -231,7 +232,7 @@ CONJURE_REFLECT_STRUCT(conjure::renderer::post_process_settings, "conjure.render
 <div class="function-declaration" id="function-to-string-5"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string_view to_string(
     <a href="render-settings.html#symbol-render-settings-group">render_settings_group</a> value) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The <code>project.json</code> key of a group (&quot;<code>post_process</code>&quot;, &quot;shadows&quot;, &quot;ssao&quot;); &quot;&quot; for <code>COUNT</code> and values outside the enum.</p>
+<p>The <code>project.json</code> key of a group (&quot;<code>post_process</code>&quot;, &quot;shadows&quot;, &quot;ssao&quot;, &quot;<code>anti_aliasing</code>&quot;); &quot;&quot; for <code>COUNT</code> and values outside the enum.</p>
 
 <!-- doc-content:notes:start -->
 

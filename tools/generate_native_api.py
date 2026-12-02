@@ -113,7 +113,8 @@ RECORD_TYPES = {
     "conjure_uuid": "UuidData",
     "conjure_chunk_view": "ChunkViewData",
     "conjure_frame_block": "FrameBlock",
-    "conjure_anti_aliasing": "AntiAliasingData",
+    # One C# struct serves this record and the render_settings component's group (anti-aliasing design 2.5).
+    "conjure_anti_aliasing": "Conjure.AntiAliasingSettings",
 }
 
 

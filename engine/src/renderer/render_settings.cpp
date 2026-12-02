@@ -102,6 +102,9 @@ namespace {
             case render_settings_group::SSAO: {
                 return core::reflect::type_info_of<ssao_settings>();
             }
+            case render_settings_group::ANTI_ALIASING: {
+                return core::reflect::type_info_of<anti_aliasing_settings>();
+            }
             case render_settings_group::COUNT: {
                 return nullptr;
             }
@@ -119,6 +122,9 @@ namespace {
             }
             case render_settings_group::SSAO: {
                 return reinterpret_cast<u8 *>(&settings.ssao);
+            }
+            case render_settings_group::ANTI_ALIASING: {
+                return reinterpret_cast<u8 *>(&settings.antiAliasing);
             }
             case render_settings_group::COUNT: {
                 return nullptr;
@@ -313,6 +319,32 @@ namespace {
         return {};
     }
 
+    /// <summary>
+    /// The one whole-number field whose valid values are a set, not a range: the MSAA sample count is 1, 2, 4 or 8
+    /// (anti-aliasing design 2.5), so 3 is refused although it lies inside the reflected [1, 8].
+    /// </summary>
+    [[nodiscard]] bool is_sample_count_field(
+      render_settings_group group,
+      const core::reflect::field_info &field
+    ) noexcept {
+        return group == render_settings_group::ANTI_ALIASING && field.name == "msaaSampleCount";
+    }
+
+    [[nodiscard]] std::string read_sample_count(const core::json::value &item, u8 *address) {
+        constexpr std::string_view EXPECTED = "1, 2, 4 or 8";
+        if (!item.is_number()) {
+            return wrong_type(EXPECTED, item);
+        }
+        const f64 number = item.as_f64();
+        const bool valid = number == 1.0 || number == 2.0 || number == 4.0 || number == 8.0;
+        if (!valid) {
+            return std::format("expected {}, got {}", EXPECTED, number);
+        }
+        const u32 value = static_cast<u32>(number);
+        std::memcpy(address, &value, sizeof(value));
+        return {};
+    }
+
     [[nodiscard]] std::string read_unsigned(
       const core::reflect::field_info &field,
       const core::json::value &item,
@@ -382,6 +414,9 @@ namespace {
                 return read_float(field, item, address);
             }
             case core::reflect::field_kind::U32: {
+                if (is_sample_count_field(group, field)) {
+                    return read_sample_count(item, address);
+                }
                 return read_unsigned(field, item, address);
             }
             case core::reflect::field_kind::BOOL: {
@@ -803,6 +838,9 @@ std::string_view conjure::renderer::to_string(render_settings_group value) noexc
         case render_settings_group::SSAO: {
             return "ssao";
         }
+        case render_settings_group::ANTI_ALIASING: {
+            return "anti_aliasing";
+        }
         case render_settings_group::COUNT: {
             return "";
         }
@@ -819,6 +857,7 @@ void render_defaults::set(const render_settings &value) noexcept {
     static_cast<void>(sanitise(sanitised.postProcess));
     static_cast<void>(sanitise(sanitised.shadows));
     static_cast<void>(sanitise(sanitised.ssao));
+    static_cast<void>(sanitise(sanitised.antiAliasing));
     mValue = sanitised;
     ++mRevision;
 }

@@ -1030,15 +1030,70 @@ TEST_SUITE("renderer/renderer") {
         CHECK(instance.anti_aliasing().post == post_anti_aliasing::FXAA);
         CHECK(warning_count(logs, "renderer_desc::antiAliasing") == (requested == created ? 0u : 1u));
 
-        // The first frame renders at that count without creating a pipeline.
+        // The first frame renders at that count without creating a pipeline, given the scene the engine's extraction
+        // hands it: the same project value as its anti-aliasing group.
         const render_target_id target = make_target(instance, math::uvec2(32, 32));
         render_scene scene = {};
         scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 5.0f), math::vec3(0.0f), target));
+        scene.antiAliasing = desc.antiAliasing;
         device->reset_null_stats();
         CONJURE_REQUIRE_OK(instance.render(scene));
         CHECK(graphics_pipelines_created(*device) == 0);
         CHECK(instance.stats().msaaSampleCount == created);
         CHECK(instance.stats().executed("fxaa"));
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE(
+      "renderer - a scene's anti-aliasing renders from the frame that carries it, and set_anti_aliasing overrides it "
+      "until clear_anti_aliasing_override"
+    ) {
+        // Anti-aliasing design 2.5: the scene layer reaches the picture, and the run-time override sits above it.
+        // The sample count is settled once per frame, before the command list opens (decision 3), from the scene
+        // that frame renders: a change takes effect with the next render() and holds for all of it.
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer();
+        const render_target_id target = make_target(*fixture, math::uvec2(32, 32));
+        render_scene scene = {};
+        scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 5.0f), math::vec3(0.0f), target));
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().msaaSampleCount == 1);
+        CHECK_FALSE(fixture->stats().executed("fxaa"));
+
+        scene.antiAliasing = anti_aliasing_settings{.msaaSampleCount = 4, .post = post_anti_aliasing::FXAA,
+          .fxaaSubpixel = 0.5f};
+        CHECK(fixture->anti_aliasing() == anti_aliasing_settings{});   // not before the frame that carries it
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().msaaSampleCount == 4);
+        CHECK(fixture->stats().executed("fxaa"));
+        CHECK(fixture->anti_aliasing() == scene.antiAliasing);
+
+        // The override is in effect at once, renders from the next frame and wins over every scene after it.
+        fixture->set_anti_aliasing(anti_aliasing_settings{.msaaSampleCount = 2});
+        CHECK(fixture->anti_aliasing() == anti_aliasing_settings{.msaaSampleCount = 2});
+        for (u32 frame = 0; frame < 2; ++frame) {
+            CAPTURE(frame);
+            scene.antiAliasing.msaaSampleCount = frame == 0 ? 4u : 8u;
+            CONJURE_REQUIRE_OK(fixture->render(scene));
+            CHECK(fixture->stats().msaaSampleCount == 2);
+            CHECK_FALSE(fixture->stats().executed("fxaa"));
+            CHECK(fixture->anti_aliasing() == anti_aliasing_settings{.msaaSampleCount = 2});
+        }
+
+        // Cleared: the value in effect is the last frame's scene group again, and the next frame renders it.
+        fixture->clear_anti_aliasing_override();
+        CHECK(fixture->anti_aliasing() == scene.antiAliasing);
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().msaaSampleCount == 8);
+        CHECK(fixture->stats().executed("fxaa"));
+
+        // A scene back at the engine defaults renders one sample without the filter.
+        scene.antiAliasing = anti_aliasing_settings{};
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().msaaSampleCount == 1);
+        CHECK_FALSE(fixture->stats().executed("fxaa"));
+        CHECK(fixture->anti_aliasing() == anti_aliasing_settings{});
+        CHECK(logs.count(core::log_level::WARN) == 0);
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 

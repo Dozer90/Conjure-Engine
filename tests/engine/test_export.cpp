@@ -856,21 +856,31 @@ TEST_SUITE("engine/export") {
         temp_directory directory("engine_export_bad_rendering_defaults");
         const std::filesystem::path projectDir = directory.path() / "project";
         const std::filesystem::path outputDir = directory.path() / "out";
-        std::string defaults = {};
+        std::string_view section = {};
         std::string_view path = {};
         SUBCASE("a value out of range") {
-            defaults = R"({"ssao": {"radius": 100.0}})";
+            section = R"({"defaults": {"ssao": {"radius": 100.0}}})";
             path = "rendering/defaults/ssao/radius";
         }
         SUBCASE("an unknown enumerator") {
-            defaults = R"({"post_process": {"tonemap": "filmic"}})";
+            section = R"({"defaults": {"post_process": {"tonemap": "filmic"}}})";
             path = "rendering/defaults/post_process/tonemap";
         }
         SUBCASE("a defaults member that is not an object") {
-            defaults = "true";
+            section = R"({"defaults": true})";
             path = "rendering/defaults";
         }
-        const std::string rendering = std::format(R"("rendering": {{"defaults": {}}})", defaults);
+        SUBCASE("a sample count outside its set") {
+            section = R"({"defaults": {"anti_aliasing": {"msaa_sample_count": 3}}})";
+            path = "rendering/defaults/anti_aliasing/msaa_sample_count";
+        }
+        SUBCASE("a sample count outside its set under the legacy rendering.anti_aliasing") {
+            // project::parse no longer checks the legacy key: it moves it where the renderer and the export read it.
+            section = R"({"anti_aliasing": {"msaa": 3}})";
+            path = "rendering/defaults/anti_aliasing/msaa_sample_count";
+        }
+        CAPTURE(section);
+        const std::string rendering = std::format(R"("rendering": {})", section);
         const project loaded = engine_test::write_project(projectDir, "broken_look", {}, rendering);
         application_desc desc = project_desc(loaded, 0);
         desc.config.editor = true;

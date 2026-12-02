@@ -33,7 +33,7 @@ struct resolved_render_settings
 <tbody>
 <tr><td>public</td><td><code class="signature">ambiguous</code></td><td><code class="signature">std::<wbr>array&lt;<wbr><span class="k">bool</span>,<wbr> SETTINGS_<wbr>GROUP_<wbr>COUNT&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">post<wbr>Process<wbr>Disabled</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">sceneWinner</code></td><td><code class="signature">std::<wbr>array&lt;<wbr>u32,<wbr> SETTINGS_<wbr>GROUP_<wbr>COUNT&gt;</code></td><td><code class="signature">{ NO_<wbr>SETTINGS_<wbr>CANDIDATE,<wbr> NO_<wbr>SETTINGS_<wbr>CANDIDATE,<wbr> NO_<wbr>SETTINGS_<wbr>CANDIDATE }</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">sceneWinner</code></td><td><code class="signature">std::<wbr>array&lt;<wbr>u32,<wbr> SETTINGS_<wbr>GROUP_<wbr>COUNT&gt;</code></td><td><code class="signature">{ NO_<wbr>SETTINGS_<wbr>CANDIDATE,<wbr> NO_<wbr>SETTINGS_<wbr>CANDIDATE,<wbr> NO_<wbr>SETTINGS_<wbr>CANDIDATE,<wbr> NO_<wbr>SETTINGS_<wbr>CANDIDATE }</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">settings</code></td><td><code class="signature"><a href="../render-settings/render-settings.html">render_settings</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">source</code></td><td><code class="signature">std::<wbr>array&lt;<wbr>render_<wbr>settings_<wbr>source,<wbr> SETTINGS_<wbr>GROUP_<wbr>COUNT&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>

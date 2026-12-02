@@ -82,19 +82,23 @@ namespace conjure::renderer {
     };
 
     /// <summary>
-    /// The scene layer of the rendering settings, for any entity (88 bytes). Each override flag makes this
-    /// component a candidate for that whole group; per group, the highest priority among the candidates wins
-    /// (choose_scene_settings). A component with no flag set takes part in no group.
+    /// The scene layer of the rendering settings, for any entity (100 bytes). Each override flag makes this
+    /// component a candidate for that whole group, all three anti-aliasing fields included under the one
+    /// overrideAntiAliasing; per group, the highest priority among the candidates wins (choose_scene_settings). A
+    /// component with no flag set takes part in no group. The anti-aliasing group's winner renders every view
+    /// (render_scene::antiAliasing) unless renderer::set_anti_aliasing holds an override (render_settings.h).
     /// </summary>
     struct render_settings_component {
         i32 priority = 0;                               // per group; a tie goes to the lowest scene guid, entities
                                                         // without one after (choose_scene_settings)
         bool overridePostProcess = false;
         bool overrideShadows = false;
-        bool overrideSsao = false;                      // offset 6; byte 7 is kept free for a later group's flag
+        bool overrideSsao = false;
+        bool overrideAntiAliasing = false;              // offset 7, the last byte before the groups
         post_process_settings postProcess = {};
         shadow_settings shadows = {};
         ssao_settings ssao = {};
+        anti_aliasing_settings antiAliasing = {};
 
         [[nodiscard]] bool operator==(const render_settings_component &other) const noexcept = default;
     };
@@ -142,7 +146,7 @@ namespace conjure::renderer {
     inline constexpr usize SETTINGS_GROUP_COUNT = static_cast<usize>(render_settings_group::COUNT);
     // A new group needs one more NO_SETTINGS_CANDIDATE in scene_settings_choice::winner and
     // resolved_render_settings::sceneWinner: an element left out would start as 0, a valid candidate index.
-    static_assert(SETTINGS_GROUP_COUNT == 3, "add a NO_SETTINGS_CANDIDATE initialiser for the new settings group");
+    static_assert(SETTINGS_GROUP_COUNT == 4, "add a NO_SETTINGS_CANDIDATE initialiser for the new settings group");
 
     /// <summary>
     /// One entity carrying a render_settings_component, as the caller gathered it. The caller leaves out
@@ -161,6 +165,7 @@ namespace conjure::renderer {
         std::array<u32, SETTINGS_GROUP_COUNT> winner = {
           NO_SETTINGS_CANDIDATE,
           NO_SETTINGS_CANDIDATE,
+          NO_SETTINGS_CANDIDATE,
           NO_SETTINGS_CANDIDATE
         };
         std::array<bool, SETTINGS_GROUP_COUNT> ambiguous = {};   // two or more candidates share the top priority
@@ -174,6 +179,7 @@ namespace conjure::renderer {
         std::array<render_settings_source, SETTINGS_GROUP_COUNT> source = {};   // PROJECT by default
         // The scene layer's winner and ambiguity per group, also for a group the camera replaced.
         std::array<u32, SETTINGS_GROUP_COUNT> sceneWinner = {
+          NO_SETTINGS_CANDIDATE,
           NO_SETTINGS_CANDIDATE,
           NO_SETTINGS_CANDIDATE,
           NO_SETTINGS_CANDIDATE
@@ -209,8 +215,9 @@ namespace conjure::renderer {
     /// <summary>
     /// The scene resolution with the camera's override groups applied (source CAMERA; 'overrides' may be null)
     /// and postProcessDisabled set when the camera turns post-processing off. The settings stay the configured
-    /// values in that case, so a script can edit the look it would get. sceneWinner and ambiguous stay the scene
-    /// layer's.
+    /// values in that case, so a script can edit the look it would get. The shadows and anti-aliasing groups have
+    /// no camera layer and stay the scene's (a camera without post-processing still renders with MSAA, never with
+    /// FXAA). sceneWinner and ambiguous stay the scene layer's.
     /// </summary>
     [[nodiscard]] CONJURE_API resolved_render_settings resolve_camera_settings(
       const resolved_render_settings &scene,
@@ -235,7 +242,7 @@ namespace conjure::renderer {
     ) noexcept;
 
     /// <summary>
-    /// Registers the enums, the nested camera, light and settings structs (render_settings as
+    /// Registers the enums, the nested camera, light and settings structs (the four groups, and render_settings as
     /// conjure.renderer.render_settings_data) and the seven components with a reflection registry, nested
     /// types first. Registering twice is harmless (ALREADY_EXISTS is skipped); any other registry error is
     /// returned.
@@ -276,7 +283,10 @@ CONJURE_REFLECT_STRUCT(conjure::renderer::render_settings_component, "conjure.re
     CONJURE_FIELD(overridePostProcess, .tooltip = "Replaces the whole post-process group of the layer below"),
     CONJURE_FIELD(overrideShadows, .tooltip = "Replaces the whole shadows group of the layer below"),
     CONJURE_FIELD(overrideSsao, .tooltip = "Replaces the whole ambient occlusion group of the layer below"),
-    CONJURE_FIELD(postProcess), CONJURE_FIELD(shadows), CONJURE_FIELD(ssao));
+    CONJURE_FIELD(overrideAntiAliasing,
+      .tooltip = "Replaces the whole anti-aliasing group of the layer below (a script's Rendering.AntiAliasing still "
+                 "wins)"),
+    CONJURE_FIELD(postProcess), CONJURE_FIELD(shadows), CONJURE_FIELD(ssao), CONJURE_FIELD(antiAliasing));
 CONJURE_REFLECT_STRUCT(conjure::renderer::post_process_component, "conjure.renderer.post_process",
     CONJURE_FIELD(overridePostProcess, .tooltip = "Replaces the whole post-process group for this camera"),
     CONJURE_FIELD(overrideSsao, .tooltip = "Replaces the whole ambient occlusion group for this camera"),

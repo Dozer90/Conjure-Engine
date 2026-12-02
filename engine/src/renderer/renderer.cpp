@@ -54,6 +54,15 @@ namespace {
     constexpr f32 CAMERA_FOV_MARGIN_RADIANS = 0.01f;
 
     /// <summary>
+    /// The anti-aliasing in effect (anti-aliasing design 2.5): the run-time override while one is set
+    /// (set_anti_aliasing), otherwise the scene's group as the last prepare_frame_settings sanitised it, which is
+    /// renderer_desc::antiAliasing, sanitised, before the first frame.
+    /// </summary>
+    [[nodiscard]] const anti_aliasing_settings &effective_anti_aliasing(const renderer_state &state) noexcept {
+        return state.hasAntiAliasingOverride ? state.antiAliasingOverride : state.frameSettings.settings.antiAliasing;
+    }
+
+    /// <summary>
     /// Face directions and up vectors of the six point-light shadow projections (+X, -X, +Y, -Y, +Z, -Z).
     /// </summary>
     constexpr std::array<math::vec3, 6> CUBE_FACE_FORWARD = {
@@ -291,10 +300,12 @@ core::result<std::unique_ptr<renderer>> renderer::create(const renderer_desc &de
     }
     CONJURE_TRY_ASSIGN(state.layouts, binding_layouts::create(device));
     CONJURE_TRY_ASSIGN(state.pipelines, pipeline_cache::create(device, *desc.shaders, state.layouts));
-    // Anti-aliasing: the configured value, sanitised, and the multisampled pipelines of the count the device gives
-    // for it, created here so a refusal fails creation (R7); other counts are created by render() (step 0).
-    state.antiAliasing = desc.antiAliasing;
-    const std::string_view clampedField = sanitise(state.antiAliasing);
+    // Anti-aliasing: the configured value, sanitised, in effect until the first frame brings the scene's group, and
+    // the multisampled pipelines of the count the device gives for it, created here so a refusal fails creation
+    // (R7); other counts are created by render() (step 0).
+    anti_aliasing_settings &createdAntiAliasing = state.frameSettings.settings.antiAliasing;
+    createdAntiAliasing = desc.antiAliasing;
+    const std::string_view clampedField = sanitise(createdAntiAliasing);
     if (state.antiAliasingSanitizeWarning.update(!clampedField.empty())) {
         CONJURE_LOG_WARN(
           LOG_RENDERER,
@@ -303,7 +314,7 @@ core::result<std::unique_ptr<renderer>> renderer::create(const renderer_desc &de
         );
     }
     const u32 createdSampleCount = effective_msaa_sample_count(
-      state.antiAliasing.msaaSampleCount,
+      createdAntiAliasing.msaaSampleCount,
       desc.device->capabilities().msaaSampleCounts
     );
     CONJURE_TRY(state.pipelines->ensure_sample_count(createdSampleCount));
@@ -889,19 +900,22 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
 /// <summary>
 /// Copies the scene's settings groups into the frame's (renderer_state::frameSettings) and sanitises each one
 /// once, so every view of the frame reads the same clamped values and a group out of its range logs one
-/// WARN when that starts, however many views render it (R19).
+/// WARN when that starts, however many views render it (R19). render() calls it before step 0, which reads the
+/// anti-aliasing group (anti-aliasing design 2.5).
 /// </summary>
 void prepare_frame_settings(renderer_state &state, const render_scene &scene) {
-    static_assert(static_cast<usize>(render_settings_group::COUNT) == 3, "a new settings group is sanitised here");
+    static_assert(static_cast<usize>(render_settings_group::COUNT) == 4, "a new settings group is sanitised here");
     frame_settings &frameSettings = state.frameSettings;
     frameSettings.settings.postProcess = scene.postProcess;
     frameSettings.settings.shadows = scene.shadows;
     frameSettings.settings.ssao = scene.ssao;
+    frameSettings.settings.antiAliasing = scene.antiAliasing;
     // Indexed by render_settings_group; a braced list is evaluated in order.
     const std::array<std::string_view, static_cast<usize>(render_settings_group::COUNT)> clampedFields = {
       sanitise(frameSettings.settings.postProcess),
       sanitise(frameSettings.settings.shadows),
       sanitise(frameSettings.settings.ssao),
+      sanitise(frameSettings.settings.antiAliasing),
     };
     for (usize group = 0; group < clampedFields.size(); ++group) {
         const bool clamped = !clampedFields[group].empty();
@@ -1317,7 +1331,7 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
     // FXAA is post-processing, so a view without it (NO_POST_PROCESS: camera_component::postProcess off, the
     // ambient-occlusion debug view) skips it; MSAA applies to every view.
     stateOfView.msaaSampleCount = state.frameMsaaSampleCount;
-    stateOfView.fxaa = state.antiAliasing.post == post_anti_aliasing::FXAA && stateOfView.postProcess;
+    stateOfView.fxaa = effective_anti_aliasing(state).post == post_anti_aliasing::FXAA && stateOfView.postProcess;
     if (scene.environment.environment.is_valid()) {
         stateOfView.environment = &state.resources->resolve_environment(scene.environment.environment);
         stateOfView.hasEnvironment = true;
@@ -1677,7 +1691,7 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
     );
     constants.antiAliasingParams = math::vec4(
       static_cast<f32>(stateOfView.msaaSampleCount),
-      state.antiAliasing.fxaaSubpixel,
+      effective_anti_aliasing(state).fxaaSubpixel,
       0.0f,
       0.0f
     );
@@ -1699,7 +1713,7 @@ void prepare_view(renderer_state &state, frame_view_state &stateOfView, const re
 /// samples than requested, armed again by a frame that renders the requested count (R19).
 /// </summary>
 [[nodiscard]] u32 settle_msaa_sample_count(renderer_state &state) {
-    const u32 requested = state.antiAliasing.msaaSampleCount;
+    const u32 requested = effective_anti_aliasing(state).msaaSampleCount;
     const u32 deviceCounts = state.desc.device->capabilities().msaaSampleCounts;
     u32 count = effective_msaa_sample_count(requested, deviceCounts & ~state.refusedMsaaCounts);
     while (count > 1 && !state.pipelines->has_sample_count(count)) {
@@ -1994,8 +2008,15 @@ core::result<void> renderer::render(const render_scene &scene) {
         state.timers->begin_frame();
     }
 
+    // The scene's settings groups are sanitised once here, before step 0 reads the anti-aliasing group and before
+    // any view reads the others. A frame skipped at the acquire below has still sanitised them, counted the clamps
+    // in render_stats::settingsClamped and logged their WARNs.
+    prepare_frame_settings(state, scene);
+
     // 0. Anti-aliasing, before the acquire and so before the command list opens: a sample count whose pipelines
-    //    are created now, or refused, never leaves a half-recorded frame (anti-aliasing design 2.2 decision 3).
+    //    are created now, or refused, never leaves a half-recorded frame (anti-aliasing design 2.2 decision 3). The
+    //    count is the override's when set_anti_aliasing gave one, else this scene's group's, and holds for every
+    //    view of the frame: a scene that changes the group renders the new count from its own frame on.
     state.frameMsaaSampleCount = settle_msaa_sample_count(state);
 
     // 1. begin_frame.
@@ -2045,9 +2066,6 @@ core::result<void> renderer::render(const render_scene &scene) {
     // 2. prepare and 3. the graphs. No cache lock is held here: resolve_* lock per call and the
     //    references they return live until the next collect(), so jobs the render thread helps with
     //    inside parallel_for may call upload_* / release_* without deadlocking (design 5).
-    //    The scene's settings groups are sanitised once here, before any view reads them; a frame skipped
-    //    above leaves them and their warnings as they were.
-    prepare_frame_settings(state, scene);
     prepare_frame(state, scene, backBuffer);
     for (frame_view_state &view : state.prepared_views()) {
         render_view_graph(state, view, scene);
@@ -2184,13 +2202,23 @@ void renderer::set_anti_aliasing(const anti_aliasing_settings &settings) noexcep
           clampedField
         );
     }
-    state.antiAliasing = value;
+    state.antiAliasingOverride = value;
+    state.hasAntiAliasingOverride = true;
+}
+
+void renderer::clear_anti_aliasing_override() noexcept {
+    impl &state = *mImpl;
+    CONJURE_ASSERT(
+      state.renderThread == std::this_thread::get_id(),
+      "renderer::clear_anti_aliasing_override from a foreign thread"
+    );
+    state.hasAntiAliasingOverride = false;
 }
 
 const anti_aliasing_settings &renderer::anti_aliasing() const noexcept {
     const impl &state = *mImpl;
     CONJURE_ASSERT(state.renderThread == std::this_thread::get_id(), "renderer::anti_aliasing from a foreign thread");
-    return state.antiAliasing;
+    return effective_anti_aliasing(state);
 }
 
 u32 renderer::supported_msaa_sample_counts() const noexcept {

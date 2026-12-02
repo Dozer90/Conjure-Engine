@@ -22,7 +22,7 @@ kind: header
 | [`light_component`](components/light-component.md) |  |
 | [`mesh_renderer_component`](components/mesh-renderer-component.md) |  |
 | [`post_process_component`](components/post-process-component.md) | The camera layer of the rendering settings, for the entity of a <code><a href="components/camera-component.html">camera_component</a></code> (56 bytes): each override flag replaces that whole group for the camera&#x27;s view (<code>resolve_camera_settings</code>, <code>make_camera_view</code>). Shadows are shared by every view and are not overridable here. |
-| [`render_settings_component`](components/render-settings-component.md) | The scene layer of the rendering settings, for any entity (88 bytes). Each override flag makes this component a candidate for that whole group; per group, the highest priority among the candidates wins (<code>choose_scene_settings</code>). A component with no flag set takes part in no group. |
+| [`render_settings_component`](components/render-settings-component.md) | The scene layer of the rendering settings, for any entity (100 bytes). Each override flag makes this component a candidate for that whole group, all three anti-aliasing fields included under the one <code>overrideAntiAliasing</code>; per group, the highest priority among the candidates wins (<code>choose_scene_settings</code>). A component with no flag set takes part in no group. The anti-aliasing group&#x27;s winner renders every view (<code>render_scene::antiAliasing</code>) unless <code>renderer::set_anti_aliasing</code> holds an override (<code><a href="render-settings/render-settings.html">render_settings</a>.h</code>). |
 | [`resolved_render_settings`](components/resolved-render-settings.md) | Rendering settings with where each group came from, indexed by <code><a href="render-settings.html#symbol-render-settings-group">render_settings_group</a></code>. |
 | [`scene_settings_candidate`](components/scene-settings-candidate.md) | One entity carrying a <code><a href="components/render-settings-component.html">render_settings_component</a></code>, as the caller gathered it. The caller leaves out disabled and inactive entities. |
 | [`scene_settings_choice`](components/scene-settings-choice.md) | The winner of every group, indexed by <code><a href="render-settings.html#symbol-render-settings-group">render_settings_group</a></code>. |
@@ -96,7 +96,7 @@ CONJURE_REFLECT_STRUCT(conjure::renderer::camera, "conjure.renderer.camera_data"
 <div class="function-declaration" id="function-register-components-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; register_components(
     <a href="../core/reflect/type-registry/reflect-type-registry.html">core::reflect::type_registry</a> &amp;registry);</code></pre></div>
 
-<p>Registers the enums, the nested camera, light and settings structs (<code><a href="render-settings/render-settings.html">render_settings</a></code> as <code>conjure.renderer.render_settings_data</code>) and the seven components with a reflection registry, nested types first. Registering twice is harmless (<code>ALREADY_EXISTS</code> is skipped); any other registry error is returned.</p>
+<p>Registers the enums, the nested camera, light and settings structs (the four groups, and <code><a href="render-settings/render-settings.html">render_settings</a></code> as <code>conjure.renderer.render_settings_data</code>) and the seven components with a reflection registry, nested types first. Registering twice is harmless (<code>ALREADY_EXISTS</code> is skipped); any other registry error is returned.</p>
 
 #### `resolve_camera_settings` {#function-resolve-camera-settings}
 
@@ -105,7 +105,7 @@ CONJURE_REFLECT_STRUCT(conjure::renderer::camera, "conjure.renderer.camera_data"
     <span class="k">const</span> <a href="components/camera-component.html">camera_component</a> &amp;camera,
     <span class="k">const</span> <a href="components/post-process-component.html">post_process_component</a> *overrides) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The scene resolution with the camera&#x27;s override groups applied (source <code>CAMERA</code>; <code>overrides</code> may be <code>null</code>) and <code>postProcessDisabled</code> set when the camera turns post-processing off. The settings stay the configured values in that case, so a script can edit the look it would get. <code>sceneWinner</code> and ambiguous stay the scene layer&#x27;s.</p>
+<p>The scene resolution with the camera&#x27;s override groups applied (source <code>CAMERA</code>; <code>overrides</code> may be <code>null</code>) and <code>postProcessDisabled</code> set when the camera turns post-processing off. The settings stay the configured values in that case, so a script can edit the look it would get. The shadows and anti-aliasing groups have no camera layer and stay the scene&#x27;s (a camera without post-processing still renders with MSAA, never with <code>FXAA</code>). <code>sceneWinner</code> and ambiguous stay the scene layer&#x27;s.</p>
 
 #### `resolve_scene_settings` {#function-resolve-scene-settings}
 

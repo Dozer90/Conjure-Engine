@@ -159,8 +159,8 @@ public unsafe struct NativeApi
     public delegate* unmanaged<ulong, Vector3*, Vector3*, int> CameraScreenToWorld;
     public delegate* unmanaged<ulong, Vector3*, Vector3*, int> CameraWorldToScreen;
     public delegate* unmanaged<ulong, void*, int, ulong, uint*, int> RenderResolveSettings;
-    public delegate* unmanaged<AntiAliasingData*, int> RenderingGetAntiAliasing;
-    public delegate* unmanaged<AntiAliasingData*, int> RenderingSetAntiAliasing;
+    public delegate* unmanaged<Conjure.AntiAliasingSettings*, int> RenderingGetAntiAliasing;
+    public delegate* unmanaged<Conjure.AntiAliasingSettings*, int> RenderingSetAntiAliasing;
     public delegate* unmanaged<uint> RenderingSupportedMsaaSampleCounts;
 
     /// <summary>

@@ -359,6 +359,18 @@ TEST_SUITE("renderer/failures") {
             sceneWarning = "scene post_process settings: tonemap is out of range";
             overrideWarning = "view 2: post_process override: agx_look is out of range";
         }
+        SUBCASE("anti-aliasing group (W3-AA-L8) and an SSAO override") {
+            // 3 is no sample count: the frame renders the 2x it is clamped to, with no MSAA fallback WARN.
+            breakScene = [](render_scene &value) {
+                value.antiAliasing.msaaSampleCount = 3;
+            };
+            breakOverride = [](render_view &value) {
+                value.settingsOverride = view_settings_override_flags::SSAO;
+                value.ssao.intensity = -2.0f;
+            };
+            sceneWarning = "scene anti_aliasing settings: msaa_sample_count is out of range";
+            overrideWarning = "view 2: ssao override: intensity is out of range";
+        }
         REQUIRE(breakScene);
         const auto settingsWarnings = [&logs]() {
             return warning_count(logs, "out of range and was clamped");
@@ -397,6 +409,7 @@ TEST_SUITE("renderer/failures") {
         scene.postProcess = post_process_settings();
         scene.shadows = shadow_settings();
         scene.ssao = ssao_settings();
+        scene.antiAliasing = anti_aliasing_settings();
         scene.views[2].settingsOverride = view_settings_override_flags::NONE;
         CONJURE_REQUIRE_OK(fixture->render(scene));
         CHECK(fixture->stats().settingsClamped == 0);
@@ -769,6 +782,36 @@ TEST_SUITE("renderer/failures") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE(
+      "failures - a frame skipped by a refused acquire still takes the scene's anti-aliasing group, sanitised"
+    ) {
+        // W3-AA-L8: the scene's settings groups are sanitised before step 0, which settles the frame's MSAA sample
+        // count from the anti-aliasing group before the acquire, so a skipped frame has taken the group too: the
+        // clamp is counted and warned about once, and anti_aliasing() reports the clamped value.
+        log_capture logs = {};
+        const presenting_renderer fixture = make_presenting_renderer();
+        renderer_type &instance = *fixture.instance;
+        render_scene scene = {};
+        scene.views.assign(2, look_at_view(math::vec3(0.0f, 0.0f, 5.0f), math::vec3(0.0f), render_target_id()));
+        scene.antiAliasing.msaaSampleCount = 3;
+        constexpr std::string_view CLAMP_WARNING = "scene anti_aliasing settings: msaa_sample_count is out of range";
+
+        fixture.device->inject_null_fault(rhi::null_fault::ACQUIRE_OUT_OF_DATE);
+        CONJURE_REQUIRE_OK(instance.render(scene));
+        CHECK(instance.stats().viewsSkipped == 2);
+        CHECK(instance.stats().settingsClamped == 1);
+        CHECK(instance.anti_aliasing().msaaSampleCount == 2);
+        CHECK(warning_count(logs, CLAMP_WARNING) == 1);
+
+        // The next frame acquires and renders the clamped count; the clamp lasts, so nothing new is logged.
+        CONJURE_REQUIRE_OK(instance.render(scene));
+        CHECK(instance.stats().viewsRendered == 2);
+        CHECK(instance.stats().settingsClamped == 1);
+        CHECK(instance.stats().msaaSampleCount == 2);
+        CHECK(warning_count(logs, CLAMP_WARNING) == 1);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
     TEST_CASE("regression - code sweep F612 a refused present is logged once until one succeeds") {
         // Every frame whose present was refused without device loss used to log a WARN. The frame is
         // recorded and executed either way, and render() succeeds.
@@ -952,8 +995,10 @@ TEST_SUITE("renderer/failures") {
         CHECK(graphics_pipelines_created(*fixture.device) == pipelinesAtCreate);   // no multisampled pipeline
         plain.value().reset();
 
+        // The engine's extraction hands the renderer the same project value as the scene's anti-aliasing group.
         render_scene scene = {};
         fill_cube_scene(*fixture, scene);
+        scene.antiAliasing = fixture->desc().antiAliasing;
         fixture.device->reset_null_stats();
         CONJURE_REQUIRE_OK(fixture->render(scene));
         CHECK(fixture->stats().msaaSampleCount == 1);

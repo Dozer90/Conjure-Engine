@@ -206,17 +206,6 @@ namespace conjure::engine {
             /// </summary>
             void set_time_scale(f32 timeScale) noexcept;
 
-            /// <summary>
-            /// Makes 'config' the anti-aliasing of the run (anti-aliasing design 3.5): the renderer renders every
-            /// view with it from the next frame (renderer::set_anti_aliasing, which sanitises a value out of range
-            /// with one WARN), and the configuration holds it (engine_config::rendering.antiAliasing), so a later
-            /// initialise() of this application creates its renderer with it. Without a renderer (rendering
-            /// disabled or compiled out, before initialise() or after shutdown()) only the configuration changes.
-            /// A renderer::set_anti_aliasing made since, by a script among others, is replaced. Main thread (the
-            /// render thread in v1).
-            /// </summary>
-            void apply_anti_aliasing(const anti_aliasing_config &config) noexcept;
-
             void set_simulation_mode(simulation_mode mode) noexcept;
 
             [[nodiscard]] simulation_mode current_simulation_mode() const noexcept {

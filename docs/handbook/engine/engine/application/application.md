@@ -88,13 +88,6 @@ class CONJURE_API application
 
 <p>Executables and plugins add subsystems before <code><a href="#function-initialise-1">initialise</a>()</code> only (a module entry may add one during startup step 15, through the <code><a href="application.html">application</a></code> service); afterwards the call asserts and is ignored. A <code>null</code> pointer asserts and is ignored. Startup order: the built-in adapters, then the subsystems module entries added (step 15), then the ones added here in push order (step 16); shutdown reverses it.</p>
 
-#### `apply_anti_aliasing` {#function-apply-anti-aliasing}
-
-<div class="function-declaration" id="function-apply-anti-aliasing-1"><pre><code><span class="k">void</span> apply_anti_aliasing(
-    <span class="k">const</span> <a href="../engine-config/anti-aliasing-config.html">anti_aliasing_config</a> &amp;config) <span class="k">noexcept</span>;</code></pre></div>
-
-<p>Makes <code>config</code> the anti-aliasing of the run: the renderer renders every view with it from the next frame (<code>renderer::set_anti_aliasing</code>, which sanitises a value out of range with one <code>WARN</code>), and the configuration holds it (<code>engine_config::rendering.antiAliasing</code>), so a later <code><a href="#function-initialise-1">initialise</a>()</code> of this <code><a href="application.html">application</a></code> creates its renderer with it. Without a renderer (rendering disabled or compiled out, before <code><a href="#function-initialise-1">initialise</a>()</code> or after <code><a href="#function-shutdown-1">shutdown</a>()</code>) only the configuration changes. A <code>renderer::set_anti_aliasing</code> made since, by a script among others, is replaced. Main thread (the render thread in v1).</p>
-
 #### `cancel_fixed_steps` {#function-cancel-fixed-steps}
 
 <div class="function-declaration" id="function-cancel-fixed-steps-1"><pre><code><span class="k">void</span> cancel_fixed_steps() <span class="k">noexcept</span>;</code></pre></div>
@@ -284,3 +277,8 @@ class CONJURE_API application
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
+
+<!-- doc-legacy-anchors:start -->
+<a id="function-apply-anti-aliasing"></a>
+<a id="function-apply-anti-aliasing-1"></a>
+<!-- doc-legacy-anchors:end -->

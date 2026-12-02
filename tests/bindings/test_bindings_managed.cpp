@@ -352,12 +352,12 @@ namespace {
         add("ManagedMemory", "HeapBytes", offsetof(conjure_managed_memory, heap_bytes));
         add("ManagedMemory", "Gen0Collections", offsetof(conjure_managed_memory, gen0_collections));
         add("ManagedMemory", "Gen2Collections", offsetof(conjure_managed_memory, gen2_collections));
-        add("AntiAliasingData", "MsaaSampleCount", offsetof(conjure_anti_aliasing, msaa_sample_count));
-        add("AntiAliasingData", "Post", offsetof(conjure_anti_aliasing, post));
-        add("AntiAliasingData", "Pad0", offsetof(conjure_anti_aliasing, pad) + 0);
-        add("AntiAliasingData", "Pad1", offsetof(conjure_anti_aliasing, pad) + 1);
-        add("AntiAliasingData", "Pad2", offsetof(conjure_anti_aliasing, pad) + 2);
-        add("AntiAliasingData", "FxaaSubpixel", offsetof(conjure_anti_aliasing, fxaa_subpixel));
+        add("AntiAliasingSettings", "MsaaSampleCount", offsetof(conjure_anti_aliasing, msaa_sample_count));
+        add("AntiAliasingSettings", "Post", offsetof(conjure_anti_aliasing, post));
+        add("AntiAliasingSettings", "Pad0", offsetof(conjure_anti_aliasing, pad) + 0);
+        add("AntiAliasingSettings", "Pad1", offsetof(conjure_anti_aliasing, pad) + 1);
+        add("AntiAliasingSettings", "Pad2", offsetof(conjure_anti_aliasing, pad) + 2);
+        add("AntiAliasingSettings", "FxaaSubpixel", offsetof(conjure_anti_aliasing, fxaa_subpixel));
         return text;
     }
 }
@@ -636,10 +636,11 @@ TEST_SUITE("bindings/bindings_managed") {
         // A component's layout hash covers its top-level fields only (B10, unchanged): a nested struct that drifted
         // keeps the component resolving, so each nested mirror is compared here, by its registered name.
         const std::vector<struct_hash> structs = parse_struct_hashes(fixture.field_string(probe, "Structs"));
-        REQUIRE(structs.size() == 3);
+        REQUIRE(structs.size() == 4);
         CHECK(structs[0].name == "conjure.renderer.post_process_settings");
         CHECK(structs[1].name == "conjure.renderer.shadow_settings");
         CHECK(structs[2].name == "conjure.renderer.ssao_settings");
+        CHECK(structs[3].name == "conjure.renderer.anti_aliasing_settings");
         for (const struct_hash &mirror : structs) {
             CAPTURE(mirror.name);
             const core::reflect::type_info *native = core::reflect::registry().find(mirror.name);
@@ -649,8 +650,20 @@ TEST_SUITE("bindings/bindings_managed") {
         // Each mirrored enum: the underlying size and every enumerator, by name and value, in order.
         const std::string expectedEnums = native_enum_text("conjure.renderer.exposure_mode")
           + native_enum_text("conjure.renderer.tonemap_operator") + native_enum_text("conjure.renderer.agx_look")
-          + native_enum_text("conjure.renderer.shadow_filter");
+          + native_enum_text("conjure.renderer.shadow_filter")
+          + native_enum_text("conjure.renderer.post_anti_aliasing");
         CHECK(fixture.field_string(probe, "Enums") == expectedEnums);
+        // The anti-aliasing flag took the padding byte 7 and the group was appended: 88 bytes became 100.
+        constexpr i64 NATIVE_SIZE = static_cast<i64>(sizeof(renderer::render_settings_component));
+        constexpr i64 NATIVE_FLAG_OFFSET =
+          static_cast<i64>(offsetof(renderer::render_settings_component, overrideAntiAliasing));
+        constexpr i64 NATIVE_GROUP_OFFSET =
+          static_cast<i64>(offsetof(renderer::render_settings_component, antiAliasing));
+        CHECK(fixture.field_i64(probe, "RenderSettingsDataSize") == NATIVE_SIZE);
+        CHECK(fixture.field_i64(probe, "RenderSettingsDataSize") == 100);
+        CHECK(fixture.field_i64(probe, "OverrideAntiAliasingOffset") == NATIVE_FLAG_OFFSET);
+        CHECK(fixture.field_i64(probe, "OverrideAntiAliasingOffset") == 7);
+        CHECK(fixture.field_i64(probe, "AntiAliasingOffset") == NATIVE_GROUP_OFFSET);
 #endif
     }
 
@@ -667,7 +680,11 @@ TEST_SUITE("bindings/bindings_managed") {
         managed_fixture fixture = {};
         renderer::render_defaults *defaults = fixture.app().context().renderDefaults;
         REQUIRE(defaults != nullptr);
-        defaults->set(custom_render_defaults());
+        renderer::render_settings custom = custom_render_defaults();
+        custom.antiAliasing.msaaSampleCount = 4;
+        custom.antiAliasing.post = renderer::post_anti_aliasing::FXAA;
+        custom.antiAliasing.fxaaSubpixel = 0.25f;
+        defaults->set(custom);
         const ecs::entity settings = fixture.create("settings");
         const ecs::entity postProcess = fixture.create("post_process");
         const ecs::entity resolved = fixture.create("resolved");
@@ -681,8 +698,8 @@ TEST_SUITE("bindings/bindings_managed") {
           fixture.attach(fixture.create("probe"), RENDER_SETTINGS_DEFAULTS_PROBE, 2, entities);
         CHECK(fixture.field_string(probe, "Errors").empty());
         CHECK(fixture.field_i64(probe, "Ran") == 1);
-        CHECK(fixture.field_string(probe, "Sources") == "Project,Project,Project");
-        CHECK(fixture.field_string(probe, "Flags") == "disabled=0 ambiguous=000");
+        CHECK(fixture.field_string(probe, "Sources") == "Project,Project,Project,Project");
+        CHECK(fixture.field_string(probe, "Flags") == "disabled=0 ambiguous=0000");
         const ecs::world &world = *fixture.app().context().world;
         const renderer::render_settings_component *settingsComponent =
           world.get<renderer::render_settings_component>(settings);
@@ -695,11 +712,13 @@ TEST_SUITE("bindings/bindings_managed") {
         // What Resolve() returned before anything overrode a group: the live project defaults.
         const renderer::render_settings_component *seen = world.get<renderer::render_settings_component>(resolved);
         REQUIRE(seen != nullptr);
-        const renderer::render_settings expected = custom_render_defaults();
+        const renderer::render_settings &expected = custom;
         CHECK(seen->postProcess == expected.postProcess);
         CHECK(seen->shadows == expected.shadows);
         CHECK(seen->ssao == expected.ssao);
+        CHECK(seen->antiAliasing == expected.antiAliasing);
         CHECK_FALSE(seen->overridePostProcess);
+        CHECK_FALSE(seen->overrideAntiAliasing);
         CHECK(logs.count(core::log_level::ERR) == 0);
 #endif
     }
@@ -736,27 +755,34 @@ TEST_SUITE("bindings/bindings_managed") {
         CHECK(fixture.field_i64(probe, "Ran") == 1);
 
         // SetComponent with only OverrideShadows: shadows come from the scene, post-process stays the project's.
-        CHECK(fixture.field_string(probe, "SceneSources") == "Project,Scene,Project");
+        CHECK(fixture.field_string(probe, "SceneSources") == "Project,Scene,Project,Project");
         CHECK(fixture.field_i64(probe, "SceneShadowDistance") == 40000);
         CHECK(fixture.field_i64(probe, "ScenePostProcessUnchanged") == 1);
 
         // AddComponent<PostProcessData> on a camera: its view takes the post-process group from the camera.
-        CHECK(fixture.field_string(probe, "CameraSources") == "Camera,Scene,Project");
-        CHECK(fixture.field_string(probe, "CameraFlags") == "disabled=0 ambiguous=000");
+        CHECK(fixture.field_string(probe, "CameraSources") == "Camera,Scene,Project,Project");
+        CHECK(fixture.field_string(probe, "CameraFlags") == "disabled=0 ambiguous=0000");
         CHECK(fixture.field_i64(probe, "CameraExposureCompensation") == 2000);
-        CHECK(fixture.field_string(probe, "SceneAfterCameraSources") == "Project,Scene,Project");
+        CHECK(fixture.field_string(probe, "SceneAfterCameraSources") == "Project,Scene,Project,Project");
 
         // A camera with PostProcess off: the configured values come back with PostProcessDisabled.
-        CHECK(fixture.field_string(probe, "NoPostSources") == "Project,Scene,Camera");
-        CHECK(fixture.field_string(probe, "NoPostFlags") == "disabled=1 ambiguous=000");
+        CHECK(fixture.field_string(probe, "NoPostSources") == "Project,Scene,Camera,Project");
+        CHECK(fixture.field_string(probe, "NoPostFlags") == "disabled=1 ambiguous=0000");
         CHECK(fixture.field_i64(probe, "NoPostSsaoRadius") == 2000);
         CHECK(fixture.field_i64(probe, "NoPostBloomEnabled") == 1);
 
         // The scene layer now overrides post-process too: the camera's group still wins, and clearing the camera's
         // OverridePostProcess hands the group back to the scene.
-        CHECK(fixture.field_string(probe, "CameraOverSceneSources") == "Camera,Scene,Project");
-        CHECK(fixture.field_string(probe, "ClearedSources") == "Scene,Scene,Project");
+        CHECK(fixture.field_string(probe, "CameraOverSceneSources") == "Camera,Scene,Project,Project");
+        CHECK(fixture.field_string(probe, "ClearedSources") == "Scene,Scene,Project,Project");
         CHECK(fixture.field_i64(probe, "ClearedBloomIntensity") == 300);
+
+        // OverrideAntiAliasing alone on the probe's component: the group comes from the scene, all three fields of it
+        // ("samples,post,sub-pixel in thousandths"), and a camera has no anti-aliasing layer of its own.
+        CHECK(fixture.field_string(probe, "AntiAliasingSources") == "Scene,Scene,Project,Scene");
+        CHECK(fixture.field_string(probe, "AntiAliasingValue") == "4,1,250");
+        CHECK(fixture.field_string(probe, "AntiAliasingCameraSources") == "Scene,Scene,Project,Scene");
+        CHECK(fixture.field_string(probe, "AntiAliasingCameraValue") == "4,1,250");
 
         // The components the probe left, as the views of their cameras take them: make_camera_view is what the
         // extraction calls for each camera. The extraction itself is not run here, because it needs a renderer and
@@ -801,15 +827,18 @@ TEST_SUITE("bindings/bindings_managed") {
         REQUIRE(guidA != nullptr);
         REQUIRE(guidB != nullptr);
         const bool aWins = guidA->value < guidB->value;
-        CHECK(fixture.field_string(probe, "TiePostProcessSources") == "Scene,Scene,Project");
-        CHECK(fixture.field_string(probe, "TiePostProcessFlags") == "disabled=0 ambiguous=100");
+        CHECK(fixture.field_string(probe, "TiePostProcessSources") == "Scene,Scene,Project,Project");
+        CHECK(fixture.field_string(probe, "TiePostProcessFlags") == "disabled=0 ambiguous=1000");
         CHECK(fixture.field_i64(probe, "TieBloomIntensity") == (aWins ? 500 : 750));
-        CHECK(fixture.field_string(probe, "TieShadowsSources") == "Scene,Scene,Project");
-        CHECK(fixture.field_string(probe, "TieShadowsFlags") == "disabled=0 ambiguous=010");
+        CHECK(fixture.field_string(probe, "TieShadowsSources") == "Scene,Scene,Project,Project");
+        CHECK(fixture.field_string(probe, "TieShadowsFlags") == "disabled=0 ambiguous=0100");
         CHECK(fixture.field_i64(probe, "TieShadowDistance") == (aWins ? 30000 : 45000));
-        CHECK(fixture.field_string(probe, "TieSsaoSources") == "Scene,Scene,Scene");
-        CHECK(fixture.field_string(probe, "TieSsaoFlags") == "disabled=0 ambiguous=001");
+        CHECK(fixture.field_string(probe, "TieSsaoSources") == "Scene,Scene,Scene,Project");
+        CHECK(fixture.field_string(probe, "TieSsaoFlags") == "disabled=0 ambiguous=0010");
         CHECK(fixture.field_i64(probe, "TieSsaoRadius") == (aWins ? 500 : 750));
+        CHECK(fixture.field_string(probe, "TieAntiAliasingSources") == "Scene,Scene,Project,Scene");
+        CHECK(fixture.field_string(probe, "TieAntiAliasingFlags") == "disabled=0 ambiguous=0001");
+        CHECK(fixture.field_i64(probe, "TieMsaaSampleCount") == (aWins ? 2 : 8));
         CHECK(logs.count(core::log_level::ERR) == 0);
 #endif
     }
@@ -822,7 +851,9 @@ TEST_SUITE("bindings/bindings_managed") {
         // Wave 3 anti-aliasing 3.6, 8: the C# facade over rendering_get/set_anti_aliasing and
         // rendering_supported_msaa_sample_counts, against an engine whose renderer runs on the null device (which
         // reports every sample count). Each refusal maps INVALID_ARGUMENT to ArgumentOutOfRangeException and leaves
-        // the value as it was; -1 reaches native as a count far above 8 and is refused like any other.
+        // the value as it was; a count far above 8 and the count 0 of a value built without .Default are refused like
+        // any other. Anti-aliasing design 2.5 (W3-AA-L8): the getter reads the value in effect, the scene's group once
+        // a frame rendered it, and the setter's override wins over that group until the renderer clears it.
         CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
         const std::filesystem::path assembly = test_scripts_assembly();
         REQUIRE(std::filesystem::is_regular_file(assembly));
@@ -841,6 +872,18 @@ TEST_SUITE("bindings/bindings_managed") {
         REQUIRE(runtime != nullptr);
         REQUIRE(runtime->is_assembly_loaded());
 
+        // The scene overrides the anti-aliasing group (the engine defaults are the project layer here).
+        renderer::render_settings_component sceneSettings = {};
+        sceneSettings.overrideAntiAliasing = true;
+        sceneSettings.antiAliasing.msaaSampleCount = 2;
+        sceneSettings.antiAliasing.post = renderer::post_anti_aliasing::FXAA;
+        sceneSettings.antiAliasing.fxaaSubpixel = 0.25f;
+        const core::result<ecs::entity> settingsEntity =
+          engine.active_scene().create_entity(core::string_id("render_settings"));
+        CONJURE_REQUIRE_OK(settingsEntity);
+        CONJURE_REQUIRE_OK(
+          engine.context().world->add<renderer::render_settings_component>(settingsEntity.value(), sceneSettings)
+        );
         const core::result<ecs::entity> probeEntity = engine.active_scene().create_entity(core::string_id("probe"));
         CONJURE_REQUIRE_OK(probeEntity);
         const core::result<core::json::document> noFields = core::json::document::parse("{}");
@@ -851,23 +894,27 @@ TEST_SUITE("bindings/bindings_managed") {
           noFields.value().root()
         );
         REQUIRE(probe.is_valid());
-        engine.step_frames(2);
+        engine.step_frames(3);
         const core::result<core::json::document> collected = runtime->collect_entry_fields(probe);
         REQUIRE(collected.has_value());
         const core::json::value fields = collected.value().root();
-        CHECK(fields["Ran"].as_i64(-1) == 1);
+        CHECK(fields["Ran"].as_i64(-1) == 2);
         CHECK(fields["Errors"].as_string() == "");
 
-        // "count,post,sub-pixel in thousandths": the defaults, then the value set, unchanged by every refusal.
+        // "count,post,sub-pixel in thousandths": the defaults the renderer was created with, the scene's group once a
+        // frame rendered it, then the value set, unchanged by every refusal.
         constexpr std::string_view SET_VALUE = "4,1,500";
         CHECK(fields["Initial"].as_string() == "1,0,750");
+        CHECK(fields["SceneInEffect"].as_string() == "2,1,250");
         CHECK(fields["AfterSet"].as_string() == SET_VALUE);
         constexpr std::string_view COUNT_MESSAGE =
           "rendering_set_anti_aliasing: msaa_sample_count must be 1, 2, 4 or 8";
         check_refused(fields, "CountThree", COUNT_MESSAGE);
         CHECK(fields["AfterCountThree"].as_string() == SET_VALUE);
-        check_refused(fields, "NegativeCount", COUNT_MESSAGE);
-        CHECK(fields["AfterNegativeCount"].as_string() == SET_VALUE);
+        check_refused(fields, "HugeCount", COUNT_MESSAGE);
+        CHECK(fields["AfterHugeCount"].as_string() == SET_VALUE);
+        check_refused(fields, "ZeroCount", COUNT_MESSAGE);
+        CHECK(fields["AfterZeroCount"].as_string() == SET_VALUE);
         check_refused(fields, "PostOutsideEnum", "rendering_set_anti_aliasing: post must be 0 (none) or 1 (FXAA)");
         CHECK(fields["AfterPostOutsideEnum"].as_string() == SET_VALUE);
         check_refused(
@@ -878,11 +925,15 @@ TEST_SUITE("bindings/bindings_managed") {
         CHECK(fields["AfterSubpixelNaN"].as_string() == SET_VALUE);
         CHECK(fields["Supported"].as_i64(-1) == (1 | 2 | 4 | 8));
 
-        // The value C# set is the renderer's own, not a copy the facade keeps.
+        // The value C# set is the renderer's own, not a copy the facade keeps, and it outlives the frames that render
+        // the scene's group, until the override is cleared.
         const renderer::anti_aliasing_settings &applied = engine.context().renderer->anti_aliasing();
         CHECK(applied.msaaSampleCount == 4);
         CHECK(applied.post == renderer::post_anti_aliasing::FXAA);
         CHECK(applied.fxaaSubpixel == 0.5f);
+        engine.context().renderer->clear_anti_aliasing_override();
+        engine.step_frames(1);
+        CHECK(engine.context().renderer->anti_aliasing() == sceneSettings.antiAliasing);
         CHECK(engine.logs().count(core::log_level::ERR) == 0);
     }
 #endif
@@ -973,7 +1024,7 @@ TEST_SUITE("bindings/bindings_managed") {
         CHECK(fixture.field_i64(probe, "SpawnComponent") == static_cast<i64>(sizeof(conjure_spawn_component)));
         CHECK(fixture.field_i64(probe, "SpawnDesc") == static_cast<i64>(sizeof(conjure_spawn_desc)));
         CHECK(fixture.field_i64(probe, "ManagedMemory") == static_cast<i64>(sizeof(conjure_managed_memory)));
-        CHECK(fixture.field_i64(probe, "AntiAliasingData") == static_cast<i64>(sizeof(conjure_anti_aliasing)));
+        CHECK(fixture.field_i64(probe, "AntiAliasingSettings") == static_cast<i64>(sizeof(conjure_anti_aliasing)));
         CHECK(fixture.field_i64(probe, "FrameBlock") == static_cast<i64>(sizeof(conjure_frame_block)));
         CHECK(fixture.field_i64(probe, "NativeFunctionCount") == static_cast<i64>(NATIVE_FUNCTION_COUNT));
         CHECK(fixture.field_i64(probe, "EntryCount") == static_cast<i64>(NATIVE_FUNCTION_COUNT));

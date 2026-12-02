@@ -16,17 +16,20 @@
 #include <string_view>
 #include <vector>
 
-// Rendering settings (docs/design/02_renderer.md 2.3, 3.4, 3.7, 3.8): the post-process, shadow and
-// SSAO groups with their defaults and ranges, the project.json "rendering.defaults" reader and writers,
-// and the live project defaults. The fields of those three groups are ordered floats first so the structs
-// carry no padding between members; nothing persisted holds them in binary form, only by field name.
+// Rendering settings (docs/design/02_renderer.md 2.3, 3.4, 3.7, 3.8; anti-aliasing design 2.5): the post-process,
+// shadow, SSAO and anti-aliasing groups with their defaults and ranges, the project.json "rendering.defaults" reader
+// and writers, and the live project defaults. The fields of the first three groups are ordered floats first so the
+// structs carry no padding between members; nothing persisted holds them in binary form, only by field name.
 //
-// anti_aliasing_settings is the exception: its layout (a u32, a u8, three padding bytes, an f32) is pinned
-// for the scripting record of the same values the anti-aliasing design adds (lane L5), so one C# struct can
-// mirror both, and reordering it would not make it smaller. It is renderer state: renderer_desc::antiAliasing
-// gives it at create, renderer::set_anti_aliasing changes it, and renderer::render reads it every frame (step 0).
-// It is not a render_settings_group, has no member in render_settings and no project.json "rendering.defaults"
-// key, and the reader and writers below do not know it.
+// anti_aliasing_settings is the exception: its layout (a u32, a u8, three padding bytes, an f32) is pinned for the
+// scripting record of the same values (conjure_anti_aliasing), and reordering it would not make it smaller. It has
+// no camera layer: one value renders every view, because the MSAA sample count fixes pipelines and targets
+// (anti-aliasing design 2.2 decision 2). Its project and scene layers resolve like the other groups'
+// (choose_scene_settings, resolve_scene_settings, the render_resolve_settings entry) into render_scene::antiAliasing,
+// which the renderer renders from the frame that carries it; the renderer is created with the project layer
+// (renderer_desc::antiAliasing) so that count's pipelines exist from the first frame. Above both layers,
+// renderer::set_anti_aliasing (C# Rendering.AntiAliasing) holds a run-time override of the whole group until
+// renderer::clear_anti_aliasing_override.
 
 namespace conjure::renderer {
 
@@ -62,12 +65,14 @@ namespace conjure::renderer {
 
     /// <summary>
     /// The settings groups, in the order render_settings holds them. Each group is overridden as a whole by
-    /// the scene and camera components. COUNT is the number of groups, not a group.
+    /// the scene component; the camera component overrides POST_PROCESS and SSAO only (shadows and
+    /// anti-aliasing are shared by every view). COUNT is the number of groups, not a group.
     /// </summary>
     enum class render_settings_group : u8 {
         POST_PROCESS = 0,
         SHADOWS,
         SSAO,
+        ANTI_ALIASING,
         COUNT
     };
 
@@ -152,8 +157,11 @@ namespace conjure::renderer {
     /// <summary>
     /// Anti-aliasing settings for every view the renderer draws: msaaSampleCount is the sample count of the HDR,
     /// depth and normal targets; post is the filter for the tonemapped image before the screen sprites (views
-    /// without post-processing skip it). The two are independent: either, both or neither can be on. 12 bytes,
-    /// align 4: msaaSampleCount at 0, post at 4, three padding bytes, fxaaSubpixel at 8.
+    /// without post-processing skip it). The two are independent: either, both or neither can be on. The
+    /// anti-aliasing group of render_settings (project.json "rendering.defaults.anti_aliasing", the scene's
+    /// render_settings component, render_scene::antiAliasing) and the value of renderer::set_anti_aliasing, which
+    /// overrides the scene's group while it is set (see the top of this header). 12 bytes, align 4:
+    /// msaaSampleCount at 0, post at 4, three padding bytes, fxaaSubpixel at 8.
     /// </summary>
     struct anti_aliasing_settings {
         u32 msaaSampleCount = 1;                        // 1 (off), 2, 4 or 8; the device may lower it [1, 8]
@@ -164,13 +172,14 @@ namespace conjure::renderer {
     };
 
     /// <summary>
-    /// What the project and scene layers resolve, one member per render_settings_group (80 bytes). Not
+    /// What the project and scene layers resolve, one member per render_settings_group (92 bytes). Not
     /// engine_config.h's rendering_settings, which holds the backend and validation choices.
     /// </summary>
     struct render_settings {
         post_process_settings postProcess = {};
         shadow_settings shadows = {};
         ssao_settings ssao = {};
+        anti_aliasing_settings antiAliasing = {};
 
         [[nodiscard]] bool operator==(const render_settings &other) const noexcept = default;
     };
@@ -242,13 +251,13 @@ namespace conjure::renderer {
 
     /// <summary>
     /// Reads a project.json "rendering.defaults" value: an object with the optional members "post_process",
-    /// "shadows" and "ssao", each an object of snake_case keys (render_settings_to_json lists them all).
-    /// Numbers must be finite and inside the field's range, whole for cascade_count; booleans are true or
-    /// false; enumerators are strings matched without regard to ASCII case. Never fails: a bad leaf keeps its
-    /// engine default and is listed in errors, a group that is not an object keeps all its defaults, and
-    /// max_ev100 below min_ev100 (after the leaves are read) puts both back to their defaults with one error
-    /// at max_ev100 (at min_ev100 when only that key is present). Unknown keys are listed, never errors. A
-    /// null or absent (invalid) value means engine defaults; any other non-object is an error at
+    /// "shadows", "ssao" and "anti_aliasing", each an object of snake_case keys (render_settings_to_json lists them
+    /// all). Numbers must be finite and inside the field's range, whole for cascade_count; msaa_sample_count must
+    /// be 1, 2, 4 or 8; booleans are true or false; enumerators are strings matched without regard to ASCII case.
+    /// Never fails: a bad leaf keeps its engine default and is listed in errors, a group that is not an object
+    /// keeps all its defaults, and max_ev100 below min_ev100 (after the leaves are read) puts both back to their
+    /// defaults with one error at max_ev100 (at min_ev100 when only that key is present). Unknown keys are listed,
+    /// never errors. A null or absent (invalid) value means engine defaults; any other non-object is an error at
     /// "rendering/defaults". The result always passes sanitise() unchanged.
     /// </summary>
     [[nodiscard]] CONJURE_API render_settings_reading read_render_settings(const core::json::value &defaults);
@@ -304,8 +313,8 @@ namespace conjure::renderer {
     [[nodiscard]] CONJURE_API std::string_view to_string(post_anti_aliasing value) noexcept;
 
     /// <summary>
-    /// The project.json key of a group ("post_process", "shadows", "ssao"); "" for COUNT and values outside
-    /// the enum.
+    /// The project.json key of a group ("post_process", "shadows", "ssao", "anti_aliasing"); "" for COUNT and
+    /// values outside the enum.
     /// </summary>
     [[nodiscard]] CONJURE_API std::string_view to_string(render_settings_group value) noexcept;
 
@@ -391,5 +400,13 @@ CONJURE_REFLECT_STRUCT(conjure::renderer::ssao_settings, "conjure.renderer.ssao_
       .tooltip = "Exponent on the visibility term: ao = pow(visibility, intensity)"),
     CONJURE_FIELD(thickness, .min = 0.0, .max = 1.0, .tooltip = "Thickness heuristic of the horizon search"),
     CONJURE_FIELD(enabled, .tooltip = "Renders ambient occlusion"));
+CONJURE_REFLECT_ENUM(conjure::renderer::post_anti_aliasing, "conjure.renderer.post_anti_aliasing", NONE, FXAA);
+CONJURE_REFLECT_STRUCT(conjure::renderer::anti_aliasing_settings, "conjure.renderer.anti_aliasing_settings",
+    CONJURE_FIELD(msaaSampleCount, .min = 1.0,
+      .max = static_cast<conjure::f64>(conjure::renderer::MAX_MSAA_SAMPLE_COUNT),
+      .tooltip = "MSAA samples per pixel: 1 (off), 2, 4 or 8; a GPU without the count uses the largest it has below"),
+    CONJURE_FIELD(post, .tooltip = "The edge filter run on the tonemapped image: none or FXAA"),
+    CONJURE_FIELD(fxaaSubpixel, .min = 0.0, .max = 1.0,
+      .tooltip = "How much FXAA softens: 0 filters edges only (sharpest), 1 is the softest"));
 CONJURE_REFLECT_STRUCT(conjure::renderer::render_settings, "conjure.renderer.render_settings_data",
-    CONJURE_FIELD(postProcess), CONJURE_FIELD(shadows), CONJURE_FIELD(ssao));
+    CONJURE_FIELD(postProcess), CONJURE_FIELD(shadows), CONJURE_FIELD(ssao), CONJURE_FIELD(antiAliasing));

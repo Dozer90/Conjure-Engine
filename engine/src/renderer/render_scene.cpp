@@ -43,6 +43,7 @@ void conjure::renderer::render_scene::clear() noexcept {
     postProcess = post_process_settings();
     shadows = shadow_settings();
     ssao = ssao_settings();
+    antiAliasing = anti_aliasing_settings();
     debugDraw.clear();
 }
 

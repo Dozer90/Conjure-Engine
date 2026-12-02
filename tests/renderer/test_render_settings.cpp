@@ -27,7 +27,8 @@
 
 // render_settings.h (docs/design/02_renderer.md 2.3, 3.4, 3.7, 3.8): the settings groups with their
 // defaults and ranges, sanitise, the project.json "rendering.defaults" reader and writers, and the live
-// project defaults; and the anti-aliasing settings (anti-aliasing design 3.1) with their sample count rules.
+// project defaults; and the anti-aliasing settings (anti-aliasing design 3.1, 2.5), the fourth group, with their
+// sample count rules.
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -97,6 +98,9 @@ namespace {
         settings.ssao.intensity = 2.0f;
         settings.ssao.thickness = 0.25f;
         settings.ssao.enabled = false;
+        settings.antiAliasing.msaaSampleCount = 4;
+        settings.antiAliasing.post = post_anti_aliasing::FXAA;
+        settings.antiAliasing.fxaaSubpixel = 0.3f;
         return settings;
     }
 
@@ -105,11 +109,12 @@ namespace {
         const core::reflect::type_info *type = nullptr;
     };
 
-    [[nodiscard]] std::array<group_case, 3> every_group() {
+    [[nodiscard]] std::array<group_case, 4> every_group() {
         return {
           group_case{render_settings_group::POST_PROCESS, core::reflect::type_info_of<post_process_settings>()},
           group_case{render_settings_group::SHADOWS, core::reflect::type_info_of<shadow_settings>()},
           group_case{render_settings_group::SSAO, core::reflect::type_info_of<ssao_settings>()},
+          group_case{render_settings_group::ANTI_ALIASING, core::reflect::type_info_of<anti_aliasing_settings>()},
         };
     }
 
@@ -126,6 +131,9 @@ namespace {
             }
             case render_settings_group::SSAO: {
                 return sanitise(settings.ssao);
+            }
+            case render_settings_group::ANTI_ALIASING: {
+                return sanitise(settings.antiAliasing);
             }
             case render_settings_group::COUNT: {
                 return "unknown group";
@@ -144,6 +152,9 @@ namespace {
             }
             case render_settings_group::SSAO: {
                 return reinterpret_cast<std::byte *>(&settings.ssao);
+            }
+            case render_settings_group::ANTI_ALIASING: {
+                return reinterpret_cast<std::byte *>(&settings.antiAliasing);
             }
             case render_settings_group::COUNT: {
                 return nullptr;
@@ -242,7 +253,8 @@ TEST_SUITE("renderer/render_settings") {
         static_assert(sizeof(post_process_settings) == 36);
         static_assert(sizeof(shadow_settings) == 28);
         static_assert(sizeof(ssao_settings) == 16);
-        static_assert(sizeof(render_settings) == 80);
+        static_assert(sizeof(anti_aliasing_settings) == 12);
+        static_assert(sizeof(render_settings) == 92);
         // Floats first, then the one-byte members: no padding between members.
         CHECK(offsetof(post_process_settings, manualEv100) == 0);
         CHECK(offsetof(post_process_settings, reinhardWhitePoint) == 28);
@@ -257,16 +269,27 @@ TEST_SUITE("renderer/render_settings") {
         CHECK(offsetof(render_settings, postProcess) == 0);
         CHECK(offsetof(render_settings, shadows) == 36);
         CHECK(offsetof(render_settings, ssao) == 64);
+        CHECK(offsetof(render_settings, antiAliasing) == 80);
 
         const render_settings settings = {};
         CHECK(settings.postProcess == post_process_settings());
         CHECK(settings.shadows == shadow_settings());
         CHECK(settings.ssao == ssao_settings());
-        render_settings other = settings;
-        CHECK(other == settings);
-        other.ssao.radius = 2.0f;
-        CHECK_FALSE(other == settings);
-        CHECK(static_cast<usize>(render_settings_group::COUNT) == 3);
+        CHECK(settings.antiAliasing == anti_aliasing_settings());
+        // Each group takes part in ==: one bit of its first field changed (a float an ulp away, a count off by one)
+        // makes the settings differ.
+        CHECK(render_settings(settings) == settings);
+        for (const group_case &entry : every_group()) {
+            REQUIRE(entry.type != nullptr);
+            CAPTURE(entry.type->name);
+            REQUIRE_FALSE(entry.type->fields.empty());
+            render_settings other = settings;
+            std::byte *firstField = group_bytes(other, entry.group) + entry.type->fields.front().offset;
+            *firstField ^= std::byte{1};
+            CHECK_FALSE(other == settings);
+        }
+        CHECK(static_cast<usize>(render_settings_group::COUNT) == 4);
+        CHECK(static_cast<u8>(render_settings_group::ANTI_ALIASING) == 3);
     }
 
     TEST_CASE("render_settings - every numeric field carries its range and every field a tooltip") {
@@ -295,6 +318,17 @@ TEST_SUITE("renderer/render_settings") {
         REQUIRE(cascades != nullptr);
         CHECK(*cascades->attributes.min == doctest::Approx(1.0));
         CHECK(*cascades->attributes.max == doctest::Approx(static_cast<f64>(MAX_SHADOW_CASCADES)));
+        const core::reflect::type_info *antiAliasing = core::reflect::type_info_of<anti_aliasing_settings>();
+        REQUIRE(antiAliasing != nullptr);
+        CHECK(antiAliasing->name == "conjure.renderer.anti_aliasing_settings");
+        const core::reflect::field_info *samples = antiAliasing->find_field("msaaSampleCount");
+        REQUIRE(samples != nullptr);
+        CHECK(*samples->attributes.min == doctest::Approx(1.0));
+        CHECK(*samples->attributes.max == doctest::Approx(static_cast<f64>(MAX_MSAA_SAMPLE_COUNT)));
+        const core::reflect::field_info *post = antiAliasing->find_field("post");
+        REQUIRE(post != nullptr);
+        REQUIRE(post->enumType != nullptr);
+        CHECK(post->enumType->name == "conjure.renderer.post_anti_aliasing");
     }
 
     TEST_CASE("sanitise - every numeric field is clamped into its reflected range and named") {
@@ -467,11 +501,13 @@ TEST_SUITE("renderer/render_settings") {
         CHECK(sanitise(settings.postProcess).empty());
         CHECK(sanitise(settings.shadows).empty());
         CHECK(sanitise(settings.ssao).empty());
+        CHECK(sanitise(settings.antiAliasing).empty());
         CHECK(settings == before);
         render_settings defaults = {};
         CHECK(sanitise(defaults.postProcess).empty());
         CHECK(sanitise(defaults.shadows).empty());
         CHECK(sanitise(defaults.ssao).empty());
+        CHECK(sanitise(defaults.antiAliasing).empty());
         CHECK(defaults == render_settings());
     }
 
@@ -497,7 +533,8 @@ TEST_SUITE("renderer/render_settings") {
             CHECK(reading.unknownKeys.empty());
         }
         SUBCASE("empty groups") {
-            const core::json::document document = parse_json(R"({"post_process": {}, "shadows": {}, "ssao": {}})");
+            const core::json::document document =
+              parse_json(R"({"post_process": {}, "shadows": {}, "ssao": {}, "anti_aliasing": {}})");
             const render_settings_reading reading = read_render_settings(document.root());
             CHECK(reading.settings == render_settings());
             CHECK(reading.errors.empty());
@@ -509,12 +546,14 @@ TEST_SUITE("renderer/render_settings") {
             "post_process": {"exposure": "manual", "manual_ev100": 13.0, "tonemap": "agx", "agx_look": "punchy",
                              "bloom_intensity": 0.06},
             "shadows": {"distance": 60.0, "cascade_count": 3, "default_filter": "pcss"},
-            "ssao": {"radius": 0.75}
+            "ssao": {"radius": 0.75},
+            "anti_aliasing": {"msaa_sample_count": 4}
         })");
         const render_settings_reading reading = read_render_settings(document.root());
         CHECK(reading.errors.empty());
         CHECK(reading.unknownKeys.empty());
         render_settings expected = {};
+        expected.antiAliasing.msaaSampleCount = 4;
         expected.postProcess.exposure = exposure_mode::MANUAL;
         expected.postProcess.manualEv100 = 13.0f;
         expected.postProcess.tonemap = tonemap_operator::AGX;
@@ -532,10 +571,13 @@ TEST_SUITE("renderer/render_settings") {
         const core::json::document document = parse_json(R"({
             "post_process": {"min_ev100": -16, "max_ev100": 24, "bloom_intensity": 1, "exposure_compensation": -10},
             "shadows": {"distance": 10000, "cascade_count": 1, "split_lambda": 0},
-            "ssao": {"radius": 0.05, "intensity": 8, "thickness": 1}
+            "ssao": {"radius": 0.05, "intensity": 8, "thickness": 1},
+            "anti_aliasing": {"msaa_sample_count": 8, "fxaa_subpixel": 1}
         })");
         const render_settings_reading reading = read_render_settings(document.root());
         CHECK(reading.errors.empty());
+        CHECK(reading.settings.antiAliasing.msaaSampleCount == MAX_MSAA_SAMPLE_COUNT);
+        CHECK(reading.settings.antiAliasing.fxaaSubpixel == 1.0f);
         CHECK(reading.settings.postProcess.minEv100 == MIN_EV100);
         CHECK(reading.settings.postProcess.maxEv100 == MAX_EV100);
         CHECK(reading.settings.postProcess.exposureCompensation == -MAX_EXPOSURE_COMPENSATION);
@@ -576,6 +618,21 @@ TEST_SUITE("renderer/render_settings") {
           {R"({"shadows": {"enabled": "yes"}})", "rendering/defaults/shadows/enabled", "expected true or false"},
           {R"({"shadows": [1, 2]})", "rendering/defaults/shadows", "expected an object, got array"},
           {R"({"ssao": null})", "rendering/defaults/ssao", "expected an object, got null"},
+          {R"({"anti_aliasing": {"msaa_sample_count": 3}})", "rendering/defaults/anti_aliasing/msaa_sample_count",
+            "expected 1, 2, 4 or 8, got 3"},
+          {R"({"anti_aliasing": {"msaa_sample_count": 0}})", "rendering/defaults/anti_aliasing/msaa_sample_count",
+            "expected 1, 2, 4 or 8, got 0"},
+          {R"({"anti_aliasing": {"msaa_sample_count": 16}})", "rendering/defaults/anti_aliasing/msaa_sample_count",
+            "expected 1, 2, 4 or 8, got 16"},
+          {R"({"anti_aliasing": {"msaa_sample_count": 2.5}})", "rendering/defaults/anti_aliasing/msaa_sample_count",
+            "expected 1, 2, 4 or 8, got 2.5"},
+          {R"({"anti_aliasing": {"msaa_sample_count": "4"}})", "rendering/defaults/anti_aliasing/msaa_sample_count",
+            "expected 1, 2, 4 or 8, got string"},
+          {R"({"anti_aliasing": {"post": "taa"}})", "rendering/defaults/anti_aliasing/post",
+            "'taa' is not one of none, fxaa"},
+          {R"({"anti_aliasing": {"fxaa_subpixel": 1.5}})", "rendering/defaults/anti_aliasing/fxaa_subpixel",
+            "1.5 is outside [0, 1]"},
+          {R"({"anti_aliasing": 4})", "rendering/defaults/anti_aliasing", "expected an object, got number"},
         };
         for (const error_case &entry : cases) {
             CAPTURE(entry.json);
@@ -658,23 +715,29 @@ TEST_SUITE("renderer/render_settings") {
             CHECK(sanitise(reading.settings.postProcess).empty());
             CHECK(sanitise(reading.settings.shadows).empty());
             CHECK(sanitise(reading.settings.ssao).empty());
+            CHECK(sanitise(reading.settings.antiAliasing).empty());
         }
     }
 
     TEST_CASE("read_render_settings - unknown keys are listed with their full path and are not errors") {
         log_capture capture = {};
         const core::json::document document = parse_json(R"({
-            "anti_aliasing": {"mode": "taa"},
+            "motion_blur": {"enabled": true},
+            "anti_aliasing": {"mode": "taa", "msaa": 4},
             "post_process": {"bloomIntensity": 0.2, "bloom_intensity": 0.2, "vignette": true},
             "ssao": {"radius": 2}
         })");
         const render_settings_reading reading = read_render_settings(document.root());
         CHECK(reading.errors.empty());
-        REQUIRE(reading.unknownKeys.size() == 3);
-        CHECK(reading.unknownKeys[0] == "rendering/defaults/anti_aliasing");
+        REQUIRE(reading.unknownKeys.size() == 5);
+        CHECK(reading.unknownKeys[0] == "rendering/defaults/motion_blur");
+        // The legacy "msaa" spelling (project.json rendering.anti_aliasing) is not a key of the group here.
+        CHECK(reading.unknownKeys[1] == "rendering/defaults/anti_aliasing/mode");
+        CHECK(reading.unknownKeys[2] == "rendering/defaults/anti_aliasing/msaa");
         // Only the snake_case spelling is a key; the reflection (camelCase) spelling is unknown here.
-        CHECK(reading.unknownKeys[1] == "rendering/defaults/post_process/bloomIntensity");
-        CHECK(reading.unknownKeys[2] == "rendering/defaults/post_process/vignette");
+        CHECK(reading.unknownKeys[3] == "rendering/defaults/post_process/bloomIntensity");
+        CHECK(reading.unknownKeys[4] == "rendering/defaults/post_process/vignette");
+        CHECK(reading.settings.antiAliasing == anti_aliasing_settings());
         CHECK(reading.settings.postProcess.bloomIntensity == 0.2f);
         CHECK(reading.settings.ssao.radius == 2.0f);
         CHECK(capture.count(core::log_level::ERR) == 0);
@@ -689,11 +752,13 @@ TEST_SUITE("renderer/render_settings") {
             REQUIRE(document.set_pointer("/post_process/tonemap", spelling));
             REQUIRE(document.set_pointer("/post_process/exposure", "MANUAL"));
             REQUIRE(document.set_pointer("/shadows/default_filter", "Pcss"));
+            REQUIRE(document.set_pointer("/anti_aliasing/post", "FxAa"));
             const render_settings_reading reading = read_render_settings(document.root());
             CHECK(reading.errors.empty());
             CHECK(reading.settings.postProcess.tonemap == tonemap_operator::ACES_FITTED);
             CHECK(reading.settings.postProcess.exposure == exposure_mode::MANUAL);
             CHECK(reading.settings.shadows.defaultFilter == shadow_filter::PCSS);
+            CHECK(reading.settings.antiAliasing.post == post_anti_aliasing::FXAA);
         }
         // Case folding does not make a near miss match.
         const core::json::document typo = parse_json(R"({"post_process": {"tonemap": "aces fitted"}})");
@@ -751,6 +816,9 @@ TEST_SUITE("renderer/render_settings") {
         CHECK(document.root()["shadows"]["default_filter"].as_string() == "pcss");
         CHECK(document.root()["shadows"]["cascade_count"].as_u64() == 3);
         CHECK_FALSE(document.root()["ssao"]["enabled"].as_bool(true));
+        CHECK(document.root()["anti_aliasing"]["msaa_sample_count"].as_u64() == 4);
+        CHECK(document.root()["anti_aliasing"]["post"].as_string() == "fxaa");
+        CHECK(document.root()["anti_aliasing"]["fxaa_subpixel"].as_f64() == doctest::Approx(0.3));
         const core::result<render_settings> restored = render_settings_from_json(document.root());
         CONJURE_REQUIRE_OK(restored);
         CHECK(restored.value() == settings);
@@ -776,15 +844,24 @@ TEST_SUITE("renderer/render_settings") {
         const std::vector<std::string> shadowKeys = {"distance", "split_lambda", "caster_padding", "pcf_radius_texels",
           "normal_offset_texels", "cascade_count", "default_filter", "enabled"};
         const std::vector<std::string> ssaoKeys = {"radius", "intensity", "thickness", "enabled"};
+        const std::vector<std::string> antiAliasingKeys = {"msaa_sample_count", "post", "fxaa_subpixel"};
         const core::json::document document = render_settings_to_json(render_settings());
-        CHECK(member_keys(document.root()) == std::vector<std::string>{"post_process", "shadows", "ssao"});
+        CHECK(
+          member_keys(document.root()) == std::vector<std::string>{"post_process", "shadows", "ssao", "anti_aliasing"}
+        );
         CHECK(member_keys(document.root()["post_process"]) == postProcessKeys);
         CHECK(member_keys(document.root()["shadows"]) == shadowKeys);
         CHECK(member_keys(document.root()["ssao"]) == ssaoKeys);
+        CHECK(member_keys(document.root()["anti_aliasing"]) == antiAliasingKeys);
 
         // The list is the reflected fields in snake_case, so a new field cannot be missed by the reader.
-        const std::array<const std::vector<std::string> *, 3> pinned = {&postProcessKeys, &shadowKeys, &ssaoKeys};
-        const std::array<group_case, 3> groups = every_group();
+        const std::array<const std::vector<std::string> *, 4> pinned = {
+          &postProcessKeys,
+          &shadowKeys,
+          &ssaoKeys,
+          &antiAliasingKeys
+        };
+        const std::array<group_case, 4> groups = every_group();
         for (usize index = 0; index < groups.size(); ++index) {
             CAPTURE(index);
             REQUIRE(groups[index].type != nullptr);
@@ -825,6 +902,18 @@ TEST_SUITE("renderer/render_settings") {
             CHECK(
               render_setting_leaf_to_json(render_settings_group::SSAO, "enabled", flag.root()).to_canonical_string() ==
               R"({"ssao":{"enabled":false}})"
+            );
+        }
+        SUBCASE("the anti-aliasing group's sample count and filter") {
+            const core::json::document count = parse_json("4");
+            CHECK(
+              render_setting_leaf_to_json(render_settings_group::ANTI_ALIASING, "msaaSampleCount", count.root())
+                .to_canonical_string() == R"({"anti_aliasing":{"msaa_sample_count":4}})"
+            );
+            const core::json::document post = parse_json(R"("FXAA")");
+            CHECK(
+              render_setting_leaf_to_json(render_settings_group::ANTI_ALIASING, "post", post.root())
+                .to_canonical_string() == R"({"anti_aliasing":{"post":"fxaa"}})"
             );
         }
         SUBCASE("null and an invalid value give a null leaf, the merge patch that removes the key") {
@@ -881,12 +970,17 @@ TEST_SUITE("renderer/render_settings") {
         invalid.postProcess.bloomIntensity = 5.0f;
         invalid.shadows.defaultFilter = shadow_filter::DEFAULT;
         invalid.ssao.radius = std::numeric_limits<f32>::quiet_NaN();
+        invalid.antiAliasing.msaaSampleCount = 3;
+        invalid.antiAliasing.fxaaSubpixel = 2.0f;
         defaults.set(invalid);
         CHECK(defaults.revision() == 3);
         CHECK(defaults.get().postProcess.bloomIntensity == MAX_BLOOM_INTENSITY);
         CHECK(defaults.get().shadows.defaultFilter == shadow_filter::PCF);
         CHECK(defaults.get().ssao.radius == ssao_settings().radius);
         CHECK(defaults.get().shadows.distance == tuned.shadows.distance);
+        CHECK(defaults.get().antiAliasing.msaaSampleCount == 2);
+        CHECK(defaults.get().antiAliasing.fxaaSubpixel == 1.0f);
+        CHECK(defaults.get().antiAliasing.post == tuned.antiAliasing.post);
     }
 
     TEST_CASE("render_settings - to_string names every operator, mode, look and group") {
@@ -902,6 +996,7 @@ TEST_SUITE("renderer/render_settings") {
         CHECK(to_string(render_settings_group::POST_PROCESS) == "post_process");
         CHECK(to_string(render_settings_group::SHADOWS) == "shadows");
         CHECK(to_string(render_settings_group::SSAO) == "ssao");
+        CHECK(to_string(render_settings_group::ANTI_ALIASING) == "anti_aliasing");
         CHECK(to_string(render_settings_group::COUNT) == "");
         CHECK(to_string(static_cast<render_settings_group>(99)) == "");
         CHECK(to_string(static_cast<agx_look>(99)) == "DEFAULT");
@@ -946,9 +1041,40 @@ TEST_SUITE("renderer/render_settings") {
         CHECK(offsetof(anti_aliasing_settings, fxaaSubpixel) == 8);
         CHECK(static_cast<u8>(post_anti_aliasing::NONE) == 0);
         CHECK(static_cast<u8>(post_anti_aliasing::FXAA) == 1);
-        // Anti-aliasing is renderer state, not yet a scene settings group (anti-aliasing design 2.5, lane L8).
-        CHECK(static_cast<usize>(render_settings_group::COUNT) == 3);
-        CHECK(sizeof(render_settings) == 80);
+        // The reflected description has the same layout, so the C# mirror and the record share one struct.
+        const core::reflect::type_info *description = core::reflect::type_info_of<anti_aliasing_settings>();
+        REQUIRE(description != nullptr);
+        CHECK(description->size == 12);
+        REQUIRE(description->fields.size() == 3);
+        CHECK(description->fields[0].offset == 0);
+        CHECK(description->fields[1].offset == 4);
+        CHECK(description->fields[2].offset == 8);
+        const core::reflect::enum_info *post = core::reflect::enum_info_of<post_anti_aliasing>();
+        REQUIRE(post != nullptr);
+        CHECK(post->underlyingSize == 1);
+        REQUIRE(post->values.size() == 2);
+        CHECK(post->values[0] == std::pair<std::string, i64>("NONE", 0));
+        CHECK(post->values[1] == std::pair<std::string, i64>("FXAA", 1));
+    }
+
+    TEST_CASE("regression - code sweep W3-AA-L8 rendering.defaults reads the anti-aliasing group, its count a set") {
+        // Anti-aliasing joins the rendering-settings layers (anti-aliasing design 2.5): its project defaults are the
+        // fourth group of rendering.defaults, and the sample count is one of 1, 2, 4 or 8, never just inside [1, 8].
+        const core::json::document valid =
+          parse_json(R"({"anti_aliasing": {"msaa_sample_count": 2, "post": "fxaa", "fxaa_subpixel": 0.5}})");
+        const render_settings_reading reading = read_render_settings(valid.root());
+        CHECK(reading.errors.empty());
+        CHECK(reading.unknownKeys.empty());
+        CHECK(reading.settings.antiAliasing.msaaSampleCount == 2);
+        CHECK(reading.settings.antiAliasing.post == post_anti_aliasing::FXAA);
+        CHECK(reading.settings.antiAliasing.fxaaSubpixel == 0.5f);
+        const core::json::document three = parse_json(R"({"anti_aliasing": {"msaa_sample_count": 3}})");
+        const core::result<render_settings> refused = render_settings_from_json(three.root());
+        CONJURE_CHECK_ERROR(refused, renderer_error::INVALID_SETTINGS);
+        REQUIRE_FALSE(refused.has_value());
+        constexpr std::string_view EXPECTED =
+          "rendering/defaults/anti_aliasing/msaa_sample_count: expected 1, 2, 4 or 8, got 3";
+        CHECK(refused.get_error().message() == EXPECTED);
     }
 
     TEST_CASE("anti_aliasing_settings - to_string names every post filter") {

@@ -2,13 +2,14 @@ using System.Runtime.InteropServices;
 
 namespace Conjure.Components;
 
-// The rendering-settings mirrors (render-settings design 3.5, 02_renderer.md 4.2): the three settings groups and
-// the two components that override them. Each struct restates the native one byte for byte. The two components are
-// verified by their layout hash at first use; the nested groups ([NativeStruct]) only by the [dotnet] hash test,
-// because a component's layout hash covers its top-level fields only. Overrides are all or nothing per group: a
-// set override flag replaces that whole group of the layer below. Each Default is the native default, and an
-// override built from a struct without .Default carries zeros the renderer clamps (a white point of 0 becomes 1).
-// In a build without the renderer the two components are not registered and resolve to id 0.
+// The rendering-settings mirrors (render-settings design 3.5, 02_renderer.md 4.2): three of the four settings groups
+// (the fourth, Conjure.AntiAliasingSettings, lives beside Conjure.Rendering) and the two components that override
+// them. Each struct restates the native one byte for byte. The two components are verified by their layout hash at
+// first use; the nested groups ([NativeStruct]) only by the [dotnet] hash test, because a component's layout hash
+// covers its top-level fields only. Overrides are all or nothing per group: a set override flag replaces that whole
+// group of the layer below. Each Default is the native default, and an override built from a struct without
+// .Default carries zeros the renderer clamps (a white point of 0 becomes 1). In a build without the renderer the two
+// components are not registered and resolve to id 0.
 
 /// <summary>
 /// renderer::exposure_mode: metered (automatic) or fixed (manual) exposure.
@@ -164,11 +165,12 @@ public struct SsaoSettings
 }
 
 /// <summary>
-/// Mirror of renderer::render_settings_component (conjure.renderer.render_settings, 88 bytes): the scene layer of
+/// Mirror of renderer::render_settings_component (conjure.renderer.render_settings, 100 bytes): the scene layer of
 /// the rendering settings, on any entity. Each set override flag makes the component a candidate for that whole
-/// group; per group the highest Priority among the enabled candidates wins, a tie going to the lowest scene guid.
-/// A component with no flag set changes nothing. Pad0 is native padding kept for a later group's flag: leave it 0.
-/// Conjure.RenderSettings.Resolve reports the result.
+/// group (OverrideAntiAliasing for all three anti-aliasing fields together); per group the highest Priority among
+/// the enabled candidates wins, a tie going to the lowest scene guid. A component with no flag set changes nothing.
+/// Conjure.RenderSettings.Resolve reports the result. The anti-aliasing group's winner renders every view unless a
+/// script has set Conjure.Rendering.AntiAliasing, which overrides it.
 /// </summary>
 [NativeComponent("conjure.renderer.render_settings")]
 [StructLayout(LayoutKind.Sequential)]
@@ -178,10 +180,11 @@ public struct RenderSettingsData : IComponent
     public NativeBool OverridePostProcess;
     public NativeBool OverrideShadows;
     public NativeBool OverrideSsao;
-    public byte Pad0;
+    public NativeBool OverrideAntiAliasing;
     public PostProcessSettings PostProcess;
     public ShadowSettings Shadows;
     public SsaoSettings Ssao;
+    public AntiAliasingSettings AntiAliasing;
 
     /// <summary>
     /// The native defaults: priority 0, no override, every group at its Default.
@@ -192,9 +195,11 @@ public struct RenderSettingsData : IComponent
         OverridePostProcess = false,
         OverrideShadows = false,
         OverrideSsao = false,
+        OverrideAntiAliasing = false,
         PostProcess = PostProcessSettings.Default,
         Shadows = ShadowSettings.Default,
         Ssao = SsaoSettings.Default,
+        AntiAliasing = AntiAliasingSettings.Default,
     };
 }
 

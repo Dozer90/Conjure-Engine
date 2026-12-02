@@ -27,9 +27,10 @@ public enum RenderSettingsSource : byte
 }
 
 /// <summary>
-/// The rendering settings in effect, with the layer each group came from and whether the scene layer's choice of
-/// that group was a tie. The values are the configured ones, unsanitised: an out-of-range value a component carries
-/// is reported as it is, while the renderer clamps it.
+/// The rendering settings of the project, scene and camera layers, with the layer each group came from and whether
+/// the scene layer's choice of that group was a tie. They are the settings in effect, except the anti-aliasing group
+/// while a script has set Rendering.AntiAliasing (see AntiAliasing). The values are the configured ones, unsanitised:
+/// an out-of-range value a component carries is reported as it is, while the renderer clamps it.
 /// </summary>
 public readonly struct ResolvedRenderSettings
 {
@@ -38,13 +39,16 @@ public readonly struct ResolvedRenderSettings
         PostProcess = settings.PostProcess;
         Shadows = settings.Shadows;
         Ssao = settings.Ssao;
+        AntiAliasing = settings.AntiAliasing;
         PostProcessSource = (RenderSettingsSource)(sources & SourceMask);
         ShadowsSource = (RenderSettingsSource)((sources >> ShadowsShift) & SourceMask);
         SsaoSource = (RenderSettingsSource)((sources >> SsaoShift) & SourceMask);
+        AntiAliasingSource = (RenderSettingsSource)((sources >> AntiAliasingShift) & SourceMask);
         PostProcessDisabled = (sources & PostProcessDisabledBit) != 0;
         PostProcessAmbiguous = (sources & PostProcessAmbiguousBit) != 0;
         ShadowsAmbiguous = (sources & ShadowsAmbiguousBit) != 0;
         SsaoAmbiguous = (sources & SsaoAmbiguousBit) != 0;
+        AntiAliasingAmbiguous = (sources & AntiAliasingAmbiguousBit) != 0;
     }
 
     public PostProcessSettings PostProcess { get; }
@@ -53,11 +57,22 @@ public readonly struct ResolvedRenderSettings
 
     public SsaoSettings Ssao { get; }
 
+    /// <summary>
+    /// The anti-aliasing group of the project and scene layers (a camera has none), which every view renders
+    /// unless a script has set Rendering.AntiAliasing: that override wins and Rendering.AntiAliasing reads it.
+    /// </summary>
+    public AntiAliasingSettings AntiAliasing { get; }
+
     public RenderSettingsSource PostProcessSource { get; }
 
     public RenderSettingsSource ShadowsSource { get; }
 
     public RenderSettingsSource SsaoSource { get; }
+
+    /// <summary>
+    /// Project or Scene, never Camera.
+    /// </summary>
+    public RenderSettingsSource AntiAliasingSource { get; }
 
     /// <summary>
     /// The camera turns post-processing off (CameraSettings.PostProcess false): PostProcess and Ssao are what is
@@ -81,25 +96,32 @@ public readonly struct ResolvedRenderSettings
     /// </summary>
     public bool SsaoAmbiguous { get; }
 
-    // The outSources bits of render_resolve_settings (render-settings design 3.5); bits 6-7 and 12 are reserved
-    // for the anti-aliasing group.
+    /// <summary>
+    /// As PostProcessAmbiguous, for the anti-aliasing group.
+    /// </summary>
+    public bool AntiAliasingAmbiguous { get; }
+
+    // The outSources bits of render_resolve_settings (render-settings design 3.5, anti-aliasing design 2.5).
     private const uint SourceMask = 0x3u;
     private const int ShadowsShift = 2;
     private const int SsaoShift = 4;
+    private const int AntiAliasingShift = 6;
     private const uint PostProcessDisabledBit = 1u << 8;
     private const uint PostProcessAmbiguousBit = 1u << 9;
     private const uint ShadowsAmbiguousBit = 1u << 10;
     private const uint SsaoAmbiguousBit = 1u << 11;
+    private const uint AntiAliasingAmbiguousBit = 1u << 12;
 }
 
 /// <summary>
 /// The rendering settings the renderer applies, resolved now through render_resolve_settings: the project
 /// defaults, then per group the scene's winning RenderSettingsData (the highest Priority among the enabled ones
 /// that override the group, a tie going to the lowest scene guid), then for Resolve(camera) the camera's
-/// PostProcessData groups and its CameraSettings.PostProcess switch. Changes made by SetComponent earlier in the
-/// frame are included. An AddComponent made inside an open ComponentQuery scope, and a SetComponent on an entity
-/// created in it, are applied when the scope ends and are seen by Resolve only after that. Seed a new override from
-/// it, so ticking an override flag does not change the picture:
+/// PostProcessData groups and its CameraSettings.PostProcess switch. The anti-aliasing group has no camera layer,
+/// and a value set through Rendering.AntiAliasing replaces it in the picture (not in this report). Changes made by
+/// SetComponent earlier in the frame are included. An AddComponent made inside an open ComponentQuery scope, and a
+/// SetComponent on an entity created in it, are applied when the scope ends and are seen by Resolve only after that.
+/// Seed a new override from it, so ticking an override flag does not change the picture:
 ///
 ///   ResolvedRenderSettings now = RenderSettings.Resolve(camera);
 ///   PostProcessData pp = new PostProcessData { PostProcess = now.PostProcess, Ssao = now.Ssao };

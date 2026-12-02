@@ -142,6 +142,14 @@ def const_removed_as_word(generator) -> None:
         assert mapped == expected, f"cs_type({c_type!r}) == {mapped!r}, expected {expected!r}"
 
 
+def anti_aliasing_record_is_the_settings_struct(generator) -> None:
+    # Anti-aliasing design 2.5: one C# struct serves conjure_anti_aliasing and the render_settings component's group,
+    # so the entries take Conjure.AntiAliasingSettings, not an interop record of their own.
+    for c_type in ("conjure_anti_aliasing *", "const conjure_anti_aliasing *"):
+        mapped = generator.cs_type(c_type)
+        assert mapped == "Conjure.AntiAliasingSettings*", f"cs_type({c_type!r}) == {mapped!r}"
+
+
 RECORD_HEADER = (
     "#pragma once\n"
     "// struct conjure_commented { int x; };\n"
@@ -305,6 +313,10 @@ def main() -> int:
         ),
         ("generate_native_api - an unparseable entry fails instead of being dropped", unparseable_entry_fails),
         ("generate_native_api - const is removed only as a word", const_removed_as_word),
+        (
+            "regression - code sweep W3-AA-L8 generate_native_api - conjure_anti_aliasing maps to AntiAliasingSettings",
+            anti_aliasing_record_is_the_settings_struct,
+        ),
         (
             "generate_native_api - a core group's entry after the marker is a bindings entry",
             core_group_entry_after_marker_is_bindings,

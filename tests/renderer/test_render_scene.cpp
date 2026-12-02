@@ -132,6 +132,8 @@ TEST_SUITE("renderer/render_scene") {
         scene.postProcess.tonemap = tonemap_operator::AGX;
         scene.shadows.enabled = false;
         scene.ssao.radius = 5.0f;
+        scene.antiAliasing.msaaSampleCount = 4;
+        scene.antiAliasing.post = post_anti_aliasing::FXAA;
         scene.debugDraw.line(math::vec3(0.0f), math::vec3(1.0f), math::vec4(1.0f));
         const usize meshCapacity = scene.meshes.capacity();
 
@@ -146,6 +148,7 @@ TEST_SUITE("renderer/render_scene") {
         CHECK(scene.postProcess == post_process_settings());
         CHECK(scene.shadows == shadow_settings());
         CHECK(scene.ssao == ssao_settings());
+        CHECK(scene.antiAliasing == anti_aliasing_settings());
         CHECK(scene.debugDraw.empty());
         CHECK(scene.meshes.capacity() == meshCapacity);
     }

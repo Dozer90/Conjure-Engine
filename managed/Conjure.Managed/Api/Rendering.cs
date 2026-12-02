@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using Conjure.Interop;
 
 namespace Conjure;
@@ -20,43 +21,63 @@ public enum PostAntiAliasing : byte
 }
 
 /// <summary>
-/// The anti-aliasing of every view the renderer draws. MSAA and the post filter are independent: either, both or
-/// neither can be on.
+/// Mirror of renderer::anti_aliasing_settings (conjure.renderer.anti_aliasing_settings, 12 bytes) and of the native
+/// record conjure_anti_aliasing, which shares its layout: the anti-aliasing of every view the renderer draws,
+/// Rendering.AntiAliasing's value and the anti-aliasing group of RenderSettingsData. MSAA and the post filter are
+/// independent: either, both or neither can be on. Pad0 to Pad2 are native padding: leave them 0. A value built
+/// without .Default has a sample count of 0, which Rendering.AntiAliasing refuses; start from Default.
 /// </summary>
+[NativeStruct("conjure.renderer.anti_aliasing_settings")]
+[StructLayout(LayoutKind.Sequential)]
 public struct AntiAliasingSettings
 {
     /// <summary>
     /// The MSAA sample count: 1 (off), 2, 4 or 8. A count the GPU lacks renders with the largest one it has below
     /// it (Rendering.SupportedMsaaSampleCounts).
     /// </summary>
-    public int MsaaSampleCount;
+    public uint MsaaSampleCount;
 
     /// <summary>
     /// The filter run on the tonemapped image; views without post-processing skip it.
     /// </summary>
     public PostAntiAliasing Post;
 
+    public byte Pad0;
+    public byte Pad1;
+    public byte Pad2;
+
     /// <summary>
     /// How much FXAA softens, in [0, 1]: 0 filters edges only (sharpest), 1 is the softest.
     /// </summary>
     public float FxaaSubpixel;
+
+    /// <summary>
+    /// The native defaults: one sample (MSAA off), no post filter, a sub-pixel amount of 0.75.
+    /// </summary>
+    public static AntiAliasingSettings Default => new AntiAliasingSettings
+    {
+        MsaaSampleCount = 1,
+        Post = PostAntiAliasing.None,
+        FxaaSubpixel = 0.75f,
+    };
 }
 
 /// <summary>
-/// The renderer's settings that are renderer state rather than scene state: one value for every view, which a
-/// game's options menu sets. Main thread only: elsewhere every member asserts in Debug and Development builds and
+/// The renderer's run-time settings: one value for every view, which a game's options menu sets above the project's
+/// and the scene's. Main thread only: elsewhere every member asserts in Debug and Development builds and
 /// logs an error, then AntiAliasing throws InvalidOperationException and SupportedMsaaSampleCounts answers 1.
 /// </summary>
 public static class Rendering
 {
     /// <summary>
-    /// The anti-aliasing in effect: project.json "rendering.anti_aliasing" until something sets it. Setting it
-    /// applies from the next frame and overrides the project's value until something sets it again; loading a scene
-    /// keeps it, and nothing saves it (a game keeps its own options). The value read is
-    /// the one set, not lowered to what the GPU supports. Without a renderer (rendering disabled) it reads the
-    /// defaults (1 sample, no post filter, sub-pixel 0.75) and a set has no effect. Throws
-    /// ArgumentOutOfRangeException for a sample count other than 1, 2, 4 or 8, a Post outside the enum or an
-    /// FxaaSubpixel that is not a number in [0, 1]; nothing changes then.
+    /// The anti-aliasing in effect. Until it is set, that is the resolved anti-aliasing group of the last rendered
+    /// frame: project.json "rendering.defaults.anti_aliasing", or the winning RenderSettingsData that overrides the
+    /// group (RenderSettings.Resolve). Setting it applies from the next frame and overrides both layers until it is
+    /// set again; loading a scene keeps it, and nothing saves it (a game keeps its own options). The value read is
+    /// the one in effect, not lowered to what the GPU supports. Without a renderer (rendering disabled) it reads the
+    /// defaults (AntiAliasingSettings.Default) and a set has no effect. Throws ArgumentOutOfRangeException for a
+    /// sample count other than 1, 2, 4 or 8, a Post outside the enum or an FxaaSubpixel that is not a number in
+    /// [0, 1]; nothing changes then.
     /// </summary>
     public static unsafe AntiAliasingSettings AntiAliasing
     {
@@ -64,29 +85,18 @@ public static class Rendering
         {
             NativeApi* api = NativeBridge.RequireApi();
             NativeBridge.Require(api->RenderingGetAntiAliasing, NativeFunction.RenderingGetAntiAliasing);
-            AntiAliasingData record = default;
-            int status = api->RenderingGetAntiAliasing(&record);
+            AntiAliasingSettings value = default;
+            int status = api->RenderingGetAntiAliasing(&value);
             NativeCheck.ThrowIfFailed(status, NativeFunction.RenderingGetAntiAliasing);
-            return new AntiAliasingSettings
-            {
-                MsaaSampleCount = (int)record.MsaaSampleCount,
-                Post = (PostAntiAliasing)record.Post,
-                FxaaSubpixel = record.FxaaSubpixel,
-            };
+            return value;
         }
         set
         {
             NativeApi* api = NativeBridge.RequireApi();
             NativeBridge.Require(api->RenderingSetAntiAliasing, NativeFunction.RenderingSetAntiAliasing);
-            // A negative count becomes a count far above 8, which native refuses as it refuses any other: the
-            // rules live in one place, rendering_set_anti_aliasing, whose message names the field.
-            AntiAliasingData record = new AntiAliasingData
-            {
-                MsaaSampleCount = unchecked((uint)value.MsaaSampleCount),
-                Post = (byte)value.Post,
-                FxaaSubpixel = value.FxaaSubpixel,
-            };
-            int status = api->RenderingSetAntiAliasing(&record);
+            // The rules live in one place, rendering_set_anti_aliasing, whose message names the field. The padding
+            // bytes go as the caller left them: the entry ignores them.
+            int status = api->RenderingSetAntiAliasing(&value);
             if (NativeCheck.Is(status, BindingStatus.InvalidArgument))
             {
                 throw new ArgumentOutOfRangeException(nameof(value), NativeCheck.ReadLastError(out _));

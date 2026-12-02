@@ -125,14 +125,17 @@ namespace conjure::renderer {
         // settings groups only from here, never from the render_scene. Holds the clamp warnings of R19.
         frame_settings frameSettings = {};
         bool warnedNoSwapchain = false;                           // once: a headless renderer stays headless
-        // Anti-aliasing (renderer state, set_anti_aliasing): the value in effect, sanitised; the sample counts
+        // Anti-aliasing: the run-time override (set_anti_aliasing, sanitised; read only while
+        // hasAntiAliasingOverride, which clear_anti_aliasing_override drops), above the scene's group in
+        // frameSettings.settings.antiAliasing (renderer_desc::antiAliasing until the first frame); the sample counts
         // refused for the renderer's lifetime (bit value = count; a refused pipeline or multisampled frame target,
         // never retried, bit 1 never set); and the count step 0 of render() settled for this frame's views.
-        anti_aliasing_settings antiAliasing = {};
+        anti_aliasing_settings antiAliasingOverride = {};
+        bool hasAntiAliasingOverride = false;
         u32 refusedMsaaCounts = 0;
         u32 frameMsaaSampleCount = 1;
         warn_latch msaaFallbackWarning = {};                      // the frame renders fewer samples than requested
-        warn_latch antiAliasingSanitizeWarning = {};              // set_anti_aliasing was given a value out of range
+        warn_latch antiAliasingSanitizeWarning = {};              // desc or set_anti_aliasing value out of range
 
         pass_shared shared = {};
         render_graph graph = {};

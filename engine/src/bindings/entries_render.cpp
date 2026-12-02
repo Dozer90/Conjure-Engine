@@ -19,7 +19,6 @@
 #endif
 
 #include "conjure/core/types.h"
-#include "conjure/engine/engine_config.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -30,16 +29,21 @@
 // the enabled render_settings components that override it (renderer::choose_scene_settings over the entities
 // without the disabled and inactive tags), then for a camera its post_process groups and its postProcess switch
 // (renderer::resolve_camera_settings). The result is written as one render_settings_component image whose
-// override flags are all set, with each group's source and the scene layer's ambiguity in outSources. Built in
-// every configuration: without CONJURE_WITH_RENDERER the entry answers -NOT_SUPPORTED itself. No configuration
+// override flags are all set and whose padding bytes are 0, with each group's source and the scene layer's
+// ambiguity in outSources. The anti-aliasing group is the project and scene layers' value, the one the extraction
+// hands the renderer: the renderer's run-time override (rendering_set_anti_aliasing below) is not a layer of it, so
+// while one is set the picture renders the override instead. Built in every
+// configuration: without CONJURE_WITH_RENDERER the entry answers -NOT_SUPPORTED itself. No configuration
 // compiles that branch today: CONJURE_WITH_RENDERER OFF also drops rhi, and with it the engine and the bindings
 // (engine/src/rhi/CMakeLists.txt, engine/src/engine/CMakeLists.txt).
 //
-// rendering_* (wave 3 anti-aliasing 3.6, decision 14): the renderer's anti-aliasing, which is renderer state, one
-// value for every view (renderer::set_anti_aliasing), not a scene layer. Without a renderer instance (rendering
-// disabled, or a build without the renderer) the entries still answer: supported_msaa_sample_counts gives 1 (one
-// sample is all there is, which is no failure), get the defaults (engine::anti_aliasing_config, the values the
-// renderer starts with when the project names none) and set validates its value and succeeds with no effect.
+// rendering_* (wave 3 anti-aliasing 3.6, decision 14, 2.5): the renderer's anti-aliasing, one value for every view.
+// get reads the value in effect (renderer::anti_aliasing: the override while one is set, else the scene's group of
+// the last frame, project.json rendering.defaults.anti_aliasing before the first); set makes its value the override
+// (renderer::set_anti_aliasing), which outlives scene changes and has no clear entry. Without a renderer
+// instance (rendering disabled, or a build without the renderer) the entries still answer:
+// supported_msaa_sample_counts gives 1 (one sample is all there is, which is no failure), get the engine defaults
+// (anti_aliasing_settings' initialisers, DEFAULT_* below) and set validates its value and succeeds with no effect.
 
 using namespace conjure;
 using namespace conjure::bindings;
@@ -50,9 +54,9 @@ namespace {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     constexpr std::string_view CAMERA = "camera";
 
-    // The outSources layout (render-settings design 3.5): two bits of render_settings_source per group from bit 0
-    // in render_settings_group order, the postProcessDisabled flag at bit 8 and one ambiguity bit per group from
-    // bit 9. Bits 6-7 and 12 stay reserved for the anti-aliasing group.
+    // The outSources layout (render-settings design 3.5, anti-aliasing design 2.5): two bits of render_settings_source
+    // per group from bit 0 in render_settings_group order (the anti-aliasing group's at bits 6-7), the
+    // postProcessDisabled flag at bit 8 and one ambiguity bit per group from bit 9 (the anti-aliasing group's at 12).
     constexpr u32 SOURCE_BITS = 2;
     constexpr u32 POST_PROCESS_DISABLED_BIT = 1u << 8;
     constexpr u32 FIRST_AMBIGUOUS_BIT = 9;
@@ -127,7 +131,30 @@ namespace {
         }
         return bits;
     }
+
+    /// <summary>
+    /// Copies every reflected field of the struct at 'source' to 'target', nested structs field by field, and leaves
+    /// the padding bytes between and after the fields as 'target' holds them. The image handed to C# is zeroed first,
+    /// so its padding, which the mirrors spell as Pad fields to leave 0, is 0 whatever padding the copies of the
+    /// groups carried along (a struct assignment may copy it).
+    /// </summary>
+    void copy_reflected_fields(const core::reflect::type_info &info, const u8 *source, u8 *target) noexcept {
+        for (const core::reflect::field_info &field : info.fields) {
+            if (field.kind == core::reflect::field_kind::STRUCT && field.structType != nullptr) {
+                copy_reflected_fields(*field.structType, source + field.offset, target + field.offset);
+                continue;
+            }
+            std::memcpy(target + field.offset, source + field.offset, field.size);
+        }
+    }
 #endif
+
+    // The values of conjure_anti_aliasing (0 none, 1 FXAA) and the engine defaults the entries answer without a
+    // renderer: anti_aliasing_settings' initialisers, checked against them where the renderer header is included.
+    constexpr u8 POST_FXAA = 1;
+    constexpr u32 DEFAULT_MSAA_SAMPLE_COUNT = 1;
+    constexpr u8 DEFAULT_POST = 0;
+    constexpr f32 DEFAULT_FXAA_SUBPIXEL = 0.75f;
 
     /// <summary>
     /// The record of an anti-aliasing value, its padding zero.
@@ -149,7 +176,7 @@ namespace {
         if (count != 1 && count != 2 && count != 4 && count != 8) {
             return "msaa_sample_count must be 1, 2, 4 or 8";
         }
-        if (value.post > static_cast<u8>(engine::post_anti_aliasing_choice::FXAA)) {
+        if (value.post > POST_FXAA) {
             return "post must be 0 (none) or 1 (FXAA)";
         }
         // The negated range test also refuses NaN; an infinity is outside it.
@@ -160,13 +187,13 @@ namespace {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-    // Without a renderer the defaults come from the engine's mirror of the setting: both must start from one value.
+    // Without a renderer the entries answer the renderer's own defaults and refuse what its enum lacks.
     static_assert(
-      renderer::anti_aliasing_settings{}.msaaSampleCount == engine::anti_aliasing_config{}.msaa
-        && static_cast<u8>(renderer::anti_aliasing_settings{}.post)
-             == static_cast<u8>(engine::anti_aliasing_config{}.post)
-        && renderer::anti_aliasing_settings{}.fxaaSubpixel == engine::anti_aliasing_config{}.fxaaSubpixel,
-      "renderer::anti_aliasing_settings and engine::anti_aliasing_config have the same defaults"
+      renderer::anti_aliasing_settings{}.msaaSampleCount == DEFAULT_MSAA_SAMPLE_COUNT
+        && static_cast<u8>(renderer::anti_aliasing_settings{}.post) == DEFAULT_POST
+        && renderer::anti_aliasing_settings{}.fxaaSubpixel == DEFAULT_FXAA_SUBPIXEL
+        && static_cast<u8>(renderer::post_anti_aliasing::FXAA) == POST_FXAA,
+      "the record's defaults and post values are renderer::anti_aliasing_settings'"
     );
     static_assert(
       sizeof(renderer::anti_aliasing_settings) == sizeof(conjure_anti_aliasing)
@@ -241,10 +268,13 @@ int32_t conjure::bindings::entries::render_resolve_settings(
     image.overridePostProcess = true;
     image.overrideShadows = true;
     image.overrideSsao = true;
+    image.overrideAntiAliasing = true;
     image.postProcess = resolved.settings.postProcess;
     image.shadows = resolved.settings.shadows;
     image.ssao = resolved.settings.ssao;
-    std::memcpy(outSettings, &image, IMAGE_SIZE);
+    image.antiAliasing = resolved.settings.antiAliasing;
+    std::memset(outSettings, 0, IMAGE_SIZE);
+    copy_reflected_fields(*info, reinterpret_cast<const u8 *>(&image), static_cast<u8 *>(outSettings));
     *outSources = encode_sources(resolved);
     return 0;
 #else
@@ -271,8 +301,7 @@ int32_t conjure::bindings::entries::rendering_get_anti_aliasing(conjure_anti_ali
         return 0;
     }
 #endif
-    const engine::anti_aliasing_config defaults = {};
-    *out = anti_aliasing_record(defaults.msaa, static_cast<u8>(defaults.post), defaults.fxaaSubpixel);
+    *out = anti_aliasing_record(DEFAULT_MSAA_SAMPLE_COUNT, DEFAULT_POST, DEFAULT_FXAA_SUBPIXEL);
     return 0;
 }
 
