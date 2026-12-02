@@ -1,0 +1,15 @@
+{
+  "setup": [],
+  "request": {
+    "cmd": "view.set_debug_view",
+    "args": {
+      "mode": "ambient_occlusion"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "result": {
+      "mode": "ambient_occlusion"
+    }
+  }
+}

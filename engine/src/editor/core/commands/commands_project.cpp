@@ -13,6 +13,11 @@
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/engine/engine_context.h"
+    #include "conjure/renderer/render_settings.h"
+#endif
+
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -331,6 +336,59 @@ namespace conjure::editor::support {
             return outcome;
         }
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        /// <summary>
+        /// A project's rendering.defaults as a document: null when the key is absent or null (both mean engine
+        /// defaults), so the two spellings compare equal.
+        /// </summary>
+        [[nodiscard]] core::json::document render_defaults_of(const engine::project &project) {
+            return core::json::document::from_value(project.description().renderingSection.root()["defaults"]);
+        }
+
+        /// <summary>
+        /// What project.set_settings pushes to the live rendering defaults after it saved: nothing when the edit leaves
+        /// rendering.defaults as it was, otherwise the settings the new value reads to.
+        /// </summary>
+        struct render_defaults_change {
+            bool changed = false;
+            renderer::render_settings settings = {};
+        };
+
+        /// <summary>
+        /// Checks the rendering.defaults of a parsed project.set_settings result against the project's current ones,
+        /// before anything is replaced or saved (render-settings design 2.4). Unchanged defaults are not looked at, so
+        /// an edit elsewhere in the file never fails on a problem the editor loaded leniently. Changed defaults must
+        /// pass the strict check (INVALID_ARGS with its message: the slash path and the reason), with one exception:
+        /// a replace (the inverse an undo applies) that puts back exactly the defaults the project was opened with is
+        /// read leniently, because that is the only invalid value an inverse can legitimately carry: every later save
+        /// of the defaults passed this check. Only called while engine_context::renderDefaults is published; a build
+        /// without the renderer checks nothing.
+        /// </summary>
+        [[nodiscard]] core::result<render_defaults_change> check_render_defaults(
+          const editor_context &context,
+          const engine::project &current,
+          const engine::project &parsed,
+          bool replace
+        ) {
+            render_defaults_change change = {};
+            const core::json::document next = render_defaults_of(parsed);
+            if (next == render_defaults_of(current)) {
+                return change;
+            }
+            change.changed = true;
+            if (replace && next == context.opened_render_defaults()) {
+                change.settings = renderer::read_render_settings(next.root()).settings;
+                return change;
+            }
+            core::result<renderer::render_settings> strict = renderer::render_settings_from_json(next.root());
+            if (!strict.has_value()) {
+                return core::make_error(protocol_error_code::INVALID_ARGS, strict.get_error().message());
+            }
+            change.settings = strict.value();
+            return change;
+        }
+#endif
+
         core::result<command_outcome> project_set_settings(command_invocation &invocation) {
             editor_context &context = invocation.context;
             engine::project *project = context.project();
@@ -348,11 +406,31 @@ namespace conjure::editor::support {
             if (!parsed.has_value()) {
                 return core::make_error(protocol_error_code::INVALID_ARGS, parsed.get_error().message());
             }
-            *project = std::move(parsed).value();
-            const core::result<void> saved = project->save();
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            // Checked against the project as it still is and from the parsed project, which has already moved a
+            // legacy rendering.anti_aliasing into rendering.defaults; a refusal leaves the project and its file alone.
+            renderer::render_defaults *liveDefaults = context.engine_context().renderDefaults;
+            render_defaults_change renderChange = {};
+            if (liveDefaults != nullptr) {
+                CONJURE_TRY_ASSIGN(renderChange, check_render_defaults(context, *project, parsed.value(), replace));
+            }
+#endif
+            // Saved before it replaces the editor's copy: a project.json that cannot be opened for writing leaves the
+            // copy, the file and the live rendering defaults as they were. A write that fails part way may leave the
+            // file short, but the copy and the live defaults still hold the last good settings, so project.save can
+            // write them again.
+            engine::project edited = std::move(parsed).value();
+            const core::result<void> saved = edited.save();
             if (!saved.has_value()) {
                 return io_error(std::format("cannot write project.json: {}", saved.get_error().message()));
             }
+            *project = std::move(edited);
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            // The next frame's extraction reads the new defaults, so the picture follows the edit and its undo.
+            if (liveDefaults != nullptr && renderChange.changed) {
+                liveDefaults->set(renderChange.settings);
+            }
+#endif
             command_outcome outcome = {};
             outcome.label = "Project settings";
             outcome.result = describe_project(*project);
@@ -648,7 +726,12 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "project.set_settings",
-            "Merges members into project.json (startup_scene, window, time, ...) and saves it.",
+            "Merges members into project.json (startup_scene, window, time, ...) as a JSON merge patch and saves it; "
+            "replace puts the whole document in place of the file's. A null leaf removes the key; under "
+            "rendering.defaults that means the engine default. With the renderer, a changed rendering.defaults is "
+            "checked strictly (INVALID_ARGS naming its slash path, nothing saved) and applies live from the next "
+            "frame, except that a replace putting back the rendering.defaults the project was opened with (an undo) "
+            "is read leniently; a build without the renderer saves rendering.defaults unchecked.",
             R"({"type":"object","properties":{"settings":{"type":"object","additionalProperties":true},)"
             R"("replace":{"type":"boolean"}},"required":["settings"]})",
             ANY_OBJECT_SCHEMA.data(),

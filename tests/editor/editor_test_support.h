@@ -486,8 +486,10 @@ namespace editor_test {
     /// <summary>
     /// One fixture of tests/editor/data/commands/<name>.json:
     /// { "setup": [{"cmd","args"}...], "request": {"cmd","args"}, "expect": {"ok": bool, "result": {subset},
-    ///   "error": {"code"}} , "expectAnyOf": [expect...], "roundTrip": bool, "expectChange": bool,
-    ///   "editor": {"withScene": bool} }
+    ///   "error": {"code", "messageContains"}}, "expectAnyOf": [expect...], "expectWithoutRenderer": {expect},
+    ///   "roundTrip": bool, "expectChange": bool, "editor": {"withScene": bool} }
+    /// "messageContains" is a substring of the error message; "expectWithoutRenderer" replaces "expect" and
+    /// "expectAnyOf" in a build without the renderer.
     /// ${project} expands in the arguments and in the expected result; the subset is matched with json_contains.
     /// An undoable command must change the snapshot unless "expectChange" is false (then a "_comment" says why
     /// its effect lies outside the snapshot).

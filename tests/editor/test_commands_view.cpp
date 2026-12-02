@@ -202,4 +202,43 @@ TEST_SUITE("editor/commands_view") {
           protocol_error_code::NOT_AVAILABLE);
         CHECK(editor.context().debug_draw().gizmos);
     }
+
+    TEST_CASE("view.set_debug_view - sets the editor's shading mode and view.debug_view reports it") {
+        editor_test::headless_editor editor = {};
+        editor_context &context = editor.context();
+        CHECK(editor.ok("view.debug_view").root()["mode"].as_string() == "lit");
+        const usize undoBefore = context.undo().size();
+        const core::json::document occlusion =
+          editor.ok("view.set_debug_view", core::json::object({{"mode", "ambient_occlusion"}}));
+        CHECK(occlusion.root()["mode"].as_string() == "ambient_occlusion");
+        CHECK(context.current_shading_mode() == editor_context::shading_mode::AMBIENT_OCCLUSION);
+        CHECK(editor.ok("view.debug_view").root()["mode"].as_string() == "ambient_occlusion");
+        // Editor state like the view mode: no history entry, and the view mode is left alone.
+        CHECK(context.undo().size() == undoBefore);
+        CHECK(context.current_view_mode() == editor_context::view_mode::THREE_D);
+        // Setting the mode it already has is no error.
+        (void) editor.ok("view.set_debug_view", core::json::object({{"mode", "ambient_occlusion"}}));
+        CHECK(context.current_shading_mode() == editor_context::shading_mode::AMBIENT_OCCLUSION);
+        (void) editor.ok("view.set_debug_view", core::json::object({{"mode", "lit"}}));
+        CHECK(context.current_shading_mode() == editor_context::shading_mode::LIT);
+        CHECK(editor.ok("view.debug_view").root()["mode"].as_string() == "lit");
+    }
+
+    TEST_CASE("view.set_debug_view - an unknown mode is INVALID_ARGS") {
+        editor_test::headless_editor editor = {};
+        editor_context &context = editor.context();
+        (void) editor.ok("view.set_debug_view", core::json::object({{"mode", "ambient_occlusion"}}));
+        for (const std::string_view mode : {"wireframe", "", "LIT", "Ambient_Occlusion"}) {
+            CAPTURE(mode);
+            CHECK(
+              editor.fail("view.set_debug_view", core::json::object({{"mode", mode}})) ==
+              protocol_error_code::INVALID_ARGS
+            );
+            CHECK(context.current_shading_mode() == editor_context::shading_mode::AMBIENT_OCCLUSION);
+        }
+        CHECK(editor.fail("view.set_debug_view") == protocol_error_code::INVALID_ARGS);
+        const core::json::document number = core::json::object({{"mode", 1}});
+        CHECK(editor.fail("view.set_debug_view", number) == protocol_error_code::INVALID_ARGS);
+        CHECK(context.current_shading_mode() == editor_context::shading_mode::AMBIENT_OCCLUSION);
+    }
 }

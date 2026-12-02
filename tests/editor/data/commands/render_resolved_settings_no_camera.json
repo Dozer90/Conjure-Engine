@@ -1,0 +1,22 @@
+{
+  "_comment": "camera \"game\" in a scene without a camera. A build without the renderer answers NOT_AVAILABLE.",
+  "setup": [],
+  "request": {
+    "cmd": "render.resolved_settings",
+    "args": {
+      "camera": "game"
+    }
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "COMPONENT_NOT_FOUND"
+    }
+  },
+  "expectWithoutRenderer": {
+    "ok": false,
+    "error": {
+      "code": "NOT_AVAILABLE"
+    }
+  }
+}

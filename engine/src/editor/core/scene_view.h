@@ -7,6 +7,7 @@
 #include "conjure/ecs/entity.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/editor/editor_context.h"
     #include "conjure/renderer/gpu_ids.h"
     #include "conjure/renderer/render_scene.h"
 #endif
@@ -35,6 +36,7 @@ namespace conjure::editor {
     class editor_camera;
     class editor_context;
     class screenshot_backend;
+    struct screenshot_request;
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
 
@@ -59,6 +61,13 @@ namespace conjure::editor {
     );
 
     /// <summary>
+    /// Applies a shading mode to a view: AMBIENT_OCCLUSION sets debugMode AMBIENT_OCCLUSION and adds SKIP_SHADOWS, so
+    /// the view states what it gets (the renderer draws a view in a debug mode without shadows and leaves it out of
+    /// the shadow casters whatever its flags say); LIT leaves the view as it was.
+    /// </summary>
+    void apply_debug_view(renderer::render_view &view, editor_context::shading_mode mode) noexcept;
+
+    /// <summary>
     /// A camera resolve_camera chose: its view, and the entity carrying it (the null entity for "editor").
     /// </summary>
     struct resolved_camera {
@@ -72,9 +81,11 @@ namespace conjure::editor {
     /// The camera a screenshot's camera names, its view into 'target': "editor" is the editor camera (as the Scene
     /// panel shows it), "game" the scene camera the engine would show first (the main camera of the highest
     /// priority; any camera when none is main; what the Game panel shows) and anything else the guid of an entity
-    /// with a camera. A scene camera's view is the one the runtime presents: the camera's own settings and the
-    /// debug lines the game draws (DRAW_DEBUG). SCENE_NOT_OPEN without a scene, COMPONENT_NOT_FOUND when "game"
-    /// finds no camera or the entity has none, ENTITY_NOT_FOUND for a guid that names no live entity.
+    /// with a camera. A scene camera's view is the one the runtime presents: the camera's own settings, the groups
+    /// its entity's post_process component overrides (renderer::make_camera_view) and the debug lines the game draws
+    /// (DRAW_DEBUG). The editor camera's view carries no override: the Scene panel never applies a game camera's.
+    /// SCENE_NOT_OPEN without a scene, COMPONENT_NOT_FOUND when "game" finds no camera or the entity has none,
+    /// ENTITY_NOT_FOUND for a guid that names no live entity.
     /// </summary>
     [[nodiscard]] core::result<resolved_camera> resolve_camera(
       editor_context &context,
@@ -97,6 +108,17 @@ namespace conjure::editor {
     [[nodiscard]] core::result<renderer::render_view> resolve_camera_view(
       editor_context &context,
       std::string_view camera,
+      renderer::render_target_id target
+    );
+
+    /// <summary>
+    /// The view a screenshot request draws into 'target': resolve_camera_view of its camera with its debugView applied
+    /// (apply_debug_view; a debugView parse_shading_mode does not know counts as "lit"), for every camera. The
+    /// renderer screenshot backend builds every view it submits with it; errors as resolve_camera_view's.
+    /// </summary>
+    [[nodiscard]] core::result<renderer::render_view> screenshot_view(
+      editor_context &context,
+      const screenshot_request &request,
       renderer::render_target_id target
     );
 
@@ -176,8 +198,9 @@ namespace conjure::editor {
 
     /// <summary>
     /// The screenshot backend over a renderer: a scene_view of the requested size through the requested
-    /// camera, read back with renderer::read_back. screenshot_service::create_renderer_backend returns it on a
-    /// real device only; the null device reads back zeros, which is of use to tests and to nobody else.
+    /// camera in the requested shading (screenshot_view), read back with renderer::read_back.
+    /// screenshot_service::create_renderer_backend returns it on a real device only; the null device reads back
+    /// zeros, which is of use to tests and to nobody else.
     /// </summary>
     [[nodiscard]] std::unique_ptr<screenshot_backend> make_renderer_screenshot_backend(
       editor_context &context,

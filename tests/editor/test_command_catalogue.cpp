@@ -34,6 +34,7 @@ namespace {
         bool ok = true;
         core::json::document result = core::json::document::object();
         std::string errorCode = "";
+        std::string errorMessagePart = "";      // "error": {"messageContains"}, "" matches any message
     };
 
     core::json::document expanded_args(const core::json::value &args, const std::filesystem::path &projectRoot) {
@@ -56,6 +57,7 @@ namespace {
         }
         if (value.contains("error")) {
             expected.errorCode = std::string(value["error"]["code"].as_string());
+            expected.errorMessagePart = std::string(value["error"]["messageContains"].as_string());
         }
         return expected;
     }
@@ -87,7 +89,29 @@ namespace {
             );
             return false;
         }
+        if (response.errorMessage.find(expected.errorMessagePart) == std::string::npos) {
+            why = std::format(
+              "expected an error message containing '{}' but got '{}'",
+              expected.errorMessagePart,
+              response.errorMessage
+            );
+            return false;
+        }
         return true;
+    }
+
+    /// <summary>
+    /// The key of a fixture's expectation in this build: "expectWithoutRenderer" (a single expectation) replaces
+    /// "expect" and "expectAnyOf" in a build without the renderer when the fixture has it, so a renderer build is
+    /// held to the renderer's answer alone.
+    /// </summary>
+    [[nodiscard]] bool use_expectation_without_renderer(const core::json::value &root) {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        (void) root;
+        return false;
+#else
+        return root.contains("expectWithoutRenderer");
+#endif
     }
 
     /// <summary>
@@ -109,16 +133,18 @@ namespace {
 
     /// <summary>
     /// The state the editor shares between its clients besides the scene and the project files, as text: the
-    /// selection, the camera and view mode, the play state, the scene revision and the size of the history.
+    /// selection, the camera, the view mode and shading, the play state, the scene revision and the size of the
+    /// history.
     /// </summary>
     std::string shared_state(editor_test::headless_editor &editor) {
         editor_context &context = editor.context();
         std::string text = std::format(
-          "play {} revision {} undo {} view {} camera {} selection",
+          "play {} revision {} undo {} view {} shading {} camera {} selection",
           to_string(context.play().state()),
           context.revision(),
           context.undo().size(),
           context.current_view_mode() == editor_context::view_mode::TWO_D ? "2d" : "3d",
+          to_string(context.current_shading_mode()),
           context.camera().to_json().to_string()
         );
         for (const core::uuid &guid : context.selection().guids()) {
@@ -204,7 +230,10 @@ namespace {
 
         std::string why = "";
         bool matched = false;
-        if (root.contains("expectAnyOf")) {
+        if (use_expectation_without_renderer(root)) {
+            matched =
+              matches(response, parse_expectation(root["expectWithoutRenderer"], editor.project_directory()), why);
+        } else if (root.contains("expectAnyOf")) {
             for (const core::json::value candidate : root["expectAnyOf"]) {
                 std::string ignored = "";
                 if (matches(response, parse_expectation(candidate, editor.project_directory()), ignored)) {
@@ -250,6 +279,34 @@ namespace {
           before == undoneAgain,
           std::format("second undo: {}", editor_test::describe_difference(before, undoneAgain))
         );
+    }
+
+    /// <summary>
+    /// A fixture whose command fails with a message that names its type ("unknown component type 'no_such_type'"),
+    /// expecting that error with a message containing 'messagePart'.
+    /// </summary>
+    editor_test::command_fixture unknown_type_fixture(std::string_view messagePart) {
+        constexpr std::string_view GUID = "6b2d8f4c-3e5a-5d7b-9caf-1a2b3c4d5e6f";
+        editor_test::command_fixture fixture = {};
+        fixture.name = "unknown_type";
+        fixture.document = core::json::object({
+          {"setup",
+           core::json::array({core::json::object({
+             {"cmd", "entity.create"},
+             {"args", core::json::object({{"name", "Typed"}, {"guid", GUID}})},
+           })})},
+          {"request",
+           core::json::object({
+             {"cmd", "component.add"},
+             {"args", core::json::object({{"entity", GUID}, {"type", "no_such_type"}})},
+           })},
+          {"expect",
+           core::json::object({
+             {"ok", false},
+             {"error", core::json::object({{"code", "TYPE_NOT_FOUND"}, {"messageContains", messagePart}})},
+           })},
+        });
+        return fixture;
     }
 
     /// <summary>
@@ -304,9 +361,9 @@ TEST_SUITE("editor/command_catalogue") {
             "editor.state", "editor.wait_frames", "entity.bounds", "entity.find", "entity.get", "history.list",
             "module.list", "physics.overlap_sphere", "physics.raycast", "play.state", "profiler.frame_stats",
             "project.info", "project.list_scenes", "project.trust_state", "reflection.asset_types",
-            "reflection.components", "reflection.type", "scene.get_hierarchy", "scene.info", "scene.query",
-            "script.list", "script.read", "selection.get", "session.hello", "session.ping", "session.subscribe",
-            "view.get_camera", "view.mode", "view.pick",
+            "reflection.components", "reflection.type", "render.resolved_settings", "scene.get_hierarchy",
+            "scene.info", "scene.query", "script.list", "script.read", "selection.get", "session.hello",
+            "session.ping", "session.subscribe", "view.debug_view", "view.get_camera", "view.mode", "view.pick",
         };
         command_registry registry = {};
         register_builtin_commands(registry);
@@ -363,7 +420,7 @@ TEST_SUITE("editor/command_catalogue") {
             CHECK(response.errorMessage.find(descriptor->name) != std::string::npos);
             ++refused;
         }
-        CHECK(allowed == 35);
+        CHECK(allowed == 37);
         CHECK(refused == editor.context().registry().size() - allowed);
 
         // Nothing happened: editor.quit, play.start, scene.close, entity.destroy_many and the rest never ran.
@@ -452,5 +509,17 @@ TEST_SUITE("editor/command_catalogue") {
       "regression - F703 run_fixture fails an undoable fixture whose command changes nothing" * doctest::should_fail()
     ) {
         run_fixture(no_op_fixture(true));
+    }
+
+    // The two cases below prove run_fixture matches an error's messageContains: the same fixture passes with a part of
+    // the real message, so the only failure left with another text is the message check itself.
+    TEST_CASE("command_catalogue - run_fixture passes an error whose message contains messageContains") {
+        run_fixture(unknown_type_fixture("no_such_type"));
+    }
+
+    TEST_CASE(
+      "command_catalogue - run_fixture fails an error whose message lacks messageContains" * doctest::should_fail()
+    ) {
+        run_fixture(unknown_type_fixture("a text no message holds"));
     }
 }

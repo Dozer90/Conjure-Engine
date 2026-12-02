@@ -25,7 +25,7 @@ namespace conjure::editor::access {
             std::string_view name = "";
         };
 
-        constexpr std::array<alias_entry, 22> ALIASES = {
+        constexpr std::array<alias_entry, 24> ALIASES = {
             alias_entry{"transform", "conjure.scene.local_transform"},
             alias_entry{"local_transform", "conjure.scene.local_transform"},
             alias_entry{"name", "conjure.scene.name"},
@@ -41,6 +41,8 @@ namespace conjure::editor::access {
             alias_entry{"camera", "conjure.renderer.camera"},
             alias_entry{"light", "conjure.renderer.light"},
             alias_entry{"environment", "conjure.renderer.environment"},
+            alias_entry{"render_settings", "conjure.renderer.render_settings"},
+            alias_entry{"post_process", "conjure.renderer.post_process"},
             alias_entry{"rigid_body", "conjure.physics.rigid_body"},
             alias_entry{"box_collider", "conjure.physics.box_collider"},
             alias_entry{"sphere_collider", "conjure.physics.sphere_collider"},

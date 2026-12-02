@@ -129,7 +129,14 @@ namespace conjure::editor::support {
             );
             const core::json::value given = invocation.args["value"];
             const core::json::document empty = core::json::document::object();
-            const core::json::value value = given.is_object() ? given : empty.root();
+            // A rendering-settings component that comes without a value (absent, null or not an object) starts as the
+            // settings in effect, so adding it never changes the picture; an object, even {}, is taken as given.
+            std::optional<core::json::document> seeded = std::nullopt;
+            if (!given.is_object()) {
+                seeded = seed_render_settings_value(context, access::component_name(context.components(), id));
+            }
+            const core::json::document &fallback = seeded.has_value() ? *seeded : empty;
+            const core::json::value value = given.is_object() ? given : fallback.root();
             CONJURE_TRY_ASSIGN(const core::json::document written, with_entity_refs(invocation, value));
             CONJURE_TRY(access::add_component(
               scene,
@@ -326,9 +333,16 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "component.add",
-            "Adds a component (by registered name or alias) with an optional initial value.",
+            "Adds a component (by registered name or alias) with an optional initial value. Without one (absent or "
+            "null) the component has its defaults, except render_settings, which starts as the scene-level rendering "
+            "settings in effect (all four groups) with priority 0, and post_process, which starts with the "
+            "post-process and SSAO groups in effect; every override flag is false, so adding either never changes "
+            "the picture. Only component.add seeds, and only while the engine has published its rendering defaults "
+            "(otherwise both have their type's defaults too); a component entity.create adds without a value has its "
+            "type's defaults.",
             std::format(
-              R"({{"type":"object","properties":{{"entity":{},"type":{{"type":"string"}},"value":{{"type":"object",)"
+              R"({{"type":"object","properties":{{"entity":{},"type":{{"type":"string"}},)"
+              R"("value":{{"type":["object","null"],)"
               R"("additionalProperties":true}},"entityRefs":{}}},)"
               R"("required":["entity","type"]}})",
               entityRef,

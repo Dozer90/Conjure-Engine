@@ -1,0 +1,17 @@
+{
+  "_comment": "A debugView that is neither lit nor ambient_occlusion is refused before the device is checked.",
+  "setup": [],
+  "request": {
+    "cmd": "view.screenshot",
+    "args": {
+      "path": "${project}/shot.png",
+      "debugView": "normals"
+    }
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "INVALID_ARGS"
+    }
+  }
+}

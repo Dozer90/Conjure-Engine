@@ -25,15 +25,22 @@
     #include "renderer_test_support.h"
 
     #include "conjure/core/image.h"
+    #include "conjure/core/string_id.h"
+    #include "conjure/ecs/world.h"
     #include "conjure/renderer/camera.h"
+    #include "conjure/renderer/components.h"
+    #include "conjure/renderer/render_settings.h"
     #include "conjure/renderer/render_scene.h"
     #include "conjure/renderer/render_target.h"
     #include "conjure/renderer/renderer.h"
+    #include "conjure/scene/components.h"
 #endif
 
+#include <array>
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 // editor/core/scene_view.h (docs/design/04_editor.md 3.8, 3.10; code sweep F104): the editor's own pictures of
@@ -83,6 +90,65 @@ namespace {
           })
         );
         return guid;
+    }
+
+    /// <summary>
+    /// A post_process component on an entity that overrides both of its groups with values unlike the defaults.
+    /// </summary>
+    void add_overrides(editor_test::headless_editor &editor, std::string_view guid) {
+        (void) editor.ok(
+          "component.add",
+          core::json::object({
+            {"entity", guid},
+            {"type", "post_process"},
+            {"value", core::json::object({
+               {"overridePostProcess", true},
+               {"overrideSsao", true},
+               {"postProcess", core::json::object({{"bloomIntensity", 0.3}, {"tonemap", "AGX"}})},
+               {"ssao", core::json::object({{"radius", 2.5}})},
+             })},
+          })
+        );
+    }
+
+    /// <summary>
+    /// The view renderer_subsystem::extract builds for a scene camera entity: renderer::make_camera_view over the
+    /// entity's camera, render transform and post_process component (when it has one), with DRAW_DEBUG.
+    /// </summary>
+    [[nodiscard]] renderer::render_view extracted_view(
+      editor_test::headless_editor &editor,
+      std::string_view guid,
+      renderer::render_target_id target
+    ) {
+        const ecs::entity entity = editor.scene().find_guid(core::uuid::parse(guid).value());
+        REQUIRE_FALSE(entity.is_null());
+        // Not const: the transform is read with get<const ...>, which leaves its column unstamped.
+        ecs::world &world = editor.scene().world();
+        const ecs::component_registry &components = editor.context().components();
+        const ecs::component_id cameraId = components.find(core::string_id(renderer::CAMERA_COMPONENT_TYPE_NAME));
+        const ecs::component_id overridesId =
+          components.find(core::string_id(renderer::POST_PROCESS_COMPONENT_TYPE_NAME));
+        REQUIRE(world.has_raw(entity, cameraId));
+        const auto *camera = static_cast<const renderer::camera_component *>(world.get_raw(entity, cameraId));
+        const auto *overrides = world.has_raw(entity, overridesId)
+          ? static_cast<const renderer::post_process_component *>(world.get_raw(entity, overridesId))
+          : nullptr;
+        const scene::render_world_transform *transform = world.get<const scene::render_world_transform>(entity);
+        REQUIRE(transform != nullptr);
+        renderer::render_view view = renderer::make_camera_view(*camera, transform->matrix, target, overrides);
+        view.flags |= renderer::view_flags::DRAW_DEBUG;
+        return view;
+    }
+
+    /// <summary>
+    /// The settings and flags of two views agree: what the camera layer and the shading put into a view.
+    /// </summary>
+    void check_same_settings(const renderer::render_view &actual, const renderer::render_view &expected) {
+        CHECK(actual.settingsOverride == expected.settingsOverride);
+        CHECK(actual.postProcess == expected.postProcess);
+        CHECK(actual.ssao == expected.ssao);
+        CHECK(actual.flags == expected.flags);
+        CHECK(actual.debugMode == expected.debugMode);
     }
 }
 
@@ -236,6 +302,127 @@ TEST_SUITE("editor/scene_view") {
         );
     }
 
+    TEST_CASE("apply_debug_view - ambient occlusion sets debugMode and SKIP_SHADOWS, lit leaves the view as it was") {
+        editor_camera camera = {};
+        const renderer::render_target_id target = renderer::render_target_id::from_u64(0x0000000100000001ull);
+        for (const bool postProcess : {true, false}) {
+            CAPTURE(postProcess);
+            const renderer::render_view original = make_editor_camera_view(camera, target, postProcess);
+            renderer::render_view lit = original;
+            apply_debug_view(lit, editor_context::shading_mode::LIT);
+            check_same_settings(lit, original);
+            CHECK(lit.debugMode == renderer::view_debug_mode::NONE);
+
+            renderer::render_view occlusion = original;
+            apply_debug_view(occlusion, editor_context::shading_mode::AMBIENT_OCCLUSION);
+            CHECK(occlusion.debugMode == renderer::view_debug_mode::AMBIENT_OCCLUSION);
+            CHECK(occlusion.flags == (original.flags | renderer::view_flags::SKIP_SHADOWS));
+            // Nothing else changes: the camera, the target and the settings stay the view's.
+            CHECK(occlusion.target == original.target);
+            CONJURE_CHECK_APPROX(occlusion.viewFromWorld, original.viewFromWorld);
+            CHECK(occlusion.settingsOverride == original.settingsOverride);
+            CHECK(occlusion.background == original.background);
+            // Applying it twice is the same as once.
+            renderer::render_view twice = occlusion;
+            apply_debug_view(twice, editor_context::shading_mode::AMBIENT_OCCLUSION);
+            check_same_settings(twice, occlusion);
+        }
+    }
+
+    TEST_CASE(
+      "resolve_camera_view - game and a guid carry the camera's post_process override, the editor camera none"
+    ) {
+        editor_test::headless_editor editor = {};
+        editor_context &context = editor.context();
+        const renderer::render_target_id target = renderer::render_target_id::from_u64(0x0000000100000001ull);
+        const std::string main = add_camera(
+          editor,
+          "Main",
+          core::json::object({{"isMain", true}, {"priority", 2}}),
+          math::vec3(0.0f, 1.0f, 5.0f)
+        );
+        add_overrides(editor, main);
+        const std::string bare = add_camera(
+          editor,
+          "Bare",
+          core::json::object({{"isMain", false}}),
+          math::vec3(3.0f, 0.0f, 0.0f)
+        );
+        editor.pump(2);
+
+        for (const std::string_view camera : {std::string_view("game"), std::string_view(main)}) {
+            CAPTURE(camera);
+            const core::result<renderer::render_view> view = resolve_camera_view(context, camera, target);
+            CONJURE_REQUIRE_OK(view);
+            CHECK(view.value().settingsOverride ==
+              (renderer::view_settings_override_flags::POST_PROCESS | renderer::view_settings_override_flags::SSAO));
+            CHECK(static_cast<f64>(view.value().postProcess.bloomIntensity) == doctest::Approx(0.3));
+            CHECK(view.value().postProcess.tonemap == renderer::tonemap_operator::AGX);
+            CHECK(static_cast<f64>(view.value().ssao.radius) == doctest::Approx(2.5));
+            // The view the runtime's extraction builds for the same camera, field by field.
+            check_same_settings(view.value(), extracted_view(editor, main, target));
+        }
+        // A camera without a post_process component overrides nothing.
+        const core::result<renderer::render_view> plain = resolve_camera_view(context, bare, target);
+        CONJURE_REQUIRE_OK(plain);
+        CHECK(plain.value().settingsOverride == renderer::view_settings_override_flags::NONE);
+        check_same_settings(plain.value(), extracted_view(editor, bare, target));
+        // The Scene panel never applies a game camera's override.
+        const core::result<renderer::render_view> editorView = resolve_camera_view(context, "editor", target);
+        CONJURE_REQUIRE_OK(editorView);
+        CHECK(editorView.value().settingsOverride == renderer::view_settings_override_flags::NONE);
+        CHECK(editorView.value().postProcess == renderer::post_process_settings{});
+    }
+
+    TEST_CASE("screenshot_view - debugView ambient_occlusion gives debugMode AMBIENT_OCCLUSION and SKIP_SHADOWS for "
+              "editor, game and a guid, and lit leaves the resolved view unchanged") {
+        editor_test::headless_editor editor = {};
+        editor_context &context = editor.context();
+        const renderer::render_target_id target = renderer::render_target_id::from_u64(0x0000000100000001ull);
+        screenshot_request request = {};
+        request.camera = "game";
+        CONJURE_CHECK_ERROR(screenshot_view(context, request, target), protocol_error_code::COMPONENT_NOT_FOUND);
+        const std::string main = add_camera(
+          editor,
+          "Main",
+          core::json::object({{"isMain", true}}),
+          math::vec3(0.0f, 0.0f, 4.0f)
+        );
+        add_overrides(editor, main);
+        editor.pump(2);
+        // The Scene panel's own shading does not reach a screenshot.
+        (void) editor.ok("view.set_debug_view", core::json::object({{"mode", "ambient_occlusion"}}));
+
+        const std::array<std::string_view, 3> cameras = {"editor", "game", main};
+        for (const std::string_view camera : cameras) {
+            CAPTURE(camera);
+            request.camera = std::string(camera);
+            const core::result<renderer::render_view> resolvedView = resolve_camera_view(context, camera, target);
+            CONJURE_REQUIRE_OK(resolvedView);
+
+            request.debugView = "lit";
+            const core::result<renderer::render_view> lit = screenshot_view(context, request, target);
+            CONJURE_REQUIRE_OK(lit);
+            check_same_settings(lit.value(), resolvedView.value());
+            CHECK(lit.value().debugMode == renderer::view_debug_mode::NONE);
+            CONJURE_CHECK_APPROX(lit.value().cameraPosition, resolvedView.value().cameraPosition);
+
+            request.debugView = "ambient_occlusion";
+            const core::result<renderer::render_view> occlusion = screenshot_view(context, request, target);
+            CONJURE_REQUIRE_OK(occlusion);
+            CHECK(occlusion.value().debugMode == renderer::view_debug_mode::AMBIENT_OCCLUSION);
+            CHECK(occlusion.value().flags == (resolvedView.value().flags | renderer::view_flags::SKIP_SHADOWS));
+            CHECK(occlusion.value().settingsOverride == resolvedView.value().settingsOverride);
+            CHECK(occlusion.value().target == target);
+
+            // A request parse_request would refuse cannot reach here; one built by hand reads as lit.
+            request.debugView = "normals";
+            const core::result<renderer::render_view> unknown = screenshot_view(context, request, target);
+            CONJURE_REQUIRE_OK(unknown);
+            check_same_settings(unknown.value(), resolvedView.value());
+        }
+    }
+
     TEST_CASE("resolve_camera - the view with the entity it chose, none for the editor camera, errors as the view's") {
         // The Scene view's camera frame names the game camera by its entity (the mockup's "Camera, orthographic 10
         // units"), so resolve_camera tells which entity "game" chose; resolve_camera_view is its view alone.
@@ -333,10 +520,15 @@ TEST_SUITE("editor/scene_view") {
           math::vec3(-7.0f, 0.0f, 0.0f)
         );
         const std::string main = add_camera(editor, "Main", core::json::object({{"priority", 1}}), math::vec3(0.0f));
+        // The chosen camera's post_process component is looked up too, still without an allocation.
+        add_overrides(editor, main);
         editor.pump(2);
         std::optional<resolved_camera> chosen = game_camera(context, target);
         CONJURE_CHECK_NO_ALLOCATIONS(chosen = game_camera(context, target));
         REQUIRE(chosen.has_value());
+        CHECK(chosen->view.settingsOverride ==
+          (renderer::view_settings_override_flags::POST_PROCESS | renderer::view_settings_override_flags::SSAO));
+        CHECK(static_cast<f64>(chosen->view.postProcess.bloomIntensity) == doctest::Approx(0.3));
         const core::result<resolved_camera> resolved = resolve_camera(context, "game", target);
         CONJURE_REQUIRE_OK(resolved);
         CHECK(chosen->entity == resolved.value().entity);

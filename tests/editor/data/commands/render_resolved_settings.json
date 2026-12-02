@@ -1,0 +1,52 @@
+{
+  "_comment": "No render_settings component and no camera: every group is the project's (engine defaults here). A build without the renderer answers NOT_AVAILABLE.",
+  "setup": [],
+  "request": {
+    "cmd": "render.resolved_settings",
+    "args": {}
+  },
+  "expect": {
+    "ok": true,
+    "result": {
+      "settings": {
+        "postProcess": {
+          "bloomIntensity": 0.04
+        },
+        "shadows": {
+          "enabled": true
+        },
+        "ssao": {
+          "radius": 1
+        },
+        "antiAliasing": {
+          "msaaSampleCount": 1
+        }
+      },
+      "sources": {
+        "postProcess": "project",
+        "shadows": "project",
+        "ssao": "project",
+        "antiAliasing": "project"
+      },
+      "sceneEntities": {
+        "postProcess": null,
+        "shadows": null,
+        "ssao": null,
+        "antiAliasing": null
+      },
+      "ambiguous": {
+        "postProcess": false,
+        "shadows": false,
+        "ssao": false,
+        "antiAliasing": false
+      },
+      "postProcessDisabled": false
+    }
+  },
+  "expectWithoutRenderer": {
+    "ok": false,
+    "error": {
+      "code": "NOT_AVAILABLE"
+    }
+  }
+}

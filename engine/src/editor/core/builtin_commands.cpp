@@ -21,6 +21,7 @@ namespace conjure::editor {
         support::register_play_commands(registry);
         support::register_input_commands(registry);
         support::register_view_commands(registry);
+        support::register_render_commands(registry);
         support::register_physics_commands(registry);
         support::register_selection_commands(registry);
         support::register_reflection_commands(registry);

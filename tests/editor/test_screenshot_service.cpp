@@ -27,6 +27,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -291,6 +292,42 @@ TEST_SUITE("editor/screenshot_service") {
         CONJURE_REQUIRE_OK(parsed);
         CHECK(parsed.value().camera == "game");
         CHECK(parsed.value().waitFrames == 5);
+    }
+
+    TEST_CASE("screenshot_service::parse_request - debugView defaults to lit, takes ambient_occlusion and refuses "
+              "anything else") {
+        const core::result<screenshot_request> plain =
+          screenshot_service::parse_request(core::json::object({{"path", "a.png"}}).root());
+        CONJURE_REQUIRE_OK(plain);
+        CHECK(plain.value().debugView == "lit");
+        for (const std::string_view mode : {"lit", "ambient_occlusion"}) {
+            CAPTURE(mode);
+            const core::result<screenshot_request> parsed =
+              screenshot_service::parse_request(core::json::object({{"path", "a.png"}, {"debugView", mode}}).root());
+            CONJURE_REQUIRE_OK(parsed);
+            CHECK(parsed.value().debugView == mode);
+        }
+        // The wire names exactly, as view.set_debug_view takes them; a non-string is no name.
+        for (const std::string_view mode : {"", "normals", "LIT", "Ambient_Occlusion", "ambient occlusion"}) {
+            CAPTURE(mode);
+            const core::result<screenshot_request> refused =
+              screenshot_service::parse_request(core::json::object({{"path", "a.png"}, {"debugView", mode}}).root());
+            CONJURE_CHECK_ERROR(refused, protocol_error_code::INVALID_ARGS);
+            if (!refused.has_value()) {
+                CHECK(refused.get_error().message() == R"(args.debugView: expected "lit" or "ambient_occlusion")");
+            }
+        }
+        CONJURE_CHECK_ERROR(
+          screenshot_service::parse_request(core::json::object({{"path", "a.png"}, {"debugView", 1}}).root()),
+          protocol_error_code::INVALID_ARGS
+        );
+        // The schema refuses it before the device is looked at, so a headless editor answers INVALID_ARGS too.
+        editor_test::headless_editor editor = {};
+        const core::json::document args = core::json::object({
+          {"path", (editor.project_directory() / "shot.png").generic_string()},
+          {"debugView", "normals"},
+        });
+        CHECK(editor.fail("view.screenshot", args) == protocol_error_code::INVALID_ARGS);
     }
 
     TEST_CASE("view.screenshot - a camera guid must name a live entity") {

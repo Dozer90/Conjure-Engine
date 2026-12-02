@@ -179,6 +179,17 @@ namespace conjure::editor {
             };
 
             /// <summary>
+            /// A shading mode, as view.set_debug_view and view.screenshot's debugView name it: the lit scene, or the
+            /// ambient-occlusion term alone as grey (white = unoccluded), for tuning SSAO. The editor keeps one for
+            /// the Scene panel (current_shading_mode, which only view.debug_view reads); a screenshot applies its own
+            /// (apply_debug_view).
+            /// </summary>
+            enum class shading_mode : u8 {
+                LIT = 0,
+                AMBIENT_OCCLUSION
+            };
+
+            /// <summary>
             /// What the Scene view draws besides the scene (view.debug_draw, the options strip's checkboxes): the
             /// colliders' shapes, each entity's bounds, the grid (on by default), and its gizmos (the transform gizmo
             /// and the game camera's frame; the selection outline shows either way). The editor's own overlays: the
@@ -198,6 +209,7 @@ namespace conjure::editor {
             project_trust *mTrust = nullptr;
             editor_ui_host *mUiHost = nullptr;                      // the attached UI layer's, cleared by rebind()
             std::optional<engine::project> mProject = std::nullopt;
+            core::json::document mOpenedRenderDefaults = {};        // see opened_render_defaults()
             std::optional<std::filesystem::path> mTrustPrompt = std::nullopt;   // the project the window asks about
             std::filesystem::path mUserConfigDirectory = {};        // empty when none could be resolved
             editor_user_settings mUserSettings = {};
@@ -228,6 +240,7 @@ namespace conjure::editor {
             std::string mLastScriptConfiguration = "Debug"; // of the last script.compile that succeeded
             debug_draw_flags mDebugDraw = {};
             view_mode mViewMode = view_mode::THREE_D;
+            shading_mode mShadingMode = shading_mode::LIT;
             f32 mViewportAspect = DEFAULT_VIEWPORT_ASPECT;
             u64 mRevision = 0;
             u64 mSceneGeneration = 0;                       // see scene_generation()
@@ -542,6 +555,19 @@ namespace conjure::editor {
             [[nodiscard]] engine::project *project() noexcept;
             [[nodiscard]] const engine::project *project() const noexcept;
 
+            /// <summary>
+            /// The project.json "rendering.defaults" the project held when the engine opened it (at startup and
+            /// after project.open's restart, which also clears the history), as the project parsed it (a legacy
+            /// rendering.anti_aliasing already moved in); a null document without a project or without the key. In a
+            /// build with the renderer, the one invalid value an undo of project.set_settings may legitimately put
+            /// back: every later save of the defaults passed the strict check. project.set_settings checks nothing
+            /// without the renderer or while engine_context::renderDefaults is null, so there a later save may hold
+            /// invalid values too.
+            /// </summary>
+            [[nodiscard]] const core::json::document &opened_render_defaults() const noexcept {
+                return mOpenedRenderDefaults;
+            }
+
             [[nodiscard]] bool has_scene() const noexcept {
                 return mSceneOpen;
             }
@@ -656,6 +682,22 @@ namespace conjure::editor {
 
             void set_view_mode(view_mode mode) noexcept {
                 mViewMode = mode;
+            }
+
+            /// <summary>
+            /// The shading mode set for the Scene panel; LIT until view.set_debug_view changes it. Kept across rebind,
+            /// as the view mode is. Only view.debug_view reads it: the Scene panel does not draw with it.
+            /// </summary>
+            [[nodiscard]] shading_mode current_shading_mode() const noexcept {
+                return mShadingMode;
+            }
+
+            /// <summary>
+            /// Sets the shading mode for the Scene panel (view.set_debug_view). Screenshots are not affected: each one
+            /// names its own.
+            /// </summary>
+            void set_shading_mode(shading_mode mode) noexcept {
+                mShadingMode = mode;
             }
 
             [[nodiscard]] debug_draw_flags &debug_draw() noexcept {
@@ -800,4 +842,17 @@ namespace conjure::editor {
             void bind_engine(engine::application &engine);
             void forward_log_events();
     };
+
+    /// <summary>
+    /// The wire name of a shading mode, as view.set_debug_view and view.screenshot's debugView spell it: "lit" or
+    /// "ambient_occlusion" ("lit" for a value outside the enum).
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string_view to_string(editor_context::shading_mode mode) noexcept;
+
+    /// <summary>
+    /// Parses a wire name ("lit" or "ambient_occlusion", exactly); nullopt for anything else.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::optional<editor_context::shading_mode> parse_shading_mode(
+      std::string_view text
+    ) noexcept;
 }

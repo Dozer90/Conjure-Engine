@@ -33,6 +33,8 @@ namespace conjure::editor {
         // The camera component's name, hashed at compile time: the Scene view asks for the game camera every frame, and
         // a name hashed at run time is interned, which allocates.
         constexpr core::string_id CAMERA_COMPONENT_ID(renderer::CAMERA_COMPONENT_TYPE_NAME);
+        // The camera layer of the rendering settings, hashed at compile time for the same reason.
+        constexpr core::string_id POST_PROCESS_COMPONENT_ID(renderer::POST_PROCESS_COMPONENT_TYPE_NAME);
 
         /// <summary>
         /// The entity's camera component, or nullptr. The renderer components are named in the ECS by the
@@ -50,15 +52,33 @@ namespace conjure::editor {
         }
 
         /// <summary>
-        /// A scene camera's view as the engine presents it at run time: renderer::make_camera_view, plus the debug
-        /// lines the game draws (renderer_subsystem::extract adds DRAW_DEBUG to every camera it presents).
+        /// The post_process component of a camera's entity (the camera layer of the rendering settings), or nullptr
+        /// when it has none or the type is not registered ('id' invalid). Allocates nothing: the game camera is
+        /// asked for every frame.
+        /// </summary>
+        const renderer::post_process_component *camera_overrides(
+          const ecs::world &world,
+          ecs::entity entity,
+          ecs::component_id id
+        ) noexcept {
+            if (!id.is_valid() || !world.has_raw(entity, id)) {
+                return nullptr;
+            }
+            return static_cast<const renderer::post_process_component *>(world.get_raw(entity, id));
+        }
+
+        /// <summary>
+        /// A scene camera's view as the engine presents it at run time: renderer::make_camera_view with the camera
+        /// entity's post_process component ('overrides', may be null), plus the debug lines the game draws
+        /// (renderer_subsystem::extract builds every camera it presents so and adds DRAW_DEBUG).
         /// </summary>
         renderer::render_view scene_camera_view(
           const renderer::camera_component &camera,
           const math::mat4 &worldFromCamera,
-          renderer::render_target_id target
+          renderer::render_target_id target,
+          const renderer::post_process_component *overrides
         ) {
-            renderer::render_view view = renderer::make_camera_view(camera, worldFromCamera, target);
+            renderer::render_view view = renderer::make_camera_view(camera, worldFromCamera, target, overrides);
             view.flags |= renderer::view_flags::DRAW_DEBUG;
             return view;
         }
@@ -73,6 +93,7 @@ namespace conjure::editor {
           ecs::world &world,
           const scene::scene_component_ids &ids,
           ecs::component_id cameraId,
+          ecs::component_id overridesId,
           renderer::render_target_id target
         ) {
             std::optional<resolved_camera> best = std::nullopt;
@@ -104,7 +125,12 @@ namespace conjure::editor {
                     const bool better = !best.has_value() || (camera->isMain && !bestIsMain) ||
                       (camera->isMain == bestIsMain && camera->priority > bestPriority);
                     if (better) {
-                        best = resolved_camera{scene_camera_view(*camera, transform->matrix, target), entity};
+                        const renderer::post_process_component *overrides =
+                          camera_overrides(world, entity, overridesId);
+                        best = resolved_camera{
+                          scene_camera_view(*camera, transform->matrix, target, overrides),
+                          entity
+                        };
                         bestPriority = camera->priority;
                         bestIsMain = camera->isMain;
                     }
@@ -144,8 +170,7 @@ namespace conjure::editor {
                     mFramesSeen = 0;
                     // The camera must resolve now, so a request for a camera that does not exist fails when it
                     // is made instead of producing an empty picture.
-                    core::result<renderer::render_view> view =
-                      resolve_camera_view(*mContext, request.camera, mView.target());
+                    core::result<renderer::render_view> view = screenshot_view(*mContext, request, mView.target());
                     if (!view.has_value()) {
                         mView.release();
                         return view.get_error();
@@ -163,7 +188,7 @@ namespace conjure::editor {
                     }
                     // A camera that went away while the request waited leaves the last picture in the target.
                     const core::result<renderer::render_view> view =
-                      resolve_camera_view(*mContext, request.camera, mView.target());
+                      screenshot_view(*mContext, request, mView.target());
                     if (view.has_value()) {
                         mView.submit(view.value());
                         mSubmittedFrame = mRenderer->frame_count();
@@ -227,6 +252,14 @@ namespace conjure::editor {
         return view;
     }
 
+    void apply_debug_view(renderer::render_view &view, editor_context::shading_mode mode) noexcept {
+        if (mode != editor_context::shading_mode::AMBIENT_OCCLUSION) {
+            return;
+        }
+        view.debugMode = renderer::view_debug_mode::AMBIENT_OCCLUSION;
+        view.flags |= renderer::view_flags::SKIP_SHADOWS;
+    }
+
     core::result<resolved_camera> resolve_camera(
       editor_context &context,
       std::string_view camera,
@@ -264,7 +297,9 @@ namespace conjure::editor {
               std::format("camera '{}': the entity has no camera component", camera)
             );
         }
-        return resolved_camera{scene_camera_view(*component, transform->matrix, target), entity};
+        const ecs::component_id overridesId = context.components().find(POST_PROCESS_COMPONENT_ID);
+        const renderer::post_process_component *overrides = camera_overrides(world, entity, overridesId);
+        return resolved_camera{scene_camera_view(*component, transform->matrix, target, overrides), entity};
     }
 
     std::optional<resolved_camera> game_camera(editor_context &context, renderer::render_target_id target) {
@@ -272,7 +307,8 @@ namespace conjure::editor {
             return std::nullopt;
         }
         const ecs::component_id cameraId = context.components().find(CAMERA_COMPONENT_ID);
-        return first_scene_camera(context.world(), context.scene().ids(), cameraId, target);
+        const ecs::component_id overridesId = context.components().find(POST_PROCESS_COMPONENT_ID);
+        return first_scene_camera(context.world(), context.scene().ids(), cameraId, overridesId, target);
     }
 
     core::result<renderer::render_view> resolve_camera_view(
@@ -282,6 +318,18 @@ namespace conjure::editor {
     ) {
         CONJURE_TRY_ASSIGN(const resolved_camera chosen, resolve_camera(context, camera, target));
         return chosen.view;
+    }
+
+    core::result<renderer::render_view> screenshot_view(
+      editor_context &context,
+      const screenshot_request &request,
+      renderer::render_target_id target
+    ) {
+        CONJURE_TRY_ASSIGN(renderer::render_view view, resolve_camera_view(context, request.camera, target));
+        const editor_context::shading_mode mode =
+          parse_shading_mode(request.debugView).value_or(editor_context::shading_mode::LIT);
+        apply_debug_view(view, mode);
+        return view;
     }
 
     /*===========================================================================*/

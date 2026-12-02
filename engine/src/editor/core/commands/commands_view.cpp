@@ -10,12 +10,14 @@
 #include "conjure/core/math/ray.h"
 
 #include <format>
+#include <optional>
 #include <utility>
 
 // view.* (docs/design/04_editor.md 3.8, 3.10, 4.4, 7): the editor camera lives in core, so set_camera, focus
 // and pick work headless; screenshots need a device (NOT_AVAILABLE on the null rhi) and are PNG or lossless JPEG
 // XL files; debug_draw's flags are the editor context's, which the Scene panel draws (its grid, bounds and
-// colliders: 04b 3.16.12, code sweep F519).
+// colliders: 04b 3.16.12, code sweep F519); set_debug_view sets the editor context's shading mode, which only
+// view.debug_view reads (the Scene panel does not draw with it), and a screenshot names its own (debugView).
 
 namespace conjure::editor::support {
 
@@ -234,6 +236,25 @@ namespace conjure::editor::support {
             return outcome;
         }
 
+        core::result<command_outcome> view_debug_view(command_invocation &invocation) {
+            command_outcome outcome = {};
+            outcome.result = core::json::object({{"mode", to_string(invocation.context.current_shading_mode())}});
+            return outcome;
+        }
+
+        core::result<command_outcome> view_set_debug_view(command_invocation &invocation) {
+            editor_context &context = invocation.context;
+            const std::optional<editor_context::shading_mode> mode =
+              parse_shading_mode(string_or(invocation.args, "mode", ""));
+            if (!mode.has_value()) {
+                return invalid_args("args.mode: expected \"lit\" or \"ambient_occlusion\"");
+            }
+            context.set_shading_mode(*mode);
+            command_outcome outcome = {};
+            outcome.result = core::json::object({{"mode", to_string(*mode)}});
+            return outcome;
+        }
+
         core::json::document debug_json(const editor_context::debug_draw_flags &flags) {
             return core::json::object({
               {"physics", flags.physics},
@@ -279,6 +300,8 @@ namespace conjure::editor::support {
         const std::string cameraSchema = R"({"type":"object","properties":{)" + cameraProperties + "}}";
         const std::string getCameraSchema = R"({"type":"object","properties":{)" + cameraProperties +
           R"(,"mode":{"type":"string"},"zoom":{"type":["number","null"]}}})";
+        const std::string debugViewSchema =
+          R"({"type":"object","properties":{"mode":{"type":"string","enum":["lit","ambient_occlusion"]}}})";
         const std::string modeSchema =
           R"({"type":"object","properties":{"mode":{"type":"string"},"orthographic":{"type":"boolean"},)"
           R"("zoom":{"type":["number","null"]}}})";
@@ -288,10 +311,12 @@ namespace conjure::editor::support {
             "view.screenshot",
             "Renders width x height pixels through the chosen camera after waitFrames frames and writes a PNG, or a "
             "lossless JPEG XL when format is \"jxl\" or the path ends in .jxl (a relative path is relative to the "
-            "project root).",
+            "project root). debugView (default \"lit\") is the picture's own shading, whatever view.set_debug_view "
+            "set for the Scene panel: \"ambient_occlusion\" shows the ambient-occlusion term alone as grey.",
             R"({"type":"object","properties":{"path":{"type":"string"},"width":{"type":"integer","minimum":1},)"
             R"("height":{"type":"integer","minimum":1},"camera":{"type":"string"},)"
             R"("format":{"type":"string","enum":["png","jxl"]},)"
+            R"("debugView":{"type":"string","enum":["lit","ambient_occlusion"]},)"
             R"("waitFrames":{"type":"integer","minimum":0}},"required":["path"]})",
             R"({"type":"object","properties":{"path":{"type":"string"},"width":{"type":"integer"},)"
             R"("height":{"type":"integer"},"frame":{"type":"integer"},)"
@@ -377,6 +402,34 @@ namespace conjure::editor::support {
             modeSchema,
             command_flags::NONE,
             &view_set_mode
+          )
+        );
+        add_command(
+          registry,
+          make_command(
+            "view.debug_view",
+            "The shading mode set for the Scene panel (editor state): \"lit\" or \"ambient_occlusion\" (the "
+            "ambient-occlusion term alone as grey). Only view.debug_view reads it: the Scene panel does not draw with "
+            "it, and a screenshot takes its own debugView (default \"lit\").",
+            std::string(EMPTY_SCHEMA),
+            debugViewSchema,
+            command_flags::READ_ONLY,
+            &view_debug_view
+          )
+        );
+        add_command(
+          registry,
+          make_command(
+            "view.set_debug_view",
+            "Sets the shading mode for the Scene panel (editor state, no undo): \"lit\" or \"ambient_occlusion\" "
+            "(the ambient-occlusion term alone as grey, white where nothing occludes, without shadows: for tuning "
+            "SSAO). Only view.debug_view reads it: the Scene panel does not draw with it, and a screenshot takes its "
+            "own debugView (default \"lit\").",
+            R"({"type":"object","properties":{"mode":{"type":"string","enum":["lit","ambient_occlusion"]}},)"
+            R"("required":["mode"]})",
+            debugViewSchema,
+            command_flags::NONE,
+            &view_set_debug_view
           )
         );
         add_command(

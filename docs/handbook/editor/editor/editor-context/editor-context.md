@@ -68,6 +68,7 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">m<wbr>Last<wbr>Script<wbr>Configuration</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">"Debug"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Module<wbr>Consumer</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-module-consumer/editor-module-consumer.html">editor_<wbr>module_<wbr>consumer</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Notified<wbr>Theme<wbr>Revision</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Opened<wbr>Render<wbr>Defaults</code></td><td><code class="signature"><a href="../../../engine/core/json/document/json-document.html">core::json::document</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPlay</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../play-controller/play-controller.html">play_<wbr>controller</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Prebuilt<wbr>Managed<wbr>Directory</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mProject</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../../../engine/engine/project/project.html">engine::<wbr>project</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
@@ -85,6 +86,7 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">mSelection</code></td><td><code class="signature"><a href="../selection-set/selection-set.html">selection_set</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Selection<wbr>Subscription</code></td><td><code class="signature"><a href="../../../engine/core/event/event-subscription.html">core::event_subscription</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mServer</code></td><td><code class="signature"><a href="../protocol/protocol-server/protocol-server.html">protocol_server</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mShadingMode</code></td><td><code class="signature"><a href="../editor-context.html#symbol-editor-context-shading-mode">shading_mode</a></code></td><td><code class="signature">shading_<wbr>mode::<wbr>LIT</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mThemes</code></td><td><code class="signature"><a href="../theme-library/theme-library.html">theme_library</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Ticks<wbr>Since<wbr>Theme<wbr>Scan</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTrust</code></td><td><code class="signature"><a href="../project-trust/project-trust.html">project_trust</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
@@ -149,6 +151,12 @@ class CONJURE_API editor_context
 #### `console` {#function-console}
 
 <div class="function-declaration" id="function-console-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../console-buffer/console-buffer.html">console_buffer</a> &amp;console() <span class="k">noexcept</span>;</code></pre></div>
+
+#### `current_shading_mode` {#function-current-shading-mode}
+
+<div class="function-declaration" id="function-current-shading-mode-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../editor-context.html#symbol-editor-context-shading-mode">shading_mode</a> current_shading_mode() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The shading mode set for the Scene panel; <code>LIT</code> until <code>view.set_debug_view</code> changes it. Kept across rebind, as the view mode is. Only <code>view.debug_view</code> reads it: the Scene panel does not draw with it.</p>
 
 #### `current_view_mode` {#function-current-view-mode}
 
@@ -302,6 +310,12 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-offscreen-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> offscreen() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True for <code>HEADLESS_OFFSCREEN</code> only: view commands are meant to render off-screen.</p>
+
+#### `opened_render_defaults` {#function-opened-render-defaults}
+
+<div class="function-declaration" id="function-opened-render-defaults-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;opened_render_defaults() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The <code>project.json</code> &quot;<code>rendering.defaults</code>&quot; the project held when the engine opened it (at startup and after <code>project.open</code>&#x27;s restart, which also clears the history), as the project parsed it (a legacy <code>rendering.anti_aliasing</code> already moved in); a <code>null</code> document without a project or without the key. In a build with the renderer, the one invalid value an undo of <code>project.set_settings</code> may legitimately put back: every later save of the defaults passed the strict check. <code>project.set_settings</code> checks nothing without the renderer or while <code>engine_context::renderDefaults</code> is <code>null</code>, so there a later save may hold invalid values too.</p>
 
 #### `physics` {#function-physics}
 
@@ -493,6 +507,13 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-set-server-1"><pre><code><span class="k">void</span> set_server(
     <a href="../protocol/protocol-server/protocol-server.html">protocol_server</a> *server) <span class="k">noexcept</span>;</code></pre></div>
+
+#### `set_shading_mode` {#function-set-shading-mode}
+
+<div class="function-declaration" id="function-set-shading-mode-1"><pre><code><span class="k">void</span> set_shading_mode(
+    <a href="../editor-context.html#symbol-editor-context-shading-mode">shading_mode</a> mode) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Sets the shading mode for the Scene panel (<code>view.set_debug_view</code>). Screenshots are not affected: each one names its own.</p>
 
 #### `set_trust` {#function-set-trust}
 

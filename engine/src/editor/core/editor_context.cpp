@@ -594,10 +594,14 @@ namespace conjure::editor {
         const engine::engine_context &context = engine.context();
         if (context.project != nullptr) {
             mProject = *context.project;
+            // An absent key and a null one both mean engine defaults: from_value gives a null document for either.
+            mOpenedRenderDefaults =
+              core::json::document::from_value(mProject->description().renderingSection.root()["defaults"]);
             // The project the window asked about is open now: the question is settled.
             close_trust_prompt_for(mProject->root_directory());
         } else {
             mProject.reset();
+            mOpenedRenderDefaults = core::json::document{};
         }
         // A startup scene the engine loaded counts as the open scene. It is the active scene, the first loaded one
         // (F438, as Scene.ActivePath): a scene loaded additively during startup must not become the save target.
@@ -648,5 +652,25 @@ namespace conjure::editor {
         if (records.size() < LOG_EVENTS_PER_FRAME) {
             mLastLogSeq = last;
         }
+    }
+
+    /*---------------------------------------------------------------*/
+    // Shading modes
+
+    std::string_view to_string(editor_context::shading_mode mode) noexcept {
+        if (mode == editor_context::shading_mode::AMBIENT_OCCLUSION) {
+            return "ambient_occlusion";
+        }
+        return "lit";
+    }
+
+    std::optional<editor_context::shading_mode> parse_shading_mode(std::string_view text) noexcept {
+        if (text == "lit") {
+            return editor_context::shading_mode::LIT;
+        }
+        if (text == "ambient_occlusion") {
+            return editor_context::shading_mode::AMBIENT_OCCLUSION;
+        }
+        return std::nullopt;
     }
 }

@@ -365,6 +365,24 @@ namespace conjure::editor::support {
     [[nodiscard]] bool is_safe_tool_argument(std::string_view text) noexcept;
 
     /*-----------------------------------------------------------------------*/
+    // Rendering settings
+
+    /// <summary>
+    /// The value component.add gives a new conjure.renderer.render_settings or conjure.renderer.post_process
+    /// component that came without one ('registeredName' is the registered name), so adding it never changes the
+    /// picture and ticking a flag later does not make it jump (render-settings design 2.5): every group a
+    /// render_settings component holds, and the post-process and SSAO groups of a post_process component, are the
+    /// scene-level resolution in effect (the project's rendering defaults with each group's scene winner, the
+    /// project's alone without a scene), with every override flag false and priority 0, in reflection JSON. nullopt
+    /// for any other type, in a build without the renderer and while the engine has published no rendering defaults
+    /// (engine_context::renderDefaults null).
+    /// </summary>
+    [[nodiscard]] std::optional<core::json::document> seed_render_settings_value(
+      editor_context &context,
+      std::string_view registeredName
+    );
+
+    /*-----------------------------------------------------------------------*/
     // Registration
 
     [[nodiscard]] command_descriptor make_command(
@@ -395,6 +413,7 @@ namespace conjure::editor::support {
     void register_play_commands(command_registry &registry);
     void register_input_commands(command_registry &registry);
     void register_view_commands(command_registry &registry);
+    void register_render_commands(command_registry &registry);
     void register_physics_commands(command_registry &registry);
     void register_selection_commands(command_registry &registry);
     void register_reflection_commands(command_registry &registry);

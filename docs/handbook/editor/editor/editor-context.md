@@ -29,6 +29,17 @@ kind: header
 
 ## Enumerations
 
+### `editor_context::shading_mode` {#symbol-editor-context-shading-mode}
+
+```cpp
+enum class shading_mode : u8 {
+    LIT = 0,
+    AMBIENT_OCCLUSION
+};
+```
+
+A shading mode, as <code>view.set_debug_view</code> and <code>view.screenshot</code>&#x27;s debugView name it: the lit scene, or the ambient-occlusion term alone as grey (white = unoccluded), for tuning <code>SSAO</code>. The editor keeps one for the Scene panel (<code>current_shading_mode</code>, which only <code>view.debug_view</code> reads); a screenshot applies its own (<code>apply_debug_view</code>).
+
 ### `editor_context::view_mode` {#symbol-editor-context-view-mode}
 
 ```cpp
@@ -104,6 +115,20 @@ class script_runtime;
     <span class="k">const</span> <a href="editor-options/editor-options.html">editor_options</a> &amp;options) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The display mode of a session started with <code>options</code>: <code>HEADLESS_OFFSCREEN</code> for headless with offscreen, <code>HEADLESS</code> for headless alone, <code>WINDOWED</code> otherwise. Offscreen without headless is <code>WINDOWED</code>: <code>parse_editor_options</code> refuses --offscreen without --headless, and options built in code that carry it get a window, as <code>editor_application::make_engine_desc</code> and the editor&#x27;s layer setup treat them. <code><a href="editor-application/editor-application.html">editor_application</a></code> builds its context with this mode.</p>
+
+#### `parse_shading_mode` {#function-parse-shading-mode}
+
+<div class="function-declaration" id="function-parse-shading-mode-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::optional&lt;<a href="editor-context.html#symbol-editor-context-shading-mode">editor_context::shading_mode</a>&gt; parse_shading_mode(
+    std::string_view text) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Parses a wire name (&quot;lit&quot; or &quot;<code>ambient_occlusion</code>&quot;, exactly); nullopt for anything else.</p>
+
+#### `to_string` {#function-to-string}
+
+<div class="function-declaration" id="function-to-string-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string_view to_string(
+    <a href="editor-context.html#symbol-editor-context-shading-mode">editor_context::shading_mode</a> mode) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The wire name of a shading mode, as <code>view.set_debug_view</code> and <code>view.screenshot</code>&#x27;s debugView spell it: &quot;lit&quot; or &quot;<code>ambient_occlusion</code>&quot; (&quot;lit&quot; for a value outside the enum).</p>
 
 <!-- doc-content:notes:start -->
 

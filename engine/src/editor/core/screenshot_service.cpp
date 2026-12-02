@@ -234,6 +234,16 @@ namespace conjure::editor {
             }
             request.camera = std::string(camera);
         }
+        if (args.contains("debugView")) {
+            const std::string_view debugView = args["debugView"].as_string();
+            if (!parse_shading_mode(debugView).has_value()) {
+                return core::make_error(
+                  protocol_error_code::INVALID_ARGS,
+                  "args.debugView: expected \"lit\" or \"ambient_occlusion\""
+                );
+            }
+            request.debugView = std::string(debugView);
+        }
         // An explicit format wins over an extension the path does not claim (shot.bin), but never contradicts a
         // ".png" or ".jxl" one: the file would carry the other format's bytes under its name.
         const std::optional<screenshot_format> named = screenshot_format_of(request.path);

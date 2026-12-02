@@ -159,6 +159,7 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/commands/commands_profiler.cpp
     core/commands/commands_project.cpp
     core/commands/commands_reflection.cpp
+    core/commands/commands_render.cpp
     core/commands/commands_scene.cpp
     core/commands/commands_script.cpp
     core/commands/commands_selection.cpp

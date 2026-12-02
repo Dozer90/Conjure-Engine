@@ -30,6 +30,7 @@ set(CONJURE_EDITOR_TEST_SOURCES
     test_commands_entity.cpp
     test_commands_input.cpp
     test_commands_project_trust.cpp
+    test_commands_render.cpp
     test_commands_scene_project.cpp
     test_commands_script.cpp
     test_commands_theme.cpp

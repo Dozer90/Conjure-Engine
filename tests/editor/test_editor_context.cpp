@@ -93,6 +93,20 @@ namespace {
           guid
         );
     }
+
+    /// <summary>
+    /// Writes a project named "other" in the editor's project folder ('extraMembers' as editor_test::write_project
+    /// takes them), trusts it and opens it through project.open's restart; the editor is bound to it on return.
+    /// </summary>
+    void open_other_project(editor_test::headless_editor &editor, std::string_view extraMembers = {}) {
+        const std::filesystem::path other = editor.project_directory() / "other_project";
+        editor_test::write_project(other, "other", extraMembers);
+        editor.trust_project(other);
+        CONJURE_REQUIRE_OK(editor.application().request_open_project(other));
+        editor.pump(1);
+        REQUIRE(editor.context().project() != nullptr);
+        REQUIRE(editor.context().project()->description().name == "other");
+    }
 }
 
 TEST_SUITE("editor/editor_context") {
@@ -1063,19 +1077,82 @@ TEST_SUITE("editor/editor_context") {
         editor_test::headless_editor editor = {};
         editor.context().user_settings().activeTheme = "High contrast";
         const std::filesystem::path folder = editor.context().user_config_directory();
-        const std::filesystem::path other = editor.project_directory() / "other_project";
-        std::error_code ignored = {};
-        std::filesystem::create_directories(other / "assets", ignored);
-        CONJURE_REQUIRE_OK(
-          core::json::object({{"schema_version", 1}, {"name", "other"}, {"assets_root", "assets"}})
-            .write_file(other / "project.json", true)
-        );
-        editor.trust_project(other);
-        CONJURE_REQUIRE_OK(editor.application().request_open_project(other));
-        editor.pump(1);
-        REQUIRE(editor.context().project() != nullptr);
-        CHECK(editor.context().project()->description().name == "other");
+        open_other_project(editor);
         CHECK(editor.context().user_config_directory() == folder);
         CHECK(editor.context().user_settings().activeTheme == "High contrast");
+    }
+
+    TEST_CASE("editor_context - the shading mode starts lit") {
+        editor_test::headless_editor editor = {};
+        CHECK(editor.context().current_shading_mode() == editor_context::shading_mode::LIT);
+        editor.context().set_shading_mode(editor_context::shading_mode::AMBIENT_OCCLUSION);
+        CHECK(editor.context().current_shading_mode() == editor_context::shading_mode::AMBIENT_OCCLUSION);
+        // Not part of the scene: a new scene keeps it, as it keeps the view mode.
+        (void) editor.ok("scene.new", core::json::object({{"name", "second"}}));
+        CHECK(editor.context().current_shading_mode() == editor_context::shading_mode::AMBIENT_OCCLUSION);
+    }
+
+    TEST_CASE("editor_context - the shading mode and the view mode survive the rebind of a project.open restart") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        (void) editor.ok("view.set_debug_view", core::json::object({{"mode", "ambient_occlusion"}}));
+        open_other_project(editor);
+        CHECK(editor.context().current_shading_mode() == editor_context::shading_mode::AMBIENT_OCCLUSION);
+        CHECK(editor.context().current_view_mode() == editor_context::view_mode::TWO_D);
+    }
+
+    TEST_CASE("editor_context - opened_render_defaults is the opened project's rendering.defaults, null without one") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("rendering": {"defaults": {"ssao": {"radius": 0.75}}})";
+        editor_test::headless_editor editor(options);
+        const core::json::document expected =
+          core::json::object({{"ssao", core::json::object({{"radius", 0.75}})}});
+        CHECK(editor.context().opened_render_defaults() == expected);
+        // An edit of the project's defaults does not move it: it is what the project held when it was opened.
+        const core::json::document edited = core::json::object({{"ssao", core::json::object({{"radius", 0.5}})}});
+        const core::json::document rendering = core::json::object({{"defaults", edited}});
+        (void) editor.ok(
+          "project.set_settings",
+          core::json::object({{"settings", core::json::object({{"rendering", rendering}})}})
+        );
+        CHECK(editor.context().opened_render_defaults() == expected);
+
+        // project.open's restart takes the new project's.
+        SUBCASE("a project with rendering.defaults") {
+            open_other_project(editor, R"("rendering": {"defaults": {"shadows": {"distance": 50}}})");
+            CHECK(
+              editor.context().opened_render_defaults() ==
+              core::json::object({{"shadows", core::json::object({{"distance", 50}})}})
+            );
+        }
+        SUBCASE("a project without them") {
+            open_other_project(editor);
+            CHECK(editor.context().opened_render_defaults().root().is_null());
+            CHECK(editor.context().opened_render_defaults().root().is_valid());
+        }
+    }
+
+    TEST_CASE("editor_context - opened_render_defaults is null without a project") {
+        editor_test::headless_editor_options options = {};
+        options.withProject = false;
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        CHECK(editor.context().opened_render_defaults().root().is_null());
+        CHECK(editor.context().opened_render_defaults().root().is_valid());
+    }
+
+    TEST_CASE("shading_mode - wire names round trip and anything else is refused") {
+        for (const editor_context::shading_mode mode :
+             {editor_context::shading_mode::LIT, editor_context::shading_mode::AMBIENT_OCCLUSION}) {
+            CAPTURE(to_string(mode));
+            CHECK(parse_shading_mode(to_string(mode)) == mode);
+        }
+        CHECK(to_string(editor_context::shading_mode::LIT) == "lit");
+        CHECK(to_string(editor_context::shading_mode::AMBIENT_OCCLUSION) == "ambient_occlusion");
+        CHECK(to_string(static_cast<editor_context::shading_mode>(9)) == "lit");
+        for (const std::string_view text : {"", "Lit", "LIT", "ambient occlusion", "ao", "ambient_occlusion "}) {
+            CAPTURE(text);
+            CHECK_FALSE(parse_shading_mode(text).has_value());
+        }
     }
 }

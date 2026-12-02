@@ -32,6 +32,7 @@ struct screenshot_request
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature">camera</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">"editor"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">debugView</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">"lit"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">format</code></td><td><code class="signature"><a href="../screenshot-service.html#symbol-screenshot-format">screenshot_format</a></code></td><td><code class="signature">screenshot_<wbr>format::<wbr>PNG</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">height</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">720</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">path</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>

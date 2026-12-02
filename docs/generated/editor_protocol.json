@@ -336,7 +336,7 @@
         },
         {
             "name": "component.add",
-            "summary": "Adds a component (by registered name or alias) with an optional initial value.",
+            "summary": "Adds a component (by registered name or alias) with an optional initial value. Without one (absent or null) the component has its defaults, except render_settings, which starts as the scene-level rendering settings in effect (all four groups) with priority 0, and post_process, which starts with the post-process and SSAO groups in effect; every override flag is false, so adding either never changes the picture. Only component.add seeds, and only while the engine has published its rendering defaults (otherwise both have their type's defaults too); a component entity.create adds without a value has its type's defaults.",
             "flags": [
                 "mutates",
                 "requires_scene"
@@ -353,7 +353,10 @@
                         "type": "string"
                     },
                     "value": {
-                        "type": "object",
+                        "type": [
+                            "object",
+                            "null"
+                        ],
                         "additionalProperties": true
                     },
                     "entityRefs": {
@@ -3391,7 +3394,7 @@
         },
         {
             "name": "project.set_settings",
-            "summary": "Merges members into project.json (startup_scene, window, time, ...) and saves it.",
+            "summary": "Merges members into project.json (startup_scene, window, time, ...) as a JSON merge patch and saves it; replace puts the whole document in place of the file's. A null leaf removes the key; under rendering.defaults that means the engine default. With the renderer, a changed rendering.defaults is checked strictly (INVALID_ARGS naming its slash path, nothing saved) and applies live from the next frame, except that a replace putting back the rendering.defaults the project was opened with (an undo) is read leniently; a build without the renderer saves rendering.defaults unchecked.",
             "flags": [
                 "mutates",
                 "requires_project",
@@ -3573,6 +3576,43 @@
             "result": {
                 "type": "object",
                 "additionalProperties": true
+            }
+        },
+        {
+            "name": "render.resolved_settings",
+            "summary": "The rendering settings a view resolves from its layers, the anti-aliasing group included, with where each group came from. camera omitted or \"editor\": the engine defaults, the project's rendering.defaults and per group the scene's winning render_settings component, the settings the Scene panel renders with (in the 2D view mode the Scene panel also skips post-processing, which postProcessDisabled does not report); \"game\" or a camera entity (guid, path or name): that camera's post_process groups on top, postProcessDisabled when the camera turns post-processing off (settings keep the configured values). sources name the layer of each group (\"project\", \"scene\" or \"camera\"; shadows and antiAliasing have no camera layer), sceneEntities the guid of the scene layer's winner per group (null when none wins or it has no guid), ambiguous whether two components share that group's top priority. The antiAliasing group is the layers' value: a script's run-time override (renderer::set_anti_aliasing) is not reflected here. Without a scene the omitted or editor camera gives the project level, any other SCENE_NOT_OPEN; NOT_AVAILABLE without the renderer or before the engine has published its rendering defaults.",
+            "flags": [
+                "read_only"
+            ],
+            "owner": "editor",
+            "args": {
+                "type": "object",
+                "properties": {
+                    "camera": {
+                        "type": "string",
+                        "description": "\"editor\" (default), \"game\" or a camera entity by guid, hierarchy path or name"
+                    }
+                }
+            },
+            "result": {
+                "type": "object",
+                "properties": {
+                    "settings": {
+                        "type": "object"
+                    },
+                    "sources": {
+                        "type": "object"
+                    },
+                    "sceneEntities": {
+                        "type": "object"
+                    },
+                    "ambiguous": {
+                        "type": "object"
+                    },
+                    "postProcessDisabled": {
+                        "type": "boolean"
+                    }
+                }
             }
         },
         {
@@ -4422,6 +4462,29 @@
             }
         },
         {
+            "name": "view.debug_view",
+            "summary": "The shading mode set for the Scene panel (editor state): \"lit\" or \"ambient_occlusion\" (the ambient-occlusion term alone as grey). Only view.debug_view reads it: the Scene panel does not draw with it, and a screenshot takes its own debugView (default \"lit\").",
+            "flags": [
+                "read_only"
+            ],
+            "owner": "editor",
+            "args": {
+                "type": "object"
+            },
+            "result": {
+                "type": "object",
+                "properties": {
+                    "mode": {
+                        "type": "string",
+                        "enum": [
+                            "lit",
+                            "ambient_occlusion"
+                        ]
+                    }
+                }
+            }
+        },
+        {
             "name": "view.focus",
             "summary": "Frames an entity's subtree, several entities, the selection or the whole scene.",
             "flags": [
@@ -4606,7 +4669,7 @@
         },
         {
             "name": "view.screenshot",
-            "summary": "Renders width x height pixels through the chosen camera after waitFrames frames and writes a PNG, or a lossless JPEG XL when format is \"jxl\" or the path ends in .jxl (a relative path is relative to the project root).",
+            "summary": "Renders width x height pixels through the chosen camera after waitFrames frames and writes a PNG, or a lossless JPEG XL when format is \"jxl\" or the path ends in .jxl (a relative path is relative to the project root). debugView (default \"lit\") is the picture's own shading, whatever view.set_debug_view set for the Scene panel: \"ambient_occlusion\" shows the ambient-occlusion term alone as grey.",
             "flags": [
                 "async",
                 "not_in_batch"
@@ -4634,6 +4697,13 @@
                         "enum": [
                             "png",
                             "jxl"
+                        ]
+                    },
+                    "debugView": {
+                        "type": "string",
+                        "enum": [
+                            "lit",
+                            "ambient_occlusion"
                         ]
                     },
                     "waitFrames": {
@@ -4749,6 +4819,39 @@
             }
         },
         {
+            "name": "view.set_debug_view",
+            "summary": "Sets the shading mode for the Scene panel (editor state, no undo): \"lit\" or \"ambient_occlusion\" (the ambient-occlusion term alone as grey, white where nothing occludes, without shadows: for tuning SSAO). Only view.debug_view reads it: the Scene panel does not draw with it, and a screenshot takes its own debugView (default \"lit\").",
+            "flags": [],
+            "owner": "editor",
+            "args": {
+                "type": "object",
+                "properties": {
+                    "mode": {
+                        "type": "string",
+                        "enum": [
+                            "lit",
+                            "ambient_occlusion"
+                        ]
+                    }
+                },
+                "required": [
+                    "mode"
+                ]
+            },
+            "result": {
+                "type": "object",
+                "properties": {
+                    "mode": {
+                        "type": "string",
+                        "enum": [
+                            "lit",
+                            "ambient_occlusion"
+                        ]
+                    }
+                }
+            }
+        },
+        {
             "name": "view.set_mode",
             "summary": "Switches the viewport between the 3d orbit camera and the 2d orthographic camera, which looks down the z axis at the target at a zoom of 100 % (an orthographic height of 10).",
             "flags": [],
@@ -4832,5 +4935,5 @@
         "STALE_STATE",
         "INTERNAL"
     ],
-    "schemaHash": "354947b6489aadff"
+    "schemaHash": "da26b803a301d968"
 }

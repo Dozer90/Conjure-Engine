@@ -20,10 +20,10 @@
 // to a core::jobs job that encodes the file (PNG, or lossless JPEG XL through the renderer's encoder) and writes
 // it (a 16384 x 16384 capture must not stall the frame); the job posts the completion back to the main thread,
 // which answers {path, width, height, frame, format}. Without a job system the encode runs inline. The renderer
-// backend draws the scene through the requested camera ("editor", "game" or a camera entity) into a render
-// target of the requested size and captures it through renderer::read_back once a frame has been rendered into
-// it; on the null RHI (every headless run) there is no backend and the request fails with NOT_AVAILABLE. Tests
-// install a memory backend that paints a solid colour.
+// backend draws the scene through the requested camera ("editor", "game" or a camera entity), in the requested
+// shading (debugView), into a render target of the requested size and captures it through renderer::read_back
+// once a frame has been rendered into it; on the null RHI (every headless run) there is no backend and the
+// request fails with NOT_AVAILABLE. Tests install a memory backend that paints a solid colour.
 
 namespace conjure::editor {
 
@@ -60,6 +60,9 @@ namespace conjure::editor {
         std::string camera = "editor";
         // What is written to 'path', whatever its extension (parse_request derives it from the extension).
         screenshot_format format = screenshot_format::PNG;
+        // "lit" or "ambient_occlusion", as the protocol spells it (parse_shading_mode in editor_context.h): the
+        // picture's own shading, whatever mode view.set_debug_view set for the Scene panel.
+        std::string debugView = "lit";
         u32 width = 1280;
         u32 height = 720;
         u32 waitFrames = 0;
@@ -210,7 +213,8 @@ namespace conjure::editor {
             /// <summary>
             /// Parses the view.screenshot arguments: INVALID_ARGS for an empty path, a zero or oversized size
             /// (above 16384), a format other than "png" or "jxl", a format the path's ".png" / ".jxl" extension
-            /// contradicts, an empty camera or a waitFrames outside 0..100000. Without "format" the extension
+            /// contradicts, an empty camera, a debugView other than "lit" or "ambient_occlusion" (default "lit") or a
+            /// waitFrames outside 0..100000. Without "format" the extension
             /// decides (screenshot_format_of) and any other path is a PNG. Any camera other than "editor" /
             /// "game" names an entity, which view.screenshot resolves to its guid.
             /// </summary>
