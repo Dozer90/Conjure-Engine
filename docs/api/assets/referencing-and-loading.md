@@ -172,6 +172,8 @@ UNLOADED --load()--> QUEUED --dispatch--> LOADING --completion--> FINALISING --f
 | `LOADED` | `reload(id)` | `RELOADING`; the old payload stays published until the new one is ready |
 | `RELOADING` | failure | back to `LOADED` with the old payload; event `RELOAD_FAILED` |
 | `LOADED`, zero handles, not pinned | `collect()` | `UNLOADED`; event `UNLOADED` |
+| `QUEUED`, or `FINALISING` waiting for its dependencies, with no handle | `cancel_load(id)` | `UNLOADED` at once; no event |
+| `LOADING`, with no handle | `cancel_load(id)` | stays `LOADING` until the manager drains the job, which then ends `UNLOADED` with its result dropped |
 
 `LOADED` and `FAILED` are **terminal** (`is_terminal()`). A dependent is finalised only once every dependency it
 lists is terminal, and dependencies are loaded for you: loading a model loads its materials and textures, in
@@ -289,6 +291,16 @@ unloaded. The engine calls it after a scene is unloaded. `pin(id, true)` protect
 fallbacks are pinned). `shutdown()` refuses new work (`load()` then ends `FAILED` with `SHUTTING_DOWN`), waits for
 jobs in flight and returns queued slots to `UNLOADED`.
 
+`cancel_load(id)` gives up a first load that nothing waits for any more, for code about to discard the asset (the
+editor removing a prefab file it has just written): the load then neither publishes the asset nor reports its
+source missing, and no event fires. A `QUEUED` slot, or one in `FINALISING` waiting for its dependencies, returns to
+`UNLOADED` at once. A `LOADING` slot stays `LOADING` until the manager next drains its job (`update()`, `flush()`,
+`shutdown()`, or a `load_blocking()` that waits for a job); the result is then dropped unread, unless `load()`,
+`load_batch()` or `load_blocking()` asked for the asset again in between, which keeps it. Dependencies already queued
+load on, and `collect()` unloads them once nothing holds them. It returns `false` and changes nothing while any
+`asset_handle` on the slot exists (yours or a dependent's), for a pinned slot, for a slot not in a first load
+(`UNLOADED`, `LOADED`, `RELOADING`, `FAILED`), for an unknown or null uuid, and after `shutdown()`. Main thread.
+
 > [!CAUTION]
 > Destroy every `asset_handle` before the `asset_manager`. The destructor asserts (and logs in Distribution)
 > when a strong reference is still alive, and a handle that outlives the manager points at freed memory.
@@ -334,6 +346,7 @@ uuid that no source can type asks the sources again on each call, until one can.
 | `void reload(id)` / `void retry_failed(id)` / `void pin(id, bool)` / `bool is_pinned(id)` | state changes |
 | `T *fallback<T>()` / `T *get_or_fallback(ref)` / `const error *last_error(id)` / `asset_state state_of(id)` | queries |
 | `void begin_frame(u64)` / `void update()` / `void end_frame()` / `u32 collect()` / `void flush()` / `void shutdown()` | frame and lifetime |
+| `bool cancel_load(const asset_id &)` | give up a first load nothing waits for; main thread |
 | `asset_subscription subscribe(asset_event_callback)` / `void unsubscribe(asset_subscription)` | events |
 | `asset_manager_stats stats()` / `u64 frame_index()` / `bool is_shut_down()` | statistics |
 | `asset_load_batch`: `is_complete()`, `progress()`, `loaded_count()`, `handles()`, `size()` | a group of handles |
