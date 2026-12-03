@@ -1,6 +1,7 @@
+[Create with Conjure](../index.md)
+
 # Modules and plugins
 <!-- doc-template:wiki-index -->
-[API](../index.md)
 
 <!-- doc-content:purpose:start -->
 A Conjure **module** is a package the engine loads at start-up: a `module.json` manifest, optionally a native

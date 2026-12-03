@@ -1,6 +1,7 @@
+[Create with Conjure](index.md)
+
 # Glossary
 <!-- doc-template:wiki-index -->
-[API](index.md)
 
 <!-- doc-content:purpose:start -->
 Every term the wiki uses without explaining it in place, one line each, with the page that explains it. Terms are

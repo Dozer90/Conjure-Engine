@@ -1,6 +1,7 @@
+[Learn the Source](../../index.md)
+
 # Core areas: time to reflect
 <!-- doc-template:chapter -->
-[Handbook](../../index.md)
 
 <!-- doc-content:purpose:start -->
 The remaining six areas of `conjure::core`: what each is for, its public headers, the algorithms worth knowing

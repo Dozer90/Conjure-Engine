@@ -488,9 +488,9 @@ class EngineeringTests(unittest.TestCase):
         self.assertIn("# device", path.read_text(encoding="utf-8"))
 
     def test_scope_navigation_sorts_modules_without_reordering_api_topics(self):
-        api = ("nav:\n  - Public API wiki:\n      - Engine:\n"
+        api = ("nav:\n  - Create with Conjure:\n      - Engine:\n"
                "          - Zebra: api/widgets/zebra.md\n          - Alpha: api/widgets/alpha.md\n")
-        text = api + ("  - Engineering handbook:\n      - Engine:\n          - handbook/engine.md\n"
+        text = api + ("  - Learn the Source:\n      - Engine:\n          - handbook/engine.md\n"
                       "          - Widgets: handbook/engine/widgets.md\n          - Core: handbook/engine/core.md\n")
         result = docs_engineering.navigation(text, self.root, self.index)
         self.assertTrue(result.startswith(api))

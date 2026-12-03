@@ -1,6 +1,7 @@
+[Learn the Source](../index.md) → [Extensions](index.md)
+
 # Creating a Module
 <!-- doc-template:chapter -->
-[Handbook](../index.md) → [Extensions](index.md)
 
 <!-- doc-content:purpose:start -->
 The build and test side of writing a plugin or game module: the directory, the manifest, the CMake target, the

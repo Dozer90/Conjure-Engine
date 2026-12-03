@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md)
+
 # Containers
 <!-- doc-template:wiki -->
-[API](../index.md)
+
+|---|---|
+| Name | Containers |
+| Module | Core |
+| `#include` | `conjure/core/containers/containers.h`, `conjure/core/containers/detail.h`, `conjure/core/containers/flat_hash_map.h`, `conjure/core/containers/flat_map.h`, `conjure/core/containers/slot_key_format.h`, `conjure/core/containers/slot_map.h`, `conjure/core/containers/small_vector.h`, `conjure/core/containers/stable_vector.h` |
+| Handbook ↗ | [Core](../../handbook/engine/core.md) |
 
 <!-- doc-content:purpose:start -->
 Cache-friendly containers that complement the standard library. Each one lives in its own header under
@@ -9,12 +16,6 @@ pulls in all of them and is meant for tests and tools). Everything is in `namesp
 standard container vocabulary (`size()`, `begin()`, `insert()`, `erase()`), so what you know from `std::vector`
 and `std::unordered_map` carries over.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Containers |
-| Module | Core |
-| `#include` | `conjure/core/containers/containers.h`, `conjure/core/containers/detail.h`, `conjure/core/containers/flat_hash_map.h`, `conjure/core/containers/flat_map.h`, `conjure/core/containers/slot_key_format.h`, `conjure/core/containers/slot_map.h`, `conjure/core/containers/small_vector.h`, `conjure/core/containers/stable_vector.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/core.md) |
 
 ## Syntax
 

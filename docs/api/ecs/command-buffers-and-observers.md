@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [ECS](index.md)
+
 # Command buffers and observers
 <!-- doc-template:wiki -->
-[API](../index.md) → [ECS](index.md)
+
+|---|---|
+| Name | Command buffers and observers |
+| Module | ECS |
+| `#include` | `conjure/ecs/command_buffer.h`, `conjure/ecs/observer.h`, `conjure/ecs/world.h`, `conjure/ecs/world_hash.h` |
+| Handbook ↗ | [ECS](../../handbook/engine/ecs.md) |
 
 <!-- doc-content:purpose:start -->
 How to change the structure of a world from places where direct changes are refused (systems, view callbacks,
@@ -9,12 +16,6 @@ owner thread mean for you, and how to prove two runs produced the same world. He
 `conjure/ecs/command_buffer.h`, `conjure/ecs/observer.h` and `conjure/ecs/world_hash.h`; the lock lives in
 `conjure/ecs/world.h`. Everything is in `namespace conjure::ecs`.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Command buffers and observers |
-| Module | ECS |
-| `#include` | `conjure/ecs/command_buffer.h`, `conjure/ecs/observer.h`, `conjure/ecs/world.h`, `conjure/ecs/world_hash.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/ecs.md) |
 
 ## Syntax
 

@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md)
+
 # Files and the virtual file system
 <!-- doc-template:wiki -->
-[API](../index.md)
+
+|---|---|
+| Name | Files and the virtual file system |
+| Module | Core |
+| `#include` | `conjure/core/vfs/file_system.h`, `conjure/core/vfs/memory_file_system.h`, `conjure/core/vfs/mount_table.h`, `conjure/core/vfs/native_file_system.h`, `conjure/core/vfs/path_utils.h`, `conjure/core/vfs/vfs.h` |
+| Handbook ↗ | [Core](../../handbook/engine/core.md) |
 
 <!-- doc-content:purpose:start -->
 Read and write game files through one interface, whether they live in a project folder on disk, in memory
@@ -10,12 +17,6 @@ the whole area (`conjure::core::vfs`); it pulls in `conjure/core/vfs/file_system
 (an in-memory tree), `conjure/core/vfs/mount_table.h` (routes schemes to backends) and
 `conjure/core/vfs/path_utils.h` (lexical path helpers).
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Files and the virtual file system |
-| Module | Core |
-| `#include` | `conjure/core/vfs/file_system.h`, `conjure/core/vfs/memory_file_system.h`, `conjure/core/vfs/mount_table.h`, `conjure/core/vfs/native_file_system.h`, `conjure/core/vfs/path_utils.h`, `conjure/core/vfs/vfs.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/core.md) |
 
 ## Syntax
 

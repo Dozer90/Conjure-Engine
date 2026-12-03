@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md)
+
 # Logging and assertions
 <!-- doc-template:wiki -->
-[API](../index.md)
+
+|---|---|
+| Name | Logging and assertions |
+| Module | Core |
+| `#include` | `conjure/core/assert.h`, `conjure/core/log.h` |
+| Handbook ↗ | [Core](../../handbook/engine/core.md) |
 
 <!-- doc-content:purpose:start -->
 Two tools for two kinds of problem. **Logging** (`conjure/core/log.h`) reports what the program is doing, through
@@ -9,12 +16,6 @@ programmer errors (a precondition that can never be false in a correct program) 
 failures that a correct program must expect (a missing file, bad input) are neither: they are
 [results](errors-and-results.md).
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Logging and assertions |
-| Module | Core |
-| `#include` | `conjure/core/assert.h`, `conjure/core/log.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/core.md) |
 
 ## Syntax
 

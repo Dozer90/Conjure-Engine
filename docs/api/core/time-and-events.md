@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md)
+
 # Time, events and random
 <!-- doc-template:wiki -->
-[API](../index.md)
+
+|---|---|
+| Name | Time, events and random |
+| Module | Core |
+| `#include` | `conjure/core/clock.h`, `conjure/core/delegate.h`, `conjure/core/event.h`, `conjure/core/event_bus.h`, `conjure/core/math.h`, `conjure/core/random.h` |
+| Handbook ↗ | [Core](../../handbook/engine/core.md) |
 
 <!-- doc-content:purpose:start -->
 The small primitives gameplay code uses every frame: clocks and stopwatches (`conjure/core/clock.h`), seeded random
@@ -8,12 +15,6 @@ numbers (`conjure/core/random.h`), multicast events (`conjure/core/event.h`), si
 (`conjure/core/delegate.h`) and the engine-wide typed `event_bus` (`conjure/core/event_bus.h`). Everything is in
 `namespace conjure::core`; the random helpers sit one level deeper in `conjure::core::random`.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Time, events and random |
-| Module | Core |
-| `#include` | `conjure/core/clock.h`, `conjure/core/delegate.h`, `conjure/core/event.h`, `conjure/core/event_bus.h`, `conjure/core/math.h`, `conjure/core/random.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/core.md) |
 
 ## Syntax
 

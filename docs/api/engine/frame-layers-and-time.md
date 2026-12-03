@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Engine](index.md)
+
 # The frame, layers and time
 <!-- doc-template:wiki -->
-[API](../index.md) → [Engine](index.md)
+
+|---|---|
+| Name | The frame, layers and time |
+| Module | Engine |
+| `#include` | `conjure/engine/debug_overlay_layer.h`, `conjure/engine/engine_phase.h`, `conjure/engine/engine_subsystem.h`, `conjure/engine/engine_time.h`, `conjure/engine/fixed_step_clock.h`, `conjure/engine/frame_memory.h`, `conjure/engine/frame_stats.h`, `conjure/engine/game_layer.h`, `conjure/engine/imgui_layer.h`, `conjure/engine/layer.h`, `conjure/engine/layer_stack.h` |
+| Handbook ↗ | [Engine](../../handbook/engine/engine.md) |
 
 <!-- doc-content:purpose:start -->
 What happens inside one `step_frame()` and how your code takes part: layers (`conjure/engine/layer.h`,
@@ -9,12 +16,6 @@ What happens inside one `step_frame()` and how your code takes part: layers (`co
 (`conjure/engine/engine_time.h`, `conjure/engine/fixed_step_clock.h`, `conjure/engine/engine_phase.h`) and the
 per-frame statistics and scratch memory (`conjure/engine/frame_stats.h`, `conjure/engine/frame_memory.h`).
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | The frame, layers and time |
-| Module | Engine |
-| `#include` | `conjure/engine/debug_overlay_layer.h`, `conjure/engine/engine_phase.h`, `conjure/engine/engine_subsystem.h`, `conjure/engine/engine_time.h`, `conjure/engine/fixed_step_clock.h`, `conjure/engine/frame_memory.h`, `conjure/engine/frame_stats.h`, `conjure/engine/game_layer.h`, `conjure/engine/imgui_layer.h`, `conjure/engine/layer.h`, `conjure/engine/layer_stack.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/engine.md) |
 
 ## Syntax
 

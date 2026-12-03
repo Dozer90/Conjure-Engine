@@ -1,6 +1,7 @@
+[Create with Conjure](../index.md)
+
 # Assets
 <!-- doc-template:wiki-index -->
-[API](../index.md)
 
 <!-- doc-content:purpose:start -->
 The asset pipeline turns the files in your project (textures, models, sounds, scenes, scripts, raw data) into

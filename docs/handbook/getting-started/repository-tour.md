@@ -1,6 +1,7 @@
+[Learn the Source](../index.md) → [Getting Started](index.md)
+
 # Repository Tour
 <!-- doc-template:chapter -->
-[Handbook](../index.md) → [Getting Started](index.md)
 
 <!-- doc-content:purpose:start -->
 <a id="repository-layout"></a>
@@ -30,7 +31,7 @@ generated or downloaded and therefore never committed.
 | `samples/` | sample projects, first `feature_test` (skipped until `feature_test/CMakeLists.txt` exists) |
 | `tests/` | the test support library, one test directory per module, the style check registration |
 | `tools/` | Python scripts: build driver, style, export, documentation, Distribution-symbol and CI-skip checks, asset download, the native API and icon generators; `tests/` holds the self-tests of the documentation checker, the icon generator and the other tools ([Tools](#4-tools)) |
-| `docs/` | API documentation, the engineering handbook, style reference, and generated protocol data |
+| `docs/` | Create with Conjure (the API documentation), Learn the Source, style reference, and generated protocol data |
 | `.github/workflows/` | `ci.yml`, the pull-request matrix, and `nightly.yml`, the nightly matrix (slow cases, TSan, Distribution export, golden images, benchmarks; see [Continuous Integration](../development/continuous-integration.md)) |
 | `mkdocs.yml` | the documentation site (navigation, theme, plugins) |
 | `.clang-format`, `.editorconfig`, `.gitattributes`, `.gitignore` | editor and git configuration: LF everywhere, binary extensions marked, build outputs ignored |
@@ -195,8 +196,8 @@ Conventions worth knowing when looking for something:
 | Path | Content |
 |---|---|
 | `docs/index.md` | landing page of the site: pick your document set |
-| `docs/api/` | 📘 Public API wiki, one directory per module |
-| `docs/handbook/` | 🛠 Engineering handbook (this set); `engine/` and `editor/` contain scoped module/header pages, `module-system/` is the module system chapter |
+| `docs/api/` | Create with Conjure, one directory per module |
+| `docs/handbook/` | Learn the Source (this set); `engine/` and `editor/` contain scoped module/header pages, `module-system/` is the module system chapter |
 | `docs/assets/` | images, SVG diagrams, editable `stylesheets/` and `javascripts/`; `brand/` holds the logo masters and per-size icon drawings ([Branding and Application Icons](../project-reference/branding-and-application-icons.md)) |
 
 <a id="6-generated-and-ignored-files"></a>

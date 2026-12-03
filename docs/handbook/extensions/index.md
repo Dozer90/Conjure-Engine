@@ -1,6 +1,7 @@
+[Learn the Source](../index.md)
+
 # Extensions
 <!-- doc-template:chapter -->
-[Handbook](../index.md)
 
 <!-- doc-content:purpose:start -->
 Understand the module system, create extensions, and distribute them.

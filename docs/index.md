@@ -1,34 +1,19 @@
 # Conjure Engine documentation
 
 Conjure is a data-oriented 2D/3D game engine with C# scripting, an AI-controllable editor and a standalone
-runtime. Its documentation comes in two sets written for two different readers. Pick yours:
+runtime.
 
-| | 📘 Public API wiki | 🛠 Engineering handbook |
-|---|---|---|
-| **For** | people making games with Conjure: designers, gameplay programmers, C# scripters, AI agents driving the editor | people working in the engine source: engine programmers, module authors, contributors |
-| **Style** | task-oriented pages, short examples, tips and gotchas in coloured boxes | Contributor chapters and scoped module/header pages covering the codebase |
-| **Start here** | [Public API wiki](api/index.md) | [Engineering handbook](handbook/index.md) |
+## Start here
 
-Navigation tabs, breadcrumbs, and sibling links identify the document set. Older pages may also carry a
-badge (📘 or 🛠); new pages use the four page shapes described in the [documentation guide](handbook/contributing/writing-documentation.md).
+<ul class="doc-links">
+<li><a class="doc-link-row" href="handbook/getting-started/index.html" style="--to: #ffa800"><span class="doc-link-thumb" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 24 24"><path d="M6 21V4M6 4h11l-2 4 2 4H6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg></span><span class="doc-link-text"><span class="doc-link-title">Getting Started</span><span class="doc-link-sub">Set up Conjure and find your way around.</span></span><span class="doc-link-go" aria-hidden="true">›</span></a></li>
+</ul>
 
-> [!TIP]
-> Use the search box at the top of this site; it indexes both sets. On GitHub, the same pages live under
-> [`docs/api`](api/index.md) and [`docs/handbook`](handbook/index.md).
+## Go deeper
 
-## Callout boxes used throughout
-
-> [!NOTE]
-> Background and context.
-
-> [!TIP]
-> The better function or practice when there is more than one way to do something.
-
-> [!IMPORTANT]
-> Something you must do for the feature to work (for example, an initialisation order).
-
-> [!WARNING]
-> A gotcha that bites in practice: lifetimes, threading, frame ordering.
-
-> [!CAUTION]
-> Undefined behaviour or data loss if ignored.
+<ul class="doc-links">
+<li><a class="doc-link-row" href="api/index.html" style="--to: #5cb8ff"><span class="doc-link-thumb" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg></span><span class="doc-link-text"><span class="doc-link-title">Create with Conjure</span><span class="doc-link-sub">Every system you use to make a game, with short examples.</span></span><span class="doc-link-go" aria-hidden="true">›</span></a></li>
+<li><a class="doc-link-row" href="api/scripting/index.html" style="--to: #5cb8ff"><span class="doc-link-thumb" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 24 24"><path d="M9 4C7 4 6 5 6 7v2c0 1.5-1 2.5-2 3 1 .5 2 1.5 2 3v2c0 2 1 3 3 3M15 4c2 0 3 1 3 3v2c0 1.5 1 2.5 2 3-1 .5-2 1.5-2 3v2c0 2-1 3-3 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg></span><span class="doc-link-text"><span class="doc-link-title">Scripting</span><span class="doc-link-sub">Write game logic in C# and call into the engine.</span></span><span class="doc-link-go" aria-hidden="true">›</span></a></li>
+<li><a class="doc-link-row" href="api/editor/index.html" style="--to: #5cb8ff"><span class="doc-link-thumb" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM3 8h18M8 21h8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg></span><span class="doc-link-text"><span class="doc-link-title">The editor</span><span class="doc-link-sub">Build scenes by hand, or let an AI agent drive the editor.</span></span><span class="doc-link-go" aria-hidden="true">›</span></a></li>
+<li><a class="doc-link-row" href="handbook/index.html" style="--to: #ffa800"><span class="doc-link-thumb" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 24 24"><path d="M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 6l-3 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg></span><span class="doc-link-text"><span class="doc-link-title">Learn the Source</span><span class="doc-link-sub">How the engine works inside, module by module.</span></span><span class="doc-link-go" aria-hidden="true">›</span></a></li>
+</ul>

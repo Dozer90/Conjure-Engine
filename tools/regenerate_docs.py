@@ -108,6 +108,12 @@ def module_page(root: pathlib.Path, module: str) -> pathlib.Path:
     return root / "docs/handbook" / ("editor" if module == "editor" else "engine") / (module + ".md")
 
 
+def module_page_title(module: str) -> str:
+    """The title the generator gives a module's handbook page (docs_engineering.plan), so a link to it reads like the
+    page it opens. Taken from the generator rather than the file, which this same run may still be rewriting."""
+    return create_doc.EDITOR_OVERVIEW_TITLE if module == "editor" else create_doc.module_title(module)
+
+
 def link(page: pathlib.Path, target: pathlib.Path, label: str, fragment: str = "") -> str:
     value = create_doc.relative_link(page, target, label)
     return value[:-1] + "#" + fragment + ")" if fragment else value
@@ -156,7 +162,7 @@ def metadata(root: pathlib.Path, page: pathlib.Path, title: str, module: str,
         "source_path": source.relative_to(root).as_posix(),
         "readme_path": readme.relative_to(root).as_posix() if readme.exists() else "See the module overview",
         "api_link": link(page, api, "Relevant API reference"),
-        "handbook_link": link(page, module_page(root, module), "Engineering handbook"),
+        "handbook_link": link(page, module_page(root, module), module_page_title(module)),
     }
 
 
@@ -185,7 +191,8 @@ def render_wiki(root: pathlib.Path, page: pathlib.Path, text: str,
     """
     front, title, raw = document_parts(text)
     module = page.relative_to(root / "docs/api").parts[0] if page.parent != root / "docs/api" else ""
-    breadcrumbs = (link(page, root / "docs/api/index.md", "API") if page.name != "index.md" or module else "API")
+    api_set = create_doc.API_SET_TITLE
+    breadcrumbs = (link(page, root / "docs/api/index.md", api_set) if page.name != "index.md" or module else api_set)
     if module and page.name != "index.md" and (root / "docs/api" / module / "index.md") in originals:
         breadcrumbs += " → " + link(page, root / "docs/api" / module / "index.md", create_doc.module_title(module))
     # Navigation and terminology pages retain their specialised reference structure.
@@ -227,7 +234,7 @@ def render_wiki(root: pathlib.Path, page: pathlib.Path, text: str,
         selected.setdefault("variables", "Types, fields, and state are described in the reference sections below.")
         selected.setdefault("functions", "Operations and their constraints are described in " + reference_links + "."
                             if reference_links else "See the linked topic pages for available operations.")
-        selected.setdefault("related", "- " + link(page, root / "docs/api/index.md", "Public API index"))
+        selected.setdefault("related", "- " + link(page, root / "docs/api/index.md", create_doc.API_SET_TITLE))
         body = "\n\n".join("## " + heading + "\n\n" + body for heading, body in others)
         values.update({name: content_region(name, value) for name, value in selected.items()})
         values["purpose"] = content_region("purpose", intro)
@@ -241,7 +248,9 @@ def render_wiki(root: pathlib.Path, page: pathlib.Path, text: str,
         if component is not None:
             values["handbook_link"] = link(page, root / "docs" / component.page, component.title)
     result = create_doc.render_template("wiki", values)
-    return front + result.replace("\n", "\n<!-- doc-template:wiki -->\n", 1)
+    # The template opens with the trail above the title, as the handbook pages do; the marker follows the title.
+    return front + re.sub(r"(?m)^# .+$", lambda match: match.group(0) + "\n<!-- doc-template:wiki -->", result,
+                          count=1)
 
 
 def render_chapter(root: pathlib.Path, page: pathlib.Path, text: str, breadcrumbs: str, kind: str) -> str:
@@ -252,7 +261,7 @@ def render_chapter(root: pathlib.Path, page: pathlib.Path, text: str, breadcrumb
     else:
         purpose, entries = sections(raw)
         body = "\n\n".join("## " + heading + "\n\n" + content for heading, content in entries)
-    return (front + f"# {title}\n<!-- doc-template:{kind} -->\n{breadcrumbs}\n\n"
+    return (front + f"{breadcrumbs}\n\n# {title}\n<!-- doc-template:{kind} -->\n\n"
             + content_region("purpose", purpose) + "\n\n" + content_region("body", body) + "\n")
 
 
@@ -282,7 +291,7 @@ def plan(root: pathlib.Path) -> tuple[dict[pathlib.Path, str], dict[str, int]]:
             folder = root / "docs/api" / page.relative_to(root / "docs/api").parts[0]
             result = render_wiki(root, page, text, folders[folder])
         else:
-            breadcrumbs = link(page, root / "docs/handbook/index.md", "Handbook")
+            breadcrumbs = link(page, root / "docs/handbook/index.md", create_doc.HANDBOOK_SET_TITLE)
             handbook = root / "docs/handbook"
             if page.is_relative_to(handbook):
                 folder = handbook

@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [RHI](index.md)
+
 # Shaders
 <!-- doc-template:wiki -->
-[API](../index.md) → [RHI](index.md)
+
+|---|---|
+| Name | Shaders |
+| Module | RHI |
+| `#include` | `conjure/rhi/shader_library.h` |
+| Handbook ↗ | [RHI](../../handbook/engine/rhi.md) |
 
 <!-- doc-content:purpose:start -->
 Compile HLSL at build time and load the compiled blobs at run time. The CMake function `conjure_add_shaders()`
@@ -8,12 +15,6 @@ turns a list of `source;entry;stage;defines` entries into DXIL and SPIR-V blobs 
 `shader_library` in `conjure/rhi/shader_library.h` opens that index for a device and hands out the blob for a
 `(name, entry, defines)` key. Everything is in `namespace conjure::rhi`.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Shaders |
-| Module | RHI |
-| `#include` | `conjure/rhi/shader_library.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/rhi.md) |
 
 ## Syntax
 

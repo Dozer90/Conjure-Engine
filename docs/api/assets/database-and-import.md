@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Assets](index.md)
+
 # Database, importers and hot reload
 <!-- doc-template:wiki -->
-[API](../index.md) → [Assets](index.md)
+
+|---|---|
+| Name | Database, importers and hot reload |
+| Module | Assets |
+| `#include` | `conjure/assets/asset_database.h`, `conjure/assets/asset_importer.h`, `conjure/assets/asset_loader.h`, `conjure/assets/asset_meta.h`, `conjure/assets/asset_payload.h`, `conjure/assets/asset_type_registry.h`, `conjure/assets/binary_asset.h`, `conjure/assets/file_watcher.h`, `conjure/assets/hot_reload.h` |
+| Handbook ↗ | [Assets](../../handbook/engine/assets.md) |
 
 <!-- doc-content:purpose:start -->
 The editor side of the pipeline: how sources become records with stable uuids, how a module adds a file type
@@ -11,12 +18,6 @@ while the editor runs. Headers: `conjure/assets/asset_database.h`, `conjure/asse
 `conjure/assets/hot_reload.h`. Everything is in `namespace conjure::assets`. None of this runs in a shipped
 game; the runtime only reads packs ([Cooking, caches and packs](cooking-and-packs.md)).
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Database, importers and hot reload |
-| Module | Assets |
-| `#include` | `conjure/assets/asset_database.h`, `conjure/assets/asset_importer.h`, `conjure/assets/asset_loader.h`, `conjure/assets/asset_meta.h`, `conjure/assets/asset_payload.h`, `conjure/assets/asset_type_registry.h`, `conjure/assets/binary_asset.h`, `conjure/assets/file_watcher.h`, `conjure/assets/hot_reload.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/assets.md) |
 
 ## Syntax
 

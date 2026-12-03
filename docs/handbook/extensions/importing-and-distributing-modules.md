@@ -1,6 +1,7 @@
+[Learn the Source](../index.md) → [Extensions](index.md)
+
 # Importing and Distributing Modules
 <!-- doc-template:chapter -->
-[Handbook](../index.md) → [Extensions](index.md)
 
 <!-- doc-content:purpose:start -->
 How modules get into a project and out of it again: where the editor and runtime look for them, what a module

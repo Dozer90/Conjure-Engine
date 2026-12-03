@@ -1,6 +1,7 @@
+[Learn the Source](../index.md) → [Getting Started](index.md)
+
 # Setup and First Run
 <!-- doc-template:chapter -->
-[Handbook](../index.md) → [Getting Started](index.md)
 
 <!-- doc-content:purpose:start -->
 <a id="getting-started"></a>

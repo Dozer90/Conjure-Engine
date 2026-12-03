@@ -1,6 +1,7 @@
+[Create with Conjure](../index.md)
+
 # Scenes, hierarchy and prefabs
 <!-- doc-template:wiki-index -->
-[API](../index.md)
 
 <!-- doc-content:purpose:start -->
 The scene module is where a game's level lives: a tree of entities with names, tags, layers and stable ids,

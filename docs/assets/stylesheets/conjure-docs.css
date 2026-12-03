@@ -71,27 +71,61 @@
     --md-footer-fg-color--light: #c8c8c8;
 }
 
-/* The Public API wiki and the Engineering handbook serve different readers, so each tab has its own accent:
-   blue for the API wiki, the brand orange above for the handbook and the home page (data-doc-tab is set
-   by tools/docs_site.py). */
+/* Each set wears its own accent: blue for Create with Conjure, the brand orange above for Learn the Source, and
+   white for the home page (data-doc-tab is set by tools/docs_site.py). A link under the pointer turns a lighter shade
+   of its set's colour. */
+body {
+    --doc-accent: var(--link);
+    --link-hover: #ffc24d;
+}
+
 body[data-doc-tab="api"] {
     --link: #5cb8ff;
+    --link-hover: #a6d8ff;
     --md-accent-fg-color: #5cb8ff;
     --md-accent-fg-color--transparent: rgba(92, 184, 255, 0.12);
     --md-typeset-a-color: #5cb8ff;
 }
 
-/* Each tab's label carries its own accent, whichever tab is open (tools/docs_site.py marks the links). */
-.md-tabs__link[data-doc-tab="api"] {
-    color: #5cb8ff;
+body[data-doc-tab="home"] {
+    --link: #ffffff;
+    --md-accent-fg-color: #ffffff;
+    --md-accent-fg-color--transparent: rgba(255, 255, 255, 0.12);
+    --md-typeset-a-color: #ffffff;
 }
 
-.md-tabs__link[data-doc-tab="handbook"] {
-    color: #ffa800;
-}
-
+/* The title bar: the wordmark and the set tabs over drifting ribbons in the page's colour (conjure-docs.js draws
+   them), a 2px line in that colour along the bottom, and the search box beside the tabs. */
 .md-header {
-    border-bottom: 2px solid var(--link);
+    border-bottom: 2px solid var(--doc-accent);
+    background: #171717;
+    box-shadow: none;
+}
+
+.doc-ribbons {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 0;
+}
+
+/* Where lines and sparkles cross, their light adds up; browsers without plus-lighter keep screen, which is close. */
+.doc-additive {
+    mix-blend-mode: screen;
+    mix-blend-mode: plus-lighter;
+}
+
+/* The wordmark row holds the search box, which hangs down into the tab row, so it stacks above the tabs. */
+.md-header__inner {
+    position: relative;
+    z-index: 2;
+}
+
+.md-tabs {
+    position: relative;
+    z-index: 1;
 }
 
 /* The title bar shows the Conjure wordmark and nothing else: neither the site name nor the page title, which
@@ -112,6 +146,65 @@ body[data-doc-tab="api"] {
     display: none;
 }
 
+/* The repository link is not part of the title bar or the menu. */
+.md-header__source,
+.md-nav__source {
+    display: none;
+}
+
+/* The search box and the animation switch sit on dark glass, so a bright ribbon passing behind them never competes
+   with the text. */
+.md-search__form,
+.doc-motion {
+    background: rgba(0, 0, 0, 0.7);
+    -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
+    border-radius: 2px;
+}
+
+.md-search__form:hover {
+    background: rgba(0, 0, 0, 0.8);
+}
+
+.doc-motion {
+    display: grid;
+    place-items: center;
+    flex: 0 0 30px;
+    width: 30px;
+    height: 30px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    color: var(--doc-accent);
+    cursor: pointer;
+}
+
+.doc-motion[hidden] {
+    display: none;
+}
+
+.doc-motion[aria-pressed="false"] {
+    color: #8a8a8a;
+}
+
+.doc-motion__slash {
+    opacity: 0;
+}
+
+.doc-motion[aria-pressed="false"] .doc-motion__slash {
+    opacity: 1;
+}
+
+.doc-motion:focus-visible {
+    outline: 2px solid var(--doc-accent);
+    outline-offset: 2px;
+}
+
+/* On a narrow screen the search box is Material's search button; the switch sits just before it. */
+.doc-header-tools {
+    display: contents;
+}
+
 @media screen and (max-width: 76.234375em) {
     .md-header__button.md-logo {
         display: block;
@@ -122,16 +215,209 @@ body[data-doc-tab="api"] {
     .md-header__inner > label.md-header__button[for="__drawer"] {
         order: -1;
     }
+
+    .doc-motion {
+        align-self: center;
+        margin-inline-start: auto;
+    }
+}
+
+/* With the tabs on screen: a 110px wordmark row over a 31px tab row, the search box and switch at the right of the
+   tab row. Tabs are white until they are open or under the pointer, then wear their set's colour; a peak under
+   the tab (conjure-docs.js) marks it and slides to the tab under the pointer. */
+@media screen and (min-width: 76.25em) {
+    .md-header__inner {
+        height: 110px;
+        padding-inline-start: 8px;
+    }
+
+    .md-header__button.md-logo {
+        height: 86px;
+        margin: 0;
+    }
+
+    .doc-header-tools {
+        position: absolute;
+        top: 103px;
+        right: 8px;
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        z-index: 4;
+    }
+
+    .doc-header-tools .md-search {
+        padding: 0;
+    }
+
+    .md-search__inner {
+        width: 234px;
+    }
+
+    .md-search__form {
+        height: 30px;
+    }
+
+    .md-search__input {
+        height: 30px;
+        font-size: 14px;
+    }
+
+    .md-search__icon[for="__search"] {
+        top: 3px;
+    }
+
+    .md-sidebar {
+        top: 143px;
+    }
+
+    .md-tabs {
+        height: 31px;
+        overflow: visible;
+        background: transparent;
+    }
+
+    .md-tabs__list {
+        position: relative;
+        display: flex;
+        gap: 24px;
+        height: 31px;
+        margin: 0 0 0 16px;
+        overflow: visible;
+        contain: none;
+    }
+
+    .md-tabs__item {
+        height: 31px;
+        padding: 0;
+    }
+
+    .md-tabs__link {
+        margin-top: 0;
+        font-size: 14px;
+        line-height: 17px;
+        color: #ffffff;
+        opacity: 1;
+        transition: color 320ms ease;
+    }
+}
+
+.md-tabs__link {
+    --tab-color: #ffffff;
+}
+
+/* Each tab's own colour, worn while it is open or under the pointer (tools/docs_site.py marks the links). */
+.md-tabs__link[data-doc-tab="api"] {
+    --tab-color: #5cb8ff;
+}
+
+.md-tabs__link[data-doc-tab="handbook"] {
+    --tab-color: #ffa800;
 }
 
 .md-tabs .md-tabs__item--active > .md-tabs__link,
+.md-tabs .md-tabs__link:hover,
+.md-tabs .md-tabs__link:focus-visible {
+    color: var(--tab-color);
+    opacity: 1;
+}
+
+.doc-tab-peak {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    width: 127px;
+    height: 13px;
+    transform-origin: 50% 100%;
+    pointer-events: none;
+}
+
+/* Only a move between tabs slides; the first placement is instant (conjure-docs.js adds the class after it). */
+.doc-tab-peak--live {
+    transition: left 320ms cubic-bezier(.3, .7, .3, 1), transform 320ms cubic-bezier(.3, .7, .3, 1);
+}
+
+.doc-tab-peak--live path {
+    transition: fill 320ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .md-tabs__link,
+    .doc-tab-peak--live,
+    .doc-tab-peak--live path {
+        transition: none;
+    }
+}
+
 .md-nav .md-nav__item .md-nav__link--active,
 .md-nav .md-nav__link:focus-visible {
     color: var(--link);
 }
 
-.md-tabs .md-tabs__item--active > .md-tabs__link {
-    border-bottom: 2px solid var(--link);
+/* The contents panel: the section being read steps in 10px behind a 2px bar in the page's colour. A strip down the
+   panel's left edge (conjure-docs.js) folds the panel away, and the text column takes the space. */
+.md-nav--secondary .md-nav__link {
+    transition: padding-inline-start 160ms ease, box-shadow 160ms ease;
+}
+
+.md-nav--secondary .md-nav__link--active {
+    padding-inline-start: 10px;
+    box-shadow: inset 2px 0 0 var(--link);
+}
+
+.doc-contents-edge {
+    display: none;
+}
+
+@media screen and (min-width: 60em) {
+    .md-sidebar--secondary .md-sidebar__scrollwrap {
+        margin-inline-start: 16px;
+    }
+
+    .doc-contents-edge {
+        position: absolute;
+        inset-block: 0;
+        inset-inline-start: 0;
+        display: flex;
+        justify-content: center;
+        align-items: flex-start;
+        width: 14px;
+        margin: 0;
+        padding: 30px 0 0;
+        border: 0;
+        border-inline-start: 1px solid #3a3a3a;
+        background: transparent;
+        color: #c8c8c8;
+        cursor: pointer;
+    }
+
+    .doc-contents-edge:hover,
+    .doc-contents-edge:focus-visible {
+        color: var(--link);
+    }
+
+    .doc-contents-edge svg {
+        transform: rotate(180deg);
+    }
+
+    .doc-contents-folded .md-sidebar--secondary {
+        width: 14px;
+        min-height: 160px;
+    }
+
+    .doc-contents-folded .md-sidebar--secondary .md-sidebar__scrollwrap {
+        display: none;
+    }
+
+    .doc-contents-folded .doc-contents-edge svg {
+        transform: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .md-nav--secondary .md-nav__link {
+        transition: none;
+    }
 }
 
 .md-nav--primary.doc-scope-navigation > .md-nav__list > .doc-primary-group {
@@ -222,7 +508,7 @@ body[data-doc-tab="api"] {
 
 .md-content .md-typeset a:hover,
 .md-content .md-typeset a:focus-visible {
-    color: #ffc24d;
+    color: var(--link-hover);
 }
 
 .md-content .md-typeset h1 {
@@ -234,7 +520,7 @@ body[data-doc-tab="api"] {
 }
 
 .md-content .md-typeset h2 {
-    margin: 63px 0 12px;
+    margin: 50px 0 12px;
     font-size: 32px;
     font-weight: 700;
     line-height: 1.15;
@@ -635,6 +921,85 @@ body[data-doc-tab="api"] {
     color: #969696;
 }
 
+/* The home page's links: one row per destination, an icon, the destination's title over a short headline, and an
+   arrow. The icon and arrow wear the colour of the set the row opens (--to); the title takes it under the pointer. */
+.md-content .md-typeset ul.doc-links {
+    display: grid;
+    gap: 2px;
+    margin: 18px 0 8px;
+    padding: 0;
+    border-radius: 8px;
+    overflow: hidden;
+    list-style: none;
+}
+
+.md-content .md-typeset ul.doc-links > li {
+    margin: 0;
+}
+
+.md-content .md-typeset a.doc-link-row {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr) 24px;
+    gap: 18px;
+    align-items: center;
+    padding: 12px 16px;
+    background: var(--panel);
+    color: var(--text);
+    text-decoration: none;
+}
+
+.doc-link-thumb {
+    display: grid;
+    place-items: center;
+    width: 96px;
+    height: 64px;
+    border: 1px solid #3a3a3a;
+    border-radius: 6px;
+    background: var(--page);
+    color: var(--to);
+}
+
+.doc-link-title {
+    display: block;
+    font-family: "Prosto One", "Futura Bk BT", "Century Gothic", sans-serif;
+    font-size: 20px;
+    line-height: 1.2;
+    color: var(--text);
+    transition: color 200ms ease;
+}
+
+.doc-link-sub {
+    display: block;
+    margin-top: 4px;
+    font-size: 16px;
+    line-height: 1.35;
+    color: var(--code);
+}
+
+.doc-link-go {
+    font-size: 28px;
+    line-height: 1;
+    text-align: right;
+    color: var(--to);
+}
+
+.md-content .md-typeset a.doc-link-row:hover .doc-link-title,
+.md-content .md-typeset a.doc-link-row:focus-visible .doc-link-title {
+    color: var(--to);
+}
+
+@media (max-width: 640px) {
+    .md-content .md-typeset a.doc-link-row {
+        grid-template-columns: 64px minmax(0, 1fr) 16px;
+        gap: 12px;
+    }
+
+    .doc-link-thumb {
+        width: 64px;
+        height: 48px;
+    }
+}
+
 @media (max-width: 640px) {
 
     .md-content .md-typeset h1 {
@@ -658,8 +1023,10 @@ body[data-doc-tab="api"] {
         overflow-wrap: anywhere;
     }
 
+    /* Row labels may wrap on a phone, but only between words. */
     .md-content .md-typeset .doc-metadata td:first-child {
         white-space: normal;
+        overflow-wrap: normal;
     }
 
     .md-content .md-typeset .signature {

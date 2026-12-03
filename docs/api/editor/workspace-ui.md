@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Editor](index.md)
+
 # The workspace UI
 <!-- doc-template:wiki -->
-[API](../index.md) → [Editor](index.md)
+
+|---|---|
+| Name | The workspace UI |
+| Module | Editor |
+| `#include` | `conjure/editor/ui/editor_icon.h`, `conjure/editor/ui/editor_layer.h`, `conjure/editor/ui/editor_panel.h`, `conjure/editor/ui/editor_workspace.h`, `conjure/editor/ui/gizmo_controller.h`, `conjure/editor/ui/hierarchy_cache.h`, `conjure/editor/ui/imgui_frame_scope.h`, `conjure/editor/ui/panels/*.h`, `conjure/editor/ui/panels/ai_session_panel.h`, `conjure/editor/ui/panels/asset_browser_panel.h`, `conjure/editor/ui/panels/console_panel.h`, `conjure/editor/ui/panels/export_dialog.h`, `conjure/editor/ui/panels/game_panel.h`, `conjure/editor/ui/panels/hierarchy_panel.h`, `conjure/editor/ui/panels/history_panel.h`, `conjure/editor/ui/panels/inspector_panel.h`, `conjure/editor/ui/panels/persist_panel.h`, `conjure/editor/ui/panels/profiler_panel.h`, `conjure/editor/ui/panels/project_settings_panel.h`, `conjure/editor/ui/panels/theme_editor_panel.h`, `conjure/editor/ui/panels/toolbar_panel.h`, `conjure/editor/ui/panels/viewport_panel.h`, `conjure/editor/ui/panels/widget_gallery_panel.h`, `conjure/editor/ui/property_drawer.h`, `conjure/editor/ui/start_screen.h`, `conjure/editor/ui/status_bar.h` |
+| Handbook ↗ | [User Interface](../../handbook/editor/user-interface.md) |
 
 <!-- doc-content:purpose:start -->
 The Dear ImGui side of the editor (`conjure::editor::ui`, library `conjure_editor_ui`), drawn with the
@@ -14,12 +21,6 @@ panels own only UI state and submit `command_request`s through the context's dis
 undoable and announced like a protocol request. Selection, camera navigation, the gizmo operation and space, the
 debug-draw toggles and the pins of play-mode persist are UI state the panels write directly; they are not commands.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | The workspace UI |
-| Module | Editor |
-| `#include` | `conjure/editor/ui/editor_icon.h`, `conjure/editor/ui/editor_layer.h`, `conjure/editor/ui/editor_panel.h`, `conjure/editor/ui/editor_workspace.h`, `conjure/editor/ui/gizmo_controller.h`, `conjure/editor/ui/hierarchy_cache.h`, `conjure/editor/ui/imgui_frame_scope.h`, `conjure/editor/ui/panels/*.h`, `conjure/editor/ui/panels/ai_session_panel.h`, `conjure/editor/ui/panels/asset_browser_panel.h`, `conjure/editor/ui/panels/console_panel.h`, `conjure/editor/ui/panels/export_dialog.h`, `conjure/editor/ui/panels/game_panel.h`, `conjure/editor/ui/panels/hierarchy_panel.h`, `conjure/editor/ui/panels/history_panel.h`, `conjure/editor/ui/panels/inspector_panel.h`, `conjure/editor/ui/panels/persist_panel.h`, `conjure/editor/ui/panels/profiler_panel.h`, `conjure/editor/ui/panels/project_settings_panel.h`, `conjure/editor/ui/panels/theme_editor_panel.h`, `conjure/editor/ui/panels/toolbar_panel.h`, `conjure/editor/ui/panels/viewport_panel.h`, `conjure/editor/ui/panels/widget_gallery_panel.h`, `conjure/editor/ui/property_drawer.h`, `conjure/editor/ui/start_screen.h`, `conjure/editor/ui/status_bar.h` |
-| Engineering Handbook | [User Interface](../../handbook/editor/user-interface.md) |
 
 ## Syntax
 

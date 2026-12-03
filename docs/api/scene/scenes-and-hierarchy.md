@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Scene](index.md)
+
 # Scenes and the hierarchy
 <!-- doc-template:wiki -->
-[API](../index.md) → [Scene](index.md)
+
+|---|---|
+| Name | Scenes and the hierarchy |
+| Module | Scene |
+| `#include` | `conjure/scene/components.h`, `conjure/scene/guid_index.h`, `conjure/scene/hierarchy.h`, `conjure/scene/register.h`, `conjure/scene/scene.h`, `conjure/scene/transform_system.h` |
+| Handbook ↗ | [Scene](../../handbook/engine/scene.md) |
 
 <!-- doc-content:purpose:start -->
 How to create entities in a scene, parent them, move them, name them and find them again, what the scene
@@ -8,12 +15,6 @@ components are, and how transforms reach the renderer every frame. Headers: `con
 `conjure/scene/components.h`, `conjure/scene/hierarchy.h`, `conjure/scene/guid_index.h`,
 `conjure/scene/transform_system.h` and `conjure/scene/register.h`. Everything is in `namespace conjure::scene`.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Scenes and the hierarchy |
-| Module | Scene |
-| `#include` | `conjure/scene/components.h`, `conjure/scene/guid_index.h`, `conjure/scene/hierarchy.h`, `conjure/scene/register.h`, `conjure/scene/scene.h`, `conjure/scene/transform_system.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/scene.md) |
 
 ## Syntax
 

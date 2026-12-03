@@ -1,18 +1,19 @@
+[Create with Conjure](../index.md)
+
 # Errors and results
 <!-- doc-template:wiki -->
-[API](../index.md)
+
+|---|---|
+| Name | Errors and results |
+| Module | Core |
+| `#include` | `conjure/core/error.h`, `conjure/core/result.h` |
+| Handbook ↗ | [Core](../../handbook/engine/core.md) |
 
 <!-- doc-content:purpose:start -->
 Conjure never throws. A function that can fail at runtime (I/O, parsing, device creation, a lookup that may miss)
 returns `result<T>`: either a value or an `error`. Include `conjure/core/result.h`; it brings in
 `conjure/core/error.h`, which defines `error`, the generic `error_code` enumeration and `make_error`.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Errors and results |
-| Module | Core |
-| `#include` | `conjure/core/error.h`, `conjure/core/result.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/core.md) |
 
 ## Syntax
 

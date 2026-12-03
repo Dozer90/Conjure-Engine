@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Scene](index.md)
+
 # Scene files, prefabs and snapshots
 <!-- doc-template:wiki -->
-[API](../index.md) → [Scene](index.md)
+
+|---|---|
+| Name | Scene files, prefabs and snapshots |
+| Module | Scene |
+| `#include` | `conjure/scene/prefab.h`, `conjure/scene/scene_manager.h`, `conjure/scene/scene_serializer.h`, `conjure/scene/scene_snapshot.h` |
+| Handbook ↗ | [Scene](../../handbook/engine/scene.md) |
 
 <!-- doc-content:purpose:start -->
 How a scene becomes a `.scene.json` file and comes back, how prefabs are built, instantiated, diffed and applied,
@@ -8,12 +15,6 @@ how a scene is snapshotted for play and stop, and how the `scene_manager` loads 
 `conjure/scene/scene_serializer.h`, `conjure/scene/prefab.h`, `conjure/scene/scene_snapshot.h` and
 `conjure/scene/scene_manager.h`. Everything is in `namespace conjure::scene`.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Scene files, prefabs and snapshots |
-| Module | Scene |
-| `#include` | `conjure/scene/prefab.h`, `conjure/scene/scene_manager.h`, `conjure/scene/scene_serializer.h`, `conjure/scene/scene_snapshot.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/scene.md) |
 
 ## Syntax
 

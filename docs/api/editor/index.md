@@ -1,6 +1,7 @@
+[Create with Conjure](../index.md)
+
 # The editor
 <!-- doc-template:wiki-index -->
-[API](../index.md)
 
 <!-- doc-content:purpose:start -->
 `conjure_editor` is the tool you build games in, and the tool an AI agent drives. Every edit is a command: the

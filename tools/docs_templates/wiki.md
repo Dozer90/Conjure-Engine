@@ -1,13 +1,14 @@
-# $title
 $breadcrumbs
 
-$purpose
+# $title
 
 |---|---|
 | Name | $name |
 | Module | $module |
 | `#include` | `$include_path` |
-| Engineering Handbook | $handbook_link |
+| Handbook ↗ | $handbook_link |
+
+$purpose
 
 ## Syntax
 

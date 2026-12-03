@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [RHI](index.md)
+
 # Devices and swapchains
 <!-- doc-template:wiki -->
-[API](../index.md) → [RHI](index.md)
+
+|---|---|
+| Name | Devices and swapchains |
+| Module | RHI |
+| `#include` | `conjure/rhi/backend.h`, `conjure/rhi/device.h`, `conjure/rhi/native_window.h`, `conjure/rhi/null_device_stats.h`, `conjure/rhi/swapchain.h`, `conjure/rhi/texture_format.h` |
+| Handbook ↗ | [RHI](../../handbook/engine/rhi.md) |
 
 <!-- doc-content:purpose:start -->
 Create the graphics device, put frames on a window and know when the GPU has gone away. The device is in
@@ -9,12 +16,6 @@ backend enumeration (`conjure/rhi/backend.h`), the opaque window handle (`conjur
 engine's texture formats (`conjure/rhi/texture_format.h`) and the null device's counters
 (`conjure/rhi/null_device_stats.h`). Everything is in `namespace conjure::rhi`.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Devices and swapchains |
-| Module | RHI |
-| `#include` | `conjure/rhi/backend.h`, `conjure/rhi/device.h`, `conjure/rhi/native_window.h`, `conjure/rhi/null_device_stats.h`, `conjure/rhi/swapchain.h`, `conjure/rhi/texture_format.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/rhi.md) |
 
 ## Syntax
 

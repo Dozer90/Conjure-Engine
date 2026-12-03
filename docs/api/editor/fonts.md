@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Editor](index.md)
+
 # Fonts and code ligatures
 <!-- doc-template:wiki -->
-[API](../index.md) → [Editor](index.md)
+
+|---|---|
+| Name | Fonts and code ligatures |
+| Module | Editor |
+| `#include` | `conjure/editor/theme.h`, `conjure/editor/ui/theme_applier.h`, `conjure/editor/user_settings.h` |
+| Handbook ↗ | [User Interface](../../handbook/editor/user-interface.md) |
 
 <!-- doc-content:purpose:start -->
 The fonts the editor draws with: which ship with it, where it finds font files, how large its text is, and the
@@ -8,12 +15,6 @@ ligatures of its code font. A [theme](themes.md) names the families and the base
 `conjure/editor/theme.h`). The per-user `uiScale` and `codeLigatures` settings live in
 `conjure/editor/user_settings.h`, and `conjure/editor/ui/theme_applier.h` works out the scale and loads the fonts.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Fonts and code ligatures |
-| Module | Editor |
-| `#include` | `conjure/editor/theme.h`, `conjure/editor/ui/theme_applier.h`, `conjure/editor/user_settings.h` |
-| Engineering Handbook | [User Interface](../../handbook/editor/user-interface.md) |
 
 ## Syntax
 

@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Platform](index.md)
+
 # Input
 <!-- doc-template:wiki -->
-[API](../index.md) → [Platform](index.md)
+
+|---|---|
+| Name | Input |
+| Module | Platform |
+| `#include` | `conjure/platform/button_action.h`, `conjure/platform/gamepad.h`, `conjure/platform/input.h`, `conjure/platform/input_state.h`, `conjure/platform/key.h`, `conjure/platform/mouse_button.h` |
+| Handbook ↗ | [Platform](../../handbook/engine/platform.md) |
 
 <!-- doc-content:purpose:start -->
 How to ask "is the jump key down this frame" and get the same answer on every platform and in every test. Include
@@ -8,12 +15,6 @@ How to ask "is the jump key down this frame" and get the same answer on every pl
 you query) and the enumerations `conjure/platform/key.h`, `conjure/platform/mouse_button.h`,
 `conjure/platform/gamepad.h` and `conjure/platform/button_action.h`. Everything is in `namespace conjure::platform`.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Input |
-| Module | Platform |
-| `#include` | `conjure/platform/button_action.h`, `conjure/platform/gamepad.h`, `conjure/platform/input.h`, `conjure/platform/input_state.h`, `conjure/platform/key.h`, `conjure/platform/mouse_button.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/platform.md) |
 
 ## Syntax
 

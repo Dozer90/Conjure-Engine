@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md)
+
 # Memory
 <!-- doc-template:wiki -->
-[API](../index.md)
+
+|---|---|
+| Name | Memory |
+| Module | Core |
+| `#include` | `conjure/core/memory/allocation_counters.h`, `conjure/core/memory/arena.h`, `conjure/core/memory/frame_allocator.h`, `conjure/core/memory/memory.h`, `conjure/core/memory/pool_allocator.h`, `conjure/core/memory/tracked_allocation.h` |
+| Handbook ↗ | [Core](../../handbook/engine/core.md) |
 
 <!-- doc-content:purpose:start -->
 Most game code never allocates by hand: engine objects, the [containers](containers.md) and the standard library
@@ -9,12 +16,6 @@ load, many small objects of one size, or a budget you need to measure. Include t
 `conjure/core/memory/memory.h`, or the individual header named with each tool. Everything lives in
 `namespace conjure::core::memory`.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Memory |
-| Module | Core |
-| `#include` | `conjure/core/memory/allocation_counters.h`, `conjure/core/memory/arena.h`, `conjure/core/memory/frame_allocator.h`, `conjure/core/memory/memory.h`, `conjure/core/memory/pool_allocator.h`, `conjure/core/memory/tracked_allocation.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/core.md) |
 
 ## Syntax
 

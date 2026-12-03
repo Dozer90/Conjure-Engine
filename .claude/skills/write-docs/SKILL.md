@@ -1,8 +1,8 @@
 ---
 name: write-docs
-description: Write or update a Conjure documentation page, either a Public API wiki page (docs/api) or an Engineering handbook page (docs/handbook), and check it. Use when a public header, a module or a workflow changes, when adding a module, or when asked to document anything for engine users or contributors.
+description: Write or update a Conjure documentation page, either a Create with Conjure page (the API wiki, docs/api) or a Learn the Source page (the engineering handbook, docs/handbook), and check it. Use when a public header, a module or a workflow changes, when adding a module, or when asked to document anything for engine users or contributors.
 metadata:
-  last_updated: 03/12/2026
+  last_updated: 04/12/2026
 ---
 
 # Write documentation
@@ -13,8 +13,8 @@ Read both once. This skill is the procedure.
 
 | Set | Directory | Reader |
 |---|---|---|
-| [Conjure icon] Public API wiki | `docs/api/<module>/<topic>.md` | people making games with the engine |
-| 🛠 Engineering handbook | `docs/handbook/<chapter>.md`, scope → component → header → structure/class pages under `docs/handbook/<scope>/` | people working in the engine source |
+| Create with Conjure (the API wiki) | `docs/api/<module>/<topic>.md` | people making games with the engine |
+| Learn the Source (the engineering handbook) | `docs/handbook/<chapter>.md`, scope → component → header → structure/class pages under `docs/handbook/<scope>/` | people working in the engine source |
 
 ## Rules that the tools enforce
 
@@ -87,8 +87,8 @@ definitions. Forward declarations do not get pages. Editor-library headers belon
   overview at `docs/handbook/editor/editor.md`, titled Editor Architecture with Type Application; its content
   describes `conjure_editor`, `conjure::editor_core`, `conjure::editor_kit` (with its `conjure::editor_kit_hooks`
   archive), and `conjure::editor_ui`, without a duplicate header index.
-- The sidebar has sibling Engineering Handbook, Engine, and Editor sections. Contributor chapters and general
-  workflows belong under Engineering Handbook. Engine lists modules; Editor lists components and Architecture.
+- The sidebar has sibling Learn the Source, Engine, and Editor sections. Contributor chapters and general
+  workflows belong under Learn the Source. Engine lists modules; Editor lists components and Architecture.
   Scope landing pages list Modules for Engine and Components for Editor.
   Each primary heading is a collapsible parent. Its name opens its overview; its arrow toggles every descendant.
   Keep all three parent headings visible, with inactive groups collapsed by default. Do not use permanently
@@ -147,11 +147,15 @@ definitions. Forward declarations do not get pages. Editor-library headers belon
   citations; plain `//` comments are not published.
 - Use Futura Bk BT, white body text, Fira Code with `#C8C8C8` code, Prosto One (regular weight, the wordmark's face,
   hosted in `docs/assets/fonts/`) for page titles and headings, and the tab's accent
-  for links: blue `#5CB8FF` on Public API wiki pages, orange `#FFA800` on the Engineering handbook and the home
-  page, so the two sets look distinctly different. Apply the same fonts and the tab's accent to navigation,
-  search, header, and footer; each tab's label always shows its own accent. Every tab uses the handbook's
-  sidebar: its groups are sibling, collapsible sections. The title bar shows the Conjure wordmark
-  (`assets/brand/conjure-wordmark-on-dark.svg`) and nothing else: no logo, site name or page title; the favicon
+  for links: blue `#5CB8FF` (`#A6D8FF` under the pointer) on Create with Conjure pages, orange `#FFA800`
+  (`#FFC24D` under the pointer) on Learn the Source, white on the home page, so the sets look distinctly
+  different. Apply the same fonts and the tab's accent to navigation, search, header, and footer. Tab labels are
+  white until open or under the pointer, then wear their own accent; a peak under the tabs marks the open one.
+  Every tab uses the handbook's sidebar: its groups are sibling, collapsible sections. The title bar shows the
+  Conjure wordmark over drifting ribbons in the page's accent (`tools/docs_theme/partials/header.html`,
+  drawn by `conjure-docs.js`, with a switch beside the search box that stills them) and no logo, site name or page
+  title. Each set's home page is named after its tab, and every breadcrumb or link to a page uses that page's
+  own title. Every page puts its breadcrumb above the title, on the column edge; the favicon
   is the wordmark's flame sprite in its 16-pixel cut (`assets/brand/conjure-docs-favicon.svg`), and
   keep sticky sidebars within the content area so the footer cannot cover their links.
   Keep CSS and JavaScript sources readable, meaningfully named, and formatted with four spaces.
@@ -159,16 +163,17 @@ definitions. Forward declarations do not get pages. Editor-library headers belon
 ## Template: wiki page
 
 ````markdown
-# <Topic title>
-[API](../../..) -> [branch1](../..) -> [branch2](..)
+[Create with Conjure](../../..) -> [branch1](../..) -> [branch2](..)
 
-<One or two sentences: what this is for and general use purpose.>
+# <Topic title>
 
 |---|---|
 | Name | <name> |
 | Module | <module> |
 | `#include` | `conjure/<module>/<name>.h` |
-| Engineering Handbook | [<Chapter title>](../../handbook/modules/<module>/<name>.md) |
+| Handbook ↗ | [<Chapter title>](../../handbook/modules/<module>/<name>.md) |
+
+<One or two sentences: what this is for and general use purpose.>
 
 ## Syntax
 
@@ -371,7 +376,7 @@ enum class enumeration_name : type {
    and module explanations; these are authoring inputs, not generated output. Never claim an example compiles
    unless it was checked against the real headers.
 4. Register new modules and topics in `mkdocs.yml`, the set index, and the glossary where relevant. Keep the
-   Public API and Engineering handbook tabs. Regeneration registers header/type navigation under each module.
+   Create with Conjure and Learn the Source tabs. Regeneration registers header/type navigation under each module.
    Use scope, module, and header overview pages as clickable parent entries with separate expand/collapse
    arrows. Keep each overview first in its section's navigation data, but do not render it again as a child.
    List headers directly beneath their component, without a Headers dropdown. Type pages stay directly beneath

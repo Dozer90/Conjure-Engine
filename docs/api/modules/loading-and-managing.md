@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Modules](index.md)
+
 # Loading and managing modules
 <!-- doc-template:wiki -->
-[API](../index.md) → [Modules](index.md)
+
+|---|---|
+| Name | Loading and managing modules |
+| Module | Modules |
+| `#include` | `conjure/modules/module_abi.h`, `conjure/modules/module_consumer.h`, `conjure/modules/module_manager.h`, `conjure/modules/module_registry.h`, `conjure/modules/module_resolver.h` |
+| Handbook ↗ | [Modules](../../handbook/engine/modules.md) |
 
 <!-- doc-content:purpose:start -->
 The host side of the module system: finding manifests, loading modules in dependency order, unloading and
@@ -9,12 +16,6 @@ reloading them, and reading what is loaded. In a game the engine owns the `modul
 `conjure/modules/module_manager.h`; it brings `conjure/modules/module_registry.h` and
 `conjure/modules/module_consumer.h` with it. Everything is in `namespace conjure::modules`.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Loading and managing modules |
-| Module | Modules |
-| `#include` | `conjure/modules/module_abi.h`, `conjure/modules/module_consumer.h`, `conjure/modules/module_manager.h`, `conjure/modules/module_registry.h`, `conjure/modules/module_resolver.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/modules.md) |
 
 ## Syntax
 

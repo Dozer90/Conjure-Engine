@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Platform](index.md)
+
 # Windows and events
 <!-- doc-template:wiki -->
-[API](../index.md) → [Platform](index.md)
+
+|---|---|
+| Name | Windows and events |
+| Module | Platform |
+| `#include` | `conjure/platform/backend.h`, `conjure/platform/event.h`, `conjure/platform/monitor.h`, `conjure/platform/native_handle.h`, `conjure/platform/null_backend.h`, `conjure/platform/window.h` |
+| Handbook ↗ | [Platform](../../handbook/engine/platform.md) |
 
 <!-- doc-content:purpose:start -->
 How to create the game's window, pump its events once per frame and react to them. Include
@@ -9,12 +16,6 @@ How to create the game's window, pump its events once per frame and react to the
 window), `conjure/platform/monitor.h` and `conjure/platform/native_handle.h`. `conjure/platform/null_backend.h`
 adds the virtual window tests drive. Everything is in `namespace conjure::platform`.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Windows and events |
-| Module | Platform |
-| `#include` | `conjure/platform/backend.h`, `conjure/platform/event.h`, `conjure/platform/monitor.h`, `conjure/platform/native_handle.h`, `conjure/platform/null_backend.h`, `conjure/platform/window.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/platform.md) |
 
 ## Syntax
 

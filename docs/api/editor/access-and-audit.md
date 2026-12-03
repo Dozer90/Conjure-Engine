@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Editor](index.md)
+
 # Access tokens and the audit log
 <!-- doc-template:wiki -->
-[API](../index.md) → [Editor](index.md)
+
+|---|---|
+| Name | Access tokens and the audit log |
+| Module | Editor |
+| `#include` | `conjure/editor/editor_command.h`, `conjure/editor/protocol/access_token.h`, `conjure/editor/protocol/audit_log.h`, `conjure/editor/protocol/protocol_server.h` |
+| Handbook ↗ | [Protocol](../../handbook/editor/protocol.md) |
 
 <!-- doc-content:purpose:start -->
 Who may drive the editor over the AI control protocol, how much each client may do, and the record of what
@@ -9,12 +16,6 @@ the server that applies both is `conjure/editor/protocol/protocol_server.h` (�
 protocol](ai-protocol.md)). Which projects the editor opens at all is project trust
 (📘 [Headless mode and the command model](headless-and-commands.md#project-trust)).
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Access tokens and the audit log |
-| Module | Editor |
-| `#include` | `conjure/editor/editor_command.h`, `conjure/editor/protocol/access_token.h`, `conjure/editor/protocol/audit_log.h`, `conjure/editor/protocol/protocol_server.h` |
-| Engineering Handbook | [Protocol](../../handbook/editor/protocol.md) |
 
 ## Syntax
 

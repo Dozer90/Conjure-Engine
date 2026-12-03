@@ -1,6 +1,7 @@
+[Create with Conjure](../index.md)
+
 # Graphics device layer (RHI)
 <!-- doc-template:wiki-index -->
-[API](../index.md)
 
 <!-- doc-content:purpose:start -->
 The RHI (render hardware interface) is the thin layer between the engine and the graphics API. It owns one

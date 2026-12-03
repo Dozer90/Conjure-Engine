@@ -1,6 +1,7 @@
+[Learn the Source](../index.md)
+
 # Architecture and Design
 <!-- doc-template:chapter -->
-[Handbook](../index.md)
 
 <!-- doc-content:purpose:start -->
 Understand the architecture and data-oriented practices.

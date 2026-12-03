@@ -1,6 +1,7 @@
+[Learn the Source](../index.md) → [Architecture and Design](index.md)
+
 # Data-Oriented Design
 <!-- doc-template:chapter -->
-[Handbook](../index.md) → [Architecture and Design](index.md)
 
 <!-- doc-content:purpose:start -->
 Conjure keeps its internals data-oriented and hides them behind an object facade for casual users. This

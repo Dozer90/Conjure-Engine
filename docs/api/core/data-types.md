@@ -1,18 +1,19 @@
+[Create with Conjure](../index.md)
+
 # Data types
 <!-- doc-template:wiki -->
-[API](../index.md)
+
+|---|---|
+| Name | Data types |
+| Module | Core |
+| `#include` | `conjure/core/api.h`, `conjure/core/enum_flags.h`, `conjure/core/platform_detect.h`, `conjure/core/types.h`, `conjure/core/uuid.h` |
+| Handbook ↗ | [Core](../../handbook/engine/core.md) |
 
 <!-- doc-content:purpose:start -->
 The small set of types and macros every other Conjure header builds on: fixed-width numbers, flag enumerations,
 128-bit identifiers and the platform macros, plus the way a type forbids copying. Include `conjure/core/types.h` for
 the numbers; the other headers are named in the section that covers them.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Data types |
-| Module | Core |
-| `#include` | `conjure/core/api.h`, `conjure/core/enum_flags.h`, `conjure/core/platform_detect.h`, `conjure/core/types.h`, `conjure/core/uuid.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/core.md) |
 
 ## Syntax
 

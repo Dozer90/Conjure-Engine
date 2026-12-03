@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Editor](index.md)
+
 # The toolbar and the status bar
 <!-- doc-template:wiki -->
-[API](../index.md) → [Editor](index.md)
+
+|---|---|
+| Name | The toolbar and the status bar |
+| Module | Editor |
+| `#include` | `conjure/editor/protocol/protocol_server.h`, `conjure/editor/ui/panels/toolbar_panel.h`, `conjure/editor/ui/status_bar.h` |
+| Handbook ↗ | [User Interface](../../handbook/editor/user-interface.md) |
 
 <!-- doc-content:purpose:start -->
 The two fixed bars of the editor window, around the docked panels: the toolbar under the menu bar
@@ -8,12 +15,6 @@ The two fixed bars of the editor window, around the docked panels: the toolbar u
 Both are drawn with the [widget kit](widget-kit.md) alone. The status bar counts the agents connected to the AI
 protocol through `protocol_server::agent_count()` (`conjure/editor/protocol/protocol_server.h`).
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | The toolbar and the status bar |
-| Module | Editor |
-| `#include` | `conjure/editor/protocol/protocol_server.h`, `conjure/editor/ui/panels/toolbar_panel.h`, `conjure/editor/ui/status_bar.h` |
-| Engineering Handbook | [User Interface](../../handbook/editor/user-interface.md) |
 
 ## Syntax
 

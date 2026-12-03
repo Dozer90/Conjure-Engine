@@ -1,6 +1,7 @@
+[Create with Conjure](../index.md)
+
 # Entities, components and systems
 <!-- doc-template:wiki-index -->
-[API](../index.md)
 
 <!-- doc-content:purpose:start -->
 The ECS is where your game's objects live. An **entity** is a small id, a **component** is a plain struct of

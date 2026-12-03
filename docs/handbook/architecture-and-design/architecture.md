@@ -1,6 +1,7 @@
+[Learn the Source](../index.md) → [Architecture and Design](index.md)
+
 # Architecture
 <!-- doc-template:chapter -->
-[Handbook](../index.md) → [Architecture and Design](index.md)
 
 <!-- doc-content:purpose:start -->
 This chapter explains the module map, dependency rules, ownership, frame sequence, threading model,

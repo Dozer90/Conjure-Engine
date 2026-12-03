@@ -32,6 +32,21 @@ KINDS = {"wiki": "wiki.md", "scope": "handbook-scope.md",
          "module": "handbook-module.md", "component": "handbook-module.md",
          "header": "handbook-header.md", "type": "handbook-type.md"}
 
+# Each set's home page carries the name of the site tab that opens it, and every link to it uses that name.
+API_SET_TITLE = "Create with Conjure"
+HANDBOOK_SET_TITLE = "Learn the Source"
+# The title of the editor's handbook overview, docs/handbook/editor/editor.md.
+EDITOR_OVERVIEW_TITLE = "Editor Architecture"
+
+
+def page_title(page: pathlib.Path, fallback: str) -> str:
+    """A page's own title, its first level-one heading, so a link to the page reads like the page it opens."""
+    try:
+        match = re.search(r"(?m)^# (.+)$", page.read_text(encoding="utf-8"))
+    except OSError:
+        return fallback
+    return match.group(1).strip() if match else fallback
+
 
 def module_title(module: str) -> str:
     return {"ecs": "ECS", "rhi": "RHI"}.get(module, module.replace("_", " ").title())
@@ -181,12 +196,12 @@ def create_page(args) -> pathlib.Path:
     api_link = relative_link(page, api_page, "Relevant API reference") if api_page else "<!-- Add the API link. -->"
     siblings = [handbook / args.scope / args.module / page.name, module_page]
     sibling = next((candidate for candidate in siblings if candidate.is_file()), None)
-    handbook_link = (relative_link(page, sibling, "Engineering handbook") if sibling
+    handbook_link = (relative_link(page, sibling, page_title(sibling, module_title(args.module))) if sibling
                      else "<!-- Add the corresponding handbook link when that page exists. -->")
     title = args.title or page.stem.replace("-", " ").capitalize()
     scope_title = args.scope.capitalize()
     if args.kind == "wiki":
-        breadcrumbs = relative_link(page, docs / "api" / "index.md", "API")
+        breadcrumbs = relative_link(page, docs / "api" / "index.md", API_SET_TITLE)
     else:
         breadcrumbs = relative_link(page, handbook / f"{args.scope}.md", scope_title)
         if args.kind == "header":

@@ -1,6 +1,7 @@
+[Learn the Source](../index.md) → [Extensions](index.md)
+
 # Module System
 <!-- doc-template:chapter -->
-[Handbook](../index.md) → [Extensions](index.md)
 
 <!-- doc-content:purpose:start -->
 "Module" names two things in Conjure. An **engine module** is a static library `conjure_<name>` with its own public

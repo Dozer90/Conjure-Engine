@@ -1,6 +1,7 @@
+[Create with Conjure](../index.md)
+
 # Platform: windows, input and events
 <!-- doc-template:wiki-index -->
-[API](../index.md)
 
 <!-- doc-content:purpose:start -->
 The platform module puts the game's window on screen, turns what the player does with the keyboard, mouse and

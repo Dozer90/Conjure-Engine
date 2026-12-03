@@ -35,9 +35,9 @@ class EditorComponentTests(unittest.TestCase):
                             ("handbook/editor", "Editor"), ("handbook/editor/editor", "Editor"),
                             ("handbook/getting-started", "Getting started"), ("handbook/engine", "Engine")):
             self.write("docs/" + page + ".md", "# " + title + "\n\nPurpose.\n")
-        self.write("mkdocs.yml", "site_name: Test\nnav:\n  - Home: index.md\n  - Public API wiki:\n"
+        self.write("mkdocs.yml", "site_name: Test\nnav:\n  - Home: index.md\n  - Create with Conjure:\n"
                    "      - api/index.md\n      - Editor:\n          - api/editor/index.md\n"
-                   "  - Engineering handbook:\n      - handbook/index.md\n"
+                   "  - Learn the Source:\n      - handbook/index.md\n"
                    "      - Getting started: handbook/getting-started.md\n      - Engine:\n"
                    "          - handbook/engine.md\n      - Editor:\n          - handbook/editor.md\n"
                    "          - Internals: handbook/editor/editor.md\n")
@@ -78,9 +78,9 @@ class EditorComponentTests(unittest.TestCase):
             self.assertIn("| Type | Component |", overview)
             self.assertNotIn("## Dependency Graph", overview)
         tree = nav_tree(planned[self.root / "mkdocs.yml"])
-        self.assertEqual(tree[1]["Public API wiki"], ["api/index.md", {"Editor": ["api/editor/index.md"]}])
-        handbook = tree[2]["Engineering handbook"]
-        self.assertEqual([next(iter(item)) for item in handbook], ["Engineering Handbook", "Engine", "Editor"])
+        self.assertEqual(tree[1]["Create with Conjure"], ["api/index.md", {"Editor": ["api/editor/index.md"]}])
+        handbook = tree[2]["Learn the Source"]
+        self.assertEqual([next(iter(item)) for item in handbook], ["Learn the Source", "Engine", "Editor"])
         editor = handbook[2]["Editor"]
         protocol = next(item["Protocol"] for item in editor if isinstance(item, dict) and "Protocol" in item)
         self.assertEqual(protocol[0], "handbook/editor/protocol.md")
@@ -97,16 +97,16 @@ class EditorComponentTests(unittest.TestCase):
                    "`conjure/editor/ui/editor_workspace.h`.\n")
         planned, _ = regenerate_docs.plan(self.root)
         shell = planned[self.root / "docs/api/editor/shell-topic.md"]
-        self.assertIn("| Engineering Handbook | [User Interface](../../handbook/editor/user-interface.md) |", shell)
+        self.assertIn("| Handbook ↗ | [User Interface](../../handbook/editor/user-interface.md) |", shell)
         # One header each: the tie goes to the component listed first, User Interface before Widget Kit.
         kit = planned[self.root / "docs/api/editor/kit-topic.md"]
-        self.assertIn("| Engineering Handbook | [User Interface](../../handbook/editor/user-interface.md) |", kit)
+        self.assertIn("| Handbook ↗ | [User Interface](../../handbook/editor/user-interface.md) |", kit)
         self.write("engine/include/conjure/editor/kit/layout.h", "namespace conjure::editor::kit { struct rect {}; }\n")
         self.write("docs/api/editor/kit-topic.md", "# Kit topic\n\nUses `conjure/editor/kit/widget.h`, "
                    "`conjure/editor/kit/layout.h`, and `conjure/editor/ui/editor_workspace.h`.\n")
         planned, _ = regenerate_docs.plan(self.root)
         kit = planned[self.root / "docs/api/editor/kit-topic.md"]
-        self.assertIn("| Engineering Handbook | [Widget Kit](../../handbook/editor/widget-kit.md) |", kit)
+        self.assertIn("| Handbook ↗ | [Widget Kit](../../handbook/editor/widget-kit.md) |", kit)
 
     def test_new_editor_headers_require_deliberate_component_ownership(self):
         path = self.write("engine/include/conjure/editor/new_service.h", "struct service {};\n")

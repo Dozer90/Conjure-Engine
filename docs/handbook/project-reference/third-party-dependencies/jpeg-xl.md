@@ -1,6 +1,7 @@
+[Learn the Source](../../index.md) → [Project Reference](../index.md) → [Third-Party Dependencies](index.md)
+
 # JPEG XL
 <!-- doc-template:chapter -->
-[Handbook](../../index.md) → [Project Reference](../index.md) → [Third-Party Dependencies](index.md)
 
 <!-- doc-content:purpose:start -->
 <a id="libjxl-jpeg-xl"></a>

@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Editor](index.md)
+
 # Headless mode and the command model
 <!-- doc-template:wiki -->
-[API](../index.md) → [Editor](index.md)
+
+|---|---|
+| Name | Headless mode and the command model |
+| Module | Editor |
+| `#include` | `conjure/editor/builtin_commands.h`, `conjure/editor/command_desc.h`, `conjure/editor/command_dispatcher.h`, `conjure/editor/command_registry.h`, `conjure/editor/console_buffer.h`, `conjure/editor/editor_application.h`, `conjure/editor/editor_camera.h`, `conjure/editor/editor_command.h`, `conjure/editor/editor_context.h`, `conjure/editor/editor_module_consumer.h`, `conjure/editor/editor_options.h`, `conjure/editor/editor_ui_host.h`, `conjure/editor/entity_ref.h`, `conjure/editor/event_broadcaster.h`, `conjure/editor/kit_panel_desc.h`, `conjure/editor/panel_desc.h`, `conjure/editor/persist_list.h`, `conjure/editor/picker.h`, `conjure/editor/play_controller.h`, `conjure/editor/play_edit_log.h`, `conjure/editor/project_trust.h`, `conjure/editor/reflection_path.h`, `conjure/editor/schema_validator.h`, `conjure/editor/screenshot_service.h`, `conjure/editor/selection_set.h`, `conjure/editor/undo_stack.h`, `conjure/editor/user_settings.h` |
+| Handbook ↗ | [Applications](../../handbook/editor/applications.md) |
 
 <!-- doc-content:purpose:start -->
 The editor from the C++ side: the process object (`conjure/editor/editor_application.h`,
@@ -16,12 +23,6 @@ addressing (`conjure/editor/entity_ref.h`, `conjure/editor/reflection_path.h`), 
 `conjure/editor/panel_desc.h`, `conjure/editor/editor_module_consumer.h`), the user's own settings
 (`conjure/editor/user_settings.h`) and the hook the windowed UI registers (`conjure/editor/editor_ui_host.h`).
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Headless mode and the command model |
-| Module | Editor |
-| `#include` | `conjure/editor/builtin_commands.h`, `conjure/editor/command_desc.h`, `conjure/editor/command_dispatcher.h`, `conjure/editor/command_registry.h`, `conjure/editor/console_buffer.h`, `conjure/editor/editor_application.h`, `conjure/editor/editor_camera.h`, `conjure/editor/editor_command.h`, `conjure/editor/editor_context.h`, `conjure/editor/editor_module_consumer.h`, `conjure/editor/editor_options.h`, `conjure/editor/editor_ui_host.h`, `conjure/editor/entity_ref.h`, `conjure/editor/event_broadcaster.h`, `conjure/editor/kit_panel_desc.h`, `conjure/editor/panel_desc.h`, `conjure/editor/persist_list.h`, `conjure/editor/picker.h`, `conjure/editor/play_controller.h`, `conjure/editor/play_edit_log.h`, `conjure/editor/project_trust.h`, `conjure/editor/reflection_path.h`, `conjure/editor/schema_validator.h`, `conjure/editor/screenshot_service.h`, `conjure/editor/selection_set.h`, `conjure/editor/undo_stack.h`, `conjure/editor/user_settings.h` |
-| Engineering Handbook | [Applications](../../handbook/editor/applications.md) |
 
 ## Syntax
 

@@ -1,6 +1,7 @@
+[Create with Conjure](../index.md)
+
 # Scripting from C#: the bindings
 <!-- doc-template:wiki-index -->
-[API](../index.md)
 
 <!-- doc-content:purpose:start -->
 The bindings module is the bridge between a C# script and the engine. The scripting module hosts the .NET

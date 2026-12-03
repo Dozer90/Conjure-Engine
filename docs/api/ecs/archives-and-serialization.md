@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [ECS](index.md)
+
 # Archives and serialisation
 <!-- doc-template:wiki -->
-[API](../index.md) → [ECS](index.md)
+
+|---|---|
+| Name | Archives and serialisation |
+| Module | ECS |
+| `#include` | `conjure/ecs/archetype.h`, `conjure/ecs/entity_archive.h`, `conjure/ecs/serialization.h` |
+| Handbook ↗ | [ECS](../../handbook/engine/ecs.md) |
 
 <!-- doc-content:purpose:start -->
 How to copy a group of entities out of a world and put copies back in (prefabs, scene files, copy and paste,
@@ -8,12 +15,6 @@ undo, spawning from scripts), how that copy becomes JSON and comes back, and wha
 may meet in tools and profilers are. Headers: `conjure/ecs/entity_archive.h`, `conjure/ecs/serialization.h` and
 `conjure/ecs/archetype.h`. Everything is in `namespace conjure::ecs`.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Archives and serialisation |
-| Module | ECS |
-| `#include` | `conjure/ecs/archetype.h`, `conjure/ecs/entity_archive.h`, `conjure/ecs/serialization.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/ecs.md) |
 
 ## Syntax
 

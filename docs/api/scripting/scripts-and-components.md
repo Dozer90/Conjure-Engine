@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Scripting](index.md)
+
 # Scripts, components and the runtime
 <!-- doc-template:wiki -->
-[API](../index.md) → [Scripting](index.md)
+
+|---|---|
+| Name | Scripts, components and the runtime |
+| Module | Scripting |
+| `#include` | `conjure/scripting/script_class_registry.h`, `conjure/scripting/script_component.h`, `conjure/scripting/script_fields.h`, `conjure/scripting/script_runtime.h`, `conjure/scripting/script_system.h` |
+| Handbook ↗ | [Scripting](../../handbook/engine/scripting.md) |
 
 <!-- doc-content:purpose:start -->
 How scripts are attached to entities, how their fields are read and written, how the runtime runs them through
@@ -9,12 +16,6 @@ the frame, and what the store and the class registry hold. Headers: `conjure/scr
 `conjure/scripting/script_fields.h` and `conjure/scripting/script_system.h`. Everything is in `namespace
 conjure::scripting`.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Scripts, components and the runtime |
-| Module | Scripting |
-| `#include` | `conjure/scripting/script_class_registry.h`, `conjure/scripting/script_component.h`, `conjure/scripting/script_fields.h`, `conjure/scripting/script_runtime.h`, `conjure/scripting/script_system.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/scripting.md) |
 
 ## Syntax
 

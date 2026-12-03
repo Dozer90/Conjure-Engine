@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md)
+
 # JSON
 <!-- doc-template:wiki -->
-[API](../index.md)
+
+|---|---|
+| Name | JSON |
+| Module | Core |
+| `#include` | `conjure/core/json/document.h`, `conjure/core/json/json.h`, `conjure/core/json/value.h`, `conjure/core/json/writer.h` |
+| Handbook ↗ | [Core](../../handbook/engine/core.md) |
 
 <!-- doc-content:purpose:start -->
 Read, build and write JSON for configuration, save games, scene text and tool protocols. Include
@@ -9,12 +16,6 @@ Read, build and write JSON for configuration, save games, scene text and tool pr
 `conjure/core/json/writer.h` (streaming output) and adds the free functions `json::parse()` and
 `json::to_string()`.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | JSON |
-| Module | Core |
-| `#include` | `conjure/core/json/document.h`, `conjure/core/json/json.h`, `conjure/core/json/value.h`, `conjure/core/json/writer.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/core.md) |
 
 ## Syntax
 

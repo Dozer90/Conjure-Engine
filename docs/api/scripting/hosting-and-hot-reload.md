@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Scripting](index.md)
+
 # Hosting, the native API and hot reload
 <!-- doc-template:wiki -->
-[API](../index.md) → [Scripting](index.md)
+
+|---|---|
+| Name | Hosting, the native API and hot reload |
+| Module | Scripting |
+| `#include` | `conjure/scripting/dotnet_script_host.h`, `conjure/scripting/hot_reload.h`, `conjure/scripting/managed_build.h`, `conjure/scripting/native_api.h`, `conjure/scripting/native_api_hash.h`, `conjure/scripting/null_script_host.h`, `conjure/scripting/script_host.h` |
+| Handbook ↗ | [Scripting](../../handbook/engine/scripting.md) |
 
 <!-- doc-content:purpose:start -->
 How the .NET runtime is started (or faked), what the managed directory must contain, what the two ABI tables
@@ -10,12 +17,6 @@ it. Headers: `conjure/scripting/script_host.h`, `conjure/scripting/dotnet_script
 `conjure/scripting/hot_reload.h` and `conjure/scripting/managed_build.h`. Everything is in `namespace
 conjure::scripting`; the C ABI records are global `conjure_*` structs.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Hosting, the native API and hot reload |
-| Module | Scripting |
-| `#include` | `conjure/scripting/dotnet_script_host.h`, `conjure/scripting/hot_reload.h`, `conjure/scripting/managed_build.h`, `conjure/scripting/native_api.h`, `conjure/scripting/native_api_hash.h`, `conjure/scripting/null_script_host.h`, `conjure/scripting/script_host.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/scripting.md) |
 
 ## Syntax
 

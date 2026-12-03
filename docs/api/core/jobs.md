@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md)
+
 # Jobs and threading
 <!-- doc-template:wiki -->
-[API](../index.md)
+
+|---|---|
+| Name | Jobs and threading |
+| Module | Core |
+| `#include` | `conjure/core/jobs/dedicated_thread.h`, `conjure/core/jobs/job_handle.h`, `conjure/core/jobs/job_system.h`, `conjure/core/jobs/jobs.h`, `conjure/core/jobs/main_thread.h`, `conjure/core/jobs/parallel_for.h` |
+| Handbook ↗ | [Core](../../handbook/engine/core.md) |
 
 <!-- doc-content:purpose:start -->
 How to run work in parallel in Conjure: the `job_system` worker pool, `parallel_for` over ranges, the main-thread
@@ -8,12 +15,6 @@ task queue and named `dedicated_thread`s. Include the umbrella `conjure/core/job
 named below); everything lives in `namespace conjure::core::jobs`. This is the only place in the engine that
 creates threads: game and module code never uses `std::thread` directly.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Jobs and threading |
-| Module | Core |
-| `#include` | `conjure/core/jobs/dedicated_thread.h`, `conjure/core/jobs/job_handle.h`, `conjure/core/jobs/job_system.h`, `conjure/core/jobs/jobs.h`, `conjure/core/jobs/main_thread.h`, `conjure/core/jobs/parallel_for.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/core.md) |
 
 ## Syntax
 

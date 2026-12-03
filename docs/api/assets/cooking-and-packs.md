@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Assets](index.md)
+
 # Cooking, caches and packs
 <!-- doc-template:wiki -->
-[API](../index.md) → [Assets](index.md)
+
+|---|---|
+| Name | Cooking, caches and packs |
+| Module | Assets |
+| `#include` | `conjure/assets/asset_cache.h`, `conjure/assets/asset_cooker.h`, `conjure/assets/asset_extension_desc.h`, `conjure/assets/asset_pack.h`, `conjure/assets/asset_source.h`, `conjure/assets/cooked_blob.h` |
+| Handbook ↗ | [Assets](../../handbook/engine/assets.md) |
 
 <!-- doc-content:purpose:start -->
 Where the bytes the manager loads come from: the cooked blob format, the editor's cache, the `asset_source`
@@ -10,12 +17,6 @@ plugin module uses to offer importers and asset types. Headers: `conjure/assets/
 `conjure/assets/asset_pack.h` and `conjure/assets/asset_extension_desc.h`. Everything is in
 `namespace conjure::assets`.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Cooking, caches and packs |
-| Module | Assets |
-| `#include` | `conjure/assets/asset_cache.h`, `conjure/assets/asset_cooker.h`, `conjure/assets/asset_extension_desc.h`, `conjure/assets/asset_pack.h`, `conjure/assets/asset_source.h`, `conjure/assets/cooked_blob.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/assets.md) |
 
 ## Syntax
 

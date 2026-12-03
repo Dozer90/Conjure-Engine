@@ -1,6 +1,7 @@
+[Learn the Source](../index.md) → [Development](index.md)
+
 # Building and Configuration
 <!-- doc-template:chapter -->
-[Handbook](../index.md) → [Development](index.md)
 
 <!-- doc-content:purpose:start -->
 <a id="build-pipeline"></a>

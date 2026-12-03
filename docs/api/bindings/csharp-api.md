@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Bindings](index.md)
+
 # The C# API
 <!-- doc-template:wiki -->
-[API](../index.md) → [Bindings](index.md)
+
+|---|---|
+| Name | The C# API |
+| Module | Bindings |
+| `#include` | `conjure/bindings/call_counters.h`, `conjure/bindings/native_api_entries.h` |
+| Handbook ↗ | [Bindings](../../handbook/engine/bindings.md) |
 
 <!-- doc-content:purpose:start -->
 What a script sees, by topic. The types live in `Conjure.Managed` (namespace `Conjure`); the native entries
@@ -11,12 +18,6 @@ project has none. `ConjureManagedDir` names the folder that holds the DLL: the `
 `conjure_editor` (`bin/managed` in an engine build). `Conjure.Managed.xml` beside the DLL gives your IDE the API's
 summaries; an exported game leaves it out.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | The C# API |
-| Module | Bindings |
-| `#include` | `conjure/bindings/call_counters.h`, `conjure/bindings/native_api_entries.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/bindings.md) |
 
 ## Syntax
 

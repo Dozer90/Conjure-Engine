@@ -1,5 +1,5 @@
 site_name: Conjure Engine
-site_description: Public API wiki and engineering handbook for the Conjure game engine
+site_description: Create with Conjure and Learn the Source, the documentation of the Conjure game engine
 site_url: https://docs.conjure-engine.com/
 repo_url: https://github.com/Dozer90/Conjure-Engine
 docs_dir: docs
@@ -72,7 +72,7 @@ exclude_docs: |
 
 nav:
   - Home: index.md
-  - Public API wiki:
+  - Create with Conjure:
       - api/index.md
       - Core:
           - Data types: api/core/data-types.md
@@ -153,8 +153,8 @@ nav:
           - The widget kit: api/editor/widget-kit.md
       - Runtime: api/runtime/index.md
       - Glossary: api/glossary.md
-  - Engineering handbook:
-      - Engineering Handbook:
+  - Learn the Source:
+      - Learn the Source:
           - handbook/index.md
           - Getting Started:
               - handbook/getting-started/index.md

@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md)
+
 # Math
 <!-- doc-template:wiki -->
-[API](../index.md)
+
+|---|---|
+| Name | Math |
+| Module | Core |
+| `#include` | `conjure/core/math.h`, `conjure/core/math/aabb.h`, `conjure/core/math/frustum.h`, `conjure/core/math/glm_types.h`, `conjure/core/math/math.h`, `conjure/core/math/math_utils.h`, `conjure/core/math/plane.h`, `conjure/core/math/ray.h`, `conjure/core/math/rect.h`, `conjure/core/math/transform.h` |
+| Handbook ↗ | [Core](../../handbook/engine/core.md) |
 
 <!-- doc-content:purpose:start -->
 Vectors, quaternions, matrices and the geometry types every part of Conjure shares: `transform`, `aabb`, `plane`,
@@ -8,12 +15,6 @@ Vectors, quaternions, matrices and the geometry types every part of Conjure shar
 (the one-line umbrella) and everything lives in `namespace conjure::math`. The vector and matrix types are glm's,
 so any glm function (`glm::normalize`, `glm::dot`, `glm::angleAxis`,...) works on them directly.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Math |
-| Module | Core |
-| `#include` | `conjure/core/math.h`, `conjure/core/math/aabb.h`, `conjure/core/math/frustum.h`, `conjure/core/math/glm_types.h`, `conjure/core/math/math.h`, `conjure/core/math/math_utils.h`, `conjure/core/math/plane.h`, `conjure/core/math/ray.h`, `conjure/core/math/rect.h`, `conjure/core/math/transform.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/core.md) |
 
 ## Syntax
 

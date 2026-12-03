@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Physics](index.md)
+
 # The physics world and queries
 <!-- doc-template:wiki -->
-[API](../index.md) → [Physics](index.md)
+
+|---|---|
+| Name | The physics world and queries |
+| Module | Physics |
+| `#include` | `conjure/physics/contact_events.h`, `conjure/physics/physics_debug_draw.h`, `conjure/physics/physics_settings.h`, `conjure/physics/physics_world.h`, `conjure/physics/queries.h` |
+| Handbook ↗ | [Physics](../../handbook/engine/physics.md) |
 
 <!-- doc-content:purpose:start -->
 How to create and step the `physics_world`, push it around with forces, impulses and teleports, read collision
@@ -8,12 +15,6 @@ events, cast rays and shapes, tune it and draw it. Headers: `conjure/physics/phy
 `conjure/physics/physics_settings.h`, `conjure/physics/queries.h`, `conjure/physics/contact_events.h` and
 `conjure/physics/physics_debug_draw.h`. Everything is in `namespace conjure::physics`.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | The physics world and queries |
-| Module | Physics |
-| `#include` | `conjure/physics/contact_events.h`, `conjure/physics/physics_debug_draw.h`, `conjure/physics/physics_settings.h`, `conjure/physics/physics_world.h`, `conjure/physics/queries.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/physics.md) |
 
 ## Syntax
 

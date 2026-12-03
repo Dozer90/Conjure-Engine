@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [ECS](index.md)
+
 # Entities and components
 <!-- doc-template:wiki -->
-[API](../index.md) → [ECS](index.md)
+
+|---|---|
+| Name | Entities and components |
+| Module | ECS |
+| `#include` | `conjure/ecs/component.h`, `conjure/ecs/component_registry.h`, `conjure/ecs/component_type_desc.h`, `conjure/ecs/entity.h`, `conjure/ecs/entity_handle.h`, `conjure/ecs/world.h` |
+| Handbook ↗ | [ECS](../../handbook/engine/ecs.md) |
 
 <!-- doc-content:purpose:start -->
 How to define a component type, register it, create entities and attach data to them. Headers:
@@ -9,12 +16,6 @@ How to define a component type, register it, create entities and attach data to 
 `conjure/ecs/entity_handle.h` (the object-style facade) and `conjure/ecs/component_type_desc.h` (for module
 authors). Everything is in `namespace conjure::ecs`.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Entities and components |
-| Module | ECS |
-| `#include` | `conjure/ecs/component.h`, `conjure/ecs/component_registry.h`, `conjure/ecs/component_type_desc.h`, `conjure/ecs/entity.h`, `conjure/ecs/entity_handle.h`, `conjure/ecs/world.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/ecs.md) |
 
 ## Syntax
 

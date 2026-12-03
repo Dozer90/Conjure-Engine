@@ -1,13 +1,14 @@
-# Public API wiki
+Create with Conjure
+
+# Create with Conjure
 <!-- doc-template:wiki-index -->
-API
 
 <!-- doc-content:purpose:start -->
 Conjure is a data-oriented 2D/3D game engine written in C++20 with a C# scripting layer, an editor that AI agents
 can drive and a standalone runtime for shipping. This wiki is for the people who build games with it: designers,
 gameplay programmers, C# scripters and agents driving the editor. It explains what the engine offers and how to use
-it; it does not explain how the engine is built inside (that is the 🛠 Engineering handbook, which every page links
-to where a sibling exists).
+it; it does not explain how the engine is built inside (that is Learn the Source, which every page links to where a
+sibling exists).
 <!-- doc-content:purpose:end -->
 
 <!-- doc-content:body:start -->
@@ -46,9 +47,10 @@ several headers; small things are grouped (the *Data types* page covers `u8` thr
 Existing topic pages may retain their Quick example and API summary headings; the four reusable templates
 provide the structure for new pages.
 
-The coloured callouts mean the same thing on every page: the legend is on the
-[landing page](../index.md#callout-boxes-used-throughout). In short, a TIP points at the better function, a
-WARNING at a gotcha and a CAUTION at undefined behaviour or data loss.
+The coloured callouts mean the same thing on every page: a NOTE gives background, a TIP points at the better
+function or practice, IMPORTANT marks something you must do for a feature to work (an initialisation order, say), a
+WARNING a gotcha that bites in practice (lifetimes, threading, frame ordering) and a CAUTION undefined behaviour or
+data loss.
 
 Signatures in the API summaries are shortened by hand; the header is always the source of truth and every page names
 the headers it covers by include path, for example `conjure/core/result.h`.

@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Modules](index.md)
+
 # Writing a module
 <!-- doc-template:wiki -->
-[API](../index.md) → [Modules](index.md)
+
+|---|---|
+| Name | Writing a module |
+| Module | Modules |
+| `#include` | `conjure/modules/module_context.h`, `conjure/modules/module_entry.h`, `conjure/modules/module_events.h`, `conjure/modules/module_manifest.h`, `conjure/modules/module_registrar.h`, `conjure/modules/module_registration_set.h`, `conjure/modules/module_service.h`, `conjure/modules/module_types.h`, `conjure/modules/module_version.h`, `conjure/modules/modules.h` |
+| Handbook ↗ | [Modules](../../handbook/engine/modules.md) |
 
 <!-- doc-content:purpose:start -->
 How to write the native side of a module: the manifest, the entry point, what you can register and what the host
@@ -9,12 +16,6 @@ gives you in return. Include `conjure/modules/modules.h`; it pulls in `conjure/m
 Everything is in `namespace conjure::modules`. The build side (`conjure_add_game_module()`, directory layout) is
 in the handbook's [Creating a module](../../handbook/extensions/creating-a-module.md).
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Writing a module |
-| Module | Modules |
-| `#include` | `conjure/modules/module_context.h`, `conjure/modules/module_entry.h`, `conjure/modules/module_events.h`, `conjure/modules/module_manifest.h`, `conjure/modules/module_registrar.h`, `conjure/modules/module_registration_set.h`, `conjure/modules/module_service.h`, `conjure/modules/module_types.h`, `conjure/modules/module_version.h`, `conjure/modules/modules.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/modules.md) |
 
 ## Syntax
 

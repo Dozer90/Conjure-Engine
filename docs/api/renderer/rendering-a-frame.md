@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Renderer](index.md)
+
 # Rendering a frame
 <!-- doc-template:wiki -->
-[API](../index.md) → [Renderer](index.md)
+
+|---|---|
+| Name | Rendering a frame |
+| Module | Renderer |
+| `#include` | `conjure/renderer/camera.h`, `conjure/renderer/components.h`, `conjure/renderer/debug_draw.h`, `conjure/renderer/gpu_ids.h`, `conjure/renderer/imgui_renderer.h`, `conjure/renderer/light.h`, `conjure/renderer/limits.h`, `conjure/renderer/render_scene.h`, `conjure/renderer/render_settings.h`, `conjure/renderer/render_target.h`, `conjure/renderer/renderer.h`, `conjure/renderer/sprite_batch.h` |
+| Handbook ↗ | [Renderer](../../handbook/engine/renderer.md) |
 
 <!-- doc-content:purpose:start -->
 How to create the renderer, describe what a frame contains, render into the window or into a target, read
@@ -11,12 +18,6 @@ pixels back, draw sprites and debug lines, and tune the look. Headers: `conjure/
 `conjure/renderer/components.h` and `conjure/renderer/imgui_renderer.h`. Everything is in `namespace
 conjure::renderer`.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Rendering a frame |
-| Module | Renderer |
-| `#include` | `conjure/renderer/camera.h`, `conjure/renderer/components.h`, `conjure/renderer/debug_draw.h`, `conjure/renderer/gpu_ids.h`, `conjure/renderer/imgui_renderer.h`, `conjure/renderer/light.h`, `conjure/renderer/limits.h`, `conjure/renderer/render_scene.h`, `conjure/renderer/render_settings.h`, `conjure/renderer/render_target.h`, `conjure/renderer/renderer.h`, `conjure/renderer/sprite_batch.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/renderer.md) |
 
 ## Syntax
 

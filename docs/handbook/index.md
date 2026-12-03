@@ -1,6 +1,7 @@
-# Engineering Handbook
+[Learn the Source](index.md)
+
+# Learn the Source
 <!-- doc-template:chapter -->
-[Handbook](index.md)
 
 <!-- doc-content:purpose:start -->
 Shared guidance for building, understanding, extending, and contributing to Conjure.

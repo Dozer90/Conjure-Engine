@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Editor](index.md)
+
 # The widget kit
 <!-- doc-template:wiki -->
-[API](../index.md) → [Editor](index.md)
+
+|---|---|
+| Name | The widget kit |
+| Module | Editor |
+| `#include` | `conjure/editor/kit/catalogue.h`, `conjure/editor/kit/colour_picker.h`, `conjure/editor/kit/containers.h`, `conjure/editor/kit/controls.h`, `conjure/editor/kit/fields.h`, `conjure/editor/kit/icons.h`, `conjure/editor/kit/input.h`, `conjure/editor/kit/kit.h`, `conjure/editor/kit/kit_context.h`, `conjure/editor/kit/layout.h`, `conjure/editor/kit/paint.h`, `conjure/editor/kit/popups.h`, `conjure/editor/kit/record.h`, `conjure/editor/kit/tokens.h`, `conjure/editor/kit/views.h`, `conjure/editor/kit/widget.h`, `conjure/editor/kit_panel_desc.h`, `conjure/editor/ui/panels/widget_gallery_panel.h` |
+| Handbook ↗ | [Widget Kit](../../handbook/editor/widget-kit.md) |
 
 <!-- doc-content:purpose:start -->
 Every panel of the editor, and every panel a module adds, is drawn with the widget kit
@@ -12,12 +19,6 @@ Include `conjure/editor/kit/kit.h`, the umbrella header, or only the part you us
 header except `conjure/editor/kit/catalogue.h`. No kit header includes ImGui. Kit functions run on the main thread,
 inside an ImGui frame and window, with a current kit context (the editor provides one while it draws).
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | The widget kit |
-| Module | Editor |
-| `#include` | `conjure/editor/kit/catalogue.h`, `conjure/editor/kit/colour_picker.h`, `conjure/editor/kit/containers.h`, `conjure/editor/kit/controls.h`, `conjure/editor/kit/fields.h`, `conjure/editor/kit/icons.h`, `conjure/editor/kit/input.h`, `conjure/editor/kit/kit.h`, `conjure/editor/kit/kit_context.h`, `conjure/editor/kit/layout.h`, `conjure/editor/kit/paint.h`, `conjure/editor/kit/popups.h`, `conjure/editor/kit/record.h`, `conjure/editor/kit/tokens.h`, `conjure/editor/kit/views.h`, `conjure/editor/kit/widget.h`, `conjure/editor/kit_panel_desc.h`, `conjure/editor/ui/panels/widget_gallery_panel.h` |
-| Engineering Handbook | [Widget Kit](../../handbook/editor/widget-kit.md) |
 
 ## Syntax
 

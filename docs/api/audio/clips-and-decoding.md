@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Audio](index.md)
+
 # Clips and decoding
 <!-- doc-template:wiki -->
-[API](../index.md) → [Audio](index.md)
+
+|---|---|
+| Name | Clips and decoding |
+| Module | Audio |
+| `#include` | `conjure/audio/audio_backend.h`, `conjure/audio/clip.h`, `conjure/audio/clip_asset.h`, `conjure/audio/decoder.h`, `conjure/audio/null_backend.h` |
+| Handbook ↗ | [Audio](../../handbook/engine/audio.md) |
 
 <!-- doc-content:purpose:start -->
 A **clip** is the samples of one sound. This page covers the clip types (`conjure/audio/clip.h`), the
@@ -9,12 +16,6 @@ the decoders behind them (`conjure/audio/decoder.h`), and the two backends the e
 interface (`conjure/audio/audio_backend.h`) and the headless `null_backend` that tests and servers use
 (`conjure/audio/null_backend.h`). Everything is in `namespace conjure::audio`.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Clips and decoding |
-| Module | Audio |
-| `#include` | `conjure/audio/audio_backend.h`, `conjure/audio/clip.h`, `conjure/audio/clip_asset.h`, `conjure/audio/decoder.h`, `conjure/audio/null_backend.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/audio.md) |
 
 ## Syntax
 

@@ -1,11 +1,12 @@
+[Learn the Source](../index.md) → [Contributing](index.md)
+
 # Writing Documentation
 <!-- doc-template:chapter -->
-[Handbook](../index.md) → [Contributing](index.md)
 
 <!-- doc-content:purpose:start -->
 <a id="documentation"></a>
 
-Conjure publishes the Public API wiki for engine users and the Engineering handbook for contributors. This
+Conjure publishes Create with Conjure for engine users and Learn the Source for contributors. This
 chapter explains how to create pages, update their content, and verify the generated site.
 <!-- doc-content:purpose:end -->
 
@@ -16,8 +17,8 @@ chapter explains how to create pages, update their content, and verify the gener
 
 | Set | Reader | Organisation |
 |---|---|---|
-| [Public API wiki](../../api/index.md) | People making games with the engine. | Topics under `api/<module>/`; one topic may cover several headers. |
-| [Engineering handbook](../index.md) | People changing engine source. | Contributor chapters, [Engine](../engine.md) and [Editor](../editor.md) scopes, module overviews, header indexes, and structure/class details. |
+| [Create with Conjure](../../api/index.md) | People making games with the engine. | Topics under `api/<module>/`; one topic may cover several headers. |
+| [Learn the Source](../index.md) | People changing engine source. | Contributor chapters, [Engine](../engine.md) and [Editor](../editor.md) scopes, module overviews, header indexes, and structure/class details. |
 
 Wiki pages describe public usage and link to handbook pages for implementation details.
 
@@ -35,15 +36,15 @@ Use the six supported page kinds from `tools/docs_templates/`:
 
 | Kind | Output location | Contents |
 |---|---|---|
-| `wiki` | `docs/api/<module>/<topic>.md` | Title, API breadcrumb, purpose, metadata, Syntax, At a glance, Variables and Properties, Functions, and See also. |
+| `wiki` | `docs/api/<module>/<topic>.md` | Breadcrumb, title, metadata, purpose, Syntax, At a glance, Variables and Properties, Functions, and See also. |
 | `scope` | `docs/handbook/<scope>.md` | Title, purpose, and Modules (Engine) or Components (Editor). |
-| `module` | `docs/handbook/<scope>/<module>.md` | Title, scope breadcrumb, purpose and dependency position, metadata, header table, and applicable implementation sections. |
+| `module` | `docs/handbook/<scope>/<module>.md` | Scope breadcrumb, title, metadata, purpose and dependency position, header table, and applicable implementation sections. |
 | `component` | `docs/handbook/editor/<component>.md` | Functional editor component, implementation ownership, header index, and authored implementation sections. |
 | `header` | `docs/handbook/<scope>/<module>/<header>.md` | Breadcrumbs, file/API metadata, purpose, and Structs and Classes indexes. |
 | `type` | `docs/handbook/<scope>/<module>/<header>/<type>.md` | Type/source/API metadata, Syntax, applicable inheritance, Constructors, Destructors, Variables, Functions, and supported Operator Overloads. |
 
-Scopes are `engine` and `editor`. The sidebar presents Engineering Handbook, Engine, and Editor as sibling sections.
-Contributor chapters and general workflows sit under Engineering Handbook. Engine contains modules; Editor contains
+Scopes are `engine` and `editor`. The sidebar presents Learn the Source, Engine, and Editor as sibling sections.
+Contributor chapters and general workflows sit under Learn the Source. Engine contains modules; Editor contains
 Applications, Commands and Undo, Protocol, User Interface, Widget Kit, and Editor Architecture. The editor libraries
 (`conjure::editor_core`, `conjure::editor_kit`, and `conjure::editor_ui`) remain in `engine/src/editor/`, but their
 documentation groups follow their functional ownership in `tools/docs_components.py`: the Widget Kit component holds the
@@ -220,12 +221,17 @@ existing ones are never restored over your edits. Use `assets --format` when you
 Copyright comments are retained, and the theme licence is included in `docs/assets/licenses/`.
 
 The dark theme uses Futura Bk BT for body text, Prosto One (the face of the Conjure wordmark, hosted with the site)
-for page titles and headings, and Fira Code for code. The title bar shows only the Conjure wordmark: no logo,
-site name or page title. The favicon is the wordmark's flame sprite drawn for 16 pixels. Text is white
-(`#FFFFFF`) and code is grey (`#C8C8C8`). Links take the accent of their tab, so the two sets look distinctly
-different: blue (`#5CB8FF`) on Public API wiki pages, orange (`#FFA800`) on the
-Engineering handbook and the home page. `tools/docs_site.py` marks each page's tab, and `conjure-docs.css` sets the
-accents. Futura Bk BT and Fira Code use locally installed fonts, with fallback families declared in
+for page titles and headings, and Fira Code for code. The title bar shows the Conjure wordmark over slowly drifting
+ribbons in the page's accent, the tabs, and the search box with a switch beside it that stills the ribbons (the
+choice is remembered, and the ribbons start still when the reader's system asks for reduced motion). A peak under
+the tabs marks the open one and slides to the tab under the pointer. `tools/docs_theme/partials/header.html` holds
+the title bar and `conjure-docs.js` draws the ribbons and the peak. The favicon is the wordmark's flame sprite drawn
+for 16 pixels. Text is white (`#FFFFFF`) and code is grey (`#C8C8C8`). Links take the accent of their tab, so the
+sets look distinctly different: blue (`#5CB8FF`, `#A6D8FF` under the pointer) on Create with Conjure pages, orange
+(`#FFA800`, `#FFC24D` under the pointer) on Learn the Source, and white on the home page. Every page puts its
+breadcrumb above the title, on the column edge. The contents panel marks the section being read with a bar in the
+page's accent and folds away to a strip when its edge is clicked. `tools/docs_site.py` marks each page's tab, and
+`conjure-docs.css` sets the accents. Futura Bk BT and Fira Code use locally installed fonts, with fallback families declared in
 `conjure-docs.css`; Prosto One ships with the site in `docs/assets/fonts/`.
 
 Update the wiki when public API changes and the relevant scope/module/header pages when implementation changes.
@@ -275,7 +281,7 @@ page-length limit are not required. See [Writing Documentation](writing-document
 <a id="contents"></a>
 ## Handbook Organisation
 
-The Engineering Handbook groups shared contributor guidance into Getting Started, Architecture and Design,
+Learn the Source groups shared contributor guidance into Getting Started, Architecture and Design,
 Development, Extensions, Contributing, and Project Reference. Each group has a directory and an `index.md`
 overview. Engine and Editor remain separate implementation-reference scopes in the sidebar.
 

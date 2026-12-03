@@ -1,6 +1,7 @@
+[Learn the Source](../../index.md) → [Project Reference](../index.md)
+
 # Third-Party Dependencies
 <!-- doc-template:chapter -->
-[Handbook](../../index.md) → [Project Reference](../index.md)
 
 <!-- doc-content:purpose:start -->
 Dependency maintenance, version pins, licences, and the notices distributed with Conjure.

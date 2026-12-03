@@ -1,6 +1,7 @@
+[Learn the Source](../index.md)
+
 # Development
 <!-- doc-template:chapter -->
-[Handbook](../index.md)
 
 <!-- doc-content:purpose:start -->
 Build, configure, change, and verify Conjure.

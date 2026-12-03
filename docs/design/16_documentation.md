@@ -56,9 +56,9 @@ so it does not imply an extra `conjure/` component in implementation paths. Engi
 
 | Page type | Reusable template | Shape |
 |---|---|---|
-| Wiki topic | `tools/docs_templates/wiki.md` | Title, API breadcrumb, purpose, metadata, Syntax, At a glance, Variables and Properties, Functions, See also. |
+| Wiki topic | `tools/docs_templates/wiki.md` | Breadcrumb (above the title), title, metadata, purpose, Syntax, At a glance, Variables and Properties, Functions, See also. |
 | Handbook scope | `tools/docs_templates/handbook-scope.md` | Title, purpose, module table. |
-| Handbook module | `tools/docs_templates/handbook-module.md` | Title, scope breadcrumb, purpose/position, metadata, header table; applicable internals, threading, extension points, and tests follow. |
+| Handbook module | `tools/docs_templates/handbook-module.md` | Scope breadcrumb (above the title), title, metadata, purpose/position, header table; applicable internals, threading, extension points, and tests follow. |
 | Handbook header | `tools/docs_templates/handbook-header.md` | Breadcrumbs, file/API metadata, purpose, and separate Structs and Classes indexes. |
 | Handbook type | `tools/docs_templates/handbook-type.md` | Type/source/API metadata, Syntax, applicable inheritance, Constructors, Destructors, Variables, Functions, and supported Operator Overloads. |
 

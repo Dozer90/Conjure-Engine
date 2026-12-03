@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Renderer](index.md)
+
 # Renderer assets
 <!-- doc-template:wiki -->
-[API](../index.md) → [Renderer](index.md)
+
+|---|---|
+| Name | Renderer assets |
+| Module | Renderer |
+| `#include` | `conjure/renderer/environment_asset.h`, `conjure/renderer/gltf_importer.h`, `conjure/renderer/material_asset.h`, `conjure/renderer/mesh_asset.h`, `conjure/renderer/model_asset.h`, `conjure/renderer/shader_asset.h`, `conjure/renderer/texture_asset.h` |
+| Handbook ↗ | [Renderer](../../handbook/engine/renderer.md) |
 
 <!-- doc-content:purpose:start -->
 The CPU-side asset types the renderer draws from and the importers that produce them: meshes, textures,
@@ -9,12 +16,6 @@ Headers: `conjure/renderer/mesh_asset.h`, `conjure/renderer/texture_asset.h`, `c
 `conjure/renderer/model_asset.h`, `conjure/renderer/environment_asset.h`, `conjure/renderer/shader_asset.h` and
 `conjure/renderer/gltf_importer.h`. Everything is in `namespace conjure::renderer`.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Renderer assets |
-| Module | Renderer |
-| `#include` | `conjure/renderer/environment_asset.h`, `conjure/renderer/gltf_importer.h`, `conjure/renderer/material_asset.h`, `conjure/renderer/mesh_asset.h`, `conjure/renderer/model_asset.h`, `conjure/renderer/shader_asset.h`, `conjure/renderer/texture_asset.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/renderer.md) |
 
 ## Syntax
 

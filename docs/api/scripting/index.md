@@ -1,6 +1,7 @@
+[Create with Conjure](../index.md)
+
 # Scripting
 <!-- doc-template:wiki-index -->
-[API](../index.md)
 
 <!-- doc-content:purpose:start -->
 C# scripting on the .NET 8 runtime: one CLR per process, a versioned native API table the managed SDK calls

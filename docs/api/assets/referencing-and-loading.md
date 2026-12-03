@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Assets](index.md)
+
 # Referencing and loading assets
 <!-- doc-template:wiki -->
-[API](../index.md) → [Assets](index.md)
+
+|---|---|
+| Name | Referencing and loading assets |
+| Module | Assets |
+| `#include` | `conjure/assets/asset_manager.h`, `conjure/assets/asset_ref.h`, `conjure/assets/asset_slot.h`, `conjure/assets/asset_types.h` |
+| Handbook ↗ | [Assets](../../handbook/engine/assets.md) |
 
 <!-- doc-content:purpose:start -->
 How to refer to an asset from your data, keep it loaded while you use it and read it every frame. Headers:
@@ -8,12 +15,6 @@ How to refer to an asset from your data, keep it loaded while you use it and rea
 (`asset_manager`, batches, events), `conjure/assets/asset_slot.h` (what a reference points at) and
 `conjure/assets/asset_types.h` (ids, states, priorities, flags). Everything is in `namespace conjure::assets`.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Referencing and loading assets |
-| Module | Assets |
-| `#include` | `conjure/assets/asset_manager.h`, `conjure/assets/asset_ref.h`, `conjure/assets/asset_slot.h`, `conjure/assets/asset_types.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/assets.md) |
 
 ## Syntax
 

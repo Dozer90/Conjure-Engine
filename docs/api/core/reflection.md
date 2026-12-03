@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md)
+
 # Reflection
 <!-- doc-template:wiki -->
-[API](../index.md)
+
+|---|---|
+| Name | Reflection |
+| Module | Core |
+| `#include` | `conjure/core/reflect/field_info.h`, `conjure/core/reflect/json_conversion.h`, `conjure/core/reflect/reflect.h`, `conjure/core/reflect/type_id.h`, `conjure/core/reflect/type_info.h`, `conjure/core/reflect/type_registry.h` |
+| Handbook ↗ | [Core](../../handbook/engine/core.md) |
 
 <!-- doc-content:purpose:start -->
 Describe a plain struct once and the editor inspector, the scene format and the C# layer can all read and
@@ -11,12 +18,6 @@ editor attributes), `conjure/core/reflect/type_info.h` (struct descriptions),
 `conjure/core/reflect/type_registry.h` (the process-wide registry) and
 `conjure/core/reflect/json_conversion.h` (JSON in and out, field paths).
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Reflection |
-| Module | Core |
-| `#include` | `conjure/core/reflect/field_info.h`, `conjure/core/reflect/json_conversion.h`, `conjure/core/reflect/reflect.h`, `conjure/core/reflect/type_id.h`, `conjure/core/reflect/type_info.h`, `conjure/core/reflect/type_registry.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/core.md) |
 
 ## Syntax
 

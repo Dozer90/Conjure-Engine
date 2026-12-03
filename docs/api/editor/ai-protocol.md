@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Editor](index.md)
+
 # The AI control protocol
 <!-- doc-template:wiki -->
-[API](../index.md) → [Editor](index.md)
+
+|---|---|
+| Name | The AI control protocol |
+| Module | Editor |
+| `#include` | `conjure/editor/editor_command.h`, `conjure/editor/editor_error.h`, `conjure/editor/headless_runner.h`, `conjure/editor/protocol/access_token.h`, `conjure/editor/protocol/audit_log.h`, `conjure/editor/protocol/line_splitter.h`, `conjure/editor/protocol/loopback_transport.h`, `conjure/editor/protocol/protocol_message.h`, `conjure/editor/protocol/protocol_server.h`, `conjure/editor/protocol/protocol_transport.h` |
+| Handbook ↗ | [Protocol](../../handbook/editor/protocol.md) |
 
 <!-- doc-content:purpose:start -->
 How an agent, a script or a test drives the editor: newline-delimited JSON over TCP, stdio or the in-process
@@ -11,12 +18,6 @@ tokens `conjure/editor/protocol/access_token.h`, the audit log `conjure/editor/p
 codes `conjure/editor/editor_error.h`, the runner `conjure/editor/headless_runner.h`. The committed
 `editor.schema` catalogue is `docs/generated/editor_protocol.json`.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | The AI control protocol |
-| Module | Editor |
-| `#include` | `conjure/editor/editor_command.h`, `conjure/editor/editor_error.h`, `conjure/editor/headless_runner.h`, `conjure/editor/protocol/access_token.h`, `conjure/editor/protocol/audit_log.h`, `conjure/editor/protocol/line_splitter.h`, `conjure/editor/protocol/loopback_transport.h`, `conjure/editor/protocol/protocol_message.h`, `conjure/editor/protocol/protocol_server.h`, `conjure/editor/protocol/protocol_transport.h` |
-| Engineering Handbook | [Protocol](../../handbook/editor/protocol.md) |
 
 ## Syntax
 

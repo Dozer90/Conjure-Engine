@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Audio](index.md)
+
 # Playing sounds
 <!-- doc-template:wiki -->
-[API](../index.md) → [Audio](index.md)
+
+|---|---|
+| Name | Playing sounds |
+| Module | Audio |
+| `#include` | `conjure/audio/audio_device.h`, `conjure/audio/audio_engine.h`, `conjure/audio/audio_types.h`, `conjure/audio/mix_groups.h`, `conjure/audio/spatialisation.h`, `conjure/audio/voice.h` |
+| Handbook ↗ | [Audio](../../handbook/engine/audio.md) |
 
 <!-- doc-content:purpose:start -->
 `audio_engine` (`conjure/audio/audio_engine.h`) is the one object that plays sounds: it owns the voices, the mix
@@ -10,12 +17,6 @@ groups, the listener and the backend. This page covers it together with the smal
 constants (`conjure/audio/audio_types.h`) and device descriptions (`conjure/audio/audio_device.h`). Everything is
 in `namespace conjure::audio`.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Playing sounds |
-| Module | Audio |
-| `#include` | `conjure/audio/audio_device.h`, `conjure/audio/audio_engine.h`, `conjure/audio/audio_types.h`, `conjure/audio/mix_groups.h`, `conjure/audio/spatialisation.h`, `conjure/audio/voice.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/audio.md) |
 
 ## Syntax
 

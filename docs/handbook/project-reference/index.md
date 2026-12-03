@@ -1,6 +1,7 @@
+[Learn the Source](../index.md)
+
 # Project Reference
 <!-- doc-template:chapter -->
-[Handbook](../index.md)
 
 <!-- doc-content:purpose:start -->
 Maintain third-party dependencies, licences, branding, and icons.

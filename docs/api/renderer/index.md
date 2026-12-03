@@ -1,6 +1,7 @@
+[Create with Conjure](../index.md)
+
 # Rendering
 <!-- doc-template:wiki-index -->
-[API](../index.md)
 
 <!-- doc-content:purpose:start -->
 The renderer draws a frame: physically based 3D with image-based lighting, cascaded and local shadows, ambient

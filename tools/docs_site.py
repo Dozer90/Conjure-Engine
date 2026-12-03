@@ -162,8 +162,8 @@ def on_nav(nav, *, config, files):
     return nav
 
 
-# The tabs by the folder their pages live in. The Public API wiki wears blue and the Engineering handbook the
-# brand orange (conjure-docs.css); a page outside both sets, the home page, wears the handbook's orange.
+# The tabs by the folder their pages live in. Create with Conjure wears blue and Learn the Source the brand orange
+# (conjure-docs.css); a page outside both sets, the home page, wears white.
 DOC_TABS = (("api/", "api"), ("handbook/", "handbook"))
 TAB_LINK = re.compile(r'<a href="([^"]*)" class="md-tabs__link">')
 
@@ -177,8 +177,8 @@ def tab_of(path):
 
 
 def doc_tab(page):
-    """The data-doc-tab value of a page: its own tab, "handbook" for a page outside both sets."""
-    return tab_of(page.file.src_uri) or "handbook"
+    """The data-doc-tab value of a page: its own tab, "home" for a page outside both sets."""
+    return tab_of(page.file.src_uri) or "home"
 
 
 def mark_tab_links(output, page):
@@ -232,6 +232,15 @@ def on_post_page(output, *, page, config):
     return output.replace("</head>", tags + "</head>", 1)
 
 
+def page_heading(markdown):
+    """The plain text of a page's title, its first level-one heading outside code, or None."""
+    match = re.search(r"(?m)^# (.+?)\s*$", check_docs.strip_fences(markdown))
+    if not match:
+        return None
+    text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", match.group(1))
+    return re.sub(r"`([^`]*)`", r"\1", text).strip() or None
+
+
 def on_page_markdown(markdown, *, page, config, files):
     source = pathlib.Path(page.file.abs_src_path)
     # The same rules apply to `check`, `build`, and the live preview.
@@ -239,6 +248,13 @@ def on_page_markdown(markdown, *, page, config, files):
     check_docs.check_page(source, problems)
     if problems:
         raise PluginError("\n".join(problems))
+    # MkDocs takes a page's title from its heading only when the heading opens the page; every page opens with its
+    # breadcrumb instead, so a page without a navigation label or front-matter title is titled from its heading here.
+    # A navigation label is stored on the page itself (Page.title is a property it overrides), so it stays first.
+    if "title" not in page.meta and "title" not in vars(page):
+        heading = page_heading(markdown)
+        if heading:
+            page.title = heading
     # Directory breadcrumbs and extensionless type links become explicit source-page links.
     visible = check_docs.strip_code(markdown)
     replacements = []

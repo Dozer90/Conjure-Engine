@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Physics](index.md)
+
 # Bodies, colliders and characters
 <!-- doc-template:wiki -->
-[API](../index.md) → [Physics](index.md)
+
+|---|---|
+| Name | Bodies, colliders and characters |
+| Module | Physics |
+| `#include` | `conjure/physics/character_controller.h`, `conjure/physics/collision_mesh_asset.h`, `conjure/physics/components.h`, `conjure/physics/physics_layers.h`, `conjure/physics/register.h` |
+| Handbook ↗ | [Physics](../../handbook/engine/physics.md) |
 
 <!-- doc-content:purpose:start -->
 How to make an entity a physical body, which shapes it can have, how layers decide what collides, how the
@@ -9,12 +16,6 @@ character controller moves, and how collision meshes come from files. Headers:
 `conjure/physics/collision_mesh_asset.h` and `conjure/physics/register.h`. Everything is in `namespace
 conjure::physics`.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Bodies, colliders and characters |
-| Module | Physics |
-| `#include` | `conjure/physics/character_controller.h`, `conjure/physics/collision_mesh_asset.h`, `conjure/physics/components.h`, `conjure/physics/physics_layers.h`, `conjure/physics/register.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/physics.md) |
 
 ## Syntax
 

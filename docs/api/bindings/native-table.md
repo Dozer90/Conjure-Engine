@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Bindings](index.md)
+
 # The native table
 <!-- doc-template:wiki -->
-[API](../index.md) → [Bindings](index.md)
+
+|---|---|
+| Name | The native table |
+| Module | Bindings |
+| `#include` | `conjure/bindings/bindings.h`, `conjure/bindings/bindings_error.h`, `conjure/bindings/bindings_subsystem.h`, `conjure/bindings/call_counters.h`, `conjure/bindings/marshal.h`, `conjure/bindings/native_api_entries.h` |
+| Handbook ↗ | [Bindings](../../handbook/engine/bindings.md) |
 
 <!-- doc-content:purpose:start -->
 The native half of the bindings: how the 116 bindings-owned entries of the scripting table are filled, counted
@@ -9,12 +16,6 @@ and marshalled. Headers: `conjure/bindings/bindings.h` (umbrella), `conjure/bind
 `conjure/bindings/bindings_error.h` with its `conjure/bindings/bindings_error.inl` status list. A game never
 includes these; executables, plugins and tests do.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | The native table |
-| Module | Bindings |
-| `#include` | `conjure/bindings/bindings.h`, `conjure/bindings/bindings_error.h`, `conjure/bindings/bindings_subsystem.h`, `conjure/bindings/call_counters.h`, `conjure/bindings/marshal.h`, `conjure/bindings/native_api_entries.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/bindings.md) |
 
 ## Syntax
 

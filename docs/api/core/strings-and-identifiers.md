@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md)
+
 # Strings and identifiers
 <!-- doc-template:wiki -->
-[API](../index.md)
+
+|---|---|
+| Name | Strings and identifiers |
+| Module | Core |
+| `#include` | `conjure/core/bit_vector.h`, `conjure/core/hash.h`, `conjure/core/radix_sort.h`, `conjure/core/string_id.h`, `conjure/core/string_utils.h` |
+| Handbook ↗ | [Core](../../handbook/engine/core.md) |
 
 <!-- doc-content:purpose:start -->
 Names in Conjure are usually compared as hashes, not as text: a `string_id` (`conjure/core/string_id.h`) is the
@@ -9,12 +16,6 @@ it (`conjure/core/hash.h`), the ASCII string helpers in `namespace str` (`conjur
 packed bit set `bit_vector` (`conjure/core/bit_vector.h`) and the stable radix sort for integer keys
 (`conjure/core/radix_sort.h`).
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Strings and identifiers |
-| Module | Core |
-| `#include` | `conjure/core/bit_vector.h`, `conjure/core/hash.h`, `conjure/core/radix_sort.h`, `conjure/core/string_id.h`, `conjure/core/string_utils.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/core.md) |
 
 ## Syntax
 

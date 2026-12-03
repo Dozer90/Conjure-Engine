@@ -1,6 +1,7 @@
+[Learn the Source](../index.md) → [Project Reference](index.md)
+
 # Branding and Application Icons
 <!-- doc-template:chapter -->
-[Handbook](../index.md) → [Project Reference](index.md)
 
 <!-- doc-content:purpose:start -->
 <a id="logo-and-application-icon"></a>

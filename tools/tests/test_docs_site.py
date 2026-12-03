@@ -296,7 +296,7 @@ class RenderingTests(unittest.TestCase):
             copy_site_tools(root)
             config = site_settings()
             config += ("\nnav:\n  - API: api/widgets/widget.md\n"
-                       "  - Engineering handbook:\n      - Engineering Handbook:\n"
+                       "  - Learn the Source:\n      - Learn the Source:\n"
                        "          - handbook/index.md\n          - Getting Started:\n"
                        "              - handbook/getting-started/index.md\n"
                        "              - Setup: handbook/getting-started/setup.md\n      - Engine:\n"
@@ -435,20 +435,23 @@ class TabStyleTests(unittest.TestCase):
         css = (TOOLS.parent / "docs/assets/stylesheets/conjure-docs.css").read_text(encoding="utf-8")
         base = re.search(r":root \{([^}]*)\}", css).group(1)
         api = re.search(r'body\[data-doc-tab="api"\] \{([^}]*)\}', css).group(1)
+        home = re.search(r'body\[data-doc-tab="home"\] \{([^}]*)\}', css).group(1)
 
         def token(block, name):
             return re.search(r"--" + name + r":\s*(#[0-9a-fA-F]{6});", block).group(1)
 
         handbook_accent = token(base, "link")
         api_accent = token(api, "link")
-        self.assertNotEqual(handbook_accent.lower(), api_accent.lower())
-        for accent in (handbook_accent, api_accent):
+        home_accent = token(home, "link")
+        self.assertEqual(len({handbook_accent.lower(), api_accent.lower(), home_accent.lower()}), 3)
+        for accent in (handbook_accent, api_accent, home_accent):
             for ground in (token(base, "page"), token(base, "panel")):
                 self.assertGreaterEqual(contrast_ratio(accent, ground), 4.5, (accent, ground))
-        # Each tab's label shows its own accent, whichever tab is open.
-        self.assertRegex(css, r'\.md-tabs__link\[data-doc-tab="api"\] \{\s*color: ' + re.escape(api_accent) + ";")
-        self.assertRegex(css, r'\.md-tabs__link\[data-doc-tab="handbook"\] \{\s*color: '
+        # Each tab's label carries its own accent, worn while that tab is open or under the pointer.
+        self.assertRegex(css, r'\.md-tabs__link\[data-doc-tab="api"\] \{\s*--tab-color: ' + re.escape(api_accent) + ";")
+        self.assertRegex(css, r'\.md-tabs__link\[data-doc-tab="handbook"\] \{\s*--tab-color: '
                          + re.escape(handbook_accent) + ";")
+        self.assertRegex(css, r'\.md-tabs__item--active > \.md-tabs__link,[^{]*\{\s*color: var\(--tab-color\);')
 
     def test_every_tab_gets_scope_sections_and_each_page_its_tab(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -461,9 +464,9 @@ class TabStyleTests(unittest.TestCase):
 
             copy_site_tools(root)
             write("mkdocs.yml", site_settings() + (
-                "\nnav:\n  - Home: index.md\n  - Public API wiki:\n      - api/index.md\n      - Core:\n"
+                "\nnav:\n  - Home: index.md\n  - Create with Conjure:\n      - api/index.md\n      - Core:\n"
                 "          - api/core/index.md\n          - Errors: api/core/errors.md\n"
-                "  - Engineering handbook:\n      - Engineering Handbook:\n          - handbook/index.md\n"
+                "  - Learn the Source:\n      - Learn the Source:\n          - handbook/index.md\n"
                 "      - Engine:\n          - handbook/engine.md\n"))
             for name, title in (("index.md", "Home"), ("api/index.md", "API"), ("api/core/index.md", "Core"),
                                 ("api/core/errors.md", "Errors"), ("handbook/index.md", "Handbook"),
@@ -482,8 +485,10 @@ class TabStyleTests(unittest.TestCase):
             self.assertRegex(api_navigation, r'class="[^"]*\bdoc-primary-group\b[^"]*"')
             self.assertRegex(api_navigation, r'<a href="index.html" class="md-nav__link[^"]*">\s*'
                              r'<span class="md-ellipsis">\s*Core')
-            for name in ("handbook/index.html", "handbook/engine.html", "index.html"):
+            for name in ("handbook/index.html", "handbook/engine.html"):
                 self.assertIn('<body data-doc-tab="handbook" ', page(name), name)
+            # The home page belongs to neither set and wears its own accent.
+            self.assertIn('<body data-doc-tab="home" ', page("index.html"))
             # Tab links carry the tab they open, resolved from the page's own folder; Home carries none.
             self.assertIn('<a href="../index.html" class="md-tabs__link" data-doc-tab="api">', api_page)
             self.assertIn('<a href="../../handbook/index.html" class="md-tabs__link" data-doc-tab="handbook">',
@@ -491,6 +496,41 @@ class TabStyleTests(unittest.TestCase):
             self.assertRegex(api_page, r'<a href="../../index.html" class="md-tabs__link">')
             self.assertIn('<a href="api/index.html" class="md-tabs__link" data-doc-tab="api">', page("index.html"))
 
+
+    def test_a_page_opening_with_its_breadcrumb_keeps_its_heading_as_title(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+
+            def write(name, text):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+
+            copy_site_tools(root)
+            write("mkdocs.yml", site_settings() + (
+                "\nnav:\n  - Home: index.md\n  - Learn the Source:\n      - Learn the Source:\n"
+                "          - handbook/index.md\n          - Labelled: handbook/guide.md\n"
+                "          - handbook/titled.md\n"))
+            write("docs/index.md", "# Conjure\n")
+            write("docs/handbook/index.md", "[Learn the Source](index.md)\n\n# Learn the Source\n\nPurpose.\n")
+            write("docs/handbook/guide.md", "[Learn the Source](index.md)\n\n# Guide `heading`\n\nPurpose.\n")
+            write("docs/handbook/titled.md", "---\ntitle: From front matter\n---\n\n[Learn the Source](index.md)\n\n"
+                  "# Heading\n\nPurpose.\n")
+            result = build_site(root)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+            def page(name):
+                return (root / "site" / name).read_text(encoding="utf-8")
+
+            # The heading names a page without a label; a navigation label or front-matter title still wins.
+            self.assertIn("<title>Learn the Source - ", page("handbook/index.html"))
+            self.assertIn("<title>Labelled - ", page("handbook/guide.html"))
+            self.assertIn("<title>From front matter - ", page("handbook/titled.html"))
+            # The title bar carries the ribbons and the animation switch (shown by the script), and no repository link.
+            home = page("index.html")
+            self.assertIn('<svg class="doc-ribbons"', home)
+            self.assertRegex(home, r'<button type="button" class="doc-motion" aria-pressed="true" hidden>')
+            self.assertNotIn("md-header__source", home)
 
 class PublishedPageTests(unittest.TestCase):
     """check_docs.py runs without MkDocs, so it reads exclude_docs itself; these hold it to MkDocs's own reading."""

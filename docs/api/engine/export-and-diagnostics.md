@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Engine](index.md)
+
 # Export and diagnostics
 <!-- doc-template:wiki -->
-[API](../index.md) → [Engine](index.md)
+
+|---|---|
+| Name | Export and diagnostics |
+| Module | Engine |
+| `#include` | `conjure/engine/diagnostics/check_registry.h`, `conjure/engine/export.h` |
+| Handbook ↗ | [Engine](../../handbook/engine/engine.md) |
 
 <!-- doc-content:purpose:start -->
 Two small services of the engine module: `export_pipeline` in `conjure/engine/export.h` turns a development
@@ -8,12 +15,6 @@ project into a standalone folder the runtime can run, and `check_registry` in
 `conjure/engine/diagnostics/check_registry.h` collects the pass / fail checks a sample or a test scene reports
 about itself (the C# `Diagnostics.Check` writes here).
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Export and diagnostics |
-| Module | Engine |
-| `#include` | `conjure/engine/diagnostics/check_registry.h`, `conjure/engine/export.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/engine.md) |
 
 ## Syntax
 

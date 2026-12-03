@@ -17,6 +17,11 @@ import docs_model
 import docs_policy
 import docs_render
 
+# The handbook's tab in mkdocs.yml and its first sidebar section (the contributor chapters) both carry the name of the
+# set's home page.
+HANDBOOK_TAB = "  - " + create_doc.HANDBOOK_SET_TITLE + ":"
+HANDBOOK_SECTION = create_doc.HANDBOOK_SET_TITLE
+
 
 def cell(value):
     return value.replace("|", "\\|").replace("\n", " ")
@@ -307,7 +312,8 @@ def plan(root, originals, index, legacy):
         values.update({name: authored(name, regions[name], legacy)
                        for name in ("breakdown", "threading", "extensions", "testing")})
         if scope == "editor" and module == "editor":
-            values.update(title="Editor Architecture", overview_kind="application", overview_type="Application",
+            values.update(title=create_doc.EDITOR_OVERVIEW_TITLE, overview_kind="application",
+                          overview_type="Application",
                           headers="", dependency_graph="",
                           ownership_row="| Executable | `conjure_editor` |\n"
                                         "| Libraries | `conjure::editor_core`, `conjure::editor_kit`, "
@@ -414,7 +420,7 @@ def editor_navigation(text, index):
             groups.setdefault(component, []).append((header, page))
     if not groups:
         return text
-    handbook = text.find("  - Engineering handbook:")
+    handbook = text.find(HANDBOOK_TAB)
     match = re.compile(r"(?m)^      - Editor:\n").search(text, handbook) if handbook >= 0 else None
     if not match:
         raise ValueError("Register the Editor scope in mkdocs.yml before regenerating")
@@ -430,7 +436,7 @@ def editor_navigation(text, index):
 
 def handbook_sections(text):
     """Place contributor chapters, Engine, and Editor in sibling sidebar sections."""
-    match = re.search(r"(?m)^  - Engineering handbook:\n", text)
+    match = re.search(r"(?m)^" + re.escape(HANDBOOK_TAB) + r"\n", text)
     if not match:
         return text
     following = re.search(r"(?m)^  - ", text[match.end():])
@@ -439,14 +445,15 @@ def handbook_sections(text):
     scopes = {}
     general = ""
     for chunk in chunks:
-        label = re.match(r"      - (Engine|Editor|Engineering Handbook):\n", chunk)
+        label = re.match(r"      - (Engine|Editor|" + re.escape(HANDBOOK_SECTION) + r"):\n", chunk)
         if label and label.group(1) in {"Engine", "Editor"}:
             scopes[label.group(1)] = chunk
         elif label:
             general += chunk.split("\n", 1)[1]
         else:
             general += "".join("    " + line if line.strip() else line for line in chunk.splitlines(keepends=True))
-    body = "      - Engineering Handbook:\n" + general + "".join(scopes.get(name, "") for name in ("Engine", "Editor"))
+    scope_sections = "".join(scopes.get(name, "") for name in ("Engine", "Editor"))
+    body = "      - " + HANDBOOK_SECTION + ":\n" + general + scope_sections
     return text[:match.end()] + body + text[end:]
 
 
@@ -476,7 +483,7 @@ def navigation(text, root, index):
         text = text[:match.start()] + replacement + text[match.end():].lstrip("\n")
     text = handbook_sections(editor_navigation(text, index))
     for scope in ("Engine", "Editor"):
-        handbook = text.find("  - Engineering handbook:")
+        handbook = text.find(HANDBOOK_TAB)
         if handbook < 0:
             continue
         match = re.compile(r"(?m)^      - " + scope + r":\n").search(text, handbook)

@@ -1,6 +1,7 @@
+[Learn the Source](../index.md) → [Development](index.md)
+
 # Coding Standards
 <!-- doc-template:chapter -->
-[Handbook](../index.md) → [Development](index.md)
 
 <!-- doc-content:purpose:start -->
 How Conjure code is written. `docs/CODE_STYLE.cpp` provides the style reference; this chapter explains the

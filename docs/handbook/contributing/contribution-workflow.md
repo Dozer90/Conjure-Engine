@@ -1,6 +1,7 @@
+[Learn the Source](../index.md) → [Contributing](index.md)
+
 # Contribution Workflow
 <!-- doc-template:chapter -->
-[Handbook](../index.md) → [Contributing](index.md)
 
 <!-- doc-content:purpose:start -->
 <a id="contributing"></a>

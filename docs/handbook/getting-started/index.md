@@ -1,6 +1,7 @@
+[Learn the Source](../index.md)
+
 # Getting Started
 <!-- doc-template:chapter -->
-[Handbook](../index.md)
 
 <!-- doc-content:purpose:start -->
 Set up Conjure, run the tools, and find your way around the repository.

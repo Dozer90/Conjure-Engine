@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Engine](index.md)
+
 # Running the engine
 <!-- doc-template:wiki -->
-[API](../index.md) → [Engine](index.md)
+
+|---|---|
+| Name | Running the engine |
+| Module | Engine |
+| `#include` | `conjure/engine/application.h`, `conjure/engine/application_desc.h`, `conjure/engine/command_line.h`, `conjure/engine/engine_config.h`, `conjure/engine/engine_context.h`, `conjure/engine/engine_error.h`, `conjure/engine/engine_version.h`, `conjure/engine/exit_code.h`, `conjure/engine/project.h` |
+| Handbook ↗ | [Engine](../../handbook/engine/engine.md) |
 
 <!-- doc-content:purpose:start -->
 How an `application` comes to life: the configuration in `conjure/engine/engine_config.h`, the command line in
@@ -9,12 +16,6 @@ How an `application` comes to life: the configuration in `conjure/engine/engine_
 in `conjure/engine/engine_context.h` and the outcomes in `conjure/engine/exit_code.h`,
 `conjure/engine/engine_error.h` and `conjure/engine/engine_version.h`.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Running the engine |
-| Module | Engine |
-| `#include` | `conjure/engine/application.h`, `conjure/engine/application_desc.h`, `conjure/engine/command_line.h`, `conjure/engine/engine_config.h`, `conjure/engine/engine_context.h`, `conjure/engine/engine_error.h`, `conjure/engine/engine_version.h`, `conjure/engine/exit_code.h`, `conjure/engine/project.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/engine.md) |
 
 ## Syntax
 

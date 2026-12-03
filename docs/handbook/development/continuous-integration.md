@@ -1,6 +1,7 @@
+[Learn the Source](../index.md) → [Development](index.md)
+
 # Continuous Integration
 <!-- doc-template:chapter -->
-[Handbook](../index.md) → [Development](index.md)
 
 <!-- doc-content:purpose:start -->
 `.github/workflows/ci.yml` builds and tests every push to `main` and every pull request on Windows, Linux

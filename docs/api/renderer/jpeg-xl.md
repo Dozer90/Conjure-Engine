@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Renderer](index.md)
+
 # JPEG XL images
 <!-- doc-template:wiki -->
-[API](../index.md) → [Renderer](index.md)
+
+|---|---|
+| Name | JPEG XL images |
+| Module | Renderer |
+| `#include` | `conjure/renderer/jpeg_xl.h` |
+| Handbook ↗ | [Renderer](../../handbook/engine/renderer.md) |
 
 <!-- doc-content:purpose:start -->
 JPEG XL (ISO/IEC 18181) is a source format for textures and HDR skies: lossless or lossy, 8 to 32 bits per
@@ -9,12 +16,6 @@ texture importer cooks it like a PNG. `conjure/renderer/jpeg_xl.h` adds what has
 screenshots and tools, and the signature check the decoders route by. Everything is in `namespace
 conjure::renderer`.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | JPEG XL images |
-| Module | Renderer |
-| `#include` | `conjure/renderer/jpeg_xl.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/renderer.md) |
 
 ## Syntax
 

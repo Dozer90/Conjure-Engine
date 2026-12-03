@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [ECS](index.md)
+
 # Queries, views and systems
 <!-- doc-template:wiki -->
-[API](../index.md) → [ECS](index.md)
+
+|---|---|
+| Name | Queries, views and systems |
+| Module | ECS |
+| `#include` | `conjure/ecs/chunk_view.h`, `conjure/ecs/query.h`, `conjure/ecs/scheduler.h`, `conjure/ecs/system.h`, `conjure/ecs/system_phase.h`, `conjure/ecs/view.h` |
+| Handbook ↗ | [ECS](../../handbook/engine/ecs.md) |
 
 <!-- doc-content:purpose:start -->
 How to iterate entities and how to turn that iteration into a system the engine runs every frame. Headers:
@@ -9,12 +16,6 @@ chunk-by-chunk access), `conjure/ecs/system.h` (`system_desc`, `system_context`,
 `conjure/ecs/system_phase.h` (the frame phases and `frame_info`) and `conjure/ecs/scheduler.h`. Everything is in
 `namespace conjure::ecs`.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Queries, views and systems |
-| Module | ECS |
-| `#include` | `conjure/ecs/chunk_view.h`, `conjure/ecs/query.h`, `conjure/ecs/scheduler.h`, `conjure/ecs/system.h`, `conjure/ecs/system_phase.h`, `conjure/ecs/view.h` |
-| Engineering Handbook | [Engineering handbook](../../handbook/engine/ecs.md) |
 
 ## Syntax
 

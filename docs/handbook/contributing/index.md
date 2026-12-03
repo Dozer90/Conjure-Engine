@@ -1,6 +1,7 @@
+[Learn the Source](../index.md)
+
 # Contributing
 <!-- doc-template:chapter -->
-[Handbook](../index.md)
 
 <!-- doc-content:purpose:start -->
 Follow the contribution workflow and maintain the documentation.

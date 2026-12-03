@@ -1,6 +1,7 @@
+[Create with Conjure](../index.md)
+
 # The runtime
 <!-- doc-template:wiki-index -->
-[API](../index.md)
 
 <!-- doc-content:purpose:start -->
 `conjure_runtime` is the executable that ships with a game: one `main.cpp` over the engine's `application`

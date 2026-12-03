@@ -1,6 +1,13 @@
+[Create with Conjure](../index.md) → [Editor](index.md)
+
 # Themes
 <!-- doc-template:wiki -->
-[API](../index.md) → [Editor](index.md)
+
+|---|---|
+| Name | Themes |
+| Module | Editor |
+| `#include` | `conjure/editor/theme.h`, `conjure/editor/theme_library.h`, `conjure/editor/ui/panels/theme_editor_panel.h`, `conjure/editor/ui/theme_applier.h`, `conjure/editor/user_settings.h` |
+| Handbook ↗ | [User Interface](../../handbook/editor/user-interface.md) |
 
 <!-- doc-content:purpose:start -->
 The editor's look is data. A [theme](../glossary.md) is a small JSON file of [colour roles](../glossary.md), chrome
@@ -13,12 +20,6 @@ the first two includes ImGui, so the commands, the headless editor, and tests us
 a theme through `conjure/editor/ui/theme_applier.h`, and the Theme editor
 (`conjure/editor/ui/panels/theme_editor_panel.h`) edits them.
 <!-- doc-content:purpose:end -->
-
-|---|---|
-| Name | Themes |
-| Module | Editor |
-| `#include` | `conjure/editor/theme.h`, `conjure/editor/theme_library.h`, `conjure/editor/ui/panels/theme_editor_panel.h`, `conjure/editor/ui/theme_applier.h`, `conjure/editor/user_settings.h` |
-| Engineering Handbook | [User Interface](../../handbook/editor/user-interface.md) |
 
 ## Syntax
 
