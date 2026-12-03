@@ -100,11 +100,12 @@ class AssetTests(unittest.TestCase):
         own = {"README.txt", docs_assets.VERSION_STAMP, "stylesheets/conjure-docs.css", "javascripts/conjure-docs.js",
                "javascripts/handbook-redirects.js"}
         icons = {"callout-caution.svg", "callout-note.svg", "callout-tip.svg", "callout-warning.svg"}
+        fonts = {"prosto-one-latin.woff2"}
         licences = {"licenses/" + path.name for path in (assets / "licenses").iterdir()}
         present = {path.relative_to(assets).as_posix() for path in assets.rglob("*") if path.is_file()}
         present = {name for name in present if not name.startswith(("brand/", "diagrams/", "editor_mockup/"))}
         self.assertEqual(present, own | licences | {"icons/" + name for name in icons}
-                         | set(docs_assets.EDITABLE_NAMES.values()))
+                         | {"fonts/" + name for name in fonts} | set(docs_assets.EDITABLE_NAMES.values()))
         version = (assets / docs_assets.VERSION_STAMP).read_text(encoding="utf-8").strip()
         requirements = (root / "tools/docs_requirements.txt").read_text(encoding="utf-8")
         self.assertRegex(requirements, r"(?m)^mkdocs-material==" + re.escape(version) + r"$")
@@ -117,6 +118,12 @@ class AssetTests(unittest.TestCase):
         self.assertIsNotNone(icon_notice)
         for name in icons:
             self.assertIn(name, icon_notice.group(0))
+        # The heading font: its notice names the file and the licence the site publishes with it.
+        font_notice = re.search(r"(?s)conjure_third_party_notice\(prosto_one\b.*?\n\)", notices)
+        self.assertIsNotNone(font_notice)
+        for name in fonts:
+            self.assertIn("docs/assets/fonts/" + name, font_notice.group(0))
+        self.assertIn("../docs/assets/licenses/prosto-one-ofl.txt", font_notice.group(0))
         # The polyfill's licence text is not shipped, so neither is the polyfill (remove_focus_visible_polyfill).
         bundle = (assets / docs_assets.EDITABLE_NAMES["main_js"]).read_text(encoding="utf-8")
         stylesheet = (assets / docs_assets.EDITABLE_NAMES["main_css"]).read_text(encoding="utf-8")
@@ -386,7 +393,7 @@ class RenderingTests(unittest.TestCase):
                 self.assertTrue((root / "site/assets" / asset).is_file())
             self.assertNotIn(".min.css", output)
             self.assertNotIn(".min.js", output)
-            self.assertIn('assets/brand/conjure-docs-logo.svg', output)
+            self.assertIn('assets/brand/conjure-wordmark-on-dark.svg', output)
             self.assertIn('assets/brand/conjure-docs-favicon.svg', output)
             self.assertEqual(list((root / "site/assets").rglob("*.map")), [])
             worker = (root / "site/assets/javascripts/workers/search-worker.js").read_text(encoding="utf-8")

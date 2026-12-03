@@ -14,7 +14,7 @@ theme:
   name: material
   custom_dir: tools/docs_theme
   font: false
-  logo: assets/brand/conjure-docs-logo.svg
+  logo: assets/brand/conjure-wordmark-on-dark.svg
   favicon: assets/brand/conjure-docs-favicon.svg
   features:
     - navigation.tabs

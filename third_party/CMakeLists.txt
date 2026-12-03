@@ -792,6 +792,14 @@ conjure_third_party_notice(font_awesome
     NOTE "One icon embedded in docs/assets/stylesheets/material-theme.css with its attribution comment."
     LICENSE_FILES ../docs/assets/licenses/font-awesome-free.txt
 )
+conjure_third_party_notice(prosto_one
+    NAME "Prosto One" VERSION v21 LICENSE_ID "OFL-1.1" SCOPE BUILD
+    URL "https://fonts.google.com/specimen/Prosto+One"
+    NOTE "docs/assets/fonts/prosto-one-latin.woff2 is the Latin subset Google Fonts serves \
+(fonts.gstatic.com/s/prostoone/v21), unmodified; the documentation site's headings use it, in the face of the \
+Conjure wordmark."
+    LICENSE_FILES ../docs/assets/licenses/prosto-one-ofl.txt
+)
 
 conjure_write_third_party_notices()
 

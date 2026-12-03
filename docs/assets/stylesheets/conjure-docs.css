@@ -20,6 +20,16 @@
     font-weight: 700;
 }
 
+/* Prosto One, the face of the Conjure wordmark, for headings: the Latin subset, hosted with the site
+   (assets/fonts, licence in assets/licenses/prosto-one-ofl.txt). */
+@font-face {
+    font-family: "Prosto One";
+    src: url("../fonts/prosto-one-latin.woff2") format("woff2");
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
+}
+
 @font-face {
     font-family: "Fira Code";
     src: local("Fira Code"), local("Fira Code Light"), local("FiraCode-Light");
@@ -107,6 +117,33 @@ body[data-doc-tab="api"] {
 
 .md-header__title .md-ellipsis {
     font-size: 48px;
+}
+
+/* The title bar shows the Conjure wordmark in place of the flame logo and the site name. */
+.md-header__button.md-logo {
+    width: auto;
+    height: 70px;
+}
+
+.md-header__button.md-logo img {
+    width: auto;
+    height: 100%;
+}
+
+.md-header__topic:first-child {
+    display: none;
+}
+
+@media screen and (max-width: 76.234375em) {
+    .md-header__button.md-logo {
+        display: block;
+        height: 48px;
+    }
+
+    /* The menu button stays first, where people look for it; the wordmark follows. */
+    .md-header__inner > label.md-header__button[for="__drawer"] {
+        order: -1;
+    }
 }
 
 .md-tabs .md-tabs__item--active > .md-tabs__link,
@@ -286,6 +323,17 @@ body[data-doc-tab="api"] {
 .md-content .md-typeset h6 {
     color: var(--text);
     font-weight: 700;
+}
+
+/* Headings use Prosto One, the face of the Conjure wordmark; it has a single weight, so no faux bold. */
+.md-content .md-typeset h1,
+.md-content .md-typeset h2,
+.md-content .md-typeset h3,
+.md-content .md-typeset h4,
+.md-content .md-typeset h5,
+.md-content .md-typeset h6 {
+    font-family: "Prosto One", "Futura Bk BT", "Century Gothic", sans-serif;
+    font-weight: 400;
 }
 
 .md-content .md-typeset table {

@@ -23,6 +23,11 @@ Material version they come from; the build stops when another version is install
 Search is English only. Material's lunr language and segmenter files are not vendored, and the
 build stops when the search plugin asks for another language.
 
+Fonts
+-----
+fonts/prosto-one-latin.woff2       Prosto One, the face of the Conjure wordmark, for headings: the Latin
+                                   subset Google Fonts serves, unmodified (licence below).
+
 Conjure's own assets
 --------------------
 These folders hold Conjure's own files, not vendored ones, and need no notice:
@@ -57,6 +62,7 @@ licenses/material-design-icons.txt   Material Design Icons by Pictogrammers (Apa
                                      icons/callout-*.svg.
 licenses/font-awesome-free.txt       Font Awesome Free (CC BY 4.0): one icon embedded in
                                      material-theme.css.
+licenses/prosto-one-ofl.txt          Prosto One (SIL Open Font License 1.1): fonts/prosto-one-latin.woff2.
 
 lunr.txt, clipboard-js.txt and escape-html.txt are the MIT terms under the copyright lines the
 bundled files carry.

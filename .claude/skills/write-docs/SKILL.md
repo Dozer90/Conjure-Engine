@@ -145,12 +145,14 @@ definitions. Forward declarations do not get pages. Editor-library headers belon
   `tools/generate_native_api.py` emits into it): they reach game makers through `Conjure.Managed.xml` and their
   IDE's tooltips. No tool scans them (`check_docs.py` reads only the published pages), so review keeps them free of
   citations; plain `//` comments are not published.
-- Use Futura Bk BT, white body text, Fira Code with `#C8C8C8` code, Ebrima bold page titles, and the tab's accent
+- Use Futura Bk BT, white body text, Fira Code with `#C8C8C8` code, Prosto One (regular weight, the wordmark's face,
+  hosted in `docs/assets/fonts/`) for page titles and headings, and the tab's accent
   for links: blue `#5CB8FF` on Public API wiki pages, orange `#FFA800` on the Engineering handbook and the home
   page, so the two sets look distinctly different. Apply the same fonts and the tab's accent to navigation,
   search, header, and footer; each tab's label always shows its own accent. Every tab uses the handbook's
-  sidebar: its groups are sibling, collapsible sections. Use the Conjure logo and
-  favicon, and keep sticky sidebars within the content area so the footer cannot cover their links.
+  sidebar: its groups are sibling, collapsible sections. The title bar shows the Conjure wordmark
+  (`assets/brand/conjure-wordmark-on-dark.svg`) in place of a logo and the site name; use the Conjure favicon, and
+  keep sticky sidebars within the content area so the footer cannot cover their links.
   Keep CSS and JavaScript sources readable, meaningfully named, and formatted with four spaces.
 
 ## Template: wiki page
