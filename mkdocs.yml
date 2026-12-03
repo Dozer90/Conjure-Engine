@@ -2,7 +2,6 @@ site_name: Conjure Engine
 site_description: Public API wiki and engineering handbook for the Conjure game engine
 site_url: https://docs.conjure-engine.com/
 repo_url: https://github.com/Dozer90/Conjure-Engine
-edit_uri: edit/main/docs/
 docs_dir: docs
 site_dir: site
 strict: true
@@ -27,7 +26,6 @@ theme:
     - search.suggest
     - search.highlight
     - content.code.copy
-    - content.action.edit
   palette:
     - scheme: slate
       primary: custom
@@ -50,7 +48,6 @@ markdown_extensions:
   - attr_list
   - admonition
   - toc:
-      permalink: true
       toc_depth: 4
   - pymdownx.superfences:
       custom_fences:
