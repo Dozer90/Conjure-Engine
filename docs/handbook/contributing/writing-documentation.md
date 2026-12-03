@@ -229,7 +229,10 @@ the title bar and `conjure-docs.js` draws the ribbons and the peak. The favicon 
 for 16 pixels. Text is white (`#FFFFFF`) and code is grey (`#C8C8C8`). Links take the accent of their tab, so the
 sets look distinctly different: blue (`#5CB8FF`, `#A6D8FF` under the pointer) on Create with Conjure pages, orange
 (`#FFA800`, `#FFC24D` under the pointer) on Learn the Source, and white on the home page. Every page puts its
-breadcrumb above the title, on the column edge. The contents panel marks the section being read with a bar in the
+breadcrumb above the title, on the column edge; the breadcrumb names only the pages above it, so a set's home
+page has none. Each page carries only its own branch of the side menu; the build writes the whole menu once to
+`assets/navigation.json` and `conjure-docs.js` fills in the other groups, so every group drops down. The contents
+panel marks the section being read with a bar in the
 page's accent and folds away to a strip when its edge is clicked. `tools/docs_site.py` marks each page's tab, and
 `conjure-docs.css` sets the accents. Futura Bk BT and Fira Code use locally installed fonts, with fallback families declared in
 `conjure-docs.css`; Prosto One ships with the site in `docs/assets/fonts/`.

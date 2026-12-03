@@ -408,12 +408,54 @@ function addContentsEdge() {
     show(readStored("localStorage", CONTENTS_KEY) !== "folded");
 }
 
+/* -------------------------------------------------------------------------------------------------------------------
+   The side menu. Each page carries only its own branch of the menu (navigation.prune keeps the site small): every
+   other group is a plain link to its first page. The build writes the whole menu once (assets/navigation.json,
+   tools/docs_site.py), and this swaps each such group in the open tab for its full, collapsed version, matched by
+   its place in the navigation (data-doc-nav), so every group drops down. Other tabs stay links, as Material
+   leaves them in the narrow-screen menu. Without the file or this script, the pruned menu still works.
+   ------------------------------------------------------------------------------------------------------------------ */
+
+const SCRIPT_URL = document.currentScript ? document.currentScript.src : "";
+
+async function completeNavigation() {
+    // "__nav_3_1_2" sits two levels inside tab 3; "__nav_3" is a tab of its own.
+    const pruned = Array.from(document.querySelectorAll(".md-nav--primary li.md-nav__item--pruned[data-doc-nav]"))
+        .filter((item) => item.dataset.docNav.split("_").length > 4);
+    if (!SCRIPT_URL || !pruned.length) {
+        return;
+    }
+    let html;
+    try {
+        const response = await fetch(new URL("../navigation.json", SCRIPT_URL));
+        if (!response.ok) {
+            return;
+        }
+        html = (await response.json()).html;
+    } catch {
+        return;
+    }
+    const menu = new DOMParser().parseFromString(html, "text/html");
+    const siteRoot = new URL("../../", SCRIPT_URL);
+    for (const item of pruned) {
+        const full = menu.querySelector('li[data-doc-nav="' + item.dataset.docNav + '"]');
+        if (!full) {
+            continue;
+        }
+        full.querySelectorAll("a[href]").forEach((link) => {
+            link.setAttribute("href", new URL(link.getAttribute("href"), siteRoot).href);
+        });
+        item.replaceWith(document.importNode(full, true));
+    }
+}
+
 /* The title bar and contents panel start as soon as the page is parsed, so the ribbons never flash in late; copy
    buttons wait for the full load, after Material has added its own. */
 function startPage() {
     startRibbons();
     placeTabPeak();
     addContentsEdge();
+    completeNavigation();
 }
 
 if (document.readyState === "loading") {

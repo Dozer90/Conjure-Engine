@@ -126,6 +126,20 @@ namespace conjure::widgets {
         self.assertIn("Retain this description.", planned[self.root / "docs/handbook/engine.md"])
         self.assertIn("python tools/build.py --test -L widgets", module)
 
+    def test_trails_open_each_page_and_name_only_the_pages_above_it(self):
+        planned, _ = self.generator.plan(self.root)
+        # A set's home page has no trail: its trail would only name the page itself.
+        for home in ("docs/api/index.md", "docs/handbook/index.md"):
+            self.assertTrue(planned[self.root / home].startswith("# "), home)
+        wiki = planned[self.root / "docs/api/widgets/widget.md"]
+        self.assertTrue(wiki.startswith("[Create with Conjure](../index.md) → [Widgets](index.md)\n\n# Widget\n"),
+                        wiki[:120])
+        index = planned[self.root / "docs/api/widgets/index.md"]
+        self.assertTrue(index.startswith("[Create with Conjure](../index.md)\n\n# Widgets\n"), index[:80])
+        # The facts table precedes the purpose, and its handbook row is named after the page it opens.
+        handbook_row = "| Handbook ↗ | [Widgets](../../handbook/engine/widgets.md) |"
+        self.assertLess(wiki.index(handbook_row), wiki.index("Keep this exact purpose"))
+
     def test_regeneration_is_byte_for_byte_repeatable(self):
         first, _ = self.generator.plan(self.root)
         self.apply(first)

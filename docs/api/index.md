@@ -1,5 +1,3 @@
-Create with Conjure
-
 # Create with Conjure
 <!-- doc-template:wiki-index -->
 

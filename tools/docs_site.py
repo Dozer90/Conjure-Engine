@@ -159,7 +159,33 @@ def on_nav(nav, *, config, files):
                 if getattr(section, "children", None):
                     section.doc_collapsible = True
         visit(item)
+    BUILT_NAVIGATION["nav"] = nav
     return nav
+
+
+# The navigation of the build in progress, kept for on_post_build (MkDocs passes it to on_nav only).
+BUILT_NAVIGATION = {}
+MENU_FILE = "assets/navigation.json"
+MENU_TEMPLATE = '{% import "partials/language.html" as lang with context %}{% include "partials/nav.html" %}'
+
+
+def on_post_build(*, config):
+    """Writes the full side menu once, unpruned, for conjure-docs.js.
+
+    navigation.prune keeps each page small by giving it only its own branch: every other group is a plain link to
+    its first page. The script swaps those groups for their full, collapsed versions from this one file (matched by
+    data-doc-nav), so every group drops down without every page carrying the whole menu. Its links are relative to
+    the site root.
+    """
+    nav = BUILT_NAVIGATION.get("nav")
+    if nav is None:
+        return
+    features = [feature for feature in config.theme.get("features", []) if feature != "navigation.prune"]
+    template = config.theme.get_env().from_string(MENU_TEMPLATE)
+    menu = template.render(nav=nav, config=config, page=None, base_url="", features=features)
+    target = pathlib.Path(config.site_dir) / MENU_FILE
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps({"html": menu}), encoding="utf-8")
 
 
 # The tabs by the folder their pages live in. Create with Conjure wears blue and Learn the Source the brand orange

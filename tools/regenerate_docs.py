@@ -191,8 +191,9 @@ def render_wiki(root: pathlib.Path, page: pathlib.Path, text: str,
     """
     front, title, raw = document_parts(text)
     module = page.relative_to(root / "docs/api").parts[0] if page.parent != root / "docs/api" else ""
-    api_set = create_doc.API_SET_TITLE
-    breadcrumbs = (link(page, root / "docs/api/index.md", api_set) if page.name != "index.md" or module else api_set)
+    # A trail names only the pages above this one; the set's home page has none.
+    breadcrumbs = (link(page, root / "docs/api/index.md", create_doc.API_SET_TITLE)
+                   if page.name != "index.md" or module else "")
     if module and page.name != "index.md" and (root / "docs/api" / module / "index.md") in originals:
         breadcrumbs += " → " + link(page, root / "docs/api" / module / "index.md", create_doc.module_title(module))
     # Navigation and terminology pages retain their specialised reference structure.
@@ -261,7 +262,8 @@ def render_chapter(root: pathlib.Path, page: pathlib.Path, text: str, breadcrumb
     else:
         purpose, entries = sections(raw)
         body = "\n\n".join("## " + heading + "\n\n" + content for heading, content in entries)
-    return (front + f"{breadcrumbs}\n\n# {title}\n<!-- doc-template:{kind} -->\n\n"
+    trail = breadcrumbs + "\n\n" if breadcrumbs else ""
+    return (front + f"{trail}# {title}\n<!-- doc-template:{kind} -->\n\n"
             + content_region("purpose", purpose) + "\n\n" + content_region("body", body) + "\n")
 
 
@@ -291,7 +293,8 @@ def plan(root: pathlib.Path) -> tuple[dict[pathlib.Path, str], dict[str, int]]:
             folder = root / "docs/api" / page.relative_to(root / "docs/api").parts[0]
             result = render_wiki(root, page, text, folders[folder])
         else:
-            breadcrumbs = link(page, root / "docs/handbook/index.md", create_doc.HANDBOOK_SET_TITLE)
+            home = root / "docs/handbook/index.md"
+            breadcrumbs = link(page, home, create_doc.HANDBOOK_SET_TITLE) if page != home else ""
             handbook = root / "docs/handbook"
             if page.is_relative_to(handbook):
                 folder = handbook

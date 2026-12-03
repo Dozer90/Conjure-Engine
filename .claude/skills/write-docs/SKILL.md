@@ -96,6 +96,8 @@ definitions. Forward declarations do not get pages. Editor-library headers belon
   names, indent every nested level, and align leaf names with sibling names using the same arrow gutter.
   The site prunes the sidebar (`navigation.prune`): below the three parents a page carries only its open branch,
   and every other branch is a link to its first page, so a page stays small however large the handbook grows.
+  The build also writes the whole menu once (`assets/navigation.json`, `tools/docs_site.py`), and
+  `conjure-docs.js` swaps each pruned group of the open tab for its full version, so every group drops down.
 - Header pages contain breadcrumbs, file/API metadata, purpose, and separate Structs and Classes indexes.
   Include only populated indexes. Put enums under Enumerations with a C++ block containing each complete
   definition, underlying type, enumerator, and explicit value. Keep enumerators in source order, including
@@ -155,7 +157,8 @@ definitions. Forward declarations do not get pages. Editor-library headers belon
   Conjure wordmark over drifting ribbons in the page's accent (`tools/docs_theme/partials/header.html`,
   drawn by `conjure-docs.js`, with a switch beside the search box that stills them) and no logo, site name or page
   title. Each set's home page is named after its tab, and every breadcrumb or link to a page uses that page's
-  own title. Every page puts its breadcrumb above the title, on the column edge; the favicon
+  own title. Every page puts its breadcrumb above the title, on the column edge; a breadcrumb names only the pages
+  above the page, never the page itself, so a set's home page has none; the favicon
   is the wordmark's flame sprite in its 16-pixel cut (`assets/brand/conjure-docs-favicon.svg`), and
   keep sticky sidebars within the content area so the footer cannot cover their links.
   Keep CSS and JavaScript sources readable, meaningfully named, and formatted with four spaces.

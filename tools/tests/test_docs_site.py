@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import html
+import json
 import pathlib
 import re
 import shutil
@@ -531,6 +532,45 @@ class TabStyleTests(unittest.TestCase):
             self.assertIn('<svg class="doc-ribbons"', home)
             self.assertRegex(home, r'<button type="button" class="doc-motion" aria-pressed="true" hidden>')
             self.assertNotIn("md-header__source", home)
+
+    def test_the_full_menu_holds_every_group_a_page_leaves_pruned(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+
+            def write(name, text):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+
+            copy_site_tools(root)
+            write("mkdocs.yml", site_settings() + (
+                "\nnav:\n  - Home: index.md\n  - Learn the Source:\n      - Learn the Source:\n"
+                "          - handbook/index.md\n          - Getting Started:\n"
+                "              - handbook/start/index.md\n              - Setup: handbook/start/setup.md\n"
+                "          - Development:\n              - handbook/develop/index.md\n"
+                "              - Building: handbook/develop/build.md\n"))
+            write("docs/index.md", "# Conjure\n")
+            write("docs/handbook/index.md", "# Learn the Source\n\nPurpose.\n")
+            for name, title in (("start/index", "Getting Started"), ("start/setup", "Setup"),
+                                ("develop/index", "Development"), ("develop/build", "Building")):
+                write("docs/handbook/" + name + ".md", "[Learn the Source](../index.md)\n\n# " + title + "\n")
+            result = build_site(root)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            menu = json.loads((root / "site/assets/navigation.json").read_text(encoding="utf-8"))["html"]
+            page = (root / "site/handbook/start/setup.html").read_text(encoding="utf-8")
+            # On a Getting Started page, Development is pruned to a link; the menu holds it whole and closed.
+            pruned = re.search(r'<li class="[^"]*md-nav__item--pruned[^"]*" data-doc-nav="([^"]+)">\s*'
+                               r'<a href="../develop/index.html"', page)
+            self.assertIsNotNone(pruned, page.split("md-nav--primary", 1)[-1][:2000])
+            group = re.search(r'<li [^>]*data-doc-nav="' + re.escape(pruned.group(1)) + r'">(.*?)</li>\s*</ul>',
+                              menu, re.DOTALL)
+            self.assertIsNotNone(group)
+            self.assertIn('<input class="md-nav__toggle md-toggle " type="checkbox" id="' + pruned.group(1) + '" >',
+                          group.group(1))
+            self.assertIn('href="handbook/develop/build.html"', group.group(1))
+            # Nothing in the menu is open, current or pruned: it belongs to no page.
+            for marker in ("md-nav__item--pruned", "md-nav__item--active", "md-nav__link--active", " checked>"):
+                self.assertNotIn(marker, menu)
 
 class PublishedPageTests(unittest.TestCase):
     """check_docs.py runs without MkDocs, so it reads exclude_docs itself; these hold it to MkDocs's own reading."""

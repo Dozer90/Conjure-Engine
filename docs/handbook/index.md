@@ -1,5 +1,3 @@
-[Learn the Source](index.md)
-
 # Learn the Source
 <!-- doc-template:chapter -->
 

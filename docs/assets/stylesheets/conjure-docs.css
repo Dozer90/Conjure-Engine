@@ -471,7 +471,8 @@ body[data-doc-tab="home"] {
     }
 
     [dir] .md-nav--primary .md-nav__container > label.md-nav__link,
-    [dir] .md-nav--primary label.md-nav__link > .md-nav__icon {
+    [dir] .md-nav--primary label.md-nav__link > .md-nav__icon,
+    [dir] .md-nav--primary .md-nav__item--pruned > a.md-nav__link > .md-nav__icon {
         order: -1;
         flex: 0 0 .9rem;
         margin-inline: 0;
