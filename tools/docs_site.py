@@ -11,6 +11,7 @@ import html
 import json
 import os
 import pathlib
+import posixpath
 import re
 import sys
 import xml.etree.ElementTree as etree
@@ -150,12 +151,46 @@ def on_nav(nav, *, config, files):
         return pages
 
     for item in nav.items:
-        if item.title == "Engineering handbook":
+        tab_children = getattr(item, "children", None) or []
+        if tab_children:
+            # Every tab lays its groups out as sibling, collapsible sidebar sections (the handbook's style).
             item.doc_scope_sections = True
-            for section in item.children:
-                section.doc_collapsible = True
+            for section in tab_children:
+                if getattr(section, "children", None):
+                    section.doc_collapsible = True
         visit(item)
     return nav
+
+
+# The tabs by the folder their pages live in. The Public API wiki wears blue and the Engineering handbook the
+# brand orange (conjure-docs.css); a page outside both sets, the home page, wears the handbook's orange.
+DOC_TABS = (("api/", "api"), ("handbook/", "handbook"))
+TAB_LINK = re.compile(r'<a href="([^"]*)" class="md-tabs__link">')
+
+
+def tab_of(path):
+    """The tab a site path such as "api/core/index.html" belongs to, or None outside both sets."""
+    for prefix, name in DOC_TABS:
+        if path.startswith(prefix):
+            return name
+    return None
+
+
+def doc_tab(page):
+    """The data-doc-tab value of a page: its own tab, "handbook" for a page outside both sets."""
+    return tab_of(page.file.src_uri) or "handbook"
+
+
+def mark_tab_links(output, page):
+    """Gives each tab link the data-doc-tab of the page it opens, so its label can wear that tab's accent."""
+    base = posixpath.dirname(page.file.dest_uri)
+
+    def mark(match):
+        target = posixpath.normpath(posixpath.join(base, match.group(1)))
+        tab = tab_of(target)
+        return match.group(0) if tab is None else match.group(0)[:-1] + f' data-doc-tab="{tab}">'
+
+    return TAB_LINK.sub(mark, output)
 
 
 def on_files(files, *, config):
@@ -174,6 +209,7 @@ def on_files(files, *, config):
 
 
 def on_post_page(output, *, page, config):
+    output = mark_tab_links(output.replace("<body ", f'<body data-doc-tab="{doc_tab(page)}" ', 1), page)
     redirect = docs_redirects.metadata(pathlib.Path(page.file.abs_src_path).read_text(encoding="utf-8"))
     if not redirect:
         return output

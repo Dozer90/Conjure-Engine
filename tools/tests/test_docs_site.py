@@ -408,6 +408,83 @@ class RenderingTests(unittest.TestCase):
             self.assertIn("wiki link must use the handbook", result.stdout + result.stderr)
 
 
+def relative_luminance(colour):
+    """WCAG relative luminance of a #rrggbb colour."""
+    channels = [int(colour[index:index + 2], 16) / 255 for index in (1, 3, 5)]
+    linear = [value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4 for value in channels]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def contrast_ratio(first, second):
+    """WCAG contrast ratio of two #rrggbb colours."""
+    lighter, darker = sorted((relative_luminance(first), relative_luminance(second)), reverse=True)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+class TabStyleTests(unittest.TestCase):
+    """Every tab uses the handbook's sidebar and wears its own accent (docs_site.py, conjure-docs.css)."""
+
+    def test_each_tab_accent_reads_on_the_page_and_panel_greys(self):
+        css = (TOOLS.parent / "docs/assets/stylesheets/conjure-docs.css").read_text(encoding="utf-8")
+        base = re.search(r":root \{([^}]*)\}", css).group(1)
+        api = re.search(r'body\[data-doc-tab="api"\] \{([^}]*)\}', css).group(1)
+
+        def token(block, name):
+            return re.search(r"--" + name + r":\s*(#[0-9a-fA-F]{6});", block).group(1)
+
+        handbook_accent = token(base, "link")
+        api_accent = token(api, "link")
+        self.assertNotEqual(handbook_accent.lower(), api_accent.lower())
+        for accent in (handbook_accent, api_accent):
+            for ground in (token(base, "page"), token(base, "panel")):
+                self.assertGreaterEqual(contrast_ratio(accent, ground), 4.5, (accent, ground))
+        # Each tab's label shows its own accent, whichever tab is open.
+        self.assertRegex(css, r'\.md-tabs__link\[data-doc-tab="api"\] \{\s*color: ' + re.escape(api_accent) + ";")
+        self.assertRegex(css, r'\.md-tabs__link\[data-doc-tab="handbook"\] \{\s*color: '
+                         + re.escape(handbook_accent) + ";")
+
+    def test_every_tab_gets_scope_sections_and_each_page_its_tab(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+
+            def write(name, text):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+
+            copy_site_tools(root)
+            write("mkdocs.yml", site_settings() + (
+                "\nnav:\n  - Home: index.md\n  - Public API wiki:\n      - api/index.md\n      - Core:\n"
+                "          - api/core/index.md\n          - Errors: api/core/errors.md\n"
+                "  - Engineering handbook:\n      - Engineering Handbook:\n          - handbook/index.md\n"
+                "      - Engine:\n          - handbook/engine.md\n"))
+            for name, title in (("index.md", "Home"), ("api/index.md", "API"), ("api/core/index.md", "Core"),
+                                ("api/core/errors.md", "Errors"), ("handbook/index.md", "Handbook"),
+                                ("handbook/engine.md", "Engine")):
+                write("docs/" + name, f"# {title}\n")
+            result = build_site(root)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+            def page(name):
+                return (root / "site" / name).read_text(encoding="utf-8")
+
+            api_page = page("api/core/errors.html")
+            self.assertIn('<body data-doc-tab="api" ', api_page)
+            api_navigation = api_page.split("<article", 1)[0]
+            self.assertIn("doc-scope-navigation", api_navigation)
+            self.assertRegex(api_navigation, r'class="[^"]*\bdoc-primary-group\b[^"]*"')
+            self.assertRegex(api_navigation, r'<a href="index.html" class="md-nav__link[^"]*">\s*'
+                             r'<span class="md-ellipsis">\s*Core')
+            for name in ("handbook/index.html", "handbook/engine.html", "index.html"):
+                self.assertIn('<body data-doc-tab="handbook" ', page(name), name)
+            # Tab links carry the tab they open, resolved from the page's own folder; Home carries none.
+            self.assertIn('<a href="../index.html" class="md-tabs__link" data-doc-tab="api">', api_page)
+            self.assertIn('<a href="../../handbook/index.html" class="md-tabs__link" data-doc-tab="handbook">',
+                          api_page)
+            self.assertRegex(api_page, r'<a href="../../index.html" class="md-tabs__link">')
+            self.assertIn('<a href="api/index.html" class="md-tabs__link" data-doc-tab="api">', page("index.html"))
+
+
 class PublishedPageTests(unittest.TestCase):
     """check_docs.py runs without MkDocs, so it reads exclude_docs itself; these hold it to MkDocs's own reading."""
 

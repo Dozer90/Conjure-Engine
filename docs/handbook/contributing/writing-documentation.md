@@ -219,9 +219,11 @@ under `site/` are replaced on the next build. Missing source assets are imported
 existing ones are never restored over your edits. Use `assets --format` when you want to reformat your edits.
 Copyright comments are retained, and the theme licence is included in `docs/assets/licenses/`.
 
-The dark theme uses Futura Bk BT for body text, Ebrima bold for the page title, and Fira Code for code.
-Text is white (`#FFFFFF`), code is grey (`#C8C8C8`), and links are orange (`#FFA800`). These font families
-use locally installed fonts, with fallback families declared in `conjure-docs.css`.
+The dark theme uses Futura Bk BT for body text, Ebrima bold for the page title, and Fira Code for code. Text is
+white (`#FFFFFF`) and code is grey (`#C8C8C8`). Links take the accent of their tab, so the two sets look distinctly
+different: blue (`#5CB8FF`) on Public API wiki pages, orange (`#FFA800`) on the Engineering handbook and the home
+page. `tools/docs_site.py` marks each page's tab, and `conjure-docs.css` sets the accents. These font families use
+locally installed fonts, with fallback families declared in `conjure-docs.css`.
 
 Update the wiki when public API changes and the relevant scope/module/header pages when implementation changes.
 Documentation updates are part of the completion criteria for a change.

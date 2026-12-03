@@ -61,6 +61,25 @@
     --md-footer-fg-color--light: #c8c8c8;
 }
 
+/* The Public API wiki and the Engineering handbook serve different readers, so each tab has its own accent:
+   blue for the API wiki, the brand orange above for the handbook and the home page (data-doc-tab is set
+   by tools/docs_site.py). */
+body[data-doc-tab="api"] {
+    --link: #5cb8ff;
+    --md-accent-fg-color: #5cb8ff;
+    --md-accent-fg-color--transparent: rgba(92, 184, 255, 0.12);
+    --md-typeset-a-color: #5cb8ff;
+}
+
+/* Each tab's label carries its own accent, whichever tab is open (tools/docs_site.py marks the links). */
+.md-tabs__link[data-doc-tab="api"] {
+    color: #5cb8ff;
+}
+
+.md-tabs__link[data-doc-tab="handbook"] {
+    color: #ffa800;
+}
+
 .md-header {
     border-bottom: 2px solid var(--link);
 }
@@ -90,13 +109,13 @@
     font-size: 48px;
 }
 
-.md-tabs .md-tabs__link--active,
+.md-tabs .md-tabs__item--active > .md-tabs__link,
 .md-nav .md-nav__item .md-nav__link--active,
 .md-nav .md-nav__link:focus-visible {
     color: var(--link);
 }
 
-.md-tabs .md-tabs__link--active {
+.md-tabs .md-tabs__item--active > .md-tabs__link {
     border-bottom: 2px solid var(--link);
 }
 
