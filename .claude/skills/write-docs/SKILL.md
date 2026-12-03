@@ -151,7 +151,8 @@ definitions. Forward declarations do not get pages. Editor-library headers belon
   page, so the two sets look distinctly different. Apply the same fonts and the tab's accent to navigation,
   search, header, and footer; each tab's label always shows its own accent. Every tab uses the handbook's
   sidebar: its groups are sibling, collapsible sections. The title bar shows the Conjure wordmark
-  (`assets/brand/conjure-wordmark-on-dark.svg`) in place of a logo and the site name; use the Conjure favicon, and
+  (`assets/brand/conjure-wordmark-on-dark.svg`) and nothing else: no logo, site name or page title; the favicon
+  is the wordmark's flame sprite in its 16-pixel cut (`assets/brand/conjure-docs-favicon.svg`), and
   keep sticky sidebars within the content area so the footer cannot cover their links.
   Keep CSS and JavaScript sources readable, meaningfully named, and formatted with four spaces.
 

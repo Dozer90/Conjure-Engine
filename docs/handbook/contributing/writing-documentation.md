@@ -220,9 +220,10 @@ existing ones are never restored over your edits. Use `assets --format` when you
 Copyright comments are retained, and the theme licence is included in `docs/assets/licenses/`.
 
 The dark theme uses Futura Bk BT for body text, Prosto One (the face of the Conjure wordmark, hosted with the site)
-for page titles and headings, and Fira Code for code. The title bar shows the Conjure wordmark in place of a logo
-and the site name. Text is white (`#FFFFFF`) and code is grey (`#C8C8C8`). Links take the accent of their tab, so
-the two sets look distinctly different: blue (`#5CB8FF`) on Public API wiki pages, orange (`#FFA800`) on the
+for page titles and headings, and Fira Code for code. The title bar shows only the Conjure wordmark: no logo,
+site name or page title. The favicon is the wordmark's flame sprite drawn for 16 pixels. Text is white
+(`#FFFFFF`) and code is grey (`#C8C8C8`). Links take the accent of their tab, so the two sets look distinctly
+different: blue (`#5CB8FF`) on Public API wiki pages, orange (`#FFA800`) on the
 Engineering handbook and the home page. `tools/docs_site.py` marks each page's tab, and `conjure-docs.css` sets the
 accents. Futura Bk BT and Fira Code use locally installed fonts, with fallback families declared in
 `conjure-docs.css`; Prosto One ships with the site in `docs/assets/fonts/`.

@@ -94,33 +94,11 @@ body[data-doc-tab="api"] {
     border-bottom: 2px solid var(--link);
 }
 
-.md-header__topic:first-child {
-    color: var(--link);
-    font-family: Ebrima, sans-serif;
-    font-weight: 700;
-}
-
+/* The title bar shows the Conjure wordmark and nothing else: neither the site name nor the page title, which
+   Material otherwise slides in beside it once the page's own heading scrolls away. The empty title keeps its
+   place between the wordmark and the search box. */
 .md-header__button.md-logo {
     padding: 0;
-    width: 70px;
-    height: 70px;
-}
-
-.md-header__button.md-logo img {
-    width: 100%;
-    height: 100%;
-}
-
-.md-header .md-header__title {
-    margin-left: .2em;
-}
-
-.md-header__title .md-ellipsis {
-    font-size: 48px;
-}
-
-/* The title bar shows the Conjure wordmark in place of the flame logo and the site name. */
-.md-header__button.md-logo {
     width: auto;
     height: 70px;
 }
@@ -130,7 +108,7 @@ body[data-doc-tab="api"] {
     height: 100%;
 }
 
-.md-header__topic:first-child {
+.md-header__topic {
     display: none;
 }
 
