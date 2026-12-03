@@ -94,6 +94,8 @@ definitions. Forward declarations do not get pages. Editor-library headers belon
   Keep all three parent headings visible, with inactive groups collapsed by default. Do not use permanently
   expanded theme section styling for these parents. On desktop, place disclosure arrows before the page
   names, indent every nested level, and align leaf names with sibling names using the same arrow gutter.
+  The site prunes the sidebar (`navigation.prune`): below the three parents a page carries only its open branch,
+  and every other branch is a link to its first page, so a page stays small however large the handbook grows.
 - Header pages contain breadcrumbs, file/API metadata, purpose, and separate Structs and Classes indexes.
   Include only populated indexes. Put enums under Enumerations with a C++ block containing each complete
   definition, underlying type, enumerator, and explicit value. Keep enumerators in source order, including

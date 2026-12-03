@@ -83,7 +83,8 @@
       {% endif %}
     {% endif %}
     {% if "navigation.prune" in features %}
-      {% if not is_section and not nav_item.active %}
+      {#- The handbook's primary groups keep their toggle; what lies below them is still pruned. -#}
+      {% if not is_section and not nav_item.active and not nav_item.doc_collapsible %}
         {% set class = class ~ " md-nav__item--pruned" %}
         {% set is_pruned = true %}
       {% endif %}

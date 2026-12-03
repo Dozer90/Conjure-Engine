@@ -1,5 +1,6 @@
 site_name: Conjure Engine
 site_description: Public API wiki and engineering handbook for the Conjure game engine
+site_url: https://docs.conjure-engine.com/
 repo_url: https://github.com/Dozer90/Conjure-Engine
 edit_uri: edit/main/docs/
 docs_dir: docs
@@ -21,6 +22,7 @@ theme:
     - navigation.tabs.sticky
     - navigation.sections
     - navigation.indexes
+    - navigation.prune
     - navigation.top
     - search.suggest
     - search.highlight

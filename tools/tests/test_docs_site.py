@@ -355,10 +355,14 @@ class RenderingTests(unittest.TestCase):
             self.assertRegex(editor_output, r'<div class="md-nav__link md-nav__container">\s*'
                              r'<a href="../../protocol.html"[^>]*>\s*<span class="md-ellipsis">\s*Protocol')
             self.assertEqual(editor_output.count('<a href="../../protocol.html"'), 1)
-            navigation = output.split("<article", 1)[0]
-            for label, url in (("Engine", "../../handbook/engine.html"),
-                               ("Widgets", "../../handbook/engine/widgets.html"),
-                               ("widget.h", "../../handbook/engine/widgets/widget.html")):
+            # navigation.prune renders only the open branch, so the parent labels are checked on the page at the
+            # end of that branch (handbook/engine/widgets/widget/widget.html), with links relative to it. Only the
+            # primary sidebar counts: the page's head links its previous page, widget.h, too.
+            leaf = (root / "site/handbook/engine/widgets/widget/widget.html").read_text(encoding="utf-8")
+            navigation = leaf.split("<article", 1)[0].split('data-md-type="navigation"', 1)[1]
+            for label, url in (("Engine", "../../../engine.html"),
+                               ("Widgets", "../../widgets.html"),
+                               ("widget.h", "../widget.html")):
                 # The parent label is the link; the landing page is not a duplicate child.
                 pattern = (r'<div class="md-nav__link md-nav__container">\s*<a href="'
                            + re.escape(url) + r'"[^>]*>\s*<span class="md-ellipsis">\s*'
@@ -367,7 +371,7 @@ class RenderingTests(unittest.TestCase):
                 self.assertEqual(navigation.count('href="' + url + '"'), 1)
             self.assertNotRegex(navigation, r'<span class="md-ellipsis">\s*Widget internals\s*</span>')
             self.assertNotRegex(navigation, r'<span class="md-ellipsis">\s*Headers\s*</span>')
-            self.assertIn('href="../../handbook/engine/widgets/widget/widget.html"', navigation)
+            self.assertRegex(navigation, r'<a href="widget.html" class="md-nav__link md-nav__link--active"')
             article = output.split('<article class="md-content__inner md-typeset">', 1)[1].split("</article>", 1)[0]
             self.assertIn('<code><a href="widget.html#function-f">f()</a></code>', article)
             self.assertIn('href="../../handbook/index.html"', output)
