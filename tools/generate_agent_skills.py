@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Generates the editor-ai-control agent skill's catalogue from the editor's command schema (04_editor.md D15).
+"""Generates the editor-ai-control agent skill's catalogue from the editor's command schema (04_editor.md D15), and
+checks the references of AGENTS.md and the code-lane skills (the reference rules below; ARCHITECTURE.md wave 5).
 
 Inputs, both committed:
 
@@ -33,14 +34,50 @@ of SKILL.md (outside the generated regions and outside fenced code blocks) to th
   3. the '| `--' rows of the start table (the first table that holds such a row; later tables are not read) name
      exactly the HELP_TEXT flags, --help left out.
 
+Both modes also hold AGENTS.md and the SKILL.md of the code-lane skills in CHECKED_SKILLS to the reference rules
+(the text of write-docs, the docs lane's skill, is not checked, only its front matter by rule 6; the generated
+commands.md is not read), outside fenced code blocks; every finding prints 'path:line: reference rule <n>: message':
+
+  1. a backticked span of only [A-Za-z0-9_./-], not under build/, whose first segment is a top-level entry of the
+     repository (in any case when the span holds a '/' or a '.'; a bare word such as `ENGINE` only when spelled
+     exactly) names an existing file or directory, every segment spelled exactly as on disk (a case-insensitive
+     volume does not let `Docs/design` stand for `docs/design`); '.' and '..' segments are resolved first, and a
+     trailing / needs a directory;
+  2. a Markdown file named so (by rule 1 or 3) that is a redirect stub ('redirect_to:' front matter) is reported
+     as 'moved: use <target>';
+  3. '<file>.md <n>[.<m>]' or '<file>.md section <n>', backticked or not, for a design note (docs/design/
+     <nn>_<name>.md), docs/ARCHITECTURE.md or docs/CONVENTIONS.md needs a level 2 to 4 heading of exactly that
+     number ('### 7.4 ...' does not stand for '7'); the document is looked up by its exact spelling, as in rule 1
+     (`08_Testing.md 7.4` cites no document on any volume); both ends of a range (2-3) and every item of a list
+     ('5.2 and 7.4', '2.6/8', ', section 4'; an aside in parentheses between items is skipped) are checked;
+  4. '<file>.md D<n>' (the same documents, in the same lists) needs a '| D<n> |' table row;
+  5. a span such as `linux-gcc-debug` ((windows|linux|macos)-...) names a preset of CMakePresets.json or a job
+     key, a name or a preset value of .github/workflows/*.yml, read with regular expressions, not as YAML; a
+     presets file or workflow that cannot be read is a finding on every run;
+  6. every .claude/skills directory (write-docs too: only its front matter is read) holds a SKILL.md whose front
+     matter has a name equal to the directory and a non-empty description and is listed in AGENTS.md section 1
+     (a `.claude/skills/<name>/...` there); every skill section 1 names exists;
+  7. add-component, add-engine-module, build-and-test and code-review-checklist each have exactly one
+     '## Design references' heading, and its section cites `docs/ARCHITECTURE.md` section 10 and a design note
+     that ARCHITECTURE.md section 10 lists (`docs/design/<note>`), each without a rule 1 to 3 finding: the wave 5
+     definition of done, 'skills reference the documents in section 10'.
+
+Known limits. The rules read names, not prose: a path with a placeholder (<module>, *, {}, $) or a space, a path
+whose first segment is no top-level entry (a bare word in another case included), a path that '..' takes out of
+the repository or into build/, and a section number the list grammar does not reach are not checked, and nothing
+checks that a cited section says what the sentence claims. Existence is that of the working tree, so
+an untracked file passes. Rule 5 accepts every preset: `macos-debug` passes as a preset although no CI job builds
+on macOS. The design notes' headings belong to the docs lane: renumbering a cited section turns the check red until
+the citing text follows, so the docs lane runs --check before it pushes.
+
 Standard library only; run it with python -I. The files are read and written as UTF-8 with LF line ends.
 
 Usage:
     python tools/generate_agent_skills.py            # rewrite the generated regions and commands.md
-    python tools/generate_agent_skills.py --check    # exit 1 with one 'path: message' line per difference
+    python tools/generate_agent_skills.py --check    # exit 1 with one line per difference or finding
     python tools/generate_agent_skills.py --root <dir>   # another repository root (the self-test's fake trees)
 
-Generating applies the three rules to the file it wrote too and reports what they find.
+Generating applies the three rules to the file it wrote, and the reference rules too, and reports what they find.
 
 Exit codes: 0 up to date (or written) with every rule kept, 1 a difference (--check) or a broken rule (both modes;
 a generate run has still written its files), 2 an input that cannot be used (a missing or malformed protocol dump,
@@ -51,7 +88,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
+import posixpath
 import re
 import sys
 
@@ -88,6 +127,46 @@ CPP_ESCAPES = {"n": "\n", "t": "\t", "\"": "\"", "'": "'", "\\": "\\", "?": "?"}
 # Tokens Markdown reads as a list item, a heading, a quote or a table row at the start of a line (wrap_words).
 LINE_START_MARKUP = re.compile(r"(?:[-+*>|]|#+|\d+[.)])")
 HELP_FLAG_EXCLUDED = frozenset({"--help"})
+
+# The reference rules (check_references).
+AGENTS = "AGENTS.md"
+ARCHITECTURE = "docs/ARCHITECTURE.md"
+DESIGN_DIRECTORY = "docs/design"
+SKILLS_DIRECTORY = ".claude/skills"
+PRESETS = "CMakePresets.json"
+WORKFLOWS = ".github/workflows"
+# The code-lane skills that need a Design references section (rule 7), and every code-lane skill whose text is
+# checked; write-docs (the docs lane's) and commands.md (generated) are not.
+DESIGN_REFERENCE_SKILLS = ("add-component", "add-engine-module", "build-and-test", "code-review-checklist")
+CHECKED_SKILLS = DESIGN_REFERENCE_SKILLS + ("editor-ai-control",)
+REFERENCE_FILES = (AGENTS,) + tuple(f"{SKILLS_DIRECTORY}/{name}/SKILL.md" for name in CHECKED_SKILLS)
+DESIGN_REFERENCES = "## Design references"
+
+PATH_SPAN_PATTERN = re.compile(r"[A-Za-z0-9_./-]+")
+PRESET_SPAN_PATTERN = re.compile(r"(?:windows|linux|macos)-[a-z0-9-]+")
+DESIGN_NOTE_PATTERN = re.compile(r"\d\d[a-z]?_[A-Za-z0-9_-]+\.md")
+SECTION_TEN_NOTE_PATTERN = re.compile(r"(?:docs/)?design/(\d\d[a-z]?_[A-Za-z0-9_-]+\.md)")
+# One section ('7', '7.4') or decision ('D15', 'D8a') of a document, not followed by more of a word or number.
+SECTION_ITEM = r"(?<![\w.])(?:D\d+[a-z]?|\d+(?:\.\d+)*)(?!\.?\w)"
+SECTION_ITEM_PATTERN = re.compile(SECTION_ITEM)
+SECTION_RANGE = rf"{SECTION_ITEM}(?:[-\u2013]{SECTION_ITEM})?"
+# Between two items of a list: an optional (aside), then ',', ', and', 'and' or '/', then an optional 'section'.
+SECTION_SEPARATOR = r"(?:[ \t]*\([^()]*\))?\s*(?:,\s*(?:and\s+)?|and\s+|/)\s*(?:sections?\s+)?"
+# '<path>/<file>.md <items>' or '<file>.md section <items>' for a design note, ARCHITECTURE.md or CONVENTIONS.md,
+# backticked or not; the items start on the line of the name unless 'section' starts the next line.
+SECTION_REFERENCE_PATTERN = re.compile(
+    r"(?<![\w.-])(?P<prefix>(?:[\w.-]+/)*)(?P<name>\d\d[a-z]?_[A-Za-z0-9_-]+\.md|ARCHITECTURE\.md|CONVENTIONS\.md)"
+    r"(?P<tick>`)?(?:[ \t]+|[ \t]*\n[ \t]*(?=sections?\b))(?:sections?\s+)?"
+    rf"(?P<items>{SECTION_RANGE}(?:{SECTION_SEPARATOR}{SECTION_RANGE})*)")
+PARENTHESES_PATTERN = re.compile(r"\([^()]*\)")
+HEADING_PATTERN = re.compile(r"(#{1,6})[ \t]")
+FRONT_MATTER_KEY_PATTERN = re.compile(r"([A-Za-z_][A-Za-z0-9_-]*):[ \t]*(.*)$")
+BLOCK_SCALAR_MARKERS = frozenset({"", ">", "|", ">-", "|-", ">+", "|+"})
+SKILL_ROW_PATTERN = re.compile(r"\.claude/skills/([A-Za-z0-9_.-]+)/")
+WORKFLOW_JOB_PATTERN = re.compile(r"  ([A-Za-z0-9_-]+):[ \t]*(?:#.*)?$")
+WORKFLOW_VALUE_PATTERN = re.compile(r"[ \t]*(?:-[ \t]+)?(?:name|[A-Za-z0-9_-]*preset)[ \t]*:[ \t]*(.*)$")
+WORKFLOW_TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
+WORKFLOW_PRESET_ARGUMENT_PATTERN = re.compile(r"--preset[ \t=]+([A-Za-z0-9_-]+)")
 
 
 class InputError(ValueError):
@@ -559,14 +638,9 @@ def apply_regions(text: str, generated: dict[str, list[str]]) -> tuple[str | Non
 # Rules for the hand-written text
 
 
-def hand_written(lines: list[str]) -> list[str]:
-    """The lines of SKILL.md with fenced code blocks and generated regions blanked (line numbers are kept)."""
-    regions, errors = find_regions(lines)
+def outside_fences(lines: list[str]) -> list[str]:
+    """The lines with fenced code blocks (their fence lines included) blanked; line numbers are kept."""
     blanked = list(lines)
-    if not errors:
-        for begin, end in regions.values():
-            for index in range(begin + 1, end):
-                blanked[index] = ""
     inside_fence = False
     for index, line in enumerate(blanked):
         if FENCE_PATTERN.match(line):
@@ -575,6 +649,17 @@ def hand_written(lines: list[str]) -> list[str]:
         elif inside_fence:
             blanked[index] = ""
     return blanked
+
+
+def hand_written(lines: list[str]) -> list[str]:
+    """The lines of SKILL.md with fenced code blocks and generated regions blanked (line numbers are kept)."""
+    regions, errors = find_regions(lines)
+    blanked = list(lines)
+    if not errors:
+        for begin, end in regions.values():
+            for index in range(begin + 1, end):
+                blanked[index] = ""
+    return outside_fences(blanked)
 
 
 def check_spans(lines: list[str], protocol: dict) -> list[str]:
@@ -661,6 +746,391 @@ def check_hand_written(text: str, protocol: dict, flags: list[str]) -> list[str]
 
 
 # ---------------------------------------------------------------------------------------------------------------
+# Reference rules for AGENTS.md and the code-lane skills
+
+
+def line_of(text: str, offset: int) -> int:
+    """The 1-based line of a character offset in text."""
+    return text.count("\n", 0, offset) + 1
+
+
+def front_matter(lines: list[str]) -> dict[str, tuple[int, str]] | None:
+    """{key: (1-based line, value)} of the top-level keys of a '---' front matter block, None when the text has
+    none. A value is stripped of one pair of surrounding quotes; a block scalar ('>', '|' or nothing after the
+    colon) takes its indented continuation lines, joined by spaces. Only what the reference rules read is
+    understood: no YAML library is used."""
+    if not lines or lines[0].strip() != "---":
+        return None
+    closing = next((index for index in range(1, len(lines)) if lines[index].strip() == "---"), None)
+    if closing is None:
+        return None
+    keys: dict[str, tuple[int, str]] = {}
+    current: str | None = None
+    for index in range(1, closing):
+        line = lines[index]
+        match = FRONT_MATTER_KEY_PATTERN.match(line)
+        if match is not None:
+            current = match.group(1)
+            value = match.group(2).strip()
+            keys[current] = (index + 1, "" if value in BLOCK_SCALAR_MARKERS else value)
+            continue
+        if current is not None and line[:1] in (" ", "\t") and line.strip():
+            number, value = keys[current]
+            keys[current] = (number, f"{value} {line.strip()}".strip())
+    for key, (number, value) in keys.items():
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("\"", "'"):
+            keys[key] = (number, value[1:-1].strip())
+    return keys
+
+
+def section_end(lines: list[str], begin: int) -> int:
+    """The index after the section whose heading is lines[begin]: the next heading of the same or a higher
+    level, or the end of the text."""
+    level = len(HEADING_PATTERN.match(lines[begin]).group(1))
+    end = begin + 1
+    while end < len(lines):
+        following = HEADING_PATTERN.match(lines[end])
+        if following is not None and len(following.group(1)) <= level:
+            break
+        end += 1
+    return end
+
+
+def section_lines(lines: list[str], heading: re.Pattern[str]) -> tuple[int, int] | None:
+    """(index of the heading line, section_end of it) for the first heading line matching heading; None when no
+    heading line matches."""
+    for index, line in enumerate(lines):
+        if HEADING_PATTERN.match(line) is not None and heading.match(line) is not None:
+            return index, section_end(lines, index)
+    return None
+
+
+class ReferenceIndex:
+    """What the reference rules read from the repository, each file read once: exact directory listings,
+    the headings, D rows and front matter of Markdown files, the preset and CI job names."""
+
+    def __init__(self, root: pathlib.Path) -> None:
+        self.root = root
+        self.listings: dict[pathlib.Path, frozenset[str]] = {}
+        self.documents: dict[str, list[str] | None] = {}
+        self.known_presets: frozenset[str] | None = None
+        self.preset_problems: list[str] = []
+
+    def listing(self, directory: pathlib.Path) -> frozenset[str]:
+        """The names in a directory, exactly as the file system spells them; empty when it cannot be listed."""
+        if directory not in self.listings:
+            try:
+                self.listings[directory] = frozenset(entry.name for entry in os.scandir(directory))
+            except OSError:
+                self.listings[directory] = frozenset()
+        return self.listings[directory]
+
+    def kind(self, relative: str) -> str | None:
+        """'file' or 'directory' for a repository-relative POSIX path (no '.' or '..' segments) whose every
+        segment exists with exactly that spelling (a case-insensitive volume does not let `Docs` stand for `docs`),
+        None otherwise."""
+        current = self.root
+        for segment in relative.split("/"):
+            if segment not in self.listing(current):
+                return None
+            current = current / segment
+        if current.is_dir():
+            return "directory"
+        return "file" if current.is_file() else None
+
+    def lines(self, relative: str) -> list[str] | None:
+        """The lines of a repository file outside fenced code blocks, None when it is missing (by kind: a name in
+        another case is missing on every volume) or not UTF-8."""
+        if relative not in self.documents:
+            raw = self.raw_lines(relative)
+            self.documents[relative] = outside_fences(raw) if raw is not None else None
+        return self.documents[relative]
+
+    def raw_lines(self, relative: str) -> list[str] | None:
+        """The lines of a repository file as written, None when it is missing (by kind, as for lines) or not
+        UTF-8."""
+        if self.kind(relative) != "file":
+            return None
+        try:
+            return split_lines((self.root / relative).read_bytes().decode("utf-8").replace("\r\n", "\n"))
+        except (OSError, UnicodeDecodeError):
+            return None
+
+    def redirect(self, relative: str) -> str | None:
+        """The repository path a Markdown stub's 'redirect_to:' front matter points at, None for any other file."""
+        if not relative.endswith(".md"):
+            return None
+        lines = self.raw_lines(relative)
+        keys = front_matter(lines) if lines is not None else None
+        if keys is None or "redirect_to" not in keys:
+            return None
+        target = keys["redirect_to"][1]
+        return posixpath.normpath(posixpath.join(posixpath.dirname(relative), target))
+
+    def has_heading(self, relative: str, number: str) -> bool:
+        """Whether the document has a level 2 to 4 heading numbered exactly number ('7.4' needs '### 7.4 ...'
+        or '### 7.4. ...'; '### 7.4 ...' does not stand for '7')."""
+        pattern = re.compile(rf"#{{2,4}} {re.escape(number)}\.?(?: |$)")
+        return any(pattern.match(line) for line in self.lines(relative) or [])
+
+    def has_decision_row(self, relative: str, decision: str) -> bool:
+        """Whether the document has a table row whose first cell is the decision id ('| D15 |')."""
+        pattern = re.compile(rf"\|\s*{re.escape(decision)}\s*\|")
+        return any(pattern.match(line) for line in self.lines(relative) or [])
+
+    def presets(self) -> frozenset[str]:
+        """Every preset name of CMakePresets.json and every job key, job or step name and preset value of
+        .github/workflows/*.yml (read with regular expressions, not as YAML)."""
+        if self.known_presets is not None:
+            return self.known_presets
+        names: set[str] = set()
+        try:
+            presets = json.loads((self.root / PRESETS).read_bytes().decode("utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+            self.preset_problems.append(f"{PRESETS}:1: reference rule 5: cannot be read ({error})")
+            presets = {}
+        for kind, entries in (presets.items() if isinstance(presets, dict) else []):
+            if not kind.endswith("Presets") or not isinstance(entries, list):
+                continue
+            names.update(entry["name"] for entry in entries
+                         if isinstance(entry, dict) and isinstance(entry.get("name"), str))
+        workflows = self.root / WORKFLOWS
+        paths = sorted(workflows.glob("*.yml")) + sorted(workflows.glob("*.yaml")) if workflows.is_dir() else []
+        for path in paths:
+            try:
+                text = path.read_bytes().decode("utf-8")
+            except (OSError, UnicodeDecodeError) as error:
+                self.preset_problems.append(f"{WORKFLOWS}/{path.name}:1: reference rule 5: cannot be read ({error})")
+                continue
+            for line in text.replace("\r\n", "\n").split("\n"):
+                job = WORKFLOW_JOB_PATTERN.match(line)
+                if job is not None:
+                    names.add(job.group(1))
+                value = WORKFLOW_VALUE_PATTERN.match(line)
+                if value is not None:
+                    names.update(WORKFLOW_TOKEN_PATTERN.findall(value.group(1)))
+                names.update(WORKFLOW_PRESET_ARGUMENT_PATTERN.findall(line))
+        self.known_presets = frozenset(names)
+        return self.known_presets
+
+
+def note_path(prefix: str, name: str) -> str | None:
+    """The repository path of a document rule 3 reads, from the path a reference wrote before its name; None
+    when that path is not one of the document's (a file of the same name somewhere else is not checked)."""
+    if DESIGN_NOTE_PATTERN.fullmatch(name) is not None:
+        return f"{DESIGN_DIRECTORY}/{name}" if prefix in ("", "design/", f"{DESIGN_DIRECTORY}/") else None
+    return f"docs/{name}" if prefix in ("", "docs/") else None
+
+
+def blank_parentheses(text: str) -> str:
+    """text with every innermost parenthesised aside replaced by spaces (newlines kept), offsets unchanged."""
+    return PARENTHESES_PATTERN.sub(lambda match: re.sub(r"[^\n]", " ", match.group(0)), text)
+
+
+def check_path_span(index: ReferenceIndex, path: str, line: int, span: str) -> list[str]:
+    """Rules 1 and 2 for one backticked span. The first segment of a span holding a '/' or a '.' is matched with
+    the top-level entries in any case (so `Docs/...` is checked, and fails); a bare word (`ENGINE`, a CMake keyword)
+    only when spelled exactly. '.' and '..' segments are resolved before the path is looked up."""
+    if PATH_SPAN_PATTERN.fullmatch(span) is None or span.startswith("build/"):
+        return []
+    first = span.split("/", 1)[0]
+    top_level = index.listing(index.root)
+    if "/" in span or "." in span:
+        if first.casefold() not in {name.casefold() for name in top_level}:
+            return []
+    elif first not in top_level:
+        return []
+    wants_directory = span.endswith("/")
+    relative = posixpath.normpath(span.rstrip("/"))
+    if relative == "." or relative == ".." or relative.startswith("../") or relative.startswith("build/"):
+        return []
+    kind = index.kind(relative)
+    if kind is None:
+        return [f"{path}:{line}: reference rule 1: `{span}` does not exist"]
+    if wants_directory and kind != "directory":
+        return [f"{path}:{line}: reference rule 1: `{span}` is a file; the trailing / names a directory"]
+    target = index.redirect(relative) if kind == "file" else None
+    if target is not None:
+        return [f"{path}:{line}: reference rule 2: `{span}` moved: use {target}"]
+    return []
+
+
+def check_section_reference(index: ReferenceIndex, path: str, text: str, match: re.Match[str]) -> list[str]:
+    """Rules 2, 3 and 4 for one '<file>.md <items>' reference: every item, both ends of every range."""
+    name = match.group("name")
+    relative = note_path(match.group("prefix"), name)
+    if relative is None:
+        return []
+    where = f"{path}:{line_of(text, match.start('name'))}"
+    if index.lines(relative) is None:
+        return [f"{where}: reference rule 3: `{name}` is cited by section, but {relative} does not exist"]
+    target = index.redirect(relative)
+    if target is not None:
+        return [f"{where}: reference rule 2: `{name}` moved: use {target}"]
+    problems = []
+    items = blank_parentheses(match.group("items"))
+    for item in SECTION_ITEM_PATTERN.finditer(items):
+        item_line = line_of(text, match.start("items") + item.start())
+        if item.group(0).startswith("D"):
+            if not index.has_decision_row(relative, item.group(0)):
+                problems.append(f"{path}:{item_line}: reference rule 4: {name} {item.group(0)}: {relative} has no "
+                                f"'| {item.group(0)} |' row")
+        elif not index.has_heading(relative, item.group(0)):
+            problems.append(f"{path}:{item_line}: reference rule 3: {name} {item.group(0)}: {relative} has no "
+                            f"heading '## {item.group(0)}' (levels 2 to 4)")
+    return problems
+
+
+def check_reference_file(index: ReferenceIndex, path: str) -> list[str]:
+    """Rules 1 to 5 over one checked file: its backticked spans and section references outside fenced blocks."""
+    lines = index.lines(path)
+    if lines is None:
+        return [f"{path}:1: reference rule 6: missing or not UTF-8"]
+    text = "\n".join(lines)
+    problems = []
+    for match in SPAN_PATTERN.finditer(text):
+        span = match.group(1).strip()
+        line = line_of(text, match.start())
+        problems += check_path_span(index, path, line, span)
+        if PRESET_SPAN_PATTERN.fullmatch(span) is not None and span not in index.presets():
+            problems.append(f"{path}:{line}: reference rule 5: `{span}` is neither a preset of {PRESETS} nor a job, "
+                            f"name or preset of {WORKFLOWS}/*.yml")
+    for match in SECTION_REFERENCE_PATTERN.finditer(text):
+        problems += check_section_reference(index, path, text, match)
+    return problems
+
+
+def check_skill_listing(index: ReferenceIndex) -> list[str]:
+    """Rule 6: every skill directory holds a SKILL.md whose front matter names it and describes it, and AGENTS.md
+    section 1 lists exactly the skills that exist."""
+    problems = []
+    skills: list[str] = []
+    for name in sorted(index.listing(index.root / SKILLS_DIRECTORY)):
+        if not (index.root / SKILLS_DIRECTORY / name).is_dir():
+            continue
+        skills.append(name)
+        skill_path = f"{SKILLS_DIRECTORY}/{name}/SKILL.md"
+        lines = index.raw_lines(skill_path)
+        if lines is None:
+            problems.append(f"{skill_path}:1: reference rule 6: missing or not UTF-8; every skill directory holds a "
+                            "SKILL.md")
+            continue
+        keys = front_matter(lines)
+        if keys is None:
+            problems.append(f"{skill_path}:1: reference rule 6: no '---' front matter with name and description")
+            continue
+        number, value = keys.get("name", (1, ""))
+        if value != name:
+            problems.append(f"{skill_path}:{number}: reference rule 6: the front matter name is '{value}', not the "
+                            f"directory name '{name}'")
+        number, value = keys.get("description", (1, ""))
+        if not value:
+            problems.append(f"{skill_path}:{number}: reference rule 6: the front matter has no description")
+    lines = index.lines(AGENTS)
+    if lines is None:
+        return problems
+    section = section_lines(lines, re.compile(r"## 1[. ]"))
+    if section is None:
+        problems.append(f"{AGENTS}:1: reference rule 6: no section 1 ('## 1. ...') to list the skills in")
+        return problems
+    begin, end = section
+    listed: set[str] = set()
+    for line_index in range(begin, end):
+        for match in SKILL_ROW_PATTERN.finditer(lines[line_index]):
+            name = match.group(1)
+            listed.add(name)
+            if name not in skills or index.kind(f"{SKILLS_DIRECTORY}/{name}/SKILL.md") != "file":
+                problems.append(f"{AGENTS}:{line_index + 1}: reference rule 6: section 1 names the skill '{name}', "
+                                f"which has no {SKILLS_DIRECTORY}/{name}/SKILL.md")
+    for name in skills:
+        if name not in listed:
+            problems.append(f"{AGENTS}:{begin + 1}: reference rule 6: the skill '{name}' is not listed in section 1 "
+                            f"(no `{SKILLS_DIRECTORY}/{name}/...` there)")
+    return problems
+
+
+def section_ten_notes(index: ReferenceIndex) -> tuple[frozenset[str], list[str]]:
+    """(the design notes ARCHITECTURE.md section 10 lists, by file name; the problems reading it)."""
+    lines = index.lines(ARCHITECTURE)
+    if lines is None:
+        return frozenset(), [f"{ARCHITECTURE}:1: reference rule 7: missing or not UTF-8"]
+    section = section_lines(lines, re.compile(r"## 10[. ]"))
+    if section is None:
+        return frozenset(), [f"{ARCHITECTURE}:1: reference rule 7: no section 10 ('## 10. ...') listing the design "
+                             "notes"]
+    text = "\n".join(lines[section[0]:section[1]])
+    names = frozenset(match.group(1) for span in SPAN_PATTERN.finditer(text)
+                      for match in [SECTION_TEN_NOTE_PATTERN.fullmatch(span.group(1).strip())] if match is not None)
+    if not names:
+        return names, [f"{ARCHITECTURE}:{section[0] + 1}: reference rule 7: section 10 lists no design note "
+                       "(`design/<nn>_<name>.md`)"]
+    return names, []
+
+
+def check_design_references(index: ReferenceIndex, notes: frozenset[str]) -> list[str]:
+    """Rule 7: each code-lane skill has exactly one '## Design references' section, and it cites
+    `docs/ARCHITECTURE.md` section 10 and a design note section 10 lists, each without a rule 1 to 3 finding."""
+    problems = []
+    for name in DESIGN_REFERENCE_SKILLS:
+        path = f"{SKILLS_DIRECTORY}/{name}/SKILL.md"
+        lines = index.lines(path)
+        if lines is None:
+            problems.append(f"{path}:1: reference rule 7: missing or not UTF-8")
+            continue
+        headings = [line_index for line_index, line in enumerate(lines) if line.rstrip() == DESIGN_REFERENCES]
+        if not headings:
+            problems.append(f"{path}:1: reference rule 7: no '{DESIGN_REFERENCES}' heading")
+            continue
+        if len(headings) > 1:
+            problems.append(f"{path}:{headings[1] + 1}: reference rule 7: a second '{DESIGN_REFERENCES}' heading "
+                            f"(the first is line {headings[0] + 1})")
+            continue
+        begin = headings[0]
+        # The text up to the end of the section, earlier lines blanked: offsets keep their line numbers.
+        text = "\n".join([""] * (begin + 1) + lines[begin + 1:section_end(lines, begin)])
+        cites_architecture = False
+        cites_note = False
+        for match in SECTION_REFERENCE_PATTERN.finditer(text):
+            if match.group("tick") is None or check_section_reference(index, path, text, match):
+                continue
+            items = [item.group(0) for item in SECTION_ITEM_PATTERN.finditer(blank_parentheses(match.group("items")))]
+            if f"{match.group('prefix')}{match.group('name')}" == ARCHITECTURE and "10" in items:
+                cites_architecture = True
+        for span in SPAN_PATTERN.finditer(text):
+            value = span.group(1).strip()
+            note = SECTION_TEN_NOTE_PATTERN.fullmatch(value)
+            if note is None or not value.startswith("docs/") or note.group(1) not in notes:
+                continue
+            # The sections the span is cited by, if any, must exist too (rule 3).
+            reference = SECTION_REFERENCE_PATTERN.match(text, span.start(1))
+            if check_path_span(index, path, 0, value) or (
+                    reference is not None and check_section_reference(index, path, text, reference)):
+                continue
+            cites_note = True
+        if not cites_architecture:
+            problems.append(f"{path}:{begin + 1}: reference rule 7: the section does not cite `{ARCHITECTURE}` "
+                            "section 10")
+        if not cites_note:
+            problems.append(f"{path}:{begin + 1}: reference rule 7: the section cites no design note that "
+                            f"{ARCHITECTURE} section 10 lists")
+    return problems
+
+
+def check_references(root: pathlib.Path) -> list[str]:
+    """Every finding of the reference rules 1 to 7, one 'path:line: reference rule <n>: message' each."""
+    index = ReferenceIndex(root)
+    problems: list[str] = []
+    for path in REFERENCE_FILES:
+        problems += check_reference_file(index, path)
+    index.presets()     # read even when no checked file names a preset, so an unreadable input is always reported
+    problems += index.preset_problems
+    problems += check_skill_listing(index)
+    notes, note_problems = section_ten_notes(index)
+    problems += note_problems + check_design_references(index, notes)
+    return problems
+
+
+# ---------------------------------------------------------------------------------------------------------------
 # Generate and check
 
 
@@ -674,7 +1144,8 @@ def expected_outputs(root: pathlib.Path) -> tuple[dict, list[str], str, str | No
 
 
 def check(root: pathlib.Path) -> list[str]:
-    """Every difference and broken rule, one 'path: message' each; empty when everything is up to date."""
+    """Every difference and broken rule, one 'path: message' each ('path:line: reference rule <n>: message' for a
+    reference finding); empty when everything is up to date."""
     protocol, flags, skill, _, errors, stale = expected_outputs(root)
     problems = list(errors)
     if "\r" in skill:
@@ -687,6 +1158,7 @@ def check(root: pathlib.Path) -> list[str]:
     elif commands_path.read_bytes() != render_commands(protocol).encode("utf-8"):
         problems.append(f"{COMMANDS}: differs from what {PROTOCOL} gives (stale, or edited by hand)")
     problems += check_hand_written(skill, protocol, flags)
+    problems += check_references(root)
     return problems
 
 
@@ -700,7 +1172,8 @@ def write_if_changed(path: pathlib.Path, text: str) -> bool:
 
 
 def generate(root: pathlib.Path) -> tuple[list[str], list[str]]:
-    """Writes both outputs; (paths written, problems of the hand-written text). InputError writes nothing."""
+    """Writes both outputs; (paths written, problems of the hand-written text and the reference rules).
+    InputError writes nothing."""
     protocol, flags, _, regenerated, errors, _ = expected_outputs(root)
     if regenerated is None:
         raise InputError("\n".join(errors))
@@ -710,13 +1183,16 @@ def generate(root: pathlib.Path) -> tuple[list[str], list[str]]:
         written.append(str(SKILL))
     if write_if_changed(root / COMMANDS, commands):
         written.append(str(COMMANDS))
-    return written, check_hand_written(regenerated, protocol, flags)
+    return written, check_hand_written(regenerated, protocol, flags) + check_references(root)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate the editor-ai-control skill's catalogue from "
-                                                 "editor.schema.")
-    parser.add_argument("--check", action="store_true", help="write nothing; exit 1 when an output is not up to date")
+                                                 "editor.schema and check the references of AGENTS.md and the "
+                                                 "code-lane skills.")
+    parser.add_argument("--check", action="store_true",
+                        help="write nothing; exit 1 when an output is not up to date or a rule (the editor skill's "
+                             "or a reference rule) is broken")
     parser.add_argument("--root", type=pathlib.Path, default=ROOT, help="repository root (default: this checkout)")
     arguments = parser.parse_args(argv)
     try:
