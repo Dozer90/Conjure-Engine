@@ -51,6 +51,20 @@ Skinning, GPU-driven culling/indirect draws, TAA, order-independent transparency
 textures (enumerators reserved), memory aliasing, manual barriers, parallel command-list recording,
 custom user materials, `KHR_texture_transform` (warned, ignored), text rendering (ImGui covers it).
 
+### 1.3 Rulings for later rendering work (owner, 2026-12-08)
+
+The owner decided these before the work they govern exists, so later designs start inside them. Each piece of work
+has a board ticket.
+
+| # | Ruling | Rationale |
+|---|---|---|
+| R21 | **Rendering is camera-relative.** Positions reach the GPU relative to the camera, so precision holds far from the world origin. New rendering code is written this way. Converting the existing paths is ticketed; its size is not estimated yet. Doubles or origin rebasing stay a wish-list item. | Cheap to decide now and very expensive to retrofit. Open worlds and space games need it. |
+| R22 | **Culling is distance-based.** The far limit is a radius around the camera, not the flat far plane, so turning the camera never changes what is culled; only moving does. The projection's far plane stays beyond that radius at every view angle (or is an infinite reverse-Z far plane), so pixels are not clipped by the flat plane either. Today 3.2 still tests the far plane; the change is ticketed. | The owner's ruling: with a flat far plane, an object to the side can be in range, then pop out when the camera turns to face it. |
+| R23 | **No effect may require TAA.** MSAA and FXAA (on main), and later SMAA, always stay selectable, and every effect renders correctly with TAA off. | Developers and players who dislike temporal blur keep a working choice. |
+| R24 | **Materials control their own motion vectors.** When motion vectors and TAA arrive (roadmap Step 3), a material can switch off or scale the motion vectors of its own pixels. Screen-space effects such as bloom are unaffected, and objects moving in front of the material still write their own motion vectors. The work starts with a spike. | The owner's requirement: materials with their own motion, such as scrolling or animated surfaces, must not be smeared by temporal anti-aliasing. |
+| R25 | **Custom materials keep pipeline compiles out of recorded frames.** When custom materials arrive (roadmap Step 3), they come with a policy that creates their pipelines before any frame records them, and CI fails on a pipeline created while a frame records (roadmap Step 1's stutter guard). | Compile stutter is a common complaint about engines, and designing it out from the start is cheaper than retrofitting. |
+| R26 | **HDR display output depends on a paper-white mapping for UI.** The game UI module moves the runtime swapchain to `RGBA8_UNORM` (its prerequisite wave U0). HDR output, a wish-list item, must add a paper-white mapping so UI brightness stays right, and must not undo the UI's colour path. | Recorded so that the UI's colour path does not rule HDR out. |
+
 ## 2. Data model
 
 ### 2.1 Limits (`conjure/renderer/limits.h`)

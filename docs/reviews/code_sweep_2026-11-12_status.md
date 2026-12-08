@@ -59,6 +59,22 @@ A finding that repeats another one points at it with *same as*; only the primary
 - Seen while building the editor UX (2026-11-17), not in the sweep report and not investigated:
   - Audio: a windowed editor in play mode dropped from 144 to 43 fps for a few seconds while the default audio device switched (log: `audio device lost; retrying every 1 s, up to 5 time(s)`, from `engine/src/audio/audio_engine.cpp`, then it recovered on another device). The same run repeated without a device switch held 144 fps, so the recovery path appears to block the main thread.
 
+- The owner answered the open decisions above on 2026-12-08:
+  - Changed, each with its own ticket:
+    - startup fails when a module takes an engine system's name ([#215](https://github.com/Dozer90/Conjure-Engine/issues/215));
+    - an audio subtree pauses within one mixer block ([#216](https://github.com/Dozer90/Conjure-Engine/issues/216));
+    - asynchronous command outcomes go in the audit log ([#217](https://github.com/Dozer90/Conjure-Engine/issues/217));
+    - a Distribution build ships only the VC++ runtime DLLs it imports ([#218](https://github.com/Dozer90/Conjure-Engine/issues/218));
+    - the two estimated benchmark budgets are measured and replaced ([#219](https://github.com/Dozer90/Conjure-Engine/issues/219)).
+  - Tracked as a security issue for later: a WAV clip reports the length its header declares, not the length of its
+    data ([#220](https://github.com/Dozer90/Conjure-Engine/issues/220)).
+    Fixing it changes two test expectations, which the owner approves when it is scheduled.
+  - Accepted as they work today: macOS atomic writes flush with `fsync`, not `F_FULLFSYNC`; no UI lists or revokes
+    remembered projects, and the trust dialog does not say who asked; there is no "open without running code" mode;
+    the inspector does not take `inf`; the no-swapchain warning is not re-armed; glTF tangents for mixed or UV-less
+    meshes stay as described; the AgX copyright line stays confirmed through a secondary source; physics body
+    commands keep their current refusals by body kind.
+
 ## Found while reviewing the decision fixes
 
 The reviewers of the decisions wave (2026-11-13 and 2026-11-14) found these defects in code next to the units they

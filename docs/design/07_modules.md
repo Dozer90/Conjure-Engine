@@ -108,6 +108,14 @@ Windows locks a loaded DLL. With `shadowCopyBinaries` the manager copies the bin
 `<project>/.conjure/module_cache/<name>/<n>/` and loads the copy so a rebuild can overwrite the
 original. The runtime loads in place.
 
+### D10. Vendor SDKs live in optional modules outside the Apache-2.0 core
+
+Decided by the owner on 2026-12-08. An SDK under a vendor's own terms, such as Steamworks (Steam Input, the
+on-screen keyboard, cloud saves, achievements) or an upscaler SDK such as DLSS, is wrapped in an optional module that
+a game opts into. Its redistributable never enters the Apache-2.0 core, nor a game that does not use it. The owner
+reads and approves its terms when its roadmap step starts, before the module is built. The core keeps working
+without any such module.
+
 ## 2. Data model
 
 Struct fields use plain camelCase as in the style guide's struct example; class members use `m`.

@@ -177,3 +177,18 @@ is its summary.
 - Conventional commit subjects: `core: add slot_map`, `renderer: implement cascaded shadows`.
 - Every commit builds and passes tests. Code review before commit (see AGENTS.md).
 - Never commit build outputs, downloaded assets, or IDE files (see `.gitignore`).
+
+## 9. Console portability
+
+The owner adopted these rules for all new code on 2026-12-08, so that a partner can later port Conjure to consoles
+without unpicking it. Code that a Distribution build ships must follow them; the editor and the tools run only on
+desktops. Existing code that breaks a rule is listed as an exception by the CI check (a board ticket) and is not
+extended.
+
+- No new runtime code-loading paths in Distribution builds: only the C# runtime and the game module load code at run
+  time.
+- All file IO goes through `core::vfs` (`conjure/core/vfs/`). Only the file systems behind it and the platform
+  backends call the operating system's file functions.
+- Memory budgets are explicit: a subsystem states what it may allocate and tests or CI check it.
+- Seams stay narrow: renderer code reaches the graphics API only through `rhi`, and other code reaches the operating
+  system only through `platform` and `core`'s system wrappers.
