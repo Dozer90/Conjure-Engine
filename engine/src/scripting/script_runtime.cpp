@@ -56,12 +56,32 @@ namespace {
         result.z = value.z;
         return result;
     }
+
+    /// <summary>
+    /// The marked entity fields as script_entry::entityFields holds them: sorted, each name once, no empty name.
+    /// </summary>
+    [[nodiscard]] std::vector<std::string> normalised_entity_fields(std::span<const std::string> names) {
+        std::vector<std::string> sorted = {};
+        sorted.reserve(names.size());
+        for (const std::string &name : names) {
+            if (!name.empty()) {
+                sorted.push_back(name);
+            }
+        }
+        std::sort(sorted.begin(), sorted.end());
+        sorted.erase(std::unique(sorted.begin(), sorted.end()), sorted.end());
+        return sorted;
+    }
 }
 
 
 /*===========================================================================*/
 /*===========================================================================*/
 // Constructors and destructors
+
+entity_name_source::entity_name_source() {}
+
+entity_name_source::~entity_name_source() {}
 
 script_runtime::script_runtime(std::unique_ptr<script_host> host) :
     mHost(std::move(host)),
@@ -116,6 +136,11 @@ core::result<void> script_runtime::initialise(const script_runtime_config &confi
     mNativeApi.version = CONJURE_NATIVE_API_VERSION;
     mNativeApi.layout_hash = CONJURE_NATIVE_API_HASH;
     mNativeApi.frame = mFrameBlock.get();
+    // The table is complete only now: a wrap over every slot (the bindings' counters, code sweep W5-FEATURE-TEST-H)
+    // goes in here, so the handshake and the game assembly load below already call through it.
+    if (on_core_entries_filled.is_bound()) {
+        on_core_entries_filled(mNativeApi);
+    }
     mMode = config.initialMode;
     mFrameBlock->in_play_mode = mMode == script_mode::PLAY ? 1 : 0;
 
@@ -483,18 +508,90 @@ void script_runtime::destroy_all(bool callOnDestroy) {
     });
 }
 
+void script_runtime::destroy_entities(std::span<const ecs::entity> entities, bool callOnDestroy) {
+    if (entities.empty() || mWorld == nullptr) {
+        return;
+    }
+    // The set handles and entity keys of the listed scripted entities, sorted so a scene's worth of entities is
+    // matched against the queues in n log n, and repeats collapse.
+    std::vector<u32> handles = {};
+    std::vector<u64> owners = {};
+    for (const ecs::entity target : entities) {
+        if (!mWorld->is_alive(target)) {
+            continue;
+        }
+        const script_component *component = std::as_const(*mWorld).get<script_component>(target);
+        if (component == nullptr || mStore.find(component->setHandle) == nullptr) {
+            continue;
+        }
+        handles.push_back(component->setHandle);
+        owners.push_back(target.to_u64());
+    }
+    if (handles.empty()) {
+        return;
+    }
+    std::sort(handles.begin(), handles.end());
+    handles.erase(std::unique(handles.begin(), handles.end()), handles.end());
+    std::sort(owners.begin(), owners.end());
+
+    std::vector<i32> slots = {};
+    for (const u32 handle : handles) {
+        const script_set *set = mStore.find(handle);
+        if (set == nullptr) {
+            continue;
+        }
+        for (const script_entry &entryValue : set->entries) {
+            if (entryValue.is_live()) {
+                slots.push_back(entryValue.managedSlot);
+            }
+        }
+    }
+    std::erase_if(mPendingCreates, [&handles](const pending_create &pending) {
+        return std::binary_search(handles.begin(), handles.end(), pending.id.setHandle);
+    });
+    std::erase_if(mActivityChanges, [&owners](ecs::entity recorded) {
+        return std::binary_search(owners.begin(), owners.end(), recorded.to_u64());
+    });
+    destroy_slots(slots, callOnDestroy);
+
+    // As destroy_all: these instances are over, so a later create runs OnCreate and OnStart again. OnDestroy may
+    // have removed scripts or whole sets meanwhile, so each set is looked up again.
+    for (const u32 handle : handles) {
+        script_set *set = mStore.find(handle);
+        if (set == nullptr) {
+            continue;
+        }
+        for (script_entry &entryValue : set->entries) {
+            if (entryValue.is_live()) {
+                continue;
+            }
+            entryValue.flags &= ~(script_entry_flags::CREATED | script_entry_flags::STARTED
+                                  | script_entry_flags::FAULTED | script_entry_flags::INACTIVE);
+        }
+    }
+}
+
 
 /*===========================================================================*/
 /*===========================================================================*/
 // Scripts of an entity
 
-script_entry_id script_runtime::add_script(ecs::entity entity, u64 classHash, const core::json::value &fields) {
+script_entry_id script_runtime::add_script(
+  ecs::entity entity,
+  u64 classHash,
+  const core::json::value &fields,
+  std::span<const std::string> entityFields
+) {
     if (mWorld == nullptr) {
         return {};
     }
+    script_entry entryValue = {};
+    entryValue.classHash = classHash;
+    entryValue.fields = fields.is_object() ? core::json::document::from_value(fields) : core::json::document::object();
+    entryValue.entityFields = normalised_entity_fields(entityFields);
     deferred_reservation *reservation = find_reservation(entity);
     if (reservation != nullptr) {
-        return stage_reserved_script(entity, *reservation, classHash, fields);
+        return stage_reserved_script(entity, *reservation, std::move(entryValue));
     }
     if (!mWorld->is_alive(entity)) {
         return {};
@@ -523,9 +620,6 @@ script_entry_id script_runtime::add_script(ecs::entity entity, u64 classHash, co
         component->setHandle = mStore.create_set(entity);
     }
 
-    script_entry entryValue = {};
-    entryValue.classHash = classHash;
-    entryValue.fields = fields.is_object() ? core::json::document::from_value(fields) : core::json::document::object();
     const script_entry_id id = mStore.add_entry(component->setHandle, std::move(entryValue));
     if (id.is_valid() && mMode == script_mode::PLAY) {
         queue_create(id);
@@ -652,16 +746,12 @@ void script_runtime::remap_entity_fields(ecs::entity entity, const std::function
         return;
     }
     for (script_entry &entryValue : set->entries) {
-        const script_class_info *info = mClasses.find(entryValue.classHash);
-        if (info == nullptr) {
+        if (!remap_entry_entities(entryValue, remap) || !entryValue.is_live()) {
             continue;
         }
-        entryValue.fields = remap_entity_fields_json(*info, entryValue.fields.root(), remap);
-        if (entryValue.is_live()) {
-            const core::result<void> applied = apply_entry_fields(entryValue, entryValue.fields.root());
-            if (!applied.has_value()) {
-                CONJURE_LOG_WARN(LOG_SCRIPTING, "remap_entity_fields: {}", applied.get_error());
-            }
+        const core::result<void> applied = apply_entry_fields(entryValue, entryValue.fields.root());
+        if (!applied.has_value()) {
+            CONJURE_LOG_WARN(LOG_SCRIPTING, "remap_entity_fields: {}", applied.get_error());
         }
     }
 }
@@ -792,7 +882,18 @@ void script_runtime::mark_faulted(i32 slot, script_callback callback) {
     log_faulted(slot, callback, *entryValue);
 }
 
+void script_runtime::set_entity_name_source(entity_name_source *source) noexcept {
+    mNameSource = source;
+}
+
 void script_runtime::set_entity_name(ecs::entity entity, std::string_view name) {
+    if (mWorld == nullptr) {
+        return;
+    }
+    if (mNameSource != nullptr && mNameSource->keeps_names_of(*mWorld)) {
+        mNameSource->assign(entity, name);
+        return;
+    }
     if (name.empty()) {
         mEntityNames.erase(entity);
         return;
@@ -801,16 +902,28 @@ void script_runtime::set_entity_name(ecs::entity entity, std::string_view name) 
 }
 
 std::string_view script_runtime::entity_name(ecs::entity entity) const noexcept {
+    if (mWorld == nullptr || !mWorld->is_alive(entity)) {
+        return {};
+    }
+    if (mNameSource != nullptr && mNameSource->keeps_names_of(*mWorld)) {
+        return mNameSource->name_of(entity);
+    }
     const auto found = mEntityNames.find(entity);
-    if (found == mEntityNames.end() || mWorld == nullptr || !mWorld->is_alive(entity)) {
+    if (found == mEntityNames.end()) {
         return {};
     }
     return found->second;
 }
 
-ecs::entity script_runtime::find_entity_by_name(std::string_view name) const noexcept {
+ecs::entity script_runtime::find_entity_by_name(std::string_view name) const {
+    if (mWorld == nullptr || name.empty()) {
+        return ecs::NULL_ENTITY;
+    }
+    if (mNameSource != nullptr && mNameSource->keeps_names_of(*mWorld)) {
+        return mNameSource->find(name);
+    }
     for (const auto &[entity, known] : mEntityNames) {
-        if (known == name && mWorld != nullptr && mWorld->is_alive(entity)) {
+        if (known == name && mWorld->is_alive(entity)) {
             return entity;
         }
     }
@@ -1161,16 +1274,12 @@ void script_runtime::remap_set_entities(u32 handle, const ecs::entity_remap &map
         return map.remap(value);
     };
     for (script_entry &entryValue : set->entries) {
-        const script_class_info *info = mClasses.find(entryValue.classHash);
-        if (info == nullptr) {
+        if (!remap_entry_entities(entryValue, remap) || !entryValue.is_live()) {
             continue;
         }
-        entryValue.fields = remap_entity_fields_json(*info, entryValue.fields.root(), remap);
-        if (entryValue.is_live()) {
-            const core::result<void> applied = apply_entry_fields(entryValue, entryValue.fields.root());
-            if (!applied.has_value()) {
-                CONJURE_LOG_WARN(LOG_SCRIPTING, "remap_set_entities: {}", applied.get_error());
-            }
+        const core::result<void> applied = apply_entry_fields(entryValue, entryValue.fields.root());
+        if (!applied.has_value()) {
+            CONJURE_LOG_WARN(LOG_SCRIPTING, "remap_set_entities: {}", applied.get_error());
         }
     }
 }
@@ -1833,8 +1942,7 @@ script_runtime::deferred_reservation *script_runtime::find_reservation(ecs::enti
 script_entry_id script_runtime::stage_reserved_script(
   ecs::entity entity,
   deferred_reservation &reservation,
-  u64 classHash,
-  const core::json::value &fields
+  script_entry entryValue
 ) {
     if (!mScriptComponentId.is_valid()) {
         return {};
@@ -1845,9 +1953,6 @@ script_entry_id script_runtime::stage_reserved_script(
             return {};
         }
     }
-    script_entry entryValue = {};
-    entryValue.classHash = classHash;
-    entryValue.fields = fields.is_object() ? core::json::document::from_value(fields) : core::json::document::object();
     const script_entry_id id = mStore.add_entry(reservation.scriptSet, std::move(entryValue));
     if (!id.is_valid()) {
         return {};
@@ -1899,6 +2004,24 @@ void script_runtime::log_faulted(i32 slot, script_callback callback, const scrip
     );
 }
 
+bool script_runtime::remap_entry_entities(
+  script_entry &entryValue,
+  const std::function<ecs::entity(ecs::entity)> &remap
+) {
+    const script_class_info *info = mClasses.find(entryValue.classHash);
+    if (info == nullptr && entryValue.entityFields.empty()) {
+        return false;
+    }
+    if (info != nullptr) {
+        entryValue.fields = remap_entity_fields_json(*info, entryValue.fields.root(), remap);
+    }
+    if (!entryValue.entityFields.empty()) {
+        entryValue.fields =
+          remap_marked_entity_fields_json(info, entryValue.entityFields, entryValue.fields.root(), remap);
+    }
+    return true;
+}
+
 void script_runtime::write_set_entries_json(script_set &set, core::json::writer &out) {
     for (script_entry &entryValue : set.entries) {
         refresh_live_fields(entryValue);
@@ -1917,6 +2040,14 @@ void script_runtime::write_set_entries_json(script_set &set, core::json::writer 
         if (entryValue.has_flag(script_entry_flags::CREATED)) {
             out.key("created");
             out.value(true);
+        }
+        if (!entryValue.entityFields.empty()) {
+            out.key("entityFields");
+            out.begin_array();
+            for (const std::string &name : entryValue.entityFields) {
+                out.value(std::string_view(name));
+            }
+            out.end_array();
         }
         out.key("fields");
         const std::string fieldsText = entryValue.fields.to_canonical_string();
@@ -1964,6 +2095,26 @@ core::result<void> script_runtime::replace_set_entries(u32 handle, const core::j
         // JSON written before "created" existed reads as not created: its OnCreate runs.
         if (item["created"].as_bool(false)) {
             entryValue.flags |= script_entry_flags::CREATED;
+        }
+        const core::json::value marked = item["entityFields"];
+        if (marked.is_valid()) {
+            if (!marked.is_array()) {
+                return core::error(
+                  core::error_code::INVALID_ARGUMENT,
+                  "a script entry's \"entityFields\" must be an array of field names"
+                );
+            }
+            std::vector<std::string> names = {};
+            for (const core::json::value name : marked) {
+                if (!name.is_string() || name.as_string().empty()) {
+                    return core::error(
+                      core::error_code::INVALID_ARGUMENT,
+                      "every name in a script entry's \"entityFields\" must be a non-empty string"
+                    );
+                }
+                names.emplace_back(name.as_string());
+            }
+            entryValue.entityFields = normalised_entity_fields(names);
         }
         parsed.push_back(std::move(entryValue));
     }

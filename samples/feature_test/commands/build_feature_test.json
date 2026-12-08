@@ -1075,7 +1075,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "94a1cbd1-885e-4bb6-8030-48ff2cf0ef27"
+          "mesh": "94a1cbd1-885e-4bb6-8030-48ff2cf0ef27",
+          "materials": [
+            "85958457-1081-4214-a3a6-601ba7037274"
+          ]
         }
       }
     }
@@ -1930,7 +1933,9 @@
           "layer": 0,
           "mass": 1.0
         },
-        "conjure.physics.convex_collider": {}
+        "conjure.physics.convex_collider": {
+          "mesh": "86dc7c41-f07a-45a9-b521-e4be7912ec2d"
+        }
       }
     }
   },
@@ -1966,7 +1971,9 @@
           "motionType": "STATIC",
           "layer": 0
         },
-        "conjure.physics.mesh_collider": {}
+        "conjure.physics.mesh_collider": {
+          "mesh": "ab1d58de-34d3-43cd-9116-ac109ce88385"
+        }
       }
     }
   },
@@ -2833,6 +2840,34 @@
     }
   },
   {
+    "id": "create-EventBus",
+    "cmd": "entity.create",
+    "args": {
+      "name": "EventBus",
+      "guid": "6267c442-9410-5c85-8186-09cf8303d1c5",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    }
+  },
+  {
     "id": "create-DisabledEntity",
     "cmd": "entity.create",
     "args": {
@@ -3100,6 +3135,7 @@
           0.25,
           1.0
         ],
+        "Link": 0,
         "Texture": "4c492360-bfbf-430f-b8f9-8c730ca4ad62",
         "Sprites": "9dda2d2e-b1b3-4ad1-9370-86f3278a8dc9",
         "Mode": 2,
@@ -3115,8 +3151,21 @@
         "Weights": [
           0.5,
           1.5
+        ],
+        "Links": [
+          0
         ]
-      }
+      },
+      "entityRefs": [
+        {
+          "pointer": "/Link",
+          "guid": "2d134e8c-74fc-5349-b38b-25fcc4512822"
+        },
+        {
+          "pointer": "/Links/0",
+          "guid": "2d134e8c-74fc-5349-b38b-25fcc4512822"
+        }
+      ]
     }
   },
   {
@@ -3203,6 +3252,22 @@
     "args": {
       "entity": "e69ef921-7321-50c4-a5df-227bb0463873",
       "className": "Game.HotReloadProbe"
+    }
+  },
+  {
+    "id": "script-EventBus-EventSender",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "6267c442-9410-5c85-8186-09cf8303d1c5",
+      "className": "Game.EventSender"
+    }
+  },
+  {
+    "id": "script-EventBus-EventReceiver",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "6267c442-9410-5c85-8186-09cf8303d1c5",
+      "className": "Game.EventReceiver"
     }
   },
   {

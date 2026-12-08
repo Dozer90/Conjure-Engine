@@ -289,6 +289,21 @@ bool scene_manager::is_load_pending(const assets::asset_id &id) const noexcept {
     return false;
 }
 
+bool scene_manager::unload_leaves_nothing_alive(
+  scene_id id,
+  std::span<const ecs::entity> roots,
+  std::vector<ecs::entity> &unloading
+) const {
+    unloading.clear();
+    if (id == SCENE_ID_AUTHORED) {
+        return true;
+    }
+    for (const ecs::entity root : roots) {
+        mScene.tree().collect_subtree(root, unloading);
+    }
+    return unloading.size() >= mWorld->entity_count();
+}
+
 
 /*===========================================================================*/
 /*===========================================================================*/

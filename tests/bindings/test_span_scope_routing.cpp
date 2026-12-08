@@ -325,7 +325,8 @@ TEST_SUITE("bindings/span_scope_routing") {
             CHECK(fixture.base.active().layer_of(kept) == 4);
             CHECK_FALSE(fixture.base.active().is_enabled(kept));
             CHECK_FALSE(fixture.base.world.is_alive(marshal::to_entity(created[1])));
-            CHECK(fixture.base.runtime->entity_name_count() == namesBefore + 1);
+            // The name lives in the scene alone (the bindings' name source): the runtime's own table is not written.
+            CHECK(fixture.base.runtime->entity_name_count() == namesBefore);
             CHECK(bindings::detail::pending_fixup_count() == 0);
             CONJURE_CHECK_OK(fixture.base.active().validate());
         }

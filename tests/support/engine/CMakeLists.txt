@@ -43,10 +43,18 @@ if(TARGET conjure_thirdparty_imgui)
     list(APPEND CONJURE_TEST_SUPPORT_ENGINE_SOURCES src/soft_raster.cpp)
 endif()
 
+# binding_exclusions.h applies the rules of tests/binding_exclusions.json, which name the scripting bindings' native
+# entries, so it exists where the bindings do (both variants: conjure_shared holds the bindings too).
+if(TARGET conjure::bindings)
+    list(APPEND CONJURE_TEST_SUPPORT_ENGINE_HEADERS include/conjure/testing/binding_exclusions.h)
+    list(APPEND CONJURE_TEST_SUPPORT_ENGINE_SOURCES src/binding_exclusions.cpp)
+endif()
+
 # The optional engine libraries the fixtures reach directly (null backend statistics, body and script
-# spawning). Each is a public dependency so a test module linking ENGINE sees their headers too.
+# spawning, the bindings' entry names). Each is a public dependency so a test module linking ENGINE sees their
+# headers too.
 set(CONJURE_TEST_SUPPORT_ENGINE_OPTIONAL_DEPS "")
-foreach(optionalModule IN ITEMS renderer physics audio scripting)
+foreach(optionalModule IN ITEMS renderer physics audio scripting bindings)
     if(TARGET conjure::${optionalModule})
         list(APPEND CONJURE_TEST_SUPPORT_ENGINE_OPTIONAL_DEPS conjure::${optionalModule})
     endif()

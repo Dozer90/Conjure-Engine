@@ -1,0 +1,10 @@
+{
+    "importer": "conjure.physics.collision_mesh_importer",
+    "importerVersion": 2,
+    "schema": 1,
+    "settings": {
+        "weld_distance": 0.0001
+    },
+    "subAssets": {},
+    "uuid": "ab1d58de-34d3-43cd-9116-ac109ce88385"
+}

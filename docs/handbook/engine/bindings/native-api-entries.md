@@ -171,7 +171,7 @@ CONJURE_BINDINGS_FOR_EACH_ENTRY(CONJURE_BINDINGS_DECLARE_ENTRY)
 
 <div class="function-declaration" id="function-clear-active-context-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> clear_active_context() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Forgets the active context (shutdown; the entries then answer <code>NOT_SUPPORTED</code>).</p>
+<p>Forgets the active context (shutdown; the entries then answer <code>NOT_SUPPORTED</code>). The scene name source stays installed on the runtime but stops keeping names (<code>keeps_names_of</code> answers <code>false</code>), so the core name entries fall back to the runtime&#x27;s own table; the runtime itself is not touched, as it may already be gone.</p>
 
 #### `detail::clear_frame_failure_log` {#function-detail-clear-frame-failure-log}
 
@@ -201,7 +201,7 @@ CONJURE_BINDINGS_FOR_EACH_ENTRY(CONJURE_BINDINGS_DECLARE_ENTRY)
     <a href="../scripting/native-api/conjure-native-api.html">conjure_native_api</a> &amp;api,
     <span class="k">const</span> <a href="native-api-entries/binding-context.html">binding_context</a> &amp;context);</code></pre></div>
 
-<p>Fills every bindings-owned slot of <code>api</code>: the real implementation when the group is compiled in and available, the stub otherwise. A slot already holding a foreign pointer (a plugin&#x27;s <code>native_binding_desc</code>) is overridden with a <code>WARN</code> when the group is compiled in and kept when it is compiled out. Core-owned slots are never touched. Installs <code>context</code> as the active context (one table per process). Idempotent. Fails with <code>TABLE_INCOMPLETE</code> when an owned slot is still <code>null</code> afterwards (only reachable with a broken build).</p>
+<p>Fills every bindings-owned slot of <code>api</code>: the real implementation when the group is compiled in and available, the stub otherwise. A slot already holding a foreign pointer (a plugin&#x27;s <code>native_binding_desc</code>) is overridden with a <code>WARN</code> when the group is compiled in and kept when it is compiled out. Core-owned slots are never touched. Installs <code>context</code> as the active context (one table per process). When <code>context</code> has a script runtime, the entity group&#x27;s scene name source is installed on it (<code>script_runtime::set_entity_name_source</code>) while the entity group is available, and none otherwise: the core <code>entity_create</code> name, <code>entity_get_name</code> and <code>entity_find_by_name</code> then read and write the active scene&#x27;s name component (<code><a href="../scene/components/name.html">scene::name</a></code>), and find answers the first entity <code>scene::find_by_name</code> lists, which is world order (archetype by archetype, then chunk rows), neither creation nor hierarchy order. Idempotent. Fails with <code>TABLE_INCOMPLETE</code> when an owned slot is still <code>null</code> afterwards (only reachable with a broken build).</p>
 
 #### `group_available` {#function-group-available}
 
@@ -239,7 +239,7 @@ CONJURE_BINDINGS_FOR_EACH_ENTRY(CONJURE_BINDINGS_DECLARE_ENTRY)
 <div class="function-declaration" id="function-is-scope-hook-installed-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> is_scope_hook_installed(
     <span class="k">const</span> <a href="../scripting/native-api/conjure-native-api.html">conjure_native_api</a> &amp;api) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True while the scope-end hook of <code>wrap_with_counters</code> sits over <code>query_end</code>. False again after <code>script_runtime::initialise</code> refilled the core slots (a runtime re-initialised after <code>shutdown()</code>), which is the signal to call <code>wrap_with_counters</code> once more.</p>
+<p>True while the scope-end hook of <code>wrap_with_counters</code> sits over <code>query_end</code>. False again after the core slots were refilled without a wrap (<code>fill_core_native_entries</code> on the live table, or <code>script_runtime::initialise</code> with nothing bound to <code>on_core_entries_filled</code>), which is the signal to call <code>wrap_with_counters</code> once more.</p>
 
 #### `is_stub_installed` {#function-is-stub-installed}
 

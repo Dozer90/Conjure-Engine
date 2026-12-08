@@ -746,6 +746,38 @@ core::json::document conjure::scripting::remap_entity_fields_json(
     return result;
 }
 
+core::json::document conjure::scripting::remap_marked_entity_fields_json(
+  const script_class_info *classInfo,
+  std::span<const std::string> entityFields,
+  const core::json::value &fields,
+  const std::function<ecs::entity(ecs::entity)> &remap
+) {
+    core::json::document result =
+      fields.is_object() ? core::json::document::from_value(fields) : core::json::document::object();
+    if (!fields.is_object()) {
+        return result;
+    }
+    for (const std::string &name : entityFields) {
+        if (classInfo != nullptr && classInfo->find_field(std::string_view(name)) != nullptr) {
+            continue;
+        }
+        const core::json::value current = fields[name];
+        if (current.is_number()) {
+            result.set(name, remap(entity_from_json(current)).to_u64());
+            continue;
+        }
+        if (!current.is_array()) {
+            continue;
+        }
+        core::json::document list = core::json::document::array();
+        for (const core::json::value element : current) {
+            list.push_back(remap(entity_from_json(element)).to_u64());
+        }
+        result.set(name, list);
+    }
+    return result;
+}
+
 ecs::entity conjure::scripting::entity_from_json(const core::json::value &value) noexcept {
     if (!value.is_number()) {
         return ecs::NULL_ENTITY;

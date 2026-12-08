@@ -1,5 +1,9 @@
 #include "bindings/entry_support.h"
 
+#include "conjure/bindings/log_category.h"
+
+#include "conjure/core/hash.h"
+#include "conjure/core/log.h"
 #include "conjure/core/string_id.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/hierarchy.h"
@@ -12,6 +16,7 @@
 #include <span>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 // The hierarchy half of entity_* (docs/design/15_bindings.md 2.3, 3.3, R64): names, parents, children,
 // enabled state, tags, layers, guids, duplication and bulk creation over scene::scene. Structural requests
@@ -45,6 +50,123 @@ namespace {
         const ecs::entity entity = marshal::to_entity(packed);
         return guard.runtime->is_deferred_reserved(entity) ? entity : ecs::NULL_ENTITY;
     }
+
+    /// <summary>
+    /// Records the name of an id reserved in the open query scope behind its create (the flush adds scene::name).
+    /// </summary>
+    void record_reserved_name(const marshal::structural_guard &guard, ecs::entity reserved, core::string_id name) {
+        const scene::name component{name};
+        const ecs::component_id nameType = active_scene()->ids().name;
+        static_cast<void>(guard.runtime->record_reserved_add(reserved, nameType, bytes_of(component)));
+    }
+
+    /// <summary>
+    /// Writes scene::name on a live entity of the active scene: in place when the component exists (not a
+    /// structural change), through the deferred command buffer while a query scope locks the world, otherwise
+    /// through scene::set_name. STRUCTURE_LOCKED when the world is locked without a buffer to defer to.
+    /// </summary>
+    [[nodiscard]] core::result<void> write_live_name(scene::scene &active, ecs::entity target, core::string_id name) {
+        scene::name *current = active.world().get<scene::name>(target);
+        if (current != nullptr) {
+            current->value = name;
+            return core::result<void>::success();
+        }
+        marshal::structural_guard guard = structural();
+        if (!guard.deferred()) {
+            return active.set_name(target, name);
+        }
+        if (!guard.can_defer()) {
+            return core::make_error(bindings_error::STRUCTURE_LOCKED, "no deferred command buffer");
+        }
+        const scene::name component{name};
+        guard.commands().add_raw(target, active.ids().name, bytes_of(component));
+        return core::result<void>::success();
+    }
+
+    // Code sweep W5-FEATURE-TEST-G (E1): before this source the core entries read only the runtime's table, which
+    // scene loads never filled, so Entity.Find missed every authored entity.
+
+    /// <summary>
+    /// The entity_name_source fill_native_table installs on the script runtime: the core entity_* name entries
+    /// answer from the active scene's name component, so a name a scene file authored is found before any script
+    /// named the entity. Stateless apart from a scratch list: it reads the active context on every call, so it
+    /// stops keeping names once the context is cleared.
+    /// </summary>
+    class active_scene_names final : public scripting::entity_name_source {
+        private:
+            std::vector<ecs::entity> mMatches = {};     // find's scratch list (main thread; keeps its capacity)
+
+        public:
+            active_scene_names() = default;
+            ~active_scene_names() override = default;
+
+            active_scene_names(const active_scene_names &) = delete;
+            active_scene_names &operator=(const active_scene_names &) = delete;
+            active_scene_names(active_scene_names &&) = delete;
+            active_scene_names &operator=(active_scene_names &&) = delete;
+
+        public:
+            [[nodiscard]] bool keeps_names_of(const ecs::world &world) const noexcept override {
+                const scene::scene *active = active_scene();
+                return active != nullptr && active_world() == &world && &active->world() == &world;
+            }
+
+            [[nodiscard]] std::string_view name_of(ecs::entity entity) const noexcept override {
+                const ecs::world *world = active_world();
+                if (world == nullptr) {
+                    return {};
+                }
+                // Read through the const world, unlike scene::name_of, so a name read never stamps the column.
+                const scene::name *component = world->get<scene::name>(entity);
+                return component == nullptr ? std::string_view() : component->value.view();
+            }
+
+            [[nodiscard]] ecs::entity find(std::string_view name) override {
+                scene::scene *active = active_scene();
+                if (active == nullptr || name.empty()) {
+                    return ecs::NULL_ENTITY;
+                }
+                // Hashed, not interned: a lookup must not grow the process-wide name table.
+                mMatches.clear();
+                active->find_by_name(core::string_id::from_hash(core::hash::fnv1a64(name)), mMatches);
+                return mMatches.empty() ? ecs::NULL_ENTITY : mMatches.front();
+            }
+
+            void assign(ecs::entity entity, std::string_view name) override {
+                scene::scene *active = active_scene();
+                if (active == nullptr) {
+                    return;
+                }
+                const core::string_id value = name.empty() ? core::string_id::null() : core::string_id(name);
+                const marshal::structural_guard guard = structural();
+                const ecs::entity reserved = reserved_in_scope(guard, marshal::from_entity(entity));
+                if (!reserved.is_null()) {
+                    // A reserved id has no name yet: only a real one is worth recording.
+                    if (!value.is_null()) {
+                        record_reserved_name(guard, reserved, value);
+                    }
+                    return;
+                }
+                if (!active->world().is_alive(entity)) {
+                    return;
+                }
+                if (value.is_null() && !active->world().has<scene::name>(entity)) {
+                    return;
+                }
+                const core::result<void> named = write_live_name(*active, entity, value);
+                if (!named.has_value()) {
+                    CONJURE_LOG_WARN(
+                      LOG_BINDINGS, "the name '{}' of entity {} was not stored: {}", name, entity, named.get_error()
+                    );
+                }
+            }
+    };
+
+    active_scene_names sSceneNames = {};
+}
+
+scripting::entity_name_source &conjure::bindings::detail::scene_name_source() noexcept {
+    return sSceneNames;
 }
 
 int32_t conjure::bindings::entries::entity_set_name(uint64_t entity, const char *utf8, int32_t length) {
@@ -54,15 +176,12 @@ int32_t conjure::bindings::entries::entity_set_name(uint64_t entity, const char 
     if (!text.has_value()) {
         return fail_entry(ID, text.get_error());
     }
+    const core::string_id name = text->empty() ? core::string_id::null() : core::string_id(*text);
     const marshal::structural_guard reserving = structural();
     const ecs::entity reserved = reserved_in_scope(reserving, entity);
     if (!reserved.is_null()) {
-        // Recorded behind the create; the runtime's table answers entity_find_by_name once the flush placed it.
-        const scene::name component{text->empty() ? core::string_id::null() : core::string_id(*text)};
-        static_cast<void>(
-          reserving.runtime->record_reserved_add(reserved, active_scene()->ids().name, bytes_of(component))
-        );
-        reserving.runtime->set_entity_name(reserved, *text);
+        // Recorded behind the create; the core entity_find_by_name finds it once the flush placed it.
+        record_reserved_name(reserving, reserved, name);
         return 0;
     }
     int32_t status = 0;
@@ -70,29 +189,14 @@ int32_t conjure::bindings::entries::entity_set_name(uint64_t entity, const char 
     if (target.is_null()) {
         return status;
     }
-    const core::string_id name = text->empty() ? core::string_id::null() : core::string_id(*text);
-    scene::scene &active = *active_scene();
-    if (active.world().has<scene::name>(target)) {
-        // Non-structural: the component exists, the write stamps its column.
-        active.world().get<scene::name>(target)->value = name;
-    } else {
-        marshal::structural_guard guard = structural();
-        if (guard.deferred()) {
-            if (!guard.can_defer()) {
-                return locked_refused(ID);
-            }
-            const scene::name component{name};
-            guard.commands().add_raw(target, active.ids().name, bytes_of(component));
-        } else {
-            const core::result<void> named = active.set_name(target, name);
-            if (!named.has_value()) {
-                return fail_entry(ID, named.get_error());
-            }
+    // The scene is the one place names live while the bindings are filled: the core entity_get_name and
+    // entity_find_by_name read it through the scene name source, so the runtime's own table is not written.
+    const core::result<void> named = write_live_name(*active_scene(), target, name);
+    if (!named.has_value()) {
+        if (named.get_error().is(bindings_error::STRUCTURE_LOCKED)) {
+            return locked_refused(ID);
         }
-    }
-    // The core entity_get_name / entity_find_by_name entries read the runtime's table: keep both in step.
-    if (active_context().scripting != nullptr && active_context().scripting->world() == &active.world()) {
-        active_context().scripting->set_entity_name(target, *text);
+        return fail_entry(ID, named.get_error());
     }
     return 0;
 }

@@ -265,8 +265,13 @@ namespace conjure::bindings {
     /// compiled in and available, the stub otherwise. A slot already holding a foreign pointer (a plugin's
     /// native_binding_desc) is overridden with a WARN when the group is compiled in and kept when it is
     /// compiled out (B3). Core-owned slots are never touched. Installs 'context' as the active context
-    /// (one table per process). Idempotent. Fails with TABLE_INCOMPLETE when an owned slot is still null
-    /// afterwards (only reachable with a broken build).
+    /// (one table per process). When 'context' has a script runtime, the entity group's scene name source is
+    /// installed on it (script_runtime::set_entity_name_source) while the entity group is available, and none
+    /// otherwise: the core entity_create name, entity_get_name and entity_find_by_name then read and write the
+    /// active scene's name component (scene::name), and find answers the first entity scene::find_by_name
+    /// lists, which is world order (archetype by archetype, then chunk rows), neither creation nor hierarchy
+    /// order. Idempotent. Fails with TABLE_INCOMPLETE when an owned slot is still null afterwards (only reachable
+    /// with a broken build).
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<void> fill_native_table(
       conjure_native_api &api, const binding_context &context
@@ -282,9 +287,9 @@ namespace conjure::bindings {
     CONJURE_API void wrap_with_counters(conjure_native_api &api) noexcept;
 
     /// <summary>
-    /// True while the scope-end hook of wrap_with_counters sits over query_end. False again after
-    /// script_runtime::initialise refilled the core slots (a runtime re-initialised after shutdown()), which
-    /// is the signal to call wrap_with_counters once more.
+    /// True while the scope-end hook of wrap_with_counters sits over query_end. False again after the core slots
+    /// were refilled without a wrap (fill_core_native_entries on the live table, or script_runtime::initialise with
+    /// nothing bound to on_core_entries_filled), which is the signal to call wrap_with_counters once more.
     /// </summary>
     [[nodiscard]] CONJURE_API bool is_scope_hook_installed(const conjure_native_api &api) noexcept;
 
@@ -294,7 +299,9 @@ namespace conjure::bindings {
     [[nodiscard]] CONJURE_API const binding_context &active_context() noexcept;
 
     /// <summary>
-    /// Forgets the active context (shutdown; the entries then answer NOT_SUPPORTED).
+    /// Forgets the active context (shutdown; the entries then answer NOT_SUPPORTED). The scene name source stays
+    /// installed on the runtime but stops keeping names (keeps_names_of answers false), so the core name entries
+    /// fall back to the runtime's own table; the runtime itself is not touched, as it may already be gone.
     /// </summary>
     CONJURE_API void clear_active_context() noexcept;
 

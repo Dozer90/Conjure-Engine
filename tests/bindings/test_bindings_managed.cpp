@@ -397,6 +397,25 @@ TEST_SUITE("bindings/bindings_managed") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE(
+      "regression - code sweep W5-FEATURE-TEST-H the CLR's assembly load registrations are counted [dotnet]" *
+      doctest::timeout(120)
+    ) {
+        // Conjure.TestScripts declares script classes with fields and [EcsComponent] structs: loading it at startup
+        // calls the three core registration entries, which used to stay unwrapped until after the load.
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        reset_call_counters();
+        managed_fixture fixture = {};
+        REQUIRE(fixture.runtime().is_assembly_loaded());
+#if !CONJURE_DISTRIBUTION
+        CHECK(call_count(native_function_id::script_register_class) > 0);
+        CHECK(call_count(native_function_id::script_register_field) > 0);
+        CHECK(call_count(native_function_id::component_register_managed) > 0);
+#endif
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
     TEST_CASE("bindings_managed - every status maps to its exception type [dotnet]" * doctest::timeout(120)) {
         CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
         log_capture logs = {};
@@ -1042,6 +1061,8 @@ TEST_SUITE("bindings/bindings_managed") {
         CHECK(fixture.field_i64(probe, "PressedNextFrame") == 1);
         CHECK(fixture.field_i64(probe, "DownNextFrame") == 1);
         CHECK(fixture.field_i64(probe, "ReleasedLater") == 1);
+        // The null window's clipboard starts without text, which reads as "" (code sweep W5-FEATURE-TEST-G, E3).
+        CHECK(fixture.field_string(probe, "EmptyClipboard") == "");
         CHECK(fixture.field_string(probe, "Clipboard") == "managed clipboard");
         CHECK(fixture.field_i64(probe, "GamepadNameEmpty") == 1);
         CHECK(logs.count(core::log_level::ERR) == 0);

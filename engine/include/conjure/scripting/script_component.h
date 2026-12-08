@@ -15,6 +15,7 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <vector>
@@ -22,10 +23,10 @@
 // The script component and its store (docs/design/03_scripting.md D6, 2.2, R29).
 //
 // script_component is 4 bytes: a generational handle into the script_store the runtime owns. A set holds
-// up to MAX_SCRIPTS_PER_ENTITY entries (class hash, managed slot, serialised JSON fields, flags). The
-// component registers with custom copy/destruct hooks (deep copy of the set, so archives, duplicates and
-// snapshots never alias a store entry) and memcpy relocation; its serializer hooks write and read the
-// script set as JSON through the active runtime.
+// up to MAX_SCRIPTS_PER_ENTITY entries (class hash, managed slot, serialised JSON fields, marked entity fields,
+// flags). The component registers with custom copy/destruct hooks (deep copy of the set, so archives, duplicates
+// and snapshots never alias a store entry) and memcpy relocation; its serializer hooks write and read the script
+// set as JSON through the active runtime.
 
 namespace conjure::scripting {
 
@@ -74,6 +75,11 @@ namespace conjure::scripting {
         u64 classHash = 0;
         i32 managedSlot = INVALID_SLOT;
         core::json::document fields = core::json::document::object();
+        // The top-level fields the authoring data marked as entity references (sorted, unique; "entityFields" in
+        // the JSON form): a number, or each element of an array, under such a name is a packed entity id that
+        // save, load, prefabs, snapshots and duplicates rewrite even while the class's metadata is not loaded (the
+        // null script host). A field the loaded class describes follows the class instead.
+        std::vector<std::string> entityFields = {};
         script_entry_flags flags = script_entry_flags::NONE;
 
         /// <summary>
@@ -147,8 +153,8 @@ namespace conjure::scripting {
             [[nodiscard]] u32 create_set(ecs::entity owner);
 
             /// <summary>
-            /// Deep-copies a set into a new one: same class hashes and JSON, no managed slots, flags reset to
-            /// CLASS_MISSING where it was set. INVALID_SET_HANDLE for an invalid source.
+            /// Deep-copies a set into a new one: same class hashes, JSON and marked entity fields, no managed
+            /// slots, flags reset to CLASS_MISSING where it was set. INVALID_SET_HANDLE for an invalid source.
             /// </summary>
             [[nodiscard]] u32 clone_set(u32 handle, ecs::entity owner = {});
 
@@ -243,8 +249,9 @@ namespace conjure::scripting {
     [[nodiscard]] CONJURE_API ecs::component_ops script_component_ops() noexcept;
 
     /// <summary>
-    /// The serializer hooks of the component: {"scripts":[{"class","hash","fields"}]} through the active
-    /// runtime; remapEntities rewrites ENTITY fields of every entry with the class schema. Without a live
+    /// The serializer hooks of the component: {"scripts":[{"class","hash","fields"}]} (plus "entityFields" for an
+    /// entry with marked entity fields) through the active runtime; remapEntities rewrites the ENTITY fields of
+    /// every entry with the class schema and the marked fields the schema does not describe. Without a live
     /// runtime writeJson writes {"scripts":[]} for a component without a set and fails with INVALID_STATE for
     /// one with a set (its scripts would be lost), readJson fails with INVALID_STATE, remapEntities does nothing.
     /// </summary>

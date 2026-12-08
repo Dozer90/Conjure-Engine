@@ -10,10 +10,13 @@
 #                                  the renderer on the null device
 #   test_feature_test_replay.cpp   samples/feature_test/commands/build_feature_test.json replayed by a headless editor
 #                                  over the staged sample: the written scenes and prefabs equal the committed ones
+#   test_feature_test_scene.cpp    the staged sample with its Game.dll on the real CLR for 600 frames: every component
+#                                  type present, every native entry called unless tests/binding_exclusions.json
+#                                  lists it, every script check passed (a missing .NET runtime or Game.dll fails)
 #
-# The executable links conjure_shared (LINK_ENGINE_SHARED) because the scenarios that run the feature_test sample load
-# its sample_plugin, which links conjure_shared too (07_modules.md D1): the process must hold one engine copy. DEPS
-# therefore names no engine library: conjure_add_test_module already links conjure::shared and
+# The executable links conjure_shared (LINK_ENGINE_SHARED) because the replay and the scene run of the feature_test
+# sample load its sample_plugin, which links conjure_shared too (07_modules.md D1): the process must hold one engine
+# copy. DEPS therefore names no engine library: conjure_add_test_module already links conjure::shared and
 # conjure::test_support_engine_shared, and editor_core, scripting, renderer and physics are inside conjure_shared, so a
 # static one here would be a second engine (two component registries, two binding counter tables). The trade-off is
 # the one conjure_integration_plugin_tests makes: a LINK_ENGINE_SHARED executable keeps the C runtime's allocation
@@ -36,15 +39,26 @@ if(TARGET conjure::renderer)
 else()
     message(STATUS "downloaded: conjure::renderer is not available, the import scenarios are omitted")
 endif()
-# The feature_test replay is guarded only on what its source needs to compile (the plugin folder is a compile
-# definition below). A tree that has those but not the renderer, physics or audio the sample uses builds it and fails
-# it at run time on the components it cannot set.
+# The two feature_test scenarios are guarded only on what their sources need to compile (the plugin folder is a
+# compile definition below). A tree that has those but not the renderer, physics or audio the sample uses builds them
+# and fails them at run time: the replay on the components it cannot set, the scene run on its renderer REQUIRE, its
+# component type lists and the script checks.
 # The replay drives the editor (editor_core), writes script components (scripting) and stages the sample plugin.
 if(TARGET conjure::editor_core AND TARGET conjure::scripting AND TARGET conjure_integration_sample_plugin)
     list(APPEND downloadedSources test_feature_test_replay.cpp)
 else()
     message(STATUS
         "downloaded: editor_core, scripting or the sample plugin is not available, the feature_test replay is omitted")
+endif()
+
+# The scene run needs the sample's Game.dll (the managed target), the scripting bindings and the sample plugin.
+if(TARGET conjure::scripting AND TARGET conjure::bindings AND TARGET conjure_managed_feature_test_scripts
+        AND TARGET conjure_integration_sample_plugin)
+    list(APPEND downloadedSources test_feature_test_scene.cpp)
+else()
+    message(STATUS
+        "downloaded: scripting, the bindings, the sample's Game.dll or the sample plugin is not available, "
+        "the feature_test scene run is omitted")
 endif()
 
 if(NOT downloadedSources)
@@ -65,6 +79,12 @@ conjure_add_test_module(downloaded
 # without the samples (or with an earlier value left in the cache) still names the right folder.
 target_compile_definitions(conjure_downloaded_tests PRIVATE
     CONJURE_DOWNLOADED_FEATURE_TEST_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}/samples/feature_test>"
+)
+
+# The binding coverage exclusions the scene run applies (docs/design/15_bindings.md 10).
+set(downloadedExclusionsFile "${PROJECT_SOURCE_DIR}/tests/binding_exclusions.json")
+target_compile_definitions(conjure_downloaded_tests PRIVATE
+    CONJURE_DOWNLOADED_BINDING_EXCLUSIONS_FILE="$<PATH:CMAKE_PATH,NORMALIZE,${downloadedExclusionsFile}>"
 )
 
 # The sample's game assembly, where this tree builds it.

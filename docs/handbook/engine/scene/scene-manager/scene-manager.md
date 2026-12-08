@@ -153,7 +153,7 @@ class CONJURE_API scene_manager
 
 <div class="function-declaration" id="function-on-before-unload-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/event/event.html">core::event</a>&lt;scene_id, std::span&lt;<span class="k">const</span> <a href="../../ecs/entity/entity.html">ecs::entity</a>&gt;&gt; &amp;on_before_unload() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Fires before a scene&#x27;s entities die with the roots about to be destroyed (scripting runs <code>destroy_all</code> here); <code>unload_all</code> fires it once more with <code>SCENE_ID_AUTHORED</code> and the remaining roots when any entity is left. Handlers may load scenes; one loaded during <code>unload_all</code> is cleared and retired with the rest.</p>
+<p>Fires before a scene&#x27;s entities die with the roots about to be destroyed (scripting destroys the script instances of the unloading entities here, all of them when nothing else survives); <code>unload_all</code> fires it once more with <code>SCENE_ID_AUTHORED</code> and the remaining roots when any entity is left. <code>unload_leaves_nothing_alive</code> tells a handler whether any entity survives. Handlers may load scenes; one loaded during <code>unload_all</code> is cleared and retired with the rest.</p>
 
 #### `on_load_failed` {#function-on-load-failed}
 
@@ -206,6 +206,15 @@ class CONJURE_API scene_manager
 <div class="function-declaration" id="function-unload-all-1"><pre><code><span class="k">void</span> unload_all();</code></pre></div>
 
 <p>Unloads every scene in reverse load order, then clears the remaining authored entities; <code>unload_all</code> fires <code>on_before_unload</code> once more with <code>SCENE_ID_AUTHORED</code> and the remaining roots when any entity is left. A scene an <code>on_before_unload</code> handler loads meanwhile is cleared and retired with the rest, so no scene is loaded afterwards.</p>
+
+#### `unload_leaves_nothing_alive` {#function-unload-leaves-nothing-alive}
+
+<div class="function-declaration" id="function-unload-leaves-nothing-alive-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> unload_leaves_nothing_alive(
+    <a href="../scene/scene-id.html">scene_id</a> id,
+    std::span&lt;<span class="k">const</span> <a href="../../ecs/entity/entity.html">ecs::entity</a>&gt; roots,
+    std::vector&lt;<a href="../../ecs/entity/entity.html">ecs::entity</a>&gt; &amp;unloading) <span class="k">const</span>;</code></pre></div>
+
+<p>For an <code>on_before_unload</code> handler: whether the unload it is told about leaves no entity alive. True for <code>SCENE_ID_AUTHORED</code> (<code>unload_all</code>&#x27;s final pass, whose <code>clear()</code> follows) and when the subtrees of <code>roots</code> are every entity of the world. The whole world is counted, not the loaded scene records, so entities that belong to no record keep it <code>false</code>: an unsaved editor scene&#x27;s authored entities, the roots scripts spawn at run time. <code>unloading</code> is cleared, then receives the subtrees of <code>roots</code> depth first (left empty for <code>SCENE_ID_AUTHORED</code>, where every entity goes). Scripting decides with it which script instances an unload destroys and when the script asset holds end, so both follow one rule.</p>
 
 ### Private
 

@@ -108,7 +108,10 @@ public readonly partial struct Entity : IEquatable<Entity>
     }
 
     /// <summary>
-    /// The first live entity with this name, or Null.
+    /// A live entity with this name, or Null ("" finds nothing). While a scene is active its names answer, the
+    /// authored ones included: when several entities carry the name, the first in world order (the order the
+    /// scene's entities sit in the world, not the hierarchy or the scene file). Without an active scene, any one
+    /// of the entities a script named.
     /// </summary>
     public static unsafe Entity Find(string name)
     {

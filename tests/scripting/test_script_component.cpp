@@ -2,6 +2,7 @@
 
 #include "conjure/testing/assert_capture.h"
 #include "conjure/testing/log_capture.h"
+#include "conjure/testing/test_environment.h"
 #include "scripting_test_support.h"
 
 #include "conjure/core/json/document.h"
@@ -217,6 +218,7 @@ TEST_SUITE("scripting/script_component") {
         store.map_slot(4, id);
         store.find_entry(id)->flags =
           script_entry_flags::CREATED | script_entry_flags::STARTED | script_entry_flags::CLASS_MISSING;
+        store.find_entry(id)->entityFields = {"buddy"};
 
         const u32 copy = store.clone_set(source, ecs::entity{2, 1});
         REQUIRE(copy != INVALID_SET_HANDLE);
@@ -227,6 +229,7 @@ TEST_SUITE("scripting/script_component") {
         REQUIRE(cloned->entries.size() == 1);
         CHECK(cloned->entries[0].classHash == 7);
         CHECK(cloned->entries[0].fields.root()["hp"].as_i64() == 3);
+        CHECK(cloned->entries[0].entityFields == std::vector<std::string>{"buddy"});
         CHECK_FALSE(cloned->entries[0].is_live());
         CHECK(cloned->entries[0].has_flag(script_entry_flags::CLASS_MISSING));
         CHECK_FALSE(cloned->entries[0].has_flag(script_entry_flags::STARTED));
@@ -396,6 +399,62 @@ TEST_SUITE("scripting/script_component") {
         CHECK(fixture.runtime.store().find(fresh.setHandle) == nullptr);
     }
 
+    TEST_CASE("script_component - the serializer keeps entityFields sorted and once and refuses a malformed list") {
+        scripting_fixture fixture = {};
+        script_component component = {};
+        const core::json::document marked =
+          json(R"({"scripts":[{"hash":5,"entityFields":["links","link","links"],"fields":{"link":0}}]})");
+        CONJURE_REQUIRE_OK(script_component_serializer().readJson(&component, marked.root()));
+        const script_set *set = fixture.runtime.store().find(component.setHandle);
+        REQUIRE(set != nullptr);
+        REQUIRE(set->entries.size() == 1);
+        CHECK(set->entries[0].entityFields == std::vector<std::string>{"link", "links"});
+
+        core::json::writer out = {};
+        CONJURE_REQUIRE_OK(script_component_serializer().writeJson(&component, out));
+        const core::json::document written = json(out.finish());
+        const core::json::value names = written.root()["scripts"][0]["entityFields"];
+        REQUIRE(names.size() == 2);
+        CHECK(names[0].as_string() == "link");
+        CHECK(names[1].as_string() == "links");
+
+        SUBCASE("an entry without marks writes no entityFields") {
+            const core::json::document plain = json(R"({"scripts":[{"hash":5,"fields":{}}]})");
+            CONJURE_REQUIRE_OK(script_component_serializer().readJson(&component, plain.root()));
+            core::json::writer plainOut = {};
+            CONJURE_REQUIRE_OK(script_component_serializer().writeJson(&component, plainOut));
+            const core::json::document plainWritten = json(plainOut.finish());
+            CHECK_FALSE(plainWritten.root()["scripts"][0]["entityFields"].is_valid());
+        }
+        SUBCASE("an empty list marks nothing and writes no entityFields") {
+            const core::json::document empty = json(R"({"scripts":[{"hash":5,"entityFields":[],"fields":{}}]})");
+            CONJURE_REQUIRE_OK(script_component_serializer().readJson(&component, empty.root()));
+            CHECK(fixture.runtime.store().find(component.setHandle)->entries[0].entityFields.empty());
+            core::json::writer emptyOut = {};
+            CONJURE_REQUIRE_OK(script_component_serializer().writeJson(&component, emptyOut));
+            const core::json::document emptyWritten = json(emptyOut.finish());
+            CHECK_FALSE(emptyWritten.root()["scripts"][0]["entityFields"].is_valid());
+        }
+        SUBCASE("a list that is null or not an array, a name that is not a string and an empty name are refused") {
+            constexpr std::array<std::string_view, 4> MALFORMED = {
+              R"({"scripts":[{"hash":5,"entityFields":null,"fields":{}}]})",
+              R"({"scripts":[{"hash":5,"entityFields":"link","fields":{}}]})",
+              R"({"scripts":[{"hash":5,"entityFields":[1],"fields":{}}]})",
+              R"({"scripts":[{"hash":5,"entityFields":[""],"fields":{}}]})",
+            };
+            for (const std::string_view text : MALFORMED) {
+                CAPTURE(text);
+                CONJURE_CHECK_ERROR(
+                  script_component_serializer().readJson(&component, json(text).root()),
+                  core::error_code::INVALID_ARGUMENT
+                );
+                // The set is untouched by a refused document.
+                CHECK(fixture.runtime.store().find(component.setHandle)->entries[0].entityFields.size() == 2);
+            }
+        }
+        script_component_ops().destruct(&component, 1);
+    }
+
     TEST_CASE("script_component - component_to_json and component_from_json go through the registered serializer") {
         // register_script_component hands script_component_serializer() to the registry through
         // component_type_desc::serializer (R29), so the live-component JSON path (inspector, AI
@@ -508,5 +567,110 @@ TEST_SUITE("scripting/script_component") {
         CHECK(fixture.runtime.entry(id)->fields.root()["hp"].as_i64() == 4);
         CHECK(fixture.runtime.store().find(id.setHandle)->owner == source);
         CHECK(fixture.runtime.store().size() == 4);     // source, captured archive, parsed archive, instance
+    }
+
+    TEST_CASE("regression - code sweep W5-FEATURE-TEST-I marked entity fields round-trip an archive without class") {
+        // The null host of the feature_test replay knows no class: the marks alone make the references archive-local
+        // on capture and real again on instantiation, and nothing else that holds a number is touched.
+        scripting_fixture fixture = {};
+        const ecs::entity source = fixture.create_entity();
+        const ecs::entity buddy = fixture.create_entity();
+        core::json::document fields = core::json::document::object();
+        fields.set("link", buddy.to_u64());
+        core::json::document links = core::json::document::array();
+        links.push_back(buddy.to_u64());
+        links.push_back(source.to_u64());
+        fields.set("links", links);
+        fields.set("count", buddy.to_u64());
+        const std::array<std::string, 2> marked = {"links", "link"};
+        const script_entry_id id =
+          fixture.runtime.add_script(source, hash_of("Game.Unloaded"), fields.root(), marked);
+        REQUIRE(id.is_valid());
+
+        const std::array<ecs::entity, 2> captured = {source, buddy};
+        core::result<ecs::entity_archive> archive = ecs::entity_archive::capture(fixture.world, captured);
+        CONJURE_REQUIRE_OK(archive);
+        core::json::writer out = {};
+        CONJURE_REQUIRE_OK(ecs::write_archive_json(archive.value(), out));
+        const std::string text = out.finish();
+        const u64 localBuddy = ecs::entity::archive_local(1).to_u64();
+        const u64 localSource = ecs::entity::archive_local(0).to_u64();
+        CHECK(text.find("\"entityFields\":[\"link\",\"links\"]") != std::string::npos);
+        CHECK(text.find(std::format("\"link\":{}", localBuddy)) != std::string::npos);
+        CHECK(text.find(std::format("\"links\":[{},{}]", localBuddy, localSource)) != std::string::npos);
+        // An unmarked number is never taken for an entity.
+        CHECK(text.find(std::format("\"count\":{}", buddy.to_u64())) != std::string::npos);
+
+        core::result<ecs::entity_archive> parsed = ecs::read_archive_json(json(text).root(), fixture.registry);
+        CONJURE_REQUIRE_OK(parsed);
+        const std::shared_ptr<const ecs::entity_archive> shared =
+          std::make_shared<const ecs::entity_archive>(std::move(parsed).value());
+        std::vector<ecs::entity> roots(1);
+        std::vector<ecs::entity> created = {};
+        CONJURE_REQUIRE_OK(fixture.world.instantiate_batch(shared, roots, nullptr, &created));
+        REQUIRE(created.size() == 2);
+        const std::vector<script_entry_id> scripts = fixture.runtime.scripts_of(created[0]);
+        REQUIRE(scripts.size() == 1);
+        const script_entry *entry = fixture.runtime.entry(scripts[0]);
+        REQUIRE(entry != nullptr);
+        CHECK(entry->entityFields == std::vector<std::string>{"link", "links"});
+        CHECK(entity_from_json(entry->fields.root()["link"]) == created[1]);
+        REQUIRE(entry->fields.root()["links"].size() == 2);
+        CHECK(entity_from_json(entry->fields.root()["links"][0]) == created[1]);
+        CHECK(entity_from_json(entry->fields.root()["links"][1]) == created[0]);
+        CHECK(entry->fields.root()["count"].as_u64() == buddy.to_u64());
+        // The authoring entry keeps its live references.
+        CHECK(entity_from_json(fixture.runtime.entry(id)->fields.root()["link"]) == buddy);
+    }
+
+    TEST_CASE(
+      "script_component - entity fields marked and saved under the null host load into the CLR instance as entities "
+      "[dotnet]" * doctest::timeout(60)
+    ) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        constexpr std::string_view FIELD_KINDS = "Conjure.TestScripts.FieldKinds";
+        // Written by the null host, which knows no class (the feature_test replay's case): the marks alone carry the
+        // references into the file.
+        std::string text = {};
+        {
+            scripting_fixture authoring = {};
+            const ecs::entity source = authoring.create_entity();
+            const ecs::entity target = authoring.create_entity();
+            core::json::document fields = core::json::document::object();
+            fields.set("Link", target.to_u64());
+            core::json::document links = core::json::document::array();
+            links.push_back(target.to_u64());
+            fields.set("Links", links);
+            const std::array<std::string, 2> marked = {"Link", "Links"};
+            REQUIRE(authoring.runtime.add_script(source, hash_of(FIELD_KINDS), fields.root(), marked).is_valid());
+            const std::array<ecs::entity, 2> captured = {source, target};
+            core::result<ecs::entity_archive> archive = ecs::entity_archive::capture(authoring.world, captured);
+            CONJURE_REQUIRE_OK(archive);
+            core::json::writer out = {};
+            CONJURE_REQUIRE_OK(ecs::write_archive_json(archive.value(), out));
+            text = out.finish();
+        }
+
+        log_capture logs = {};
+        dotnet_fixture fixture = {};
+        core::result<ecs::entity_archive> parsed = ecs::read_archive_json(json(text).root(), fixture.registry);
+        CONJURE_REQUIRE_OK(parsed);
+        const std::shared_ptr<const ecs::entity_archive> shared =
+          std::make_shared<const ecs::entity_archive>(std::move(parsed).value());
+        std::vector<ecs::entity> roots(1);
+        std::vector<ecs::entity> created = {};
+        CONJURE_REQUIRE_OK(fixture.world.instantiate_batch(shared, roots, nullptr, &created));
+        REQUIRE(created.size() == 2);
+        fixture.runtime.flush_pending();
+        const std::vector<script_entry_id> scripts = fixture.runtime.scripts_of(created[0]);
+        REQUIRE(scripts.size() == 1);
+        REQUIRE(fixture.runtime.entry(scripts[0]) != nullptr);
+        REQUIRE(fixture.runtime.entry(scripts[0])->is_live());
+        // fields_of reads the live instance: the managed Entity and List<Entity> hold the loaded target.
+        const core::json::document live = fixture.fields_of(scripts[0]);
+        CHECK(entity_from_json(live.root()["Link"]) == created[1]);
+        REQUIRE(live.root()["Links"].size() == 1);
+        CHECK(entity_from_json(live.root()["Links"][0]) == created[1]);
+        CHECK(logs.count(core::log_level::ERR) == 0);
     }
 }

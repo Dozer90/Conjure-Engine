@@ -89,6 +89,16 @@ kind: header
 
 <p>Rewrites every <code>ENTITY</code> field and every element of a <code>LIST</code> of <code>ENTITY</code> in <code>fields</code> through <code>remap</code> and returns the result; members the schema does not know pass through unchanged.</p>
 
+#### `remap_marked_entity_fields_json` {#function-remap-marked-entity-fields-json}
+
+<div class="function-declaration" id="function-remap-marked-entity-fields-json-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/json/document/json-document.html">core::json::document</a> remap_marked_entity_fields_json(
+    <span class="k">const</span> <a href="script-class-registry/script-class-info.html">script_class_info</a> *classInfo,
+    std::span&lt;<span class="k">const</span> std::string&gt; entityFields,
+    <span class="k">const</span> <a href="../core/json/value/json-value.html">core::json::value</a> &amp;fields,
+    <span class="k">const</span> std::function&lt;<a href="../ecs/entity/entity.html">ecs::entity</a>(ecs::entity)&gt; &amp;remap);</code></pre></div>
+
+<p>Rewrites through <code>remap</code> every top-level member of <code>fields</code> that <code>entityFields</code> names and <code>classInfo</code> does not describe (a <code>null</code> <code>classInfo</code> describes none): a number as one packed entity id, an array element by element (an element that is not a number becomes the <code>null</code> entity, as in a <code>LIST</code> of <code>ENTITY</code>), any other value unchanged. A member the class describes follows its schema (<code>remap_entity_fields_json</code>) and is left alone here, whatever its kind; every member the list does not name passes through unchanged.</p>
+
 #### `write_field_value` {#function-write-field-value}
 
 <div class="function-declaration" id="function-write-field-value-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> write_field_value(

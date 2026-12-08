@@ -17,8 +17,9 @@
 
 // Startup step 16 (docs/design/15_bindings.md 3.1, 4.2, B9): the subsystem that fills the bindings-owned
 // native entries before scripting's post_startup runs the handshake, wraps the table in counting thunks
-// outside Distribution, owns the asset residency scripts request through asset_load / asset_release and
-// clears it when a scene unloads. The executables add it with
+// outside Distribution (the core entries through script_runtime::on_core_entries_filled, before the game
+// assembly loads), owns the asset residency scripts request through asset_load / asset_release and
+// clears it when an unload leaves no other entity alive. The executables add it with
 // application.add_subsystem(std::make_unique<scripting_bindings_subsystem>()) before initialise().
 
 namespace conjure::bindings {
@@ -85,29 +86,29 @@ namespace conjure::bindings {
 
             /// <summary>
             /// Step 16 (3.1): nothing to do without a script runtime; otherwise builds the binding_context from
-            /// the engine_context, fills the owned slots, wraps every slot with counting thunks outside
-            /// Distribution, verifies that no slot is null (TABLE_INCOMPLETE unwinds the startup) and
-            /// subscribes to scene_manager::on_before_unload to clear the residency.
+            /// the engine_context, fills the owned slots, wraps every filled slot with counting thunks outside
+            /// Distribution, verifies that no owned slot is null (TABLE_INCOMPLETE unwinds the startup), binds
+            /// script_runtime::on_core_entries_filled to wrap_with_counters, so the core slots that scripting's
+            /// initialise fills at step 17 are wrapped before the game assembly loads (its script_register_class,
+            /// script_register_field and component_register_managed calls are counted), and subscribes to
+            /// scene_manager::on_before_unload to clear the residency once nothing outside the unloading subtrees
+            /// survives (unload_all's final pass, or a scene whose subtrees are every entity of the world): a hold
+            /// records no scene, so an unload that leaves other entities alive (another scene's, an unsaved scene's
+            /// authored ones, or ones scripts spawned) keeps every hold.
             /// </summary>
             [[nodiscard]] core::result<void> startup(engine::engine_context &context) override;
 
             /// <summary>
-            /// Step 17, after scripting's post_startup filled the core entries: wraps them in counting thunks too
-            /// (idempotent for the slots already wrapped at step 16).
-            /// </summary>
-            [[nodiscard]] core::result<void> post_startup(engine::engine_context &context) override;
-
-            /// <summary>
-            /// Re-installs the counting thunks and the query_end hook when a re-initialised script runtime
-            /// dropped them (is_scope_hook_installed), clears the last-error buffer and the per-frame
-            /// rate-limit bits of the entry failure logs, and applies the scene fixups a force-closed scope
-            /// left behind.
+            /// Re-installs the counting thunks and the query_end hook when a core refill that bypassed
+            /// on_core_entries_filled dropped them (is_scope_hook_installed), clears the last-error buffer and the
+            /// per-frame rate-limit bits of the entry failure logs, and applies the scene fixups a force-closed
+            /// scope left behind.
             /// </summary>
             void begin_frame(engine::engine_context &context) override;
 
             /// <summary>
-            /// Drops the residency and the subscription and forgets the active context. Safe after a failed
-            /// or never attempted startup and when called twice.
+            /// Unbinds script_runtime::on_core_entries_filled, drops the residency and the subscription and forgets
+            /// the active context. Safe after a failed or never attempted startup and when called twice.
             /// </summary>
             void shutdown(engine::engine_context &context) override;
 

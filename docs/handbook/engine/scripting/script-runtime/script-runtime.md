@@ -77,6 +77,7 @@ class CONJURE_API script_runtime
 <tr><td>private</td><td><code class="signature">mInFlush</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Managed<wbr>Memory<wbr>Baseline</code></td><td><code class="signature"><a href="../native-api/conjure-managed-memory.html">conjure_managed_memory</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMode</code></td><td><code class="signature"><a href="../script-runtime.html#symbol-script-mode">script_mode</a></code></td><td><code class="signature">script_<wbr>mode::<wbr>EDIT</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mNameSource</code></td><td><code class="signature"><a href="entity-name-source.html">entity_name_source</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mNativeApi</code></td><td><code class="signature"><a href="../native-api/conjure-native-api.html">conjure_native_api</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mNextScopeId</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">1</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Creates</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="script-runtime-pending-create.html">pending_<wbr>create</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -96,7 +97,7 @@ class CONJURE_API script_runtime
 <tr><td>private</td><td><code class="signature">m<wbr>Warned<wbr>Missing<wbr>Classes</code></td><td><code class="signature">std::vector&lt;<a href="../../core/types.html#symbol-u64">u64</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mWorld</code></td><td><code class="signature"><a href="../../ecs/world/world.html">ecs::world</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Zombie<wbr>Assemblies</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">noexcept</code></td><td><code class="signature">[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::<wbr>function&lt;<wbr>std::<wbr>span&lt;<wbr><span class="k">const</span> <a href="collision-event.html">collision_<wbr>event</a>&gt;()&gt; &amp;collision_<wbr>source() <span class="k">const</span></code></td><td><code class="signature">{ return m<wbr>Collision<wbr>Source; } <span class="k">void</span> set_<wbr>entity_<wbr>name(<a href="../../ecs/entity/entity.html">ecs::<wbr>entity</a> entity,<wbr> std::<wbr>string_<wbr>view name)</code></td><td>The collision source set with <code>set_collision_source()</code>, or an empty function.</td></tr>
+<tr><td>public</td><td><code class="signature">noexcept</code></td><td><code class="signature">[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::<wbr>function&lt;<wbr>std::<wbr>span&lt;<wbr><span class="k">const</span> <a href="collision-event.html">collision_<wbr>event</a>&gt;()&gt; &amp;collision_<wbr>source() <span class="k">const</span></code></td><td><code class="signature">{ return m<wbr>Collision<wbr>Source; } <span class="k">void</span> set_<wbr>entity_<wbr>name_<wbr>source(<a href="entity-name-source.html">entity_<wbr>name_<wbr>source</a> *source) <span class="k">noexcept</span></code></td><td>The collision source set with <code>set_collision_source()</code>, or an empty function.</td></tr>
 <tr><td>public</td><td><code class="signature">QUERY_<wbr>SCOPE_<wbr>INLINE_<wbr>CHUNKS</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">16</span></code></td><td>Chunk views a query scope holds without touching the heap: 10,000 rows of a 12-byte component are 13 chunks of 819 rows. A larger scope spills its state once per size step; finished states are reused best-fit, so the spilled one keeps serving the large scope.</td></tr>
 <tr><td>public</td><td><code class="signature">QUERY_<wbr>SCOPE_<wbr>RESERVE</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">4</span></code></td><td>Scope states (open and reusable) reserved up front: the nesting depth scripts realistically reach.</td></tr>
 </tbody>
@@ -123,9 +124,10 @@ class CONJURE_API script_runtime
 <div class="function-declaration" id="function-add-script-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../script-component/script-entry-id.html">script_entry_id</a> add_script(
     <a href="../../ecs/entity/entity.html">ecs::entity</a> entity,
     <a href="../../core/types.html#symbol-u64">u64</a> classHash,
-    <span class="k">const</span> <a href="../../core/json/value/json-value.html">core::json::value</a> &amp;fields);</code></pre></div>
+    <span class="k">const</span> <a href="../../core/json/value/json-value.html">core::json::value</a> &amp;fields,
+    std::span&lt;<span class="k">const</span> std::string&gt; entityFields = {});</code></pre></div>
 
-<p>Adds a <code><a href="../script-component/script-component.html">script_component</a></code> when missing, appends an entry with the given JSON fields (an object; invalid = defaults) and, in <code>PLAY</code> mode, queues its creation for the next flush. An invalid id when the entity is dead, the world detached or the entity already carries <code>MAX_SCRIPTS_PER_ENTITY</code> scripts, and (with a <code>WARN</code>) when the entity has no <code><a href="../script-component/script-component.html">script_component</a></code> yet while the world is locked for iteration: adding that component is a structural change. An id <code><a href="#function-is-deferred-reserved-1">is_deferred_reserved</a>()</code> answers <code>true</code> for takes the script anyway: the entry is staged in a set of its own and the <code><a href="../script-component/script-component.html">script_component</a></code> is recorded in <code><a href="#function-deferred-commands-1">deferred_commands</a>()</code> behind the earlier commands on the id, so the flush places the entity with the set and queues the creation (a destroy or a removal of <code><a href="../script-component/script-component.html">script_component</a></code> recorded later drops the staged scripts, as it drops the component). The returned id names the entry in that set; when the entity already holds a <code><a href="../script-component/script-component.html">script_component</a></code> at the flush (a deferred instantiation root whose archive carries scripts), the staged entries are appended to its set instead and the id goes stale; entries that would take that set past <code>MAX_SCRIPTS_PER_ENTITY</code> are dropped at the flush with a <code>WARN</code>. On a reserved id the result is invalid only when the staged set already holds <code>MAX_SCRIPTS_PER_ENTITY</code> scripts or the registry has no <code><a href="../script-component/script-component.html">script_component</a></code> type.</p>
+<p>Adds a <code><a href="../script-component/script-component.html">script_component</a></code> when missing, appends an entry with the given JSON fields (an object; invalid = defaults) and, in <code>PLAY</code> mode, queues its creation for the next flush. An invalid id when the entity is dead, the world detached or the entity already carries <code>MAX_SCRIPTS_PER_ENTITY</code> scripts, and (with a <code>WARN</code>) when the entity has no <code><a href="../script-component/script-component.html">script_component</a></code> yet while the world is locked for iteration: adding that component is a structural change. An id <code><a href="#function-is-deferred-reserved-1">is_deferred_reserved</a>()</code> answers <code>true</code> for takes the script anyway: the entry is staged in a set of its own and the <code><a href="../script-component/script-component.html">script_component</a></code> is recorded in <code><a href="#function-deferred-commands-1">deferred_commands</a>()</code> behind the earlier commands on the id, so the flush places the entity with the set and queues the creation (a destroy or a removal of <code><a href="../script-component/script-component.html">script_component</a></code> recorded later drops the staged scripts, as it drops the component). The returned id names the entry in that set; when the entity already holds a <code><a href="../script-component/script-component.html">script_component</a></code> at the flush (a deferred instantiation root whose archive carries scripts), the staged entries are appended to its set instead and the id goes stale; entries that would take that set past <code>MAX_SCRIPTS_PER_ENTITY</code> are dropped at the flush with a <code>WARN</code>. On a reserved id the result is invalid only when the staged set already holds <code>MAX_SCRIPTS_PER_ENTITY</code> scripts or the registry has no <code><a href="../script-component/script-component.html">script_component</a></code> type. <code>entityFields</code> names the top-level fields that hold entity references (<code>script_entry::entityFields</code>; stored sorted, without repeats and without empty names), so the entry&#x27;s references survive save and load while the class&#x27;s metadata is not loaded.</p>
 
 #### `any_class_has` {#function-any-class-has}
 
@@ -215,7 +217,7 @@ class CONJURE_API script_runtime
     <a href="../../ecs/entity/entity.html">ecs::entity</a> entity,
     <span class="k">const</span> <a href="../../core/json/value/json-value.html">core::json::value</a> &amp;scripts);</code></pre></div>
 
-<p>Replaces the entity&#x27;s scripts from the <code>serialize_entity_scripts</code> form (live instances destroyed first, new ones queued in <code>PLAY</code> mode). An entry with &quot;created&quot; is recreated with OnReload instead of OnCreate, one with &quot;started&quot; without OnStart; without them (older JSON) both run. A live instance that such a &quot;created&quot; entry of its class brings back goes without OnDisable and OnDestroy, as on a hot reload; every other live instance gets them (OnDisable when active). The activity changes still pending take effect first, on the live instances. <code>INVALID_ARGUMENT</code> for malformed JSON.</p>
+<p>Replaces the entity&#x27;s scripts from the <code>serialize_entity_scripts</code> form (live instances destroyed first, new ones queued in <code>PLAY</code> mode). An entry with &quot;created&quot; is recreated with OnReload instead of OnCreate, one with &quot;started&quot; without OnStart; without them (older JSON) both run. A live instance that such a &quot;created&quot; entry of its class brings back goes without OnDisable and OnDestroy, as on a hot reload; every other live instance gets them (OnDisable when active). The activity changes still pending take effect first, on the live instances. <code>INVALID_ARGUMENT</code> for malformed JSON, among it an &quot;<code>entityFields</code>&quot; that is present but not an array of non-empty strings (<code>null</code> included; an empty array marks nothing and is not written back).</p>
 
 #### `destroy_all` {#function-destroy-all}
 
@@ -223,6 +225,14 @@ class CONJURE_API script_runtime
     <span class="k">bool</span> callOnDestroy);</code></pre></div>
 
 <p>Destroys every live instance (when asked, OnDisable for an active one, then OnDestroy) and clears the pending queues and the recorded activity changes; entries keep their JSON with <code>INVALID_SLOT</code> and lose their <code>CREATED</code>, <code>STARTED</code>, <code>FAULTED</code> and <code>INACTIVE</code> flags.</p>
+
+#### `destroy_entities` {#function-destroy-entities}
+
+<div class="function-declaration" id="function-destroy-entities-1"><pre><code><span class="k">void</span> destroy_entities(
+    std::span&lt;<span class="k">const</span> <a href="../../ecs/entity/entity.html">ecs::entity</a>&gt; entities,
+    <span class="k">bool</span> callOnDestroy);</code></pre></div>
+
+<p><code>destroy_all</code> for the scripts of the given entities only (a scene about to unload while others stay): the live instances of every listed entity that is alive in the attached world are destroyed in one managed call (when asked, OnDisable for an active one, then OnDestroy, the entities still alive), their pending creates and recorded activity changes are dropped, and their entries keep their JSON with <code>INVALID_SLOT</code> and lose their <code>CREATED</code>, <code>STARTED</code>, <code>FAULTED</code> and <code>INACTIVE</code> flags. The entities stay alive (the caller destroys them), and the instances, pending creates and recorded changes of every other entity are untouched, as are the instances already detached for a deferred OnDestroy and the destroys <code>Entity.Destroy</code> queued. Dead, unscripted and repeated entities are ignored; an empty span does nothing.</p>
 
 #### `dispatch_collision_events` {#function-dispatch-collision-events}
 
@@ -243,13 +253,13 @@ class CONJURE_API script_runtime
 <div class="function-declaration" id="function-entity-name-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string_view entity_name(
     <a href="../../ecs/entity/entity.html">ecs::entity</a> entity) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The remembered name of a live entity, or &quot;&quot;.</p>
+<p>The name of a live entity, or &quot;&quot;: from the name source when it keeps the attached world&#x27;s names, otherwise from the runtime&#x27;s table.</p>
 
 #### `entity_name_count` {#function-entity-name-count}
 
 <div class="function-declaration" id="function-entity-name-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-usize">usize</a> entity_name_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Entities with a remembered name (diagnostics and tests).</p>
+<p>Entities with a name in the runtime&#x27;s own table (diagnostics and tests); names kept by the name source are not counted.</p>
 
 #### `entry` {#function-entry}
 
@@ -268,9 +278,9 @@ class CONJURE_API script_runtime
 #### `find_entity_by_name` {#function-find-entity-by-name}
 
 <div class="function-declaration" id="function-find-entity-by-name-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../ecs/entity/entity.html">ecs::entity</a> find_entity_by_name(
-    std::string_view name) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+    std::string_view name) <span class="k">const</span>;</code></pre></div>
 
-<p>The first live entity remembered under <code>name</code>, or <code>NULL_ENTITY</code>.</p>
+<p>A live entity named <code>name</code>, or <code>NULL_ENTITY</code> (&quot;&quot; finds nothing): the name source&#x27;s find when it keeps the attached world&#x27;s names, otherwise the first live entity of the runtime&#x27;s table (in no particular order).</p>
 
 #### `flush_pending` {#function-flush-pending}
 
@@ -300,7 +310,7 @@ class CONJURE_API script_runtime
 <div class="function-declaration" id="function-initialise-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; initialise(
     <span class="k">const</span> <a href="script-runtime-config.html">script_runtime_config</a> &amp;config);</code></pre></div>
 
-<p>Bindings must have filled <code><a href="#function-native-api-1">native_api</a>()</code> before this call; the core entries are filled here. Initialises the host and loads <code>config.gameAssemblyPath</code> when set. A host start or table validation failure leaves the runtime <code>DISABLED</code>: entries keep their JSON with <code>INVALID_SLOT</code> and every phase is a no-op. A failure to load <code>config.gameAssemblyPath</code> is returned (<code>ASSEMBLY_LOAD_FAILED</code>) but leaves the runtime <code>READY</code> without an assembly (scenes still load); call <code>load_game_assembly</code> again once it is built.</p>
+<p>Bindings must have filled <code><a href="#function-native-api-1">native_api</a>()</code> before this call; the core entries are filled here, and then <code>on_core_entries_filled</code> runs over the complete table, before the table is validated, before the host&#x27;s handshake and before any game assembly loads (so a wrap it installs sees every call the load makes). Initialises the host and loads <code>config.gameAssemblyPath</code> when set. A host start or table validation failure leaves the runtime <code>DISABLED</code>: entries keep their JSON with <code>INVALID_SLOT</code> and every phase is a no-op. A failure to load <code>config.gameAssemblyPath</code> is returned (<code>ASSEMBLY_LOAD_FAILED</code>) but leaves the runtime <code>READY</code> without an assembly (scenes still load); call <code>load_game_assembly</code> again once it is built.</p>
 
 #### `is_assembly_loaded` {#function-is-assembly-loaded}
 
@@ -345,6 +355,12 @@ class CONJURE_API script_runtime
 #### `mode` {#function-mode}
 
 <div class="function-declaration" id="function-mode-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../script-runtime.html#symbol-script-mode">script_mode</a> mode() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `name_source` {#function-name-source}
+
+<div class="function-declaration" id="function-name-source-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="entity-name-source.html">entity_name_source</a> *name_source() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The installed name source, or <code>nullptr</code>.</p>
 
 #### `native_api` {#function-native-api}
 
@@ -398,7 +414,7 @@ class CONJURE_API script_runtime
     <a href="../../core/types.html#symbol-u32">u32</a> handle,
     <span class="k">const</span> <a href="../../core/json/value/json-value.html">core::json::value</a> &amp;in);</code></pre></div>
 
-<p><code>serializer.readJson</code>: replaces the entries of a set from the {&quot;scripts&quot;:[...]} object (&quot;started&quot; and &quot;created&quot; restore their flags, and live instances are destroyed, as in <code>deserialize_entity_scripts</code>); creates the set when <code>handle</code> is <code>INVALID_SET_HANDLE</code> and returns the handle to store.</p>
+<p><code>serializer.readJson</code>: replaces the entries of a set from the {&quot;scripts&quot;:[...]} object (&quot;started&quot; and &quot;created&quot; restore their flags, &quot;<code>entityFields</code>&quot; the marked fields, and live instances are destroyed, as in <code>deserialize_entity_scripts</code>); creates the set when <code>handle</code> is <code>INVALID_SET_HANDLE</code> and returns the handle to store. <code>INVALID_ARGUMENT</code>, the set untouched, for malformed JSON, among it an &quot;<code>entityFields</code>&quot; that is present but not an array of non-empty strings (<code>null</code> included; an empty array marks nothing).</p>
 
 #### `record_reserved_add` {#function-record-reserved-add}
 
@@ -443,7 +459,7 @@ class CONJURE_API script_runtime
     <a href="../../ecs/entity/entity.html">ecs::entity</a> entity,
     <span class="k">const</span> std::function&lt;<a href="../../ecs/entity/entity.html">ecs::entity</a>(ecs::entity)&gt; &amp;remap);</code></pre></div>
 
-<p>Rewrites every <code>ENTITY</code> field (and <code>LIST</code> of <code>ENTITY</code>) of the entity&#x27;s scripts through <code>remap</code> using the class schema and re-applies the fields when live.</p>
+<p>Rewrites every <code>ENTITY</code> field (and <code>LIST</code> of <code>ENTITY</code>) of the entity&#x27;s scripts through <code>remap</code> using the class schema, and every marked entity field the schema does not describe (all of them while the class is not loaded), then re-applies the fields when live.</p>
 
 #### `remap_set_entities` {#function-remap-set-entities}
 
@@ -451,7 +467,7 @@ class CONJURE_API script_runtime
     <a href="../../core/types.html#symbol-u32">u32</a> handle,
     <span class="k">const</span> <a href="../../ecs/entity/entity-remap.html">ecs::entity_remap</a> &amp;map);</code></pre></div>
 
-<p><code>serializer.remapEntities</code>: archive-local references become real through <code>map</code>; real references that are targets of <code>map</code> become archive-local (so the same hook serves capture and instantiation).</p>
+<p><code>serializer.remapEntities</code>: archive-local references become real through <code>map</code>; real references that are targets of <code>map</code> become archive-local (so the same hook serves capture and instantiation). The references are the <code>ENTITY</code> fields of the class schema and the marked entity fields it does not describe (all of them while the class is not loaded, as under the <code>null</code> host).</p>
 
 #### `remove_script` {#function-remove-script}
 
@@ -498,7 +514,7 @@ class CONJURE_API script_runtime
 <div class="function-declaration" id="function-serialize-entity-scripts-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../../core/json/document/json-document.html">core::json::document</a>&gt; serialize_entity_scripts(
     <a href="../../ecs/entity/entity.html">ecs::entity</a> entity);</code></pre></div>
 
-<p>{&quot;scripts&quot;:[{&quot;class&quot;,&quot;hash&quot;,&quot;fields&quot;}]} of the entity&#x27;s set (live fields refreshed first), each entry with &quot;started&quot;: <code>true</code> and &quot;created&quot;: <code>true</code> when its <code>STARTED</code> and <code>CREATED</code> flags are set; {&quot;scripts&quot;:[]} for an entity without scripts. <code>ENTITY_NOT_ALIVE</code> through the ecs category.</p>
+<p>{&quot;scripts&quot;:[{&quot;class&quot;,&quot;hash&quot;,&quot;fields&quot;}]} of the entity&#x27;s set (live fields refreshed first), each entry with &quot;started&quot;: <code>true</code> and &quot;created&quot;: <code>true</code> when its <code>STARTED</code> and <code>CREATED</code> flags are set and with &quot;<code>entityFields</code>&quot; (the sorted names) when it has marked entity fields; {&quot;scripts&quot;:[]} for an entity without scripts. <code>ENTITY_NOT_ALIVE</code> through the ecs category.</p>
 
 #### `set_activity_tags` {#function-set-activity-tags}
 
@@ -513,6 +529,14 @@ class CONJURE_API script_runtime
     std::function&lt;std::span&lt;<span class="k">const</span> <a href="collision-event.html">collision_event</a>&gt;()&gt; source);</code></pre></div>
 
 <p>The source <code>scripting.collision_dispatch</code> reads (the engine binds <code>physics_world::contact_events</code>).</p>
+
+#### `set_entity_name` {#function-set-entity-name}
+
+<div class="function-declaration" id="function-set-entity-name-1"><pre><code><span class="k">void</span> set_entity_name(
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> entity,
+    std::string_view name);</code></pre></div>
+
+<p>Names an entity (empty erases). Through the name source when it keeps the attached world&#x27;s names (<code>entity_name_source::assign</code>), otherwise in the runtime&#x27;s table, where the name lives until the entity is destroyed, by any path (an observer of the attached world), or the world is detached. Without a world nothing happens.</p>
 
 #### `set_field` {#function-set-field}
 
@@ -556,6 +580,11 @@ class CONJURE_API script_runtime
 
 <p>Fires after a successful reload (editor refreshes inspectors).</p>
 
+<div class="function-declaration" id="function-void-2"><pre><code><a href="../../core/delegate/delegate-return-args.html">core::delegate</a>&lt;<span class="k">void</span>(
+    <a href="../native-api/conjure-native-api.html">conjure_native_api</a> &amp;table)&gt; on_core_entries_filled =;</code></pre></div>
+
+<p>Runs inside every <code><a href="#function-initialise-1">initialise</a>()</code> once the core entries are filled, with the whole table: the one point where a wrap over every slot (the bindings&#x27; counting thunks and <code>query_end</code> hook) is in place before the handshake and the game assembly load call the table. <code><a href="#function-initialise-1">initialise</a>()</code> refills the core slots each time, so the hook runs again on a runtime initialised again after <code><a href="#function-shutdown-1">shutdown</a>()</code>; a load or a hot reload refills nothing and does not run it. One target: binding another replaces it. A core slot the hook leaves <code>null</code> fails the table validation that follows (the runtime stays <code>DISABLED</code>).</p>
+
 #### `world` {#function-world}
 
 <div class="function-declaration" id="function-world-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../ecs/world/world.html">ecs::world</a> *world() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -566,7 +595,7 @@ class CONJURE_API script_runtime
     <a href="../../core/types.html#symbol-u32">u32</a> handle,
     <a href="../../core/json/writer/json-writer.html">core::json::writer</a> &amp;out);</code></pre></div>
 
-<p><code>serializer.writeJson</code>: the {&quot;scripts&quot;:[...]} object of a set (live fields refreshed first; the <code>serialize_entity_scripts</code> form, &quot;started&quot; and &quot;created&quot; included).</p>
+<p><code>serializer.writeJson</code>: the {&quot;scripts&quot;:[...]} object of a set (live fields refreshed first; the <code>serialize_entity_scripts</code> form, &quot;started&quot;, &quot;created&quot; and &quot;<code>entityFields</code>&quot; included).</p>
 
 ### Private
 
@@ -687,6 +716,12 @@ class CONJURE_API script_runtime
 <div class="function-declaration" id="function-reload-internal-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; reload_internal(
     <span class="k">const</span> std::filesystem::path &amp;assemblyPath);</code></pre></div>
 
+#### `remap_entry_entities` {#function-remap-entry-entities}
+
+<div class="function-declaration" id="function-remap-entry-entities-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> remap_entry_entities(
+    <a href="../script-component/script-entry.html">script_entry</a> &amp;entryValue,
+    <span class="k">const</span> std::function&lt;<a href="../../ecs/entity/entity.html">ecs::entity</a>(ecs::entity)&gt; &amp;remap);</code></pre></div>
+
 #### `replace_set_entries` {#function-replace-set-entries}
 
 <div class="function-declaration" id="function-replace-set-entries-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; replace_set_entries(
@@ -702,8 +737,7 @@ class CONJURE_API script_runtime
 <div class="function-declaration" id="function-stage-reserved-script-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../script-component/script-entry-id.html">script_entry_id</a> stage_reserved_script(
     <a href="../../ecs/entity/entity.html">ecs::entity</a> entity,
     <a href="script-runtime-deferred-reservation.html">deferred_reservation</a> &amp;reservation,
-    <a href="../../core/types.html#symbol-u64">u64</a> classHash,
-    <span class="k">const</span> <a href="../../core/json/value/json-value.html">core::json::value</a> &amp;fields);</code></pre></div>
+    <a href="../script-component/script-entry.html">script_entry</a> entryValue);</code></pre></div>
 
 #### `take_scope_state` {#function-take-scope-state}
 

@@ -5,6 +5,7 @@
 #include "engine_test_support.h"
 
 #include "conjure/core/json/writer.h"
+#include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/core/math.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/types.h"
@@ -36,7 +37,9 @@
     #include "conjure/physics/physics_world.h"
 #endif
 
+#include <algorithm>
 #include <filesystem>
+#include <format>
 #include <initializer_list>
 #include <memory>
 #include <span>
@@ -180,6 +183,77 @@ namespace {
         return stays;
     }
 #endif
+
+    /// <summary>
+    /// One archive entity of a scene file carrying one Game.Sleeper script: a name, a guid and, for a child, the
+    /// archive index of its parent.
+    /// </summary>
+    [[nodiscard]] std::string scripted_archive_entity(std::string_view name, u32 guidIndex, i32 parentIndex) {
+        const u64 sleeperHash = scripting::script_name_hash(SLEEPER);
+        std::string text = std::format(
+          "{{\"components\":{{\"conjure.scene.name\":{{\"value\":\"{}\"}},"
+          "\"conjure.scene.guid\":{{\"value\":\"00000000-0000-4000-8000-{:012x}\"}},"
+          "\"conjure.scripting.script_component\":{{\"scripts\":[{{\"class\":\"{}\",\"hash\":{},\"fields\":{{}}}}]}}",
+          name,
+          guidIndex,
+          SLEEPER,
+          sleeperHash
+        );
+        if (parentIndex >= 0) {
+            text += std::format(",\"conjure.scene.parent\":{{\"value\":{},\"siblingIndex\":0}}", parentIndex);
+        }
+        return text + "}}";
+    }
+
+    /// <summary>
+    /// A scene file with a scripted root and a scripted child, both named after 'prefix' (guids from 'guidBase').
+    /// </summary>
+    [[nodiscard]] std::string scripted_scene_text(std::string_view prefix, u32 guidBase) {
+        const std::string root = std::string(prefix) + "Root";
+        const std::string child = std::string(prefix) + "Child";
+        return std::format(
+          "{{\"format\":\"conjure.scene\",\"version\":1,\"name\":\"{}\",\"settings\":{{}},"
+          "\"roots\":[\"00000000-0000-4000-8000-{:012x}\"],\"archive\":{{\"entities\":[{},{}]}}}}",
+          prefix,
+          guidBase,
+          scripted_archive_entity(root, guidBase, -1),
+          scripted_archive_entity(child, guidBase + 1, 0)
+        );
+    }
+
+    /// <summary>
+    /// The managed slots of the live Sleeper instances of a loaded scene's entities (root, then child).
+    /// </summary>
+    [[nodiscard]] std::vector<i32> live_slots_of(
+      scripting::script_runtime &runtime,
+      const scene::scene &active,
+      std::string_view prefix
+    ) {
+        std::vector<i32> slots = {};
+        for (const std::string_view suffix : {std::string_view("Root"), std::string_view("Child")}) {
+            std::vector<ecs::entity> found = {};
+            active.find_by_name(core::string_id(std::string(prefix) + std::string(suffix)), found);
+            REQUIRE(found.size() == 1);
+            const std::vector<scripting::script_entry_id> ids = runtime.scripts_of(found[0]);
+            REQUIRE(ids.size() == 1);
+            const scripting::script_entry *entry = runtime.entry(ids[0]);
+            REQUIRE(entry != nullptr);
+            REQUIRE(entry->is_live());
+            slots.push_back(entry->managedSlot);
+        }
+        return slots;
+    }
+
+    /// <summary>
+    /// How many destroy records of the null host name the slot.
+    /// </summary>
+    [[nodiscard]] usize destroys_of(const scripting::null_script_host &host, i32 slot) {
+        using destroy_record = scripting::null_host_recorder::destroy_record;
+        const std::vector<destroy_record> &destroys = host.recorder().destroys();
+        return static_cast<usize>(std::count_if(destroys.begin(), destroys.end(), [slot](const destroy_record &record) {
+            return record.slot == slot && record.callOnDestroy;
+        }));
+    }
 
     /// <summary>
     /// The descriptor conjure_runtime would build for the arguments, over a base that picks the null script
@@ -516,6 +590,141 @@ TEST_SUITE("engine/scripting_subsystem") {
         runtime->set_mode(scripting::script_mode::EDIT);
         CONJURE_REQUIRE_OK(active.set_enabled(entity.value(), true));
         CHECK(saved_scene(active) == before);
+        app.shutdown();
+    }
+
+    TEST_CASE("regression - code sweep W5-FEATURE-TEST-G an additive unload destroys only that scene's scripts") {
+        application app(engine_test::make_desc(null_host_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        scripting::script_runtime *runtime = app.context().scripting;
+        REQUIRE(runtime != nullptr);
+        REQUIRE(runtime->mode() == scripting::script_mode::PLAY);
+        scripting::null_script_host &host = null_host_of(*runtime);
+        host.add_fake_class(sleeper_class());
+        CONJURE_REQUIRE_OK(runtime->load_game_assembly({}));
+
+        scene::scene_manager &scenes = *app.context().scenes;
+        core::vfs::memory_file_system files = {};
+        CONJURE_REQUIRE_OK(files.write_text_file("scenes/kept.scene.json", scripted_scene_text("Kept", 10)));
+        CONJURE_REQUIRE_OK(files.write_text_file("scenes/dropped.scene.json", scripted_scene_text("Dropped", 20)));
+        const core::result<scene::scene_id> kept =
+          scenes.load_file(files, "scenes/kept.scene.json", scene::load_mode::ADDITIVE);
+        CONJURE_REQUIRE_OK(kept);
+        const core::result<scene::scene_id> dropped =
+          scenes.load_file(files, "scenes/dropped.scene.json", scene::load_mode::ADDITIVE);
+        CONJURE_REQUIRE_OK(dropped);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        const std::vector<i32> keptSlots = live_slots_of(*runtime, scenes.active(), "Kept");
+        const std::vector<i32> droppedSlots = live_slots_of(*runtime, scenes.active(), "Dropped");
+        host.reset_recorder();
+
+        // OnDestroy must see its entity alive (R29), whichever path destroys the instance.
+        ecs::world &world = *app.context().world;
+        usize deadInOnDestroy = 0;
+        host.set_destroy_hook([&](i32 slot) {
+            if (!world.is_alive(ecs::entity::from_u64(host.slot_entity(slot)))) {
+                ++deadInOnDestroy;
+            }
+        });
+
+        SUBCASE("the other scene's instances survive and keep ticking; each unloaded one gets OnDestroy once") {
+            CONJURE_REQUIRE_OK(scenes.unload(dropped.value()));
+            for (const i32 slot : droppedSlots) {
+                CAPTURE(slot);
+                CHECK(destroys_of(host, slot) == 1);
+            }
+            for (const i32 slot : keptSlots) {
+                CAPTURE(slot);
+                CHECK(destroys_of(host, slot) == 0);
+                CHECK(host.is_slot_live(slot));
+            }
+            const u32 updatesBefore = host.slot_phase_count(keptSlots[0], scripting::script_phase::UPDATE);
+            CONJURE_REQUIRE_OK(app.step_frame());
+            CONJURE_REQUIRE_OK(app.step_frame());
+            for (const i32 slot : keptSlots) {
+                CAPTURE(slot);
+                CHECK(host.slot_phase_count(slot, scripting::script_phase::UPDATE) == updatesBefore + 2);
+            }
+            // The scene's entities are gone and no second OnDestroy followed at a later flush.
+            CHECK(host.recorder().destroys().size() == droppedSlots.size());
+            CHECK(live_slots_of(*runtime, scenes.active(), "Kept") == keptSlots);
+        }
+        SUBCASE("unloading the last scene destroys every instance") {
+            CONJURE_REQUIRE_OK(scenes.unload(dropped.value()));
+            CONJURE_REQUIRE_OK(scenes.unload(kept.value()));
+            for (const i32 slot : keptSlots) {
+                CAPTURE(slot);
+                CHECK(destroys_of(host, slot) == 1);
+            }
+            CHECK(host.live_slot_count() == 0);
+        }
+        SUBCASE("an entity of no scene record keeps its instance when the last record unloads") {
+            // Entities scripts spawn at run time and an unsaved scene's authored entities belong to no record
+            // (SCENE_ID_AUTHORED): the last record's unload must leave their instances running.
+            const core::result<ecs::entity> spawned = scenes.active().create_entity(core::string_id("Spawned"));
+            CONJURE_REQUIRE_OK(spawned);
+            const scripting::script_entry_id spawnedId = add_fake_script(*runtime, spawned.value(), SLEEPER);
+            CONJURE_REQUIRE_OK(app.step_frame());
+            const scripting::script_entry *spawnedEntry = runtime->entry(spawnedId);
+            REQUIRE(spawnedEntry != nullptr);
+            REQUIRE(spawnedEntry->is_live());
+            const i32 spawnedSlot = spawnedEntry->managedSlot;
+            host.reset_recorder();
+            CONJURE_REQUIRE_OK(scenes.unload(dropped.value()));
+            CONJURE_REQUIRE_OK(scenes.unload(kept.value()));
+            CHECK(scenes.loaded_scenes().empty());
+            for (const i32 slot : keptSlots) {
+                CAPTURE(slot);
+                CHECK(destroys_of(host, slot) == 1);
+            }
+            CHECK(destroys_of(host, spawnedSlot) == 0);
+            CHECK(host.is_slot_live(spawnedSlot));
+            const u32 updatesBefore = host.slot_phase_count(spawnedSlot, scripting::script_phase::UPDATE);
+            CONJURE_REQUIRE_OK(app.step_frame());
+            CHECK(host.slot_phase_count(spawnedSlot, scripting::script_phase::UPDATE) == updatesBefore + 1);
+            // unload_all's final pass over the remaining entities still ends it, once.
+            scenes.unload_all();
+            CHECK(destroys_of(host, spawnedSlot) == 1);
+            CHECK(host.live_slot_count() == 0);
+        }
+        SUBCASE("an instance spawned under the last scene's root goes with that scene") {
+            std::vector<ecs::entity> roots = {};
+            scenes.active().find_by_name(core::string_id("KeptRoot"), roots);
+            REQUIRE(roots.size() == 1);
+            const core::result<ecs::entity> spawned =
+              scenes.active().create_entity(core::string_id("SpawnedChild"), roots[0]);
+            CONJURE_REQUIRE_OK(spawned);
+            const scripting::script_entry_id spawnedId = add_fake_script(*runtime, spawned.value(), SLEEPER);
+            CONJURE_REQUIRE_OK(app.step_frame());
+            const scripting::script_entry *spawnedEntry = runtime->entry(spawnedId);
+            REQUIRE(spawnedEntry != nullptr);
+            REQUIRE(spawnedEntry->is_live());
+            const i32 spawnedSlot = spawnedEntry->managedSlot;
+            CONJURE_REQUIRE_OK(scenes.unload(dropped.value()));
+            CHECK(host.is_slot_live(spawnedSlot));
+            CONJURE_REQUIRE_OK(scenes.unload(kept.value()));
+            CHECK(destroys_of(host, spawnedSlot) == 1);
+            CHECK(host.live_slot_count() == 0);
+        }
+        SUBCASE("unload_all destroys every instance once") {
+            scenes.unload_all();
+            for (const i32 slot : droppedSlots) {
+                CAPTURE(slot);
+                CHECK(destroys_of(host, slot) == 1);
+            }
+            for (const i32 slot : keptSlots) {
+                CAPTURE(slot);
+                CHECK(destroys_of(host, slot) == 1);
+            }
+            CHECK(host.live_slot_count() == 0);
+        }
+        SUBCASE("leaving play still destroys every instance") {
+            runtime->set_mode(scripting::script_mode::EDIT);
+            CHECK(host.recorder().destroys().size() == keptSlots.size() + droppedSlots.size());
+            CHECK(host.live_slot_count() == 0);
+        }
+        CHECK(deadInOnDestroy == 0);
+        host.set_destroy_hook({});
         app.shutdown();
     }
 

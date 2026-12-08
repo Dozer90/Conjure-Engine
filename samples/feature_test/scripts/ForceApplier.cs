@@ -7,19 +7,29 @@ namespace Game;
 
 /// <summary>
 /// On BouncySphere, a dynamic sphere: drives the rigid-body entries. Frame 1 checks the body and the world gravity
-/// (and writes a gravity and back in the same update, before any fixed step uses it); frame 2 writes both velocities
-/// and reads them back; frame 3 applies an upward impulse, checked on frame 5; frame 10 an impulse off the centre and
-/// frame 20 a torque impulse, each checked two frames later as a change of the angular velocity; frame 30 wakes the
-/// body, checked awake on frame 31. Frame 2 also provokes the refusal of a force on the static Ground.
+/// and writes a new gravity, which takes effect at the next fixed step (Physics.Gravity): frame 2 reads it back and
+/// writes the original again, and frame 3 checks both reads. Frame 2 also writes both velocities and reads them back;
+/// frame 3 applies an upward impulse, checked on frame 5; frame 10 an impulse off the centre and frame 20 a torque
+/// impulse, each checked two frames later as a change of the angular velocity; frame 30 wakes the body, checked awake
+/// on frame 31. Frame 2 also provokes the refusal of a force on the static Ground.
 /// </summary>
 public sealed class ForceApplier : FeatureScript
 {
     private const string GroundName = "Ground";
     private const float ImpulseSpeed = 6.0f;
+    private static readonly Vector3 WrittenGravity = new Vector3(0.0f, -5.0f, 0.0f);
 
     [SerializeField]
     [HideInInspector]
     private Vector3 _before;
+
+    [SerializeField]
+    [HideInInspector]
+    private Vector3 _gravityBefore;
+
+    [SerializeField]
+    [HideInInspector]
+    private Vector3 _gravityWritten;
 
     protected override void Tick(int frame, float deltaTime)
     {
@@ -28,8 +38,12 @@ public sealed class ForceApplier : FeatureScript
         {
             case 1:
                 ReportSetup(body);
+                _gravityBefore = Physics.Gravity;
+                Physics.Gravity = WrittenGravity;
                 break;
             case 2:
+                _gravityWritten = Physics.Gravity;
+                Physics.Gravity = _gravityBefore;
                 // A body exists once a fixed step ran; until then a refused request is dropped, not refused.
                 Entity ground = Entity.Find(GroundName);
                 FeatureCheck.Run("ForceApplier.static_refuses_force", () => FeatureCheck.All(
@@ -48,6 +62,7 @@ public sealed class ForceApplier : FeatureScript
                 });
                 break;
             case 3:
+                ReportGravityRoundTrip(_gravityBefore, _gravityWritten);
                 _before = body.LinearVelocity;
                 body.AddForce(new Vector3(0.0f, ImpulseSpeed * Mass(body), 0.0f), ForceMode.Impulse);
                 break;
@@ -106,17 +121,16 @@ public sealed class ForceApplier : FeatureScript
                 FeatureCheck.That(gravity.Y < 0.0f, "gravity " + FeatureCheck.Text(gravity) + " does not point down"),
                 FeatureCheck.Near("horizontal gravity", new Vector3(gravity.X, 0.0f, gravity.Z), Vector3.Zero, 1e-6f));
         });
-        FeatureCheck.Run("ForceApplier.gravity_round_trip", () =>
-        {
-            Vector3 original = Physics.Gravity;
-            Vector3 written = new Vector3(0.0f, -5.0f, 0.0f);
-            Physics.Gravity = written;
-            Vector3 read = Physics.Gravity;
-            Physics.Gravity = original;
-            return FeatureCheck.All(
-                FeatureCheck.Near("gravity read back", read, written, 1e-6f),
-                FeatureCheck.Near("gravity restored", Physics.Gravity, original, 1e-6f));
-        });
+    }
+
+    /// <summary>
+    /// Reports the gravity written on frame 1 as read back on frame 2 and the original as read back now.
+    /// </summary>
+    private static void ReportGravityRoundTrip(Vector3 original, Vector3 readBack)
+    {
+        FeatureCheck.Run("ForceApplier.gravity_round_trip", () => FeatureCheck.All(
+            FeatureCheck.Near("gravity read back after a fixed step", readBack, WrittenGravity, 1e-6f),
+            FeatureCheck.Near("gravity restored after a fixed step", Physics.Gravity, original, 1e-6f)));
     }
 
     /// <summary>

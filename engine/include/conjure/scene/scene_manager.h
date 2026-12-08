@@ -266,14 +266,30 @@ namespace conjure::scene {
             /// </summary>
             [[nodiscard]] bool is_load_pending(const assets::asset_id &id) const noexcept;
 
+            /// <summary>
+            /// For an on_before_unload handler: whether the unload it is told about leaves no entity alive. True for
+            /// SCENE_ID_AUTHORED (unload_all's final pass, whose clear() follows) and when the subtrees of 'roots'
+            /// are every entity of the world. The whole world is counted, not the loaded scene records, so entities
+            /// that belong to no record keep it false: an unsaved editor scene's authored entities, the roots
+            /// scripts spawn at run time. 'unloading' is cleared, then receives the subtrees of 'roots' depth first
+            /// (left empty for SCENE_ID_AUTHORED, where every entity goes). Scripting decides with it which script
+            /// instances an unload destroys and when the script asset holds end, so both follow one rule.
+            /// </summary>
+            [[nodiscard]] bool unload_leaves_nothing_alive(
+              scene_id id,
+              std::span<const ecs::entity> roots,
+              std::vector<ecs::entity> &unloading
+            ) const;
+
             /*---------------------------------------------------------------*/
             // Events (main thread)
 
             /// <summary>
-            /// Fires before a scene's entities die with the roots about to be destroyed (scripting runs
-            /// destroy_all here, R29); unload_all fires it once more with SCENE_ID_AUTHORED and the remaining
-            /// roots when any entity is left. Handlers may load scenes; one loaded during unload_all is
-            /// cleared and retired with the rest.
+            /// Fires before a scene's entities die with the roots about to be destroyed (scripting destroys the
+            /// script instances of the unloading entities here, all of them when nothing else survives, R29);
+            /// unload_all fires it once more with SCENE_ID_AUTHORED and the remaining roots when any entity is left.
+            /// unload_leaves_nothing_alive tells a handler whether any entity survives. Handlers may load scenes;
+            /// one loaded during unload_all is cleared and retired with the rest.
             /// </summary>
             [[nodiscard]] core::event<scene_id, std::span<const ecs::entity>> &on_before_unload() noexcept {
                 return mOnBeforeUnload;

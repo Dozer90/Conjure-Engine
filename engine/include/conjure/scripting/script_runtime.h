@@ -84,6 +84,49 @@ namespace conjure::scripting {
     };
 
     /// <summary>
+    /// Where the entity names of the core entity_* entries live when the engine keeps them elsewhere: the
+    /// bindings install one over the active scene's name component, so the scene is the one source of truth and
+    /// this module needs no scene code. script_runtime::set_entity_name_source installs it; while
+    /// keeps_names_of answers true for the runtime's world, the runtime's own name table is neither read nor
+    /// written. Every call runs on the main thread.
+    /// </summary>
+    class CONJURE_API entity_name_source {
+        public:
+            entity_name_source();
+            virtual ~entity_name_source();
+
+            entity_name_source(const entity_name_source &) = delete;
+            entity_name_source &operator=(const entity_name_source &) = delete;
+            entity_name_source(entity_name_source &&) = delete;
+            entity_name_source &operator=(entity_name_source &&) = delete;
+
+        public:
+            /// <summary>
+            /// True while this source keeps the names of the entities of 'world'; false makes the runtime fall back
+            /// to its own table (for example once the source's owner has shut down).
+            /// </summary>
+            [[nodiscard]] virtual bool keeps_names_of(const ecs::world &world) const noexcept = 0;
+
+            /// <summary>
+            /// The name of a live entity, "" when it has none or is not alive. The view stays valid for the
+            /// lifetime of the process.
+            /// </summary>
+            [[nodiscard]] virtual std::string_view name_of(ecs::entity entity) const noexcept = 0;
+
+            /// <summary>
+            /// A live entity carrying the name (which one when several do is the source's documented order), or
+            /// NULL_ENTITY; NULL_ENTITY for "".
+            /// </summary>
+            [[nodiscard]] virtual ecs::entity find(std::string_view name) = 0;
+
+            /// <summary>
+            /// Names an entity ("" clears the name): a live one, or one the runtime reserved in an open query scope
+            /// (is_deferred_reserved), whose name is recorded behind its create. Anything else is ignored.
+            /// </summary>
+            virtual void assign(ecs::entity entity, std::string_view name) = 0;
+    };
+
+    /// <summary>
     /// Snapshot of the runtime's size for diagnostics and tests.
     /// </summary>
     struct script_runtime_stats {
@@ -206,6 +249,7 @@ namespace conjure::scripting {
             std::vector<faulted_slot> mFaultedBeforeMapped = {};            // faults inside create_instances
             std::vector<conjure_collision_record> mCollisionRecords = {};   // dispatch_collision_events' batch
             std::unordered_map<ecs::entity, std::string> mEntityNames = {};
+            entity_name_source *mNameSource = nullptr;      // non-owning; set_entity_name_source
             std::function<std::span<const collision_event>()> mCollisionSource = {};
             conjure_managed_memory mManagedMemoryBaseline = {};   // the previous sample_managed_memory counters
             bool mHasManagedMemoryBaseline = false;
@@ -226,7 +270,9 @@ namespace conjure::scripting {
             // Lifetime
 
             /// <summary>
-            /// Bindings must have filled native_api() before this call; the core entries are filled here.
+            /// Bindings must have filled native_api() before this call; the core entries are filled here, and then
+            /// on_core_entries_filled runs over the complete table, before the table is validated, before the host's
+            /// handshake and before any game assembly loads (so a wrap it installs sees every call the load makes).
             /// Initialises the host and loads config.gameAssemblyPath when set. A host start or table
             /// validation failure leaves the runtime DISABLED: entries keep their JSON with INVALID_SLOT and
             /// every phase is a no-op. A failure to load config.gameAssemblyPath is returned
@@ -370,6 +416,19 @@ namespace conjure::scripting {
             /// </summary>
             void destroy_all(bool callOnDestroy);
 
+            /// <summary>
+            /// destroy_all for the scripts of the given entities only (a scene about to unload while others stay):
+            /// the live instances of every listed entity that is alive in the attached world are destroyed in one
+            /// managed call (when asked, OnDisable for an active one, then OnDestroy, the entities still alive),
+            /// their pending creates and recorded activity changes are dropped, and their entries keep their JSON
+            /// with INVALID_SLOT and lose their CREATED, STARTED, FAULTED and INACTIVE flags. The entities stay
+            /// alive (the caller destroys them), and the instances, pending creates and recorded changes of every
+            /// other entity are untouched, as are the instances already detached for a deferred OnDestroy and the
+            /// destroys Entity.Destroy queued. Dead, unscripted and repeated entities are ignored; an empty span does
+            /// nothing.
+            /// </summary>
+            void destroy_entities(std::span<const ecs::entity> entities, bool callOnDestroy);
+
             /*---------------------------------------------------------------*/
             // Scripts of an entity (3.3, 3.4, 3.6)
 
@@ -388,12 +447,15 @@ namespace conjure::scripting {
             /// staged entries are appended to its set instead and the id goes stale; entries that would take that
             /// set past MAX_SCRIPTS_PER_ENTITY are dropped at the flush with a WARN. On a reserved id the result
             /// is invalid only when the staged set already holds MAX_SCRIPTS_PER_ENTITY scripts or the registry
-            /// has no script_component type.
+            /// has no script_component type. 'entityFields' names the top-level fields that hold entity references
+            /// (script_entry::entityFields; stored sorted, without repeats and without empty names), so the entry's
+            /// references survive save and load while the class's metadata is not loaded.
             /// </summary>
             [[nodiscard]] script_entry_id add_script(
               ecs::entity entity,
               u64 classHash,
-              const core::json::value &fields
+              const core::json::value &fields,
+              std::span<const std::string> entityFields = {}
             );
 
             /// <summary>
@@ -421,7 +483,8 @@ namespace conjure::scripting {
 
             /// <summary>
             /// {"scripts":[{"class","hash","fields"}]} of the entity's set (live fields refreshed first), each
-            /// entry with "started": true and "created": true when its STARTED and CREATED flags are set;
+            /// entry with "started": true and "created": true when its STARTED and CREATED flags are set and with
+            /// "entityFields" (the sorted names) when it has marked entity fields;
             /// {"scripts":[]} for an entity without scripts. ENTITY_NOT_ALIVE through the ecs category.
             /// </summary>
             [[nodiscard]] core::result<core::json::document> serialize_entity_scripts(ecs::entity entity);
@@ -432,7 +495,9 @@ namespace conjure::scripting {
             /// OnCreate, one with "started" without OnStart; without them (older JSON) both run. A live instance
             /// that such a "created" entry of its class brings back goes without OnDisable and OnDestroy, as on a
             /// hot reload; every other live instance gets them (OnDisable when active). The activity changes still
-            /// pending take effect first, on the live instances. INVALID_ARGUMENT for malformed JSON.
+            /// pending take effect first, on the live instances. INVALID_ARGUMENT for malformed JSON, among it an
+            /// "entityFields" that is present but not an array of non-empty strings (null included; an empty array
+            /// marks nothing and is not written back).
             /// </summary>
             [[nodiscard]] core::result<void> deserialize_entity_scripts(
               ecs::entity entity,
@@ -441,7 +506,8 @@ namespace conjure::scripting {
 
             /// <summary>
             /// Rewrites every ENTITY field (and LIST of ENTITY) of the entity's scripts through 'remap' using
-            /// the class schema and re-applies the fields when live.
+            /// the class schema, and every marked entity field the schema does not describe (all of them while the
+            /// class is not loaded), then re-applies the fields when live.
             /// </summary>
             void remap_entity_fields(ecs::entity entity, const std::function<ecs::entity(ecs::entity)> &remap);
 
@@ -501,27 +567,47 @@ namespace conjure::scripting {
             }
 
             /*---------------------------------------------------------------*/
-            // Entity names of the core entity_* entries (the scene's name component is owned by the bindings,
-            // which keep both in step; this table lets Entity.Create(name) / Entity.Find(name) work with ecs alone)
+            // Entity names of the core entity_* entries: the installed entity_name_source while it keeps the names
+            // of the attached world (the bindings install the active scene's), otherwise the runtime's own table,
+            // which lets Entity.Create(name) / Entity.Find(name) work with ecs alone
 
             /// <summary>
-            /// Remembers a display name for an entity (empty erases). The name lives until the entity is
-            /// destroyed, by any path (an observer of the attached world), or the world is detached.
+            /// The source the name calls below go to while its keeps_names_of answers true for the attached world
+            /// (non-owning; nullptr, the default, uninstalls it). The caller keeps it alive while it is installed.
+            /// </summary>
+            void set_entity_name_source(entity_name_source *source) noexcept;
+
+            /// <summary>
+            /// The installed name source, or nullptr.
+            /// </summary>
+            [[nodiscard]] entity_name_source *name_source() const noexcept {
+                return mNameSource;
+            }
+
+            /// <summary>
+            /// Names an entity (empty erases). Through the name source when it keeps the attached world's names
+            /// (entity_name_source::assign), otherwise in the runtime's table, where the name lives until the entity
+            /// is destroyed, by any path (an observer of the attached world), or the world is detached. Without a
+            /// world nothing happens.
             /// </summary>
             void set_entity_name(ecs::entity entity, std::string_view name);
 
             /// <summary>
-            /// The remembered name of a live entity, or "".
+            /// The name of a live entity, or "": from the name source when it keeps the attached world's names,
+            /// otherwise from the runtime's table.
             /// </summary>
             [[nodiscard]] std::string_view entity_name(ecs::entity entity) const noexcept;
 
             /// <summary>
-            /// The first live entity remembered under 'name', or NULL_ENTITY.
+            /// A live entity named 'name', or NULL_ENTITY ("" finds nothing): the name source's find when it keeps
+            /// the attached world's names, otherwise the first live entity of the runtime's table (in no
+            /// particular order).
             /// </summary>
-            [[nodiscard]] ecs::entity find_entity_by_name(std::string_view name) const noexcept;
+            [[nodiscard]] ecs::entity find_entity_by_name(std::string_view name) const;
 
             /// <summary>
-            /// Entities with a remembered name (diagnostics and tests).
+            /// Entities with a name in the runtime's own table (diagnostics and tests); names kept by the name
+            /// source are not counted.
             /// </summary>
             [[nodiscard]] usize entity_name_count() const noexcept {
                 return mEntityNames.size();
@@ -735,6 +821,16 @@ namespace conjure::scripting {
             core::delegate<void()> on_reloaded = {};
 
             /// <summary>
+            /// Runs inside every initialise() once the core entries are filled, with the whole table: the one point
+            /// where a wrap over every slot (the bindings' counting thunks and query_end hook) is in place before
+            /// the handshake and the game assembly load call the table. initialise() refills the core slots each
+            /// time, so the hook runs again on a runtime initialised again after shutdown(); a load or a hot reload
+            /// refills nothing and does not run it. One target: binding another replaces it. A core slot the hook
+            /// leaves null fails the table validation that follows (the runtime stays DISABLED).
+            /// </summary>
+            core::delegate<void(conjure_native_api &table)> on_core_entries_filled = {};
+
+            /// <summary>
             /// The single live runtime of the process, or nullptr.
             /// </summary>
             [[nodiscard]] static script_runtime *active() noexcept;
@@ -760,22 +856,24 @@ namespace conjure::scripting {
 
             /// <summary>
             /// serializer.writeJson: the {"scripts":[...]} object of a set (live fields refreshed first; the
-            /// serialize_entity_scripts form, "started" and "created" included).
+            /// serialize_entity_scripts form, "started", "created" and "entityFields" included).
             /// </summary>
             void write_set_json(u32 handle, core::json::writer &out);
 
             /// <summary>
             /// serializer.readJson: replaces the entries of a set from the {"scripts":[...]} object ("started"
-            /// and "created" restore their flags, and live instances are destroyed, as in
-            /// deserialize_entity_scripts); creates the set when 'handle' is INVALID_SET_HANDLE and returns the
-            /// handle to store.
+            /// and "created" restore their flags, "entityFields" the marked fields, and live instances are destroyed,
+            /// as in deserialize_entity_scripts); creates the set when 'handle' is INVALID_SET_HANDLE and returns the
+            /// handle to store. INVALID_ARGUMENT, the set untouched, for malformed JSON, among it an "entityFields"
+            /// that is present but not an array of non-empty strings (null included; an empty array marks nothing).
             /// </summary>
             [[nodiscard]] core::result<u32> read_set_json(u32 handle, const core::json::value &in);
 
             /// <summary>
             /// serializer.remapEntities: archive-local references become real through 'map'; real references
             /// that are targets of 'map' become archive-local (so the same hook serves capture and
-            /// instantiation).
+            /// instantiation). The references are the ENTITY fields of the class schema and the marked entity
+            /// fields it does not describe (all of them while the class is not loaded, as under the null host).
             /// </summary>
             void remap_set_entities(u32 handle, const ecs::entity_remap &map);
 
@@ -819,8 +917,11 @@ namespace conjure::scripting {
             [[nodiscard]] script_entry_id stage_reserved_script(
               ecs::entity entity,
               deferred_reservation &reservation,
-              u64 classHash,
-              const core::json::value &fields
+              script_entry entryValue
+            );
+            [[nodiscard]] bool remap_entry_entities(
+              script_entry &entryValue,
+              const std::function<ecs::entity(ecs::entity)> &remap
             );
             void warn_missing_class_once(u64 classHash);
             void log_faulted(i32 slot, script_callback callback, const script_entry &entryValue) const;

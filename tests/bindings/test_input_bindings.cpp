@@ -17,7 +17,8 @@
 #include <string>
 
 // input_* (docs/design/15_bindings.md 10, R56, R57): injection is visible in the next snapshot, cursor mode and
-// clipboard round-trip on the null window, gamepad names follow the connection state.
+// clipboard round-trip on the null window (an empty clipboard reads as ""), gamepad names follow the connection
+// state.
 
 using namespace conjure;
 using namespace conjure::bindings;
@@ -136,8 +137,6 @@ TEST_SUITE("bindings/input_bindings") {
         bare_fixture fixture = {};
         conjure_native_api &api = fixture.api();
         std::array<char, 64> buffer = {};
-        // Nothing copied yet.
-        CHECK(api.input_clipboard_get(buffer.data(), 64) == to_status(bindings_error::NOT_FOUND));
         const utf8_argument text = utf8("copied text");
         CHECK(api.input_clipboard_set(text.data, text.length) == 0);
         const std::string back = read_string([&](char *out, int32_t capacity) {
@@ -149,6 +148,47 @@ TEST_SUITE("bindings/input_bindings") {
         CHECK(api.input_clipboard_get(nullptr, 0) == 0);
         CHECK(api.input_clipboard_set(nullptr, 3) == to_status(bindings_error::INVALID_ARGUMENT));
         CHECK(api.input_clipboard_get(buffer.data(), -1) == to_status(bindings_error::INVALID_ARGUMENT));
+    }
+
+    TEST_CASE("regression - code sweep W5-FEATURE-TEST-G an empty clipboard reads as zero bytes, not NOT_FOUND") {
+        bare_fixture fixture = {};
+        conjure_native_api &api = fixture.api();
+        REQUIRE_FALSE(fixture.window->clipboard_text().has_value());       // the null window: nothing copied yet
+        clear_last_error();
+
+        SUBCASE("a length query answers 0 and records no failure") {
+            CHECK(api.input_clipboard_get(nullptr, 0) == 0);
+            CHECK(last_error_code() == bindings_error::NONE);
+            CHECK(last_error_message().empty());
+        }
+        SUBCASE("a read into a buffer answers 0 and writes nothing") {
+            std::array<char, 8> buffer = {'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x'};
+            CHECK(api.input_clipboard_get(buffer.data(), 8) == 0);
+            CHECK(buffer == std::array<char, 8>{'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x'});
+            CHECK(last_error_code() == bindings_error::NONE);
+        }
+        SUBCASE("a negative capacity is still INVALID_ARGUMENT") {
+            std::array<char, 8> buffer = {};
+            CHECK(api.input_clipboard_get(buffer.data(), -1) == to_status(bindings_error::INVALID_ARGUMENT));
+        }
+        SUBCASE("text copied afterwards reads back") {
+            const utf8_argument text = utf8("after");
+            REQUIRE(api.input_clipboard_set(text.data, text.length) == 0);
+            const std::string back = read_string([&](char *out, int32_t capacity) {
+                return api.input_clipboard_get(out, capacity);
+            });
+            CHECK(back == "after");
+        }
+    }
+
+    TEST_CASE("input - without a window the clipboard read fails NOT_SUPPORTED") {
+        bare_fixture_options options = {};
+        options.window = false;
+        bare_fixture fixture(options);
+        conjure_native_api &api = fixture.api();
+        std::array<char, 8> buffer = {};
+        CHECK(api.input_clipboard_get(buffer.data(), 8) == to_status(bindings_error::NOT_SUPPORTED));
+        CHECK(api.input_clipboard_get(nullptr, 0) == to_status(bindings_error::NOT_SUPPORTED));
     }
 
     TEST_CASE("input - without a window and input the group is stubbed") {

@@ -33,6 +33,9 @@
 // behind the create (17_demo_games.md P2), while entity_is_alive, component_has and component_get answer for
 // it as for a dead entity until the flush. The root of a deferred prefab instantiation takes the same requests;
 // entity_destroy on it is recorded too and the flush cancels the whole instantiation.
+// entity_create's name, entity_get_name and entity_find_by_name go through script_runtime's name calls: the
+// entity_name_source the bindings install over the active scene when they fill the table, the runtime's own table
+// without them.
 
 using namespace conjure;
 using namespace conjure::scripting;

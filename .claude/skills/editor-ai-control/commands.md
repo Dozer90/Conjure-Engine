@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `987c4f116f395096`
+- schemaHash: `e70fa6359ed6896d`
 - commands: 123
 
 ## `asset.create_folder`
@@ -1477,8 +1477,11 @@ Result:
 Flags: `mutates`, `requires_scene`, `async`, `sync_in_batch`
 
 Instantiates a prefab (uuid or path) count times under a parent, with an optional root name, transform and root
-guids. Asynchronous: it answers once the prefab is loaded (at once when it is resident or inside editor.batch), with
-STALE_STATE when the scene, the play state, the parent or a requested guid changed meanwhile.
+guids (one per instance). With guids, every other entity of an instance, nested instances included, gets a guid
+derived from its root's guid (a v8 uuid), so replaying the same commands gives the same member guids; without them
+the members get fresh random guids. Asynchronous: it answers once the prefab is loaded (at once when it is resident
+or inside editor.batch), with STALE_STATE when the scene, the play state, the parent or a requested guid changed
+meanwhile.
 
 Arguments:
 
@@ -2021,7 +2024,10 @@ Result:
 
 Flags: `mutates`, `requires_scene`
 
-Attaches a script class to an entity with optional initial fields (sugar over the script component).
+Attaches a script class to an entity with optional initial fields (sugar over the script component). entityRefs name
+the entity fields by guid: each pointer of fields ('/\<field>' or '/\<field>/\<index>') becomes the packed id of the
+entity carrying the guid when the command runs (null: the null entity), and the field is saved and loaded as an
+entity reference even without the class's metadata; every element of an array field it marks needs an entry.
 
 Arguments:
 
@@ -2030,6 +2036,9 @@ Arguments:
 | `entity` | `string` | yes | guid or hierarchy path |
 | `className` | `string` | yes | |
 | `fields` | `map<string,any>` | no | |
+| `entityRefs` | `array<object>` | no | |
+| `entityRefs[].pointer` | `string` | yes | |
+| `entityRefs[].guid` | `string \| null` | yes | |
 
 Result:
 

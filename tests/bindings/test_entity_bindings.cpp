@@ -7,8 +7,10 @@
 #include "conjure/bindings/marshal.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/string_id.h"
+#include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
+#include "conjure/scene/scene_manager.h"
 #include "conjure/scripting/script_class_registry.h"
 #include "conjure/scripting/script_runtime.h"
 
@@ -25,7 +27,136 @@ using namespace conjure::bindings;
 using namespace conjure::testing;
 using namespace bindings_test;
 
+namespace {
+
+    constexpr std::string_view AUTHORED_SCENE_PATH = "scenes/named.scene.json";
+
+    /// <summary>
+    /// One archive entity of a scene file: a name, a guid and, for a child, the archive index of its parent.
+    /// </summary>
+    [[nodiscard]] std::string archive_entity(std::string_view name, u64 guidIndex, i32 parentIndex) {
+        std::string components = "\"conjure.scene.name\":{\"value\":\"" + std::string(name) + "\"},"
+          + "\"conjure.scene.guid\":{\"value\":\"" + test_uuid(guidIndex).to_string() + "\"}";
+        if (parentIndex >= 0) {
+            components += ",\"conjure.scene.parent\":{\"value\":" + std::to_string(parentIndex)
+              + ",\"siblingIndex\":0}";
+        }
+        return "{\"components\":{" + components + "}}";
+    }
+
+    /// <summary>
+    /// A scene file with the roots Sun (and its child Moonlet) and two roots both named Twin, as an editor saves
+    /// it: the names exist only as authored scene::name components.
+    /// </summary>
+    [[nodiscard]] std::string authored_scene_text() {
+        const std::string roots = "\"" + test_uuid(901).to_string() + "\",\"" + test_uuid(903).to_string()
+          + "\",\"" + test_uuid(904).to_string() + "\"";
+        const std::string entities = archive_entity("Sun", 901, -1) + "," + archive_entity("Moonlet", 902, 0) + ","
+          + archive_entity("Twin", 903, -1) + "," + archive_entity("Twin", 904, -1);
+        return "{\"format\":\"conjure.scene\",\"version\":1,\"name\":\"named\",\"settings\":{},\"roots\":["
+          + roots + "],\"archive\":{\"entities\":[" + entities + "]}}";
+    }
+
+    /// <summary>
+    /// entity_find_by_name through the table.
+    /// </summary>
+    [[nodiscard]] uint64_t find_named(conjure_native_api &api, std::string_view name) {
+        const utf8_argument argument = utf8(name);
+        return api.entity_find_by_name(argument.data, argument.length);
+    }
+
+    /// <summary>
+    /// entity_get_name through the table's needed-length protocol.
+    /// </summary>
+    [[nodiscard]] std::string name_of(conjure_native_api &api, uint64_t entity) {
+        return read_string([&](char *buffer, int32_t capacity) {
+            return api.entity_get_name(entity, buffer, capacity);
+        });
+    }
+}
+
 TEST_SUITE("bindings/entity_bindings") {
+
+    TEST_CASE("regression - code sweep W5-FEATURE-TEST-G Entity.Find and Name answer a scene's authored names") {
+        bare_fixture fixture = {};
+        conjure_native_api &api = fixture.api();
+        core::vfs::memory_file_system files = {};
+        CONJURE_REQUIRE_OK(files.write_text_file(AUTHORED_SCENE_PATH, authored_scene_text()));
+        CONJURE_REQUIRE_OK(fixture.scenes.load_file(files, AUTHORED_SCENE_PATH, scene::load_mode::ADDITIVE));
+        std::vector<ecs::entity> suns = {};
+        fixture.active().find_by_name(core::string_id("Sun"), suns);
+        REQUIRE(suns.size() == 1);
+        const ecs::entity sun = suns[0];
+
+        SUBCASE("a loaded name is found and read before any script named the entity") {
+            CHECK(find_named(api, "Sun") == sun.to_u64());
+            CHECK(name_of(api, sun.to_u64()) == "Sun");
+            const uint64_t moonlet = find_named(api, "Moonlet");
+            REQUIRE(moonlet != 0);
+            CHECK(fixture.active().tree().parent_of(marshal::to_entity(moonlet)) == sun);
+            CHECK(name_of(api, moonlet) == "Moonlet");
+            CHECK(find_named(api, "Nobody") == 0);
+            CHECK(find_named(api, "") == 0);
+            // The scene is the one source: the runtime's own table holds nothing.
+            CHECK(fixture.runtime->entity_name_count() == 0);
+        }
+        SUBCASE("a rename through scene::set_name is seen at once") {
+            CONJURE_REQUIRE_OK(fixture.active().set_name(sun, core::string_id("Star")));
+            CHECK(find_named(api, "Star") == sun.to_u64());
+            CHECK(find_named(api, "Sun") == 0);
+            CHECK(name_of(api, sun.to_u64()) == "Star");
+            CONJURE_REQUIRE_OK(fixture.active().set_name(sun, core::string_id::null()));
+            CHECK(find_named(api, "Star") == 0);
+            CHECK(name_of(api, sun.to_u64()).empty());
+        }
+        SUBCASE("a destroyed entity is neither found nor named") {
+            CONJURE_REQUIRE_OK(fixture.active().destroy_now(sun));
+            CHECK(find_named(api, "Sun") == 0);
+            CHECK(find_named(api, "Moonlet") == 0);
+            CHECK(api.entity_get_name(sun.to_u64(), nullptr, 0) == 0);
+        }
+        SUBCASE("of two entities with one name the first scene::find_by_name lists is found") {
+            std::vector<ecs::entity> twins = {};
+            fixture.active().find_by_name(core::string_id("Twin"), twins);
+            REQUIRE(twins.size() == 2);
+            CHECK(find_named(api, "Twin") == twins[0].to_u64());
+            CONJURE_REQUIRE_OK(fixture.active().destroy_now(twins[0]));
+            CHECK(find_named(api, "Twin") == twins[1].to_u64());
+        }
+        SUBCASE("a lookup hashes the queried name without interning it") {
+            constexpr std::string_view NEVER_INTERNED = "never_interned_name_4c21";
+            CHECK(find_named(api, NEVER_INTERNED) == 0);
+            CHECK(core::string_id::from_hash(core::hash::fnv1a64(NEVER_INTERNED)).view().empty());
+        }
+        SUBCASE("the core entity_create names the entity in the scene, in and out of a query scope") {
+            const utf8_argument made = utf8("Made");
+            const uint64_t created = api.entity_create(made.data, made.length);
+            REQUIRE(created != 0);
+            CHECK(fixture.active().name_of(marshal::to_entity(created)) == core::string_id("Made"));
+            CHECK(find_named(api, "Made") == created);
+            const utf8_argument unnamed = utf8("");
+            const uint64_t bare = api.entity_create(unnamed.data, unnamed.length);
+            REQUIRE(bare != 0);
+            CHECK_FALSE(fixture.world.has<scene::name>(marshal::to_entity(bare)));
+            uint64_t reserved = 0;
+            const utf8_argument later = utf8("Later");
+            fixture.inside_scope([&](conjure_query_scope &) {
+                reserved = api.entity_create(later.data, later.length);
+                CHECK(find_named(api, "Later") == 0);
+            });
+            REQUIRE(fixture.world.is_alive(marshal::to_entity(reserved)));
+            CHECK(find_named(api, "Later") == reserved);
+            CHECK(name_of(api, reserved) == "Later");
+            CHECK(fixture.runtime->entity_name_count() == 0);
+        }
+        SUBCASE("once the active context is cleared the runtime's own table answers again") {
+            clear_active_context();
+            CHECK(fixture.runtime->find_entity_by_name("Sun").is_null());
+            fixture.runtime->set_entity_name(sun, "Solo");
+            CHECK(fixture.runtime->entity_name_count() == 1);
+            CHECK(fixture.runtime->find_entity_by_name("Solo") == sun);
+        }
+    }
 
     TEST_CASE("entity - set_name and the core find roundtrip") {
         bare_fixture fixture = {};
@@ -34,7 +165,7 @@ TEST_SUITE("bindings/entity_bindings") {
         const utf8_argument name = utf8("hero");
         CHECK(api.entity_set_name(hero.to_u64(), name.data, name.length) == 0);
         CHECK(fixture.active().name_of(hero) == core::string_id("hero"));
-        // The core entity_find_by_name / entity_get_name read the runtime's table, kept in step.
+        // The core entity_find_by_name / entity_get_name read the scene's name component.
         CHECK(api.entity_find_by_name(name.data, name.length) == hero.to_u64());
         const std::string back = read_string([&](char *buffer, int32_t capacity) {
             return api.entity_get_name(hero.to_u64(), buffer, capacity);

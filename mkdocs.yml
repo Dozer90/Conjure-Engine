@@ -1372,6 +1372,7 @@ nav:
               - "script_runtime.h":
                   - handbook/engine/scripting/script-runtime.md
                   - "collision_event": handbook/engine/scripting/script-runtime/collision-event.md
+                  - "entity_name_source": handbook/engine/scripting/script-runtime/entity-name-source.md
                   - "managed_memory_delta": handbook/engine/scripting/script-runtime/managed-memory-delta.md
                   - "script_runtime": handbook/engine/scripting/script-runtime/script-runtime.md
                   - "script_runtime::deferred_reservation": handbook/engine/scripting/script-runtime/script-runtime-deferred-reservation.md

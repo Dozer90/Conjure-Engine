@@ -9,8 +9,8 @@ namespace Game;
 /// On QueryUser: frame 3 finds entities by name, tag, layer and guid and through a ComponentQuery over the tag
 /// column. TaggedOnly (tag Pickup, layer Gameplay) is the entity every finder must return (entity_find_by_name,
 /// entity_find_by_tag, entity_get_tag_text, entity_find_by_layer, entity_get_layer, entity_get_guid,
-/// entity_find_by_guid). QueryUser then tags and renames itself, finds itself under the new tag and name, and restores
-/// both (entity_set_tag, entity_set_name, entity_get_name).
+/// entity_find_by_guid). QueryUser then tags, renames and moves itself to the Gameplay layer, finds itself under the
+/// new tag, name and layer, and restores each (entity_set_tag, entity_set_name, entity_get_name, entity_set_layer).
 /// </summary>
 public sealed class QueryApi : FeatureScript
 {
@@ -85,6 +85,25 @@ public sealed class QueryApi : FeatureScript
             finally
             {
                 self.Tag = before;
+            }
+        });
+        FeatureCheck.Run("QueryApi.set_layer", () =>
+        {
+            int before = self.Layer;
+            int gameplay = Physics.LayerIndex(GameplayLayer);
+            try
+            {
+                self.Layer = gameplay;
+                int read = self.Layer;
+                Span<Entity> found = stackalloc Entity[FindCapacity];
+                int count = Entity.FindByLayer(gameplay, found);
+                return FeatureCheck.All(
+                    FeatureCheck.Equal("layer read back", read, gameplay),
+                    FeatureCheck.Equal("found on the new layer", Contains(found, count, self), true));
+            }
+            finally
+            {
+                self.Layer = before;
             }
         });
         FeatureCheck.Run("QueryApi.rename", () =>

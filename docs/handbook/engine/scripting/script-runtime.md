@@ -31,6 +31,7 @@ kind: header
 
 | File | Description |
 |---|---|
+| [`entity_name_source`](script-runtime/entity-name-source.md) | Where the entity names of the core <code>entity_</code>* entries live when the engine keeps them elsewhere: the bindings install one over the active scene&#x27;s name component, so the scene is the one source of truth and this module needs no scene code. <code>script_runtime::set_entity_name_source</code> installs it; while <code>keeps_names_of</code> answers <code>true</code> for the runtime&#x27;s world, the runtime&#x27;s own name table is neither read nor written. Every call runs on the main thread. |
 | [`script_runtime`](script-runtime/script-runtime.md) |  |
 
 ## Enumerations

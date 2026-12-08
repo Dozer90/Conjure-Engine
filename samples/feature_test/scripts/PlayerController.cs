@@ -7,14 +7,16 @@ namespace Game;
 /// <summary>
 /// On Player, a character controller standing on Ground: walks with WASD or gamepad 0's left stick, jumps with Space
 /// or gamepad 0's A, falls under the world gravity, and plays its audio source (beep.ogg) on OnCollisionEnter. Frames
-/// 95..110 walk along +X at WalkCheckSpeed whatever the input. Frame 1 checks the controller; frame 90 checks it
-/// stands on walkable ground and casts a ray down to it; frame 110 checks the achieved velocity of the walk.
+/// 155..170 walk along +X at WalkCheckSpeed whatever the input. Frame 1 checks the controller; frame 150 checks it
+/// stands on walkable ground and casts a ray down to it; frame 170 checks the achieved velocity of the walk. The
+/// checks wait until frame 150 because a jump in the first frames (the scene test presses gamepad A on frame 30) keeps
+/// the player in the air for about 61 frames (JumpSpeed 5 m/s under 9.81 m/s^2).
 /// </summary>
 public sealed class PlayerController : FeatureScript
 {
-    private const int GroundReportFrame = 90;
-    private const int WalkStartFrame = 95;
-    private const int WalkReportFrame = 110;
+    private const int GroundReportFrame = 150;
+    private const int WalkStartFrame = 155;
+    private const int WalkReportFrame = 170;
     private const float WalkCheckSpeed = 2.0f;
     private const float RayLift = 0.5f;
 

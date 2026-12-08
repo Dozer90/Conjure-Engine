@@ -476,6 +476,60 @@ TEST_SUITE("scene/scene_manager") {
         CHECK(ids.size() == 1);
     }
 
+    TEST_CASE("scene_manager - unload_leaves_nothing_alive counts the whole world, not the loaded records") {
+        manager_fixture fixture = {};
+        scene::scene_manager &manager = fixture.manager();
+        std::vector<scene::scene_id> ids = {};
+        std::vector<bool> answers = {};
+        std::vector<std::vector<ecs::entity>> collected = {};
+        std::vector<std::vector<ecs::entity>> told = {};
+        const core::event_subscription subscription =
+          manager.on_before_unload().subscribe([&](scene::scene_id id, std::span<const ecs::entity> roots) {
+              // A stale entry shows that the query clears the list before it collects.
+              std::vector<ecs::entity> unloading = {ecs::NULL_ENTITY};
+              ids.push_back(id);
+              answers.push_back(manager.unload_leaves_nothing_alive(id, roots, unloading));
+              collected.push_back(unloading);
+              told.emplace_back(roots.begin(), roots.end());
+          });
+        const core::result<scene::scene_id> first = manager.load(fixture.sceneA, scene::load_mode::ADDITIVE);
+        CONJURE_REQUIRE_OK(first);
+        const core::result<scene::scene_id> second = manager.load(fixture.sceneB, scene::load_mode::ADDITIVE);
+        CONJURE_REQUIRE_OK(second);
+
+        SUBCASE("an additive unload leaves the other scene alive; the last one leaves nothing") {
+            CONJURE_REQUIRE_OK(manager.unload(first.value()));
+            CONJURE_REQUIRE_OK(manager.unload(second.value()));
+            REQUIRE(answers.size() == 2);
+            CHECK_FALSE(answers[0]);
+            CHECK(answers[1]);
+            // Each root, then its child: the subtrees of exactly the roots the event named.
+            REQUIRE(told[0].size() == 2);
+            REQUIRE(collected[0].size() == 4);
+            CHECK(collected[0][0] == told[0][0]);
+            CHECK(collected[0][2] == told[0][1]);
+            CHECK(collected[1].size() == 6);
+        }
+        SUBCASE("an entity that belongs to no record survives the last record's unload") {
+            const ecs::entity spawned = fixture.base.create("spawned");
+            CONJURE_REQUIRE_OK(manager.unload(first.value()));
+            CONJURE_REQUIRE_OK(manager.unload(second.value()));
+            REQUIRE(answers.size() == 2);
+            CHECK_FALSE(answers[0]);
+            CHECK_FALSE(answers[1]);
+            CHECK(collected[1].size() == 6);
+            CHECK(fixture.scene().contains(spawned));
+            // unload_all's final pass over what is left is SCENE_ID_AUTHORED: nothing survives its clear(), and
+            // nothing is collected.
+            manager.unload_all();
+            REQUIRE(answers.size() == 3);
+            CHECK(ids[2] == scene::SCENE_ID_AUTHORED);
+            CHECK(told[2] == std::vector<ecs::entity>{spawned});
+            CHECK(answers[2]);
+            CHECK(collected[2].empty());
+        }
+    }
+
     TEST_CASE("regression - unload survives an on_before_unload handler that loads a scene") {
         manager_fixture fixture = {};
         scene::scene_manager &manager = fixture.manager();

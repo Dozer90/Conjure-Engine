@@ -8,6 +8,8 @@
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/process.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/core/uuid.h"
+#include "conjure/ecs/entity.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/protocol/protocol_message.h"
@@ -690,6 +692,129 @@ TEST_SUITE("editor/commands_script") {
 #endif
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("regression - code sweep W5-FEATURE-TEST-I script.attach entityRefs author entity fields that survive a "
+              "save and an open under the null host") {
+        // The null host has no class metadata: the fields entityRefs mark are the only way the scene writer and reader
+        // know that a number is an entity.
+        editor_test::headless_editor editor = {};
+        const std::string sunGuid = editor.create_entity("Sun");
+        const std::string zooGuid = editor.create_entity("FieldZoo");
+        const auto packed_id = [&editor](const std::string &guid) {
+            return editor.scene().find_guid(core::uuid::parse(guid).value()).to_u64();
+        };
+        const core::json::document refs = core::json::document::parse(std::format(
+          R"([{{"pointer":"/Link","guid":"{0}"}},{{"pointer":"/Links/0","guid":"{0}"}},)"
+          R"({{"pointer":"/Links/1","guid":null}}])",
+          sunGuid
+        )).value();
+        core::json::document args = core::json::object({
+          {"entity", zooGuid},
+          {"className", "Game.FieldZoo"},
+          {"fields", core::json::document::parse(R"({"Link":0,"Links":[0,0],"Count":7})").value()},
+        });
+        args.set("entityRefs", refs);
+        const core::json::document attached = editor.ok("script.attach", std::move(args));
+        const core::json::value entry = attached.root()["scripts"]["scripts"][0];
+        REQUIRE(entry["entityFields"].size() == 2);
+        CHECK(entry["entityFields"][0].as_string() == "Link");
+        CHECK(entry["entityFields"][1].as_string() == "Links");
+        CHECK(entry["fields"]["Link"].as_u64() == packed_id(sunGuid));
+        CHECK(entry["fields"]["Links"][0].as_u64() == packed_id(sunGuid));
+        CHECK(entry["fields"]["Links"][1].as_u64() == ecs::NULL_ENTITY.to_u64());
+        CHECK(entry["fields"]["Count"].as_i64() == 7);
+
+        const auto zoo_fields = [&editor, &zooGuid]() {
+            const core::json::document value = editor.ok(
+              "component.get",
+              core::json::object({{"entity", zooGuid}, {"path", "script"}})
+            );
+            return core::json::document::from_value(value.root()["value"]["scripts"][0]["fields"]);
+        };
+
+        SUBCASE("the saved file holds archive-local ids and an open resolves them to the entity with the guid") {
+            (void) editor.ok("scene.save");
+            const std::string saved = editor_test::read_text_file(editor_test::test_scene_file(editor));
+            CHECK(saved.find(R"("entityFields":["Link","Links"])") != std::string::npos);
+            CHECK(saved.find(std::format(R"("Link":{},)", packed_id(sunGuid))) == std::string::npos);
+            (void) editor.ok("scene.open", core::json::object({{"path", "scenes/test"}}));
+            const core::json::document fields = zoo_fields();
+            CHECK(fields.root()["Link"].as_u64() == packed_id(sunGuid));
+            CHECK(fields.root()["Links"][0].as_u64() == packed_id(sunGuid));
+            CHECK(fields.root()["Links"][1].as_u64() == ecs::NULL_ENTITY.to_u64());
+            CHECK(fields.root()["Count"].as_i64() == 7);
+        }
+        SUBCASE("a redo resolves the guid again, onto the entity that exists then") {
+            // The destroy and its undo give Sun a new id; the redo of the attach finds it by guid.
+            const u64 before = packed_id(sunGuid);
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", sunGuid}}));
+            (void) editor.ok("history.undo");
+            const u64 restored = packed_id(sunGuid);
+            REQUIRE(restored != ecs::NULL_ENTITY.to_u64());
+            REQUIRE(restored != before);                            // else a replayed number would pass as well
+            (void) editor.ok("history.undo");
+            (void) editor.ok("history.redo");
+            const core::json::document fields = zoo_fields();
+            CHECK(fields.root()["Link"].as_u64() == restored);
+        }
+    }
+
+    TEST_CASE("script.attach - entityRefs refuse a pointer that names no field or element, an unnamed element and a "
+              "bad or unknown guid, and attach nothing") {
+        editor_test::headless_editor editor = {};
+        const std::string sunGuid = editor.create_entity("Sun");
+        const std::string zooGuid = editor.create_entity("FieldZoo");
+        const auto attach = [&editor, &zooGuid](std::string_view pointer, const std::string &guid) {
+            core::json::document refs = core::json::document::array();
+            core::json::document ref = core::json::object({{"pointer", pointer}, {"guid", guid}});
+            refs.push_back(ref);
+            core::json::document args = core::json::object({
+              {"entity", zooGuid},
+              {"className", "Game.FieldZoo"},
+              {"fields", core::json::document::parse(R"({"Link":0,"Links":[0,0],"Map":{"0":0},"a/b":0})").value()},
+            });
+            args.set("entityRefs", refs);
+            return editor.send("script.attach", std::move(args));
+        };
+        struct refused {
+            std::string_view pointer = {};
+            std::string guid = {};
+            protocol_error_code code = protocol_error_code::INVALID_ARGS;
+        };
+        const std::vector<refused> cases = {
+          {"", sunGuid, protocol_error_code::INVALID_ARGS},
+          {"Link", sunGuid, protocol_error_code::INVALID_ARGS},
+          {"/", sunGuid, protocol_error_code::INVALID_ARGS},
+          {"/Missing", sunGuid, protocol_error_code::INVALID_ARGS},
+          {"/Links/0/1", sunGuid, protocol_error_code::INVALID_ARGS},
+          {"/Links/01", sunGuid, protocol_error_code::INVALID_ARGS},
+          {"/Links/x", sunGuid, protocol_error_code::INVALID_ARGS},
+          {"/Links/5", sunGuid, protocol_error_code::INVALID_ARGS},
+          {"/Map/0", sunGuid, protocol_error_code::INVALID_ARGS},
+          {"/Links/0", sunGuid, protocol_error_code::INVALID_ARGS},             // Links[1] is left unnamed
+          {"/Link", "not-a-guid", protocol_error_code::INVALID_ARGS},
+          {"/Link", "00000000-0000-0000-0000-000000000000", protocol_error_code::INVALID_ARGS},
+          {"/Link", "0d1f6c84-6f3e-4c1b-9a2d-3b4c5d6e7f80", protocol_error_code::ENTITY_NOT_FOUND},
+        };
+        for (const refused &item : cases) {
+            CAPTURE(item.pointer);
+            CAPTURE(item.guid);
+            const protocol_response response = attach(item.pointer, item.guid);
+            REQUIRE_FALSE(response.ok);
+            CHECK(response.errorCode == item.code);
+            const core::json::document info = editor.ok("entity.get", core::json::object({{"entity", zooGuid}}));
+            CHECK_FALSE(info.root()["components"].contains("conjure.scripting.script_component"));
+        }
+
+        // An escaped field name is marked unescaped.
+        const protocol_response escaped = attach("/a~1b", sunGuid);
+        REQUIRE(escaped.ok);
+        const core::json::value entry = escaped.result.root()["scripts"]["scripts"][0];
+        REQUIRE(entry["entityFields"].size() == 1);
+        CHECK(entry["entityFields"][0].as_string() == "a/b");
+        CHECK(entry["fields"]["a/b"].as_u64() == editor.scene().find_guid(core::uuid::parse(sunGuid).value()).to_u64());
+        CHECK(entry["fields"]["Link"].as_u64() == 0);
+    }
+
     TEST_CASE("script.reload / script.gc - answer through the null runtime") {
         editor_test::headless_editor editor = {};
         const core::json::document gc = editor.ok("script.gc");

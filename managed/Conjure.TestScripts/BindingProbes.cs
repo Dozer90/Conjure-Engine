@@ -668,7 +668,8 @@ public sealed class BindingModulesProbe : ScriptBehaviour
 }
 
 /// <summary>
-/// Injects a key press, sees it in the next frame's snapshot, releases it, and round-trips the clipboard.
+/// Injects a key press, sees it in the next frame's snapshot, releases it, reads the empty clipboard of the null
+/// window (EmptyClipboard, "" rather than an exception) and then round-trips the clipboard.
 /// </summary>
 public sealed class BindingInputProbe : ScriptBehaviour
 {
@@ -677,6 +678,7 @@ public sealed class BindingInputProbe : ScriptBehaviour
     public int PressedNextFrame;
     public int DownNextFrame;
     public int ReleasedLater;
+    public string EmptyClipboard = "unset";
     public string Clipboard = "";
     public int GamepadNameEmpty;
     public int Updates;
@@ -690,6 +692,7 @@ public sealed class BindingInputProbe : ScriptBehaviour
             {
                 Input.Inject.Key(Key.Space, ButtonAction.Press);
                 PressedSameFrame = Input.IsKeyPressed(Key.Space) ? 1 : 0;
+                EmptyClipboard = Input.Clipboard;
                 Input.Clipboard = "managed clipboard";
                 Clipboard = Input.Clipboard;
                 GamepadNameEmpty = Input.GamepadName(0).Length == 0 ? 1 : 0;

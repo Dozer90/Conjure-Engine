@@ -206,6 +206,12 @@ bool conjure::bindings::group_compiled(std::string_view group) noexcept {
 core::result<void> conjure::bindings::fill_native_table(conjure_native_api &api, const binding_context &context) {
     sActiveContext = context;
     fill_report report = {};
+    if (context.scripting != nullptr) {
+        // The scene is the one source of truth for entity names while the entity group is real: the core
+        // entity_create name, entity_get_name and entity_find_by_name go to it instead of the runtime's table.
+        const bool sceneNames = group_available("entity", context);
+        context.scripting->set_entity_name_source(sceneNames ? &detail::scene_name_source() : nullptr);
+    }
 
 // The compiled-out groups never name their entries:: functions (the file that defines them is not built).
 #define CONJURE_BINDINGS_CONCAT_(a, b) a##b

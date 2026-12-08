@@ -96,7 +96,7 @@ CONJURE_ENUM_FLAGS(script_entry_flags)
 
 <div class="function-declaration" id="function-script-component-serializer-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> ecs::component_serializer script_component_serializer() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The serializer hooks of the component: {&quot;scripts&quot;:[{&quot;class&quot;,&quot;hash&quot;,&quot;fields&quot;}]} through the active runtime; remapEntities rewrites <code>ENTITY</code> fields of every entry with the class schema. Without a live runtime writeJson writes {&quot;scripts&quot;:[]} for a component without a set and fails with <code>INVALID_STATE</code> for one with a set (its scripts would be lost), readJson fails with <code>INVALID_STATE</code>, remapEntities does nothing.</p>
+<p>The serializer hooks of the component: {&quot;scripts&quot;:[{&quot;class&quot;,&quot;hash&quot;,&quot;fields&quot;}]} (plus &quot;<code>entityFields</code>&quot; for an entry with marked entity fields) through the active runtime; remapEntities rewrites the <code>ENTITY</code> fields of every entry with the class schema and the marked fields the schema does not describe. Without a live runtime writeJson writes {&quot;scripts&quot;:[]} for a component without a set and fails with <code>INVALID_STATE</code> for one with a set (its scripts would be lost), readJson fails with <code>INVALID_STATE</code>, remapEntities does nothing.</p>
 
 <!-- doc-content:notes:start -->
 

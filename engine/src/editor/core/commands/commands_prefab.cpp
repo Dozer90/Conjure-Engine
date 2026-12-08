@@ -1094,9 +1094,11 @@ namespace conjure::editor::support {
           make_command(
             "prefab.instantiate",
             "Instantiates a prefab (uuid or path) count times under a parent, with an optional root name, transform "
-            "and root guids. Asynchronous: it answers once the prefab is loaded (at once when it is resident or "
-            "inside editor.batch), with STALE_STATE when the scene, the play state, the parent or a requested guid "
-            "changed meanwhile.",
+            "and root guids (one per instance). With guids, every other entity of an instance, nested instances "
+            "included, gets a guid derived from its root's guid (a v8 uuid), so replaying the same commands gives "
+            "the same member guids; without them the members get fresh random guids. Asynchronous: it answers once "
+            "the prefab is loaded (at once when it is resident or inside editor.batch), with STALE_STATE when the "
+            "scene, the play state, the parent or a requested guid changed meanwhile.",
             std::format(
               R"({{"type":"object","properties":{{"prefab":{{"type":"string"}},"parent":{{"type":["string","null"]}},)"
               R"("name":{{"type":"string"}},)"

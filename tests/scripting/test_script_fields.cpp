@@ -310,6 +310,58 @@ TEST_SUITE("scripting/script_fields") {
         CHECK(notObject.root().is_object());
     }
 
+    TEST_CASE("remap_marked_entity_fields_json - rewrites the marked fields the class does not describe") {
+        const auto shift = [](ecs::entity value) {
+            return value.is_null() ? value : ecs::entity{value.index + 10, value.generation};
+        };
+        const ecs::entity first = {1, 1};
+        const ecs::entity second = {2, 1};
+        core::json::document input = core::json::document::object();
+        input.set("link", first.to_u64());
+        core::json::document links = core::json::document::array();
+        links.push_back(second.to_u64());
+        links.push_back("not a number");
+        input.set("links", links);
+        input.set("label", "kept");
+        input.set("count", first.to_u64());
+
+        SUBCASE("without class metadata every marked field is rewritten, the unmarked ones are kept") {
+            const std::array<std::string, 3> marked = {"label", "link", "links"};
+            const core::json::document remapped = remap_marked_entity_fields_json(nullptr, marked, input.root(), shift);
+            CHECK(entity_from_json(remapped.root()["link"]) == ecs::entity{11, 1});
+            REQUIRE(remapped.root()["links"].size() == 2);
+            CHECK(entity_from_json(remapped.root()["links"][0]) == ecs::entity{12, 1});
+            // An element that is not a number becomes the null entity, as in a LIST of ENTITY.
+            CHECK(remapped.root()["links"][1].as_u64() == ecs::NULL_ENTITY.to_u64());
+            // A marked value that is neither a number nor an array passes through.
+            CHECK(remapped.root()["label"].as_string() == "kept");
+            // Never guessed from a number: an unmarked field keeps its value.
+            CHECK(remapped.root()["count"].as_u64() == first.to_u64());
+        }
+        SUBCASE("a field the class describes follows the class, whatever its kind") {
+            const script_class_info info = make_class("Game.Marked", {}, {
+              make_field("link", script_field_kind::INT64, "0"),
+            });
+            const std::array<std::string, 2> marked = {"link", "links"};
+            const core::json::document remapped = remap_marked_entity_fields_json(&info, marked, input.root(), shift);
+            CHECK(remapped.root()["link"].as_u64() == first.to_u64());
+            CHECK(entity_from_json(remapped.root()["links"][0]) == ecs::entity{12, 1});
+        }
+        SUBCASE("a missing marked field, no marks and input that is not an object") {
+            const std::array<std::string, 1> missing = {"absent"};
+            const core::json::document untouched =
+              remap_marked_entity_fields_json(nullptr, missing, input.root(), shift);
+            CHECK_FALSE(untouched.root()["absent"].is_valid());
+            CHECK(untouched.root()["link"].as_u64() == first.to_u64());
+            const core::json::document unmarked = remap_marked_entity_fields_json(nullptr, {}, input.root(), shift);
+            CHECK(unmarked.root()["link"].as_u64() == first.to_u64());
+            const core::json::document notObject =
+              remap_marked_entity_fields_json(nullptr, missing, core::json::value(), shift);
+            CHECK(notObject.root().is_object());
+            CHECK(notObject.root().size() == 0);
+        }
+    }
+
     TEST_CASE("is_value_compatible - matches JSON types to kinds") {
         const core::json::document values = json(R"({
             "b": true, "i": 3, "f": 1.5, "s": "text", "v2": [1, 2], "v3": [1, 2, 3], "v4": [1, 2, 3, 4],

@@ -7,7 +7,7 @@
     },
     {
       "function": "transform_set_parent",
-      "reason": "no managed API reaches it: Entity.SetParent uses transform_set_parent_ex (ticket #236); covered by tests/bindings/test_transform_bindings.cpp 'set_parent keeps the world pose by default'"
+      "reason": "no managed API reaches it: Transform.SetParent uses transform_set_parent_ex (ticket #236); covered by tests/bindings/test_transform_bindings.cpp 'set_parent keeps the world pose by default'"
     },
     {
       "function": "asset_state_of",

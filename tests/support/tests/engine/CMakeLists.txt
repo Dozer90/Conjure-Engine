@@ -34,11 +34,15 @@ set(CONJURE_SUPPORT_ENGINE_TEST_DEPS
     conjure::rhi
     conjure::scene
 )
-foreach(optionalModule IN ITEMS renderer physics audio scripting)
+foreach(optionalModule IN ITEMS renderer physics audio scripting bindings)
     if(TARGET conjure::${optionalModule})
         list(APPEND CONJURE_SUPPORT_ENGINE_TEST_DEPS conjure::${optionalModule})
     endif()
 endforeach()
+# binding_exclusions exists where the bindings do.
+if(TARGET conjure::bindings)
+    list(APPEND CONJURE_SUPPORT_ENGINE_TEST_SOURCES test_binding_exclusions.cpp)
+endif()
 # soft_raster exists where ImGui does; its self-test draws real ImGui frames.
 if(TARGET conjure_thirdparty_imgui)
     list(APPEND CONJURE_SUPPORT_ENGINE_TEST_SOURCES test_soft_raster.cpp)

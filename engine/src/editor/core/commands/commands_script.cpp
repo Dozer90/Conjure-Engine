@@ -9,6 +9,7 @@
 #include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/core/uuid.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/export.h"
@@ -23,6 +24,7 @@
 #endif
 
 #include <algorithm>
+#include <charconv>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -861,6 +863,170 @@ namespace conjure::editor::support {
 #endif
         }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        /// <summary>
+        /// The initial fields of script.attach and the fields its entityRefs mark as entity references.
+        /// </summary>
+        struct attach_fields {
+            core::json::document fields = core::json::document::object();
+            std::vector<std::string> entityFields = {};
+        };
+
+        /// <summary>
+        /// One pointer of args.entityRefs taken apart: the top-level field it names (JSON pointer escapes undone) and,
+        /// for "/<field>/<index>", the array element.
+        /// </summary>
+        struct entity_ref_target {
+            std::string field = {};
+            std::optional<usize> element = std::nullopt;
+        };
+
+        /// <summary>
+        /// Parses a pointer of args.entityRefs: "/<field>" or "/<field>/<index>" (a decimal index without leading
+        /// zeros); nullopt for anything else, an empty field name included.
+        /// </summary>
+        [[nodiscard]] std::optional<entity_ref_target> parse_entity_ref_pointer(std::string_view pointer) {
+            if (pointer.size() < 2 || pointer.front() != '/') {
+                return std::nullopt;
+            }
+            const std::string_view rest = pointer.substr(1);
+            const usize slash = rest.find('/');
+            const std::string_view escaped = rest.substr(0, slash);
+            entity_ref_target target = {};
+            for (usize index = 0; index < escaped.size(); ++index) {
+                if (escaped[index] != '~') {
+                    target.field.push_back(escaped[index]);
+                    continue;
+                }
+                if (index + 1 >= escaped.size() || (escaped[index + 1] != '0' && escaped[index + 1] != '1')) {
+                    return std::nullopt;
+                }
+                target.field.push_back(escaped[index + 1] == '0' ? '~' : '/');
+                ++index;
+            }
+            if (target.field.empty()) {
+                return std::nullopt;
+            }
+            if (slash == std::string_view::npos) {
+                return target;
+            }
+            const std::string_view indexText = rest.substr(slash + 1);
+            const bool leadingZero = indexText.size() > 1 && indexText.front() == '0';
+            if (indexText.empty() || leadingZero) {
+                return std::nullopt;
+            }
+            usize element = 0;
+            const char *end = indexText.data() + indexText.size();
+            const std::from_chars_result parsed = std::from_chars(indexText.data(), end, element);
+            if (parsed.ec != std::errc() || parsed.ptr != end) {
+                return std::nullopt;
+            }
+            target.element = element;
+            return target;
+        }
+
+        /// <summary>
+        /// args.fields (an object, or {}) with every pointer args.entityRefs lists ([{pointer, guid}], pointers
+        /// relative to args.fields, as component.set's) replaced by the packed id of the entity that carries the guid
+        /// when the command runs (the null entity for a null guid), and the top-level fields those pointers name as
+        /// the entry's marked entity fields, so the references are saved and loaded as entity references even while
+        /// the class's metadata is not loaded (the null script host). A pointer names a field ("/Link") or an element
+        /// of an array field ("/Links/0"); every element of an array field a pointer marks must be named, so no
+        /// number is ever taken for an entity id unasked. INVALID_ARGS for another pointer, a pointer args.fields
+        /// does not hold, an element of a field that is not an array, an element left unnamed and a malformed guid;
+        /// ENTITY_NOT_FOUND for a guid no entity carries. Resolved on every run, so a redo lands on the entities that
+        /// exist then.
+        /// </summary>
+        [[nodiscard]] core::result<attach_fields> attach_fields_of(
+          command_invocation &invocation,
+          const core::json::value &fields
+        ) {
+            attach_fields result = {};
+            if (fields.is_object()) {
+                result.fields = core::json::document::from_value(fields);
+            }
+            const core::json::value refs = invocation.args["entityRefs"];
+            if (!refs.is_valid()) {
+                return result;
+            }
+            if (!refs.is_array()) {
+                return invalid_args("args.entityRefs: expected an array of {pointer, guid}");
+            }
+            const scene::scene &scene = invocation.context.scene();
+            std::vector<std::pair<std::string, usize>> namedElements = {};
+            usize index = 0;
+            for (const core::json::value ref : refs) {
+                const std::string_view pointer = ref["pointer"].as_string();
+                const std::optional<entity_ref_target> target = parse_entity_ref_pointer(pointer);
+                if (!target.has_value()) {
+                    return invalid_args(std::format(
+                      "args.entityRefs[{}].pointer: '{}' names neither a field ('/<field>') nor an element of one "
+                      "('/<field>/<index>')",
+                      index,
+                      pointer
+                    ));
+                }
+                if (!result.fields.at_pointer(pointer).is_valid()) {
+                    return invalid_args(std::format(
+                      "args.entityRefs[{}].pointer: '{}' is not a member of args.fields",
+                      index,
+                      pointer
+                    ));
+                }
+                if (target->element.has_value() && !result.fields.root()[target->field].is_array()) {
+                    return invalid_args(std::format(
+                      "args.entityRefs[{}].pointer: '{}' names an element of '{}', which is not an array",
+                      index,
+                      pointer,
+                      target->field
+                    ));
+                }
+                ecs::entity entity = ecs::NULL_ENTITY;
+                const core::json::value guidText = ref["guid"];
+                if (guidText.is_string()) {
+                    const std::optional<core::uuid> guid = core::uuid::parse(guidText.as_string());
+                    if (!guid.has_value() || guid->is_null()) {
+                        return invalid_args(std::format(
+                          "args.entityRefs[{}].guid: '{}' is not a guid",
+                          index,
+                          guidText.as_string()
+                        ));
+                    }
+                    entity = scene.find_guid(*guid);
+                    if (entity.is_null()) {
+                        return core::make_error(
+                          protocol_error_code::ENTITY_NOT_FOUND,
+                          std::format("args.entityRefs[{}].guid: no entity has the guid {}", index, *guid)
+                        );
+                    }
+                }
+                result.fields.set_pointer(pointer, entity.to_u64());
+                if (target->element.has_value()) {
+                    namedElements.emplace_back(target->field, *target->element);
+                }
+                result.entityFields.push_back(target->field);
+                ++index;
+            }
+            for (const std::string &field : result.entityFields) {
+                const core::json::value marked = result.fields.root()[field];
+                if (!marked.is_array()) {
+                    continue;
+                }
+                for (usize element = 0; element < marked.size(); ++element) {
+                    const std::pair<std::string, usize> wanted(field, element);
+                    if (std::find(namedElements.begin(), namedElements.end(), wanted) == namedElements.end()) {
+                        return invalid_args(std::format(
+                          "args.fields.{}[{}]: every element of an array of entities needs an args.entityRefs entry",
+                          field,
+                          element
+                        ));
+                    }
+                }
+            }
+            return result;
+        }
+#endif
+
         core::result<command_outcome> script_attach(command_invocation &invocation) {
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
             editor_context &context = invocation.context;
@@ -883,14 +1049,13 @@ namespace conjure::editor::support {
             if (hadComponent) {
                 CONJURE_TRY_ASSIGN(previous, access::read_component(scene, entity, scriptId));
             }
-            const core::json::value fields = invocation.args["fields"];
-            const core::json::document emptyFields = core::json::document::object();
-            const scripting::script_entry_id entry =
-              runtime->add_script(
-                entity,
-                scripting::script_name_hash(className),
-                fields.is_object() ? fields : emptyFields.root()
-              );
+            CONJURE_TRY_ASSIGN(const attach_fields attached, attach_fields_of(invocation, invocation.args["fields"]));
+            const scripting::script_entry_id entry = runtime->add_script(
+              entity,
+              scripting::script_name_hash(className),
+              attached.fields.root(),
+              attached.entityFields
+            );
             if (!entry.is_valid()) {
                 return invalid_args("the script could not be attached (dead entity or MAX_SCRIPTS_PER_ENTITY reached)");
             }
@@ -1036,10 +1201,16 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "script.attach",
-            "Attaches a script class to an entity with optional initial fields (sugar over the script component).",
+            "Attaches a script class to an entity with optional initial fields (sugar over the script component). "
+            "entityRefs name the entity fields by guid: each pointer of fields ('/<field>' or '/<field>/<index>') "
+            "becomes the packed id of the entity carrying the guid when the command runs (null: the null entity), and "
+            "the field is saved and loaded as an entity reference even without the class's metadata; every element "
+            "of an array field it marks needs an entry.",
             std::format(
               R"({{"type":"object","properties":{{"entity":{},"className":{{"type":"string"}},)"
-              R"("fields":{{"type":"object","additionalProperties":true}}}},)"
+              R"("fields":{{"type":"object","additionalProperties":true}},"entityRefs":{{"type":"array",)"
+              R"("items":{{"type":"object","properties":{{"pointer":{{"type":"string"}},)"
+              R"("guid":{{"type":["string","null"]}}}},"required":["pointer","guid"]}}}}}},)"
               R"("required":["entity","className"]}})",
               entityRef
             ),

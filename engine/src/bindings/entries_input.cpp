@@ -6,10 +6,12 @@
 #include "conjure/platform/input.h"
 #include "conjure/platform/key.h"
 #include "conjure/platform/mouse_button.h"
+#include "conjure/platform/platform_error.h"
 #include "conjure/platform/window.h"
 
 #include <cmath>
 #include <string>
+#include <string_view>
 
 // input_* (docs/design/15_bindings.md 2.3, R56, R57): what the frame block does not carry. Injection goes
 // through platform::input::inject (visible in the next frame's snapshot), cursor mode, clipboard and gamepad
@@ -218,6 +220,13 @@ int32_t conjure::bindings::entries::input_clipboard_get(char *utf8, int32_t capa
     }
     const core::result<std::string> text = window()->clipboard_text();
     if (!text.has_value()) {
+        // A clipboard without text reads as "" (zero bytes), as Input.Clipboard documents, on every backend (code
+        // sweep W5-FEATURE-TEST-G, E3). platform::window reports an empty clipboard and a read the system
+        // refused with the same CLIPBOARD_UNAVAILABLE, so the refused read also answers "" here; any other
+        // failure still fails.
+        if (text.get_error().is(platform::platform_error::CLIPBOARD_UNAVAILABLE)) {
+            return marshal::write_utf8(std::string_view(), utf8, capacity);
+        }
         return fail_entry(ID, text.get_error());
     }
     return marshal::write_utf8(text.value(), utf8, capacity);

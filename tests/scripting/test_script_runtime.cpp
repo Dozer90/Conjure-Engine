@@ -4,6 +4,7 @@
 #include "conjure/testing/temp_directory.h"
 #include "scripting_test_support.h"
 
+#include "conjure/core/delegate.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/math/glm_types.h"
 #include "conjure/core/result.h"
@@ -100,6 +101,63 @@ namespace {
     };
 
     /// <summary>
+    /// An entity_name_source over a plain list, standing in for the bindings' scene source: it keeps the names of
+    /// one world while 'keeping' is true and counts every call the runtime makes. A case declares it before its
+    /// fixture, so it outlives the runtime that points at it.
+    /// </summary>
+    class fake_name_source final : public entity_name_source {
+        public:
+            const ecs::world *keptWorld = nullptr;
+            bool keeping = true;
+            std::vector<std::pair<ecs::entity, std::string>> names = {};
+            u32 assigns = 0;
+            mutable u32 reads = 0;                          // counted by the const name_of
+            u32 finds = 0;
+
+        public:
+            fake_name_source() = default;
+            ~fake_name_source() override = default;
+
+            fake_name_source(const fake_name_source &) = delete;
+            fake_name_source &operator=(const fake_name_source &) = delete;
+
+        public:
+            [[nodiscard]] bool keeps_names_of(const ecs::world &world) const noexcept override {
+                return keeping && &world == keptWorld;
+            }
+
+            [[nodiscard]] std::string_view name_of(ecs::entity entity) const noexcept override {
+                ++reads;
+                for (const std::pair<ecs::entity, std::string> &named : names) {
+                    if (named.first == entity) {
+                        return named.second;
+                    }
+                }
+                return {};
+            }
+
+            [[nodiscard]] ecs::entity find(std::string_view name) override {
+                ++finds;
+                for (const std::pair<ecs::entity, std::string> &named : names) {
+                    if (named.second == name) {
+                        return named.first;
+                    }
+                }
+                return ecs::NULL_ENTITY;
+            }
+
+            void assign(ecs::entity entity, std::string_view name) override {
+                ++assigns;
+                std::erase_if(names, [entity](const std::pair<ecs::entity, std::string> &named) {
+                    return named.first == entity;
+                });
+                if (!name.empty()) {
+                    names.emplace_back(entity, std::string(name));
+                }
+            }
+    };
+
+    /// <summary>
     /// The create request the recorder holds for an entity (nullptr when there is none).
     /// </summary>
     [[nodiscard]] const null_host_recorder::create_record *create_of(const null_script_host &host, ecs::entity entity) {
@@ -109,6 +167,50 @@ namespace {
             }
         }
         return nullptr;
+    }
+
+    /// <summary>
+    /// What an on_core_entries_filled hook saw, and the runtime it reads the host from. The hook installs
+    /// counted_register_class over script_register_class, which counts and forwards to the entry it replaced.
+    /// </summary>
+    struct core_entries_probe {
+        script_runtime *runtime = nullptr;
+        u32 hookCalls = 0;
+        bool coreFilled = false;            // every core slot was set when the hook ran
+        bool hostReady = false;             // the host had run its handshake already
+        usize loadsBefore = 0;              // assemblies the null host had loaded already
+        bool replacedOwnWrap = false;       // the slot the hook replaced was its own wrap (a double wrap)
+    };
+
+    using register_class_entry = void (*)(const conjure_script_class_desc *desc);
+
+    register_class_entry sReplacedRegisterClass = nullptr;
+    u32 sCountedRegisterClassCalls = 0;
+
+    void counted_register_class(const conjure_script_class_desc *desc) {
+        ++sCountedRegisterClassCalls;
+        sReplacedRegisterClass(desc);
+    }
+
+    /// <summary>
+    /// The hook of the on_core_entries_filled cases: records what it saw into 'probe' and wraps
+    /// script_register_class.
+    /// </summary>
+    [[nodiscard]] core::delegate<void(conjure_native_api &)> probing_hook(core_entries_probe &probe) {
+        core_entries_probe *target = &probe;
+        return core::delegate<void(conjure_native_api &)>::bind([target](conjure_native_api &table) {
+            ++target->hookCalls;
+            const std::span<void *const> coreSlots = native_api_slots(table).first(NATIVE_API_CORE_ENTRY_COUNT);
+            target->coreFilled = std::all_of(coreSlots.begin(), coreSlots.end(), [](void *slot) {
+                return slot != nullptr;
+            });
+            script_host &host = target->runtime->host();
+            target->hostReady = host.status() == script_host_status::READY;
+            target->loadsBefore = static_cast<null_script_host &>(host).recorder().loaded_assemblies().size();
+            target->replacedOwnWrap = table.script_register_class == &counted_register_class;
+            sReplacedRegisterClass = table.script_register_class;
+            table.script_register_class = &counted_register_class;
+        });
     }
 }
 
@@ -1076,6 +1178,71 @@ TEST_SUITE("scripting/script_runtime") {
         });
     }
 
+    TEST_CASE("script_runtime - add_script keeps the marked entity fields sorted, once and without an empty name") {
+        loaded_fixture fixture = {};
+        const std::array<std::string, 4> marked = {"links", "", "link", "links"};
+        const std::vector<std::string> expected = {"link", "links"};
+        SUBCASE("on a live entity") {
+            const script_entry_id id = fixture.runtime.add_script(fixture.create_entity(), hash_of(PLAYER), {}, marked);
+            REQUIRE(fixture.runtime.entry(id) != nullptr);
+            CHECK(fixture.runtime.entry(id)->entityFields == expected);
+        }
+        SUBCASE("on a reserved id, staged until the flush") {
+            ecs::iteration_scope lock = fixture.world.lock_iteration();
+            const ecs::entity reserved = fixture.runtime.deferred_commands().create_entity();
+            fixture.runtime.note_deferred_reserved(reserved);
+            const script_entry_id id = fixture.runtime.add_script(reserved, hash_of(PLAYER), {}, marked);
+            REQUIRE(fixture.runtime.entry(id) != nullptr);
+            CHECK(fixture.runtime.entry(id)->entityFields == expected);
+            lock.release();
+            fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
+            const std::vector<script_entry_id> scripts = fixture.runtime.scripts_of(reserved);
+            REQUIRE(scripts.size() == 1);
+            CHECK(fixture.runtime.entry(scripts[0])->entityFields == expected);
+        }
+        SUBCASE("none marked") {
+            const script_entry_id id = fixture.runtime.add_script(fixture.create_entity(), hash_of(PLAYER), {});
+            REQUIRE(fixture.runtime.entry(id) != nullptr);
+            CHECK(fixture.runtime.entry(id)->entityFields.empty());
+        }
+    }
+
+    TEST_CASE("regression - code sweep W5-FEATURE-TEST-I remap_entity_fields rewrites marked fields without class") {
+        // The null host knows no class: only the marks name the entity references.
+        scripting_fixture fixture = {};
+        const ecs::entity entity = fixture.create_entity();
+        const ecs::entity before = {40, 1};
+        const ecs::entity after = {50, 1};
+        core::json::document fields = core::json::document::object();
+        fields.set("link", before.to_u64());
+        fields.set("count", before.to_u64());
+        const std::array<std::string, 1> marked = {"link"};
+        const auto swap = [before, after](ecs::entity value) {
+            return value == before ? after : value;
+        };
+        SUBCASE("a class the runtime does not know") {
+            const script_entry_id id =
+              fixture.runtime.add_script(entity, hash_of("Game.Unloaded"), fields.root(), marked);
+            fixture.runtime.remap_entity_fields(entity, swap);
+            CHECK(entity_from_json(fixture.runtime.entry(id)->fields.root()["link"]) == after);
+            CHECK(fixture.runtime.entry(id)->fields.root()["count"].as_u64() == before.to_u64());
+        }
+        SUBCASE("a loaded class whose schema describes the marked field as a number keeps it") {
+            fixture.load_fake_classes({make_class("Game.Counted", {}, {
+              make_field("link", script_field_kind::INT64, "0"),
+            })});
+            const script_entry_id id =
+              fixture.runtime.add_script(entity, hash_of("Game.Counted"), fields.root(), marked);
+            fixture.runtime.remap_entity_fields(entity, swap);
+            CHECK(fixture.runtime.entry(id)->fields.root()["link"].as_u64() == before.to_u64());
+        }
+        SUBCASE("an unmarked entry of an unknown class is left alone") {
+            const script_entry_id id = fixture.runtime.add_script(entity, hash_of("Game.Unloaded"), fields.root());
+            fixture.runtime.remap_entity_fields(entity, swap);
+            CHECK(fixture.runtime.entry(id)->fields.root()["link"].as_u64() == before.to_u64());
+        }
+    }
+
     TEST_CASE("script_runtime - add_script fails for dead entities, detached worlds and full sets") {
         loaded_fixture fixture = {};
         const ecs::entity entity = fixture.create_entity();
@@ -1151,6 +1318,178 @@ TEST_SUITE("scripting/script_runtime") {
         CHECK_FALSE(fixture.runtime.note_mirror_mismatch(5));
     }
 
+    TEST_CASE("script_runtime - an installed name source keeps the names while it keeps the attached world's") {
+        fake_name_source source = {};
+        loaded_fixture fixture = {};
+        CHECK(fixture.runtime.name_source() == nullptr);
+        source.keptWorld = &fixture.world;
+        fixture.runtime.set_entity_name_source(&source);
+        CHECK(fixture.runtime.name_source() == &source);
+        const ecs::entity entity = fixture.create_entity();
+
+        SUBCASE("set, read and find go to the source and the runtime's table stays empty") {
+            fixture.runtime.set_entity_name(entity, "hero");
+            CHECK(source.assigns == 1);
+            CHECK(fixture.runtime.entity_name_count() == 0);
+            CHECK(fixture.runtime.entity_name(entity) == "hero");
+            CHECK(fixture.runtime.find_entity_by_name("hero") == entity);
+            CHECK(fixture.runtime.find_entity_by_name("villain") == ecs::NULL_ENTITY);
+            CHECK(source.finds == 2);
+            fixture.runtime.set_entity_name(entity, "");
+            CHECK(source.assigns == 2);
+            CHECK(fixture.runtime.entity_name(entity).empty());
+        }
+        SUBCASE("a name the source holds before any set_entity_name call is answered") {
+            // What a scene file authored: the runtime never saw the name.
+            source.names.emplace_back(entity, "authored");
+            CHECK(fixture.runtime.entity_name(entity) == "authored");
+            CHECK(fixture.runtime.find_entity_by_name("authored") == entity);
+        }
+        SUBCASE("the core entity_create entry names the entity through the source") {
+            const conjure_native_api &api = fixture.runtime.native_api();
+            const std::string_view name = "spawned";
+            const ecs::entity created =
+              ecs::entity::from_u64(api.entity_create(name.data(), static_cast<int32_t>(name.size())));
+            REQUIRE(fixture.world.is_alive(created));
+            CHECK(source.assigns == 1);
+            CHECK(fixture.runtime.entity_name_count() == 0);
+            CHECK(api.entity_find_by_name(name.data(), static_cast<int32_t>(name.size())) == created.to_u64());
+            std::array<char, 16> buffer = {};
+            CHECK(api.entity_get_name(created.to_u64(), buffer.data(), 16) == 7);
+            CHECK(std::string_view(buffer.data(), 7) == name);
+        }
+        SUBCASE("an empty query and a dead entity are answered without asking the source") {
+            source.names.emplace_back(entity, "hero");
+            CHECK(fixture.runtime.find_entity_by_name("").is_null());
+            CONJURE_REQUIRE_OK(fixture.world.destroy_entity(entity));
+            CHECK(fixture.runtime.entity_name(entity).empty());
+            CHECK(source.finds == 0);
+            CHECK(source.reads == 0);
+        }
+        SUBCASE("a source that stops keeping the world's names hands them back to the runtime's table") {
+            source.keeping = false;
+            fixture.runtime.set_entity_name(entity, "hero");
+            CHECK(source.assigns == 0);
+            CHECK(fixture.runtime.entity_name_count() == 1);
+            CHECK(fixture.runtime.entity_name(entity) == "hero");
+            CHECK(fixture.runtime.find_entity_by_name("hero") == entity);
+        }
+        SUBCASE("a source keeping another world's names is not asked") {
+            const ecs::world other(fixture.registry);
+            source.keptWorld = &other;
+            fixture.runtime.set_entity_name(entity, "hero");
+            CHECK(source.assigns == 0);
+            CHECK(fixture.runtime.entity_name(entity) == "hero");
+        }
+        SUBCASE("uninstalling the source restores the runtime's table") {
+            fixture.runtime.set_entity_name_source(nullptr);
+            CHECK(fixture.runtime.name_source() == nullptr);
+            fixture.runtime.set_entity_name(entity, "hero");
+            CHECK(source.assigns == 0);
+            CHECK(fixture.runtime.find_entity_by_name("hero") == entity);
+        }
+        fixture.runtime.set_entity_name_source(nullptr);
+    }
+
+    TEST_CASE("script_runtime - destroy_entities destroys the listed entities' instances and leaves the others") {
+        loaded_fixture fixture = {};
+        fixture.runtime.set_mode(script_mode::PLAY);
+        const ecs::entity doomed = fixture.create_entity();
+        const ecs::entity survivor = fixture.create_entity();
+        const script_entry_id doomedPlayer = fixture.runtime.add_script(doomed, hash_of(PLAYER), {});
+        const script_entry_id doomedEnemy = fixture.runtime.add_script(doomed, hash_of(ENEMY), {});
+        const script_entry_id kept = fixture.runtime.add_script(survivor, hash_of(PLAYER), {});
+        fixture.runtime.flush_pending();
+        fixture.runtime.run_phase(script_phase::UPDATE, 0.016f);
+        REQUIRE(fixture.slot_of(doomedPlayer) != INVALID_SLOT);
+        REQUIRE(fixture.slot_of(kept) != INVALID_SLOT);
+        const i32 keptSlot = fixture.slot_of(kept);
+        REQUIRE(fixture.runtime.entry(doomedPlayer)->has_flag(script_entry_flags::STARTED));
+        fixture.null_host().reset_recorder();
+
+        SUBCASE("OnDestroy runs once per instance with the entity alive, and the other entity keeps ticking") {
+            std::vector<bool> aliveInOnDestroy = {};
+            fixture.null_host().set_destroy_hook([&](i32 slot) {
+                const ecs::entity owner = ecs::entity::from_u64(fixture.null_host().slot_entity(slot));
+                aliveInOnDestroy.push_back(fixture.world.is_alive(owner));
+            });
+            const std::array<ecs::entity, 1> listed = {doomed};
+            fixture.runtime.destroy_entities(listed, true);
+            fixture.null_host().set_destroy_hook({});
+            CHECK(fixture.null_host().recorder().count("destroy_instances") == 1);
+            REQUIRE(fixture.null_host().recorder().destroys().size() == 2);
+            CHECK(fixture.null_host().recorder().destroys()[0].callOnDestroy);
+            CHECK(aliveInOnDestroy == std::vector<bool>{true, true});
+            CHECK(fixture.slot_of(doomedPlayer) == INVALID_SLOT);
+            CHECK(fixture.slot_of(doomedEnemy) == INVALID_SLOT);
+            CHECK_FALSE(fixture.runtime.entry(doomedPlayer)->has_flag(script_entry_flags::STARTED));
+            CHECK_FALSE(fixture.runtime.entry(doomedPlayer)->has_flag(script_entry_flags::CREATED));
+            CHECK(fixture.world.is_alive(doomed));
+            CHECK(fixture.runtime.scripts_of(doomed).size() == 2);
+            CHECK(fixture.slot_of(kept) == keptSlot);
+            CHECK(fixture.null_host().is_slot_live(keptSlot));
+            fixture.runtime.run_phase(script_phase::UPDATE, 0.016f);
+            CHECK(fixture.null_host().slot_phase_count(keptSlot, script_phase::UPDATE) == 2);
+
+            // The entity dies afterwards: nothing is left for the REMOVED observer to defer.
+            CONJURE_REQUIRE_OK(fixture.world.destroy_entity(doomed));
+            fixture.runtime.flush_pending();
+            CHECK(fixture.null_host().recorder().destroys().size() == 2);
+        }
+        SUBCASE("without OnDestroy the instances go silently") {
+            const std::array<ecs::entity, 1> listed = {doomed};
+            fixture.runtime.destroy_entities(listed, false);
+            REQUIRE(fixture.null_host().recorder().destroys().size() == 2);
+            CHECK_FALSE(fixture.null_host().recorder().destroys()[0].callOnDestroy);
+            CHECK(fixture.slot_of(doomedPlayer) == INVALID_SLOT);
+            CHECK(fixture.null_host().is_slot_live(keptSlot));
+        }
+        SUBCASE("a pending create of a listed entity is dropped, another entity's is kept") {
+            const script_entry_id queuedDoomed = fixture.runtime.add_script(doomed, hash_of(PLAYER), {});
+            const script_entry_id queuedKept = fixture.runtime.add_script(survivor, hash_of(ENEMY), {});
+            REQUIRE(fixture.runtime.stats().pendingCreates == 2);
+            const std::array<ecs::entity, 1> listed = {doomed};
+            fixture.runtime.destroy_entities(listed, true);
+            CHECK(fixture.runtime.stats().pendingCreates == 1);
+            fixture.runtime.flush_pending();
+            CHECK(fixture.slot_of(queuedDoomed) == INVALID_SLOT);
+            CHECK(fixture.slot_of(queuedKept) != INVALID_SLOT);
+        }
+        SUBCASE("a recorded activity change of a listed entity is dropped, another entity's is kept") {
+            const std::array<ecs::component_id, 1> tags = {fixture.registry.id_of<test_velocity>()};
+            fixture.runtime.set_activity_tags(tags);
+            // New tags in PLAY re-check every scripted entity once; that check finds nothing to change.
+            fixture.runtime.flush_pending();
+            REQUIRE(fixture.runtime.stats().pendingActivityChanges == 0);
+            CONJURE_REQUIRE_OK(fixture.world.add<test_velocity>(doomed, test_velocity{}));
+            CONJURE_REQUIRE_OK(fixture.world.add<test_velocity>(survivor, test_velocity{}));
+            REQUIRE(fixture.runtime.stats().pendingActivityChanges == 2);
+            const std::array<ecs::entity, 1> listed = {doomed};
+            fixture.runtime.destroy_entities(listed, true);
+            CHECK(fixture.runtime.stats().pendingActivityChanges == 1);
+            fixture.runtime.flush_pending();
+            CHECK_FALSE(fixture.null_host().is_slot_active(keptSlot));
+            fixture.runtime.set_activity_tags({});
+        }
+        SUBCASE("a repeated entity is destroyed once") {
+            const std::array<ecs::entity, 3> listed = {doomed, doomed, doomed};
+            fixture.runtime.destroy_entities(listed, true);
+            CHECK(fixture.null_host().recorder().count("destroy_instances") == 1);
+            CHECK(fixture.null_host().recorder().destroys().size() == 2);
+        }
+        SUBCASE("an empty span, a dead entity and an entity without scripts change nothing") {
+            const ecs::entity bare = fixture.create_entity();
+            const ecs::entity dead = fixture.create_entity();
+            CONJURE_REQUIRE_OK(fixture.world.destroy_entity(dead));
+            fixture.runtime.destroy_entities({}, true);
+            const std::array<ecs::entity, 3> listed = {bare, dead, ecs::NULL_ENTITY};
+            fixture.runtime.destroy_entities(listed, true);
+            CHECK(fixture.null_host().recorder().count("destroy_instances") == 0);
+            CHECK(fixture.slot_of(doomedPlayer) != INVALID_SLOT);
+            CHECK(fixture.slot_of(kept) == keptSlot);
+        }
+    }
+
     TEST_CASE("script_runtime - a world created without the component registration warns on attach") {
         log_capture logs = {};
         ecs::component_registry bare = {};
@@ -1208,6 +1547,123 @@ TEST_SUITE("scripting/script_runtime") {
             CHECK(runtime.is_assembly_loaded());
             CHECK(runtime.classes().find("Game.Late") != nullptr);
             runtime.shutdown();
+            runtime.attach_world(nullptr);
+        }
+        CHECK(script_runtime::active() == nullptr);
+    }
+
+    TEST_CASE(
+      "regression - code sweep W5-FEATURE-TEST-H on_core_entries_filled runs before the handshake and the assembly load"
+    ) {
+        // The bindings' counting wrap goes in through this hook: run after the load, it missed every registration
+        // the game assembly made while it loaded.
+        temp_directory directory = {};
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "Game.classes.json",
+          R"({"classes":[{"name":"Game.Hooked"},{"name":"Game.Other"}]})"
+        ));
+        ecs::component_registry registry = {};
+        register_test_components(registry);
+        ecs::world world(registry);
+        {
+            script_runtime runtime(create_script_host(script_backend::NULL_HOST));
+            runtime.attach_world(&world);
+            core_entries_probe probe = {};
+            probe.runtime = &runtime;
+            sCountedRegisterClassCalls = 0;
+            runtime.on_core_entries_filled = probing_hook(probe);
+            script_runtime_config config = {};
+            config.host.backend = script_backend::NULL_HOST;
+            config.gameAssemblyPath = directory.file("Game.dll");
+            CONJURE_REQUIRE_OK(runtime.initialise(config));
+
+            CHECK(probe.hookCalls == 1);
+            CHECK(probe.coreFilled);
+            CHECK_FALSE(probe.hostReady);
+            CHECK(probe.loadsBefore == 0);
+            CHECK(runtime.native_api().script_register_class == &counted_register_class);
+            // The load called through the wrap, which forwarded to the real entry.
+            CHECK(sCountedRegisterClassCalls == 2);
+            CHECK(runtime.classes().find("Game.Hooked") != nullptr);
+            CHECK(runtime.classes().find("Game.Other") != nullptr);
+            runtime.shutdown();
+            runtime.attach_world(nullptr);
+        }
+        CHECK(script_runtime::active() == nullptr);
+    }
+
+    TEST_CASE("script_runtime - on_core_entries_filled runs once per initialise, never on a load or a reload") {
+        temp_directory directory = {};
+        CONJURE_REQUIRE_OK(directory.write_text("Game.classes.json", R"({"classes":[{"name":"Game.Hooked"}]})"));
+        ecs::component_registry registry = {};
+        register_test_components(registry);
+        ecs::world world(registry);
+        {
+            script_runtime runtime(create_script_host(script_backend::NULL_HOST));
+            runtime.attach_world(&world);
+            core_entries_probe probe = {};
+            probe.runtime = &runtime;
+            sCountedRegisterClassCalls = 0;
+            runtime.on_core_entries_filled = probing_hook(probe);
+            script_runtime_config config = {};
+            config.host.backend = script_backend::NULL_HOST;
+            CONJURE_REQUIRE_OK(runtime.initialise(config));
+            REQUIRE(probe.hookCalls == 1);
+            CHECK(sCountedRegisterClassCalls == 0);         // no assembly yet: nothing registered
+
+            SUBCASE("a load and a hot reload keep the wrap and do not run the hook again") {
+                CONJURE_REQUIRE_OK(runtime.load_game_assembly(directory.file("Game.dll")));
+                CONJURE_REQUIRE_OK(runtime.reload_game_assembly(directory.file("Game.dll")));
+                CHECK(probe.hookCalls == 1);
+                CHECK(sCountedRegisterClassCalls == 2);
+                CHECK(runtime.native_api().script_register_class == &counted_register_class);
+            }
+
+            SUBCASE("an initialise after shutdown refills the core slots and runs the hook over them again") {
+                runtime.shutdown();
+                config.gameAssemblyPath = directory.file("Game.dll");
+                CONJURE_REQUIRE_OK(runtime.initialise(config));
+                CHECK(probe.hookCalls == 2);
+                CHECK_FALSE(probe.replacedOwnWrap);         // the refill put the raw entry back first
+                CHECK(sCountedRegisterClassCalls == 1);
+                CHECK(runtime.native_api().script_register_class == &counted_register_class);
+            }
+
+            SUBCASE("an unbound hook leaves the core entries raw on the next initialise") {
+                runtime.shutdown();
+                runtime.on_core_entries_filled = {};
+                config.gameAssemblyPath = directory.file("Game.dll");
+                CONJURE_REQUIRE_OK(runtime.initialise(config));
+                CHECK(probe.hookCalls == 1);
+                CHECK(runtime.native_api().script_register_class != &counted_register_class);
+                CHECK(sCountedRegisterClassCalls == 0);
+                CHECK(runtime.classes().find("Game.Hooked") != nullptr);
+            }
+
+            runtime.shutdown();
+            runtime.attach_world(nullptr);
+        }
+        CHECK(script_runtime::active() == nullptr);
+    }
+
+    TEST_CASE("script_runtime - a core slot the core entries hook leaves null fails initialise, the runtime DISABLED") {
+        log_capture logs = {};
+        ecs::component_registry registry = {};
+        register_test_components(registry);
+        ecs::world world(registry);
+        {
+            script_runtime runtime(create_script_host(script_backend::NULL_HOST));
+            runtime.attach_world(&world);
+            runtime.on_core_entries_filled = core::delegate<void(conjure_native_api &)>::bind(
+              [](conjure_native_api &table) {
+                  table.script_register_class = nullptr;
+              }
+            );
+            script_runtime_config config = {};
+            config.host.backend = script_backend::NULL_HOST;
+            CONJURE_CHECK_ERROR(runtime.initialise(config), scripting_error::NOT_INITIALISED);
+            CHECK(runtime.status() == script_host_status::DISABLED);
+            CHECK(runtime.host().status() != script_host_status::READY);
             runtime.attach_world(nullptr);
         }
         CHECK(script_runtime::active() == nullptr);

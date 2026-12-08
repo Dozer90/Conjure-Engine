@@ -9,7 +9,10 @@ namespace Game;
 /// source and holds its clip (asset_load); frame 2 round-trips the source's volume and pitch, the master gain and the
 /// Music group's gain (each restored at once), provokes the refusal of an unknown group and starts playback; frame
 /// 30 checks it plays and reads the clip's duration; frame 31 pauses it, checked on frame 33, where it resumes,
-/// checked on frame 35. IsPlaying reports the state the audio sync wrote at the end of the previous frame.
+/// checked on frame 35. IsPlaying reports the state the audio sync wrote at the end of the previous frame. A paused
+/// voice still counts as playing (docs/design/12_audio.md A13 and R50: IsPlaying is is_playing(voice), true while
+/// PRIMING, PLAYING and PAUSED), so frame 33 checks that IsPlaying stays true while paused; no managed API exposes the
+/// playback position, and the frozen cursor of a paused voice is covered by test_audio_engine.
 /// </summary>
 public sealed class AudioParams : FeatureScript
 {
@@ -54,8 +57,9 @@ public sealed class AudioParams : FeatureScript
                 source.Pause();
                 break;
             case PlayingFrame + 3:
-                bool paused = !source.IsPlaying;
-                FeatureCheck.Run("AudioParams.pause", () => FeatureCheck.Equal("stopped playing", paused, true));
+                bool playingWhilePaused = source.IsPlaying;
+                FeatureCheck.Run("AudioParams.pause", () => FeatureCheck.Equal(
+                    "IsPlaying of the paused voice", playingWhilePaused, true));
                 source.Resume();
                 break;
             case PlayingFrame + 5:

@@ -14,6 +14,7 @@
 #include "conjure/ecs/world.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
+#include "conjure/scripting/script_runtime.h"
 
 #include <cstdint>
 #include <string_view>
@@ -171,6 +172,12 @@ namespace conjure::bindings::detail {
     /// The structural guard of the active context (world and script runtime).
     /// </summary>
     [[nodiscard]] marshal::structural_guard structural() noexcept;
+
+    /// <summary>
+    /// The entity_name_source over the active scene's name component (entries_entity.cpp) that fill_native_table
+    /// installs on the script runtime; it keeps the names of the active context's world only.
+    /// </summary>
+    [[nodiscard]] scripting::entity_name_source &scene_name_source() noexcept;
 
     /// <summary>
     /// Records NOT_SUPPORTED naming the entry and the missing subsystem.

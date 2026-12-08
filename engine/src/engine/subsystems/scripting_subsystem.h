@@ -32,8 +32,9 @@
 // (D12).
 // Every frame (step 5) the subsystem writes the conjure_frame_block from engine_time, the input snapshot and the
 // game screen of the window (game_screen_of).
-// Before a scene unloads it runs destroy_all(true) so OnDestroy sees live entities (R29); physics contact
-// events become collision events for scripting.collision_dispatch (STAY only while a loaded class overrides
+// Before a scene unloads it destroys the script instances of the unloading entities, every instance when
+// scene_manager::unload_leaves_nothing_alive says nothing survives, so OnDestroy sees live entities (R29); physics
+// contact events become collision events for scripting.collision_dispatch (STAY only while a loaded class overrides
 // OnCollisionStay), and the runtime is given scene.disabled and scene.inactive as its activity tags.
 
 namespace conjure::engine {

@@ -1,6 +1,7 @@
 #include "conjure/testing/doctest.h"
 
 #include "conjure/testing/log_capture.h"
+#include "conjure/testing/temp_directory.h"
 #include "bindings_test_support.h"
 
 #include "conjure/assets/asset_manager.h"
@@ -28,12 +29,14 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 // bindings_subsystem.h (docs/design/15_bindings.md 3.1, 10): startup step 16 fills and wraps the table before
-// scripting's post_startup, does nothing without scripting, survives a failed startup, clears the residency
-// when a scene unloads and resets the per-frame state in begin_frame.
+// scripting's post_startup and has the runtime wrap the core entries before the game assembly loads (so the load's
+// registrations are counted, through a hot reload and a second initialise too), does nothing without scripting,
+// survives a failed startup, clears the residency when a scene unloads and resets the per-frame state in begin_frame.
 
 using namespace conjure;
 using namespace conjure::bindings;
@@ -78,14 +81,18 @@ namespace {
         app.context().assets->add_source(std::move(owned));
     }
 
-    void add_scene_source(engine::application &app, const assets::asset_id &id) {
+    /// <summary>
+    /// A scene asset of one root named held_root, whose guid is test_uuid(rootGuid) (two scenes loaded together
+    /// need two guids).
+    /// </summary>
+    void add_scene_source(engine::application &app, const assets::asset_id &id, u64 rootGuid = 81) {
         std::unique_ptr<assets::memory_asset_source> owned = std::make_unique<assets::memory_asset_source>();
         assets::cooked_blob_header header = {};
         header.type = assets::asset_type_traits<scene::scene_asset>::id();
         header.typeVersion = 1;
         header.importerVersion = 1;
         header.id = id;
-        const std::string guid = test_uuid(81).to_string();
+        const std::string guid = test_uuid(rootGuid).to_string();
         const std::string text = "{\"format\":\"conjure.scene\",\"version\":1,\"name\":\"held\",\"settings\":{},"
           "\"roots\":[\"" + guid + "\"],\"archive\":{\"entities\":[{\"components\":{"
           "\"conjure.scene.name\":{\"value\":\"held_root\"},\"conjure.scene.guid\":{\"value\":\"" + guid + "\"}}}]}}";
@@ -146,7 +153,7 @@ TEST_SUITE("bindings/bindings_subsystem") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
-    TEST_CASE("regression - a second wrap after post_startup leaves query scopes and fixups working") {
+    TEST_CASE("regression - a second wrap after startup leaves query scopes and fixups working") {
         // wrap_with_counters used to chain the query_end hook behind its own counting thunk when called on a
         // table whose query_end was already filled and wrapped (a second startup, a fixture, a tool); the
         // first scope close then recursed until the stack overflowed.
@@ -192,15 +199,16 @@ TEST_SUITE("bindings/bindings_subsystem") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
-    TEST_CASE("regression - a re-initialised runtime gets the hook and the counters back at begin_frame") {
+    TEST_CASE("regression - a core refill outside initialise gets the hook and the counters back at begin_frame") {
         log_capture logs = {};
         std::unique_ptr<engine::application> app = make_app(headless_config());
         CONJURE_REQUIRE_OK(app->initialise());
         scripting::script_runtime &runtime = *app->context().scripting;
         conjure_native_api &api = runtime.native_api();
         CHECK(is_scope_hook_installed(api));
-        // script_runtime::initialise refills the core slots with the raw entries: the hook and the core
-        // thunks are gone until the bindings' begin_frame notices.
+        // A refill that bypasses on_core_entries_filled (a tool or a test calling fill_core_native_entries on the
+        // live table) writes the raw core entries back: the hook and the core thunks are gone until the bindings'
+        // begin_frame notices.
         scripting::fill_core_native_entries(api);
         CHECK_FALSE(is_scope_hook_installed(api));
         CHECK_FALSE(is_counting_installed(api, native_function_id::query_begin));
@@ -228,6 +236,70 @@ TEST_SUITE("bindings/bindings_subsystem") {
         host.set_phase_hook({});
         CHECK(app->context().world->is_alive(marshal::to_entity(created)));
         CHECK(active.tree().parent_of(marshal::to_entity(created)).is_null());
+        app->shutdown();
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("regression - code sweep W5-FEATURE-TEST-H the game assembly load at startup is counted") {
+        // The registrations script_runtime::initialise's game assembly load makes used to run through the raw core
+        // entries: the core slots were wrapped only in the bindings' post_startup, after scripting's had loaded the
+        // assembly, so script_register_class and script_register_field read 0 calls although they were called.
+        log_capture logs = {};
+        temp_directory directory = {};
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "Game.classes.json",
+          R"({"classes":[{"name":"Game.Counted","fields":[{"name":"speed","kind":"FLOAT"},)"
+          R"({"name":"count","kind":"INT32"}]}]})"
+        ));
+        engine::engine_config config = headless_config();
+        config.scripting.gameAssembly = directory.file("Game.dll");
+        std::unique_ptr<engine::application> app = make_app(config);
+        reset_call_counters();
+        CONJURE_REQUIRE_OK(app->initialise());
+        scripting_bindings_subsystem *bindings = find_bindings(*app);
+        REQUIRE(bindings != nullptr);
+        REQUIRE(app->context().scripting != nullptr);
+        scripting::script_runtime &runtime = *app->context().scripting;
+        REQUIRE(runtime.is_assembly_loaded());
+        REQUIRE(runtime.classes().find("Game.Counted") != nullptr);
+        CHECK(runtime.on_core_entries_filled.is_bound());
+        CHECK(is_scope_hook_installed(runtime.native_api()));
+#if !CONJURE_DISTRIBUTION
+        // One class with two fields: one register_class and two register_field calls, each counted once.
+        CHECK(call_count(native_function_id::script_register_class) == 1);
+        CHECK(call_count(native_function_id::script_register_field) == 2);
+#endif
+
+        SUBCASE("a hot reload calls through the same thunks and counts each call once") {
+            CONJURE_REQUIRE_OK(runtime.reload_game_assembly(directory.file("Game.dll")));
+            CHECK(is_scope_hook_installed(runtime.native_api()));
+#if !CONJURE_DISTRIBUTION
+            CHECK(call_count(native_function_id::script_register_class) == 2);
+            CHECK(call_count(native_function_id::script_register_field) == 4);
+#endif
+        }
+
+        SUBCASE("a runtime initialised again after shutdown is wrapped before its load, without a frame") {
+            runtime.shutdown();
+            scripting::script_runtime_config again = {};
+            again.host.backend = scripting::script_backend::NULL_HOST;
+            again.gameAssemblyPath = directory.file("Game.dll");
+            CONJURE_REQUIRE_OK(runtime.initialise(again));
+            CHECK(is_scope_hook_installed(runtime.native_api()));
+#if !CONJURE_DISTRIBUTION
+            CHECK(is_counting_installed(runtime.native_api(), native_function_id::script_register_class));
+            CHECK(call_count(native_function_id::script_register_class) == 2);
+            CHECK(call_count(native_function_id::script_register_field) == 4);
+#endif
+        }
+
+        SUBCASE("the bindings' shutdown unbinds the hook, and a second shutdown is safe") {
+            bindings->shutdown(app->context());
+            CHECK_FALSE(runtime.on_core_entries_filled.is_bound());
+            bindings->shutdown(app->context());
+            CHECK_FALSE(runtime.on_core_entries_filled.is_bound());
+        }
+
         app->shutdown();
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
@@ -288,6 +360,64 @@ TEST_SUITE("bindings/bindings_subsystem") {
         CHECK(bindings->residency().size() == 1);
         CONJURE_REQUIRE_OK(app->context().scenes->unload(loaded.value()));
         CHECK(bindings->residency().size() == 0);
+        app->shutdown();
+    }
+
+    TEST_CASE("regression - code sweep W5-FEATURE-TEST-G an additive unload keeps the residency of the others") {
+        log_capture logs = {};
+        std::unique_ptr<engine::application> app = make_app(headless_config());
+        CONJURE_REQUIRE_OK(app->initialise());
+        scripting_bindings_subsystem *bindings = find_bindings(*app);
+        REQUIRE(bindings != nullptr);
+        const assets::asset_id blob = test_uuid(7);
+        add_binary_source(*app, blob, "assets://data/held.bytes");
+        const assets::asset_id firstScene = test_uuid(8);
+        const assets::asset_id secondScene = test_uuid(9);
+        add_scene_source(*app, firstScene, 81);
+        add_scene_source(*app, secondScene, 82);
+        scene::scene_manager &scenes = *app->context().scenes;
+        const core::result<scene::scene_id> first = scenes.load(firstScene, scene::load_mode::ADDITIVE);
+        CONJURE_REQUIRE_OK(first);
+        const core::result<scene::scene_id> second = scenes.load(secondScene, scene::load_mode::ADDITIVE);
+        CONJURE_REQUIRE_OK(second);
+        conjure_native_api &api = app->context().scripting->native_api();
+        const conjure_uuid id = marshal::from_uuid(blob);
+        REQUIRE(api.asset_load(&id, 0, 1) == 0);
+        REQUIRE(bindings->residency().size() == 1);
+
+        SUBCASE("the holds outlive an additive unload and end when the last scene leaves nothing behind") {
+            // A hold carries no scene: the scripts of the scene that stays may still use it.
+            CONJURE_REQUIRE_OK(scenes.unload(second.value()));
+            CHECK(bindings->residency().size() == 1);
+            CHECK(bindings->residency().holds(blob));
+            CONJURE_REQUIRE_OK(scenes.unload(first.value()));
+            CHECK(bindings->residency().size() == 0);
+        }
+        SUBCASE("an entity of no scene record keeps the holds past the last record's unload") {
+            // A runtime-spawned or unsaved authored entity belongs to no record (SCENE_ID_AUTHORED) and its scripts
+            // may still use the hold, so the last record's unload is not the end of everything.
+            CONJURE_REQUIRE_OK(scenes.active().create_entity(core::string_id("spawned")));
+            CONJURE_REQUIRE_OK(scenes.unload(second.value()));
+            CONJURE_REQUIRE_OK(scenes.unload(first.value()));
+            CHECK(scenes.loaded_scenes().empty());
+            CHECK(bindings->residency().holds(blob));
+            scenes.unload_all();
+            CHECK(bindings->residency().size() == 0);
+        }
+        SUBCASE("an entity spawned under the last scene's root dies with it and ends the holds") {
+            const std::optional<scene::loaded_scene_info> info = scenes.info(first.value());
+            REQUIRE(info.has_value());
+            REQUIRE(info->roots.size() == 1);
+            CONJURE_REQUIRE_OK(scenes.active().create_entity(core::string_id("child"), info->roots[0]));
+            CONJURE_REQUIRE_OK(scenes.unload(second.value()));
+            CHECK(bindings->residency().holds(blob));
+            CONJURE_REQUIRE_OK(scenes.unload(first.value()));
+            CHECK(bindings->residency().size() == 0);
+        }
+        SUBCASE("unload_all ends the holds") {
+            scenes.unload_all();
+            CHECK(bindings->residency().size() == 0);
+        }
         app->shutdown();
     }
 

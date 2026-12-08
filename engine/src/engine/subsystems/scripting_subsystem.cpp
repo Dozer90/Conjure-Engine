@@ -16,6 +16,8 @@
 #include "conjure/core/log.h"
 #include "conjure/platform/input.h"
 #include "conjure/scene/components.h"
+#include "conjure/scene/scene.h"
+#include "conjure/scene/scene_manager.h"
 #include "conjure/scripting/script_component.h"
 #include "conjure/scripting/script_host.h"
 #include "conjure/scripting/script_system.h"
@@ -26,6 +28,7 @@
 #include <cstring>
 #include <format>
 #include <utility>
+#include <vector>
 
 using namespace conjure;
 using namespace conjure::engine;
@@ -114,13 +117,26 @@ core::result<void> scripting_subsystem::startup(engine_context &context) {
     }
 #endif
 
-    // OnDestroy must see live entities: destroy every instance before the scene tears its entities down (R29).
+    // OnDestroy must see live entities, so the instances go before the scene tears its entities down (R29). Only
+    // the unloading scene's instances go: an additive unload leaves the scripts of every other entity running (code
+    // sweep W5-FEATURE-TEST-G, E2). Every instance goes only when scene_manager::unload_leaves_nothing_alive says so
+    // (unload_all's final pass, or a scene whose subtrees are the whole world): the entities that belong to no
+    // record, such as an unsaved editor scene's authored entities and the roots scripts spawn at run time
+    // (Entity.Create, Prefab.Instantiate without a parent), keep running when the last record unloads.
+    // scripting_bindings_subsystem ends the script residency on the same query.
     scripting::script_runtime *runtime = mServices->scripting.get();
+    const scene::scene_manager *scenes = mServices->scenes.get();
     mUnloadSubscription = mServices->scenes->on_before_unload().subscribe(
-      [runtime](scene::scene_id, std::span<const ecs::entity>) {
-          if (runtime->status() == scripting::script_host_status::READY) {
-              runtime->destroy_all(true);
+      [runtime, scenes](scene::scene_id id, std::span<const ecs::entity> roots) {
+          if (runtime->status() != scripting::script_host_status::READY) {
+              return;
           }
+          std::vector<ecs::entity> unloading = {};
+          if (scenes->unload_leaves_nothing_alive(id, roots, unloading)) {
+              runtime->destroy_all(true);
+              return;
+          }
+          runtime->destroy_entities(unloading, true);
       }
     );
 
@@ -149,6 +165,10 @@ core::result<void> scripting_subsystem::post_startup(engine_context &context) {
         assemblyPath = context.project->root_directory() / assemblyPath;
     }
 
+    // Order invariant (code sweep W5-FEATURE-TEST-H): initialise fills the core entries and runs the runtime's
+    // on_core_entries_filled hook (bound by the bindings at step 16 to their counting wrap) before the game assembly
+    // below loads, so the load's script_register_class, script_register_field and component_register_managed
+    // calls go through the wrap. The assembly must not load before initialise returns.
     const core::result<void> initialised = mServices->scripting->initialise(runtimeConfig);
     if (!initialised.has_value()) {
         const core::error &error = initialised.get_error();

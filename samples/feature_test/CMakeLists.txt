@@ -32,6 +32,9 @@ conjure_add_managed_project(
         scripts/DayCycle.cs
         scripts/DebugDrawProbe.cs
         scripts/DodSpanMover.cs
+        scripts/EventBus.cs
+        scripts/EventReceiver.cs
+        scripts/EventSender.cs
         scripts/FeatureCheck.cs
         scripts/FeatureChecklist.cs
         scripts/FeatureScript.cs

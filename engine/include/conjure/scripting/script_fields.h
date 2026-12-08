@@ -13,6 +13,7 @@
 
 #include <functional>
 #include <span>
+#include <string>
 #include <string_view>
 
 // The field blob (docs/design/03_scripting.md 2.2, D7): the single wire format of apply_fields and
@@ -239,6 +240,20 @@ namespace conjure::scripting {
     /// </summary>
     [[nodiscard]] CONJURE_API core::json::document remap_entity_fields_json(
       const script_class_info &classInfo,
+      const core::json::value &fields,
+      const std::function<ecs::entity(ecs::entity)> &remap
+    );
+
+    /// <summary>
+    /// Rewrites through 'remap' every top-level member of 'fields' that 'entityFields' names and 'classInfo' does not
+    /// describe (a null 'classInfo' describes none): a number as one packed entity id, an array element by element (an
+    /// element that is not a number becomes the null entity, as in a LIST of ENTITY), any other value unchanged. A
+    /// member the class describes follows its schema (remap_entity_fields_json) and is left alone here, whatever its
+    /// kind; every member the list does not name passes through unchanged.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::json::document remap_marked_entity_fields_json(
+      const script_class_info *classInfo,
+      std::span<const std::string> entityFields,
       const core::json::value &fields,
       const std::function<ecs::entity(ecs::entity)> &remap
     );
