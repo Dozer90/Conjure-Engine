@@ -71,8 +71,9 @@ function(conjure_add_test_support_engine_library target alias supportLibrary)
             conjure::sanitizers
     )
 
-    # headless_engine runs the renderer on the null device from the shader index conjure_shaders writes
-    # (the same arrangement as tests/renderer); without the shader target the renderer stays disabled.
+    # headless_engine runs the renderer (on the null device, or with softwareDevice on a backend's software
+    # adapter) from the shader index conjure_shaders writes (the same arrangement as tests/renderer); without
+    # the shader target the renderer stays disabled and golden_image::render_headless returns UNSUPPORTED.
     if(TARGET conjure_shaders)
         add_dependencies(${target} conjure_shaders)
         get_target_property(shaderOutputDir conjure_shaders CONJURE_SHADER_OUTPUT_DIR)

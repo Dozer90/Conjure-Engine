@@ -1,7 +1,9 @@
 # Self-tests of the engine-level test support library (docs/design/08_testing.md 11):
 # conjure_support_engine_tests, one test_<header>.cpp per public header of tests/support/engine. Everything
-# is headless: the null window, the null rhi device, the null audio backend, in-memory and temp-directory
-# file systems. The protocol client is exercised against an in-memory scripted channel.
+# is headless (the null window, the null audio backend, in-memory and temp-directory file systems) and runs on
+# the null rhi device, except the [gpu] cases: those render on D3D12's software adapter (WARP) behind the
+# D3D12-only SOFTWARE_GPU_ADAPTER probe that test_headless_engine.cpp installs, and report 77 where D3D12 is
+# not compiled. The protocol client is exercised against an in-memory scripted channel.
 #
 # conjure_support_engine_child is a second doctest program the self-tests spawn through core::process
 # (support_engine_child_runner.h) to observe a headless_engine failing its case from a constructor, a

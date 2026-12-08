@@ -450,6 +450,10 @@ bool headless_engine::renderer_enabled() const noexcept {
     return mApplication != nullptr && mApplication->context().renderer != nullptr;
 }
 
+core::result<core::image> headless_engine::read_back_offscreen() {
+    return mApplication->read_back_offscreen();
+}
+
 #if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
 const audio::null_backend_stats &headless_engine::audio_stats() const noexcept {
     if (mAudioBackend == nullptr) {
@@ -642,8 +646,21 @@ engine::engine_config headless_engine::build_config() const {
     if (mOptions.enableRenderer && !shaderDirectory.empty()) {
         config.rendering.enabled = true;
         config.rendering.backend = engine::rhi_backend_choice::NULL_DEVICE;
+        // Off on the software adapter too: WARP runs without the Graphics Tools the debug layer needs.
         config.rendering.gpuValidation = engine::gpu_validation_level::OFF;
         config.rendering.shaderDirectory = shaderDirectory;
+        if (mOptions.softwareDevice) {
+            // One named backend, never AUTO: the picture must not depend on which backends this build compiles.
+            config.rendering.backend = mOptions.softwareBackend == software_device_backend::D3D12
+              ? engine::rhi_backend_choice::D3D12
+              : engine::rhi_backend_choice::VULKAN;
+            config.rendering.preferSoftwareAdapter = true;
+        }
+        // engine_config::validate refuses an off-screen size or debug view on the null device, so options that
+        // ask for a target without softwareDevice fail the construction with its message.
+        config.rendering.offscreenWidth = mOptions.offscreenWidth;
+        config.rendering.offscreenHeight = mOptions.offscreenHeight;
+        config.rendering.offscreenDebugView = mOptions.offscreenDebugView;
     }
 #endif
 

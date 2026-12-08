@@ -203,7 +203,7 @@ namespace conjure::engine {
 
             /// <summary>
             /// Reads the off-screen target of a headless runtime back as an RGBA8 image of
-            /// rendering.offscreenWidth x offscreenHeight (W5-GOLDEN-NIGHTLY-B): what the latest frame that drew a
+            /// rendering.offscreenWidth x offscreenHeight: what the latest frame that drew a
             /// camera view left in it, with rendering.offscreenDebugView applied; a frame without a camera leaves the
             /// target as it was, so after the last camera goes the image is the older picture. Waits for the GPU.
             /// Main thread only (asserted on every call). Fails with core UNSUPPORTED in a build without the renderer

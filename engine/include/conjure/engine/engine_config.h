@@ -179,7 +179,7 @@ namespace conjure::engine {
     /// The asset pipeline of a development (non-cooked) project. hotReload drives the polling file watcher
     /// and the assets::hot_reload_controller whose stat passes run on job threads every 500 ms; it is
     /// ignored in Distribution (no database there) and off in headless_defaults() so a headless frame
-    /// stays allocation-free (09 item 15a). A project's "assets" section sets it for interactive runs.
+    /// stays allocation-free. A project's "assets" section sets it for interactive runs.
     /// </summary>
     struct assets_settings {
         bool hotReload = true;                  // ignored in Distribution and by cooked projects

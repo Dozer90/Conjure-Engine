@@ -4,6 +4,8 @@
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/memory_guard.h"
 
+#include "conjure/core/image.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 #include "conjure/core/vfs/memory_file_system.h"
@@ -35,6 +37,9 @@ namespace conjure::ecs {
 // The headless engine fixture (docs/design/08_testing.md 2.3, 3.3, 4.4, D5, D6): an engine::application
 // on the null window, the null rhi device, the null audio backend and (opt-in) the script runtime,
 // stepped frame by frame with an explicit delta so one frame at 1/60 s is exactly one fixed update.
+// With softwareDevice the renderer runs on a real backend's software adapter instead of the null device
+// (W5-GOLDEN-NIGHTLY-C), and with an off-screen size its camera views draw into a target that
+// read_back_offscreen() reads back (golden_image::render_headless builds its pictures this way).
 //
 //   headless_engine engine = {};
 //   CONJURE_REQUIRE_OK(engine.load_scene(repo_asset("scenes/roundtrip.scene.json").string()));
@@ -71,10 +76,42 @@ namespace conjure::testing {
     /// </summary>
     using add_subsystems_fn = void (*)(engine::application &application);
 
+    /// <summary>
+    /// The real backend headless_engine_options::softwareDevice renders on. There is no AUTO and no null
+    /// device here: a software device is always one named backend, so a picture never depends on which
+    /// backends the build happens to compile.
+    /// </summary>
+    enum class software_device_backend : u8 {
+        D3D12,      // WARP
+        VULKAN      // the CPU driver (ICD) the loader picks, lavapipe in CI (VK_DRIVER_FILES)
+    };
+
+    /// <summary>
+    /// The platform's software backend, the default of headless_engine_options::softwareBackend: D3D12 on
+    /// Windows, VULKAN elsewhere.
+    /// </summary>
+    [[nodiscard]] constexpr software_device_backend platform_software_backend() noexcept {
+        if constexpr (CONJURE_PLATFORM_WINDOWS == 1) {
+            return software_device_backend::D3D12;
+        } else {
+            return software_device_backend::VULKAN;
+        }
+    }
+
     struct headless_engine_options {
         u32 jobThreadCount = std::numeric_limits<u32>::max();   // max = environment().jobThreadCount; 0 = inline
         f64 fixedDeltaSeconds = 1.0 / 60.0;
-        bool enableRenderer = true;                             // renderer on the null rhi device
+        bool enableRenderer = true;                             // renderer on the null rhi device, or on
+                                                                // softwareBackend's adapter with softwareDevice
+        bool softwareDevice = false;                            // with enableRenderer: softwareBackend's
+                                                                // software adapter instead of the null device,
+                                                                // GPU validation off
+        software_device_backend softwareBackend = platform_software_backend();
+        u32 offscreenWidth = 0;                                 // the camera views' off-screen target (needs
+        u32 offscreenHeight = 0;                                // softwareDevice: on the null device the
+                                                                // construction fails); 0 x 0 = none; ignored,
+                                                                // like softwareDevice, while the renderer is off
+        engine::offscreen_debug_view offscreenDebugView = engine::offscreen_debug_view::NONE;   // needs a size
         bool enablePhysics = true;
         bool enableAudio = true;                                // audio::null_backend
         bool enableScripting = false;                           // starts the .NET host; opt in per case
@@ -245,18 +282,31 @@ namespace conjure::testing {
 
             /// <summary>
             /// What the null device recorded over the whole run, refreshed after every step; all zero while
-            /// the renderer is off.
+            /// the renderer is off and on a software device, which keeps no such record (rhi::device::null_stats
+            /// is empty there).
             /// </summary>
             [[nodiscard]] const rhi::null_device_stats &rhi_stats() const noexcept {
                 return mRun->rhiStats;
             }
 
             /// <summary>
-            /// True when the renderer is running on the null device. False when enableRenderer was off, and
-            /// also when it was on but the renderer could not start (no shader index in this build, or the
-            /// renderer compiled out); that case logs a WARN on LOG_TESTING at construction.
+            /// True when the renderer is running, on the null device or (softwareDevice) on the software
+            /// adapter. False when enableRenderer was off, and also when it was on but the renderer could not
+            /// start (no shader index in this build, or the renderer compiled out); that case logs a WARN on
+            /// LOG_TESTING at construction. A software device that cannot be created fails the construction
+            /// instead (REQUIRE).
             /// </summary>
             [[nodiscard]] bool renderer_enabled() const noexcept;
+
+            /// <summary>
+            /// Reads the off-screen target back (engine::application::read_back_offscreen): the picture the
+            /// latest frame that drew a camera view left in it, offscreenWidth x offscreenHeight, RGBA8, with
+            /// offscreenDebugView applied. Main thread only. Fails with UNSUPPORTED in a build without the
+            /// renderer, engine_error::NOT_AVAILABLE without a target (the renderer off or on the null device,
+            /// or no off-screen size), INVALID_STATE while no frame has drawn a camera view into it, and
+            /// otherwise as renderer::read_back does.
+            /// </summary>
+            [[nodiscard]] core::result<core::image> read_back_offscreen();
 
 #if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
             /// <summary>

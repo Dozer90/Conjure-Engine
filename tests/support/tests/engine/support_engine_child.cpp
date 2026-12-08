@@ -28,6 +28,17 @@ namespace {
         options.enableAudio = false;
         return options;
     }
+
+    /// <summary>
+    /// Whether a fixture that asks for the renderer gets one on the null device: false where this build has no
+    /// shader index or compiles the renderer out, and then the off-screen options are never handed to the engine.
+    /// </summary>
+    [[nodiscard]] bool null_device_renderer_runs() {
+        headless_engine_options options = quiet_options();
+        options.enableRenderer = true;
+        const headless_engine probe(options);
+        return probe.renderer_enabled();
+    }
 }
 
 TEST_SUITE("testing/support_engine_child") {
@@ -46,6 +57,20 @@ TEST_SUITE("testing/support_engine_child") {
         options.projectDirectory = &absent;
         headless_engine engine(options);
         FAIL("the fixture must not construct without a project");
+    }
+
+    TEST_CASE("support_engine_child - an off-screen size on the null device fails construction") {
+        if (!null_device_renderer_runs()) {
+            MESSAGE("the renderer does not run in this build; the off-screen options never reach the engine");
+            return;
+        }
+        headless_engine_options options = quiet_options();
+        options.enableRenderer = true;
+        options.softwareDevice = false;
+        options.offscreenWidth = 16;
+        options.offscreenHeight = 16;
+        headless_engine engine(options);
+        FAIL("the fixture must not construct with an off-screen size on the null device");
     }
 
     TEST_CASE("support_engine_child - an unallowed error logged during the run fails the case") {

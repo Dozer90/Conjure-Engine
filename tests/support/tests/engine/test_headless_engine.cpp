@@ -11,9 +11,11 @@
 #include "conjure/assets/asset_manager.h"
 #include "conjure/core/clock.h"
 #include "conjure/core/error.h"
+#include "conjure/core/image.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/log.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/result.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/types.h"
@@ -23,7 +25,9 @@
 #include "conjure/ecs/system.h"
 #include "conjure/ecs/system_phase.h"
 #include "conjure/engine/application.h"
+#include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_context.h"
+#include "conjure/engine/engine_error.h"
 #include "conjure/engine/engine_subsystem.h"
 #include "conjure/engine/engine_time.h"
 #include "conjure/engine/project.h"
@@ -31,13 +35,17 @@
 #include "conjure/platform/input_state.h"
 #include "conjure/platform/key.h"
 #include "conjure/platform/window.h"
+#include "conjure/rhi/backend.h"
+#include "conjure/rhi/device.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_error.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_serializer.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/renderer/components.h"
     #include "conjure/renderer/renderer.h"
+    #include "engine/subsystems/renderer_components.h"
 #endif
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     #include "conjure/scripting/script_host.h"
@@ -74,6 +82,37 @@ namespace {
     "name": "support_engine_project",
     "assets_root": "assets"
 })";
+
+    /// <summary>
+    /// Tries D3D12's software adapter (WARP) once per process: the SOFTWARE_GPU_ADAPTER probe of
+    /// conjure_support_engine_tests, a copy of tests/renderer/renderer_test_support.cpp's. D3D12 only, never the
+    /// platform's backend: the [gpu] cases of this executable name D3D12, so where it is not compiled (Linux,
+    /// macOS) the probe is false and they report 77, which only the legs that allow the gpu tag accept.
+    /// </summary>
+    bool software_gpu_available() noexcept {
+        static const bool available = []() noexcept {
+            if (!rhi::is_backend_compiled(rhi::graphics_backend::D3D12)) {
+                return false;
+            }
+            rhi::device_desc desc = {};
+            desc.backend = rhi::graphics_backend::D3D12;
+            desc.preferSoftwareAdapter = true;
+            const bool consoleWasEnabled = core::log::console_enabled();
+            core::log::set_console_enabled(false);
+            const core::result<std::unique_ptr<rhi::device>> probe = rhi::device::create(desc);
+            core::log::set_console_enabled(consoleWasEnabled);
+            return probe.has_value();
+        }();
+        return available;
+    }
+
+    struct probe_installer {
+        probe_installer() {
+            set_precondition_probe(precondition::SOFTWARE_GPU_ADAPTER, &software_gpu_available);
+        }
+    };
+
+    const probe_installer sProbeInstaller = {};
 
     [[nodiscard]] headless_engine_options quiet_options() {
         headless_engine_options options = {};
@@ -313,6 +352,29 @@ TEST_SUITE("testing/headless_engine") {
               "support_engine_child - a missing project directory fails construction",
               "headless_engine: project load failed"
             );
+        }
+        SUBCASE("an off-screen size on the null device") {
+            // The child skips where the renderer does not run (no shader index, or compiled out): only a
+            // running renderer hands the off-screen size to engine_config::validate.
+            {
+                headless_engine_options options = quiet_options();
+                options.enableRenderer = true;
+                const headless_engine probe(options);
+                if (!probe.renderer_enabled()) {
+                    MESSAGE("the renderer does not run in this build; the off-screen refusal is not observable");
+                    return;
+                }
+            }
+            const core::process_result run = run_support_engine_child(
+              "support_engine_child - an off-screen size on the null device fails construction"
+            );
+            CAPTURE(run.standardOutput);
+            CHECK(run.exitCode != 0);
+            CHECK(run.exitCode != SKIP_EXIT_CODE);
+            CHECK(output_contains(run.standardOutput, "headless_engine: application start failed"));
+            CHECK(output_contains(run.standardOutput, "engine_config.rendering.offscreen: a target is created only"));
+            CHECK_FALSE(output_contains(run.standardOutput, "memory_guard:"));
+            CHECK(failed_assertion_count(run.standardOutput) == std::optional<u32>(1));
         }
     }
 
@@ -797,7 +859,118 @@ TEST_SUITE("testing/headless_engine") {
         CHECK(engine.fixed_update_count() == 2);
     }
 
+    TEST_CASE("headless_engine - platform_software_backend is D3D12 on Windows and VULKAN elsewhere") {
+        if constexpr (CONJURE_PLATFORM_WINDOWS == 1) {
+            CHECK(platform_software_backend() == software_device_backend::D3D12);
+        } else {
+            CHECK(platform_software_backend() == software_device_backend::VULKAN);
+        }
+        static_assert(headless_engine_options{}.softwareBackend == platform_software_backend());
+    }
+
+    TEST_CASE("headless_engine - the default options keep the null device and no off-screen target") {
+        const headless_engine_options defaults = {};
+        CHECK_FALSE(defaults.softwareDevice);
+        CHECK(defaults.offscreenWidth == 0);
+        CHECK(defaults.offscreenHeight == 0);
+        CHECK(defaults.offscreenDebugView == engine::offscreen_debug_view::NONE);
+        CHECK(defaults.checkMemory);
+
+        headless_engine engine = {};
+        const engine::rendering_settings &rendering = engine.application().desc().config.rendering;
+        CHECK(rendering.offscreenWidth == 0);
+        CHECK(rendering.offscreenHeight == 0);
+        CHECK(rendering.offscreenDebugView == engine::offscreen_debug_view::NONE);
+        CHECK_FALSE(rendering.preferSoftwareAdapter);
+        if (!engine.renderer_enabled()) {
+            MESSAGE("the renderer does not run in this build; only the configuration is checked");
+            return;
+        }
+        CHECK(rendering.backend == engine::rhi_backend_choice::NULL_DEVICE);
+        CHECK(rendering.gpuValidation == engine::gpu_validation_level::OFF);
+        REQUIRE(engine.context().device != nullptr);
+        CHECK(engine.context().device->backend() == rhi::graphics_backend::NULL_DEVICE);
+    }
+
+    TEST_CASE("headless_engine - read_back_offscreen forwards the application's refusal without a target") {
+        SUBCASE("the renderer on the null device") {
+            headless_engine engine = {};
+            engine.step_frames(2);
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            CONJURE_CHECK_ERROR(engine.read_back_offscreen(), engine::engine_error::NOT_AVAILABLE);
+#else
+            CONJURE_CHECK_ERROR(engine.read_back_offscreen(), core::error_code::UNSUPPORTED);
+#endif
+        }
+        SUBCASE("the renderer off, an off-screen size asked for (ignored)") {
+            headless_engine_options options = quiet_options();
+            options.softwareDevice = true;
+            options.offscreenWidth = 16;
+            options.offscreenHeight = 16;
+            headless_engine engine(options);
+            CHECK_FALSE(engine.renderer_enabled());
+            CHECK(engine.application().desc().config.rendering.offscreenWidth == 0);
+            engine.step_frames(2);
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            CONJURE_CHECK_ERROR(engine.read_back_offscreen(), engine::engine_error::NOT_AVAILABLE);
+#else
+            CONJURE_CHECK_ERROR(engine.read_back_offscreen(), core::error_code::UNSUPPORTED);
+#endif
+        }
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("headless_engine - a D3D12 software device reads its off-screen target back without null stats [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        constexpr u32 WIDTH = 48;
+        constexpr u32 HEIGHT = 24;
+        headless_engine_options options = quiet_options();
+        options.enableRenderer = true;
+        options.softwareDevice = true;
+        options.softwareBackend = software_device_backend::D3D12;
+        options.offscreenWidth = WIDTH;
+        options.offscreenHeight = HEIGHT;
+        SUBCASE("the lit picture") {
+        }
+        SUBCASE("the ambient-occlusion debug view") {
+            options.offscreenDebugView = engine::offscreen_debug_view::AMBIENT_OCCLUSION;
+        }
+        CAPTURE(static_cast<u32>(options.offscreenDebugView));
+        headless_engine engine(options);
+        REQUIRE(engine.renderer_enabled());
+        REQUIRE(engine.context().device != nullptr);
+        CHECK(engine.context().device->backend() == rhi::graphics_backend::D3D12);
+        CHECK(engine.context().device->desc().preferSoftwareAdapter);
+        const engine::rendering_settings &rendering = engine.application().desc().config.rendering;
+        CHECK(rendering.backend == engine::rhi_backend_choice::D3D12);
+        CHECK(rendering.gpuValidation == engine::gpu_validation_level::OFF);
+        CHECK(rendering.offscreenDebugView == options.offscreenDebugView);
+
+        // Before a camera drew, the target holds nothing to read.
+        engine.step_frames(1);
+        CONJURE_CHECK_ERROR(engine.read_back_offscreen(), core::error_code::INVALID_STATE);
+
+        // A camera over an empty world: its view draws the background into the target.
+        const core::result<ecs::entity> camera = engine.active_scene().create_entity(core::string_id("camera"));
+        CONJURE_REQUIRE_OK(camera);
+        renderer::camera_component lens = {};
+        lens.postProcess = false;
+        CONJURE_REQUIRE_OK(engine.world().add<renderer::camera_component>(camera.value(), lens));
+        engine.step_frames(2);
+
+        const core::result<core::image> readBack = engine.read_back_offscreen();
+        CONJURE_REQUIRE_OK(readBack);
+        CHECK(readBack->width() == WIDTH);
+        CHECK(readBack->height() == HEIGHT);
+        // The software device keeps no null-device record (rhi::device::null_stats is empty), so rhi_stats() stays
+        // as it starts even though frames were submitted.
+        CHECK_FALSE(engine.context().device->null_stats().has_value());
+        CHECK(engine.rhi_stats().commandListsCreated == 0);
+        CHECK(engine.rhi_stats().commandListsSubmitted == 0);
+        CHECK(engine.rhi_stats().markerNames.empty());
+        CHECK(engine.context().renderer->frame_count() == 3);
+    }
+
     TEST_CASE("headless_engine - the renderer on the null device records submissions") {
         headless_engine engine = {};
         REQUIRE(engine.context().device != nullptr);
