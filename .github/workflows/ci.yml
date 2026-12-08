@@ -148,21 +148,40 @@ jobs:
           ${{ runner.os == 'Windows' && format('--junit build/{0}/junit_kit_golden.xml', matrix.preset) || '' }}
           ${{ matrix.skip-tags }}
 
-      # The Development leg exports a project with the editor and boots the result with the runtime for 120
-      # frames (ARCHITECTURE.md 11 "Wave 4 exit"). tests/assets/projects/minimal stands in for
-      # samples/feature_test until wave 5 lands the sample; the project is copied first because the asset
-      # database writes .meta sidecars and its cache next to the sources. Nobody on the runner answered for the
-      # copy, so the export needs --trust-project or it exits with 2 (PROJECT_NOT_TRUSTED, 04_editor.md D27); the
-      # runtime has no trust question.
+      # The Development leg exports samples/feature_test with the editor and boots the result with the runtime for
+      # 120 frames (ARCHITECTURE.md 11 "Wave 4 exit", 08_testing.md 7.2). The sample is copied first, because opening
+      # a project writes .meta sidecars, .conjure/ and scripts/obj/ into it, and the copy gets the downloaded assets
+      # its downloaded_assets.json lists: each source from tests/.downloaded below the copy's assets root, with its
+      # committed .meta from the sample beside it. sample_plugin is not staged (it is a test fixture), so PluginProbe
+      # records only its informational PluginProbe.sample_plugin_not_loaded. Nobody on the runner answered for the
+      # copy, so the export needs --trust-project or it exits with 2 (PROJECT_NOT_TRUSTED, 04_editor.md D27); it
+      # publishes the sample's scripts into managed/Game.dll through dotnet. It is given no distribution directory,
+      # so the build tree's conjure_runtime runs the export; it has no trust question, and --scripting turns on what a
+      # headless run leaves off, so the 120 frames run the exported Game.dll on the CLR, not the scene alone. The
+      # step gates on the two exit codes only: the editor's export names no alwaysInclude, so sub_scene, which only
+      # SceneLoader names, is not cooked and its load logs an ERROR without changing the runtime's exit code.
       - name: Export smoke
         if: matrix.export-smoke
         shell: powershell
         run: |
-          Copy-Item -Recurse tests/assets/projects/minimal build/export_smoke_project
-          build/${{ matrix.preset }}/bin/conjure_editor.exe --headless --project build/export_smoke_project `
+          $ErrorActionPreference = 'Stop'
+          $sample = 'samples/feature_test'
+          $project = 'build/export_smoke_project'
+          Copy-Item -Recurse -LiteralPath $sample -Destination $project
+          $projectJson = Get-Content -Raw -LiteralPath (Join-Path $project 'project.json') | ConvertFrom-Json
+          $assetsRoot = Join-Path $project $projectJson.assets_root
+          $downloaded = Get-Content -Raw -LiteralPath (Join-Path $sample 'downloaded_assets.json') | ConvertFrom-Json
+          foreach ($asset in $downloaded.assets) {
+            $target = Join-Path $assetsRoot $asset.destination
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
+            Copy-Item -LiteralPath (Join-Path 'tests/.downloaded' $asset.source) -Destination $target
+            Copy-Item -LiteralPath (Join-Path $sample $asset.meta) -Destination "$target.meta"
+          }
+          build/${{ matrix.preset }}/bin/conjure_editor.exe --headless --project $project `
             --trust-project --export build/export_smoke_out
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          build/${{ matrix.preset }}/bin/conjure_runtime.exe --project build/export_smoke_out --headless --frames 120
+          build/${{ matrix.preset }}/bin/conjure_runtime.exe --project build/export_smoke_out --headless --scripting `
+            --frames 120
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload test reports

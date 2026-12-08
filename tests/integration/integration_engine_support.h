@@ -2,9 +2,10 @@
 
 // Shared helpers of the engine-level integration scenarios (docs/design/08_testing.md 6.1): quiet
 // headless_engine options, scene authoring and canonical serialisation, native file helpers and the
-// build-time paths of the fixtures (the runtime executable, the managed test scripts, the editor command
-// files). Everything here is main-thread only and allocation-agnostic; the scenarios that gate
-// allocations measure their own frames.
+// build-time paths of the fixtures (the managed test scripts, the editor command files, the minimal project
+// and, where an executable defines them, the runtime executable and its folder). tests/downloaded compiles
+// this helper by path into conjure_downloaded_tests as well. Everything here is main-thread only and
+// allocation-agnostic; the scenarios that gate allocations measure their own frames.
 
 #include "conjure/testing/doctest.h"
 #include "conjure/testing/headless_engine.h"
@@ -102,11 +103,24 @@ namespace integration_test {
     [[nodiscard]] std::filesystem::path copy_minimal_project(const std::filesystem::path &directory);
 
     /// <summary>
-    /// Build-time paths; empty when the build did not produce the artefact.
+    /// The built conjure_runtime and the folder it was built into. Set only in an executable whose target defines
+    /// CONJURE_INTEGRATION_RUNTIME_EXECUTABLE and CONJURE_INTEGRATION_RUNTIME_BIN_DIR, today conjure_downloaded_tests
+    /// (tests/downloaded/CMakeLists.txt, when the build produced conjure_runtime); empty everywhere else, including
+    /// conjure_integration_tests and conjure_integration_plugin_tests.
     /// </summary>
     [[nodiscard]] std::filesystem::path runtime_executable();
     [[nodiscard]] std::filesystem::path runtime_bin_directory();
+
+    /// <summary>
+    /// Build-time paths that only conjure_integration_tests defines (tests/integration/CMakeLists.txt): the
+    /// Conjure.TestScripts.dll of 'variant', empty when the build produced no managed test scripts, and the folder of
+    /// the editor command files. Both are empty in the other executables that compile this helper.
+    /// </summary>
     [[nodiscard]] std::filesystem::path test_scripts_assembly(std::string_view variant);
     [[nodiscard]] std::filesystem::path editor_command_directory();
+
+    /// <summary>
+    /// tests/assets/projects/minimal in the repository (read-only: copy_minimal_project before booting it).
+    /// </summary>
     [[nodiscard]] std::filesystem::path minimal_project_directory();
 }

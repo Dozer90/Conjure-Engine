@@ -18,7 +18,6 @@
 #   test_determinism.cpp                hash sequences at 0, 2 and 8 workers (R41)
 #   test_script_lifecycle.cpp           [scripting] LifecycleProbe over the real CLR
 #   test_hot_reload.cpp                 [scripting] variant B reload: fields kept, removed class disabled
-#   test_export_roundtrip.cpp           tests/assets/projects/minimal exported, conjure_runtime boots it (R21)
 #   test_ai_protocol_e2e.cpp            the Grid Sweeper command file through editor::headless_runner (R15)
 #   test_engine_physics_interpolation.cpp, test_engine_project_boot.cpp, test_engine_render_failure.cpp
 #                                       the engine scenarios of 06_engine_loop.md 10
@@ -88,15 +87,14 @@ if(TARGET conjure::test_support_engine)
     if(TARGET conjure::scripting)
         list(APPEND integrationSources test_hot_reload.cpp test_script_lifecycle.cpp)
     endif()
-    if(TARGET conjure_runtime)
-        list(APPEND integrationSources test_export_roundtrip.cpp)
-    endif()
     if(TARGET conjure::editor_core)
         list(APPEND integrationSources test_ai_protocol_e2e.cpp)
         list(APPEND integrationDeps conjure::editor_core)
     endif()
+    # The stress case boots the saved scene with physics and the renderer on (REQUIRE(engine.renderer_enabled())). The
+    # directory already needs conjure::renderer; the guard names it too so the case keeps its own requirement.
     set(integrationHasStressSample FALSE)
-    if(TARGET conjure::editor_core AND TARGET conjure::physics)
+    if(TARGET conjure::editor_core AND TARGET conjure::physics AND TARGET conjure::renderer)
         set(integrationHasStressSample TRUE)
         list(APPEND integrationSources test_stress_sample.cpp)
     endif()
@@ -122,14 +120,6 @@ target_compile_definitions(conjure_integration_tests PRIVATE
 )
 
 if(integrationHasEngine)
-    # The export round trip spawns the built runtime and copies it from its bin directory.
-    if(TARGET conjure_runtime)
-        add_dependencies(conjure_integration_tests conjure_runtime)
-        target_compile_definitions(conjure_integration_tests PRIVATE
-            CONJURE_INTEGRATION_RUNTIME_EXECUTABLE="$<PATH:CMAKE_PATH,NORMALIZE,$<TARGET_FILE:conjure_runtime>>"
-            CONJURE_INTEGRATION_RUNTIME_BIN_DIR="$<PATH:CMAKE_PATH,NORMALIZE,$<TARGET_FILE_DIR:conjure_runtime>>"
-        )
-    endif()
     # The [scripting] scenarios load the v1 and v2 builds of Conjure.TestScripts.
     if(TARGET conjure_managed_test_scripts_v2 AND CONJURE_MANAGED_TEST_SCRIPTS_DIR)
         add_dependencies(conjure_integration_tests conjure_managed_test_scripts_v2)

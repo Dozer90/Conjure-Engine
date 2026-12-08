@@ -37,7 +37,9 @@
 //      (editor_application::falls_back_to_start_screen)
 //   3  bad arguments: a bad editor flag, an option neither the editor nor the engine knows, a bad engine flag
 //      value or one that makes the merged configuration invalid, an unreadable --exec file
-//   4  the graphics device was lost (windowed only)
+//   4  the graphics device was lost: in a window, or headless with --offscreen --software-adapter (a real device)
+//      while serving the AI protocol. --exec and --export do not return it: they exit with what their requests
+//      reported
 //
 // The arguments are read as UTF-8 (editor_arguments.h; on Windows the manifest makes UTF-8 the process code page),
 // so a project path outside the legacy code page opens. Whenever standard output carries protocol lines

@@ -13,6 +13,9 @@
 #   test_feature_test_scene.cpp    the staged sample with its Game.dll on the real CLR for 600 frames: every component
 #                                  type present, every native entry called unless tests/binding_exclusions.json
 #                                  lists it, every script check passed (a missing .NET runtime or Game.dll fails)
+#   test_export_roundtrip.cpp      the staged sample (no Game.dll, no plugin) exported through engine::export_pipeline;
+#                                  the exported conjure_runtime boots it headless for 60 frames and exits 0, and the
+#                                  exported folder loads into the same component counts as the development project
 #
 # The executable links conjure_shared (LINK_ENGINE_SHARED) because the replay and the scene run of the feature_test
 # sample load its sample_plugin, which links conjure_shared too (07_modules.md D1): the process must hold one engine
@@ -59,6 +62,15 @@ else()
     message(STATUS
         "downloaded: scripting, the bindings, the sample's Game.dll or the sample plugin is not available, "
         "the feature_test scene run is omitted")
+endif()
+
+# The export round trip, the third scenario on the feature_test sample, is guarded only on conjure_runtime: it spawns
+# the built runtime (its helper and paths are added below) and loads the sample with the renderer, physics, audio and
+# scripting off, so it needs none of them.
+if(TARGET conjure_runtime)
+    list(APPEND downloadedSources test_export_roundtrip.cpp)
+else()
+    message(STATUS "downloaded: conjure_runtime is not available, the export round trip is omitted")
 endif()
 
 if(NOT downloadedSources)
@@ -109,5 +121,20 @@ if(TARGET conjure_shaders)
     get_target_property(downloadedShaderDir conjure_shaders CONJURE_SHADER_OUTPUT_DIR)
     target_compile_definitions(conjure_downloaded_tests PRIVATE
         CONJURE_TEST_SHADER_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${downloadedShaderDir}>"
+    )
+endif()
+
+# The export round trip reads the runtime's paths through tests/integration's helper instead of a copy of it (the
+# plugin executable there compiles it under LINK_ENGINE_SHARED as well), with the names that helper reads.
+if(TARGET conjure_runtime)
+    target_sources(conjure_downloaded_tests PRIVATE
+        "${PROJECT_SOURCE_DIR}/tests/integration/integration_engine_support.cpp"
+        "${PROJECT_SOURCE_DIR}/tests/integration/integration_engine_support.h"
+    )
+    target_include_directories(conjure_downloaded_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/integration")
+    add_dependencies(conjure_downloaded_tests conjure_runtime)
+    target_compile_definitions(conjure_downloaded_tests PRIVATE
+        CONJURE_INTEGRATION_RUNTIME_EXECUTABLE="$<PATH:CMAKE_PATH,NORMALIZE,$<TARGET_FILE:conjure_runtime>>"
+        CONJURE_INTEGRATION_RUNTIME_BIN_DIR="$<PATH:CMAKE_PATH,NORMALIZE,$<TARGET_FILE_DIR:conjure_runtime>>"
     )
 endif()

@@ -27,8 +27,8 @@
 // the leak gate; a frame at a time) and the executables' own path, an application built from the command line
 // `--project <dir> --headless --frames 60` whose run() stops at the frame limit and returns exit_code::OK. The
 // design names samples/feature_test, which wave 5 delivers (09_cross_area_resolutions.md 4 item 15c); until then
-// the in-repo project tests/assets/projects/minimal (the export round trip's source) is the project that boots
-// here, and the expected entity count is read from its startup scene rather than written down twice.
+// the in-repo project tests/assets/projects/minimal is the project that boots here, and the expected entity count is
+// read from its startup scene rather than written down twice.
 
 using namespace conjure;
 using namespace conjure::testing;

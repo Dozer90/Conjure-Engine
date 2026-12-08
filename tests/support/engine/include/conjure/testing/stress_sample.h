@@ -11,9 +11,9 @@
 #include <string_view>
 
 // samples/stress_test, the project an agent builds from its command file, as the integration case and the full-frame
-// benchmark replay it (docs/design/08_testing.md 7.2): stage a copy, replay the command file through an in-process
-// headless editor over the copy, then boot the scene the replay saved. The names and counts here are those of the
-// committed sample; the sample folder itself is the caller's (each target defines its own path to it), so the
+// benchmark replay it (docs/design/08_testing.md 2.3, 6.1 and 7.1): stage a copy, replay the command file through an
+// in-process headless editor over the copy, then boot the scene the replay saved. The names and counts here are those
+// of the committed sample; the sample folder itself is the caller's (each target defines its own path to it), so the
 // functions take it as an argument. headless_editor_options and MISSING_DOTNET_EXECUTABLE serve any test's in-process
 // headless editor, not only this sample's. Exists where the editor core is built.
 //
