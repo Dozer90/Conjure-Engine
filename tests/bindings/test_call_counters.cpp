@@ -2,14 +2,24 @@
 
 #include "conjure/bindings/call_counters.h"
 #include "conjure/bindings/native_api_entries.h"
+#include "conjure/core/json/document.h"
+#include "conjure/core/json/value.h"
+#include "conjure/core/result.h"
 #include "conjure/scripting/native_api.h"
 
 #include <array>
 #include <cstdint>
+#include <filesystem>
+#include <format>
+#include <set>
+#include <string>
 #include <string_view>
+#include <vector>
 
 // call_counters.h (docs/design/15_bindings.md 2.7, 3.5, B6): ids follow the .inl order, descriptors carry
 // the generator's normalised signatures, the counting thunks increment and forward, wrapping is idempotent.
+// tests/binding_exclusions.json (15_bindings.md 10), which the feature_test scene run applies to these counters, is
+// checked here offline, so a stale or malformed entry fails on every leg that builds the bindings.
 
 using namespace conjure;
 using namespace conjure::bindings;
@@ -43,6 +53,47 @@ namespace {
     void fake_query_end(uint32_t scopeId) {
         ++sQueryEndCalls;
         sLastScopeId = scopeId;
+    }
+
+    /// <summary>
+    /// What breaks the rules of an exclusions document ({"schema": 1, "exclusions": [{"function", "reason"}]}): a
+    /// schema other than 1, no exclusions array, a function that names no native entry or one named twice, a reason
+    /// that is empty or spans lines. Empty when the document keeps every rule.
+    /// </summary>
+    [[nodiscard]] std::vector<std::string> exclusion_problems(const core::json::value &root) {
+        std::vector<std::string> problems = {};
+        if (root["schema"].as_u64() != 1) {
+            problems.emplace_back("\"schema\" is not 1");
+        }
+        const core::json::value entries = root["exclusions"];
+        if (!entries.is_array()) {
+            problems.emplace_back("\"exclusions\" is not an array");
+            return problems;
+        }
+        std::set<native_function_id> seen = {};
+        for (const core::json::value entry : entries) {
+            const std::string_view function = entry["function"].as_string();
+            const std::string_view reason = entry["reason"].as_string();
+            const native_function_id id = find_function(function);
+            if (id == native_function_id::COUNT) {
+                problems.push_back(std::format("'{}' names no native entry", function));
+            } else if (!seen.insert(id).second) {
+                problems.push_back(std::format("'{}' is listed more than once", function));
+            }
+            if (reason.empty() || reason.find_first_of("\r\n") != std::string_view::npos) {
+                problems.push_back(std::format("'{}' needs a non-empty reason on one line", function));
+            }
+        }
+        return problems;
+    }
+
+    /// <summary>
+    /// exclusion_problems of a document given as JSON text, which must parse.
+    /// </summary>
+    [[nodiscard]] std::vector<std::string> exclusion_problems_of(std::string_view text) {
+        const core::result<core::json::document> document = core::json::document::parse(text);
+        REQUIRE_MESSAGE(document.has_value(), testing::describe_error(document));
+        return exclusion_problems(document.value().root());
     }
 }
 
@@ -203,6 +254,60 @@ TEST_SUITE("bindings/call_counters") {
         CHECK(function_name(native_function_id::transform_set_local) == "transform_set_local");
         CHECK(function_name(native_function_id::COUNT).empty());
         CHECK(find_function("no_such_entry") == native_function_id::COUNT);
+    }
+
+    TEST_CASE("call_counters - binding_exclusions.json names existing entries, each once, with a one-line reason") {
+        const std::filesystem::path path(CONJURE_BINDINGS_TEST_EXCLUSIONS_FILE);
+        const core::result<core::json::document> document = core::json::document::parse_file(path);
+        REQUIRE_MESSAGE(document.has_value(), testing::describe_error(document));
+        for (const std::string &problem : exclusion_problems(document.value().root())) {
+            FAIL_CHECK(path.generic_string(), ": ", problem);
+        }
+    }
+
+    TEST_CASE("call_counters - the exclusion rules refuse a stale name, a repeat and a missing or multi-line reason") {
+        SUBCASE("an empty list and a valid entry keep the rules") {
+            CHECK(exclusion_problems_of(R"({"schema": 1, "exclusions": []})").empty());
+            CHECK(exclusion_problems_of(
+              R"({"schema": 1, "exclusions": [{"function": "transform_set_local", "reason": "covered elsewhere"}]})"
+            ).empty());
+        }
+        SUBCASE("a schema other than 1") {
+            const std::vector<std::string> problems = exclusion_problems_of(R"({"schema": 2, "exclusions": []})");
+            REQUIRE(problems.size() == 1);
+            CHECK(problems[0] == "\"schema\" is not 1");
+        }
+        SUBCASE("no exclusions array") {
+            const std::vector<std::string> problems = exclusion_problems_of(R"({"schema": 1, "exclusions": {}})");
+            REQUIRE(problems.size() == 1);
+            CHECK(problems[0] == "\"exclusions\" is not an array");
+        }
+        SUBCASE("a stale name") {
+            const std::vector<std::string> problems = exclusion_problems_of(
+              R"({"schema": 1, "exclusions": [{"function": "no_such_entry", "reason": "gone"}]})"
+            );
+            REQUIRE(problems.size() == 1);
+            CHECK(problems[0] == "'no_such_entry' names no native entry");
+        }
+        SUBCASE("a repeated name") {
+            const std::vector<std::string> problems = exclusion_problems_of(
+              R"({"schema": 1, "exclusions": [{"function": "log_write", "reason": "a"},)"
+              R"( {"function": "log_write", "reason": "b"}]})"
+            );
+            REQUIRE(problems.size() == 1);
+            CHECK(problems[0] == "'log_write' is listed more than once");
+        }
+        SUBCASE("a missing, an empty and a multi-line reason") {
+            const std::vector<std::string> problems = exclusion_problems_of(
+              R"({"schema": 1, "exclusions": [{"function": "log_write"},)"
+              R"( {"function": "transform_set_local", "reason": ""},)"
+              R"( {"function": "transform_get_local", "reason": "first\nsecond"}]})"
+            );
+            REQUIRE(problems.size() == 3);
+            CHECK(problems[0] == "'log_write' needs a non-empty reason on one line");
+            CHECK(problems[1] == "'transform_set_local' needs a non-empty reason on one line");
+            CHECK(problems[2] == "'transform_get_local' needs a non-empty reason on one line");
+        }
     }
 
     TEST_CASE("call_counters - the span is empty in Distribution and full otherwise") {

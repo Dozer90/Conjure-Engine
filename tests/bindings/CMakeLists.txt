@@ -67,9 +67,12 @@ conjure_add_test_module(bindings
     ENGINE
 )
 
-# The manifest the generator wrote and, when the SDK is built, the managed outputs the [dotnet] cases load.
+# The manifest the generator wrote, the binding coverage exclusions the feature_test scene run applies (checked offline
+# by test_call_counters.cpp) and, when the SDK is built, the managed outputs the [dotnet] cases load.
+set(bindingsExclusionsFile "${PROJECT_SOURCE_DIR}/tests/binding_exclusions.json")
 target_compile_definitions(conjure_bindings_tests PRIVATE
     CONJURE_BINDINGS_MANIFEST_PATH="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}/docs/generated/native_api_manifest.json>"
+    CONJURE_BINDINGS_TEST_EXCLUSIONS_FILE="$<PATH:CMAKE_PATH,NORMALIZE,${bindingsExclusionsFile}>"
 )
 if(TARGET conjure_managed_sdk AND TARGET conjure_managed_test_scripts_v1)
     add_dependencies(conjure_bindings_tests conjure_managed_sdk conjure_managed_test_scripts_v1)

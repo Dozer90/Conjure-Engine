@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "exclusions": [
+    {
+      "function": "script_mark_faulted",
+      "reason": "only a script that faults three times in a row reaches it, which logs an ERROR per fault; covered by tests/scripting/test_script_exceptions.cpp 'a throwing update is disabled after three faults'"
+    },
+    {
+      "function": "transform_set_parent",
+      "reason": "no managed API reaches it: Entity.SetParent uses transform_set_parent_ex (ticket #236); covered by tests/bindings/test_transform_bindings.cpp 'set_parent keeps the world pose by default'"
+    },
+    {
+      "function": "asset_state_of",
+      "reason": "no managed API reaches it: managed asset state is read through asset_ref_get (ticket #236); covered by tests/bindings/test_asset_bindings.cpp 'ref_get reports state, version and type without loading'"
+    },
+    {
+      "function": "asset_type_of",
+      "reason": "no managed API reaches it: managed asset types are read through asset_ref_get (ticket #236); covered by tests/bindings/test_asset_bindings.cpp 'type_id matches make_asset_type_id for registered types'"
+    }
+  ]
+}

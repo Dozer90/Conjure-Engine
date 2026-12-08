@@ -1,0 +1,3498 @@
+[
+  {
+    "id": "hello",
+    "cmd": "session.hello",
+    "args": {
+      "clientName": "feature-test-builder"
+    }
+  },
+  {
+    "id": "sub-scene",
+    "cmd": "scene.new",
+    "args": {
+      "name": "sub_scene",
+      "path": "scenes/sub_scene"
+    }
+  },
+  {
+    "id": "create-SubSceneMarker",
+    "cmd": "entity.create",
+    "args": {
+      "name": "SubSceneMarker",
+      "guid": "9a3fb1ba-5562-544e-a955-623be2b102bf",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            30.0,
+            0.5,
+            30.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+        }
+      }
+    }
+  },
+  {
+    "id": "create-SubSceneLight",
+    "cmd": "entity.create",
+    "args": {
+      "name": "SubSceneLight",
+      "guid": "71c1b597-f3e3-5686-8fbe-d55fe719f497",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            30.0,
+            3.0,
+            30.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.renderer.light": {
+          "lightData": {
+            "type": "POINT",
+            "intensity": 20.0,
+            "range": 8.0
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "sub-scene-save",
+    "cmd": "scene.save",
+    "args": {}
+  },
+  {
+    "id": "scene",
+    "cmd": "scene.new",
+    "args": {
+      "name": "feature_test",
+      "path": "scenes/feature_test"
+    }
+  },
+  {
+    "id": "create-CrateTemplate",
+    "cmd": "entity.create",
+    "args": {
+      "name": "CrateTemplate",
+      "guid": "ba14ade0-8a44-5aac-89fa-dacc77b48e8e",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+        }
+      }
+    }
+  },
+  {
+    "id": "prefab-crate",
+    "cmd": "prefab.create",
+    "args": {
+      "entity": "ba14ade0-8a44-5aac-89fa-dacc77b48e8e",
+      "path": "prefabs/crate",
+      "uuid": "d841e077-0d35-5f4c-b452-393240fd0dbe"
+    }
+  },
+  {
+    "id": "destroy-crate-template",
+    "cmd": "entity.destroy",
+    "args": {
+      "entity": "ba14ade0-8a44-5aac-89fa-dacc77b48e8e"
+    }
+  },
+  {
+    "id": "create-CoinTemplate",
+    "cmd": "entity.create",
+    "args": {
+      "name": "CoinTemplate",
+      "guid": "01988b49-7d72-59f9-bdc4-30429ce76104",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            0.6,
+            0.6,
+            0.15
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77"
+        }
+      }
+    }
+  },
+  {
+    "id": "coin-crate",
+    "cmd": "prefab.instantiate",
+    "args": {
+      "prefab": "d841e077-0d35-5f4c-b452-393240fd0dbe",
+      "parent": "01988b49-7d72-59f9-bdc4-30429ce76104",
+      "name": "CoinCrate",
+      "transform": {
+        "position": [
+          0.0,
+          1.5,
+          0.0
+        ]
+      },
+      "guids": [
+        "3e730a1b-08c6-5138-9f9d-8e95f9afef73"
+      ]
+    }
+  },
+  {
+    "id": "prefab-coin",
+    "cmd": "prefab.create",
+    "args": {
+      "entity": "01988b49-7d72-59f9-bdc4-30429ce76104",
+      "path": "prefabs/coin",
+      "uuid": "bc1bb6f0-a76c-5bd7-997e-cc4dfb82581c"
+    }
+  },
+  {
+    "id": "destroy-coin-template",
+    "cmd": "entity.destroy",
+    "args": {
+      "entity": "01988b49-7d72-59f9-bdc4-30429ce76104"
+    }
+  },
+  {
+    "id": "create-ParticleTemplate",
+    "cmd": "entity.create",
+    "args": {
+      "name": "ParticleTemplate",
+      "guid": "c0bbedcb-c084-5a73-b483-7b1cfcd1aa58",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            0.05,
+            0.05,
+            0.05
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77"
+        }
+      }
+    }
+  },
+  {
+    "id": "prefab-particle",
+    "cmd": "prefab.create",
+    "args": {
+      "entity": "c0bbedcb-c084-5a73-b483-7b1cfcd1aa58",
+      "path": "prefabs/particle",
+      "uuid": "469707fe-5d0f-5cc1-9ded-06d126776a24"
+    }
+  },
+  {
+    "id": "destroy-particle-template",
+    "cmd": "entity.destroy",
+    "args": {
+      "entity": "c0bbedcb-c084-5a73-b483-7b1cfcd1aa58"
+    }
+  },
+  {
+    "id": "create-SpriteCellTemplate",
+    "cmd": "entity.create",
+    "args": {
+      "name": "SpriteCellTemplate",
+      "guid": "304e53f4-5185-5ffd-996e-52cfd661e133",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.scene.layer": {
+          "index": 2
+        },
+        "conjure.renderer.sprite": {
+          "texture": "9dda2d2e-b1b3-4ad1-9370-86f3278a8dc9",
+          "uvRect": [
+            0.0,
+            0.0,
+            0.25,
+            0.25
+          ],
+          "size": [
+            0.45,
+            0.45
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "prefab-sprite-cell",
+    "cmd": "prefab.create",
+    "args": {
+      "entity": "304e53f4-5185-5ffd-996e-52cfd661e133",
+      "path": "prefabs/sprite_cell",
+      "uuid": "aeefc56f-91fa-5022-b313-a419b0fed0e2"
+    }
+  },
+  {
+    "id": "destroy-sprite-cell-template",
+    "cmd": "entity.destroy",
+    "args": {
+      "entity": "304e53f4-5185-5ffd-996e-52cfd661e133"
+    }
+  },
+  {
+    "id": "create-MainCamera",
+    "cmd": "entity.create",
+    "args": {
+      "name": "MainCamera",
+      "guid": "559cb715-ca00-5946-8c84-91fbafed1b35",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            4.0,
+            -10.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.scene.tag": {
+          "value": "MainCamera"
+        },
+        "conjure.renderer.camera": {
+          "cameraData": {
+            "projection": "PERSPECTIVE",
+            "verticalFovRadians": 1.0471975511965976
+          },
+          "isMain": true
+        },
+        "conjure.audio.audio_listener": {},
+        "conjure.renderer.post_process": {
+          "overridePostProcess": true,
+          "overrideSsao": true,
+          "postProcess": {
+            "tonemap": "ACES_FITTED",
+            "bloomEnabled": true,
+            "exposure": "MANUAL"
+          },
+          "ssao": {
+            "enabled": true
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "create-OrthoCamera2D",
+    "cmd": "entity.create",
+    "args": {
+      "name": "OrthoCamera2D",
+      "guid": "69139c77-31c2-513b-a2e8-defa4ed7ec05",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.0,
+            -5.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.renderer.camera": {
+          "cameraData": {
+            "projection": "ORTHOGRAPHIC",
+            "orthographicHeight": 10.0
+          },
+          "layerMask": 4,
+          "isMain": false,
+          "priority": 1
+        },
+        "conjure.scene.disabled": {}
+      }
+    }
+  },
+  {
+    "id": "create-Sun",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Sun",
+      "guid": "2d134e8c-74fc-5349-b38b-25fcc4512822",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            10.0,
+            0.0
+          ],
+          "rotation": [
+            0.4226183,
+            0.0,
+            0.0,
+            0.9063078
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.renderer.light": {
+          "lightData": {
+            "type": "DIRECTIONAL",
+            "intensity": 3.0,
+            "castsShadows": true,
+            "filter": "PCF"
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "create-PointLight_Shadowed",
+    "cmd": "entity.create",
+    "args": {
+      "name": "PointLight_Shadowed",
+      "guid": "86348e98-f0d5-534e-a4d0-6137063c44bc",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            3.0,
+            3.0,
+            3.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.renderer.light": {
+          "lightData": {
+            "type": "POINT",
+            "intensity": 30.0,
+            "range": 10.0,
+            "castsShadows": true,
+            "filter": "PCF"
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "create-PointLight_Plain",
+    "cmd": "entity.create",
+    "args": {
+      "name": "PointLight_Plain",
+      "guid": "e84ec0cd-e896-5462-bc61-1f1c8169971a",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            -3.0,
+            3.0,
+            3.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.renderer.light": {
+          "lightData": {
+            "type": "POINT",
+            "intensity": 30.0,
+            "range": 10.0,
+            "castsShadows": false
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "create-SpotLight_Soft",
+    "cmd": "entity.create",
+    "args": {
+      "name": "SpotLight_Soft",
+      "guid": "9703a2ad-df19-552a-a884-f8c40b6fa1fd",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            3.0,
+            4.0,
+            -3.0
+          ],
+          "rotation": [
+            0.7071068,
+            0.0,
+            0.0,
+            0.7071068
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.renderer.light": {
+          "lightData": {
+            "type": "SPOT",
+            "intensity": 60.0,
+            "range": 12.0,
+            "castsShadows": true,
+            "filter": "PCSS",
+            "sourceRadius": 0.3
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "create-SpotLight_Hard",
+    "cmd": "entity.create",
+    "args": {
+      "name": "SpotLight_Hard",
+      "guid": "adcccab2-8690-535c-9618-76079f5b8ab9",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            -3.0,
+            4.0,
+            -3.0
+          ],
+          "rotation": [
+            0.7071068,
+            0.0,
+            0.0,
+            0.7071068
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.renderer.light": {
+          "lightData": {
+            "type": "SPOT",
+            "intensity": 60.0,
+            "range": 12.0,
+            "castsShadows": true,
+            "filter": "HARD"
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Sky",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Sky",
+      "guid": "56555403-1c96-5259-b4e5-9ffa6c584190",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.renderer.environment": {
+          "environment": "521b33ef-c2c4-4c2b-9405-b6514a8bc8f4",
+          "intensity": 1.0
+        }
+      }
+    }
+  },
+  {
+    "id": "create-SceneRenderSettings",
+    "cmd": "entity.create",
+    "args": {
+      "name": "SceneRenderSettings",
+      "guid": "446d1613-d68d-5654-b6e4-39ed74a44bfe",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.renderer.render_settings": {
+          "overrideShadows": true,
+          "shadows": {
+            "cascadeCount": 4,
+            "defaultFilter": "PCF",
+            "enabled": true
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Helmet",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Helmet",
+      "guid": "33457fe7-ea3b-51c4-85a9-4527bb0019f4",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            1.5,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "adcd0fcd-237d-4d09-bfc7-d455956e978e",
+          "materials": [
+            "de7323cb-565f-469d-a89d-819b00e24f5c"
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-SphereGrid",
+    "cmd": "entity.create",
+    "args": {
+      "name": "SphereGrid",
+      "guid": "8a2ab0a3-a4bf-5f1e-9216-dca19c383a40",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            12.0,
+            0.0,
+            12.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-spheres",
+    "cmd": "entity.create_many",
+    "args": {
+      "count": 25,
+      "nameFormat": "Sphere_{i}",
+      "parent": "8a2ab0a3-a4bf-5f1e-9216-dca19c383a40",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "overrides": [
+        {
+          "conjure.scene.name": {
+            "value": "Sphere_0_0"
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+            "materials": [
+              "68e37ec3-aac6-4971-9fab-417b89c98251"
+            ]
+          }
+        },
+        {
+          "conjure.scene.name": {
+            "value": "Sphere_0_1"
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+            "materials": [
+              "bbfe2545-f941-4e60-8bda-3050b7d056c8"
+            ]
+          }
+        },
+        {
+          "conjure.scene.name": {
+            "value": "Sphere_0_2"
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+            "materials": [
+              "cea3f344-3b21-4152-822d-078586c13b5e"
+            ]
+          }
+        },
+        {
+          "conjure.scene.name": {
+            "value": "Sphere_0_3"
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+            "materials": [
+              "ccca485a-2338-4a48-b2c1-fd2c13fe3635"
+            ]
+          }
+        },
+        {
+          "conjure.scene.name": {
+            "value": "Sphere_0_4"
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+            "materials": [
+              "04006ff1-61eb-4f03-b541-fa1a85d0aa23"
+            ]
+          }
+        },
+        {
+          "conjure.scene.name": {
+            "value": "Sphere_1_0"
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+            "materials": [
+              "eabe4010-c0af-46b3-9a4a-b98f2c3b504c"
+            ]
+          }
+        },
+        {
+          "conjure.scene.name": {
+            "value": "Sphere_1_1"
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+            "materials": [
+              "83e1ba51-6e41-4161-8ba3-c280c8d0b649"
+            ]
+          }
+        },
+        {
+          "conjure.scene.name": {
+            "value": "Sphere_1_2"
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+            "materials": [
+              "1756dfd7-e26e-4b75-a048-adc1d64b05ab"
+            ]
+          }
+        },
+        {
+          "conjure.scene.name": {
+            "value": "Sphere_1_3"
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+            "materials": [
+              "0be4954d-e757-4608-a1c0-9070075433e9"
+            ]
+          }
+        },
+        {
+          "conjure.scene.name": {
+            "value": "Sphere_1_4"
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+            "materials": [
+              "74d0c06d-c7dc-4e48-814e-feb5b3b5701f"
+            ]
+          }
+        },
+        {
+          "conjure.scene.name": {
+            "value": "Sphere_2_0"
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+            "materials": [
+              "abd0a94a-a888-4fdc-8fd1-b63032705cd1"
+            ]
+          }
+        },
+        {
+          "conjure.scene.name": {
+            "value": "Sphere_2_1"
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+            "materials": [
+              "7b152de9-d811-4696-9a52-77dad169c4be"
+            ]
+          }
+        },
+        {
+          "conjure.scene.name": {
+            "value": "Sphere_2_2"
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+            "materials": [
+              "b9f51525-79de-43f7-b71c-ded758939536"
+            ]
+          }
+        },
+        {
+          "conjure.scene.name": {
+            "value": "Sphere_2_3"
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+            "materials": [
+              "7109c89a-dd0b-40f4-8e41-513b6b2ab87c"
+            ]
+          }
+        },
+        {
+          "conjure.scene.name": {
+            "value": "Sphere_2_4"
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+            "materials": [
+              "3593dfce-989c-49e9-9f48-c5a4f657ebdf"
+            ]
+          }
+        },
+        {
+          "conjure.scene.name": {
+            "value": "Sphere_3_0"
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+            "materials": [
+              "409e6250-b1bc-4e30-9da5-dababbeeee4d"
+            ]
+          }
+        },
+        {
+          "conjure.scene.name": {
+            "value": "Sphere_3_1"
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+            "materials": [
+              "a28cc9a5-1d88-4b28-9f97-75a8f6549a1d"
+            ]
+          }
+        },
+        {
+          "conjure.scene.name": {
+            "value": "Sphere_3_2"
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+            "materials": [
+              "a9016860-e817-4e50-af34-71c5bdc7088f"
+            ]
+          }
+        },
+        {
+          "conjure.scene.name": {
+            "value": "Sphere_3_3"
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+            "materials": [
+              "29042fd1-0d0f-435b-843a-22d4735e2f8e"
+            ]
+          }
+        },
+        {
+          "conjure.scene.name": {
+            "value": "Sphere_3_4"
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+            "materials": [
+              "989c401d-3542-43cb-9010-6505c3cee681"
+            ]
+          }
+        },
+        {
+          "conjure.scene.name": {
+            "value": "Sphere_4_0"
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+            "materials": [
+              "064e10f0-bc66-4df5-8cb9-9f4e79cfc360"
+            ]
+          }
+        },
+        {
+          "conjure.scene.name": {
+            "value": "Sphere_4_1"
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+            "materials": [
+              "04b8c63b-c8bf-4d04-aa9d-84d9fddda785"
+            ]
+          }
+        },
+        {
+          "conjure.scene.name": {
+            "value": "Sphere_4_2"
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+            "materials": [
+              "bedfcc31-373e-4e9b-8818-5abfe4cb3bad"
+            ]
+          }
+        },
+        {
+          "conjure.scene.name": {
+            "value": "Sphere_4_3"
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+            "materials": [
+              "4567bc10-c05a-45ae-ba4b-c03915103490"
+            ]
+          }
+        },
+        {
+          "conjure.scene.name": {
+            "value": "Sphere_4_4"
+          },
+          "conjure.renderer.mesh_renderer": {
+            "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+            "materials": [
+              "358d31f4-019a-44f0-b427-4a56b62f3582"
+            ]
+          }
+        }
+      ],
+      "guids": [
+        "fc989f0c-2149-58b7-b2e5-8cd523ee3ec4",
+        "49d2b4c2-b2fe-563d-bc81-d045c156989c",
+        "87b74650-dbe5-5897-9bab-919d185755db",
+        "2ab911b6-6fed-5328-82ad-27b2e240386f",
+        "2b509c24-3409-5864-a2e3-7356c3ba381e",
+        "c0fd9a08-02d2-582a-a6b6-785fa2e8553d",
+        "daacd8cc-8290-5308-b1c8-4b048569af9c",
+        "2893ea9a-b340-5040-90e5-ef0dbbf57b87",
+        "681384e5-7573-5ad3-bea6-4a482dd21be0",
+        "813bb68e-65d4-5d8f-b3aa-e514d7e427bf",
+        "d53409c4-3aa5-5e65-850c-1e696a1c645d",
+        "09de5f60-b81d-5c5b-b782-78fb55553b4d",
+        "aea334f2-39cb-5a6e-97c8-d7bc606e8362",
+        "dd82c92e-9d1d-592a-a3a8-b052d7f07f29",
+        "fceb47a7-caa6-5507-b294-045f2963ebba",
+        "e2355927-aa97-5884-9b32-9fd687bd9fe4",
+        "df92b550-e744-526e-9fc1-068f635d80ce",
+        "af1b8b9a-00ad-5337-8b52-2fecd2337860",
+        "8ec6dee4-7957-5efb-922f-36afc346d5c5",
+        "78fbfde3-2f76-510e-b430-701bb5cb9ded",
+        "a94832c0-9ff2-5c32-bc6a-72a6cc5bc0c8",
+        "a087f8a0-da18-5681-bbe9-13d2fa49cdd5",
+        "eff25560-0cc3-5d16-b7f9-23508a085833",
+        "9c0ea4fb-9274-5b4a-93f4-b7f8d522a5e3",
+        "4f76777e-f639-5b2b-8f11-8324c9b98a80"
+      ]
+    }
+  },
+  {
+    "id": "create-TexCoordTest",
+    "cmd": "entity.create",
+    "args": {
+      "name": "TexCoordTest",
+      "guid": "e9982b35-703d-5b33-ae0c-cdc422536780",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            -4.0,
+            1.5,
+            8.0
+          ],
+          "rotation": [
+            -0.7071068,
+            -0.0,
+            -0.0,
+            0.7071068
+          ],
+          "scale": [
+            2.0,
+            2.0,
+            2.0
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "94a1cbd1-885e-4bb6-8030-48ff2cf0ef27"
+        }
+      }
+    }
+  },
+  {
+    "id": "create-DeepChain_0",
+    "cmd": "entity.create",
+    "args": {
+      "name": "DeepChain_0",
+      "guid": "3649b4e1-b79b-5701-85f9-fa74ff1d3824",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            -8.0,
+            0.5,
+            8.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            0.3,
+            0.3,
+            0.3
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+        }
+      }
+    }
+  },
+  {
+    "id": "create-DeepChain_1",
+    "cmd": "entity.create",
+    "args": {
+      "name": "DeepChain_1",
+      "guid": "f80a0a9f-bb5e-5031-8866-b3954d019481",
+      "parent": "3649b4e1-b79b-5701-85f9-fa74ff1d3824",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.6,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+        }
+      }
+    }
+  },
+  {
+    "id": "create-DeepChain_2",
+    "cmd": "entity.create",
+    "args": {
+      "name": "DeepChain_2",
+      "guid": "d3f97244-8230-533a-8de2-18c14b1ffbd1",
+      "parent": "f80a0a9f-bb5e-5031-8866-b3954d019481",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.6,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+        }
+      }
+    }
+  },
+  {
+    "id": "create-DeepChain_3",
+    "cmd": "entity.create",
+    "args": {
+      "name": "DeepChain_3",
+      "guid": "0811216d-d56e-54de-81a2-9cf2083f836a",
+      "parent": "d3f97244-8230-533a-8de2-18c14b1ffbd1",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.6,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+        }
+      }
+    }
+  },
+  {
+    "id": "create-DeepChain_4",
+    "cmd": "entity.create",
+    "args": {
+      "name": "DeepChain_4",
+      "guid": "59ec9865-6027-57b0-8fe5-ebdc7d4fe143",
+      "parent": "0811216d-d56e-54de-81a2-9cf2083f836a",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.6,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+        }
+      }
+    }
+  },
+  {
+    "id": "create-DeepChain_5",
+    "cmd": "entity.create",
+    "args": {
+      "name": "DeepChain_5",
+      "guid": "eea36828-b128-5696-8c92-e9b880a6da9f",
+      "parent": "59ec9865-6027-57b0-8fe5-ebdc7d4fe143",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.6,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+        }
+      }
+    }
+  },
+  {
+    "id": "create-DeepChain_6",
+    "cmd": "entity.create",
+    "args": {
+      "name": "DeepChain_6",
+      "guid": "0840c033-58ba-5c14-9b03-225bd8d468f9",
+      "parent": "eea36828-b128-5696-8c92-e9b880a6da9f",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.6,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+        }
+      }
+    }
+  },
+  {
+    "id": "create-DeepChain_7",
+    "cmd": "entity.create",
+    "args": {
+      "name": "DeepChain_7",
+      "guid": "2f2058e7-171f-5ae9-9477-f88103d5a52d",
+      "parent": "0840c033-58ba-5c14-9b03-225bd8d468f9",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.6,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Ground",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Ground",
+      "guid": "e624173f-f15b-51ef-aa62-5e8080902ce8",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            -0.5,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            100.0,
+            1.0,
+            100.0
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": [
+            "1165d84b-8c8a-4197-bc2a-45ae7778d306"
+          ]
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "STATIC",
+          "layer": 0
+        },
+        "conjure.physics.box_collider": {
+          "halfExtents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "conjure.physics.physics_material": {
+          "friction": 0.8,
+          "restitution": 0.0
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Stack_0",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Stack_0",
+      "guid": "a44de472-c685-5413-b400-8d7f60cdd383",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            8.0,
+            0.5,
+            -4.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            0.9,
+            0.9,
+            0.9
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "DYNAMIC",
+          "layer": 0,
+          "mass": 1.0
+        },
+        "conjure.physics.box_collider": {
+          "halfExtents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Stack_1",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Stack_1",
+      "guid": "6c29fc4e-e93b-51bd-bbb8-fbf90a29fcf9",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            8.0,
+            1.5,
+            -4.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            0.9,
+            0.9,
+            0.9
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "DYNAMIC",
+          "layer": 0,
+          "mass": 1.0
+        },
+        "conjure.physics.box_collider": {
+          "halfExtents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Stack_2",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Stack_2",
+      "guid": "3499887c-0ade-5af2-b74c-03d67bfb6b45",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            8.0,
+            2.5,
+            -4.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            0.9,
+            0.9,
+            0.9
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "DYNAMIC",
+          "layer": 0,
+          "mass": 1.0
+        },
+        "conjure.physics.box_collider": {
+          "halfExtents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Stack_3",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Stack_3",
+      "guid": "8105d06e-8a7b-54c1-b2e9-99d599d3179f",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            8.0,
+            3.5,
+            -4.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            0.9,
+            0.9,
+            0.9
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "DYNAMIC",
+          "layer": 0,
+          "mass": 1.0
+        },
+        "conjure.physics.box_collider": {
+          "halfExtents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Stack_4",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Stack_4",
+      "guid": "142060ba-cc54-5f69-9749-21ed0061e2aa",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            8.0,
+            4.5,
+            -4.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            0.9,
+            0.9,
+            0.9
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "DYNAMIC",
+          "layer": 0,
+          "mass": 1.0
+        },
+        "conjure.physics.box_collider": {
+          "halfExtents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Stack_5",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Stack_5",
+      "guid": "af0a3b31-7935-5f05-97d0-373a316b7b1f",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            8.0,
+            5.5,
+            -4.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            0.9,
+            0.9,
+            0.9
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "DYNAMIC",
+          "layer": 0,
+          "mass": 1.0
+        },
+        "conjure.physics.box_collider": {
+          "halfExtents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Stack_6",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Stack_6",
+      "guid": "fa5687e8-c3c5-5f62-aae2-8e8ca9ed674b",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            8.0,
+            6.5,
+            -4.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            0.9,
+            0.9,
+            0.9
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "DYNAMIC",
+          "layer": 0,
+          "mass": 1.0
+        },
+        "conjure.physics.box_collider": {
+          "halfExtents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Stack_7",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Stack_7",
+      "guid": "4781326f-a55d-5a9e-8e30-3d9d00e49de0",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            8.0,
+            7.5,
+            -4.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            0.9,
+            0.9,
+            0.9
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "DYNAMIC",
+          "layer": 0,
+          "mass": 1.0
+        },
+        "conjure.physics.box_collider": {
+          "halfExtents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Stack_8",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Stack_8",
+      "guid": "880445b8-4ed0-5938-8166-c9fec86c7bfc",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            8.0,
+            8.5,
+            -4.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            0.9,
+            0.9,
+            0.9
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "DYNAMIC",
+          "layer": 0,
+          "mass": 1.0
+        },
+        "conjure.physics.box_collider": {
+          "halfExtents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Stack_9",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Stack_9",
+      "guid": "c618f69e-a1a5-5f3f-aeeb-c4ef248a0a64",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            8.0,
+            9.5,
+            -4.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            0.9,
+            0.9,
+            0.9
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "DYNAMIC",
+          "layer": 0,
+          "mass": 1.0
+        },
+        "conjure.physics.box_collider": {
+          "halfExtents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-BouncySphere",
+    "cmd": "entity.create",
+    "args": {
+      "name": "BouncySphere",
+      "guid": "80749f1b-b5a3-56c7-b52f-e1654ed035f3",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            6.0,
+            3.0,
+            6.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77"
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "DYNAMIC",
+          "layer": 0,
+          "mass": 1.0
+        },
+        "conjure.physics.sphere_collider": {
+          "radius": 0.5
+        },
+        "conjure.physics.physics_material": {
+          "friction": 0.4,
+          "restitution": 0.8
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Capsule",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Capsule",
+      "guid": "09460ec8-411e-5405-8a97-36239d56e13f",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            4.0,
+            2.0,
+            8.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "d99ee5bb-87ef-4a94-af00-d8f71cfd8039"
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "DYNAMIC",
+          "layer": 0,
+          "mass": 1.0
+        },
+        "conjure.physics.capsule_collider": {
+          "radius": 0.5,
+          "halfHeight": 0.5
+        }
+      }
+    }
+  },
+  {
+    "id": "create-ConvexProp",
+    "cmd": "entity.create",
+    "args": {
+      "name": "ConvexProp",
+      "guid": "f9ade304-7188-5482-bc05-92b9ccc3b3a5",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            2.0,
+            2.0,
+            8.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "62040e9e-28b9-44d5-a27b-bccbca261296"
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "DYNAMIC",
+          "layer": 0,
+          "mass": 1.0
+        },
+        "conjure.physics.convex_collider": {}
+      }
+    }
+  },
+  {
+    "id": "create-Terrain",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Terrain",
+      "guid": "c9c86de1-efb0-5b8d-a4e6-3c09da95a950",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            -20.0,
+            0.0,
+            -20.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "71783fbc-e8bf-4539-943b-7444852cdcae"
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "STATIC",
+          "layer": 0
+        },
+        "conjure.physics.mesh_collider": {}
+      }
+    }
+  },
+  {
+    "id": "create-KinematicPlatform",
+    "cmd": "entity.create",
+    "args": {
+      "name": "KinematicPlatform",
+      "guid": "fe44eba3-a747-59cf-b0ea-8d6b6a18385e",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            10.0,
+            0.5,
+            -8.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            3.0,
+            0.5,
+            3.0
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "KINEMATIC",
+          "layer": 0
+        },
+        "conjure.physics.box_collider": {
+          "halfExtents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Player",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Player",
+      "guid": "85ee389a-0e2e-5b07-b9ff-68208d8e404b",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            -8.0,
+            0.0,
+            -8.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "d99ee5bb-87ef-4a94-af00-d8f71cfd8039"
+        },
+        "conjure.physics.character_controller": {
+          "radius": 0.4,
+          "height": 1.8
+        },
+        "conjure.physics.capsule_collider": {
+          "radius": 0.4,
+          "halfHeight": 0.5,
+          "offset": [
+            0.0,
+            0.9,
+            0.0
+          ]
+        },
+        "conjure.audio.audio_source": {
+          "clip": "3a877ac1-fe4e-4890-98b4-3ba808f4890b",
+          "group": "Effects"
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Raycaster",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Raycaster",
+      "guid": "6159d5d1-ce41-5015-b6dc-8828ec5af2e6",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            20.0,
+            5.0,
+            20.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-TriggerVolume",
+    "cmd": "entity.create",
+    "args": {
+      "name": "TriggerVolume",
+      "guid": "8ec03e5c-9f7c-5123-abd3-3611693ea07a",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            -20.0,
+            1.0,
+            20.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "STATIC",
+          "layer": 0
+        },
+        "conjure.physics.box_collider": {
+          "halfExtents": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "isTrigger": true
+        }
+      }
+    }
+  },
+  {
+    "id": "create-LayerA_Body",
+    "cmd": "entity.create",
+    "args": {
+      "name": "LayerA_Body",
+      "guid": "9a731d34-c6df-5c4b-9d7e-84499f63fcba",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            -12.0,
+            5.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77"
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "DYNAMIC",
+          "layer": 3,
+          "mass": 1.0
+        },
+        "conjure.physics.sphere_collider": {
+          "radius": 0.5
+        }
+      }
+    }
+  },
+  {
+    "id": "create-LayerB_Body",
+    "cmd": "entity.create",
+    "args": {
+      "name": "LayerB_Body",
+      "guid": "541861b1-0558-5813-8d93-4caa61abd245",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            -12.0,
+            1.5,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77"
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "STATIC",
+          "layer": 4
+        },
+        "conjure.physics.sphere_collider": {
+          "radius": 0.5
+        }
+      }
+    }
+  },
+  {
+    "id": "create-LayerC_Body",
+    "cmd": "entity.create",
+    "args": {
+      "name": "LayerC_Body",
+      "guid": "50d97020-a7e5-531c-a47b-6af7611b3fa6",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            -14.0,
+            2.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77"
+        },
+        "conjure.physics.rigid_body": {
+          "motionType": "DYNAMIC",
+          "layer": 5,
+          "mass": 1.0
+        },
+        "conjure.physics.sphere_collider": {
+          "radius": 0.5
+        }
+      }
+    }
+  },
+  {
+    "id": "create-MusicLoop",
+    "cmd": "entity.create",
+    "args": {
+      "name": "MusicLoop",
+      "guid": "78983d95-98e3-55f9-a258-c6a361226ee1",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            1.0,
+            -4.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.audio.audio_source": {
+          "clip": "5ad7866c-60c7-425f-a6a5-2f1d96dc80fd",
+          "loop": true,
+          "spatial": true,
+          "group": "Music"
+        }
+      }
+    }
+  },
+  {
+    "id": "create-OneShotEmitter",
+    "cmd": "entity.create",
+    "args": {
+      "name": "OneShotEmitter",
+      "guid": "3f8ceace-21c9-5954-8eba-b40f97ed72e9",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            2.0,
+            1.0,
+            -4.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.audio.audio_source": {
+          "clip": "3a877ac1-fe4e-4890-98b4-3ba808f4890b",
+          "group": "Effects"
+        }
+      }
+    }
+  },
+  {
+    "id": "create-SpriteGridRoot",
+    "cmd": "entity.create",
+    "args": {
+      "name": "SpriteGridRoot",
+      "guid": "8cbfd7d2-bedd-5eae-a735-b1d2e52b9210",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.0,
+            30.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.scene.layer": {
+          "index": 2
+        }
+      }
+    }
+  },
+  {
+    "id": "create-AnimatedSprite",
+    "cmd": "entity.create",
+    "args": {
+      "name": "AnimatedSprite",
+      "guid": "7e4dd0f7-c685-5178-8002-c6b6b17edd9b",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            2.0,
+            25.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.scene.layer": {
+          "index": 2
+        },
+        "conjure.renderer.sprite": {
+          "texture": "9dda2d2e-b1b3-4ad1-9370-86f3278a8dc9",
+          "uvRect": [
+            0.0,
+            0.0,
+            0.25,
+            0.25
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-CoinSpawner",
+    "cmd": "entity.create",
+    "args": {
+      "name": "CoinSpawner",
+      "guid": "69293799-4ed9-52aa-907e-430904809654",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            -4.0,
+            1.0,
+            -12.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-ParticleRoot",
+    "cmd": "entity.create",
+    "args": {
+      "name": "ParticleRoot",
+      "guid": "8052a59e-2498-57af-ae97-db56b560410a",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            3.0,
+            -20.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Churner",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Churner",
+      "guid": "d4a1cb3d-3f67-5f49-b27f-cd8d799771b5",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.0,
+            -30.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-PluginUser",
+    "cmd": "entity.create",
+    "args": {
+      "name": "PluginUser",
+      "guid": "581415d1-b4a4-5340-b6a3-15cfced30246",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "integration.plugin_counter": {
+          "count": 0
+        }
+      }
+    }
+  },
+  {
+    "id": "create-FieldZoo",
+    "cmd": "entity.create",
+    "args": {
+      "name": "FieldZoo",
+      "guid": "a650e5f1-5061-54be-818c-c1e1197c7d64",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-LifecycleProbe",
+    "cmd": "entity.create",
+    "args": {
+      "name": "LifecycleProbe",
+      "guid": "c3cea9e8-5936-5de3-9614-db6321b957bd",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-ComponentAccessor",
+    "cmd": "entity.create",
+    "args": {
+      "name": "ComponentAccessor",
+      "guid": "b434fdb3-a145-513b-949d-6d849b07f4da",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-QueryUser",
+    "cmd": "entity.create",
+    "args": {
+      "name": "QueryUser",
+      "guid": "d8e60678-5256-53b5-8baf-2d55b3975c3d",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-SceneLoader",
+    "cmd": "entity.create",
+    "args": {
+      "name": "SceneLoader",
+      "guid": "8fa934d9-e70b-598d-b091-aafd095c7ab1",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-Logger",
+    "cmd": "entity.create",
+    "args": {
+      "name": "Logger",
+      "guid": "b4438fad-36c6-5f60-9f2b-e933a749dcb3",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-TimeProbe",
+    "cmd": "entity.create",
+    "args": {
+      "name": "TimeProbe",
+      "guid": "ff4f899e-1c4d-5347-8faf-4274a96f7614",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-InputProbe",
+    "cmd": "entity.create",
+    "args": {
+      "name": "InputProbe",
+      "guid": "02c0d9e2-45e7-58a0-acdd-e75abc7d9109",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-DebugDrawer",
+    "cmd": "entity.create",
+    "args": {
+      "name": "DebugDrawer",
+      "guid": "66bcd88d-01bd-5e74-bf08-0f1b1d2b1d43",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-RenderingProbe",
+    "cmd": "entity.create",
+    "args": {
+      "name": "RenderingProbe",
+      "guid": "dcaffc82-82ce-5945-b18b-c590b906bd15",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-HotReloadProbe",
+    "cmd": "entity.create",
+    "args": {
+      "name": "HotReloadProbe",
+      "guid": "e69ef921-7321-50c4-a5df-227bb0463873",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-ChecklistReporter",
+    "cmd": "entity.create",
+    "args": {
+      "name": "ChecklistReporter",
+      "guid": "3719e14f-3979-5d69-a397-274a0821dd12",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "create-DisabledEntity",
+    "cmd": "entity.create",
+    "args": {
+      "name": "DisabledEntity",
+      "guid": "a8a5b33e-9504-5729-af2f-06eb1a77798d",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.5,
+            40.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "conjure.renderer.mesh_renderer": {
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+        },
+        "conjure.scene.disabled": {}
+      }
+    }
+  },
+  {
+    "id": "create-TaggedOnly",
+    "cmd": "entity.create",
+    "args": {
+      "name": "TaggedOnly",
+      "guid": "1a071ec3-9f94-5ed4-b0e2-6bd2bde9815a",
+      "components": {
+        "conjure.scene.tag": {
+          "value": "Pickup"
+        },
+        "conjure.scene.layer": {
+          "index": 1
+        }
+      }
+    }
+  },
+  {
+    "id": "nested-instance",
+    "cmd": "prefab.instantiate",
+    "args": {
+      "prefab": "bc1bb6f0-a76c-5bd7-997e-cc4dfb82581c",
+      "name": "NestedPrefabInstance",
+      "guids": [
+        "ea033556-dfb2-5744-beb2-b61840419d04"
+      ]
+    }
+  },
+  {
+    "id": "script-MainCamera-CameraOrbit",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "559cb715-ca00-5946-8c84-91fbafed1b35",
+      "className": "Game.CameraOrbit"
+    }
+  },
+  {
+    "id": "script-MainCamera-CameraToggle",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "559cb715-ca00-5946-8c84-91fbafed1b35",
+      "className": "Game.CameraToggle"
+    }
+  },
+  {
+    "id": "script-Sun-DayCycle",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "2d134e8c-74fc-5349-b38b-25fcc4512822",
+      "className": "Game.DayCycle"
+    }
+  },
+  {
+    "id": "script-Helmet-Spinner",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "33457fe7-ea3b-51c4-85a9-4527bb0019f4",
+      "className": "Game.Spinner"
+    }
+  },
+  {
+    "id": "script-DeepChain_0-ChainWiggle",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "3649b4e1-b79b-5701-85f9-fa74ff1d3824",
+      "className": "Game.ChainWiggle"
+    }
+  },
+  {
+    "id": "script-BouncySphere-ForceApplier",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "80749f1b-b5a3-56c7-b52f-e1654ed035f3",
+      "className": "Game.ForceApplier"
+    }
+  },
+  {
+    "id": "script-KinematicPlatform-PlatformMover",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "fe44eba3-a747-59cf-b0ea-8d6b6a18385e",
+      "className": "Game.PlatformMover"
+    }
+  },
+  {
+    "id": "script-Player-PlayerController",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "85ee389a-0e2e-5b07-b9ff-68208d8e404b",
+      "className": "Game.PlayerController"
+    }
+  },
+  {
+    "id": "script-Raycaster-RaycastProbe",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "6159d5d1-ce41-5015-b6dc-8828ec5af2e6",
+      "className": "Game.RaycastProbe"
+    }
+  },
+  {
+    "id": "script-TriggerVolume-TriggerLogger",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "8ec03e5c-9f7c-5123-abd3-3611693ea07a",
+      "className": "Game.TriggerLogger"
+    }
+  },
+  {
+    "id": "script-LayerA_Body-LayerAsserter",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "9a731d34-c6df-5c4b-9d7e-84499f63fcba",
+      "className": "Game.LayerAsserter"
+    }
+  },
+  {
+    "id": "script-MusicLoop-AudioParams",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "78983d95-98e3-55f9-a258-c6a361226ee1",
+      "className": "Game.AudioParams"
+    }
+  },
+  {
+    "id": "script-OneShotEmitter-OneShotTrigger",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "3f8ceace-21c9-5954-8eba-b40f97ed72e9",
+      "className": "Game.OneShotTrigger"
+    }
+  },
+  {
+    "id": "script-SpriteGridRoot-SpriteGridSpawner",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "8cbfd7d2-bedd-5eae-a735-b1d2e52b9210",
+      "className": "Game.SpriteGridSpawner",
+      "fields": {
+        "SpriteCell": "aeefc56f-91fa-5022-b313-a419b0fed0e2"
+      }
+    }
+  },
+  {
+    "id": "script-AnimatedSprite-SpriteFlipper",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "7e4dd0f7-c685-5178-8002-c6b6b17edd9b",
+      "className": "Game.SpriteFlipper"
+    }
+  },
+  {
+    "id": "script-CoinSpawner-CoinSpawner",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "69293799-4ed9-52aa-907e-430904809654",
+      "className": "Game.CoinSpawner",
+      "fields": {
+        "Coin": "bc1bb6f0-a76c-5bd7-997e-cc4dfb82581c"
+      }
+    }
+  },
+  {
+    "id": "script-ParticleRoot-ParticleSpawner",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "8052a59e-2498-57af-ae97-db56b560410a",
+      "className": "Game.ParticleSpawner",
+      "fields": {
+        "Particle": "469707fe-5d0f-5cc1-9ded-06d126776a24"
+      }
+    }
+  },
+  {
+    "id": "script-ParticleRoot-DodSpanMover",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "8052a59e-2498-57af-ae97-db56b560410a",
+      "className": "Game.DodSpanMover"
+    }
+  },
+  {
+    "id": "script-Churner-Churner",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "d4a1cb3d-3f67-5f49-b27f-cd8d799771b5",
+      "className": "Game.Churner"
+    }
+  },
+  {
+    "id": "script-PluginUser-PluginProbe",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "581415d1-b4a4-5340-b6a3-15cfced30246",
+      "className": "Game.PluginProbe"
+    }
+  },
+  {
+    "id": "script-FieldZoo-FieldZoo",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "a650e5f1-5061-54be-818c-c1e1197c7d64",
+      "className": "Game.FieldZoo",
+      "fields": {
+        "Flag": true,
+        "Count": 42,
+        "Big": 1099511627776,
+        "Ratio": 1.5,
+        "Precise": 2.25,
+        "Label": "feature_test",
+        "Planar": [
+          1.0,
+          2.0
+        ],
+        "Spatial": [
+          1.0,
+          2.0,
+          3.0
+        ],
+        "Homogeneous": [
+          1.0,
+          2.0,
+          3.0,
+          4.0
+        ],
+        "Orientation": [
+          0.0,
+          0.70710677,
+          0.0,
+          0.70710677
+        ],
+        "Tint": [
+          1.0,
+          0.5,
+          0.25,
+          1.0
+        ],
+        "Texture": "4c492360-bfbf-430f-b8f9-8c730ca4ad62",
+        "Sprites": "9dda2d2e-b1b3-4ad1-9370-86f3278a8dc9",
+        "Mode": 2,
+        "Numbers": [
+          1,
+          2,
+          3
+        ],
+        "Words": [
+          "a",
+          "bc"
+        ],
+        "Weights": [
+          0.5,
+          1.5
+        ]
+      }
+    }
+  },
+  {
+    "id": "script-LifecycleProbe-LifecycleProbe",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "c3cea9e8-5936-5de3-9614-db6321b957bd",
+      "className": "Game.LifecycleProbe"
+    }
+  },
+  {
+    "id": "script-ComponentAccessor-ComponentApi",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "b434fdb3-a145-513b-949d-6d849b07f4da",
+      "className": "Game.ComponentApi",
+      "fields": {
+        "Clip": "3a877ac1-fe4e-4890-98b4-3ba808f4890b"
+      }
+    }
+  },
+  {
+    "id": "script-QueryUser-QueryApi",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "d8e60678-5256-53b5-8baf-2d55b3975c3d",
+      "className": "Game.QueryApi"
+    }
+  },
+  {
+    "id": "script-SceneLoader-SceneLoader",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "8fa934d9-e70b-598d-b091-aafd095c7ab1",
+      "className": "Game.SceneLoader",
+      "fields": {
+        "SubScene": "9706d3bb-a2e9-4698-a3b3-13b66b29c4f0"
+      }
+    }
+  },
+  {
+    "id": "script-Logger-LogProbe",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "b4438fad-36c6-5f60-9f2b-e933a749dcb3",
+      "className": "Game.LogProbe"
+    }
+  },
+  {
+    "id": "script-TimeProbe-TimeProbe",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "ff4f899e-1c4d-5347-8faf-4274a96f7614",
+      "className": "Game.TimeProbe"
+    }
+  },
+  {
+    "id": "script-InputProbe-InputProbe",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "02c0d9e2-45e7-58a0-acdd-e75abc7d9109",
+      "className": "Game.InputProbe"
+    }
+  },
+  {
+    "id": "script-DebugDrawer-DebugDrawProbe",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "66bcd88d-01bd-5e74-bf08-0f1b1d2b1d43",
+      "className": "Game.DebugDrawProbe"
+    }
+  },
+  {
+    "id": "script-RenderingProbe-RenderingProbe",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "dcaffc82-82ce-5945-b18b-c590b906bd15",
+      "className": "Game.RenderingProbe"
+    }
+  },
+  {
+    "id": "script-HotReloadProbe-HotReloadProbe",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "e69ef921-7321-50c4-a5df-227bb0463873",
+      "className": "Game.HotReloadProbe"
+    }
+  },
+  {
+    "id": "script-ChecklistReporter-FeatureChecklist",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "3719e14f-3979-5d69-a397-274a0821dd12",
+      "className": "Game.FeatureChecklist"
+    }
+  },
+  {
+    "id": "script-DisabledEntity-MustNotRun",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "a8a5b33e-9504-5729-af2f-06eb1a77798d",
+      "className": "Game.MustNotRun"
+    }
+  },
+  {
+    "id": "layout",
+    "cmd": "component.set_many",
+    "args": {
+      "sets": [
+        {
+          "entity": "fc989f0c-2149-58b7-b2e5-8cd523ee3ec4",
+          "path": "conjure.scene.local_transform.position",
+          "value": [
+            -2.4,
+            0.6,
+            -2.4
+          ]
+        },
+        {
+          "entity": "49d2b4c2-b2fe-563d-bc81-d045c156989c",
+          "path": "conjure.scene.local_transform.position",
+          "value": [
+            -2.4,
+            0.6,
+            -1.2
+          ]
+        },
+        {
+          "entity": "87b74650-dbe5-5897-9bab-919d185755db",
+          "path": "conjure.scene.local_transform.position",
+          "value": [
+            -2.4,
+            0.6,
+            0.0
+          ]
+        },
+        {
+          "entity": "2ab911b6-6fed-5328-82ad-27b2e240386f",
+          "path": "conjure.scene.local_transform.position",
+          "value": [
+            -2.4,
+            0.6,
+            1.1999999999999997
+          ]
+        },
+        {
+          "entity": "2b509c24-3409-5864-a2e3-7356c3ba381e",
+          "path": "conjure.scene.local_transform.position",
+          "value": [
+            -2.4,
+            0.6,
+            2.4
+          ]
+        },
+        {
+          "entity": "c0fd9a08-02d2-582a-a6b6-785fa2e8553d",
+          "path": "conjure.scene.local_transform.position",
+          "value": [
+            -1.2,
+            0.6,
+            -2.4
+          ]
+        },
+        {
+          "entity": "daacd8cc-8290-5308-b1c8-4b048569af9c",
+          "path": "conjure.scene.local_transform.position",
+          "value": [
+            -1.2,
+            0.6,
+            -1.2
+          ]
+        },
+        {
+          "entity": "2893ea9a-b340-5040-90e5-ef0dbbf57b87",
+          "path": "conjure.scene.local_transform.position",
+          "value": [
+            -1.2,
+            0.6,
+            0.0
+          ]
+        },
+        {
+          "entity": "681384e5-7573-5ad3-bea6-4a482dd21be0",
+          "path": "conjure.scene.local_transform.position",
+          "value": [
+            -1.2,
+            0.6,
+            1.1999999999999997
+          ]
+        },
+        {
+          "entity": "813bb68e-65d4-5d8f-b3aa-e514d7e427bf",
+          "path": "conjure.scene.local_transform.position",
+          "value": [
+            -1.2,
+            0.6,
+            2.4
+          ]
+        },
+        {
+          "entity": "d53409c4-3aa5-5e65-850c-1e696a1c645d",
+          "path": "conjure.scene.local_transform.position",
+          "value": [
+            0.0,
+            0.6,
+            -2.4
+          ]
+        },
+        {
+          "entity": "09de5f60-b81d-5c5b-b782-78fb55553b4d",
+          "path": "conjure.scene.local_transform.position",
+          "value": [
+            0.0,
+            0.6,
+            -1.2
+          ]
+        },
+        {
+          "entity": "aea334f2-39cb-5a6e-97c8-d7bc606e8362",
+          "path": "conjure.scene.local_transform.position",
+          "value": [
+            0.0,
+            0.6,
+            0.0
+          ]
+        },
+        {
+          "entity": "dd82c92e-9d1d-592a-a3a8-b052d7f07f29",
+          "path": "conjure.scene.local_transform.position",
+          "value": [
+            0.0,
+            0.6,
+            1.1999999999999997
+          ]
+        },
+        {
+          "entity": "fceb47a7-caa6-5507-b294-045f2963ebba",
+          "path": "conjure.scene.local_transform.position",
+          "value": [
+            0.0,
+            0.6,
+            2.4
+          ]
+        },
+        {
+          "entity": "e2355927-aa97-5884-9b32-9fd687bd9fe4",
+          "path": "conjure.scene.local_transform.position",
+          "value": [
+            1.1999999999999997,
+            0.6,
+            -2.4
+          ]
+        },
+        {
+          "entity": "df92b550-e744-526e-9fc1-068f635d80ce",
+          "path": "conjure.scene.local_transform.position",
+          "value": [
+            1.1999999999999997,
+            0.6,
+            -1.2
+          ]
+        },
+        {
+          "entity": "af1b8b9a-00ad-5337-8b52-2fecd2337860",
+          "path": "conjure.scene.local_transform.position",
+          "value": [
+            1.1999999999999997,
+            0.6,
+            0.0
+          ]
+        },
+        {
+          "entity": "8ec6dee4-7957-5efb-922f-36afc346d5c5",
+          "path": "conjure.scene.local_transform.position",
+          "value": [
+            1.1999999999999997,
+            0.6,
+            1.1999999999999997
+          ]
+        },
+        {
+          "entity": "78fbfde3-2f76-510e-b430-701bb5cb9ded",
+          "path": "conjure.scene.local_transform.position",
+          "value": [
+            1.1999999999999997,
+            0.6,
+            2.4
+          ]
+        },
+        {
+          "entity": "a94832c0-9ff2-5c32-bc6a-72a6cc5bc0c8",
+          "path": "conjure.scene.local_transform.position",
+          "value": [
+            2.4,
+            0.6,
+            -2.4
+          ]
+        },
+        {
+          "entity": "a087f8a0-da18-5681-bbe9-13d2fa49cdd5",
+          "path": "conjure.scene.local_transform.position",
+          "value": [
+            2.4,
+            0.6,
+            -1.2
+          ]
+        },
+        {
+          "entity": "eff25560-0cc3-5d16-b7f9-23508a085833",
+          "path": "conjure.scene.local_transform.position",
+          "value": [
+            2.4,
+            0.6,
+            0.0
+          ]
+        },
+        {
+          "entity": "9c0ea4fb-9274-5b4a-93f4-b7f8d522a5e3",
+          "path": "conjure.scene.local_transform.position",
+          "value": [
+            2.4,
+            0.6,
+            1.1999999999999997
+          ]
+        },
+        {
+          "entity": "4f76777e-f639-5b2b-8f11-8324c9b98a80",
+          "path": "conjure.scene.local_transform.position",
+          "value": [
+            2.4,
+            0.6,
+            2.4
+          ]
+        },
+        {
+          "entity": "ea033556-dfb2-5744-beb2-b61840419d04",
+          "path": "conjure.scene.local_transform.position",
+          "value": [
+            -6.0,
+            0.5,
+            -12.0
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "settings",
+    "cmd": "scene.set_settings",
+    "args": {
+      "settings": {
+        "gravity": [
+          0.0,
+          -9.81,
+          0.0
+        ],
+        "layers": [
+          "Default",
+          "Gameplay",
+          "UI2D",
+          "LayerA",
+          "LayerB",
+          "LayerC"
+        ],
+        "ambient": [
+          0.03,
+          0.03,
+          0.035
+        ],
+        "skybox": "521b33ef-c2c4-4c2b-9405-b6514a8bc8f4"
+      }
+    }
+  },
+  {
+    "id": "save",
+    "cmd": "scene.save",
+    "args": {}
+  }
+]

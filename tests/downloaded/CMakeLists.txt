@@ -8,6 +8,8 @@
 #                                  temporary project, uploaded by the renderer on the null device
 #   test_hdri_import.cpp           the 1k kloofendal HDRI through the environment importer and its bake, uploaded by
 #                                  the renderer on the null device
+#   test_feature_test_replay.cpp   samples/feature_test/commands/build_feature_test.json replayed by a headless editor
+#                                  over the staged sample: the written scenes and prefabs equal the committed ones
 #
 # The executable links conjure_shared (LINK_ENGINE_SHARED) because the scenarios that run the feature_test sample load
 # its sample_plugin, which links conjure_shared too (07_modules.md D1): the process must hold one engine copy. DEPS
@@ -33,6 +35,16 @@ if(TARGET conjure::renderer)
     )
 else()
     message(STATUS "downloaded: conjure::renderer is not available, the import scenarios are omitted")
+endif()
+# The feature_test replay is guarded only on what its source needs to compile (the plugin folder is a compile
+# definition below). A tree that has those but not the renderer, physics or audio the sample uses builds it and fails
+# it at run time on the components it cannot set.
+# The replay drives the editor (editor_core), writes script components (scripting) and stages the sample plugin.
+if(TARGET conjure::editor_core AND TARGET conjure::scripting AND TARGET conjure_integration_sample_plugin)
+    list(APPEND downloadedSources test_feature_test_replay.cpp)
+else()
+    message(STATUS
+        "downloaded: editor_core, scripting or the sample plugin is not available, the feature_test replay is omitted")
 endif()
 
 if(NOT downloadedSources)
