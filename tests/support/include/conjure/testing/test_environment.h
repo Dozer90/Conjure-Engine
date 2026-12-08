@@ -31,8 +31,9 @@ namespace conjure::testing {
         DOTNET_RUNTIME,         // scripting::host::is_runtime_available(); probe installed by the engine library
         DOWNLOADED_ASSETS,      // tests/.assets_ready stamp present next to tests/.downloaded
         SOFTWARE_GPU_ADAPTER,   // rhi can create a device with preferSoftwareAdapter; probe installed by the rhi,
-                                // renderer, engine and editor test executables, and (D3D12 only) by
-                                // conjure_support_engine_tests
+                                // renderer, engine and editor test executables, (D3D12 only) by
+                                // conjure_support_engine_tests, and (the platform's golden backend: D3D12 on
+                                // Windows, Vulkan elsewhere) by conjure_golden_tests
         LOOPBACK_TCP,           // a 127.0.0.1 socket can be bound; probe installed by the editor tests
         REAL_WINDOW,            // CONJURE_TEST_WINDOW=1 set by a developer; never in CI
         AUDIO_DEVICE,           // the miniaudio backend lists a playback device; probe installed by the audio tests

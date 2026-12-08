@@ -54,8 +54,9 @@
 #     library <target>_header_check hangs off the aggregate target conjure_header_check, which is part
 #     of ALL, so a header that does not compile alone breaks the build.
 #
-# Options: CONJURE_TEST_GOLDEN_IMAGES (OFF) gates the golden-image tests of later waves; the test
-# executables see it as the compile definition CONJURE_TEST_GOLDEN_IMAGES=1.
+# Options: CONJURE_TEST_GOLDEN_IMAGES (OFF) registers the golden-image tests (tests/golden, label golden) with CTest;
+# conjure_golden_tests is built either way where the renderer is. The test executables see it as the compile definition
+# CONJURE_TEST_GOLDEN_IMAGES=1.
 #
 # Test programs additionally receive CONJURE_TEST_WARNING_OPTIONS (below): the one warning that the
 # doctest macros themselves trip on Clang 21+ (-Wc2y-extensions for __COUNTER__). Engine targets never
@@ -63,7 +64,7 @@
 
 include_guard(GLOBAL)
 
-option(CONJURE_TEST_GOLDEN_IMAGES "Build and register the golden-image tests (software rasteriser)" OFF)
+option(CONJURE_TEST_GOLDEN_IMAGES "Register the golden-image tests with CTest (software rasteriser)" OFF)
 
 set(CONJURE_TEST_SUPPORT_DIR "${PROJECT_SOURCE_DIR}/tests/support")
 set(CONJURE_TEST_MAIN_SOURCE "${CONJURE_TEST_SUPPORT_DIR}/src/test_main.cpp")

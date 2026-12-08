@@ -32,7 +32,7 @@ env:
   # everywhere, [gpu] on Linux only (the [gpu] cases need the D3D12 WARP adapter, which exists on Windows alone, so
   # a [gpu] skip on Windows means WARP is missing); the downloaded cases must run in the full-matrix jobs and in
   # linux-clang-tsan. The distribution-export jobs fetch no downloaded assets, so their unit suites may skip
-  # [downloaded] as well.
+  # [downloaded] as well. The golden jobs allow no tag at all: every golden case must run.
   CONJURE_TEST_ALLOWED_SKIPS: ""
 
 jobs:
@@ -331,8 +331,8 @@ jobs:
       # a PDB reference; code sweep F613, cmake/ConjureDistributionPaths.cmake). Runs whenever the Distribution build
       # succeeded, so a red Development build does not hide it. --no-tests=error would not notice the two checks
       # missing while other process cases match, so the step first requires both entries to be registered. Every case
-      # here may exit 77 (skipped), which ctest counts as a pass, so the run writes junit_dist_process.xml for the
-      # skip check below.
+      # here may exit 77, which ctest reports as Not Run (Skipped) without failing the run, so the run writes
+      # junit_dist_process.xml for the skip check below.
       - name: Distribution symbol and path checks and process tests
         id: process-tests
         if: ${{ !cancelled() && steps.build-dist.outcome == 'success' }}
@@ -348,18 +348,20 @@ jobs:
           ctest --test-dir build/${{ matrix.dist-preset }} --output-on-failure -L "process|runtime" --no-tests=error `
             --output-junit junit_dist_process.xml
           exit $LASTEXITCODE
-      # Export tests/assets/projects/scripted (samples/feature_test once wave 5 lands it) with the Development
-      # editor and --distribution, the export path a user takes: step 5 copies the Distribution runtime,
-      # conjure_shared, nethost.dll when present, the Visual C++ runtime DLLs (06_engine_loop.md D14), the
-      # licence notices (D15) and shaders/ (engine/src/engine/export_pipeline.cpp), and step 3 publishes
-      # Conjure.Bootstrap from this checkout and builds the project's scripts/Game.csproj into managed/ (follow-up
-      # FU-PDB). The project is copied below RUNNER_TEMP, outside the checkout's git repository: source control gives
-      # it no source root, so the export's source roots file has to map its paths. The step checks that the notices,
-      # vcruntime140.dll and the three assemblies arrived, then runs that runtime headless with scripting for 300
-      # frames (08_testing.md 7.3 nightly table), requires the log line the project's ExportProbe script writes when
-      # it is created, and checks the runtime's exported symbols. Nobody on the runner answered for the copied
-      # project, so the export needs --trust-project or it exits with 2 (PROJECT_NOT_TRUSTED, 04_editor.md D27). It
-      # needs both builds and nothing else, so a red symbol or path check in the step before does not hide it.
+      # Export tests/assets/projects/scripted with the Development editor and --distribution. The job stays on that
+      # fixture, not samples/feature_test: it fetches no downloaded assets (08_testing.md D16), which feature_test
+      # stages, and ExportProbe, the script whose log line the run below requires, is the scripted fixture's marker. It
+      # is the export path a user takes: step 5 copies the Distribution runtime, conjure_shared, nethost.dll when
+      # present, the Visual C++ runtime DLLs (06_engine_loop.md D14), the licence notices (D15) and shaders/
+      # (engine/src/engine/export_pipeline.cpp), and step 3 publishes Conjure.Bootstrap from this checkout and builds
+      # the project's scripts/Game.csproj into managed/ (follow-up FU-PDB). The project is copied below RUNNER_TEMP,
+      # outside the checkout's git repository: source control gives it no source root, so the export's source roots file
+      # has to map its paths. The step checks that the notices, vcruntime140.dll and the three assemblies arrived, then
+      # runs that runtime headless with scripting for 300 frames (08_testing.md 7.3 nightly table), requires the log
+      # line the project's ExportProbe script writes when it is created, and checks the runtime's exported symbols.
+      # Nobody on the runner answered for the copied project, so the export needs --trust-project or it exits with 2
+      # (PROJECT_NOT_TRUSTED, 04_editor.md D27). It needs both builds and nothing else, so a red symbol or path check in
+      # the step before does not hide it.
       - name: Export and run
         id: export
         if: ${{ !cancelled() && steps.build-dist.outcome == 'success' && steps.build-dev.outcome == 'success' }}
@@ -636,16 +638,34 @@ jobs:
         run: cmake --preset windows-msvc-dev -DCONJURE_TEST_GOLDEN_IMAGES=ON
       - name: Build
         run: cmake --build --preset windows-msvc-dev --parallel
-      # --no-tests=error: until tests/golden registers its cases (09_cross_area_resolutions.md 4 item 15) this
-      # step fails with "No tests were found" instead of passing with zero image comparisons.
+      # The cases of tests/golden (08_testing.md 6.2), label golden: the ten engine scenes and, in this editor build,
+      # imgui_frame and ai_screenshot, each rendered on the WARP adapter and compared with its
+      # reference/<name>/d3d12.jxl, and golden_project, which checks the staged project's payloads. --no-tests=error
+      # makes a configure that registered no golden case red instead of green with zero image comparisons. The run
+      # stays serial: WARP already spreads each frame over the machine's cores. A case without its software adapter
+      # exits 77, which ctest reports as Not Run (Skipped) without failing the run, so the run writes junit_golden.xml
+      # for the skip check below.
       - name: Golden images
-        run: ctest --test-dir build/windows-msvc-dev --output-on-failure -L golden --no-tests=error
-      - name: Upload golden diffs
+        id: golden
+        run: >
+          ctest --test-dir build/windows-msvc-dev --output-on-failure -L golden --no-tests=error
+          --output-junit junit_golden.xml
+      # Runs whenever the golden step ran, green or red: ctest writes its report also when cases fail, so a red night
+      # reports its skips in the same run. No label and no tag is allowed: the golden cases carry no tag, and every
+      # one of them must run (CONJURE_TEST_ALLOWED_SKIPS is empty in this workflow).
+      - name: Check skips
+        if: ${{ always() && (steps.golden.outcome == 'success' || steps.golden.outcome == 'failure') }}
+        run: >
+          python tools/ctest_check_skips.py --build-dir build/windows-msvc-dev
+          --junit build/windows-msvc-dev/junit_golden.xml
+      - name: Upload golden diffs and test report
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: golden-d3d12-warp
-          path: build/windows-msvc-dev/test_output
+          path: |
+            build/windows-msvc-dev/junit_golden.xml
+            build/windows-msvc-dev/test_output
           if-no-files-found: ignore
 
   golden-vulkan-lavapipe:
@@ -680,20 +700,33 @@ jobs:
         run: cmake --preset linux-gcc-dev -DCONJURE_TEST_GOLDEN_IMAGES=ON
       - name: Build
         run: cmake --build --preset linux-gcc-dev
-      # --no-tests=error: until tests/golden registers its cases (09_cross_area_resolutions.md 4 item 15) this
-      # step fails with "No tests were found" instead of passing with zero image comparisons. The Vulkan loader
-      # takes lavapipe alone: Mesa on Ubuntu 26.04 names its manifest lvp_icd.json, without the architecture
-      # suffix of older releases (mesa-vulkan-drivers is installed on the runner).
+      # The cases of golden-d3d12-warp, rendered on lavapipe and compared with their reference/<name>/vulkan.jxl;
+      # --no-tests=error and the report for the skip check as there. The Vulkan loader takes lavapipe alone: Mesa on
+      # Ubuntu 26.04 names its manifest lvp_icd.json, without the architecture suffix of older releases
+      # (mesa-vulkan-drivers is installed on the runner).
       - name: Golden images
+        id: golden
         env:
           VK_DRIVER_FILES: /usr/share/vulkan/icd.d/lvp_icd.json
-        run: ctest --test-dir build/linux-gcc-dev --output-on-failure -j 12 -L golden --no-tests=error
-      - name: Upload golden diffs
+        run: >
+          ctest --test-dir build/linux-gcc-dev --output-on-failure -j 12 -L golden --no-tests=error
+          --output-junit junit_golden.xml
+      # As in golden-d3d12-warp: runs whenever the golden step ran and allows no label and no tag. The golden cases
+      # carry no [gpu] tag, so a case that skips because lavapipe is missing fails this check, where the other Linux
+      # jobs allow [gpu] skips.
+      - name: Check skips
+        if: ${{ always() && (steps.golden.outcome == 'success' || steps.golden.outcome == 'failure') }}
+        run: >
+          python tools/ctest_check_skips.py --build-dir build/linux-gcc-dev
+          --junit build/linux-gcc-dev/junit_golden.xml
+      - name: Upload golden diffs and test report
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: golden-vulkan-lavapipe
-          path: build/linux-gcc-dev/test_output
+          path: |
+            build/linux-gcc-dev/junit_golden.xml
+            build/linux-gcc-dev/test_output
           if-no-files-found: ignore
 
   benchmarks-ci-class:

@@ -1,0 +1,13 @@
+{
+"format":"conjure.scene",
+"version":1,
+"name":"debug_draw",
+"settings":{},
+"roots":["82a3edf5-61f7-5cfa-aa05-d7a8ac25b88e","5ae67151-42d2-59fc-b09e-cf00514b1231","e97cb0d6-d42e-51d2-8f5e-d4f3415ed49f","485f3656-e9d4-54ee-bb7a-d4225a262203"],
+"archive":{"entities":[
+{"components":{"conjure.renderer.camera":{"cameraData":{"projection":"PERSPECTIVE","verticalFovRadians":1.0471975511965976,"orthographicHeight":10.0,"nearPlane":0.1,"farPlane":200.0},"layerMask":4294967295,"priority":0,"isMain":true,"postProcess":true},"conjure.scene.guid":{"value":"82a3edf5-61f7-5cfa-aa05-d7a8ac25b88e"},"conjure.scene.local_transform":{"position":[0.0,3.0,6.0],"rotation":[-0.196116,0.0,0.0,0.980581],"scale":[1.0,1.0,1.0]},"conjure.scene.name":{"value":"Camera"}}},
+{"components":{"conjure.renderer.render_settings":{"priority":0,"overridePostProcess":true,"overrideShadows":true,"overrideSsao":true,"overrideAntiAliasing":true,"postProcess":{"manualEv100":0.0,"exposureCompensation":0.0,"adaptationSpeedUp":3.0,"adaptationSpeedDown":1.0,"minEv100":-10.0,"maxEv100":16.0,"bloomIntensity":0.04,"reinhardWhitePoint":4.0,"exposure":"MANUAL","tonemap":"ACES_FITTED","agxLook":"DEFAULT","bloomEnabled":false},"shadows":{"distance":100.0,"splitLambda":0.7,"casterPadding":50.0,"pcfRadiusTexels":1.5,"normalOffsetTexels":1.5,"cascadeCount":4,"defaultFilter":"PCF","enabled":false},"ssao":{"radius":1.0,"intensity":1.0,"thickness":0.5,"enabled":false},"antiAliasing":{"msaaSampleCount":1,"post":"NONE","fxaaSubpixel":0.75}},"conjure.scene.guid":{"value":"5ae67151-42d2-59fc-b09e-cf00514b1231"},"conjure.scene.local_transform":{"position":[0.0,0.0,0.0],"rotation":[0.0,0.0,0.0,1.0],"scale":[1.0,1.0,1.0]},"conjure.scene.name":{"value":"RenderSettings"}}},
+{"components":{"conjure.renderer.light":{"lightData":{"type":"DIRECTIONAL","position":[0.0,0.0,0.0],"direction":[0.303046,-0.808122,-0.505076],"colour":[1.0,1.0,1.0],"intensity":3.0,"range":10.0,"innerConeRadians":0.4,"outerConeRadians":0.6,"sourceRadius":0.05,"castsShadows":false,"filter":"DEFAULT","shadowResolution":512}},"conjure.scene.guid":{"value":"e97cb0d6-d42e-51d2-8f5e-d4f3415ed49f"},"conjure.scene.local_transform":{"position":[0.0,5.0,5.0],"rotation":[0.0,0.0,0.0,1.0],"scale":[1.0,1.0,1.0]},"conjure.scene.name":{"value":"Sun"}}},
+{"components":{"conjure.renderer.mesh_renderer":{"mesh":"bf497716-ae8a-52d6-aa3e-8792d54d8d4f","materials":["f71af9cf-5aa3-5e66-8b0d-708b03c8b13c",null,null,null,null,null,null,null],"layerMask":1,"castsShadows":true,"receivesShadows":true},"conjure.scene.guid":{"value":"485f3656-e9d4-54ee-bb7a-d4225a262203"},"conjure.scene.local_transform":{"position":[0.0,0.0,0.0],"rotation":[0.0,0.0,0.0,1.0],"scale":[1.0,1.0,1.0]},"conjure.scene.name":{"value":"Ground"}}}
+]}
+}

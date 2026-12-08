@@ -29,8 +29,8 @@ Exit code 0 when every skip is allowed (or there is none), 1 when a skip is not,
 (missing files, unreadable JUnit or JSON). --self-test runs the matcher over embedded fixtures and, when
 ctest is on the PATH, reads a generated CTestTestfile.cmake through `ctest --show-only=json-v1` so a schema
 change of CTest is caught. When the checkout's .github/workflows is there, it also checks that every set of
---allow-tag arguments the workflows pass is the tag policy of its workflow, job and runner (pull request, nightly
-or Distribution; Windows or Linux), and that no skip check runs in a workflow or on a runner no policy covers.
+--allow-tag arguments the workflows pass is the tag policy of its workflow, job and runner (pull request, nightly,
+Distribution or golden; Windows or Linux), and that no skip check runs in a workflow or on a runner no policy covers.
 """
 
 from __future__ import annotations
@@ -286,12 +286,20 @@ NIGHTLY_TAGS_LINUX = NIGHTLY_TAGS_WINDOWS | {"gpu"}
 DISTRIBUTION_TAGS_WINDOWS = {"window", "audio_device", "downloaded"}
 DISTRIBUTION_TAGS_LINUX = DISTRIBUTION_TAGS_WINDOWS | {"gpu"}
 
+# The tag policy of the golden-image runs (golden-d3d12-warp and golden-vulkan-lavapipe in
+# .github/workflows/nightly.yml, docs/design/08_testing.md 6.2): no label and no tag is allowed on either runner,
+# because every golden case must run. A golden job's skip check therefore passes no --allow-tag at all; one that does
+# is reported.
+GOLDEN_TAGS: set[str] = set()
+
 # Which of the policies above a skip check in .github/workflows must pass (expected_tag_policy): ci.yml passes the
-# pull-request policy, a nightly.yml job whose id starts with DISTRIBUTION_JOB_PREFIX the Distribution policy and
-# every other nightly.yml job the nightly policy, each in the variant of the job's runner. The runner is read from the
-# job's runs-on labels: Windows or Linux. Several policies are equal sets (PR_TAGS_POSIX is DISTRIBUTION_TAGS_LINUX),
-# so a set is checked against the policy of its own workflow, job and runner, not against the list of policies.
+# pull-request policy, a nightly.yml job whose id starts with DISTRIBUTION_JOB_PREFIX the Distribution policy, one
+# whose id starts with GOLDEN_JOB_PREFIX the golden policy (no tag) and every other nightly.yml job the nightly policy,
+# each in the variant of the job's runner. The runner is read from the job's runs-on labels: Windows or Linux. Several
+# policies are equal sets (PR_TAGS_POSIX is DISTRIBUTION_TAGS_LINUX), so a set is checked against the policy of its own
+# workflow, job and runner, not against the list of policies.
 DISTRIBUTION_JOB_PREFIX = "distribution-export"
+GOLDEN_JOB_PREFIX = "golden-"
 RUNNER_WINDOWS = "windows"
 RUNNER_LINUX = "linux"
 
@@ -305,9 +313,9 @@ WORKFLOWS_DIRECTORY = pathlib.Path(__file__).resolve().parent.parent / ".github"
 
 # Workflow fixtures for the policy scan. In the nightly one: a set that names a tag twice, a Windows set with gpu, a
 # Windows set with downloaded in the = spelling, a set in a comment, an upper-case tag (the check lower-cases both
-# sides, so GPU allows [gpu]), a Linux set without audio_device, a job whose runs-on follows its steps, and a job on
-# a runner no policy covers. In the pull-request one: a Windows leg with the Linux set, and a Linux leg with the
-# nightly set.
+# sides, so GPU allows [gpu]), a Linux set without audio_device, a job whose runs-on follows its steps, a golden job
+# whose skip check passes no tag, a golden job whose skip check passes the nightly Linux set, and a job on a runner
+# no policy covers. In the pull-request one: a Windows leg with the Linux set, and a Linux leg with the nightly set.
 SELF_TEST_NIGHTLY_WORKFLOW = """name: Nightly
 env:
   CONJURE_TEST_ALLOWED_SKIPS: ""
@@ -330,6 +338,14 @@ jobs:
     steps:
       - run: check --allow-tag window --allow-tag audio_device --allow-tag downloaded --allow-tag gpu
     runs-on: [self-hosted, Linux, X64]
+  golden-d3d12-warp:
+    runs-on: [self-hosted, Windows, X64]
+    steps:
+      - run: check --junit junit_golden.xml
+  golden-vulkan-lavapipe:
+    runs-on: [self-hosted, Linux, X64]
+    steps:
+      - run: check --junit junit_golden.xml --allow-tag window --allow-tag audio_device --allow-tag gpu
   macos-debug:
     runs-on: [self-hosted, macOS, ARM64]
     steps:
@@ -380,6 +396,8 @@ def expected_tag_policy(workflow_name: str, job: str, runner: str | None) -> set
         windows, linux = PR_TAGS_WINDOWS, PR_TAGS_POSIX
     elif workflow_name == "nightly.yml" and job.startswith(DISTRIBUTION_JOB_PREFIX):
         windows, linux = DISTRIBUTION_TAGS_WINDOWS, DISTRIBUTION_TAGS_LINUX
+    elif workflow_name == "nightly.yml" and job.startswith(GOLDEN_JOB_PREFIX):
+        windows, linux = GOLDEN_TAGS, GOLDEN_TAGS
     elif workflow_name == "nightly.yml":
         windows, linux = NIGHTLY_TAGS_WINDOWS, NIGHTLY_TAGS_LINUX
     else:
@@ -444,11 +462,13 @@ def self_test_workflow_policies(expect) -> None:
         return [(finding.job, sorted(finding.tags)) for finding in findings]
 
     nightly = summary(misplaced_tag_policies("nightly.yml", SELF_TEST_NIGHTLY_WORKFLOW))
-    expect("the nightly policy scan reports a Windows gpu or downloaded set, a short Linux set and an unknown runner",
+    expect("the nightly policy scan reports a Windows gpu or downloaded set, a short Linux set, a golden job's tags "
+           "and an unknown runner, and passes a golden job without tags",
            nightly == [
                ("full-matrix-nightly", ["audio_device", "gpu", "window"]),
                ("full-matrix-nightly", ["audio_device", "downloaded", "window"]),
                ("linux-clang-tsan", ["gpu", "window"]),
+               ("golden-vulkan-lavapipe", ["audio_device", "gpu", "window"]),
                ("macos-debug", ["audio_device", "window"]),
            ],
            str(nightly))

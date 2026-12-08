@@ -17,6 +17,8 @@ set(CONJURE_RENDERER_TEST_SOURCES
     gltf_test_builder.cpp
     gltf_test_builder.h
     hlsl_shim.h
+    renderer_imgui_frame_support.cpp
+    renderer_imgui_frame_support.h
     renderer_test_support.cpp
     renderer_test_support.h
     test_camera.cpp

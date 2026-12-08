@@ -1,0 +1,9 @@
+{
+    "schema_version": 1,
+    "name": "golden",
+    "version": "0.1.0",
+    "assets_root": "assets",
+    "scripting": {
+        "enabled": false
+    }
+}

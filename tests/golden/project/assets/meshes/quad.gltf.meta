@@ -1,0 +1,15 @@
+{
+    "importer": "conjure.renderer.gltf",
+    "importerVersion": 3,
+    "schema": 1,
+    "settings": {
+        "generateTangents": true,
+        "importCameras": false,
+        "importLights": true,
+        "scale": 1.0
+    },
+    "subAssets": {
+        "mesh/0": "2c4ffe6f-b83d-5fc9-9dca-df41b804fdf1"
+    },
+    "uuid": "af6eaf84-7440-5865-9588-88a9e68bdd54"
+}

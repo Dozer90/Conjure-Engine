@@ -151,10 +151,9 @@ the docs tools' tests, `regenerate_docs.py --check`, `mkdocs build --strict`), t
 for a leg without one, so the `slow`, `process` and `downloaded` cases run), `linux-clang-tsan`,
 `distribution-export` and `distribution-export-linux` (the Distribution build with its unit suite, the symbol and
 path checks and the export round trip), `golden-d3d12-warp` and `golden-vulkan-lavapipe` (only the lavapipe job
-is `continue-on-error`, until its references are stable, 08_testing D11; the WARP job fails while no
-`golden`-labelled case is registered, `docs/design/09_cross_area_resolutions.md` 4 item 15), and
-`benchmarks-ci-class` and `benchmarks-linux`. See `docs/handbook/development/continuous-integration.md`. Keep every
-leg green.
+is `continue-on-error`, until its references are stable, 08_testing D11; each fails on a skipped case,
+`tools/ctest_check_skips.py` allowing no tag there), and `benchmarks-ci-class` and `benchmarks-linux`. See
+`docs/handbook/development/continuous-integration.md`. Keep every leg green.
 
 ## Design references
 

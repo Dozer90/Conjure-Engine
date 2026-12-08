@@ -11,11 +11,13 @@
 #include "conjure/core/types.h"
 
 // imgui_renderer.h (docs/design/02_renderer.md 3.11, R16): the Dear ImGui backend, compiled in
-// editor builds only. The ImGui context is created here because the engine's imgui_layer (which
-// owns it in production) belongs to another module; <imgui.h> is the sanctioned third-party include
-// of this one test file.
+// editor builds only. The ImGui context is created here (renderer_imgui_frame_support.h) because the engine's
+// imgui_layer (which owns it in production) belongs to another module; <imgui.h> and <nvrhi/nvrhi.h> are the
+// sanctioned third-party includes of this test file and its frame helpers.
 
 #if defined(CONJURE_BUILD_EDITOR) && CONJURE_BUILD_EDITOR
+
+#include "renderer_imgui_frame_support.h"
 
 #include "conjure/renderer/gpu_ids.h"
 #include "conjure/renderer/mesh_asset.h"
@@ -47,38 +49,23 @@
 using namespace conjure;
 using namespace conjure::renderer;
 using namespace conjure::testing;
+using namespace conjure::testing::imgui_frame_support;
 using namespace conjure::testing::renderer_support;
 
 namespace {
+    // The size of the backends' target and of the ImGui display.
+    constexpr u32 TARGET_WIDTH = 256;
+    constexpr u32 TARGET_HEIGHT = 128;
 
     /// <summary>
-    /// An ImGui context with a built font atlas, destroyed with the scope.
+    /// An ImGui context with a built font atlas and a 256 x 128 display (imgui_context_scope), destroyed with the
+    /// scope.
     /// </summary>
     class imgui_scope {
         private:
-            ImGuiContext *mContext = nullptr;
+            imgui_context_scope mContext{TARGET_WIDTH, TARGET_HEIGHT};
 
         public:
-            imgui_scope() {
-                mContext = ImGui::CreateContext();
-                ImGuiIO &io = ImGui::GetIO();
-                io.DisplaySize = ImVec2(256.0f, 128.0f);
-                io.DeltaTime = 1.0f / 60.0f;
-                io.IniFilename = nullptr;
-                io.LogFilename = nullptr;
-                unsigned char *pixels = nullptr;
-                int width = 0;
-                int height = 0;
-                io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
-            }
-
-            ~imgui_scope() {
-                ImGui::DestroyContext(mContext);
-            }
-
-            imgui_scope(const imgui_scope &) = delete;
-            imgui_scope &operator=(const imgui_scope &) = delete;
-
             /// <summary>
             /// Builds one frame with a window and a few widgets and returns its draw data.
             /// </summary>
@@ -109,9 +96,7 @@ namespace {
         std::unique_ptr<rhi::shader_library> shaders = nullptr;
         std::vector<nvrhi::TextureHandle> sampled = {};
         std::unique_ptr<imgui_renderer> backend = nullptr;
-        nvrhi::TextureHandle target = nullptr;
-        nvrhi::FramebufferHandle framebuffer = nullptr;
-        nvrhi::CommandListHandle commandList = nullptr;
+        frame_target frame = {};
     };
 
     /// <summary>
@@ -155,24 +140,8 @@ namespace {
           );
         CONJURE_REQUIRE_OK(created);
         fixture.backend = std::move(created).value();
-        nvrhi::IDevice &native = *fixture.device->native_device();
-        const bool unorm = targetFormat == rhi::texture_format::RGBA8_UNORM;
-        nvrhi::TextureDesc desc = {};
-        desc.width = 256;
-        desc.height = 128;
-        desc.format = unorm ? nvrhi::Format::RGBA8_UNORM : nvrhi::Format::SRGBA8_UNORM;
-        desc.isRenderTarget = true;
-        desc.initialState = nvrhi::ResourceStates::RenderTarget;
-        desc.keepInitialState = true;
-        desc.debugName = "imgui_test_target";
-        fixture.target = native.createTexture(desc);
-        REQUIRE(fixture.target != nullptr);
-        nvrhi::FramebufferDesc framebufferDesc = {};
-        framebufferDesc.addColorAttachment(fixture.target);
-        fixture.framebuffer = native.createFramebuffer(framebufferDesc);
-        REQUIRE(fixture.framebuffer != nullptr);
-        fixture.commandList = native.createCommandList();
-        REQUIRE(fixture.commandList != nullptr);
+        fixture.frame =
+          make_frame_target(*fixture.device, TARGET_WIDTH, TARGET_HEIGHT, targetFormat, "imgui_test_target");
     }
 
     [[nodiscard]] backend_fixture make_backend(
@@ -185,10 +154,10 @@ namespace {
     }
 
     void render_once(backend_fixture &fixture, ImDrawData *drawData) {
-        fixture.commandList->open();
-        fixture.backend->render(drawData, fixture.framebuffer, *fixture.commandList);
-        fixture.commandList->close();
-        nvrhi::ICommandList *list = fixture.commandList.Get();
+        fixture.frame.commandList->open();
+        fixture.backend->render(drawData, fixture.frame.framebuffer, *fixture.frame.commandList);
+        fixture.frame.commandList->close();
+        nvrhi::ICommandList *list = fixture.frame.commandList.Get();
         fixture.device->native_device()->executeCommandLists(&list, 1);
     }
 
@@ -200,10 +169,10 @@ namespace {
         for (usize index = 0; index < texels.size(); ++index) {
             texels[index] = (index % 4 == 3) ? u8{255} : value;
         }
-        fixture.commandList->open();
-        fixture.commandList->writeTexture(texture, 0, 0, texels.data(), 4 * 4);
-        fixture.commandList->close();
-        nvrhi::ICommandList *list = fixture.commandList.Get();
+        fixture.frame.commandList->open();
+        fixture.frame.commandList->writeTexture(texture, 0, 0, texels.data(), 4 * 4);
+        fixture.frame.commandList->close();
+        nvrhi::ICommandList *list = fixture.frame.commandList.Get();
         fixture.device->native_device()->executeCommandLists(&list, 1);
     }
 
@@ -216,37 +185,12 @@ namespace {
       ImDrawData *drawData,
       const std::vector<math::uvec2> &pixels
     ) {
-        nvrhi::IDevice &native = *fixture.device->native_device();
-        fixture.commandList->open();
-        fixture.commandList->clearTextureFloat(fixture.target, nvrhi::AllSubresources, nvrhi::Color(0.0f));
-        fixture.backend->render(drawData, fixture.framebuffer, *fixture.commandList);
-        nvrhi::TextureDesc stagingDesc = {};
-        stagingDesc.width = fixture.target->getDesc().width;
-        stagingDesc.height = fixture.target->getDesc().height;
-        stagingDesc.format = fixture.target->getDesc().format;
-        stagingDesc.dimension = nvrhi::TextureDimension::Texture2D;
-        stagingDesc.debugName = "imgui_test_read_back";
-        nvrhi::StagingTextureHandle staging = native.createStagingTexture(stagingDesc, nvrhi::CpuAccessMode::Read);
-        REQUIRE(staging != nullptr);
-        fixture.commandList->copyTexture(staging, nvrhi::TextureSlice(), fixture.target, nvrhi::TextureSlice());
-        fixture.commandList->close();
-        nvrhi::ICommandList *list = fixture.commandList.Get();
-        native.executeCommandLists(&list, 1);
-        fixture.device->wait_idle();
-        usize rowPitch = 0;
-        const void *mapped = native.mapStagingTexture(
-          staging,
-          nvrhi::TextureSlice(),
-          nvrhi::CpuAccessMode::Read,
-          &rowPitch
-        );
-        REQUIRE(mapped != nullptr);
+        const core::image texels =
+          draw_and_read_back(*fixture.device, *fixture.backend, fixture.frame, drawData, math::vec4(0.0f));
         std::vector<u8> reds = {};
         for (const math::uvec2 &pixel : pixels) {
-            const u8 *row = static_cast<const u8 *>(mapped) + static_cast<usize>(pixel.y) * rowPitch;
-            reds.push_back(row[static_cast<usize>(pixel.x) * 4]);
+            reds.push_back(texels.pixel(pixel.x, pixel.y).r);
         }
-        native.unmapStagingTexture(staging);
         return reds;
     }
 }

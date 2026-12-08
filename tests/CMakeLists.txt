@@ -51,6 +51,13 @@ if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/integration/CMakeLists.txt")
 endif()
 add_subdirectory(integration)
 
+# The golden-image tests (label golden, 08_testing.md 6.2): conjure_golden_tests is built either way where the
+# renderer is, and registers its cases only with CONJURE_TEST_GOLDEN_IMAGES (tests/golden/CMakeLists.txt).
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/golden/CMakeLists.txt")
+    message(FATAL_ERROR "tests: ${CMAKE_CURRENT_SOURCE_DIR}/golden/CMakeLists.txt does not exist")
+endif()
+add_subdirectory(golden)
+
 # The downloaded-asset tests (label downloaded, 08_testing.md 6.1, D12) after integration: they read the fixture
 # plugin directory tests/integration places in the cache.
 if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/downloaded/CMakeLists.txt")
