@@ -11,6 +11,7 @@
 #include "conjure/engine/log_category.h"
 #include "conjure/engine/project.h"
 
+#include "conjure/core/containers/flat_hash_map.h"
 #include "conjure/core/error.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
@@ -18,7 +19,11 @@
 #include "conjure/core/math.h"
 #include "conjure/core/reflect/type_registry.h"
 #include "conjure/core/uuid.h"
+#include "conjure/ecs/command_buffer.h"
+#include "conjure/ecs/entity.h"
 #include "conjure/ecs/scheduler.h"
+#include "conjure/ecs/system.h"
+#include "conjure/ecs/world.h"
 #include "conjure/ecs/view.h"
 #include "conjure/renderer/debug_draw.h"
 #include "conjure/renderer/environment_asset.h"
@@ -35,6 +40,7 @@
 
 #include <algorithm>
 #include <format>
+#include <memory>
 #include <span>
 #include <string>
 #include <utility>
@@ -43,6 +49,94 @@ using namespace conjure;
 using namespace conjure::engine;
 
 namespace {
+
+    // The bounds system (docs/design/13_scene.md 2.1 and 6, code sweep W5-FEATURE-TEST-H). It is added whether or not
+    // a renderer exists: the bounds come from the mesh asset, not the GPU, so a headless run on the null device (or
+    // with rendering disabled) has them too. A build without the renderer compiles this file out and has none.
+    constexpr std::string_view SYSTEM_BOUNDS = "engine.render_bounds";
+
+    // The owned set is swept of entries whose entity died (or lost its bounds) once it doubles past its size after
+    // the last sweep, so spawning and destroying mesh entities keeps it bounded at an amortised constant cost.
+    constexpr usize BOUNDS_PRUNE_MINIMUM = 64;
+
+    /// <summary>
+    /// What engine.render_bounds remembers between frames: the entities whose local_bounds it wrote, so that it
+    /// removes only its own bounds once the mesh renderer is gone and leaves those another writer (a script's
+    /// component_add, an editor command, a future collider-bounds writer) put on an entity without one.
+    /// </summary>
+    struct mesh_bounds_state {
+        core::flat_hash_set<ecs::entity> owned = {};
+        usize pruneAt = BOUNDS_PRUNE_MINIMUM;               // owned.size() that triggers the next dead-entry sweep
+    };
+
+    /// <summary>
+    /// The body of engine.render_bounds (SYNC, main thread). Every entity with a mesh_renderer_component whose mesh
+    /// is loaded with valid bounds gets local_bounds equal to the mesh asset's bounds (model space): added through
+    /// the system's command buffer (flushed at the end of the stage, so EXTRACT and the next frame see it), and
+    /// rewritten in place when the mesh reference or the asset (a hot reload) changed them; either way the entity's
+    /// bounds become the system's own. A mesh reference that is null, not loaded (yet, or any more) or whose mesh
+    /// has no valid bounds removes the component, whoever wrote it. On an entity without a mesh renderer only the
+    /// bounds the system wrote are removed (the mesh renderer went away); bounds another writer put there stay.
+    /// Disabled and inactive entities are kept up to date as well. A steady state changes nothing, stamps no column
+    /// (the in-place rewrite goes through world().get, only on a change) and allocates nothing but the owned set's
+    /// growth.
+    /// </summary>
+    void sync_mesh_bounds(ecs::system_context &context, mesh_bounds_state &state) {
+        ecs::world &world = context.world();
+        ecs::command_buffer &commands = context.commands();
+        context.view<const renderer::mesh_renderer_component, ecs::maybe<const scene::local_bounds>>()
+          .for_each([&](
+            ecs::entity entity,
+            const renderer::mesh_renderer_component &meshRenderer,
+            const scene::local_bounds *bounds
+          ) {
+              const renderer::mesh_asset *mesh = meshRenderer.mesh.get();
+              if (mesh == nullptr || !mesh->bounds().is_valid()) {
+                  if (bounds != nullptr) {
+                      commands.remove<scene::local_bounds>(entity);
+                      state.owned.erase(entity);
+                  }
+                  return;
+              }
+              const math::aabb &box = mesh->bounds();
+              if (bounds == nullptr) {
+                  scene::local_bounds added = {};
+                  added.box = box;
+                  commands.add<scene::local_bounds>(entity, added);
+                  state.owned.insert(entity);
+                  return;
+              }
+              if (bounds->box == box) {
+                  return;
+              }
+              scene::local_bounds *written = world.get<scene::local_bounds>(entity);
+              if (written != nullptr) {
+                  written->box = box;
+                  state.owned.insert(entity);
+              }
+          });
+        if (state.owned.empty()) {
+            return;
+        }
+        context.view<const scene::local_bounds>()
+          .without<renderer::mesh_renderer_component>()
+          .for_each([&](ecs::entity entity, const scene::local_bounds &) {
+              if (state.owned.erase(entity)) {
+                  commands.remove<scene::local_bounds>(entity);
+              }
+          });
+        if (state.owned.size() < state.pruneAt) {
+            return;
+        }
+        for (auto entry = state.owned.begin(); entry != state.owned.end();) {
+            if (world.is_alive(*entry) && world.has<scene::local_bounds>(*entry)) {
+                ++entry;
+            } else {
+                entry = state.owned.erase(entry);
+            }
+        }
+        state.pruneAt = std::max(BOUNDS_PRUNE_MINIMUM, state.owned.size() * 2);
+    }
 
     [[nodiscard]] core::error renderer_error(std::string_view what, const core::error &cause) {
         return core::make_error(engine_error::RENDERER_INIT_FAILED, std::format("{}: {}", what, cause.to_string()));
@@ -291,6 +385,23 @@ core::result<void> renderer_subsystem::startup(engine_context &context) {
 
 void renderer_subsystem::register_systems(ecs::scheduler &scheduler, engine_context &context) {
     CONJURE_UNUSED(context);
+    ecs::system_desc bounds = ecs::make_system<const renderer::mesh_renderer_component, scene::local_bounds>(
+      core::string_id::intern(SYSTEM_BOUNDS),
+      ecs::system_phase::SYNC,
+      [state = std::make_shared<mesh_bounds_state>()](ecs::system_context &systemContext) {
+          sync_mesh_bounds(systemContext, *state);
+      }
+    );
+    bounds.flags = ecs::system_flags::MAIN_THREAD | ecs::system_flags::RUNS_WHILE_PAUSED;
+    core::result<ecs::system_id> boundsAdded = scheduler.add_system(std::move(bounds));
+    if (!boundsAdded.has_value()) {
+        CONJURE_LOG_ERROR(
+          LOG_ENGINE,
+          "renderer: {} could not be added: {}",
+          SYSTEM_BOUNDS,
+          boundsAdded.get_error().to_string()
+        );
+    }
     if (mServices->renderer == nullptr) {
         return;
     }

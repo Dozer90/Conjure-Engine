@@ -1,6 +1,7 @@
 #include "conjure/testing/doctest.h"
 
 #include "conjure/testing/allocation_scope.h"
+#include "conjure/testing/approx.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
 #include "conjure/testing/test_environment.h"
@@ -65,7 +66,8 @@
 #include <vector>
 
 // renderer_subsystem (docs/design/06_engine_loop.md 3.4 step 13, 09 R7/R8/R10 and section 3): the renderer
-// components exist even headless, a LOADED mesh asset becomes a GPU mirror through the asset events, the
+// components exist even headless, a LOADED mesh asset becomes a GPU mirror through the asset events, a mesh
+// renderer's entity carries its loaded mesh's bounds as local_bounds with or without a renderer (13_scene.md 6), the
 // extraction fills views, instances and lights from render_world_transform, and a model_asset converts into
 // a prefab document through prefab_builder. The project's rendering defaults (render-settings design 2.3, 2.4)
 // are read at startup, strictly by a runtime and leniently by the editor, their anti-aliasing group is what the
@@ -88,14 +90,118 @@ namespace {
     // frames would miss and the relative gate below would then report against the extraction.
     constexpr u32 BASELINE_FRAMES = 5;
 
-    [[nodiscard]] assets::cooked_blob mesh_blob(const assets::asset_id &id) {
+    [[nodiscard]] assets::cooked_blob mesh_blob(const assets::asset_id &id, const renderer::mesh_asset &mesh) {
         assets::cooked_blob_header header = {};
         header.type = assets::asset_type_traits<renderer::mesh_asset>::id();
         header.typeVersion = renderer::MESH_BLOB_VERSION;
         header.importerVersion = 1;
         header.id = id;
-        return assets::make_cooked_blob(header, {}, renderer::mesh_asset::unit_cube().write_blob());
+        return assets::make_cooked_blob(header, {}, mesh.write_blob());
     }
+
+    [[nodiscard]] assets::cooked_blob mesh_blob(const assets::asset_id &id) {
+        return mesh_blob(id, renderer::mesh_asset::unit_cube());
+    }
+
+    /// <summary>
+    /// An application with a unit cube and a sphere of radius 2 loaded from a memory source (kept as 'source' so a
+    /// case can replace a blob and reload it), on the null device or with rendering disabled: the local_bounds cases
+    /// (code sweep W5-FEATURE-TEST-H) run on both, since the bounds come from the asset, not the GPU.
+    /// </summary>
+    struct bounds_fixture {
+        application app;
+        assets::asset_id cubeId = core::uuid::generate();
+        assets::asset_id sphereId = core::uuid::generate();
+        assets::memory_asset_source *source = nullptr;
+        assets::asset_handle cube = {};
+        assets::asset_handle sphere = {};
+        std::vector<ecs::entity> meshEntities = {};
+
+        explicit bounds_fixture(bool nullRendering) :
+            app(engine_test::make_desc(bounds_config(nullRendering))) {
+            CONJURE_REQUIRE_OK(app.initialise());
+            REQUIRE((app.context().renderer != nullptr) == nullRendering);
+            std::unique_ptr<assets::memory_asset_source> owned = std::make_unique<assets::memory_asset_source>();
+            owned->add(mesh_blob(cubeId), "assets://meshes/cube.mesh");
+            owned->add(mesh_blob(sphereId, renderer::mesh_asset::uv_sphere(2.0f)), "assets://meshes/sphere.mesh");
+            source = owned.get();
+            app.context().assets->add_source(std::move(owned));
+            cube = app.context().assets->load(cubeId);
+            sphere = app.context().assets->load(sphereId);
+            CONJURE_REQUIRE_OK(engine_test::step_until(app, [this] {
+                return cube.is_terminal() && sphere.is_terminal();
+            }));
+            REQUIRE(cube.state() == assets::asset_state::LOADED);
+            REQUIRE(sphere.state() == assets::asset_state::LOADED);
+        }
+
+        ~bounds_fixture() {
+            // The handles go before shutdown (the manager asserts on live ones), the entities that bind them first.
+            for (const ecs::entity entity : meshEntities) {
+                if (app.context().world->is_alive(entity)) {
+                    CONJURE_CHECK_OK(app.context().world->destroy_entity(entity));
+                }
+            }
+            cube = assets::asset_handle{};
+            sphere = assets::asset_handle{};
+            app.shutdown();
+        }
+
+        bounds_fixture(const bounds_fixture &) = delete;
+        bounds_fixture &operator=(const bounds_fixture &) = delete;
+
+        [[nodiscard]] static engine_config bounds_config(bool nullRendering) {
+            engine_config config = engine_test::inline_config();
+            if (nullRendering) {
+                engine_test::enable_null_rendering(config);
+            }
+            return config;
+        }
+
+        /// <summary>
+        /// A new entity of the active scene at 'where', with a mesh renderer bound to 'mesh' (a null uuid leaves the
+        /// reference null).
+        /// </summary>
+        [[nodiscard]] ecs::entity create_mesh_entity(
+          std::string_view name,
+          const assets::asset_id &mesh,
+          const scene::local_transform &where = {},
+          ecs::entity parent = ecs::NULL_ENTITY
+        ) {
+            scene::scene &active = app.context().scenes->active();
+            const core::result<ecs::entity> entity = active.create_entity(core::string_id::intern(name), parent);
+            CONJURE_REQUIRE_OK(entity);
+            CONJURE_REQUIRE_OK(active.set_local_transform(entity.value(), where));
+            renderer::mesh_renderer_component meshRenderer = {};
+            if (!mesh.is_null()) {
+                meshRenderer.mesh = app.context().assets->bind<renderer::mesh_asset>(mesh);
+            }
+            ecs::world &world = *app.context().world;
+            CONJURE_REQUIRE_OK(world.add<renderer::mesh_renderer_component>(entity.value(), meshRenderer));
+            meshEntities.push_back(entity.value());
+            return entity.value();
+        }
+
+        /// <summary>
+        /// The bounds the loaded mesh asset 'mesh' reports (the model-space box local_bounds must equal).
+        /// </summary>
+        [[nodiscard]] math::aabb asset_bounds(const assets::asset_id &mesh) {
+            const renderer::mesh_asset *loaded = app.context().assets->bind<renderer::mesh_asset>(mesh).get();
+            REQUIRE(loaded != nullptr);
+            return loaded->bounds();
+        }
+
+        /// <summary>
+        /// The entity's local_bounds box, nullopt without the component.
+        /// </summary>
+        [[nodiscard]] std::optional<math::aabb> bounds_of(ecs::entity entity) const {
+            const scene::local_bounds *bounds = std::as_const(*app.context().world).get<scene::local_bounds>(entity);
+            if (bounds == nullptr) {
+                return std::nullopt;
+            }
+            return bounds->box;
+        }
+    };
 
     [[nodiscard]] ecs::entity create_camera(application &app) {
         scene::scene &active = app.context().scenes->active();
@@ -817,6 +923,190 @@ TEST_SUITE("engine/renderer_subsystem") {
         }
         handle = assets::asset_handle{};
         app.shutdown();
+    }
+
+    TEST_CASE("regression - code sweep W5-FEATURE-TEST-H an entity with a loaded mesh gets the asset's bounds") {
+        // Nothing added the TRANSIENT local_bounds before: scene::world_bounds was nullopt for every mesh entity and
+        // the feature_test scene gate found the type on no entity.
+        bool nullRendering = false;
+        SUBCASE("rendering on the null device") {
+            nullRendering = true;
+        }
+        SUBCASE("rendering disabled: the bounds come from the asset, not the GPU") {
+            nullRendering = false;
+        }
+        CAPTURE(nullRendering);
+        log_capture logs = {};
+        bounds_fixture fixture(nullRendering);
+        const ecs::entity cube = fixture.create_mesh_entity("cube", fixture.cubeId);
+        const ecs::entity ghost = fixture.create_mesh_entity("ghost", assets::asset_id{});
+        const core::result<ecs::entity> plain =
+          fixture.app.context().scenes->active().create_entity(core::string_id("plain"));
+        CONJURE_REQUIRE_OK(plain);
+        CHECK_FALSE(fixture.bounds_of(cube).has_value());
+
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        const std::optional<math::aabb> bounds = fixture.bounds_of(cube);
+        REQUIRE(bounds.has_value());
+        CHECK(*bounds == fixture.asset_bounds(fixture.cubeId));
+        CONJURE_CHECK_APPROX(*bounds, (math::aabb{math::vec3(-0.5f), math::vec3(0.5f)}));
+        CHECK_FALSE(fixture.bounds_of(ghost).has_value());          // a null mesh reference has no bounds
+        CHECK_FALSE(fixture.bounds_of(plain.value()).has_value());  // nor has an entity without a mesh renderer
+        const std::optional<math::aabb> world = fixture.app.context().scenes->active().world_bounds(cube);
+        REQUIRE(world.has_value());
+        CONJURE_CHECK_APPROX(*world, *bounds);                      // at the origin, unscaled
+
+        // A disabled entity keeps its bounds up to date too (the picker and the scripts filter activity themselves).
+        const ecs::entity hidden = fixture.create_mesh_entity("hidden", fixture.sphereId);
+        CONJURE_REQUIRE_OK(fixture.app.context().world->add<scene::disabled>(hidden));
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        REQUIRE(fixture.bounds_of(hidden).has_value());
+        CHECK(*fixture.bounds_of(hidden) == fixture.asset_bounds(fixture.sphereId));
+    }
+
+    TEST_CASE("renderer_subsystem - local_bounds follows the mesh reference, a hot reload and the mesh renderer") {
+        bool nullRendering = false;
+        SUBCASE("rendering on the null device") {
+            nullRendering = true;
+        }
+        SUBCASE("rendering disabled") {
+            nullRendering = false;
+        }
+        CAPTURE(nullRendering);
+        log_capture logs = {};
+        bounds_fixture fixture(nullRendering);
+        ecs::world &world = *fixture.app.context().world;
+        const ecs::entity cube = fixture.create_mesh_entity("cube", fixture.cubeId);
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+        REQUIRE(fixture.bounds_of(cube).has_value());
+        const math::aabb sphereBounds = fixture.asset_bounds(fixture.sphereId);
+        REQUIRE(sphereBounds != fixture.asset_bounds(fixture.cubeId));
+
+        SUBCASE("a new mesh reference rewrites the bounds in place") {
+            renderer::mesh_renderer_component *meshRenderer = world.get<renderer::mesh_renderer_component>(cube);
+            REQUIRE(meshRenderer != nullptr);
+            meshRenderer->mesh = fixture.app.context().assets->bind<renderer::mesh_asset>(fixture.sphereId);
+            CONJURE_REQUIRE_OK(fixture.app.step_frame());
+            REQUIRE(fixture.bounds_of(cube).has_value());
+            CHECK(*fixture.bounds_of(cube) == sphereBounds);
+        }
+
+        SUBCASE("a hot reload of the mesh asset rewrites the bounds") {
+            fixture.source->add(mesh_blob(fixture.cubeId, renderer::mesh_asset::uv_sphere(3.0f)));
+            fixture.app.context().assets->reload(fixture.cubeId);
+            CONJURE_REQUIRE_OK(engine_test::step_until(fixture.app, [&fixture, cube] {
+                return fixture.cube.state() == assets::asset_state::LOADED
+                  && fixture.bounds_of(cube) == fixture.asset_bounds(fixture.cubeId);
+            }));
+            const std::optional<math::aabb> reloaded = fixture.bounds_of(cube);
+            REQUIRE(reloaded.has_value());
+            CHECK(reloaded->max.y > 2.5f);                          // the radius-3 sphere, not the unit cube
+        }
+
+        SUBCASE("a null mesh reference removes the bounds") {
+            renderer::mesh_renderer_component *meshRenderer = world.get<renderer::mesh_renderer_component>(cube);
+            REQUIRE(meshRenderer != nullptr);
+            meshRenderer->mesh = {};
+            CONJURE_REQUIRE_OK(fixture.app.step_frame());
+            CHECK_FALSE(fixture.bounds_of(cube).has_value());
+            CHECK_FALSE(fixture.app.context().scenes->active().world_bounds(cube).has_value());
+        }
+
+        SUBCASE("removing the mesh renderer removes the bounds") {
+            CONJURE_REQUIRE_OK(world.remove<renderer::mesh_renderer_component>(cube));
+            CONJURE_REQUIRE_OK(fixture.app.step_frame());
+            CHECK_FALSE(fixture.bounds_of(cube).has_value());
+        }
+
+        SUBCASE("a reference to a mesh not loaded yet has no bounds until the mesh loads") {
+            const assets::asset_id lateId = core::uuid::generate();
+            fixture.source->add(mesh_blob(lateId, renderer::mesh_asset::uv_sphere(4.0f)), "assets://meshes/late.mesh");
+            renderer::mesh_renderer_component *meshRenderer = world.get<renderer::mesh_renderer_component>(cube);
+            REQUIRE(meshRenderer != nullptr);
+            meshRenderer->mesh = fixture.app.context().assets->bind<renderer::mesh_asset>(lateId);
+            REQUIRE(meshRenderer->mesh.state() != assets::asset_state::LOADED);
+            CONJURE_REQUIRE_OK(fixture.app.step_frame());
+            CHECK_FALSE(fixture.bounds_of(cube).has_value());
+            assets::asset_handle late = fixture.app.context().assets->load(lateId);
+            CONJURE_REQUIRE_OK(engine_test::step_until(fixture.app, [&fixture, &late, cube] {
+                return late.is_terminal() && fixture.bounds_of(cube).has_value();
+            }));
+            REQUIRE(late.state() == assets::asset_state::LOADED);
+            CHECK(*fixture.bounds_of(cube) == fixture.asset_bounds(lateId));
+            late = assets::asset_handle{};
+        }
+
+        SUBCASE("a mesh unloaded under its reference removes the bounds") {
+            fixture.cube = assets::asset_handle{};
+            static_cast<void>(fixture.app.context().assets->collect());
+            REQUIRE(fixture.app.context().assets->state_of(fixture.cubeId) != assets::asset_state::LOADED);
+            REQUIRE(world.get<renderer::mesh_renderer_component>(cube) != nullptr);
+            CONJURE_REQUIRE_OK(fixture.app.step_frame());
+            CHECK_FALSE(fixture.bounds_of(cube).has_value());
+            CHECK_FALSE(fixture.app.context().scenes->active().world_bounds(cube).has_value());
+        }
+
+        SUBCASE("bounds another writer put on an entity without a mesh renderer stay") {
+            // Only the bounds the system wrote leave with the mesh renderer: a script's component_add, an editor
+            // command or another subsystem may give any entity local_bounds.
+            const core::result<ecs::entity> plain =
+              fixture.app.context().scenes->active().create_entity(core::string_id("plain"));
+            CONJURE_REQUIRE_OK(plain);
+            scene::local_bounds manual = {};
+            manual.box = math::aabb{math::vec3(-1.0f), math::vec3(1.0f)};
+            CONJURE_REQUIRE_OK(world.add<scene::local_bounds>(plain.value(), manual));
+            CONJURE_REQUIRE_OK(fixture.app.step_frame());
+            CONJURE_REQUIRE_OK(fixture.app.step_frame());
+            REQUIRE(fixture.bounds_of(plain.value()).has_value());
+            CHECK(*fixture.bounds_of(plain.value()) == manual.box);
+            CHECK(fixture.bounds_of(cube).has_value());
+        }
+
+        SUBCASE("the system's bounds leave with the mesh renderer, another writer's on the same entity later stay") {
+            CONJURE_REQUIRE_OK(world.remove<renderer::mesh_renderer_component>(cube));
+            CONJURE_REQUIRE_OK(fixture.app.step_frame());
+            REQUIRE_FALSE(fixture.bounds_of(cube).has_value());
+            scene::local_bounds manual = {};
+            manual.box = math::aabb{math::vec3(-3.0f), math::vec3(3.0f)};
+            CONJURE_REQUIRE_OK(world.add<scene::local_bounds>(cube, manual));
+            CONJURE_REQUIRE_OK(fixture.app.step_frame());
+            REQUIRE(fixture.bounds_of(cube).has_value());
+            CHECK(*fixture.bounds_of(cube) == manual.box);
+        }
+    }
+
+    TEST_CASE("renderer_subsystem - world_bounds of a scaled and rotated mesh entity transforms the mesh bounds") {
+        log_capture logs = {};
+        bounds_fixture fixture(false);
+        scene::scene &active = fixture.app.context().scenes->active();
+        // The unit cube scaled 2x along its own x, turned 90 degrees about y (its x becomes world -z) and moved.
+        scene::local_transform turned = {};
+        turned.position = math::vec3(1.0f, 2.0f, 3.0f);
+        turned.rotation = glm::angleAxis(glm::radians(90.0f), math::vec3(0.0f, 1.0f, 0.0f));
+        turned.scale = math::vec3(2.0f, 1.0f, 1.0f);
+        const ecs::entity cube = fixture.create_mesh_entity("turned", fixture.cubeId, turned);
+        // A child cube one unit above a parent scaled by 2: it sits at y = 2, twice its size.
+        scene::local_transform scaled = {};
+        scaled.scale = math::vec3(2.0f);
+        const core::result<ecs::entity> parent = active.create_entity(core::string_id("parent"));
+        CONJURE_REQUIRE_OK(parent);
+        CONJURE_REQUIRE_OK(active.set_local_transform(parent.value(), scaled));
+        scene::local_transform above = {};
+        above.position = math::vec3(0.0f, 1.0f, 0.0f);
+        const ecs::entity child = fixture.create_mesh_entity("child", fixture.cubeId, above, parent.value());
+        CONJURE_REQUIRE_OK(fixture.app.step_frame());
+
+        const std::optional<math::aabb> turnedBounds = active.world_bounds(cube);
+        REQUIRE(turnedBounds.has_value());
+        CONJURE_CHECK_APPROX(*turnedBounds, (math::aabb{math::vec3(0.5f, 1.5f, 2.0f), math::vec3(1.5f, 2.5f, 4.0f)}));
+        const std::optional<math::aabb> childBounds = active.world_bounds(child);
+        REQUIRE(childBounds.has_value());
+        CONJURE_CHECK_APPROX(*childBounds, (math::aabb{math::vec3(-1.0f, 1.0f, -1.0f), math::vec3(1.0f, 3.0f, 1.0f)}));
+        // The parent has no mesh renderer and no bounds of its own; its subtree's bounds are the child's.
+        CHECK_FALSE(active.world_bounds(parent.value()).has_value());
+        const std::optional<math::aabb> subtree = active.subtree_bounds(parent.value());
+        REQUIRE(subtree.has_value());
+        CONJURE_CHECK_APPROX(*subtree, *childBounds);
     }
 
     TEST_CASE("regression - code sweep W3-RS-L2 a runtime refuses to start on invalid rendering defaults") {

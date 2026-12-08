@@ -37,7 +37,12 @@
 // into the ECS (even when rendering is disabled, so scenes with cameras still load) and the asset event
 // subscription that drives upload_* (LOADED / RELOADED) and release_* (UNLOADED), and the debug drawer, published
 // as engine_context::debugDraw (not in Distribution builds; cleared at shutdown).
-// Owns the two systems the renderer cannot own because it has no ecs dependency:
+// Owns the systems the renderer cannot own because it has no ecs dependency:
+//   engine.render_bounds (SYNC, MAIN_THREAD | RUNS_WHILE_PAUSED), added with or without a renderer (the bounds come
+//     from the mesh asset, not the GPU): gives each entity whose mesh renderer's mesh is loaded with valid bounds
+//     local_bounds equal to them, removes local_bounds while the mesh has none, and removes only the bounds it
+//     wrote once the mesh renderer is gone;
+// and, only when a renderer exists:
 //   engine.render_sync (SYNC, MAIN_THREAD | RUNS_WHILE_PAUSED): ticks the timed debug draw;
 //   engine.render_extract (EXTRACT, MAIN_THREAD | RUNS_WHILE_PAUSED): cameras (with their post_process
 //     overrides) -> views, the project defaults with the per-group winners of the render_settings components ->
