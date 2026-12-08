@@ -32,9 +32,11 @@ The root `CMakeLists.txt` (CMake 3.28+) runs in this order:
    (static libraries). MSVC additionally gets `/MP /utf-8 /Zc:__cplusplus /Zc:preprocessor /EHsc /bigobj`.
 6. `include(ConjureWarnings)`, `include(ConjureModule)`, `include(ConjureSharedLibrary)`, `include(ConjureTesting)`,
    `include(ConjureSanitizers)`.
-7. `add_subdirectory(third_party)`, then `engine`, then `conjure_finalize_engine()` (every engine library is declared by
-   now), then `managed` (when `CONJURE_BUILD_MANAGED AND CONJURE_WITH_SCRIPTING`), `editor`, `runtime`, `tests` (after
-   `enable_testing()`), `samples`, each behind its option.
+7. `add_subdirectory(third_party)`, then `engine`, then `conjure_finalise_engine()` (every engine library is declared by
+   now), then `include(ConjureManaged)` and `managed` (when `CONJURE_BUILD_MANAGED AND CONJURE_WITH_SCRIPTING`),
+   `editor`, `runtime`, `samples`, and `tests` (after `enable_testing()`), each behind its option. `samples` comes
+   before `tests` because the tests look for the samples' targets with `if(TARGET ...)`, which cannot see a target
+   declared later.
 8. `conjure_print_configuration_summary()` prints the resulting matrix.
 
 `engine/CMakeLists.txt` walks `CONJURE_ENGINE_MODULES` in dependency order and adds every module directory, as do
@@ -464,7 +466,7 @@ produced at build time, not configure time, because its header hash must follow 
 
 | Target area | Build integration |
 |---|---|
-| Managed assemblies | `conjure_add_managed_project()` and `managed/CMakeLists.txt`. |
+| Managed assemblies | `conjure_add_managed_project()` and `managed/CMakeLists.txt`. The root `CMakeLists.txt` includes `cmake/ConjureManaged.cmake`, so `managed/` and `samples/` can both call the function. A call from a directory that `include(ConjureManaged)` does not enclose, where `CONJURE_MANAGED_CMAKE_FILE` or `CONJURE_DOTNET_EXECUTABLE` reads empty, stops the configure with an error. |
 | Export | `engine::export_pipeline`, called by the editor's `--export` option and `project.export` command. |
 | Benchmarks | `tests/benchmarks`, with one CTest entry per scenario under label `benchmark`. |
 | Engine-level test fixtures | `conjure_add_test_module()` with `ENGINE`, or `ENGINE` plus `LINK_ENGINE_SHARED` for the shared-library variant. |

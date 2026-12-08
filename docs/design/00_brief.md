@@ -44,13 +44,14 @@ engine/
 editor/                        conjure_editor executable
 runtime/                       conjure_runtime executable
 managed/
-  Conjure.Managed/             C# SDK (net8.0), built with dotnet when found
+  Conjure.Managed/             C# SDK (net10.0), built with dotnet when found
   Conjure.Templates/           project template for game scripts
 tests/<module>/                doctest unit tests; tests/integration/ for multi-module tests
 samples/feature_test/          the "everything" scene + its project
 tools/                         scripts (python): download_test_assets.py, etc.
 docs/                          DESIGN_DOC.md, CODE_STYLE.cpp, ARCHITECTURE.md, CONVENTIONS.md, design/
-.claude/skills/                build-test, add-module, add-component, editor-ai-control, style-review
+.claude/skills/                build-and-test, add-engine-module, add-component, editor-ai-control,
+                               code-review-checklist, write-docs
 AGENTS.md, CLAUDE.md -> AGENTS.md
 ```
 

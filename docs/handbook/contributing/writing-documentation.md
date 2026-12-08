@@ -237,8 +237,12 @@ page's accent and folds away to a strip when its edge is clicked. `tools/docs_si
 `conjure-docs.css` sets the accents. Futura Bk BT and Fira Code use locally installed fonts, with fallback families declared in
 `conjure-docs.css`; Prosto One ships with the site in `docs/assets/fonts/`.
 
-Update the wiki when public API changes and the relevant scope/module/header pages when implementation changes.
-Documentation updates are part of the completion criteria for a change.
+A public API change owes an update to the wiki topic that covers it, and an implementation change owes one to the
+relevant scope/module/header pages. The docs lane, the stream of documentation changes, writes those pages: a code
+change lists them as DOCS OWED in its completion report and commit body, and makes only the documentation edits
+that `docs.check`, `docs.generated_up_to_date`, and the strict site build need
+([Definition of done](contribution-workflow.md#definition-of-done) lists them). Documentation stays part of the
+completion criteria for a change.
 Report actual check/build results and outstanding findings; a finding owned elsewhere still means the check failed.
 
 <a id="7-adding-a-page-step-by-step"></a>
@@ -250,7 +254,8 @@ Report actual check/build results and outstanding findings; a finding owned else
 3. Register `mkdocs.yml` navigation, the set/scope index, and any new glossary terms. Add sibling links where useful.
 4. Run `python tools/docs.py check`, then `python tools/docs.py build`, and fix all findings and warnings.
 5. Read `site/<path>.html` or the live preview. Inspect tables, code links, diagrams, and callout boxes.
-6. Review and commit the page with the code it describes.
+6. Review and commit the page. A code change commits only the documentation edits the checks need, with its code;
+   the docs lane commits the pages it writes in changes of its own.
 
 ## Related
 

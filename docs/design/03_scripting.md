@@ -476,23 +476,31 @@ implemented; without instances `redefine_dynamic` alone suffices.
 
 ### 3.10 Building managed projects (`managed_build.h`, `cmake/ConjureManaged.cmake`)
 
-- `conjure_add_managed_project(NAME <n> PROJECT <csproj> OUTPUT <dir> SOURCES <cs files...>)` creates target
-  `conjure_managed_<n>` running `dotnet build <csproj> -c $<IF:$<CONFIG:Debug>,Debug,Release> -o <dir>
-  --artifacts-path <build>/managed/artifacts/<n> --nologo -clp:NoSummary -p:ContinuousIntegrationBuild=true` with a
-  stamp file depending on the listed sources, the csproj and every project file it reaches through
-  `<ProjectReference>` (each also a configure dependency; a missing referenced project is a configure error) (no
+- `conjure_add_managed_project(NAME <n> PROJECT <csproj> OUTPUT <dir> SOURCES <cs files...> [CONFIGURATION ...]
+  [PROPERTIES ...] [DEPENDS ...] [SKIP_SOURCES_CHECK])` creates target `conjure_managed_<n>` running `dotnet build
+  <csproj> -c <configuration> -o <dir> --artifacts-path <calling directory's build dir>/artifacts/<n> --nologo
+  -clp:NoSummary` (the configuration defaults to Debug for the Debug build type and Release otherwise). It never passes
+  `ContinuousIntegrationBuild` (code sweep F776: debug information keeps this machine's real paths); only an export sets
+  it. The target runs behind a stamp file depending on the listed sources, the csproj and every project file it reaches
+  through `<ProjectReference>` (each also a configure dependency; a missing referenced project is a configure error) (no
   globbing; csproj uses `EnableDefaultCompileItems=false` with explicit `<Compile>` items, and the CTest check
-  `conjure_managed_sources_match` compares both lists; the game template's one item,
-  `Include="**/*.cs" Exclude="bin/**;obj/**"`, is the only wildcard the check expands, and any other fails it).
-  `-o` redirects the assemblies only: restore and compile intermediates follow `--artifacts-path`, one directory per
-  managed target of the build tree, so concurrent build trees and the `ScriptVariant` builds never share an `obj/`
-  and nothing is written beside the projects
-  (`managed/Directory.Build.props` defaults `ArtifactsPath` to `build/managed_artifacts` for builds run by hand; the
-  CTest check `conjure_managed_source_tree_clean` fails when an `obj/` or `bin/` appears in `managed/`). On
-  multi-config generators the stamp carries `$<CONFIG>` and the shared output holds the configuration built last.
-  `conjure_scripting` depends on `conjure_managed_sdk` when `CONJURE_BUILD_MANAGED`. SDK missing with
-  `CONJURE_WITH_SCRIPTING=ON` is a configure error (already the behaviour of `FindNetHost.cmake`); `dotnet` missing
-  with `CONJURE_BUILD_MANAGED=ON` likewise.
+  `conjure_managed_sources_match` compares both lists; the game template's one item, `Include="**/*.cs"
+  Exclude="bin/**;obj/**"`, is the only wildcard the check expands, and any other fails it). `-o` redirects the
+  assemblies only: restore and compile intermediates follow `--artifacts-path`, one directory per managed target of the
+  build tree, so concurrent build trees and the `ScriptVariant` builds never share an `obj/` and nothing is written
+  beside the projects (`managed/Directory.Build.props` defaults `ArtifactsPath` to `build/managed_artifacts` for builds
+  run by hand; the CTest check `conjure_managed_source_tree_clean` fails when an `obj/` or `bin/` appears in
+  `managed/`). On multi-config generators the stamp carries `$<CONFIG>` and the shared output holds the configuration
+  built last. `conjure_scripting` depends on `conjure_managed_sdk` when `CONJURE_BUILD_MANAGED`. A .NET host pack
+  missing with `CONJURE_WITH_SCRIPTING=ON` only warns: the root `CMakeLists.txt` turns scripting off, the configuration
+  summary shows it, and `-DCONJURE_WITH_SCRIPTING=OFF` makes the choice silent. `dotnet` missing with
+  `CONJURE_BUILD_MANAGED=ON`, or a `global.json` SDK that is missing or older than `CONJURE_DOTNET_MIN_MAJOR`, is a
+  configure error. The root `CMakeLists.txt` runs `include(ConjureManaged)` before `add_subdirectory(managed)`, so
+  `managed/` and `samples/` (feature_test's game assembly) share its settings. The include sets
+  `CONJURE_MANAGED_CMAKE_FILE` and `CONJURE_DOTNET_EXECUTABLE` as variables of the including directory, while the
+  function is visible everywhere: a call from a directory that `include(ConjureManaged)` does not enclose reads them
+  empty and stops the configure with a `FATAL_ERROR`, instead of a build step that only touches its stamp and CTest
+  checks that run `cmake -P ""` and pass without checking anything.
 - `CONJURE_SCRIPTING_HAS_DOTNET` is defined for test targets when the SDK was built; CLR tests use
   `doctest::skip(!HAS_DOTNET)` and the CTest label `dotnet`.
 - Runtime build runner: `managed_build_runner::build(csproj, configuration)` spawns `dotnet build` through

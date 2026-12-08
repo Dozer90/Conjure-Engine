@@ -2,7 +2,7 @@
 name: write-docs
 description: Write or update a Conjure documentation page, either a Create with Conjure page (the API wiki, docs/api) or a Learn the Source page (the engineering handbook, docs/handbook), and check it. Use when a public header, a module or a workflow changes, when adding a module, or when asked to document anything for engine users or contributors.
 metadata:
-  last_updated: 04/12/2026
+  last_updated: 09/12/2026
 ---
 
 # Write documentation
@@ -379,7 +379,12 @@ enum class enumeration_name : type {
    and module explanations; these are authoring inputs, not generated output. Never claim an example compiles
    unless it was checked against the real headers.
 4. Register new modules and topics in `mkdocs.yml`, the set index, and the glossary where relevant. Keep the
-   Create with Conjure and Learn the Source tabs. Regeneration registers header/type navigation under each module.
+   Create with Conjure and Learn the Source tabs. For a new engine module, as in `add-engine-module` step 8, add
+   the navigation entries only: the overview `handbook/engine/<name>.md` in the Engine section of the Learn the
+   Source tab, and every `docs/api/<name>/` page (`api/<name>/index.md` and any other) in the Create with Conjure
+   tab. `regenerate` refuses a module whose overview is not listed (`tools/docs_engineering.py`, `navigation`),
+   and the strict build fails on a page left out of the navigation (`tools/docs_site.py` warns on omitted files).
+   Regeneration registers header/type navigation under each module.
    Use scope, module, and header overview pages as clickable parent entries with separate expand/collapse
    arrows. Keep each overview first in its section's navigation data, but do not render it again as a child.
    List headers directly beneath their component, without a Headers dropdown. Type pages stay directly beneath
@@ -398,8 +403,10 @@ enum class enumeration_name : type {
    Regeneration must be repeatable; authored edits survive it. Run the documentation tests when changing tools.
 6. Open `site/<path>.html` or run `python tools/docs.py serve`. Review typography, table widths, callouts,
    diagrams, heading disclosures, contents entries, and relative links. Search and site navigation must work.
-7. Commit documentation with the code it describes using a `<module>: ...` or `docs: ...` subject, after the
-   repository's required review and validation. Documentation remains part of the definition of done.
+7. Commit after the repository's required review and validation. A code change commits only the documentation
+   edits the checks need (AGENTS.md section 6) with its code, under a `<module>: ...` subject, and lists every other
+   page as DOCS OWED; the docs lane commits the pages it writes under a `docs: ...` subject. Documentation remains
+   part of the definition of done.
 
 ## Report
 

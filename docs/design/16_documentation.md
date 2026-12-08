@@ -13,10 +13,10 @@ Status: **binding**. The page shapes and author workflow are specified by
 | D4 | Pages use the title, breadcrumbs, metadata, and sections in the skill's five templates. Badges, numbered headings, explicit contents lists, and a fixed page-length limit are not mandatory. Existing pages can retain helpful navigation elements. |
 | D5 | Every `.h` under `engine/include/conjure/<module>/` must be named by its exact include path in an inline code span in `docs/api/<module>/`. This includes umbrella, error, logging, plumbing, and internal headers. One topic page can cover several headers. |
 | D6 | The handbook has Engine and Editor scope pages, module pages under `<scope>/<module>.md`, and header indexes under `<scope>/<module>/<header>.md`, and complete structure/class pages beneath each header. The editor libraries belong to the Editor scope even though their source lives in `engine/src/editor/`. |
-| D7 | Code is the source of truth. Quote short signatures by hand and update documentation with the code it describes; never paste a whole header. |
+| D7 | Code is the source of truth. Quote short signatures by hand and update documentation with the code it describes; never paste a whole header. Amended 2026-12-08: the docs lane writes the pages a change owes, and the change lists them as DOCS OWED (section 5). |
 | D8 | Examples are complete, under 30 lines, follow the code style, and are drawn from real tests. Review checks compilation and semantic completeness; the Markdown tools do not compile snippets. |
 | D9 | `tools/check_docs.py` checks local links and anchors, wiki boundaries, alert syntax, unfinished markers, exact header code spans, and scoped module-page coverage. It has no badge or page-length requirement. |
-| D10 | Documentation is reviewed with its owning code. API prose introduces the simple facade before lower-level details; handbook prose explains internals precisely. British spelling and the skill's review rules apply. |
+| D10 | Documentation is reviewed with its owning code (since 2026-12-08, in the docs lane's own changes: section 5). API prose introduces the simple facade before lower-level details; handbook prose explains internals precisely. British spelling and the skill's review rules apply. |
 
 ## 2. Layout
 
@@ -95,9 +95,25 @@ Material/SuperFences integration. Images and ordinary blockquotes use standard M
 
 ## 5. Integration with the development process
 
-A change to a public header updates the wiki topic covering it. An implementation change updates its scoped
-handbook module/header page. A new module adds its wiki content, handbook overview, scope/index rows, and
-navigation entries. Documentation remains part of `AGENTS.md` section 6 and `08_testing.md` section 7.4 item 7.
+The docs lane writes and updates the wiki and handbook pages; a code change does not write their prose. The
+change's report and commit body list DOCS OWED: each page and the change it needs. The change makes only the
+documentation edits that `docs.check`, `docs.generated_up_to_date` and the strict site build
+(`python tools/docs.py build`) need:
+
+- a new public header named by include path in a page under `docs/api/<module>/`;
+- a new module's handbook stub, `docs/handbook/engine/<module>.md` (`python tools/docs.py new module`);
+- the `mkdocs.yml` navigation entries of that stub and of the module's wiki pages: `handbook/engine/<module>.md` in
+  the Engine section of the Learn the Source tab, and the `docs/api/<module>/` pages in the Create with Conjure tab.
+  `regenerate` refuses a module whose overview is not listed (`tools/docs_engineering.py`, `navigation`), and the
+  strict build fails on a page left out of the navigation (`tools/docs_site.py` warns on omitted files);
+- the output of `python tools/docs.py regenerate` after a public header changed (generated text only, never
+  authored prose).
+
+`python tools/docs.py check` passes. The docs lane then writes what is owed: the wiki topic covering a changed
+public header, the scoped handbook module/header pages of an implementation change, and a new module's wiki
+content, handbook overview content and `docs/api/index.md` entry (`regenerate` writes its row in
+`docs/handbook/engine.md`). Documentation remains part of the definition of done in
+`AGENTS.md` section 6 (the same rule) and `08_testing.md` section 7.4 item 7.
 
 Run `python tools/docs.py check`, then `python tools/docs.py build`, and read the generated page or live preview.
 Report actual command results and any outstanding findings; another owner's finding still makes the check fail.
