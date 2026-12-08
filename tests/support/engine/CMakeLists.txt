@@ -123,6 +123,24 @@ conjure_add_test_support_engine_library(conjure_test_support_engine conjure::tes
     conjure::scene
     ${CONJURE_TEST_SUPPORT_ENGINE_OPTIONAL_DEPS}
 )
+
+# stress_sample.h replays samples/stress_test's command file through an in-process headless editor, so it exists where
+# the editor core does (08_testing.md D2), in the static library only: a LINK_ENGINE_SHARED module has the editor core
+# inside conjure_shared and must not link a second copy, and none of them replays the sample.
+if(TARGET conjure::editor_core)
+    target_sources(conjure_test_support_engine PRIVATE
+        include/conjure/testing/stress_sample.h
+        src/stress_sample.cpp
+    )
+    target_link_libraries(conjure_test_support_engine PUBLIC conjure::editor_core)
+    set_property(TARGET conjure_test_support_engine APPEND PROPERTY CONJURE_PUBLIC_HEADERS
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/conjure/testing/stress_sample.h"
+    )
+    source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}"
+        FILES include/conjure/testing/stress_sample.h src/stress_sample.cpp
+    )
+endif()
+
 conjure_header_check(conjure_test_support_engine INCLUDE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/include")
 
 if(TARGET conjure::shared AND TARGET conjure::test_support_shared)

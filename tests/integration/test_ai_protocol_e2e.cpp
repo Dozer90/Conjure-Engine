@@ -1,6 +1,7 @@
 #include "conjure/testing/doctest.h"
 
 #include "conjure/testing/log_capture.h"
+#include "conjure/testing/stress_sample.h"
 #include "conjure/testing/temp_directory.h"
 #include "integration_engine_support.h"
 
@@ -11,7 +12,6 @@
 #include "conjure/editor/editor_application.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
-#include "conjure/editor/editor_options.h"
 #include "conjure/editor/headless_runner.h"
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/scene/scene.h"
@@ -59,20 +59,13 @@ namespace {
                   mDirectory.path() / "project.json",
                   integration_test::project_json("grid_sweeper")
                 );
-                editor::editor_options options = {};
-                options.headless = true;
-                options.aiPort = u16{0};
-                options.timeoutSeconds = 30.0;
-                options.projectPath = mDirectory.path();
-                // The scratch project is the test's own: answered for this editor, as --trust-project does, with
-                // no trust store named, so nothing is remembered (04_editor.md D27).
-                options.trustProject = true;
-                options.engineArguments = {"--log-level", "warn"};
-                // Never the user's real settings folder.
-                options.userConfigDirectory = mUserConfig.path();
-                CONJURE_REQUIRE_OK(mApplication.initialise(options, {}));
+                // The scratch project is the test's own, trusted for this editor only; the user configuration
+                // folder is a scratch one too.
+                CONJURE_REQUIRE_OK(
+                  mApplication.initialise(headless_editor_options(mDirectory.path(), mUserConfig.path()), {})
+                );
                 // script.compile is not part of the file; a missing dotnet keeps any build attempt a clean failure.
-                mApplication.context().set_dotnet_executable("conjure-integration-tests-no-dotnet-here");
+                mApplication.context().set_dotnet_executable(std::string(MISSING_DOTNET_EXECUTABLE));
             }
 
             ~scratch_editor() {

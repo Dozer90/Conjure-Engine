@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "name": "stress_test",
+  "version": "0.1.0",
+  "assets_root": "assets",
+  "startup_scene": "scenes/stress_test.scene.json",
+  "physics": {
+    "allow_sleeping": false,
+    "time_before_sleep_seconds": 0.3
+  },
+  "scripting": {
+    "enabled": false
+  }
+}

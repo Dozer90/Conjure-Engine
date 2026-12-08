@@ -44,6 +44,11 @@ if(TARGET conjure_thirdparty_imgui)
     list(APPEND CONJURE_SUPPORT_ENGINE_TEST_SOURCES test_soft_raster.cpp)
     list(APPEND CONJURE_SUPPORT_ENGINE_TEST_DEPS conjure::thirdparty::imgui)
 endif()
+# stress_sample exists where the editor core does; its self-test replays small command files of its own and reads
+# the committed samples/stress_test.
+if(TARGET conjure::editor_core)
+    list(APPEND CONJURE_SUPPORT_ENGINE_TEST_SOURCES test_stress_sample.cpp)
+endif()
 
 conjure_add_test_executable(conjure_support_engine_child
     SOURCES
@@ -78,5 +83,13 @@ target_compile_definitions(conjure_support_engine_tests PRIVATE
 if(TARGET conjure_managed_sdk AND CONJURE_MANAGED_SDK_DIR)
     target_compile_definitions(conjure_support_engine_tests PRIVATE
         CONJURE_SUPPORT_ENGINE_TEST_MANAGED_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${CONJURE_MANAGED_SDK_DIR}>"
+    )
+endif()
+
+# The committed stress sample, whose cube mesh uuid and stage the stress_sample cases read.
+if(TARGET conjure::editor_core)
+    set(supportEngineStressSampleDir "${PROJECT_SOURCE_DIR}/samples/stress_test")
+    target_compile_definitions(conjure_support_engine_tests PRIVATE
+        CONJURE_SUPPORT_ENGINE_TEST_STRESS_SAMPLE_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${supportEngineStressSampleDir}>"
     )
 endif()

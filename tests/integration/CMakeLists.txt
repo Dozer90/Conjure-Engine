@@ -23,6 +23,11 @@
 #   test_engine_physics_interpolation.cpp, test_engine_project_boot.cpp, test_engine_render_failure.cpp
 #                                       the engine scenarios of 06_engine_loop.md 10
 #
+# Wave 5:
+#   test_stress_sample.cpp              [slow] samples/stress_test's command file replayed in process through
+#                                       conjure::test_support_engine (stress_sample.h); its 10,000 dynamic boxes
+#                                       boot headless and settle in 120 frames (no timing)
+#
 # conjure_integration_plugin_tests (LINK_ENGINE_SHARED) holds test_module_plugin.cpp alone: it loads the
 # fixture plugin fixtures/sample_plugin, which links conjure_shared, so the host must share that one engine copy
 # (07_modules.md D1). The static executable keeps meaningful memory_guard and allocation_scope checks for the
@@ -90,6 +95,11 @@ if(TARGET conjure::test_support_engine)
         list(APPEND integrationSources test_ai_protocol_e2e.cpp)
         list(APPEND integrationDeps conjure::editor_core)
     endif()
+    set(integrationHasStressSample FALSE)
+    if(TARGET conjure::editor_core AND TARGET conjure::physics)
+        set(integrationHasStressSample TRUE)
+        list(APPEND integrationSources test_stress_sample.cpp)
+    endif()
 else()
     message(STATUS "integration: conjure::test_support_engine is not available, the engine scenarios are omitted")
 endif()
@@ -131,7 +141,31 @@ if(integrationHasEngine)
     target_compile_definitions(conjure_integration_tests PRIVATE
         CONJURE_INTEGRATION_EDITOR_COMMAND_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}/tests/editor/data/commands>"
     )
+    # The stress sample scenario stages samples/stress_test and replays its command file through
+    # testing::replay_stress_sample (stress_sample.h, conjure::test_support_engine).
+    if(integrationHasStressSample)
+        set(stressSampleDir "${PROJECT_SOURCE_DIR}/samples/stress_test")
+        target_compile_definitions(conjure_integration_tests PRIVATE
+            CONJURE_INTEGRATION_STRESS_SAMPLE_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${stressSampleDir}>"
+        )
+    endif()
 endif()
+
+# A case whose name carries the [slow] tag takes longer than a second (CONVENTIONS.md 6): it gets the label slow, so
+# the default test presets (which exclude "slow") leave it out and the nightly presets run it. doctest's discovery
+# already registered every case; this side file, like tests/editor's, runs after the module's label file and adds
+# the label to the cases whose name carries the tag.
+set(integrationTagLabelsFile "${CMAKE_CURRENT_BINARY_DIR}/conjure_integration_tests_tag_labels.cmake")
+file(WRITE "${integrationTagLabelsFile}"
+    "if(DEFINED conjure_integration_tests_TESTS)\n"
+    "    foreach(entry IN LISTS conjure_integration_tests_TESTS)\n"
+    "        if(entry MATCHES \"\\\\[slow\\\\]\")\n"
+    "            set_tests_properties(\"\${entry}\" PROPERTIES LABELS \"unit;integration;slow\")\n"
+    "        endif()\n"
+    "    endforeach()\n"
+    "endif()\n"
+)
+set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${integrationTagLabelsFile}")
 
 #------------------------------------------------------------------------------
 # The plugin scenario: the fixture module and its LINK_ENGINE_SHARED host

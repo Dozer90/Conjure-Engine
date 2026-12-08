@@ -2,6 +2,14 @@
 // 10 "bench_engine_frame"): one step_frame() over 10,000 moving mesh renderers extracted onto the null
 // device, over 10,000 awake rigid bodies resting on a plane, and over 10,000 scripted movers on the real
 // CLR. Besides the frame total every engine phase (and the submit) is reported from frame_stats.
+//
+// engine.full_frame_10k_stress_sample (W5-STRESS-TEST-C) is the frame of samples/stress_test, the project an
+// agent builds: its command file replays through an in-process headless editor over a scratch copy of the
+// sample, and the saved scene boots as the startup scene with physics on and the renderer on the null device.
+// One step_frame() then simulates its 10,000 awake dynamic boxes resting on the ground and extracts their
+// mesh renderers, the camera and the directional light. The scene is the sample's, so the row ignores
+// --entities. Anything that goes wrong on the way is a failure, not a skip: only a missing shader index (a
+// build without conjure_shaders) is a machine precondition.
 
 #include "bench_support.h"
 
@@ -50,6 +58,12 @@
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     #include "conjure/scripting/script_class_registry.h"
     #include "conjure/scripting/script_runtime.h"
+#endif
+#if defined(CONJURE_BENCH_HAS_STRESS_SAMPLE) && CONJURE_BENCH_HAS_STRESS_SAMPLE
+    #include "conjure/editor/headless_runner.h"
+    #include "conjure/testing/stress_sample.h"
+
+    #include <filesystem>
 #endif
 
 #include <algorithm>
@@ -451,6 +465,161 @@ CONJURE_BENCHMARK(engine.full_frame_10k_physics) {
     }
 
     measure_frames(context, fixture, count);
+}
+
+#endif
+
+// CMake defines CONJURE_BENCH_HAS_STRESS_SAMPLE to 1 only where physics, the renderer and the editor core are built.
+#if defined(CONJURE_BENCH_HAS_STRESS_SAMPLE) && CONJURE_BENCH_HAS_STRESS_SAMPLE
+
+namespace {
+
+    [[nodiscard]] std::filesystem::path stress_sample_directory() {
+        return std::filesystem::path(CONJURE_BENCH_STRESS_SAMPLE_DIR);
+    }
+
+    /// <summary>
+    /// Replays the sample's command file into 'project' (testing::replay_stress_sample: a headless editor with no
+    /// protocol server, WARN logging, a scratch user configuration folder, recent projects not recorded and the
+    /// project trusted for this editor only, shut down before this returns). Returns the problem, empty when every
+    /// request of the file succeeded. A fresh copy has no startup scene yet, so the editor logs one
+    /// STARTUP_SCENE_FAILED warning.
+    /// </summary>
+    [[nodiscard]] std::string replay_problem(
+      const std::filesystem::path &project,
+      const std::filesystem::path &userConfig
+    ) {
+        const core::result<testing::stress_sample_replay> replay =
+          testing::replay_stress_sample(stress_sample_directory(), project, userConfig);
+        if (!replay.has_value()) {
+            return "the replay did not run: " + replay.get_error().to_string();
+        }
+        const editor::exec_summary &summary = replay.value().summary;
+        if (summary.failed != 0 || summary.exitCode != 0 || summary.executed != replay.value().requestCount) {
+            return std::format(
+              "'{}' ran {} of {} request(s): {} failed (the first at index {}), exit code {}; the replay wrote:\n{}",
+              testing::STRESS_SAMPLE_COMMAND_FILE,
+              summary.executed,
+              replay.value().requestCount,
+              summary.failed,
+              summary.firstFailedIndex,
+              summary.exitCode,
+              replay.value().output
+            );
+        }
+        return {};
+    }
+
+    /// <summary>
+    /// The dynamic rigid bodies of the world: the boxes one frame simulates.
+    /// </summary>
+    [[nodiscard]] u64 dynamic_body_count(ecs::world &world) {
+        u64 count = 0;
+        world.view<const physics::rigid_body>().for_each([&count](ecs::entity, const physics::rigid_body &body) {
+            if (body.motionType == physics::motion_type::DYNAMIC) {
+                ++count;
+            }
+        });
+        return count;
+    }
+}
+
+// The frame of samples/stress_test (see the comment at the top of the file): the sample's own 10,000 boxes, so
+// --entities does not apply.
+CONJURE_BENCHMARK(engine.full_frame_10k_stress_sample) {
+    if (shader_directory().empty()) {
+        context.skip("no shader index: the renderer was built without conjure_shaders");
+        return;
+    }
+    // Declared first, so the scratch copy outlives the application that runs over it.
+    const scratch_directory scratch = {};
+    const core::result<assets::asset_id> meshId = testing::stress_sample_mesh_id(stress_sample_directory());
+    if (!meshId.has_value()) {
+        context.fail("the cube mesh's uuid: " + meshId.get_error().to_string());
+        return;
+    }
+    const core::result<std::filesystem::path> project =
+      testing::stage_stress_sample(stress_sample_directory(), scratch.path() / "project");
+    if (!project.has_value()) {
+        context.fail("the sample could not be staged: " + project.get_error().to_string());
+        return;
+    }
+    const std::string replayProblem = replay_problem(project.value(), scratch.path() / "user_config");
+    if (!replayProblem.empty()) {
+        context.fail(replayProblem);
+        return;
+    }
+
+    // The replay saved the project's startup scene; project.json keeps every body awake (allow_sleeping false).
+    core::result<engine::project> loaded = engine::project::load(project.value());
+    if (!loaded.has_value()) {
+        context.fail("project: " + loaded.get_error().to_string());
+        return;
+    }
+    engine::engine_config config = frame_fixture::base_config(context);
+    config.physics.enabled = true;
+    config.rendering.enabled = true;
+    config.rendering.backend = engine::rhi_backend_choice::NULL_DEVICE;
+    config.rendering.gpuValidation = engine::gpu_validation_level::OFF;
+    config.projectPath = loaded.value().root_directory();
+    loaded.value().apply_to(config);
+    engine::application_desc desc = {};
+    desc.config = config;
+    desc.project = std::move(loaded).value();
+
+    frame_fixture fixture = {};
+    if (!fixture.start(std::move(desc))) {
+        context.fail(fixture.failure);
+        return;
+    }
+    engine::engine_context &engineContext = fixture.app->context();
+    if (engineContext.renderer == nullptr || engineContext.physics == nullptr) {
+        context.fail("the application started without the renderer or without a physics world");
+        return;
+    }
+
+    // The scene's mesh renderers name the cube; the benchmark's own reference keeps it loaded to the end.
+    // A frame that returns an error ends the wait and fails the row with that error, not with the mesh's state.
+    assets::asset_handle meshHandle = engineContext.assets->load(meshId.value());
+    u32 loadFrames = 0;
+    while (loadFrames < ASSET_LOAD_FRAME_LIMIT && fixture.failure.empty() &&
+      meshHandle.state() != assets::asset_state::LOADED) {
+        fixture.step();
+        ++loadFrames;
+    }
+    if (!fixture.failure.empty()) {
+        context.fail(fixture.failure);
+        return;
+    }
+    if (meshHandle.state() != assets::asset_state::LOADED) {
+        context.fail(std::format(
+          "the cube mesh is {} after {} frame(s)",
+          assets::to_string(meshHandle.state()),
+          loadFrames
+        ));
+        return;
+    }
+    for (u32 frame = 0; frame < SETTLE_FRAMES; ++frame) {
+        fixture.step();
+    }
+    // measure_frames skips a scenario whose frame failed before its loop; nothing here is a machine precondition.
+    if (!fixture.failure.empty()) {
+        context.fail(fixture.failure);
+        return;
+    }
+    const u32 bodies = engineContext.physics->body_count();
+    if (bodies != testing::STRESS_SAMPLE_BODY_COUNT) {
+        context.fail(std::format(
+          "the physics world holds {} bodies, the sample builds {}",
+          bodies,
+          testing::STRESS_SAMPLE_BODY_COUNT
+        ));
+        return;
+    }
+
+    measure_frames(context, fixture, dynamic_body_count(fixture.world()));
+    // The benchmark's reference goes before shutdown: the manager asserts on live handles.
+    meshHandle = assets::asset_handle{};
 }
 
 #endif

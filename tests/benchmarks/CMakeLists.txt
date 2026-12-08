@@ -137,6 +137,19 @@ if(TARGET conjure::editor_ui)
     )
 endif()
 
+# The frame of samples/stress_test (in bench_full_frame_10k.cpp): the sample's command file replayed through an
+# in-process headless editor over a scratch copy, both by the engine test support library (stress_sample.h), then its
+# 10,000 dynamic boxes stepped and drawn on the null device. It needs physics, the renderer and the editor core.
+set(CONJURE_BENCH_HAS_STRESS_SAMPLE FALSE)
+if(CONJURE_WITH_PHYSICS AND TARGET conjure::physics AND CONJURE_WITH_RENDERER AND TARGET conjure::renderer
+   AND TARGET conjure::editor_core AND TARGET conjure::test_support_engine)
+    set(CONJURE_BENCH_HAS_STRESS_SAMPLE TRUE)
+    set(CONJURE_BENCH_STRESS_SAMPLE_DIR "${PROJECT_SOURCE_DIR}/samples/stress_test")
+    list(APPEND CONJURE_BENCHMARK_SCENARIOS engine.full_frame_10k_stress_sample)
+    list(APPEND CONJURE_BENCHMARK_DEPS conjure::editor_core conjure::test_support_engine)
+    list(REMOVE_DUPLICATES CONJURE_BENCHMARK_DEPS)
+endif()
+
 # The benchmark executable has its own main (no doctest) but the same global operator new replacement as
 # every test executable, so allocation_scope counts std containers exactly (08_testing.md D3).
 conjure_add_executable(conjure_benchmarks
@@ -165,6 +178,15 @@ if(TARGET conjure::editor_ui)
     target_compile_definitions(conjure_benchmarks PRIVATE
         CONJURE_BENCH_EDITOR_COMMANDS_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${CONJURE_BENCH_EDITOR_COMMANDS_DIR}>"
     )
+endif()
+
+if(CONJURE_BENCH_HAS_STRESS_SAMPLE)
+    target_compile_definitions(conjure_benchmarks PRIVATE
+        CONJURE_BENCH_HAS_STRESS_SAMPLE=1
+        CONJURE_BENCH_STRESS_SAMPLE_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${CONJURE_BENCH_STRESS_SAMPLE_DIR}>"
+    )
+else()
+    target_compile_definitions(conjure_benchmarks PRIVATE CONJURE_BENCH_HAS_STRESS_SAMPLE=0)
 endif()
 
 if(TARGET conjure_shaders)
