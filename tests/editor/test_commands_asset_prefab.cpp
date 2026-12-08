@@ -176,6 +176,43 @@ namespace {
         REQUIRE(manager->state_of(*id) == assets::asset_state::UNLOADED);
         return root;
     }
+
+    /// <summary>
+    /// Creates an entity named 'name' with the guid 'guid' under 'parentGuid' (the scene root when empty).
+    /// </summary>
+    void create_pinned_entity(
+      editor_test::headless_editor &editor,
+      std::string_view name,
+      std::string_view guid,
+      std::string_view parentGuid
+    ) {
+        core::json::document args = core::json::object({{"name", name}, {"guid", guid}});
+        if (!parentGuid.empty()) {
+            args.set("parent", parentGuid);
+        }
+        (void) editor.ok("entity.create", std::move(args));
+    }
+
+    /// <summary>
+    /// The guids below 'root' (the root left out), depth first in sibling order, read through entity.get.
+    /// </summary>
+    std::vector<std::string> member_guids(editor_test::headless_editor &editor, const std::string &root) {
+        std::vector<std::string> members = {};
+        std::vector<std::string> pending = {root};
+        while (!pending.empty()) {
+            const std::string current = pending.back();
+            pending.pop_back();
+            if (current != root) {
+                members.push_back(current);
+            }
+            const core::json::document info = editor.ok("entity.get", core::json::object({{"entity", current}}));
+            const core::json::value children = info.root()["children"];
+            for (usize index = children.size(); index > 0; --index) {
+                pending.push_back(std::string(children[index - 1].as_string()));
+            }
+        }
+        return members;
+    }
 }
 
 TEST_SUITE("editor/commands_asset_prefab") {
@@ -2360,6 +2397,112 @@ TEST_SUITE("editor/commands_asset_prefab") {
             const editor_test::editor_snapshot after = editor_test::capture_snapshot(editor);
             CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
             CHECK(editor.context().undo().size() == entries);
+        }
+    }
+
+    TEST_CASE("prefab.instantiate - a pinned root guid derives every member guid, the same on each run") {
+        // Every id the case creates is pinned, so the derived member guids are fixed values: the committed
+        // samples/feature_test scene holds guids derived this way, so a change to the derivation must fail here and
+        // not only in the [downloaded] replay. pair: a root with two children. outer: a root holding two instances of
+        // pair, so two of its members link the same entry of pair (the ordinal keeps them apart).
+        constexpr std::string_view ROOT = "00000000-0000-4000-8000-0000000000a1";
+        constexpr std::string_view OTHER_ROOT = "00000000-0000-4000-8000-0000000000a2";
+        constexpr std::string_view PAIR = "00000000-0000-4000-8000-0000000000b1";
+        constexpr std::string_view OUTER = "00000000-0000-4000-8000-0000000000b4";
+        editor_test::headless_editor editor = {};
+        create_pinned_entity(editor, "Pair", PAIR, "");
+        create_pinned_entity(editor, "Left", "00000000-0000-4000-8000-0000000000b2", PAIR);
+        create_pinned_entity(editor, "Right", "00000000-0000-4000-8000-0000000000b3", PAIR);
+        const std::string pairUuid = "00000000-0000-4000-8000-0000000000c1";
+        (void) editor.ok(
+          "prefab.create",
+          core::json::object({{"entity", PAIR}, {"path", "prefabs/pair"}, {"uuid", pairUuid}})
+        );
+        create_pinned_entity(editor, "Outer", OUTER, "");
+        const std::array<std::string_view, 2> pairInstances = {
+            "00000000-0000-4000-8000-0000000000b5",
+            "00000000-0000-4000-8000-0000000000b6",
+        };
+        for (const std::string_view pairInstance : pairInstances) {
+            CAPTURE(pairInstance);
+            (void) editor.ok(
+              "prefab.instantiate",
+              core::json::object({
+                {"prefab", pairUuid},
+                {"parent", OUTER},
+                {"guids", core::json::array({pairInstance})},
+              })
+            );
+        }
+        const std::string outerUuid = "00000000-0000-4000-8000-0000000000c2";
+        (void) editor.ok(
+          "prefab.create",
+          core::json::object({{"entity", OUTER}, {"path", "prefabs/outer"}, {"uuid", outerUuid}})
+        );
+        const auto instantiate = [&editor, &outerUuid](std::string_view guid) {
+            (void) editor.ok(
+              "prefab.instantiate",
+              core::json::object({{"prefab", outerUuid}, {"guids", core::json::array({guid})}})
+            );
+            return member_guids(editor, std::string(guid));
+        };
+        const auto destroy = [&editor](std::string_view guid) {
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", guid}}));
+        };
+
+        const std::vector<std::string> first = instantiate(ROOT);
+        REQUIRE(first.size() == 6);
+
+        SUBCASE("the member guids are fixed version 8 uuids of the RFC variant, each its own") {
+            // Nested members keep their nested link (Pair, Left, Right of pair), so each link appears twice: ordinal 0
+            // in the first pair instance, 1 in the second.
+            const std::array<std::string_view, 6> expected = {
+                "83368dc3-3284-8ed9-bf07-06bb01caa3ed",
+                "d234a38b-4599-871a-8fde-d372dcf27ecf",
+                "2132b953-58ae-8f5b-96f4-31f82291502d",
+                "643bc6ba-2795-84b8-aa22-e4a6046773cb",
+                "f12f6a94-5089-813b-87de-ad8647350aad",
+                "0237f24a-4dbf-853a-bcae-8500b819f90f",
+            };
+            for (usize index = 0; index < first.size(); ++index) {
+                CAPTURE(index);
+                CHECK(first[index] == expected[index]);
+                REQUIRE(first[index].size() == 36);
+                CHECK(first[index][14] == '8');
+                CHECK(std::string_view("89ab").find(first[index][19]) != std::string_view::npos);
+            }
+            std::vector<std::string> sorted = first;
+            std::sort(sorted.begin(), sorted.end());
+            CHECK(std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end());
+        }
+        SUBCASE("destroying the instance and instantiating it again gives the same guids") {
+            destroy(ROOT);
+            CHECK(instantiate(ROOT) == first);
+        }
+        SUBCASE("another root guid gives other member guids") {
+            const std::vector<std::string> other = instantiate(OTHER_ROOT);
+            REQUIRE(other.size() == first.size());
+            for (usize index = 0; index < other.size(); ++index) {
+                CAPTURE(index);
+                CHECK(other[index] != first[index]);
+            }
+        }
+        SUBCASE("a derived guid in use moves on to the next one of its chain, the same on every run") {
+            // An entity that left an earlier instance keeps its derived guid; here one is pinned on purpose.
+            destroy(ROOT);
+            create_pinned_entity(editor, "Blocker", first[2], "");
+            const std::vector<std::string> moved = instantiate(ROOT);
+            REQUIRE(moved.size() == first.size());
+            for (usize index = 0; index < moved.size(); ++index) {
+                CAPTURE(index);
+                CHECK((moved[index] == first[index]) == (index != 2));
+            }
+            REQUIRE(moved[2].size() == 36);
+            CHECK(moved[2][14] == '8');
+            const core::json::document blocker = editor.ok("entity.get", core::json::object({{"entity", first[2]}}));
+            CHECK(blocker.root()["name"].as_string() == "Blocker");
+            destroy(ROOT);
+            CHECK(instantiate(ROOT) == moved);
         }
     }
 }

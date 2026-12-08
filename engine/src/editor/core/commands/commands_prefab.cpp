@@ -10,6 +10,7 @@
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_meta.h"
 #include "conjure/assets/assets_error.h"
+#include "conjure/core/hash.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/path_utils.h"
@@ -23,7 +24,9 @@
 #include <format>
 #include <functional>
 #include <memory>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
 // prefab.* (docs/design/04_editor.md 4.4, 13_scene.md 3.12): create a prefab asset from a subtree (and mark
 // it as the first instance), instantiate, apply an instance back to the asset, revert an instance to its asset and
@@ -494,8 +497,89 @@ namespace conjure::editor::support {
         };
 
         /// <summary>
+        /// The guid of the member of an instance whose root carries 'root': a name-based identifier (version 8,
+        /// RFC 9562 variant) hashed from the root guid, the guid the member's prefab_link names and 'ordinal', the
+        /// member's place among the members linking the same guid (a prefab that nests the same prefab twice holds
+        /// two members per nested entry), depth first in sibling order. The same pinned root guid therefore gives
+        /// the same member guids on every run.
+        /// </summary>
+        [[nodiscard]] core::uuid instance_member_guid(const core::uuid &root, const core::uuid &link, u32 ordinal) {
+            constexpr std::string_view MEMBER_GUID_DOMAIN = "conjure.prefab.instance_member";
+            const std::array<u64, 5> words = {root.high(), root.low(), link.high(), link.low(), u64{ordinal}};
+            std::array<std::byte, 40> bytes = {};
+            for (usize word = 0; word < words.size(); ++word) {
+                for (usize shift = 0; shift < 8; ++shift) {
+                    bytes[word * 8 + shift] = static_cast<std::byte>((words[word] >> (shift * 8)) & 0xFFu);
+                }
+            }
+            const u64 seed = core::hash::fnv1a64(MEMBER_GUID_DOMAIN);
+            const u64 high = core::hash::fnv1a64(bytes, seed);
+            const u64 low = core::hash::fnv1a64(bytes, core::hash::combine(seed, high));
+            constexpr u64 VERSION_MASK = 0xF000ull;
+            constexpr u64 VERSION_8 = 0x8000ull;
+            constexpr u64 VARIANT_MASK = 0xC000000000000000ull;
+            constexpr u64 VARIANT_RFC = 0x8000000000000000ull;
+            return core::uuid((high & ~VERSION_MASK) | VERSION_8, (low & ~VARIANT_MASK) | VARIANT_RFC);
+        }
+
+        /// <summary>
+        /// The first guid no entity of 'scene' carries in the chain instance_member_guid(root, link, ordinal), then
+        /// instance_member_guid(previous, link, ordinal) and so on. The first one is taken when an entity left an
+        /// earlier instance with the same root guid and kept its guid (moved out of the instance, then the instance
+        /// destroyed and instantiated again with that root guid): the chain moves on instead of refusing a request
+        /// that succeeds without pinned guids, and the same scene still gives the same guid on every run. Of the
+        /// world's entity_count() + 1 candidates one is free unless two of them collide as hashes; then the last one
+        /// is returned and set_guid refuses it with DUPLICATE_GUID.
+        /// </summary>
+        [[nodiscard]] core::uuid free_member_guid(
+          const scene::scene &scene,
+          const core::uuid &root,
+          const core::uuid &link,
+          u32 ordinal
+        ) {
+            const u64 candidates = u64{scene.world().entity_count()} + 1;
+            core::uuid candidate = instance_member_guid(root, link, ordinal);
+            for (u64 attempt = 1; attempt < candidates && !scene.find_guid(candidate).is_null(); ++attempt) {
+                candidate = instance_member_guid(candidate, link, ordinal);
+            }
+            return candidate;
+        }
+
+        /// <summary>
+        /// Gives every member of the instance below 'root' except the root itself the guid free_member_guid derives
+        /// from 'rootGuid' and the member's prefab_link (a member without one keeps its guid). Called for a root whose
+        /// guid the request pinned, so a command file replays into the same guids throughout the instance, nested
+        /// instances included. Only prefab.instantiate pins them: prefab.revert keeps the root's guid but still gives
+        /// the members fresh random guids, as its protocol description says. DUPLICATE_GUID only when two derived
+        /// candidates collide as hashes (free_member_guid).
+        /// </summary>
+        [[nodiscard]] core::result<void> pin_member_guids(
+          scene::scene &scene,
+          ecs::entity root,
+          const core::uuid &rootGuid
+        ) {
+            std::vector<ecs::entity> members = {};
+            scene.tree().collect_subtree(root, members);
+            std::unordered_map<core::uuid, u32> ordinals = {};
+            for (const ecs::entity member : members) {
+                if (member == root) {
+                    continue;
+                }
+                const scene::prefab_link *link = scene.world().get<scene::prefab_link>(member);
+                if (link == nullptr || link->assetGuid.is_null()) {
+                    continue;
+                }
+                u32 &ordinal = ordinals[link->assetGuid];
+                CONJURE_TRY(scene.set_guid(member, free_member_guid(scene, rootGuid, link->assetGuid, ordinal)));
+                ++ordinal;
+            }
+            return core::result<void>::success();
+        }
+
+        /// <summary>
         /// Instantiates the loaded prefab, unless the parent was destroyed or a requested guid came into use
-        /// since dispatch (STALE_STATE). All or nothing: a failure takes the new roots out again.
+        /// since dispatch (STALE_STATE). All or nothing: a failure takes the new roots out again. A root whose guid
+        /// was requested has its members' guids derived from it (pin_member_guids).
         /// </summary>
         core::result<command_outcome> finish_instantiate(
           const prefab_instantiate_target &target,
@@ -539,6 +623,10 @@ namespace conjure::editor::support {
                     const core::result<void> renamed = scene.set_guid(root, target.wantedGuids[index]);
                     if (!renamed.has_value()) {
                         return failed(wrap(renamed.get_error()));
+                    }
+                    const core::result<void> members = pin_member_guids(scene, root, target.wantedGuids[index]);
+                    if (!members.has_value()) {
+                        return failed(wrap(members.get_error()));
                     }
                 }
                 const core::result<core::uuid> guid = entity_ref::guid_of(scene, root);
@@ -836,7 +924,9 @@ namespace conjure::editor::support {
                 );
                 options.rootTransform = scene::local_transform::from_transform(transform);
             }
-            // Optional root guids (one per instance): a command file replays deterministically with them.
+            // Optional root guids (one per instance): a command file replays deterministically with them, as the
+            // members' guids are derived from them (pin_member_guids; a later prefab.revert gives the members fresh
+            // guids).
             std::vector<core::uuid> wantedGuids = {};
             const core::json::value wanted = invocation.args["guids"];
             if (wanted.is_valid()) {
