@@ -24,6 +24,17 @@ TEST_SUITE("engine/engine_error") {
         CHECK(engine_error_name(engine_error::EXPORT_FAILED) == "EXPORT_FAILED");
     }
 
+    TEST_CASE("engine_error - NOT_AVAILABLE is the last code and round-trips through an error") {
+        // W5-GOLDEN-NIGHTLY-B part 6: application::read_back_offscreen without an off-screen target.
+        CHECK(static_cast<u16>(engine_error::NOT_AVAILABLE) + 1 == static_cast<u16>(engine_error::COUNT));
+        CHECK(engine_error_name(engine_error::NOT_AVAILABLE) == "NOT_AVAILABLE");
+        const core::error error = core::make_error(engine_error::NOT_AVAILABLE, "no off-screen target");
+        CHECK(error.is(engine_error::NOT_AVAILABLE));
+        CHECK_FALSE(error.is(core::error_code::NOT_FOUND));
+        CHECK(error.category_name() == "engine");
+        CHECK(error.code_name() == "NOT_AVAILABLE");
+    }
+
     TEST_CASE("engine_error - make_error builds an error of the engine category with the message") {
         const core::error error = core::make_error(engine_error::PROJECT_NOT_FOUND, "no project.json");
         CHECK(error.is(engine_error::PROJECT_NOT_FOUND));

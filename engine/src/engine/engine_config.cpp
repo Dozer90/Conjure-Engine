@@ -20,6 +20,54 @@ namespace {
     [[nodiscard]] core::error invalid_field(std::string_view field, std::string_view reason) {
         return core::make_error(engine_error::INVALID_CONFIG, std::format("engine_config.{}: {}", field, reason));
     }
+
+    /// <summary>
+    /// The rendering rules of a headless run (W5-GOLDEN-NIGHTLY-B): a real device without a window is created only
+    /// for an off-screen target or on the software adapter, and the off-screen size and debug view are refused
+    /// wherever no target would be created (renderer_subsystem creates it for a headless runtime on a real device).
+    /// </summary>
+    [[nodiscard]] core::result<void> validate_offscreen(const engine_config &config) {
+        const rendering_settings &rendering = config.rendering;
+        const bool realBackend = rendering.backend != rhi_backend_choice::NULL_DEVICE;
+        const bool hasWidth = rendering.offscreenWidth != 0;
+        const bool hasHeight = rendering.offscreenHeight != 0;
+        const bool hasSize = hasWidth && hasHeight;
+
+        if (hasWidth != hasHeight) {
+            return invalid_field(
+              "rendering.offscreen",
+              std::format(
+                "width and height are both 0 (no target) or both non-zero, not {} x {}",
+                rendering.offscreenWidth,
+                rendering.offscreenHeight
+              )
+            );
+        }
+        if (rendering.offscreenWidth > MAX_OFFSCREEN_EXTENT || rendering.offscreenHeight > MAX_OFFSCREEN_EXTENT) {
+            return invalid_field(
+              "rendering.offscreen",
+              std::format(
+                "{} x {} exceeds the largest target side of {}",
+                rendering.offscreenWidth,
+                rendering.offscreenHeight,
+                MAX_OFFSCREEN_EXTENT
+              )
+            );
+        }
+        if (hasSize && (!config.headless || config.editor || !rendering.enabled || !realBackend)) {
+            return invalid_field(
+              "rendering.offscreen",
+              "a target is created only for a headless runtime (not the editor) rendering on a real backend"
+            );
+        }
+        if (rendering.offscreenDebugView != offscreen_debug_view::NONE && !hasSize) {
+            return invalid_field("rendering.offscreenDebugView", "needs an off-screen size");
+        }
+        if (config.headless && rendering.enabled && realBackend && !hasSize && !rendering.preferSoftwareAdapter) {
+            return invalid_field("rendering.backend", "a headless application renders on the null device only");
+        }
+        return core::result<void>::success();
+    }
 }
 
 /*===========================================================================*/
@@ -78,9 +126,7 @@ core::result<void> engine_config::validate() const {
     if (!headless && rendering.backend == rhi_backend_choice::NULL_DEVICE) {
         return invalid_field("rendering.backend", "the null device is only allowed when headless");
     }
-    if (headless && rendering.enabled && rendering.backend != rhi_backend_choice::NULL_DEVICE) {
-        return invalid_field("rendering.backend", "a headless application renders on the null device only");
-    }
+    CONJURE_TRY(validate_offscreen(*this));
     if (memory.frameThreadBlockBytes > memory.frameArenaBytes) {
         return invalid_field("memory.frameThreadBlockBytes", "must not exceed frameArenaBytes");
     }

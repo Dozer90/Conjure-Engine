@@ -11,6 +11,7 @@
 #include "conjure/engine/log_category.h"
 #include "conjure/engine/project.h"
 
+#include "conjure/core/error.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/log.h"
@@ -23,9 +24,13 @@
 #include "conjure/renderer/environment_asset.h"
 #include "conjure/renderer/material_asset.h"
 #include "conjure/renderer/mesh_asset.h"
+#include "conjure/renderer/render_target.h"
 #include "conjure/renderer/renderer.h"
 #include "conjure/renderer/renderer_error.h"
 #include "conjure/renderer/texture_asset.h"
+#include "conjure/rhi/backend.h"
+#include "conjure/rhi/device.h"
+#include "conjure/rhi/texture_format.h"
 #include "conjure/scene/components.h"
 
 #include <algorithm>
@@ -49,15 +54,17 @@ namespace {
     /// <summary>
     /// The camera debug text faces this frame: the main camera's view (the first one extraction selects, which
     /// is the camera engine::find_main_camera names), sized against the game screen of 'window' (its
-    /// framebuffer height, FALLBACK_TEXT_VIEW_HEIGHT while that is 0) and its monitor's UI scale. Without a
-    /// camera it is the empty view, so the frame's text is dropped and counted. The height is the window's, not
-    /// that of the picture a view is shown in: a picture smaller than the window (the editor's Game panel) shows
-    /// the text smaller in proportion, and every view that draws debug lines (the editor's Scene view too) shows
-    /// it facing this camera.
+    /// framebuffer height, FALLBACK_TEXT_VIEW_HEIGHT while that is 0) and its monitor's UI scale, or against
+    /// 'offscreenHeight' when it is not 0 (the headless runtime's off-screen target, the only picture its cameras
+    /// draw into). Without a camera it is the empty view, so the frame's text is dropped and counted. Without an
+    /// off-screen target the height is the window's, not that of the picture a view is shown in: a picture smaller
+    /// than the window (the editor's Game panel) shows the text smaller in proportion, and every view that draws
+    /// debug lines (the editor's Scene view too) shows it facing this camera.
     /// </summary>
     [[nodiscard]] renderer::debug_text_view text_view_of(
       const renderer::render_view *mainView,
-      const platform::window *window
+      const platform::window *window,
+      u32 offscreenHeight
     ) noexcept {
         renderer::debug_text_view result = {};
         if (mainView == nullptr) {
@@ -69,6 +76,9 @@ namespace {
         result.viewportHeightPixels =
           screen.pixels.y > 0 ? static_cast<f32>(screen.pixels.y) : FALLBACK_TEXT_VIEW_HEIGHT;
         result.uiScale = screen.uiScale;
+        if (offscreenHeight > 0) {
+            result.viewportHeightPixels = static_cast<f32>(offscreenHeight);
+        }
         return result;
     }
 
@@ -228,6 +238,40 @@ core::result<void> renderer_subsystem::startup(engine_context &context) {
         return renderer_error("creating the renderer", created.get_error());
     }
     mServices->renderer = std::move(created).value();
+
+    // The headless runtime's off-screen target (engine_config::validate allows a size nowhere else): its cameras
+    // draw into it, and application::read_back_offscreen reads it. validate() bounds each side by
+    // MAX_OFFSCREEN_EXTENT only; the device's own limit is checked here, because a Vulkan image above
+    // maxImageDimension2D is invalid usage the driver need not refuse.
+    const math::uvec2 offscreenSize = math::uvec2(config.rendering.offscreenWidth, config.rendering.offscreenHeight);
+    if (config.headless && !config.editor && offscreenSize.x != 0 && offscreenSize.y != 0) {
+        const std::string what =
+          std::format("creating the {} x {} off-screen target", offscreenSize.x, offscreenSize.y);
+        const u32 deviceLimit = mServices->device->capabilities().maxTextureDimension2d;
+        if (offscreenSize.x > deviceLimit || offscreenSize.y > deviceLimit) {
+            mServices->renderer.reset();
+            mServices->shaders.reset();
+            const core::error cause = core::make_error(
+              core::error_code::OUT_OF_RANGE,
+              std::format("the device's largest texture side is {}", deviceLimit)
+            );
+            return renderer_error(what, cause);
+        }
+        renderer::render_target_desc targetDesc = {};
+        targetDesc.size = offscreenSize;
+        targetDesc.colourFormat = rhi::texture_format::RGBA8_SRGB;
+        targetDesc.withDepth = true;
+        core::result<renderer::render_target_id> target = mServices->renderer->create_render_target(targetDesc);
+        if (!target.has_value()) {
+            const core::error cause = target.get_error();
+            mServices->renderer.reset();
+            mServices->shaders.reset();
+            return renderer_error(what, cause);
+        }
+        mOffscreenTarget = target.value();
+        mOffscreenSize = offscreenSize;
+        mOffscreenDebugMode = to_view_debug_mode(config.rendering.offscreenDebugView);
+    }
     mServices->renderer->set_back_buffer_clear(default_back_buffer_clear(config));
     mServices->debugDraw = std::make_unique<renderer::debug_draw>();
 #if !CONJURE_DISTRIBUTION
@@ -301,6 +345,12 @@ void renderer_subsystem::shutdown(engine_context &context) {
     mOrphanPostProcessLatch = false;
     mPresentCameras = false;
     mServices->debugDraw.reset();
+    if (mOffscreenTarget.is_valid() && mServices->renderer != nullptr) {
+        mServices->renderer->destroy_render_target(mOffscreenTarget);
+    }
+    mOffscreenTarget = {};
+    mOffscreenSize = math::uvec2(0, 0);
+    mOffscreenDebugMode = renderer::view_debug_mode::NONE;
     mServices->renderer.reset();
     mServices->shaders.reset();
 }
@@ -351,6 +401,41 @@ ecs::system_desc renderer_subsystem::describe_extract() {
 
 bool renderer_subsystem::presents_cameras(const engine_config &config, bool hasSwapchain) noexcept {
     return hasSwapchain && !config.editor;
+}
+
+renderer::view_debug_mode renderer_subsystem::to_view_debug_mode(offscreen_debug_view view) noexcept {
+    switch (view) {
+        case offscreen_debug_view::NONE:
+            return renderer::view_debug_mode::NONE;
+        case offscreen_debug_view::AMBIENT_OCCLUSION:
+            return renderer::view_debug_mode::AMBIENT_OCCLUSION;
+    }
+    return renderer::view_debug_mode::NONE;
+}
+
+bool renderer_subsystem::has_offscreen_target() const noexcept {
+    return mOffscreenTarget.is_valid();
+}
+
+core::result<core::image> renderer_subsystem::read_back_offscreen() {
+    if (!mOffscreenTarget.is_valid() || mServices->renderer == nullptr) {
+        return core::make_error(
+          engine_error::NOT_AVAILABLE,
+          "no off-screen target: it needs a headless runtime rendering on a real backend with an off-screen size"
+        );
+    }
+    renderer::renderer &instance = *mServices->renderer;
+    const renderer::render_target *target = instance.get_render_target(mOffscreenTarget);
+    if (target == nullptr) {
+        return core::make_error(engine_error::NOT_AVAILABLE, "the off-screen target no longer exists");
+    }
+    if (target->frames_rendered() == 0) {
+        return core::make_error(
+          core::error_code::INVALID_STATE,
+          "the off-screen target holds no frame yet: step a frame with a camera in the scene first"
+        );
+    }
+    return instance.read_back(mOffscreenTarget);
 }
 
 std::optional<math::vec4> renderer_subsystem::default_back_buffer_clear(const engine_config &config) noexcept {
@@ -410,10 +495,11 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
         }
         return a.order < b.order;
     });
-    // Views target the swapchain. Without one (headless tests) they have nowhere to go, and in the editor they
-    // would sit behind the panels (presents_cameras), so they are counted but not submitted instead of being
-    // warned about every frame. The first selected camera is the main one, which debug text faces whether or
-    // not its view is submitted.
+    // Views target the swapchain, or the off-screen target of a headless runtime with an off-screen size (the
+    // whole target as their viewport, with the configured debug view). Without either (headless tests on the null
+    // device) they have nowhere to go, and in the editor they would sit behind the panels (presents_cameras), so
+    // they are counted but not submitted instead of being warned about every frame. The first selected camera is
+    // the main one, which debug text faces whether or not its view is submitted.
     const renderer::render_view *mainView = nullptr;
     for (const camera_candidate &candidate : cameras) {
         if (anyMain && !candidate.isMain) {
@@ -428,6 +514,12 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
         }
         if (mPresentCameras) {
             target.views.push_back(candidate.view);
+        } else if (mOffscreenTarget.is_valid()) {
+            renderer::render_view offscreen = candidate.view;
+            offscreen.target = mOffscreenTarget;
+            offscreen.viewport = {};
+            offscreen.debugMode = mOffscreenDebugMode;
+            target.views.push_back(offscreen);
         }
     }
 
@@ -542,7 +634,8 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
       });
 
     if (mServices->debugDraw != nullptr) {
-        mServices->debugDraw->append_to(target.debugDraw, text_view_of(mainView, mServices->window.get()));
+        const renderer::debug_text_view textView = text_view_of(mainView, mServices->window.get(), mOffscreenSize.y);
+        mServices->debugDraw->append_to(target.debugDraw, textView);
     }
 }
 

@@ -1,14 +1,21 @@
 #include "engine_test_support.h"
 
+#include "conjure/testing/test_environment.h"
+
+#include "conjure/core/log.h"
+#include "conjure/core/result.h"
 #include "conjure/core/string_id.h"
 #include "conjure/ecs/system.h"
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/engine_phase.h"
+#include "conjure/rhi/backend.h"
+#include "conjure/rhi/device.h"
 
 #include <chrono>
 #include <cmath>
 #include <format>
 #include <fstream>
+#include <memory>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -19,6 +26,40 @@
 
 using namespace conjure;
 using namespace conjure::engine;
+
+namespace {
+
+    /// <summary>
+    /// Tries the D3D12 software adapter (WARP) once per process, as tests/renderer/renderer_test_support.cpp does.
+    /// The [gpu] cases of this executable name graphics_backend::D3D12 explicitly, so the probe is false wherever
+    /// D3D12 is not compiled (the Linux and macOS legs report those cases as skipped, 77) and never runs them on a
+    /// Vulkan CPU driver.
+    /// </summary>
+    bool software_gpu_available() noexcept {
+        static const bool available = []() noexcept {
+            if (!rhi::is_backend_compiled(rhi::graphics_backend::D3D12)) {
+                return false;
+            }
+            rhi::device_desc desc = {};
+            desc.backend = rhi::graphics_backend::D3D12;
+            desc.preferSoftwareAdapter = true;
+            const bool consoleWasEnabled = core::log::console_enabled();
+            core::log::set_console_enabled(false);
+            const core::result<std::unique_ptr<rhi::device>> probe = rhi::device::create(desc);
+            core::log::set_console_enabled(consoleWasEnabled);
+            return probe.has_value();
+        }();
+        return available;
+    }
+
+    struct probe_installer {
+        probe_installer() {
+            testing::set_precondition_probe(testing::precondition::SOFTWARE_GPU_ADAPTER, &software_gpu_available);
+        }
+    };
+
+    const probe_installer sProbeInstaller = {};
+}
 
 /*===========================================================================*/
 /*===========================================================================*/
@@ -49,6 +90,18 @@ void engine_test::enable_null_rendering(engine_config &config) {
     config.rendering.enabled = true;
     config.rendering.backend = rhi_backend_choice::NULL_DEVICE;
     config.rendering.gpuValidation = gpu_validation_level::OFF;
+}
+
+engine_config engine_test::software_offscreen_config(u32 width, u32 height, offscreen_debug_view debugView) {
+    engine_config config = inline_config();
+    config.rendering.enabled = true;
+    config.rendering.backend = rhi_backend_choice::D3D12;
+    config.rendering.gpuValidation = gpu_validation_level::OFF;
+    config.rendering.preferSoftwareAdapter = true;
+    config.rendering.offscreenWidth = width;
+    config.rendering.offscreenHeight = height;
+    config.rendering.offscreenDebugView = debugView;
+    return config;
 }
 
 core::result<u32> engine_test::step_until(

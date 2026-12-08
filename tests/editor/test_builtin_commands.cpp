@@ -433,8 +433,8 @@ TEST_SUITE("editor/builtin_commands") {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     TEST_CASE("regression - code sweep F612 profiler.frame_stats reports what the renderer's frame left out") {
         testing::log_capture logs = {};
-        // The editor's own headless start has no renderer; --offscreen gives it one (on the null device where
-        // the build refuses a real device without a window).
+        // The editor's own headless start has no renderer; --offscreen gives it one (on the null device unless
+        // --software-adapter is given, engine_config::validate).
         editor_options options = {};
         options.headless = true;
         options.offscreen = true;

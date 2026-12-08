@@ -276,7 +276,9 @@ TEST_SUITE("engine/application_desc") {
         const core::result<application_desc> desc = from_arguments({"--headless", "--rhi", "d3d12"});
         CONJURE_REQUIRE_OK(desc);
         CHECK_FALSE(desc.value().config.rendering.enabled);
-        CHECK(logs.contains(core::log_level::WARN, "--rhi d3d12"));
+        CHECK(logs.contains(core::log_level::WARN, "--rhi d3d12 has no effect with --headless"));
+        // The WARN names the rule engine_config::validate holds a headless host to, not "the null device only".
+        CHECK(logs.contains(core::log_level::WARN, "an off-screen size or --software-adapter"));
 
         // The null device is what headless renders on anyway, and auto names no backend: no warning.
         logs.clear();

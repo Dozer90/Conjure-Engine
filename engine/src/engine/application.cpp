@@ -278,6 +278,29 @@ void application::inject_render_failure(core::error error, u32 frameCount) {
     mFrameLoop->inject_render_failure(std::move(error), frameCount);
 }
 
+core::result<core::image> application::read_back_offscreen() {
+    // First, so a call off the main thread is caught whatever it would answer (mState is the main thread's).
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "read_back_offscreen() off the main thread");
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    // The renderer subsystem owns the target; engine_context carries no pointer to it, so a script or module never
+    // reaches it except through this call.
+    const bool running = mState == application_state::RUNNING;
+    renderer_subsystem *subsystem = running ? renderer_subsystem::find(mSubsystems) : nullptr;
+    if (subsystem == nullptr || !subsystem->has_offscreen_target()) {
+        return core::make_error(
+          engine_error::NOT_AVAILABLE,
+          "no off-screen target: a headless runtime renders into one only on a real backend with an off-screen size"
+        );
+    }
+    return subsystem->read_back_offscreen();
+#else
+    return core::make_error(
+      core::error_code::UNSUPPORTED,
+      "read_back_offscreen: this build has no renderer (CONJURE_WITH_RENDERER is off)"
+    );
+#endif
+}
+
 void application::set_time_scale(f32 timeScale) noexcept {
     const f32 sanitised = std::isfinite(timeScale) && timeScale > 0.0f ? timeScale : 0.0f;
     mTime.timeScale = sanitised;

@@ -209,8 +209,8 @@ namespace conjure::editor {
                 } else {
                     CONJURE_LOG_WARN(
                       LOG_EDITOR,
-                      "--offscreen: this engine build refuses a real rhi device without a window; "
-                      "rendering runs on the null device and view.screenshot answers NOT_AVAILABLE"
+                      "--offscreen without --software-adapter: a headless editor gets a real rhi device only on the "
+                      "software adapter, so rendering runs on the null device and view.screenshot answers NOT_AVAILABLE"
                     );
                     desc.config.rendering.enabled = true;
                     desc.config.rendering.backend = engine::rhi_backend_choice::NULL_DEVICE;

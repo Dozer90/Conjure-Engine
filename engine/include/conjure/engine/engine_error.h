@@ -50,6 +50,8 @@ namespace conjure::engine {
         NOT_INITIALISED,                // step_frame() before initialise() or after shutdown()
         DEVICE_LOST,                    // the device was lost during a frame
         EXPORT_FAILED,                  // a step of export_pipeline::run failed; the message names it
+        NOT_AVAILABLE,                  // what the call reads does not exist in this run (no off-screen target for
+                                        // application::read_back_offscreen)
         COUNT
     };
 

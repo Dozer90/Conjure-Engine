@@ -3,6 +3,7 @@
 #include "conjure/testing/allocation_scope.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
+#include "conjure/testing/test_environment.h"
 #include "engine_test_support.h"
 
 #include "conjure/assets/asset_manager.h"
@@ -10,12 +11,17 @@
 #include "conjure/assets/asset_source.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/assets/cooked_blob.h"
+#include "conjure/core/error.h"
+#include "conjure/core/image.h"
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/types.h"
 #include "conjure/core/uuid.h"
 #include "conjure/ecs/component_registry.h"
+#include "conjure/ecs/entity.h"
+#include "conjure/ecs/scheduler.h"
+#include "conjure/ecs/system_phase.h"
 #include "conjure/ecs/world.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/application_desc.h"
@@ -24,22 +30,29 @@
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/project.h"
 #include "conjure/renderer/components.h"
+#include "conjure/renderer/debug_draw.h"
 #include "conjure/renderer/mesh_asset.h"
 #include "conjure/renderer/model_asset.h"
 #include "conjure/renderer/render_scene.h"
 #include "conjure/renderer/render_settings.h"
 #include "conjure/renderer/render_target.h"
 #include "conjure/renderer/renderer.h"
+#include "conjure/rhi/backend.h"
+#include "conjure/rhi/device.h"
+#include "conjure/rhi/null_device_stats.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/prefab.h"
+#include "conjure/scene/register.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
+#include "engine/engine_services.h"
 #include "engine/executable_path.h"
 #include "engine/subsystems/model_prefab_converter.h"
 #include "engine/subsystems/renderer_components.h"
 #include "engine/subsystems/renderer_subsystem.h"
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <format>
 #include <initializer_list>
@@ -58,7 +71,11 @@
 // are read at startup, strictly by a runtime and leniently by the editor, their anti-aliasing group is what the
 // renderer is created with, and the extraction resolves them with the render_settings and post_process components
 // into the scene's settings groups and the camera views. The editor presents no camera to the swapchain and starts
-// with a back-buffer clear (04_editor.md 3.10, 3.14); the runtime presents its cameras and clears nothing.
+// with a back-buffer clear (04_editor.md 3.10, 3.14); the runtime presents its cameras and clears nothing. A
+// headless runtime with an off-screen size draws its cameras into the engine's off-screen target instead
+// (W5-GOLDEN-NIGHTLY-B): its creation against the device's texture limit, its refusal by the renderer, the views and
+// the debug text size are checked on the null device through a start that bypasses engine_config::validate; the
+// [gpu] case draws them on D3D12's software adapter and skips where D3D12 is not compiled.
 
 using namespace conjure;
 using namespace conjure::engine;
@@ -156,6 +173,115 @@ namespace {
         settings.shadows.distance = 60.0f;
         settings.ssao.radius = 0.75f;
         return settings;
+    }
+
+    /// <summary>
+    /// A renderer_subsystem started by itself for a headless runtime, as the application starts it but without
+    /// engine_config::validate: on the null device, which reports 'deviceLimit' as its largest texture side
+    /// (rhi::device_desc::nullMaxTextureDimension2d) and never refuses a larger texture, with an off-screen size
+    /// and debug view that validate allows only on a real backend. That way the target's creation, its refusal and
+    /// the extraction into it run on every platform without a GPU. With 'textureFaultSkip' the device refuses the
+    /// texture after that many created ones (null_fault::TEXTURE), armed just before startup. There is no swapchain
+    /// and no window. The result of startup is kept in 'started'; the subsystem is shut down on destruction, also
+    /// after a failed startup (as the application does).
+    /// </summary>
+    class direct_offscreen_startup {
+        public:
+            engine_services services = {};
+            engine_config config = engine_test::inline_config();
+            engine_context context = {};
+            std::unique_ptr<renderer_subsystem> subsystem = nullptr;
+            core::result<void> started = core::result<void>::success();
+
+        public:
+            direct_offscreen_startup(
+              const math::uvec2 &offscreenSize,
+              u32 deviceLimit,
+              offscreen_debug_view debugView = offscreen_debug_view::NONE,
+              std::optional<u32> textureFaultSkip = std::nullopt
+            ) {
+                engine_test::enable_null_rendering(config);
+                config.rendering.offscreenWidth = offscreenSize.x;
+                config.rendering.offscreenHeight = offscreenSize.y;
+                config.rendering.offscreenDebugView = debugView;
+                services.components = std::make_unique<ecs::component_registry>();
+                CONJURE_REQUIRE_OK(scene::register_components(*services.components));
+                assets::asset_manager_desc assetDesc = {};
+                assetDesc.jobs = &services.jobs;
+                assetDesc.source = std::make_unique<assets::memory_asset_source>();
+                services.assetManager = std::make_unique<assets::asset_manager>(std::move(assetDesc));
+
+                rhi::device_desc deviceDesc = {};
+                deviceDesc.backend = rhi::graphics_backend::NULL_DEVICE;
+                deviceDesc.nullMaxTextureDimension2d = deviceLimit;
+                core::result<std::unique_ptr<rhi::device>> device = rhi::device::create(deviceDesc);
+                CONJURE_REQUIRE_OK(device);
+                services.device = std::move(device).value();
+
+                context.config = &config;
+                context.components = services.components.get();
+                context.assets = services.assetManager.get();
+                context.device = services.device.get();
+                subsystem = std::make_unique<renderer_subsystem>(services);
+                if (textureFaultSkip.has_value()) {
+                    services.device->inject_null_fault(rhi::null_fault::TEXTURE, *textureFaultSkip);
+                }
+                started = subsystem->startup(context);
+            }
+
+            ~direct_offscreen_startup() {
+                if (subsystem != nullptr) {
+                    subsystem->shutdown(context);
+                }
+            }
+
+            direct_offscreen_startup(const direct_offscreen_startup &) = delete;
+            direct_offscreen_startup &operator=(const direct_offscreen_startup &) = delete;
+
+        public:
+            /// <summary>
+            /// One run of engine.render_extract over 'world' (built on services.components) into 'target'.
+            /// </summary>
+            void extract(ecs::world &world, renderer::render_scene &target) {
+                ecs::scheduler_desc schedulerDesc = {};
+                schedulerDesc.parallelSystems = false;
+                schedulerDesc.parallelChunks = false;
+                ecs::scheduler scheduler(world, nullptr, schedulerDesc);
+                subsystem->register_systems(scheduler, context);
+                CONJURE_REQUIRE_OK(scheduler.finalise());
+                services.extractTarget = &target;
+                scheduler.run_phase(ecs::system_phase::EXTRACT, ecs::frame_info{});
+                services.extractTarget = nullptr;
+            }
+    };
+
+    /// <summary>
+    /// An entity of 'world' with a camera (main or not) at the origin looking down -Z.
+    /// </summary>
+    void add_world_camera(ecs::world &world, bool isMain) {
+        const core::result<ecs::entity> created = world.create_entity();
+        CONJURE_REQUIRE_OK(created);
+        renderer::camera_component camera = {};
+        camera.isMain = isMain;
+        CONJURE_REQUIRE_OK(world.add<renderer::camera_component>(created.value(), camera));
+        CONJURE_REQUIRE_OK(world.add<scene::render_world_transform>(created.value()));
+    }
+
+    /// <summary>
+    /// The height in world units of the overlay lines debug text was expanded into (the highest vertex minus the
+    /// lowest); 0 without any.
+    /// </summary>
+    [[nodiscard]] f32 overlay_height(const renderer::debug_draw_buffer &buffer) {
+        if (buffer.overlay().empty()) {
+            return 0.0f;
+        }
+        f32 lowest = buffer.overlay().front().position.y;
+        f32 highest = lowest;
+        for (const renderer::debug_vertex &vertex : buffer.overlay()) {
+            lowest = std::min(lowest, vertex.position.y);
+            highest = std::max(highest, vertex.position.y);
+        }
+        return highest - lowest;
     }
 }
 
@@ -395,6 +521,232 @@ TEST_SUITE("engine/renderer_subsystem") {
         CHECK(instance->stats().viewsRendered == 0);
         CHECK(instance->stats().viewsSkipped == 0);
         CHECK(logs.count(core::log_level::WARN) == 0);
+        app.shutdown();
+    }
+
+    TEST_CASE("renderer_subsystem - each off-screen debug view maps onto the renderer's view debug mode") {
+        CHECK(renderer_subsystem::to_view_debug_mode(offscreen_debug_view::NONE) == renderer::view_debug_mode::NONE);
+        CHECK(
+          renderer_subsystem::to_view_debug_mode(offscreen_debug_view::AMBIENT_OCCLUSION)
+          == renderer::view_debug_mode::AMBIENT_OCCLUSION
+        );
+    }
+
+    TEST_CASE("renderer_subsystem - without a swapchain or an off-screen target the cameras are counted and dropped") {
+        // The null device validates no off-screen size, so a headless runtime there has no target: its camera is
+        // counted, nothing is drawn or skipped, and there is nothing to read back.
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        engine_config config = engine_test::inline_config();
+        engine_test::enable_null_rendering(config);
+        application app(engine_test::make_desc(config));
+        CONJURE_REQUIRE_OK(app.initialise());
+        renderer::renderer *instance = app.context().renderer;
+        REQUIRE(instance != nullptr);
+        renderer_subsystem *subsystem = renderer_subsystem::find(app.subsystems());
+        REQUIRE(subsystem != nullptr);
+        CHECK_FALSE(subsystem->has_offscreen_target());
+        CONJURE_UNUSED(create_camera(app));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(subsystem->stats().views == 1);
+        CHECK(instance->stats().viewsRendered == 0);
+        CHECK(instance->stats().viewsSkipped == 0);
+        CONJURE_CHECK_ERROR(subsystem->read_back_offscreen(), engine_error::NOT_AVAILABLE);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        app.shutdown();
+    }
+
+    TEST_CASE("regression - code sweep W5-GOLDEN-NIGHTLY-B an off-screen side above the device's limit fails startup") {
+        // validate() bounds each side by MAX_OFFSCREEN_EXTENT only; a device with a lower limit (a Vulkan device
+        // may report less) must refuse the target at startup instead of creating an image the API does not allow.
+        // The null device reports the limit it is given and would create the larger texture regardless.
+        constexpr u32 DEVICE_LIMIT = 32;
+        math::uvec2 size = math::uvec2(0, 0);
+        bool fits = false;
+        SUBCASE("the width above the limit") {
+            size = math::uvec2(DEVICE_LIMIT + 1, 16);
+        }
+        SUBCASE("the height above the limit") {
+            size = math::uvec2(16, DEVICE_LIMIT + 1);
+        }
+        SUBCASE("both sides at the limit") {
+            size = math::uvec2(DEVICE_LIMIT, DEVICE_LIMIT);
+            fits = true;
+        }
+        CAPTURE(size.x);
+        CAPTURE(size.y);
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        direct_offscreen_startup fixture(size, DEVICE_LIMIT);
+        if (fits) {
+            CONJURE_CHECK_OK(fixture.started);
+            CHECK(fixture.subsystem->has_offscreen_target());
+            CHECK(fixture.services.renderer != nullptr);
+            return;
+        }
+        CONJURE_CHECK_ERROR(fixture.started, engine_error::RENDERER_INIT_FAILED);
+        if (!fixture.started.has_value()) {
+            const std::string message = fixture.started.get_error().to_string();
+            CAPTURE(message);
+            const std::string what = std::format("creating the {} x {} off-screen target", size.x, size.y);
+            CHECK(message.find(what) != std::string::npos);
+            CHECK(message.find("the device's largest texture side is 32") != std::string::npos);
+        }
+        // The failed step leaves nothing half-built: no renderer, no shader library, no target.
+        CHECK(fixture.services.renderer == nullptr);
+        CHECK(fixture.services.shaders == nullptr);
+        CHECK_FALSE(fixture.subsystem->has_offscreen_target());
+        CONJURE_CHECK_ERROR(fixture.subsystem->read_back_offscreen(), engine_error::NOT_AVAILABLE);
+    }
+
+    TEST_CASE("regression - code sweep W5-GOLDEN-NIGHTLY-B the renderer refusing the off-screen target fails startup") {
+        // A device within its texture limit can still refuse the target's textures (out of memory): startup fails
+        // with RENDERER_INIT_FAILED naming the target, and leaves no renderer, shader library or target behind.
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        const u32 deviceLimit = rhi::device_desc{}.nullMaxTextureDimension2d;
+        u32 rendererTextures = 0;
+        {
+            // The textures renderer::create makes; the next one created is the target's first.
+            direct_offscreen_startup withoutTarget(math::uvec2(0, 0), deviceLimit);
+            CONJURE_REQUIRE_OK(withoutTarget.started);
+            const std::optional<rhi::null_device_stats> stats = withoutTarget.services.device->null_stats();
+            REQUIRE(stats.has_value());
+            rendererTextures = stats->texturesCreated;
+        }
+        CAPTURE(rendererTextures);
+        log_capture logs = {};
+        logs.allow_errors();    // the device reports the refused texture as an ERROR
+        direct_offscreen_startup fixture(
+          math::uvec2(48, 24),
+          deviceLimit,
+          offscreen_debug_view::NONE,
+          rendererTextures
+        );
+        CONJURE_CHECK_ERROR(fixture.started, engine_error::RENDERER_INIT_FAILED);
+        if (!fixture.started.has_value()) {
+            const std::string message = fixture.started.get_error().to_string();
+            CAPTURE(message);
+            CHECK(message.find("creating the 48 x 24 off-screen target") != std::string::npos);
+        }
+        // The injected fault fired: the device refused the texture, and the message above says it was the target's.
+        CHECK(logs.contains(core::log_level::ERR, "refused by the injected null_fault::TEXTURE"));
+        CHECK(fixture.services.renderer == nullptr);
+        CHECK(fixture.services.shaders == nullptr);
+        CHECK_FALSE(fixture.subsystem->has_offscreen_target());
+        CONJURE_CHECK_ERROR(fixture.subsystem->read_back_offscreen(), engine_error::NOT_AVAILABLE);
+    }
+
+    TEST_CASE("renderer_subsystem - the selected cameras go into the off-screen target with its debug view") {
+        // On the null device, so every platform runs it (the [gpu] case below draws them on D3D12's software
+        // adapter): the views of the two main cameras target the off-screen target with the whole target as their
+        // viewport and the configured debug view; the camera that is not main is left out, as for the swapchain.
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        offscreen_debug_view debugView = offscreen_debug_view::NONE;
+        SUBCASE("no debug view") {
+            debugView = offscreen_debug_view::NONE;
+        }
+        SUBCASE("the ambient-occlusion debug view") {
+            debugView = offscreen_debug_view::AMBIENT_OCCLUSION;
+        }
+        CAPTURE(static_cast<u32>(debugView));
+        direct_offscreen_startup fixture(math::uvec2(48, 24), rhi::device_desc{}.nullMaxTextureDimension2d, debugView);
+        CONJURE_REQUIRE_OK(fixture.started);
+        REQUIRE(fixture.subsystem->has_offscreen_target());
+        CONJURE_CHECK_ERROR(fixture.subsystem->read_back_offscreen(), core::error_code::INVALID_STATE);
+
+        ecs::world world(*fixture.services.components);
+        add_world_camera(world, true);
+        add_world_camera(world, true);
+        add_world_camera(world, false);
+        renderer::render_scene target = {};
+        fixture.extract(world, target);
+        CHECK(fixture.subsystem->stats().views == 2);
+        REQUIRE(target.views.size() == 2);
+        for (usize index = 0; index < target.views.size(); ++index) {
+            CAPTURE(index);
+            const renderer::render_view &view = target.views[index];
+            REQUIRE(view.target.is_valid());
+            const renderer::render_target *drawnInto = fixture.services.renderer->get_render_target(view.target);
+            REQUIRE(drawnInto != nullptr);
+            CHECK(drawnInto->size() == math::uvec2(48, 24));
+            CHECK(view.viewport.width == 0);
+            CHECK(view.viewport.height == 0);
+            CHECK(view.debugMode == renderer_subsystem::to_view_debug_mode(debugView));
+        }
+    }
+
+    TEST_CASE("renderer_subsystem - debug text is sized against the off-screen target's height, not the window's") {
+        // The text is DEBUG_TEXT_PIXEL_HEIGHT pixels of the picture its camera fills. A headless runtime has no
+        // window, so without a target it is sized against FALLBACK_TEXT_VIEW_HEIGHT (720); its cameras draw only
+        // into the target, 24 pixels high here, where the same text is 720 / 24 = 30 times taller in the world.
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        const u32 deviceLimit = rhi::device_desc{}.nullMaxTextureDimension2d;
+        direct_offscreen_startup withTarget(math::uvec2(48, 24), deviceLimit);
+        direct_offscreen_startup withoutTarget(math::uvec2(0, 0), deviceLimit);
+        CONJURE_REQUIRE_OK(withTarget.started);
+        CONJURE_REQUIRE_OK(withoutTarget.started);
+        REQUIRE(withTarget.subsystem->has_offscreen_target());
+        REQUIRE_FALSE(withoutTarget.subsystem->has_offscreen_target());
+
+        std::array<f32, 2> heights = {0.0f, 0.0f};
+        const std::array<direct_offscreen_startup *, 2> fixtures = {&withTarget, &withoutTarget};
+        for (usize index = 0; index < fixtures.size(); ++index) {
+            CAPTURE(index);
+            direct_offscreen_startup &fixture = *fixtures[index];
+            ecs::world world(*fixture.services.components);
+            add_world_camera(world, true);
+            REQUIRE(fixture.services.debugDraw != nullptr);
+            fixture.services.debugDraw->text(math::vec3(0.0f, 0.0f, -5.0f), "H", math::vec4(1.0f));
+            renderer::render_scene target = {};
+            fixture.extract(world, target);
+            heights[index] = overlay_height(target.debugDraw);
+            CHECK(heights[index] > 0.0f);
+        }
+        CAPTURE(heights[0]);
+        CAPTURE(heights[1]);
+        CHECK(heights[0] == doctest::Approx(heights[1] * 30.0f).epsilon(0.001));
+    }
+
+    TEST_CASE("renderer_subsystem - a headless runtime draws its selected cameras into the off-screen target [gpu]") {
+        // The target is the configured size, not the window's (1280 x 720 headless), and every selected camera
+        // draws into it with the whole target as its viewport.
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        application app(engine_test::make_desc(engine_test::software_offscreen_config(48, 24)));
+        CONJURE_REQUIRE_OK(app.initialise());
+        renderer::renderer *instance = app.context().renderer;
+        REQUIRE(instance != nullptr);
+        renderer_subsystem *subsystem = renderer_subsystem::find(app.subsystems());
+        REQUIRE(subsystem != nullptr);
+        CHECK(subsystem->has_offscreen_target());
+        CHECK(instance->desc().swapchain == nullptr);
+        CONJURE_CHECK_ERROR(subsystem->read_back_offscreen(), core::error_code::INVALID_STATE);
+
+        // Two main cameras of the same priority are both selected; a camera that is not main is left out while a
+        // main camera exists, as for the swapchain.
+        scene::scene &active = app.context().scenes->active();
+        struct camera_entry {
+            const char *name = "";
+            bool isMain = true;
+        };
+        const std::initializer_list<camera_entry> cameras = {{"left", true}, {"right", true}, {"aside", false}};
+        for (const camera_entry &entry : cameras) {
+            CAPTURE(entry.name);
+            const core::result<ecs::entity> entity = active.create_entity(core::string_id(entry.name));
+            CONJURE_REQUIRE_OK(entity);
+            renderer::camera_component camera = {};
+            camera.isMain = entry.isMain;
+            CONJURE_REQUIRE_OK(app.context().world->add<renderer::camera_component>(entity.value(), camera));
+        }
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(subsystem->stats().views == 2);
+        CHECK(instance->stats().viewsRendered == 2);
+        CHECK(instance->stats().viewsSkipped == 0);
+        const core::result<core::image> readBack = subsystem->read_back_offscreen();
+        CONJURE_REQUIRE_OK(readBack);
+        CHECK(readBack.value().width() == 48);
+        CHECK(readBack.value().height() == 24);
+        CHECK(logs.count(core::log_level::ERR) == 0);
         app.shutdown();
     }
 

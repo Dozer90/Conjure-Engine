@@ -94,11 +94,42 @@ namespace conjure::engine {
         [[nodiscard]] bool operator==(const pacing_settings &) const = default;
     };
 
+    /// <summary>
+    /// What the camera views of a headless runtime's off-screen target show (rendering_settings::offscreenDebugView):
+    /// NONE their lit picture, AMBIENT_OCCLUSION the SSAO term as grey (white = unoccluded), without shadows.
+    /// renderer_subsystem maps it onto the renderer's own view debug mode; it is set in code only (no project.json
+    /// key, no command-line flag).
+    /// </summary>
+    enum class offscreen_debug_view : u8 {
+        NONE,
+        AMBIENT_OCCLUSION
+    };
+
+    /// <summary>
+    /// The largest width or height of the off-screen target validate() accepts: the 2D texture limit of D3D12 at
+    /// feature level 11_0. A device may support less (a Vulkan device may report a lower maxImageDimension2D): the
+    /// renderer subsystem compares each side with the device's rhi::device_capabilities::maxTextureDimension2d before
+    /// it creates the target, and a larger side fails startup with RENDERER_INIT_FAILED.
+    /// </summary>
+    inline constexpr u32 MAX_OFFSCREEN_EXTENT = 16384;
+
+    /// <summary>
+    /// The "rendering" section. preferSoftwareAdapter asks the device for WARP on D3D12 or a CPU driver (ICD) on
+    /// Vulkan (rhi::device_desc::preferSoftwareAdapter; --software-adapter on the command line); the backend choice
+    /// and the AUTO fallback order stay as they are, and the null device ignores it. offscreenWidth and
+    /// offscreenHeight are the size of the target a headless runtime (not the editor) renders its camera views into
+    /// on a real backend, read back through application::read_back_offscreen; 0 x 0 means no target.
+    /// offscreenDebugView is what those views show. The off-screen fields are set in code only.
+    /// </summary>
     struct rendering_settings {
         bool enabled = true;
         rhi_backend_choice backend = rhi_backend_choice::AUTO;
         gpu_validation_level gpuValidation = gpu_validation_level::OFF;    // DEBUG_LAYER in Debug by defaults()
         std::filesystem::path shaderDirectory = {};     // index.json location; empty = <executable>/shaders
+        bool preferSoftwareAdapter = false;             // WARP on D3D12, a CPU ICD on Vulkan
+        u32 offscreenWidth = 0;                         // headless runtime only; 0 x 0 = no off-screen target
+        u32 offscreenHeight = 0;
+        offscreen_debug_view offscreenDebugView = offscreen_debug_view::NONE;  // needs an off-screen size
 
         [[nodiscard]] bool operator==(const rendering_settings &) const = default;
     };
@@ -242,8 +273,13 @@ namespace conjure::engine {
         /// maxFixedStepsPerFrame == 0, a forcedFrameDeltaSeconds that is negative, non-finite or above
         /// maxFrameDeltaSeconds, a negative or non-finite timeScale, a zero window size when not headless,
         /// rendering.backend == NULL_DEVICE when not headless, headless with rendering enabled on a real
-        /// backend, frameThreadBlockBytes &gt; frameArenaBytes, a negative or non-finite audio.masterGain,
-        /// and jobs.workerCount above core::jobs::MAX_WORKER_COUNT unless it is AUTO_WORKER_COUNT.
+        /// backend (AUTO, D3D12 or VULKAN) unless the run has an off-screen size or prefers the software adapter,
+        /// an off-screen size with one side 0 and the other not or a side above MAX_OFFSCREEN_EXTENT
+        /// (rendering.offscreen), a non-zero off-screen size outside a headless runtime with rendering enabled on a
+        /// real backend (headless, not the editor, not NULL_DEVICE), an offscreenDebugView other than NONE without
+        /// an off-screen size, frameThreadBlockBytes &gt; frameArenaBytes, a negative or non-finite
+        /// audio.masterGain, and jobs.workerCount above core::jobs::MAX_WORKER_COUNT unless it is
+        /// AUTO_WORKER_COUNT.
         /// </summary>
         [[nodiscard]] core::result<void> validate() const;
 

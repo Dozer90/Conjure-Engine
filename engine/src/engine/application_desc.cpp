@@ -64,7 +64,8 @@ core::result<application_desc> application_desc::from_options(
     if (options.headless && realBackend && !desc.config.rendering.enabled) {
         CONJURE_LOG_WARN(
           LOG_ENGINE,
-          "--rhi {} has no effect with --headless: a headless run renders on the null device only",
+          "--rhi {} has no effect with --headless: the run's rendering stays off, and a host that turns it on gets "
+          "a real backend only with an off-screen size or --software-adapter",
           to_string(*options.rhi)
         );
     }

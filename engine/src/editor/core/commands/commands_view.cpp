@@ -28,11 +28,15 @@ namespace conjure::editor::support {
             request.path = project_relative_path(context, std::move(request.path));
             if (!context.screenshots().available()) {
                 if (context.offscreen()) {
+                    // The session already runs off-screen, so the message names only what is missing (F653).
                     return not_available(
-                      "view.screenshot: off-screen rendering is not available in this build; run with a window"
+                      "view.screenshot: this session renders on the null device; start it again with "
+                      "--software-adapter for a software device, or with a window"
                     );
                 }
-                return not_available("view.screenshot needs a real device: run with --offscreen or a window");
+                return not_available(
+                  "view.screenshot needs a real device: run with --offscreen --software-adapter or a window"
+                );
             }
             if (request.camera != "editor" && request.camera != "game") {
                 // An entity by guid, path or name: it must be live and carry a camera, and the service always

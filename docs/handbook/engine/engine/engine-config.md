@@ -26,7 +26,7 @@ kind: header
 | [`modules_settings`](engine-config/modules-settings.md) |  |
 | [`pacing_settings`](engine-config/pacing-settings.md) |  |
 | [`physics_config`](engine-config/physics-config.md) | The &quot;physics&quot; section of the engine configuration: an engine-side summary only. <code>physics_subsystem</code> builds the full <code><a href="../physics/physics-settings/physics-settings.html">physics::physics_settings</a></code> with <code>physics::physics_settings::from_json</code> over the raw <code>project.json</code> &quot;physics&quot; section and takes gravity and <code>maxBodies</code> from here only when that section does not name them. |
-| [`rendering_settings`](engine-config/rendering-settings.md) |  |
+| [`rendering_settings`](engine-config/rendering-settings.md) | The &quot;rendering&quot; section. <code>preferSoftwareAdapter</code> asks the device for WARP on <code>D3D12</code> or a CPU driver (ICD) on Vulkan (<code>rhi::device_desc::preferSoftwareAdapter</code>; --software-adapter on the command line); the backend choice and the <code>AUTO</code> fallback order stay as they are, and the <code>null</code> device ignores it. <code>offscreenWidth</code> and <code>offscreenHeight</code> are the size of the target a headless runtime (not the editor) renders its camera views into on a real backend, read back through <code>application::read_back_offscreen</code>; 0 x 0 means no target. <code>offscreenDebugView</code> is what those views show. The off-screen fields are set in code only. |
 | [`scripting_settings`](engine-config/scripting-settings.md) |  |
 | [`time_settings`](engine-config/time-settings.md) |  |
 | [`window_settings`](engine-config/window-settings.md) |  |
@@ -56,6 +56,17 @@ enum class gpu_validation_level : u8 {
 ```
 
 How much the graphics device validates (<code>rendering.gpuValidation</code>). The levels are ordered: a later one validates more. <code>OFF</code> creates the device without validation. <code>DEBUG_LAYER</code> turns on the <code>D3D12</code> debug layer or the Vulkan validation layers, plus NVRHI&#x27;s own validation layer (<code>rhi::device_desc::enableDebugLayer</code>). <code>GPU_BASED</code> adds <code>D3D12</code> GPU-based validation (<code>rhi::device_desc::enableGpuValidation</code>); the Vulkan and <code>null</code> backends ignore it, so there it validates as <code>DEBUG_LAYER</code> does. <code>engine_config::defaults()</code> picks <code>DEBUG_LAYER</code> in a Debug build and <code>OFF</code> in the others.
+
+### `offscreen_debug_view` {#symbol-offscreen-debug-view}
+
+```cpp
+enum class offscreen_debug_view : u8 {
+    NONE,
+    AMBIENT_OCCLUSION
+};
+```
+
+What the camera views of a headless runtime&#x27;s off-screen target show (<code>rendering_settings::offscreenDebugView</code>): <code>NONE</code> their lit picture, <code>AMBIENT_OCCLUSION</code> the <code>SSAO</code> term as grey (white = unoccluded), without shadows. <code>renderer_subsystem</code> maps it onto the renderer&#x27;s own view debug mode; it is set in code only (no <code>project.json</code> key, no command-line flag).
 
 ### `rhi_backend_choice` {#symbol-rhi-backend-choice}
 
@@ -87,6 +98,7 @@ How the exported managed runtime is published.
 |---|---|---|---|
 | <a id="variable-AUTO_WORKER_COUNT"></a><code>AUTO_WORKER_COUNT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">0</span>xFFFFFFFFu</code> | The <code>workerCount</code> that asks <code>resolve_worker_count()</code> for <code>hardware_concurrency</code> - 1 clamped to [<code>MIN_AUTO_WORKER_COUNT</code>, <code>MAX_AUTO_WORKER_COUNT</code>]. |
 | <a id="variable-MAX_AUTO_WORKER_COUNT"></a><code>MAX_AUTO_WORKER_COUNT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">16</span></code> |  |
+| <a id="variable-MAX_OFFSCREEN_EXTENT"></a><code>MAX_OFFSCREEN_EXTENT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">16384</span></code> | The largest width or height of the off-screen target <code>validate()</code> accepts: the 2D texture limit of <code>D3D12</code> at feature level 11_0. A device may support less (a Vulkan device may report a lower maxImageDimension2D): the renderer subsystem compares each side with the device&#x27;s <code>rhi::device_capabilities::maxTextureDimension2d</code> before it creates the target, and a larger side fails startup with <code>RENDERER_INIT_FAILED</code>. |
 | <a id="variable-MIN_AUTO_WORKER_COUNT"></a><code>MIN_AUTO_WORKER_COUNT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">1</span></code> | Smallest and largest worker counts <code>resolve_worker_count()</code> yields for an automatic request. |
 
 ## Functions

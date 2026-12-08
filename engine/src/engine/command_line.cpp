@@ -34,6 +34,7 @@ namespace {
       "  --time-scale <f>               simulation time scale\n"
       "  --jobs <n|auto>                worker threads (0 = every job inline; default auto)\n"
       "  --gpu-validation off|debug|gpu graphics validation for this run (gpu: D3D12 GPU-based validation)\n"
+      "  --software-adapter             prefer the software adapter (WARP on D3D12, a CPU driver on Vulkan)\n"
       "  --log-level <level>            trace|debug|info|warn|error|fatal|off\n"
       "  --log-file <path>              also log to a file\n"
       "  --help                         print this text\n"
@@ -196,6 +197,8 @@ core::result<command_line_options> conjure::engine::parse_command_line(std::span
             CONJURE_TRY_ASSIGN(const std::string_view value, take_value(arguments, index, token));
             CONJURE_TRY_ASSIGN(const gpu_validation_level level, parse_validation(token, value));
             options.gpuValidation = level;
+        } else if (token == "--software-adapter") {
+            options.softwareAdapter = true;
         } else if (token == "--log-level") {
             CONJURE_TRY_ASSIGN(const std::string_view value, take_value(arguments, index, token));
             const std::optional<core::log_level> level = core::parse_log_level(value);
@@ -277,6 +280,9 @@ void conjure::engine::apply_command_line(const command_line_options &options, en
     }
     if (options.gpuValidation.has_value()) {
         config.rendering.gpuValidation = *options.gpuValidation;
+    }
+    if (options.softwareAdapter) {
+        config.rendering.preferSoftwareAdapter = true;
     }
     if (options.logLevel.has_value()) {
         config.logLevel = *options.logLevel;

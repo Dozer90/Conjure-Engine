@@ -66,6 +66,9 @@ core::result<void> rhi_subsystem::startup(engine_context &context) {
     // D3D12 backend alone acts on (code sweep F458).
     desc.enableDebugLayer = config.rendering.gpuValidation != gpu_validation_level::OFF;
     desc.enableGpuValidation = config.rendering.gpuValidation == gpu_validation_level::GPU_BASED;
+    // With rendering.preferSoftwareAdapter every candidate backend is asked for its software adapter (WARP, a CPU
+    // ICD); the AUTO order stays the same.
+    desc.preferSoftwareAdapter = config.rendering.preferSoftwareAdapter;
     if (realWindow) {
         desc.window = to_native_window(context.window->native_handle());
     }

@@ -3,9 +3,14 @@
 #include "conjure/testing/assert_capture.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
+#include "conjure/testing/test_environment.h"
 #include "engine_test_support.h"
 
 #include "conjure/core/clock.h"
+#include "conjure/core/error.h"
+#include "conjure/core/image.h"
+#include "conjure/core/jobs/dedicated_thread.h"
+#include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
 #include "conjure/core/platform_detect.h"
@@ -28,16 +33,30 @@
 #include "engine/executable_path.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/assets/asset_ref.h"
+    #include "conjure/assets/asset_types.h"
+    #include "conjure/core/uuid.h"
+    #include "conjure/renderer/components.h"
+    #include "conjure/renderer/gpu_ids.h"
+    #include "conjure/renderer/material_asset.h"
+    #include "conjure/renderer/mesh_asset.h"
     #include "conjure/renderer/render_scene.h"
     #include "conjure/renderer/render_settings.h"
     #include "conjure/renderer/render_target.h"
     #include "conjure/renderer/renderer.h"
+    #include "conjure/rhi/backend.h"
+    #include "conjure/rhi/device.h"
+    #include "conjure/scene/components.h"
+    #include "engine/subsystems/renderer_components.h"
 #endif
 
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <limits>
 #include <memory>
+#include <optional>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -45,7 +64,10 @@
 
 // application.h (docs/design/06_engine_loop.md 4.2, R13): the state machine, the simulation modes, the
 // step variants, quit codes, the main-thread queue, the injected clock, the kept startup-scene failure and the
-// anti-aliasing a project starts the renderer with (anti-aliasing design 2.5).
+// anti-aliasing a project starts the renderer with (anti-aliasing design 2.5), and read_back_offscreen
+// (W5-GOLDEN-NIGHTLY-B): its refusals everywhere, and on D3D12's software adapter (WARP) the picture a headless
+// runtime's camera draws into the off-screen target, lit and as the ambient-occlusion debug view. The [gpu] cases
+// name D3D12 explicitly and need the probe of engine_test_support.cpp: they skip (77) where D3D12 is not compiled.
 
 using namespace conjure;
 using namespace conjure::engine;
@@ -111,6 +133,57 @@ namespace {
         CONJURE_REQUIRE_OK(app.step_frame());
         CHECK(instance.stats().viewsRendered == 1);
         instance.destroy_render_target(target.value());
+    }
+
+    // The side of the square off-screen target of the [gpu] read-back cases.
+    constexpr u32 OFFSCREEN_SIDE = 64;
+
+    /// <summary>
+    /// An entity at the origin scaled by 'scale' showing mesh_asset::quad (the XY plane, facing +Z) in an unlit
+    /// material of emissive (1, 0.5, 0), uploaded straight into the renderer under fresh asset ids, and a camera
+    /// without post-processing 3 m in front of it on +Z (a camera looks down -Z), so the picture is the emissive
+    /// colour at exposure 1 without a tonemap curve.
+    /// </summary>
+    void add_emissive_quad_and_camera(application &app, const math::vec3 &scale) {
+        renderer::renderer &instance = running_renderer(app);
+        const assets::asset_id meshId = core::uuid::generate();
+        const assets::asset_id materialId = core::uuid::generate();
+        renderer::material_asset glowing = {};
+        glowing.desc().unlit = true;
+        glowing.desc().baseColourFactor = math::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+        glowing.desc().emissiveFactor = math::vec3(1.0f, 0.5f, 0.0f);
+        glowing.desc().emissiveStrength = 1.0f;
+        REQUIRE(instance.upload_mesh(meshId, renderer::mesh_asset::quad(0.5f)).is_valid());
+        REQUIRE(instance.upload_material(materialId, glowing).is_valid());
+
+        scene::scene &active = app.context().scenes->active();
+        const core::result<ecs::entity> quad = active.create_entity(core::string_id("quad"));
+        CONJURE_REQUIRE_OK(quad);
+        scene::local_transform quadPlace = {};
+        quadPlace.scale = scale;
+        CONJURE_REQUIRE_OK(active.set_local_transform(quad.value(), quadPlace));
+        renderer::mesh_renderer_component meshRenderer = {};
+        meshRenderer.mesh = assets::asset_ref<renderer::mesh_asset>(meshId);
+        meshRenderer.materials[0] = assets::asset_ref<renderer::material_asset>(materialId);
+        CONJURE_REQUIRE_OK(app.context().world->add<renderer::mesh_renderer_component>(quad.value(), meshRenderer));
+
+        const core::result<ecs::entity> camera = active.create_entity(core::string_id("camera"));
+        CONJURE_REQUIRE_OK(camera);
+        scene::local_transform cameraPlace = {};
+        cameraPlace.position = math::vec3(0.0f, 0.0f, 3.0f);
+        CONJURE_REQUIRE_OK(active.set_local_transform(camera.value(), cameraPlace));
+        renderer::camera_component lens = {};
+        lens.postProcess = false;
+        CONJURE_REQUIRE_OK(app.context().world->add<renderer::camera_component>(camera.value(), lens));
+    }
+
+    /// <summary>
+    /// True when every colour channel of 'actual' lies within 'tolerance' levels of 'expected'.
+    /// </summary>
+    [[nodiscard]] bool near_colour(const core::rgba8 &actual, const core::rgba8 &expected, i32 tolerance) {
+        return std::abs(static_cast<i32>(actual.r) - static_cast<i32>(expected.r)) <= tolerance
+          && std::abs(static_cast<i32>(actual.g) - static_cast<i32>(expected.g)) <= tolerance
+          && std::abs(static_cast<i32>(actual.b) - static_cast<i32>(expected.b)) <= tolerance;
     }
 #endif
 }
@@ -634,5 +707,169 @@ TEST_SUITE("engine/application") {
         CHECK(logs.contains(core::log_level::WARN, "rendering.anti_aliasing is read as") == (expectedWarnings == 1));
         app.shutdown();
     }
+
+    TEST_CASE("application - read_back_offscreen is NOT_AVAILABLE without an off-screen target") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        engine_config config = engine_test::inline_config();
+        SUBCASE("rendering off") {
+        }
+        SUBCASE("rendering on the null device, which validate allows no off-screen size") {
+            engine_test::enable_null_rendering(config);
+            config.rendering.preferSoftwareAdapter = true;
+        }
+        SUBCASE("the editor on the null device") {
+            engine_test::enable_null_rendering(config);
+            config.editor = true;
+        }
+        application app(engine_test::make_desc(config));
+        CONJURE_CHECK_ERROR(app.read_back_offscreen(), engine_error::NOT_AVAILABLE);
+        CONJURE_REQUIRE_OK(app.initialise());
+        CONJURE_CHECK_ERROR(app.read_back_offscreen(), engine_error::NOT_AVAILABLE);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CONJURE_CHECK_ERROR(app.read_back_offscreen(), engine_error::NOT_AVAILABLE);
+        app.shutdown();
+        CONJURE_CHECK_ERROR(app.read_back_offscreen(), engine_error::NOT_AVAILABLE);
+    }
+
+    TEST_CASE("regression - code sweep W5-GOLDEN-NIGHTLY-B a headless runtime reads its camera back off-screen [gpu]") {
+        // Before W5-GOLDEN-NIGHTLY-B a headless application rendered on the null device only and its cameras drew
+        // nowhere, so no test or golden image could see a frame of a running engine.
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        application app(engine_test::make_desc(engine_test::software_offscreen_config(OFFSCREEN_SIDE, OFFSCREEN_SIDE)));
+        CONJURE_REQUIRE_OK(app.initialise());
+        REQUIRE(app.context().device != nullptr);
+        CHECK(app.context().device->backend() == rhi::graphics_backend::D3D12);
+        CHECK(app.context().device->desc().preferSoftwareAdapter);
+
+        // Nothing has been drawn into the target yet: before the first frame, and after a frame without a camera.
+        CONJURE_CHECK_ERROR(app.read_back_offscreen(), core::error_code::INVALID_STATE);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CONJURE_CHECK_ERROR(app.read_back_offscreen(), core::error_code::INVALID_STATE);
+
+        add_emissive_quad_and_camera(app, math::vec3(1.0f));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(running_renderer(app).stats().viewsRendered == 1);
+        CHECK(running_renderer(app).stats().viewsSkipped == 0);
+        const core::result<core::image> readBack = app.read_back_offscreen();
+        CONJURE_REQUIRE_OK(readBack);
+        const core::image &image = readBack.value();
+        REQUIRE(image.width() == OFFSCREEN_SIDE);
+        REQUIRE(image.height() == OFFSCREEN_SIDE);
+
+        // The 1 m quad 3 m away under the default 60 degree field of view covers the middle 29 % of the picture.
+        // Emissive (1, 0.5, 0) at exposure 1 encodes to sRGB (255, 188, 0); the corners show the view's
+        // background, opaque black.
+        const core::rgba8 centre = image.pixel(OFFSCREEN_SIDE / 2, OFFSCREEN_SIDE / 2);
+        const core::rgba8 corner = image.pixel(1, 1);
+        CAPTURE(static_cast<u32>(centre.r));
+        CAPTURE(static_cast<u32>(centre.g));
+        CAPTURE(static_cast<u32>(centre.b));
+        CHECK(near_colour(centre, core::rgba8{255, 188, 0, 255}, 2));
+        CHECK(centre.a == 255);
+        CHECK(near_colour(corner, core::rgba8{0, 0, 0, 255}, 0));
+        CHECK(corner.a == 255);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+
+        app.shutdown();
+        CONJURE_CHECK_ERROR(app.read_back_offscreen(), engine_error::NOT_AVAILABLE);
+    }
+
+    TEST_CASE("application - the off-screen ambient-occlusion debug view reads open floor as white [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        const offscreen_debug_view debugView = offscreen_debug_view::AMBIENT_OCCLUSION;
+        const engine_config config = engine_test::software_offscreen_config(OFFSCREEN_SIDE, OFFSCREEN_SIDE, debugView);
+        application app(engine_test::make_desc(config));
+        CONJURE_REQUIRE_OK(app.initialise());
+
+        // The quad scaled to 20 m fills the picture: a flat open surface nothing occludes. The lit view would show
+        // it orange with no blue at all (the case above); the debug view shows the SSAO term as grey instead.
+        add_emissive_quad_and_camera(app, math::vec3(20.0f, 20.0f, 1.0f));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(running_renderer(app).stats().executed("ssao_gtao"));
+        const core::result<core::image> readBack = app.read_back_offscreen();
+        CONJURE_REQUIRE_OK(readBack);
+        const core::image &image = readBack.value();
+        REQUIRE(image.width() == OFFSCREEN_SIDE);
+        REQUIRE(image.height() == OFFSCREEN_SIDE);
+        const core::rgba8 centre = image.pixel(OFFSCREEN_SIDE / 2, OFFSCREEN_SIDE / 2);
+        CAPTURE(static_cast<u32>(centre.r));
+        CAPTURE(static_cast<u32>(centre.g));
+        CAPTURE(static_cast<u32>(centre.b));
+        CHECK(centre.r == centre.g);
+        CHECK(centre.g == centre.b);
+        CHECK(centre.b >= 250);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+        app.shutdown();
+    }
+#else
+    TEST_CASE("application - read_back_offscreen is UNSUPPORTED in a build without the renderer") {
+        engine_config config = engine_test::inline_config();
+        SUBCASE("rendering off") {
+        }
+        SUBCASE("rendering on the null device") {
+            engine_test::enable_null_rendering(config);
+        }
+        application app(engine_test::make_desc(config));
+        CONJURE_CHECK_ERROR(app.read_back_offscreen(), core::error_code::UNSUPPORTED);
+        CONJURE_REQUIRE_OK(app.initialise());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CONJURE_CHECK_ERROR(app.read_back_offscreen(), core::error_code::UNSUPPORTED);
+        app.shutdown();
+    }
 #endif
+
+    TEST_CASE("regression - code sweep W5-GOLDEN-NIGHTLY-B read_back_offscreen off the main thread asserts first") {
+        // Main thread only, asserted on every call before anything else is looked at: before initialise, where the
+        // call answers from the state alone, and while RUNNING, where it looks the renderer subsystem up. Under
+        // expect_assert the call then goes on and answers as it would on the main thread: NOT_AVAILABLE on the null
+        // device, UNSUPPORTED in a build without the renderer.
+        REQUIRE(core::jobs::is_main_thread());
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+#endif
+        engine_config config = engine_test::inline_config();
+        engine_test::enable_null_rendering(config);
+        application app(engine_test::make_desc(config));
+        bool initialise = false;
+        SUBCASE("before initialise") {
+            initialise = false;
+        }
+        SUBCASE("while RUNNING") {
+            initialise = true;
+        }
+        CAPTURE(initialise);
+        if (initialise) {
+            CONJURE_REQUIRE_OK(app.initialise());
+            REQUIRE(app.state() == application_state::RUNNING);
+        }
+
+        std::optional<core::result<core::image>> answer = std::nullopt;
+        testing::expect_assert guard = {};
+        {
+            // A dedicated thread is never the main thread; the join orders the call before the checks below.
+            core::jobs::dedicated_thread caller("read-back-off-main", [&app, &answer](std::stop_token) {
+                answer.emplace(app.read_back_offscreen());
+            });
+            caller.join();
+        }
+#if CONJURE_ASSERTS_ENABLED
+        CHECK(guard.count() == 1);
+        CHECK(guard.last_message().find("off the main thread") != std::string::npos);
+#endif
+        REQUIRE(answer.has_value());
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        CONJURE_CHECK_ERROR(*answer, engine_error::NOT_AVAILABLE);
+#else
+        CONJURE_CHECK_ERROR(*answer, core::error_code::UNSUPPORTED);
+#endif
+        if (initialise) {
+            app.shutdown();
+        }
+    }
 }

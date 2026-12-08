@@ -9,6 +9,7 @@
 #include "conjure/engine/engine_config.h"
 #include "conjure/platform/native_handle.h"
 #include "conjure/rhi/backend.h"
+#include "conjure/rhi/device.h"
 #include "conjure/rhi/native_window.h"
 #include "conjure/rhi/texture_format.h"
 #include "engine/subsystems/rhi_subsystem.h"
@@ -22,8 +23,9 @@
 
 // rhi_subsystem (docs/design/06_engine_loop.md 3.4 step 7): the backends AUTO tries, the native window copy and
 // the swapchain format, which follows the editor flag (code sweep F400 option B: the editor presents through
-// RGBA8_UNORM so ImGui blends in sRGB space; the runtime keeps RGBA8_SRGB). A swapchain needs a real window, so
-// the format is checked through the pure function and the headless start through an application.
+// RGBA8_UNORM so ImGui blends in sRGB space; the runtime keeps RGBA8_SRGB), and rendering.preferSoftwareAdapter
+// forwarded to the device description (W5-GOLDEN-NIGHTLY-B). A swapchain needs a real window, so the format is
+// checked through the pure function and the headless start through an application.
 
 using namespace conjure;
 using namespace conjure::engine;
@@ -74,6 +76,23 @@ TEST_SUITE("engine/rhi_subsystem") {
         CHECK(window.display == handle.display);
         CHECK(window.x11Window == 42);
         CHECK(rhi_subsystem::to_native_window(platform::native_window_handle()).kind == rhi::native_window_kind::NONE);
+    }
+
+    TEST_CASE("regression - code sweep W5-GOLDEN-NIGHTLY-B preferSoftwareAdapter reaches the rhi device description") {
+        // The null device keeps the description it was created with, so the forwarded flag is visible without a
+        // GPU; the AUTO order (candidate_backends) does not depend on it.
+        for (const bool software : {false, true}) {
+            CAPTURE(software);
+            engine_config config = engine_test::inline_config();
+            engine_test::enable_null_rendering(config);
+            config.rendering.preferSoftwareAdapter = software;
+            application app(engine_test::make_desc(config));
+            CONJURE_REQUIRE_OK(app.initialise());
+            REQUIRE(app.context().device != nullptr);
+            CHECK(app.context().device->backend() == rhi::graphics_backend::NULL_DEVICE);
+            CHECK(app.context().device->desc().preferSoftwareAdapter == software);
+            app.shutdown();
+        }
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER

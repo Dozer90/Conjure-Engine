@@ -31,9 +31,11 @@ namespace conjure::engine {
         /// (before the project and the remaining flags), then project.json (when --project names a
         /// directory), then the command-line overrides, then validate(). Fails with BAD_ARGUMENTS, the
         /// project errors or INVALID_CONFIG; a desc with showHelp set is returned without loading anything.
-        /// A real --rhi backend together with --headless logs a WARN: a headless run renders on the null
-        /// device only, so the flag has no effect. --headless leaves scripting.enabled false whatever the
-        /// project says; --scripting, applied with the remaining flags, sets it to true.
+        /// A real --rhi backend together with --headless logs a WARN that the flag has no effect: the merge
+        /// leaves a headless run's rendering off, and a host that turns it on (the editor's --offscreen) is held
+        /// by engine_config::validate to the null device unless it has an off-screen size or the software
+        /// adapter (--software-adapter). --headless leaves scripting.enabled false whatever the project says;
+        /// --scripting, applied with the remaining flags, sets it to true.
         /// </summary>
         [[nodiscard]] static core::result<application_desc> from_command_line(
           std::span<const std::string_view> arguments,

@@ -1,7 +1,8 @@
 #pragma once
 
 // Shared helpers of the engine tests (docs/design/06_engine_loop.md 10): the headless configuration every
-// application test starts from (null devices, forced delta, the shader index conjure_shaders wrote), the
+// application test starts from (null devices, forced delta, the shader index conjure_shaders wrote) and its
+// software-adapter off-screen variant for the [gpu] cases, the
 // wall-clock bounded wait on work a frame count does not bound (step_until), probe subsystems and layers that
 // record the calls they receive into a shared log, a scratch project written into a temp_directory, and the
 // phase names used by the sequence tests.
@@ -54,6 +55,19 @@ namespace engine_test {
     /// OFF whatever the build's default level.
     /// </summary>
     void enable_null_rendering(conjure::engine::engine_config &config);
+
+    /// <summary>
+    /// inline_config() as a headless runtime rendering on D3D12's software adapter (WARP), the backend named
+    /// explicitly, into a width x height off-screen target showing 'debugView'. GPU validation is OFF: WARP runs
+    /// without the Graphics Tools the debug layer needs. A case starting from it requires
+    /// precondition::SOFTWARE_GPU_ADAPTER, whose D3D12-only probe this file installs (a skip, 77, where D3D12 is not
+    /// compiled).
+    /// </summary>
+    [[nodiscard]] conjure::engine::engine_config software_offscreen_config(
+      conjure::u32 width,
+      conjure::u32 height,
+      conjure::engine::offscreen_debug_view debugView = conjure::engine::offscreen_debug_view::NONE
+    );
 
     /// <summary>
     /// The wall time step_until gives a condition by default: far more than a load needs on a heavily loaded

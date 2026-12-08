@@ -366,6 +366,61 @@ TEST_SUITE("engine/command_line") {
         CHECK(help.find(line, first + 1) == std::string_view::npos);
     }
 
+    TEST_CASE("command_line - --software-adapter turns preferSoftwareAdapter on and it is off without the flag") {
+        SUBCASE("without the flag neither the options nor the configuration prefer the software adapter") {
+            CHECK_FALSE(command_line_options().softwareAdapter);
+            CHECK_FALSE(engine_config::defaults().rendering.preferSoftwareAdapter);
+            CHECK_FALSE(engine_config::headless_defaults().rendering.preferSoftwareAdapter);
+            const core::result<command_line_options> parsed = parse({"--headless", "--rhi", "d3d12"});
+            CONJURE_REQUIRE_OK(parsed);
+            CHECK_FALSE(parsed.value().softwareAdapter);
+            engine_config config = engine_config::defaults();
+            apply_command_line(parsed.value(), config);
+            CHECK_FALSE(config.rendering.preferSoftwareAdapter);
+        }
+        SUBCASE("the flag sets the option and apply_command_line the rendering field") {
+            const core::result<command_line_options> parsed = parse({"--software-adapter"});
+            CONJURE_REQUIRE_OK(parsed);
+            CHECK(parsed.value().softwareAdapter);
+            CHECK(parsed.value().unrecognisedArguments.empty());
+            engine_config config = engine_config::defaults();
+            apply_command_line(parsed.value(), config);
+            CHECK(config.rendering.preferSoftwareAdapter);
+            // Only that field moves: the backend and the validation level keep what the configuration said.
+            CHECK(config.rendering.backend == engine_config::defaults().rendering.backend);
+            CHECK(config.rendering.gpuValidation == engine_config::defaults().rendering.gpuValidation);
+        }
+        SUBCASE("the flag takes no value: the token after it is parsed on its own") {
+            const core::result<command_line_options> parsed = parse({"--software-adapter", "--frames", "3", "yes"});
+            CONJURE_REQUIRE_OK(parsed);
+            CHECK(parsed.value().softwareAdapter);
+            CHECK(parsed.value().frames == 3u);
+            REQUIRE(parsed.value().unrecognisedArguments.size() == 1);
+            CHECK(parsed.value().unrecognisedArguments[0] == "yes");
+        }
+        SUBCASE("given twice it stays on, and options without it never turn a configured adapter off") {
+            const core::result<command_line_options> twice = parse({"--software-adapter", "--software-adapter"});
+            CONJURE_REQUIRE_OK(twice);
+            CHECK(twice.value().softwareAdapter);
+            const core::result<command_line_options> without = parse({"--no-vsync"});
+            CONJURE_REQUIRE_OK(without);
+            engine_config config = engine_config::defaults();
+            config.rendering.preferSoftwareAdapter = true;
+            apply_command_line(without.value(), config);
+            CHECK(config.rendering.preferSoftwareAdapter);
+        }
+    }
+
+    TEST_CASE("command_line - the help text has one line for --software-adapter") {
+        const std::string_view help = command_line_help();
+        const std::string_view line = "\n  --software-adapter ";
+        const usize first = help.find(line);
+        REQUIRE(first != std::string_view::npos);
+        CHECK(help.find(line, first + 1) == std::string_view::npos);
+        const usize end = help.find('\n', first + 1);
+        CHECK(help.substr(first, end - first).find("WARP") != std::string_view::npos);
+    }
+
     TEST_CASE("command_line - an audio backend re-enables audio") {
         const core::result<command_line_options> parsed = parse({"--audio", "null"});
         CONJURE_REQUIRE_OK(parsed);

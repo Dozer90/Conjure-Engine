@@ -53,6 +53,8 @@ std::string_view conjure::engine::engine_error_name(engine_error code) noexcept 
             return "DEVICE_LOST";
         case engine_error::EXPORT_FAILED:
             return "EXPORT_FAILED";
+        case engine_error::NOT_AVAILABLE:
+            return "NOT_AVAILABLE";
         case engine_error::COUNT:
             break;
     }

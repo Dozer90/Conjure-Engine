@@ -29,7 +29,7 @@ kind: header
     <span class="k">const</span> <a href="command-line/command-line-options.html">command_line_options</a> &amp;options,
     <a href="engine-config/engine-config.html">engine_config</a> &amp;config);</code></pre></div>
 
-<p>Applies every override except <code>headless</code> and <code>projectPath</code> (which <code>from_command_line</code> handles before the project is loaded): --scene, --frames, backends, --scripting, the --no-* switches, window, time, pacing, jobs, the GPU validation level and log settings. --rhi <code>null</code> leaves rendering enabled on the <code>null</code> device; --audio off disables audio. <code>scripting</code> sets <code>scripting.enabled</code>, <code>noScripting</code> clears it and is applied second, so options filled by hand with both (<code>parse_command_line</code> refuses the pair) end with scripting off.</p>
+<p>Applies every override except <code>headless</code> and <code>projectPath</code> (which <code>from_command_line</code> handles before the project is loaded): --scene, --frames, backends, --scripting, the --no-* switches, window, time, pacing, jobs, the GPU validation level, the software adapter (only ever turned on) and log settings. --rhi <code>null</code> leaves rendering enabled on the <code>null</code> device; --audio off disables audio. <code>scripting</code> sets <code>scripting.enabled</code>, <code>noScripting</code> clears it and is applied second, so options filled by hand with both (<code>parse_command_line</code> refuses the pair) end with scripting off.</p>
 
 #### `command_line_help` {#function-command-line-help}
 

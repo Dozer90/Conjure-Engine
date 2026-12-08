@@ -13,6 +13,7 @@
 #include "conjure/core/api.h"
 #include "conjure/core/clock.h"
 #include "conjure/core/error.h"
+#include "conjure/core/image.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 #include "conjure/modules/module_service.h"
@@ -199,6 +200,19 @@ namespace conjure::engine {
             /// no effect without a renderer.
             /// </summary>
             void inject_render_failure(core::error error, u32 frameCount);
+
+            /// <summary>
+            /// Reads the off-screen target of a headless runtime back as an RGBA8 image of
+            /// rendering.offscreenWidth x offscreenHeight (W5-GOLDEN-NIGHTLY-B): what the latest frame that drew a
+            /// camera view left in it, with rendering.offscreenDebugView applied; a frame without a camera leaves the
+            /// target as it was, so after the last camera goes the image is the older picture. Waits for the GPU.
+            /// Main thread only (asserted on every call). Fails with core UNSUPPORTED in a build without the renderer
+            /// (CONJURE_WITH_RENDERER off); engine_error::NOT_AVAILABLE when there is no target (not RUNNING,
+            /// rendering off, the null device, a 0 x 0 size, the editor); core INVALID_STATE while no frame has drawn
+            /// a camera view into the target (before the first step_frame, or no camera in the scene so far);
+            /// otherwise with what renderer::read_back fails with (DEVICE_LOST among others).
+            /// </summary>
+            [[nodiscard]] core::result<core::image> read_back_offscreen();
 
             /// <summary>
             /// Sets engine_time::timeScale from the next frame on; negative and non-finite values (NaN, infinity)

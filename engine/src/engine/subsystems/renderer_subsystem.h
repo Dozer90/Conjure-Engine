@@ -12,11 +12,13 @@
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
 
 #include "conjure/assets/asset_manager.h"
+#include "conjure/core/image.h"
 #include "conjure/core/math.h"
 #include "conjure/ecs/command_buffer.h"
 #include "conjure/ecs/system.h"
 #include "conjure/ecs/system_phase.h"
 #include "conjure/renderer/components.h"
+#include "conjure/renderer/gpu_ids.h"
 #include "conjure/renderer/render_scene.h"
 #include "conjure/renderer/render_settings.h"
 
@@ -51,11 +53,17 @@
 // The editor (engine_config::editor) owns its window: no scene camera is presented to the swapchain, where its
 // picture would sit behind the panels (04_editor.md 3.10), and the back buffer is cleared every frame
 // (04_editor.md 3.14, code sweep F374). The runtime presents its cameras and clears nothing, as before.
+// A headless runtime on a real device with rendering.offscreenWidth x offscreenHeight (W5-GOLDEN-NIGHTLY-B) owns an
+// off-screen target instead: created after the renderer (RGBA8_SRGB colour with depth; a side above the device's
+// maxTextureDimension2d or a refusal by the renderer fails startup with RENDERER_INIT_FAILED), its cameras are drawn
+// into it with the configured debug view, read_back_offscreen reads it (application::read_back_offscreen) and
+// shutdown destroys it before the renderer. Without a swapchain and without a target the cameras are counted and
+// drawn nowhere.
 
 namespace conjure::engine {
 
     struct render_extract_stats {
-        u32 views = 0;              // cameras selected (submitted only when presents_cameras holds)
+        u32 views = 0;              // cameras selected (submitted to the swapchain or the off-screen target, if any)
         u32 meshes = 0;
         u32 meshesSkipped = 0;      // mesh renderer without a GPU mesh (asset not loaded yet)
         u32 lights = 0;
@@ -102,6 +110,9 @@ namespace conjure::engine {
             bool mOrphanPostProcessLatch = false;           // the last extraction saw a post_process without a camera
             f32 mLastDeltaSeconds = 0.0f;
             bool mPresentCameras = false;                   // presents_cameras() at startup
+            renderer::render_target_id mOffscreenTarget = {};   // the headless runtime's target; invalid = none
+            math::uvec2 mOffscreenSize = math::uvec2(0, 0);
+            renderer::view_debug_mode mOffscreenDebugMode = renderer::view_debug_mode::NONE;
 
         public:
             explicit renderer_subsystem(engine_services &services);
@@ -145,12 +156,36 @@ namespace conjure::engine {
             [[nodiscard]] ecs::system_desc describe_extract();
 
             /// <summary>
-            /// True when the extraction submits the selected cameras' views, which target the swapchain: a
-            /// swapchain exists and the engine is not the editor. The editor's panels cover its window, so a
-            /// camera drawn there would only show through gaps; the editor draws the scene into render targets
-            /// of its own (renderer::submit_view). Without a swapchain the views would have nowhere to go.
+            /// True when the extraction submits the selected cameras' views to the swapchain: a swapchain exists
+            /// and the engine is not the editor. The editor's panels cover its window, so a camera drawn there would
+            /// only show through gaps; the editor draws the scene into render targets of its own
+            /// (renderer::submit_view). The off-screen target of a headless runtime is not the swapchain and does not
+            /// count here (has_offscreen_target).
             /// </summary>
             [[nodiscard]] static bool presents_cameras(const engine_config &config, bool hasSwapchain) noexcept;
+
+            /// <summary>
+            /// The renderer's view debug mode an engine off-screen debug view stands for (offscreen_debug_view lives
+            /// in engine_config.h, which names no renderer type).
+            /// </summary>
+            [[nodiscard]] static renderer::view_debug_mode to_view_debug_mode(offscreen_debug_view view) noexcept;
+
+            /// <summary>
+            /// True between a startup that created the headless runtime's off-screen target
+            /// (rendering.offscreenWidth x offscreenHeight) and shutdown.
+            /// </summary>
+            [[nodiscard]] bool has_offscreen_target() const noexcept;
+
+            /// <summary>
+            /// Reads the off-screen target back as an RGBA8 image of the configured size (waits for the GPU; main
+            /// thread): what the latest frame that drew a camera view left in it, since a frame without a camera
+            /// leaves the target as it was. engine_error::NOT_AVAILABLE when startup created no target (no renderer,
+            /// the editor, not headless, a 0 x 0 size; engine_config::validate also refuses a size on the null
+            /// device) or the renderer no longer holds it, core INVALID_STATE while no frame has drawn a camera view
+            /// into it yet (before the first frame, or no camera so far); otherwise what renderer::read_back returns,
+            /// its errors included.
+            /// </summary>
+            [[nodiscard]] core::result<core::image> read_back_offscreen();
 
             /// <summary>
             /// The back-buffer clear the renderer starts with: EDITOR_BACK_BUFFER_CLEAR for the editor, nothing
@@ -166,11 +201,14 @@ namespace conjure::engine {
             /// override groups; the scene's post-process, shadow, SSAO and anti-aliasing groups, which are the
             /// project defaults with each group that a render_settings component overrides replaced by that group's
             /// winner (renderer::choose_scene_settings); the instances, lights, sprites, environment and debug draw.
-            /// Every selected camera is counted in stats().views; its view is submitted only when
-            /// presents_cameras held at startup. Logs one WARN per group when two or more candidates start to tie
-            /// at its top priority, and one when post_process components on entities without a camera start to be
-            /// seen; each WARN comes again only after an extraction without its condition. Needs the renderer
-            /// (register_systems adds the system only then); a steady state allocates nothing.
+            /// Every selected camera is counted in stats().views; its view is submitted to the swapchain when
+            /// presents_cameras held at startup, else into the off-screen target with its debug mode when there is
+            /// one (the whole target as its viewport), else nowhere. Debug text faces the main camera, sized against
+            /// the off-screen target's height when there is one and the window's otherwise. Logs one WARN per group
+            /// when two or more candidates start to tie at its top priority, and one when post_process components on
+            /// entities without a camera start to be seen; each WARN comes again only after an extraction without its
+            /// condition. Needs the renderer (register_systems adds the system only then); a steady state allocates
+            /// nothing.
             /// </summary>
             void extract(ecs::system_context &context, renderer::render_scene &target);
 

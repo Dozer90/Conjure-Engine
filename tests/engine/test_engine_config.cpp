@@ -177,6 +177,194 @@ TEST_SUITE("engine/engine_config") {
         CONJURE_CHECK_OK(config.validate());
     }
 
+    TEST_CASE("engine_config - the off-screen fields default to no target, no debug view and a hardware adapter") {
+        for (const engine_config &config : {engine_config::defaults(), engine_config::headless_defaults()}) {
+            CAPTURE(config.headless);
+            CHECK_FALSE(config.rendering.preferSoftwareAdapter);
+            CHECK(config.rendering.offscreenWidth == 0);
+            CHECK(config.rendering.offscreenHeight == 0);
+            CHECK(config.rendering.offscreenDebugView == offscreen_debug_view::NONE);
+        }
+        CHECK(MAX_OFFSCREEN_EXTENT == 16384);
+    }
+
+    TEST_CASE("regression - code sweep W5-GOLDEN-NIGHTLY-B a headless real backend validates with a size or software") {
+        // Before W5-GOLDEN-NIGHTLY-B a headless application with rendering on was refused on every backend but the
+        // null device, so nothing could render without a window. An off-screen size (a headless runtime's target)
+        // or the software adapter (the editor's --offscreen --software-adapter) now lets it create a real device.
+        engine_config config = engine_config::headless_defaults();
+        config.rendering.enabled = true;
+        SUBCASE("with an off-screen size") {
+            config.rendering.offscreenWidth = 64;
+            config.rendering.offscreenHeight = 48;
+        }
+        SUBCASE("with the software adapter") {
+            config.rendering.preferSoftwareAdapter = true;
+        }
+        SUBCASE("with both") {
+            config.rendering.offscreenWidth = 64;
+            config.rendering.offscreenHeight = 48;
+            config.rendering.preferSoftwareAdapter = true;
+        }
+        for (const rhi_backend_choice backend :
+             {rhi_backend_choice::AUTO, rhi_backend_choice::D3D12, rhi_backend_choice::VULKAN}) {
+            const std::string_view backendName = to_string(backend);
+            CAPTURE(backendName);
+            config.rendering.backend = backend;
+            CONJURE_CHECK_OK(config.validate());
+        }
+    }
+
+    TEST_CASE("engine_config - validate keeps refusing a headless real backend with neither a size nor software") {
+        engine_config config = engine_config::headless_defaults();
+        config.rendering.enabled = true;
+        for (const rhi_backend_choice backend :
+             {rhi_backend_choice::AUTO, rhi_backend_choice::D3D12, rhi_backend_choice::VULKAN}) {
+            const std::string_view backendName = to_string(backend);
+            CAPTURE(backendName);
+            config.rendering.backend = backend;
+            const core::result<void> rejected = config.validate();
+            CONJURE_CHECK_ERROR(rejected, engine_error::INVALID_CONFIG);
+            REQUIRE_FALSE(rejected.has_value());
+            CHECK(rejected.get_error().message().find("rendering.backend") != std::string::npos);
+            CHECK(rejected.get_error().message().find("renders on the null device only") != std::string::npos);
+        }
+        // The rule is about rendering: a headless run with rendering off names whatever backend it likes, and the
+        // software adapter on the null device or in a windowed run changes nothing.
+        config.rendering.enabled = false;
+        CONJURE_CHECK_OK(config.validate());
+        config.rendering.enabled = true;
+        config.rendering.backend = rhi_backend_choice::NULL_DEVICE;
+        config.rendering.preferSoftwareAdapter = true;
+        CONJURE_CHECK_OK(config.validate());
+        engine_config windowed = engine_config::defaults();
+        windowed.rendering.preferSoftwareAdapter = true;
+        CONJURE_CHECK_OK(windowed.validate());
+    }
+
+    TEST_CASE("engine_config - validate refuses an off-screen size with one zero side or a side above the maximum") {
+        engine_config config = engine_config::headless_defaults();
+        config.rendering.enabled = true;
+        config.rendering.backend = rhi_backend_choice::D3D12;
+        struct sized {
+            u32 width = 0;
+            u32 height = 0;
+        };
+        sized size = {};
+        SUBCASE("a zero width") {
+            size = {0, 64};
+        }
+        SUBCASE("a zero height") {
+            size = {64, 0};
+        }
+        SUBCASE("a width one above the maximum") {
+            size = {MAX_OFFSCREEN_EXTENT + 1, 64};
+        }
+        SUBCASE("a height one above the maximum") {
+            size = {64, MAX_OFFSCREEN_EXTENT + 1};
+        }
+        SUBCASE("one zero side with the other above the maximum") {
+            size = {0, MAX_OFFSCREEN_EXTENT + 1};
+        }
+        CAPTURE(size.width);
+        CAPTURE(size.height);
+        config.rendering.offscreenWidth = size.width;
+        config.rendering.offscreenHeight = size.height;
+        // The software adapter would make the headless backend valid on its own; the size is refused all the same.
+        config.rendering.preferSoftwareAdapter = true;
+        const core::result<void> rejected = config.validate();
+        CONJURE_CHECK_ERROR(rejected, engine_error::INVALID_CONFIG);
+        REQUIRE_FALSE(rejected.has_value());
+        CHECK(rejected.get_error().message().find("rendering.offscreen") != std::string::npos);
+        const std::string named = std::format("{} x {}", size.width, size.height);
+        CHECK(rejected.get_error().message().find(named) != std::string::npos);
+
+        // The largest side and a 1 x 1 target are valid.
+        config.rendering.offscreenWidth = MAX_OFFSCREEN_EXTENT;
+        config.rendering.offscreenHeight = MAX_OFFSCREEN_EXTENT;
+        CONJURE_CHECK_OK(config.validate());
+        config.rendering.offscreenWidth = 1;
+        config.rendering.offscreenHeight = 1;
+        CONJURE_CHECK_OK(config.validate());
+    }
+
+    TEST_CASE("engine_config - validate refuses an off-screen size outside a headless runtime on a real backend") {
+        engine_config config = engine_config::headless_defaults();
+        config.rendering.enabled = true;
+        config.rendering.backend = rhi_backend_choice::VULKAN;
+        config.rendering.offscreenWidth = 32;
+        config.rendering.offscreenHeight = 32;
+        CONJURE_REQUIRE_OK(config.validate());
+        SUBCASE("a windowed run") {
+            config.headless = false;
+        }
+        SUBCASE("the editor, even with the software adapter") {
+            config.editor = true;
+            config.rendering.preferSoftwareAdapter = true;
+        }
+        SUBCASE("rendering off") {
+            config.rendering.enabled = false;
+        }
+        SUBCASE("the null device") {
+            config.rendering.backend = rhi_backend_choice::NULL_DEVICE;
+        }
+        const core::result<void> rejected = config.validate();
+        CONJURE_CHECK_ERROR(rejected, engine_error::INVALID_CONFIG);
+        REQUIRE_FALSE(rejected.has_value());
+        CHECK(rejected.get_error().message().find("rendering.offscreen") != std::string::npos);
+    }
+
+    TEST_CASE("engine_config - validate refuses an off-screen debug view without an off-screen size") {
+        engine_config config = engine_config::headless_defaults();
+        config.rendering.offscreenDebugView = offscreen_debug_view::AMBIENT_OCCLUSION;
+        SUBCASE("rendering off on the null device") {
+        }
+        SUBCASE("a headless run on the software adapter") {
+            config.rendering.enabled = true;
+            config.rendering.backend = rhi_backend_choice::D3D12;
+            config.rendering.preferSoftwareAdapter = true;
+        }
+        const core::result<void> rejected = config.validate();
+        CONJURE_CHECK_ERROR(rejected, engine_error::INVALID_CONFIG);
+        REQUIRE_FALSE(rejected.has_value());
+        CHECK(rejected.get_error().message().find("rendering.offscreenDebugView") != std::string::npos);
+
+        // With a target the view is valid; NONE needs none.
+        config.rendering.enabled = true;
+        config.rendering.backend = rhi_backend_choice::D3D12;
+        config.rendering.offscreenWidth = 16;
+        config.rendering.offscreenHeight = 16;
+        CONJURE_CHECK_OK(config.validate());
+        config.rendering.offscreenWidth = 0;
+        config.rendering.offscreenHeight = 0;
+        config.rendering.offscreenDebugView = offscreen_debug_view::NONE;
+        config.rendering.preferSoftwareAdapter = true;
+        CONJURE_CHECK_OK(config.validate());
+    }
+
+    TEST_CASE("engine_config - rendering settings compare equal only when every off-screen field matches") {
+        const rendering_settings base = {};
+        CHECK(base == rendering_settings{});
+        rendering_settings changed = base;
+        SUBCASE("preferSoftwareAdapter") {
+            changed.preferSoftwareAdapter = true;
+        }
+        SUBCASE("offscreenWidth") {
+            changed.offscreenWidth = 1;
+        }
+        SUBCASE("offscreenHeight") {
+            changed.offscreenHeight = 1;
+        }
+        SUBCASE("offscreenDebugView") {
+            changed.offscreenDebugView = offscreen_debug_view::AMBIENT_OCCLUSION;
+        }
+        CHECK_FALSE(changed == base);
+        engine_config left = engine_config::defaults();
+        engine_config right = left;
+        right.rendering = changed;
+        CHECK_FALSE(left == right);
+    }
+
     TEST_CASE("engine_config - validate rejects a thread block larger than the arena") {
         engine_config config = engine_config::defaults();
         config.memory.frameThreadBlockBytes = config.memory.frameArenaBytes + 1;

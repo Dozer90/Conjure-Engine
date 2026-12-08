@@ -3,6 +3,7 @@
 #include "editor_test_support.h"
 
 #include "conjure/testing/log_capture.h"
+#include "conjure/testing/test_environment.h"
 
 #include "conjure/core/image.h"
 #include "conjure/core/jobs/job_system.h"
@@ -13,11 +14,14 @@
 #include "conjure/editor/screenshot_service.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_config.h"
+#include "conjure/engine/engine_context.h"
 #include "conjure/engine/project.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/jpeg_xl.h"
     #include "conjure/renderer/texture_asset.h"
+    #include "conjure/rhi/backend.h"
+    #include "conjure/rhi/device.h"
 #endif
 
 #include <cstddef>
@@ -33,7 +37,8 @@
 #include <vector>
 
 // screenshot_service.h (docs/design/04_editor.md 3.10, 7). A JPEG XL screenshot is checked by decoding it with the
-// renderer's decoder, so those cases compile with the renderer module only.
+// renderer's decoder, so those cases compile with the renderer module only. The [gpu] case starts a headless editor
+// with --offscreen --software-adapter on WARP and skips (77) where D3D12 is not compiled.
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -400,7 +405,31 @@ TEST_SUITE("editor/screenshot_service") {
         CHECK(response->errorCode == protocol_error_code::NOT_AVAILABLE);
         CHECK(response->errorMessage.find("--offscreen") == std::string::npos);
         CHECK(response->errorMessage.find("window") != std::string::npos);
+        // What an off-screen session lacks is the software device (W5-GOLDEN-NIGHTLY-B), so the message names it.
+        CHECK(response->errorMessage.find("--software-adapter") != std::string::npos);
     }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("regression - code sweep W5-GOLDEN-NIGHTLY-B --offscreen --software-adapter screenshots on WARP [gpu]") {
+        // Before W5-GOLDEN-NIGHTLY-B engine_config::validate refused every real device without a window, so a
+        // headless editor's --offscreen always fell back to the null device and view.screenshot had no backend. With
+        // --software-adapter the editor's AUTO backend gets the software adapter; the probe of this executable
+        // (renderer_test_support.cpp) holds only where D3D12 is compiled, so the device is WARP on D3D12.
+        CONJURE_TEST_REQUIRE(testing::precondition::SOFTWARE_GPU_ADAPTER);
+        editor_test::headless_editor_options options = {};
+        options.offscreen = true;
+        // No debug layer: WARP runs without the Graphics Tools it needs.
+        options.engineArguments = {"--software-adapter", "--gpu-validation", "off"};
+        editor_test::headless_editor editor(options);
+        const rhi::device *device = editor.context().engine_context().device;
+        REQUIRE(device != nullptr);
+        CHECK(device->backend() == rhi::graphics_backend::D3D12);
+        CHECK(device->desc().preferSoftwareAdapter);
+        CHECK(editor.context().offscreen());
+        CHECK(editor.context().renderer() != nullptr);
+        CHECK(editor.context().screenshots().available());
+    }
+#endif
 
     TEST_CASE("regression - code sweep F104 the service counts a waited frame only once the backend drew one") {
         editor_test::headless_editor editor = {};

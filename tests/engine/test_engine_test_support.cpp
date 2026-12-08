@@ -17,6 +17,7 @@
 #include "conjure/core/types.h"
 #include "conjure/core/uuid.h"
 #include "conjure/engine/application.h"
+#include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_error.h"
 
 #include <chrono>
@@ -34,7 +35,8 @@
 // engine_test::step_until (engine_test_support.h): the wait the engine tests use for work a frame count does not
 // bound. The deadline cases run on a manual clock the condition itself advances, so the frames they step are
 // exact; the regression case reproduces, on the real clock, an asset load that needs more frames than any fixed
-// count the tests used to allow.
+// count the tests used to allow. engine_test::software_offscreen_config: the configuration of the [gpu] off-screen
+// cases passes engine_config::validate.
 
 using namespace conjure;
 using namespace conjure::engine;
@@ -288,5 +290,22 @@ TEST_SUITE("engine/engine_test_support") {
         // The manager asserts on live handles at shutdown.
         handles.clear();
         app.shutdown();
+    }
+
+    TEST_CASE("software_offscreen_config - a headless runtime on the software adapter that validate accepts") {
+        const offscreen_debug_view debugView = offscreen_debug_view::AMBIENT_OCCLUSION;
+        const engine_config config = engine_test::software_offscreen_config(48, 24, debugView);
+        CONJURE_CHECK_OK(config.validate());
+        CHECK(config.headless);
+        CHECK_FALSE(config.editor);
+        CHECK(config.jobs.workerCount == 0);
+        CHECK(config.rendering.enabled);
+        CHECK(config.rendering.backend == rhi_backend_choice::D3D12);
+        CHECK(config.rendering.preferSoftwareAdapter);
+        CHECK(config.rendering.gpuValidation == gpu_validation_level::OFF);
+        CHECK(config.rendering.offscreenWidth == 48);
+        CHECK(config.rendering.offscreenHeight == 24);
+        CHECK(config.rendering.offscreenDebugView == debugView);
+        CHECK(engine_test::software_offscreen_config(8, 8).rendering.offscreenDebugView == offscreen_debug_view::NONE);
     }
 }
