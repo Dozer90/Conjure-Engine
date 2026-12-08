@@ -105,8 +105,11 @@ Outside Distribution each slot is a `counting_thunk<Id, Ret(Args...)>::invoke` t
 `call_counters()[Id]` and forwards. `native_function_id` has one enumerator per line of the native table
 (`NATIVE_FUNCTION_COUNT` of them), `native_entry_descriptors()` lists `{ id, group, name, signature, ownedByBindings }`,
 `function_name(id)` and `find_function("transform_set_local")` translate, `is_bindings_owned(id)` separates the thirteen
-bindings groups from scripting's 20 core entries. The feature-test scene asserts every counter is positive except the
-entries listed with a reason in `tests/binding_exclusions.json`; `Diagnostics.CallCount` reads the same span from C#.
+bindings groups from scripting's 20 core entries. `Diagnostics.CallCount` reads the same span from C#.
+
+The counters show which entries the feature-test sample's scripts reach. A few entries no clean run can reach are
+listed, each with a one-line reason, in `tests/binding_exclusions.json`; the bindings tests check that every name in
+it is a real entry. An entry a run does call must not be listed there.
 
 ```cpp
 bindings::reset_call_counters();

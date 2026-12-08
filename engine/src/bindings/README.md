@@ -164,6 +164,38 @@ to the real function or the stub. `Diagnostics.CallCount(NativeFunction.X)` read
 `reset_call_counters()` clears it between test cases. In Distribution `wrap_with_counters` installs only
 the `query_end` interposer the fixups need.
 
+## Coverage: `tests/binding_exclusions.json` and the planned scene gate
+
+The counters let a test check that the `samples/feature_test` scripts reach every native entry (`15_bindings.md` 10).
+`tests/binding_exclusions.json` (`{"schema": 1, "exclusions": [{"function", "reason"}]}`) lists the entries a clean
+run cannot reach, each with a one-line reason that names the test covering it instead. It holds four:
+
+- `script_mark_faulted`: a script must fault three times in a row, and each fault logs an ERROR, while a clean
+  run logs none; covered by `tests/scripting/test_script_exceptions.cpp`.
+- `transform_set_parent` (#236): no managed caller, `Transform.SetParent` calls `transform_set_parent_ex`; covered
+  by `tests/bindings/test_transform_bindings.cpp`.
+- `asset_state_of` (#236): no managed caller, asset state is read through `asset_ref_get`; covered by
+  `tests/bindings/test_asset_bindings.cpp`.
+- `asset_type_of` (#236): no managed caller, asset types are read through `asset_ref_get`; covered by
+  `tests/bindings/test_asset_bindings.cpp`.
+
+Ticket #236 decides, for each of the last three, between a managed API with tests and removing the entry with its
+exclusion. The rule that keeps the list honest: an excluded entry that is called is reachable, so its exclusion is
+removed (the planned scene gate below will fail on it). That is why `asset_path_of` (`FieldZoo` reads
+`AssetRef<T>.Path`) and `diagnostics_call_count` (`FeatureChecklist`) are not listed.
+
+- **Offline case.** Two `bindings.call_counters` cases in `tests/bindings/test_call_counters.cpp` read the file
+  (`CONJURE_BINDINGS_TEST_EXCLUSIONS_FILE`, set in `tests/bindings/CMakeLists.txt`) and refuse a schema other than 1,
+  a missing `exclusions` array, a `function` that `find_function` does not know, a name listed twice and a reason that
+  is empty or spans lines; the second case runs the same checks over inline documents. They need no downloaded assets,
+  so a stale or malformed entry fails on every leg that builds the bindings tests.
+- **Scene gate (not written yet).** It is planned as `tests/downloaded/test_feature_test_scene.cpp` and
+  waits for engine fixes and for sample authoring still missing. It will run the staged sample for 600 headless
+  frames, then require `call_count > 0` for every entry the file does not list and `call_count == 0` for every entry
+  it does, which is where the rule above becomes a test; until then review keeps it. Today the C# `FeatureChecklist`
+  only reports the informational `feature_test.call_counts` on frame 600, naming every entry not called so far, and
+  fails nothing; it never reads the exclusions.
+
 ## How to test
 
 ```
@@ -172,9 +204,10 @@ python tools/build.py --build-dir build/<dir> --test -R bindings
 
 `tests/bindings/` has one file per public header plus the topic files of `15_bindings.md` 10:
 `test_native_api_entries.cpp` (the table is complete in every context, the manifest matches),
-`test_call_counters.cpp`, `test_span_scope_routing.cpp`, `test_*_bindings.cpp` per group and
-`test_bindings_managed.cpp`, whose `[dotnet]` cases drive `Conjure.TestScripts/BindingProbes.cs` through
-the real runtime inside a headless `engine::application`. `bindings_test_support.h` provides
+`test_call_counters.cpp` (with the offline check of `tests/binding_exclusions.json` above),
+`test_span_scope_routing.cpp`, `test_*_bindings.cpp` per group and `test_bindings_managed.cpp`, whose
+`[dotnet]` cases drive `Conjure.TestScripts/BindingProbes.cs` through the real runtime inside a headless
+`engine::application`. `bindings_test_support.h` provides
 `bare_fixture` (a world with the scene, physics and audio components, an asset manager over a memory source,
 a scene manager, the null window, the check registry, a null-host script runtime and, on request, a physics
 world and a null-backend audio engine, all behind one filled table) and `headless_config()` / `make_app()`

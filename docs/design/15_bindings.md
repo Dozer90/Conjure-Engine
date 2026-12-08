@@ -468,9 +468,10 @@ result cannot be expressed as commands (`entity_duplicate` today) returns `-STRU
 Increment: `counting_thunk<Id, Ret(Args...)>::invoke(Args... args) { ++sCounters[Id]; return sTarget(args...); }`,
 one relaxed `u32` increment, blittable args forwarded by value, inlined target call through a static pointer.
 Read: C++ `bindings::call_count(native_function_id::transform_set_local)` or the span; C#
-`Diagnostics.CallCount(NativeFunction.TransformSetLocal)`; the `feature_test` `FeatureChecklist` script reports one
-`Conjure.Diagnostics.Check("binding.<name>.called", count > 0)` per non-excluded entry on frame 600, and
-`tests/integration/test_feature_test_scene.cpp` asserts the same from the native span. `reset_call_counters()`
+`Diagnostics.CallCount(NativeFunction.TransformSetLocal)`. On frame 600 the `feature_test` `FeatureChecklist` script
+reports the informational `feature_test.call_counts`, whose detail names every entry not called so far; it fails
+nothing and never reads the exclusions. The gate is planned as `tests/downloaded/test_feature_test_scene.cpp` (not
+written yet, see 10); it will read the native span and apply `tests/binding_exclusions.json`. `reset_call_counters()`
 is called by `headless_engine` fixtures between cases. Overflow at 2^32 is irrelevant (10k calls/frame = 119 h).
 
 ### 3.6 Regenerating `NativeApi.g.cs` and checking it
@@ -736,7 +737,9 @@ call `application.add_subsystem(std::make_unique<scripting_bindings_subsystem>()
 **Offers:** a complete `conjure_native_api` to `scripting` before `initialize`; `call_counters()` to `08_testing` 7.2
 and `samples/feature_test`; `Conjure.Diagnostics.Check` to every sample script; the facades of 2.5 to game code and
 `Conjure.Templates/Game/Player.cs`; `fill_native_table` + `binding_context` to other modules' tests;
-`docs/generated/native_api_manifest.json` to the `editor-ai-control` skill generator (agents can list the scripting API).
+`docs/generated/native_api_manifest.json` to the tests that hold the table to the generated C# (3.6, 10). The manifest
+is not an input of the `editor-ai-control` skill generator (`tools/generate_agent_skills.py` reads only the editor's
+protocol dump and help text): a reference of the native scripting API belongs to the documentation's C# generator.
 
 CMake: `conjure_add_module(bindings SOURCES ... PUBLIC_DEPS conjure_scripting conjure_scene conjure_assets
 conjure_engine PRIVATE_DEPS conjure_modules $<$<BOOL:${CONJURE_WITH_PHYSICS}>:conjure_physics>
@@ -779,7 +782,7 @@ One file per public header plus the topic files of `08_testing.md` 5.2 (`test_bi
 |---|---|
 | `test_bindings_error.cpp` | `status_is_negative_code`, `fail_sets_message_without_allocating`, `message_truncates_at_511_bytes`, `core_error_mapping_table` (every row of 2.2), `clear_resets_state`, `every_enumerator_has_a_name` |
 | `test_marshal.cpp` | `entity_roundtrip_u64`, `null_entity_is_zero`, `uuid_high_low_roundtrip`, `quat_storage_is_xyzw`, `transform_memcpy_equals_by_name_conversion`, `mat4_column_major_bytes`, `read_utf8_rejects_null_with_length`, `write_utf8_returns_needed_and_truncates`, `write_entities_count_protocol` |
-| `test_call_counters.cpp` | `count_matches_inl_line_count`, `descriptor_order_is_inl_order`, `thunk_increments_and_forwards_return`, `thunk_forwards_every_argument_kind`, `wrap_is_idempotent`, `reset_zeroes_all`, `function_name_matches_descriptor`, `distribution_span_is_empty` |
+| `test_call_counters.cpp` | `count_matches_inl_line_count`, `descriptor_order_is_inl_order`, `thunk_increments_and_forwards_return`, `thunk_forwards_every_argument_kind`, `wrap_is_idempotent`, `reset_zeroes_all`, `function_name_matches_descriptor`, `distribution_span_is_empty`; two offline cases over `tests/binding_exclusions.json`, which need no downloaded assets and no scene run: "binding_exclusions.json names existing entries, each once, with a one-line reason" (the committed file: `schema` 1, an `exclusions` array, every `function` names a native entry and appears once, every `reason` is non-empty and on one line) and "the exclusion rules refuse a stale name, a repeat and a missing or multi-line reason" (inline documents: a schema other than 1, no array, a stale name, a repeat, a missing, empty or multi-line reason, each refused with its own message) |
 | `test_native_api_entries.cpp` | `test_native_table_complete` (null context: every slot non-null, every stub returns `-NOT_SUPPORTED` naming the entry; full headless context: no stub for a compiled-in group), `owned_groups_are_exactly_the_documented_ten`, `core_slots_untouched_by_fill`, `test_generated_manifest_matches` (count, order, names, groups, signatures, hash against `docs/generated/native_api_manifest.json`), `override_of_filled_owned_slot_warns`, `plugin_fill_kept_for_compiled_out_group` |
 | `test_bindings_subsystem.cpp` | `startup_before_scripting_post_startup`, `startup_without_scripting_is_noop`, `table_incomplete_fails_startup_and_unwinds`, `unload_event_clears_residency`, `shutdown_safe_after_failed_startup`, `begin_frame_clears_rate_limit_bits` |
 | `test_transform_bindings.cpp` | `get_set_local_roundtrip`, `set_local_stamps_change_detection`, `world_matrix_composes_parent_chain_depth_8`, `set_world_computes_local_against_parent`, `set_parent_keeps_world_by_default`, `set_parent_ex_index_and_no_keep`, `interpolated_missing_is_component_missing`, `dead_entity_status_and_single_debug_log`, `10k_set_local_allocation_free` |
@@ -793,7 +796,7 @@ One file per public header plus the topic files of `08_testing.md` 5.2 (`test_bi
 | `test_diagnostics_bindings.cpp` | `check_reports_into_registry_with_frame`, `last_error_code_and_message_protocol`, `draw_without_renderer_is_silent_success`, `draw_with_null_device_appends_expected_vertex_counts`, `frame_stats_block_matches_latest_sample`, `call_count_entry_matches_span` |
 | `test_modules_bindings.cpp` | `count_and_load_order`, `find_known_unknown`, `info_record_fields`, `name_protocol`, `manifest_only_static_modules_listed` (R18) |
 | `test_bindings_managed.cpp` `[dotnet]` | `facade_calls_increment_counters`, `exception_type_per_status`, `dead_entity_predicates_false_setters_throw`, `assetref_find_load_isloaded`, `mirror_hashes_match_native` (every row of 2.6 resolves to a non-zero id), `setcomponent_with_assetref_binds_slot`, `modules_registry_lists_sample_plugin`, `input_inject_seen_next_frame` |
-| `tests/downloaded/test_feature_test_scene.cpp` (08 6.1; not written yet) | after 600 headless frames every `native_function_id` not listed in `tests/binding_exclusions.json` has `call_count > 0`; every exclusion names an existing entry; `checks().all_passed()` |
+| `tests/downloaded/test_feature_test_scene.cpp` (08 6.1; planned, not written yet: it waits for engine fixes and for sample authoring still missing) | planned: after 600 headless frames every `native_function_id` not listed in `tests/binding_exclusions.json` has `call_count > 0`, and every listed one has `call_count == 0` (an excluded entry that is called fails: it is reachable, so its exclusion is removed); `checks().all_passed()`. The file's own rules are checked today by `test_call_counters.cpp`'s offline cases |
 | `Conjure.Managed.Tests/Bindings/` | `BindingRecordSizesMatchDocumented`, `Utf8MarshalRoundTripAndRetry`, `NativeCheckMapsEveryStatus`, `LayoutHashMatchesNativeVectors`, `FieldNameMappingPascalToCamel`, `SpanCannotEscapeQueryScope` (CS8352 compile fixture), `AssetIdCanonicalString`, `NativeFunctionEnumMatchesManifest` |
 | `tests/benchmarks/bench_bindings.cpp` | `10k_transform_set_via_facade` (< 1.5 ms, two calls each), `10k_transform_set_via_span` (< 0.1 ms), `1k_raycasts` (< 1 ms), `counter_thunk_overhead` (< 2 ns/call against the unwrapped pointer) |
 
@@ -833,28 +836,47 @@ brackets, as each script's summary names them):
 `ParticleMotion` and `PluginCounter` are support types. There is no `EventBus` script: the managed API has no
 custom-events API to exercise.
 
-Three entries are unreachable from scripts: `transform_set_parent`, `asset_state_of` and `asset_type_of`. No
-managed API calls them (`Transform.SetParent` calls `transform_set_parent_ex`, `AssetRef<T>.State` reads
-`asset_ref_get`), and a game script cannot call the table itself: `NativeBridge.Api` is a pointer, and the game project
-`Game.csproj` (the template's copy) does not set `AllowUnsafeBlocks`. They wait on the owner's choice: an
-exclusion entry each, or a managed API that calls them.
-
-`tests/binding_exclusions.json` (authored, not downloaded; `08_testing.md` 7.2 agrees, R62):
+Four entries are not reached by a clean `feature_test` run, and `tests/binding_exclusions.json` lists them (authored,
+not downloaded; `08_testing.md` 7.2 agrees, R62). Each reason, abridged here, names the test that covers the entry
+instead:
 
 ```json
 {
   "schema": 1,
   "exclusions": [
-    { "function": "asset_path_of",       "reason": "cooked feature_test export has no path table; dev run covers it" },
-    { "function": "diagnostics_call_count", "reason": "Distribution stub only; counted in Development runs" }
+    { "function": "script_mark_faulted",  "reason": "..." },
+    { "function": "transform_set_parent", "reason": "..." },
+    { "function": "asset_state_of",       "reason": "..." },
+    { "function": "asset_type_of",        "reason": "..." }
   ]
 }
 ```
 
-Rules: `function` must name an entry of the manifest (stale entries fail the test); `reason` is mandatory and one
-line; the list is reviewed in the PR that adds an entry; an exclusion for an entry that *is* reachable in
-`feature_test` is a review rejection. Only the C++ integration test applies the exclusions (parsed with `core::json`);
-the C# `FeatureChecklist` reports every count unconditionally and never reads the file.
+- `script_mark_faulted` (a scripting core entry): only a script that faults three times in a row reaches it, and
+  every fault logs an ERROR, which a clean run never logs (the planned scene gate requires zero ERROR, 08 6.1).
+  Covered by `tests/scripting/test_script_exceptions.cpp`,
+  "a throwing update is disabled after three faults" (`[dotnet]`).
+- `transform_set_parent` (#236): no managed API calls it; `Transform.SetParent` calls `transform_set_parent_ex`.
+  Covered by `tests/bindings/test_transform_bindings.cpp`, "set_parent keeps the world pose by default".
+- `asset_state_of` (#236): managed code reads asset state through `asset_ref_get`. Covered by
+  `tests/bindings/test_asset_bindings.cpp`, "ref_get reports state, version and type without loading".
+- `asset_type_of` (#236): managed code reads asset types through `asset_ref_get`. Covered by
+  `tests/bindings/test_asset_bindings.cpp`, "type_id matches make_asset_type_id for registered types".
+
+A game script cannot call the last three through the table itself: `NativeBridge.Api` is a pointer, and the game
+project `Game.csproj` (the template's copy) does not set `AllowUnsafeBlocks`. Ticket #236 decides between a managed
+API for each, with tests, and removing the entry together with its exclusion.
+
+Rules: `schema` is 1; `function` names an entry of the manifest, once; `reason` is mandatory and on one line, and
+names the covering test (and the ticket, when the gap is open work). The two offline cases of
+`test_call_counters.cpp` (table above) hold the file to these rules, so a stale or malformed entry fails on every leg
+that builds the bindings tests. An excluded entry that is called fails: the entry is reachable, so its exclusion is
+removed. The planned scene gate will enforce this (table above); until it exists, review keeps the rule. An entry a
+run reaches is therefore never listed: `asset_path_of` (`FieldZoo` reads `AssetRef<T>.Path` in the staged, uncooked
+project) and `diagnostics_call_count` (`FeatureChecklist`, frame 2) are not excluded. The list is reviewed in the PR
+that adds an entry. Today only the offline cases read the file; the planned C++ scene gate will be the only test that
+applies the exclusions to counters (parsed with `core::json`). The C# `FeatureChecklist` reports the uncalled entries
+unconditionally and never reads the file.
 
 ---
 

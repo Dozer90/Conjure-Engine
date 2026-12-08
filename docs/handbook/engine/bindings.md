@@ -138,9 +138,27 @@ re-entrancy is unchanged (a nested apply is refused, observers queue into the em
 Outside Distribution every slot (core entries included) is `counting_thunk<Id, Ret(Args...)>::invoke`,
 incrementing `call_counters()[Id]` and forwarding. `native_function_id` has one enumerator per `.inl` line,
 `native_entry_descriptors()` the table in order, `is_bindings_owned(id)` the ownership split, `reset_call_counters`
-clears between cases. `Diagnostics.CallCount(NativeFunction.X)` reads the same span from C#; the feature-test scene
-asserts every counter is positive except the entries of `tests/binding_exclusions.json`. In Distribution only the
+clears between cases. `Diagnostics.CallCount(NativeFunction.X)` reads the same span from C#. In Distribution only the
 `query_end` interposer the fix-ups need is installed.
+
+The counters measure how much of the table the `samples/feature_test` scripts reach. `tests/binding_exclusions.json`
+lists the entries a clean run of that sample cannot reach, each with a one-line reason that names the test covering
+it instead. It holds four:
+
+- `script_mark_faulted`: only a script that faults three times in a row reaches it, and every fault logs an ERROR;
+  covered by `tests/scripting/test_script_exceptions.cpp`.
+- `transform_set_parent`: no managed API calls it, since `Transform.SetParent` calls `transform_set_parent_ex`;
+  covered by `tests/bindings/test_transform_bindings.cpp`.
+- `asset_state_of` and `asset_type_of`: managed code reads asset state and type through `asset_ref_get`; covered by
+  `tests/bindings/test_asset_bindings.cpp`.
+
+Two offline cases of `test_call_counters.cpp` hold the file to its rules (every name resolves, none repeats, every
+reason is one non-empty line). An excluded entry that a run calls is reachable, so its exclusion must go; that is
+why `asset_path_of` and `diagnostics_call_count`, which `FieldZoo` and `FeatureChecklist` call, are not listed. No
+test reads the counters of a whole sample run yet: a coverage gate over a 600-frame run is planned, which will
+require every counter outside the list to be positive and every listed one to stay at zero. Meanwhile
+`FeatureChecklist` reports the informational `feature_test.call_counts`, whose detail names every entry not called
+by frame 600, and fails nothing.
 
 ### The managed side
 
@@ -198,8 +216,9 @@ scripting systems, so a correct host never hits it. The thread is the only check
 A new entry is a line in `native_api.inl` under the bindings marker (one enumerator, one descriptor and one
 C# declaration follow from the generator), an `entries::` function in the group's `entries_*.cpp`, a `fill`
 case and a stub, a facade member in `Conjure.Managed`, a probe in `BindingProbes.cs` and a call site in the
-feature-test scene. A plugin cannot add entries: `native_binding_desc` fills an
-existing null slot by name.
+feature-test scene. An entry no clean run of that scene can reach gets a line in `tests/binding_exclusions.json`
+instead, with a one-line reason naming the test that covers it. A plugin cannot add entries: `native_binding_desc`
+fills an existing null slot by name.
 <!-- doc-content:extensions:end -->
 
 ## Testing
@@ -207,7 +226,8 @@ existing null slot by name.
 <!-- doc-content:testing:start -->
 `tests/bindings/` (`conjure_bindings_tests`, labels `bindings`, `dotnet` for the CLR cases): one file per public
 header plus `test_native_api_entries.cpp` (the table is complete in every context, the manifest matches),
-`test_call_counters.cpp`, `test_span_scope_routing.cpp`, `test_*_bindings.cpp` per group and
+`test_call_counters.cpp` (which also checks `tests/binding_exclusions.json` offline, so a stale or malformed entry
+fails without the downloaded assets), `test_span_scope_routing.cpp`, `test_*_bindings.cpp` per group and
 `test_bindings_managed.cpp`, whose `[dotnet]` cases drive `BindingProbes.cs` through the real runtime inside a
 headless `engine::application` (skipped through `precondition::DOTNET_RUNTIME` without the SDK; CI installs it).
 `bindings_test_support.h` provides `bare_fixture` (world, scene manager, asset manager over a memory source, the
