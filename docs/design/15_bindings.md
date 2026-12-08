@@ -328,6 +328,10 @@ empty structs used only with `Has/Add/RemoveComponent`.
 Native type names are abbreviated (`scene.parent` = registered name `conjure.scene.parent`). The owning design
 notes (`13_scene.md` 2.1, `14_physics.md` 2.3, `12_audio.md` 2.6) define the fields; the rows above restate them in
 order and must change in the same PR as the native struct (the hash test fails otherwise; R48, R50, R55).
+A new mirror also adds a `Check<<Name>Data>()` line to `BindingMirrorProbe` in
+`managed/Conjure.TestScripts/BindingProbes.cs`, so the `[dotnet]` case `bindings_managed - every mirror resolves to a
+non-zero id` (`tests/bindings/test_bindings_managed.cpp`) covers it, as the `add-component` skill says; the
+`feature_test` sample's `ComponentApi` lists the mirrors by hand as well.
 `ecs::entity` is `{u32, u32}` with 4-byte alignment (`09_cross_area_resolutions.md` 3, wave 2 integration), so an
 entity handle inside a mirror is 4-aligned and introduces no 8-byte padding: `Parent` is 12 bytes and
 `CharacterControllerData` 68, as the layout-hash test pins. Fields named `Pad<digits>` make the managed blittable
@@ -789,22 +793,51 @@ One file per public header plus the topic files of `08_testing.md` 5.2 (`test_bi
 | `test_diagnostics_bindings.cpp` | `check_reports_into_registry_with_frame`, `last_error_code_and_message_protocol`, `draw_without_renderer_is_silent_success`, `draw_with_null_device_appends_expected_vertex_counts`, `frame_stats_block_matches_latest_sample`, `call_count_entry_matches_span` |
 | `test_modules_bindings.cpp` | `count_and_load_order`, `find_known_unknown`, `info_record_fields`, `name_protocol`, `manifest_only_static_modules_listed` (R18) |
 | `test_bindings_managed.cpp` `[dotnet]` | `facade_calls_increment_counters`, `exception_type_per_status`, `dead_entity_predicates_false_setters_throw`, `assetref_find_load_isloaded`, `mirror_hashes_match_native` (every row of 2.6 resolves to a non-zero id), `setcomponent_with_assetref_binds_slot`, `modules_registry_lists_sample_plugin`, `input_inject_seen_next_frame` |
-| `tests/integration/test_feature_test_scene.cpp` (08) | after 600 headless frames every `native_function_id` not listed in `tests/binding_exclusions.json` has `call_count > 0`; every exclusion names an existing entry; `checks().all_passed()` |
+| `tests/downloaded/test_feature_test_scene.cpp` (08 6.1; not written yet) | after 600 headless frames every `native_function_id` not listed in `tests/binding_exclusions.json` has `call_count > 0`; every exclusion names an existing entry; `checks().all_passed()` |
 | `Conjure.Managed.Tests/Bindings/` | `BindingRecordSizesMatchDocumented`, `Utf8MarshalRoundTripAndRetry`, `NativeCheckMapsEveryStatus`, `LayoutHashMatchesNativeVectors`, `FieldNameMappingPascalToCamel`, `SpanCannotEscapeQueryScope` (CS8352 compile fixture), `AssetIdCanonicalString`, `NativeFunctionEnumMatchesManifest` |
 | `tests/benchmarks/bench_bindings.cpp` | `10k_transform_set_via_facade` (< 1.5 ms, two calls each), `10k_transform_set_via_span` (< 0.1 ms), `1k_raycasts` (< 1 ms), `counter_thunk_overhead` (< 2 ns/call against the unwrapped pointer) |
 
-`feature_test` scripts that must exercise every binding (08 7.2 table; API areas in brackets): `CameraOrbit`
-(Transform get/set, World, cursor mode), `ChainWiggle` (Parent/Children/SetParent/Root, `LocalTransform` and
-`WorldTransform` mirrors), `ForceApplier` (velocities, forces, torque, sleep/wake, `RigidBodyData`), `PlatformMover`
-(MoveKinematic, Teleport), `PlayerController` (CharacterController, raycast, `AudioSource.Play` on collision),
-`RaycastProbe` (Raycast/RaycastAll/casts/overlaps/layers), `LayerAsserter` (layer index/name/collide), `AudioParams`
-+ `OneShotTrigger` (every `audio_*`), `SpriteGridSpawner` + `CoinSpawner` + `ParticleSpawner` (Prefab
-find/load/instantiate/many/SourceOf, Destroy, Duplicate, CreateMany), `DodSpanMover` (`ComponentQuery` with
-`Prefab.Instantiate` inside the scope: the routing path), `SceneLoader` (every `scene_*`), `FieldZoo` (`AssetRef<T>`
-load/state/release/path/find), `ComponentApi` (every mirror of 2.6 through Has/Get/Add/Set/Remove, `asset_ref_bind`
-via `AudioSourceData.Clip`), `PluginProbe` (`Modules.Registry`), `DebugDrawProbe` + `TimeProbe` (`diagnostics_draw_*`,
-`frame_stats`), `InputProbe` (every `input_inject_*`, gamepad name, cursor mode and clipboard round trips - all real on `null`, R57),
-`FeatureChecklist` (`Diagnostics.Check`, `CallCount`, `last_error` by provoking one `EntityNotAliveException`).
+The `feature_test` scripts that exercise the bindings (`samples/feature_test/scripts/`, 08 7.2 table; API areas in
+brackets, as each script's summary names them):
+
+- transforms and hierarchy: `CameraOrbit` (`camera_*`, the transform's local, world and world-matrix entries,
+  input, cursor mode), `ChainWiggle` (`entity_get_children`, `entity_get_parent`, `entity_get_root`,
+  `transform_set_parent_ex`, the interpolated pose), `Spinner` (`Transform.Rotate`);
+- entities: `CameraToggle` (`entity_find_by_name`, `entity_is_enabled`, `entity_set_enabled`), `QueryApi` (the
+  finders by name, tag, layer and guid, the tag, name and layer accessors, a `ComponentQuery` over `Tag`), `Churner`
+  (`entity_create`, `entity_create_many`, `entity_spawn`), `LifecycleProbe` (`entity_create_many`, `script_add`,
+  `script_get_slots`, `entity_set_enabled`, `entity_destroy` and the callback order);
+- components: `ComponentApi` (every mirror of 2.6 and the sample's own `ParticleMotion` through
+  Has/Add/Get/Set/Remove, `asset_ref_bind` via `AudioSourceData.Clip`), `DayCycle` (`component_get` /
+  `component_set` on the sun's light), `SpriteFlipper` (the sprite's `UvRect` through `component_get` /
+  `component_set`, `asset_ref_bind`);
+- physics: `ForceApplier` (gravity, velocities, impulses, torque, wake), `PlatformMover` (MoveKinematic, Teleport),
+  `PlayerController` (CharacterController, raycast, `AudioSource.Play` on collision), `RaycastProbe` (raycast,
+  raycast all, shape casts, overlaps, layer masks), `LayerAsserter` (layer index/name/collide), `TriggerLogger`
+  (`entity_spawn`, trigger events);
+- audio: `AudioParams` + `OneShotTrigger` (the `audio_*` entries);
+- prefabs and scenes: `SpriteGridSpawner` + `CoinSpawner` + `ParticleSpawner` (instantiate, instantiate many,
+  `prefab_is_instance_root`, `prefab_source_of`, destroy, `entity_duplicate`), `DodSpanMover` (`ComponentQuery` with
+  `Prefab.Instantiate` inside the scope: the routing path), `SceneLoader` (the `scene_*` entries);
+- assets: `FieldZoo` (`asset_find`, `asset_path_of`, `asset_type_id`, `asset_ref_get`, `asset_load`,
+  `asset_release`, `asset_load_blocking`);
+- modules, input, rendering and diagnostics: `PluginProbe` (`Modules.Registry`, the module component through
+  generic `GetComponent`), `InputProbe` (every `input_inject_*`, gamepad name, cursor mode and clipboard round
+  trips - all real on `null`, R57), `RenderingProbe` (`rendering_*` anti-aliasing, `render_resolve_settings`),
+  `DebugDrawProbe` (`diagnostics_draw_*`), `TimeProbe` (the frame clock, `diagnostics_frame_stats`), `LogProbe`
+  (`log_write`), `FeatureChecklist` (`Diagnostics.Check`, `diagnostics_call_count`, `diagnostics_last_error` by
+  provoking one `EntityNotAliveException`; on frame 600 it reports `feature_test.call_counts`, naming every entry
+  not called so far).
+
+`HotReloadProbe` and `MustNotRun` report checks of their own; `FeatureCheck`, `FeatureScript`, `FieldZooMode`,
+`ParticleMotion` and `PluginCounter` are support types. There is no `EventBus` script: the managed API has no
+custom-events API to exercise.
+
+Three entries are unreachable from scripts: `transform_set_parent`, `asset_state_of` and `asset_type_of`. No
+managed API calls them (`Transform.SetParent` calls `transform_set_parent_ex`, `AssetRef<T>.State` reads
+`asset_ref_get`), and a game script cannot call the table itself: `NativeBridge.Api` is a pointer, and the game project
+`Game.csproj` (the template's copy) does not set `AllowUnsafeBlocks`. They wait on the owner's choice: an
+exclusion entry each, or a managed API that calls them.
 
 `tests/binding_exclusions.json` (authored, not downloaded; `08_testing.md` 7.2 agrees, R62):
 

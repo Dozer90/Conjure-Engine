@@ -64,7 +64,8 @@ tests/assets/                   tiny in-repo fixtures: primitives .gltf, two_mat
 tests/<module>/test_<header>.cpp   one test file per public header (section 5)
 tests/modules/sample_plugin/    shared library built by the test tree with conjure_module_entry
 tests/scripting/managed/Conjure.TestScripts/   C# scripts for scripting, bindings and integration tests
-tests/{integration,downloaded}/ conjure_integration_tests (label integration), conjure_downloaded_tests (downloaded)
+tests/{integration,downloaded}/ conjure_integration_tests (label integration), conjure_downloaded_tests (downloaded;
+                                ENGINE + LINK_ENGINE_SHARED, so no leak gate: its cases set checkMemory = false)
 tests/golden/                   conjure_golden_tests (label golden; option-gated); scenes/, reference/ (git LFS)
 tests/benchmarks/               conjure_benchmarks, include/conjure/bench/benchmark.h, thresholds.json, bench_*.cpp
 tools/                          test_assets.json, test_assets.lock, download_test_assets.py, check_style.py, ctest_check_skips.py,
@@ -588,21 +589,30 @@ scenario, one case per file (so one CTest entry each).
 | `test_ai_protocol_e2e.cpp` | `assets/commands/build_grid_sweeper.json` through `editor::headless_runner::run` (R15): a minesweeper-style grid of cell prefab instances, reveal/flag scripts, timer and win/lose state script (docs/design/17_demo_games.md 2.1); saved scene reloads with equal `world_hash`. |
 
 `tests/downloaded/` (`conjure_downloaded_tests`, label `downloaded`, every case starts with
-`CONJURE_TEST_REQUIRE(precondition::DOWNLOADED_ASSETS)`):
+`CONJURE_TEST_REQUIRE(precondition::DOWNLOADED_ASSETS)` and carries `[downloaded]` in its name; `ENGINE` +
+`LINK_ENGINE_SHARED`, `TIMEOUT 900`). The two `feature_test` files are not written yet; the import files exist. Both
+import files build their project with `stage_downloaded_asset_project` (7.2) and run it through `headless_engine` with
+`checkMemory = false`:
 
 | File | Scenario |
 |---|---|
-| `test_feature_test_scene.cpp` `[scripting]` | `samples/feature_test`, 600 frames with scripted input (W at frame 10, mouse delta at 20, gamepad A at 30): zero ERROR; every registered component type without `component_flags::INTERNAL` present at least once (D8a); every binding call counter > 0 except entries in `binding_exclusions.json`, each with a reason (D8b); `checks().all_passed()` with failed records printed (D8d); check count >= 120. |
+| `test_feature_test_scene.cpp` `[scripting]` | `samples/feature_test`, 600 frames with scripted input (W at frame 10, mouse delta at 20, gamepad A at 30): zero ERROR; every registered component type without `component_flags::INTERNAL` present at least once (D8a); every binding call counter > 0 except entries in `binding_exclusions.json`, each with a reason (D8b); `checks().all_passed()` with failed records printed (D8d); check count >= 120, not counting the informational records a run makes in place of checks it cannot make (`FieldZoo.path_lookups_not_supported` in a cooked project, `PluginProbe.sample_plugin_not_loaded` without the plugin). |
 | `test_feature_test_replay.cpp` | replay `commands/build_feature_test.json` in a headless editor session into a temp project; canonical serialisation equals the committed `feature_test.scene.json` byte-for-byte and `world_hash` matches (D9). |
-| `test_gltf_damaged_helmet.cpp` | imports DamagedHelmet: mesh count, material slots, emissive + occlusion textures bound. |
-| `test_hdri_import.cpp` | 1k HDRI -> cubemap -> irradiance + prefiltered mips: pass names and dimensions on the null device. |
+| `test_gltf_damaged_helmet.cpp` `[slow]` | Khronos `DamagedHelmet.glb` scanned and imported at startup through the glTF importer: one node, one mesh of one submesh (14556 vertices, 46356 indices), one material (`Material_MR`) whose five texture slots name the file's five textures, each resident at 2048 x 2048 with a full mip chain in the colour space of its use (base colour and emissive sRGB; metallic-roughness, occlusion and normal linear); the five textures exceed one frame's `UPLOAD_BUDGET_BYTES_PER_FRAME`, so the null device takes the seven uploads (mesh, material, five textures) over several frames; five textures are created and the texture writes equal their mip counts. |
+| `test_hdri_import.cpp` `[slow]` | 1k `kloofendal_48d_partly_cloudy_puresky` through the environment importer, whose default settings equal the `environment_bake_options` defaults: the sky (512) and prefiltered (128) cubemaps hold `ENVIRONMENT_MIP_COUNT` mips each, every texel a finite half in [0, 65504] and the sky not black; SH9 coefficients finite with positive irradiance from above; one upload on the null device in one frame (two cube textures, one write per face and mip). No pass names are checked. |
 
 ### 6.2 Golden (`tests/golden/`, `conjure_golden_tests`, label `golden`, off by default)
 
 Scenes in `tests/golden/scenes/`: `pbr_spheres`, `ibl_only`, `shadows_directional_cascades`,
 `shadows_spot_point_soft`, `ssao_only` (AO debug view), `hdr_bloom_tonemap_aces`,
 `tonemap_reinhard`, `tonemap_agx`, `sprites_2d_ortho`, `debug_draw`, `imgui_frame`,
-`ai_screenshot` (the `view.screenshot` command output with `--offscreen`). Defaults from `golden_options`;
+`ai_screenshot` (the `view.screenshot` command output with `--offscreen --software-adapter`: without the flag a
+headless editor renders on the null device and `view.screenshot` answers `NOT_AVAILABLE`). The base of the images is the
+engine's own off-screen target: a headless runtime (not the editor) rendering on a real backend with
+`rendering.offscreenWidth` x `offscreenHeight` set has `renderer_subsystem` draw its camera views into an RGBA8 target
+of that size, read back with `application::read_back_offscreen()`, and `rendering.preferSoftwareAdapter`
+(`--software-adapter`) puts the device on WARP or a CPU Vulkan driver. `golden_image::render_offscreen` and
+`render_headless` still fail with `UNSUPPORTED` until they render through that target. Defaults from `golden_options`;
 `ssao_only` and `shadows_*` use `channelTolerance = 8`, `maxMismatchFraction = 0.02`. References are
 regenerated only with `--conjure-update-golden` on the matching backend and reviewed as PR images. That
 review is the guard against a small missing or wrong object, which the limits accept (D11): up to 0.5 %
@@ -682,32 +692,59 @@ measured design figure (`tests/benchmarks/README.md`).
 
 ### 7.2 The `feature_test` sample (`samples/feature_test/`)
 
-Layout: `project.json`, `commands/build_feature_test.json` (source, D9), `scenes/feature_test.scene.json`
-(generated), `scenes/sub_scene.scene.json`, `prefabs/{crate,coin,particle,sprite_cell}.prefab.json`,
-`scripts/FeatureTest.csproj` + `*.cs`, `assets/` (in-repo primitives, `sprites.png`, `ambient.wav`,
-`beep.wav`; downloaded: Khronos `DamagedHelmet`, `MetalRoughSpheres`, `TextureCoordinateTest`,
-polyhaven 1k `kloofendal_48d_partly_cloudy_puresky.hdr`). The project lists `sample_plugin` in its
-modules so a module-provided component is exercised. Every script reports checks through
-`Conjure.Diagnostics.Check`. Entity names are exact; component names follow areas A/B/E/G.
+Layout (committed in the scaffold):
+
+- `project.json`: assets root `assets`, startup scene `scenes/feature_test.scene.json`, scripting on with
+  `managed/Game.dll`, the audio groups `Music` and `Effects`, six layers (`LayerA` and `LayerB` ignore each other in
+  `extensions.physics_layers`), `modules.search_paths` `["modules"]` and an empty `modules.required`;
+- `CMakeLists.txt`: builds `Game.dll` from the scripts (`conjure_managed_feature_test_scripts`, `samples/CMakeLists.txt`
+  lists the sample);
+- `scripts/`: `Game.csproj`, a byte copy of the template `managed/Conjure.Templates/Game/Game.csproj` (not a
+  `FeatureTest.csproj`), and the `*.cs` files;
+- `assets/`, in-repo, each file with its `.meta`: `models/primitives.gltf` (Cube, Sphere, Capsule, Plane, Wedge,
+  Terrain), `textures/sprites.jxl` and `textures/texcoord_test.jxl`, `audio/beep.ogg` and `audio/ambient.ogg` (no
+  `.png` or `.wav`), and `materials/*.cmat` (`ground`, `helmet_override` and the 25 `sphere_m<m>_r<r>`);
+- `downloaded_assets.json`: the downloaded assets, Khronos `DamagedHelmet.glb` and Poly Haven's 1k
+  `kloofendal_48d_partly_cloudy_puresky.hdr` only, placed under `assets/downloaded/` when staged, with their metas in
+  `downloaded_meta/`.
+
+Not committed yet: `commands/build_feature_test.json` (source, D9), `scenes/feature_test.scene.json` (generated),
+`scenes/sub_scene.scene.json` and `prefabs/{crate,coin,particle,sprite_cell}.prefab.json`.
+
+The sample is never opened in place: opening a project writes `.meta` sidecars, `.conjure/` and `scripts/obj/` into
+it. Tests and editor sessions stage a copy with `conjure::testing::stage_sample_project`
+(`tests/support/engine/include/conjure/testing/sample_project.h`), which leaves out `.conjure/`, `bin/`, `obj/` and
+the top-level `commands/` and adds the downloaded assets, the built `Game.dll` (into `managed/`) and the built
+`sample_plugin` (into `modules/sample_plugin/`). The engine finds `sample_plugin` through `modules.search_paths`; it is
+not in `modules.required`, so a boot that stages no plugin still starts and `PluginProbe` records the
+informational `PluginProbe.sample_plugin_not_loaded` instead of its checks.
+
+Every script reports checks through `Conjure.Diagnostics.Check` (the helper `FeatureCheck`: one check per name, at a
+fixed frame of the script's own update count). The reporting scripts derive from `FeatureScript`, which keeps that
+count in a serialised field, and keep every value a later update reads (progress flags, the entities they made) in
+serialised fields as well, so a hot reload or a play-mode snapshot restore keeps the spawned entities and the progress
+and no check is reported twice (`CoinSpawner`, `ParticleSpawner`, `Churner`, `LifecycleProbe`). Entity names are
+exact; component names follow areas A/B/E/G.
 
 | Group | Entity | Components | Script (API areas and checks) |
 |---|---|---|---|
-| Cameras | `MainCamera` | name, tag `MainCamera`, transform, camera (perspective 60 deg), audio_listener, post_process (ACES, bloom, fixed exposure, SSAO on) | `CameraOrbit`: Input keyboard/mouse/gamepad, Transform get/set, `Time.DeltaTime` |
-| | `OrthoCamera2D` | transform, camera (orthographic, layer mask `UI2D`), disabled | `CameraToggle`: enable/disable, `Entity.Find` |
+| Cameras | `MainCamera` | name, tag `MainCamera`, transform, camera (perspective 60 deg), audio_listener, post_process (ACES, bloom, fixed exposure, SSAO on) | `CameraOrbit`: Input keyboard/mouse/gamepad, Transform get/set, `Time.DeltaTime`; `CameraToggle`: finds `OrthoCamera2D` by name and enables / disables it (it sits here because a disabled entity's script never updates) |
+| | `OrthoCamera2D` | transform, camera (orthographic, layer mask `UI2D`), disabled | - (toggled by `CameraToggle` on `MainCamera`) |
 | Lights | `Sun`; `PointLight_Shadowed`, `PointLight_Plain`, `SpotLight_Soft`, `SpotLight_Hard`; `Sky` | directional_light (4 cascades, soft PCF); point_light / spot_light with shadow settings; sky_light (HDRI IBL asset ref) | `DayCycle` on `Sun`: native component field get/set |
-| Geometry | `Helmet`; `SphereGrid` + 25 `Sphere_<m>_<r>`; `TexCoordTest`; `DeepChain_0..7` | mesh_renderer (DamagedHelmet) + material override; hierarchy + metal/rough material sweep; mesh_renderer; hierarchy depth 8 | `Spinner`; `ChainWiggle`: Parent/Children, local vs world, reparent |
+| Geometry | `Helmet`; `SphereGrid` + 25 `Sphere_<m>_<r>`; `TexCoordTest`; `DeepChain_0..7` | mesh_renderer (DamagedHelmet) + material override (`helmet_override.cmat`); hierarchy + metal/rough sweep: the in-repo `Sphere` of `primitives.gltf` with the 25 committed `sphere_m<m>_r<r>.cmat` (metallic m/4, roughness r/4; not Khronos `MetalRoughSpheres`); mesh_renderer textured with the in-repo `texcoord_test.jxl` (not `TextureCoordinateTest.glb`); hierarchy depth 8 | `Spinner`; `ChainWiggle`: Parent/Children, local vs world, reparent |
 | Physics | `Ground`; `Stack_0..9`; `BouncySphere`, `Capsule`, `ConvexProp`, `Terrain` | rigid_body static + box_collider + physics_material; dynamic box_collider + mesh_renderer; dynamic sphere / capsule / convex colliders, static mesh_collider | `ForceApplier` on `BouncySphere`: force, impulse, velocity |
-| | `KinematicPlatform`; `Player`; `Raycaster` | rigid_body kinematic + box_collider; character_controller + capsule_collider + mesh_renderer + audio_source; transform | `PlatformMover`: kinematic move; `PlayerController`: input, move, jump, ground raycast, `OnCollisionEnter` plays `beep.wav`; `RaycastProbe`: raycast, sphere cast, overlap box, layer masks |
+| | `KinematicPlatform`; `Player`; `Raycaster` | rigid_body kinematic + box_collider; character_controller + capsule_collider + mesh_renderer + audio_source; transform | `PlatformMover`: kinematic move; `PlayerController`: input, move, jump, ground raycast, `OnCollisionEnter` plays `beep.ogg`; `RaycastProbe`: raycast, sphere cast, overlap box, layer masks |
 | | `TriggerVolume`; `LayerA_Body`, `LayerB_Body`, `LayerC_Body` | box_collider (trigger); rigid_body + sphere_collider, layers with A-B filtered | `TriggerLogger`: `OnTriggerEnter/Exit`; `LayerAsserter`: collision events, layer API |
 | Audio | `MusicLoop`; `OneShotEmitter` | audio_source (loop, 3D, group `Music`); audio_source (one-shot) | `AudioParams`: volume, pitch, group gain, pause/resume; `OneShotTrigger`: Play/Stop/IsPlaying, timers |
-| 2D | `SpriteGridRoot`; `AnimatedSprite` | transform, layer `UI2D`; sprite_renderer + sprite_animation | `SpriteGridSpawner`: spawns 500 `sprite_cell` prefabs; `SpriteFlipper`: sprite API, frame index |
-| Prefabs | `CoinSpawner`; `NestedPrefabInstance` | transform; prefab_instance (crate nested in coin) | `CoinSpawner`: spawn 50 `coin`, parent, override field, destroy after 2 s, `IsValid` |
-| Stress | `ParticleRoot`; `Churner` | transform | `ParticleSpawner`: 1,000 `particle` prefabs + `DodSpanMover`: `Span<TransformData>` moves all per frame; `Churner`: spawn 100 + destroy 100 entities per frame |
+| 2D | `SpriteGridRoot`; `AnimatedSprite` | transform, layer `UI2D`; sprite_renderer showing `sprites.jxl` (a sheet of 4 x 4 frames; there is no sprite_animation component) | `SpriteGridSpawner`: spawns 500 `sprite_cell` prefabs; `SpriteFlipper`: animates the sheet itself by writing the sprite's `UvRect`, and mirrors it |
+| Prefabs | `CoinSpawner`; `NestedPrefabInstance` | transform; prefab_instance (crate nested in coin) | `CoinSpawner`: spawn 50 `coin`, parent, override field, duplicate, destroy after 2 s, `IsValid` |
+| Stress | `ParticleRoot`; `Churner` | transform | `ParticleSpawner`: 1,000 `particle` prefabs, each given the sample's own component `ParticleMotion` + `DodSpanMover`: one `ComponentQuery` over `LocalTransform` and `ParticleMotion` moves all per frame through spans; `Churner`: 300 entities created and 300 destroyed per frame (100 each through create, create-many and spawn) |
 | Module | `PluginUser` | plugin_counter (from `sample_plugin`) | `PluginProbe`: reads the module component through generic `GetComponent` |
-| Scripting | `FieldZoo` | script | `FieldZoo`: every serialised field type (bool, int, float, string, Vector2/3/4, Quaternion, Color, Entity, AssetRef<T>, enum, List<T>) round-trip |
-| | `LifecycleProbe`; `ComponentAccessor`; `QueryUser` | script; transform; transform | `LifecycleProbe`: OnCreate/OnEnable/OnStart/OnUpdate/OnFixedUpdate/OnLateUpdate/OnDisable/OnDestroy order; `ComponentApi`: Has/Get/Add/Remove native and script components; `QueryApi`: `World.Query<Transform, Tag>()`, count by tag, find by name |
-| | `SceneLoader`; `Logger`; `TimeProbe` | script | `SceneLoader`: additive load/unload of `sub_scene`, async load, `IsLoaded`; `LogProbe`: Trace/Debug/Info/Warn; `TimeProbe`: DeltaTime, FixedDeltaTime, FrameCount, Elapsed, TimeScale |
-| | `EventBus`; `DebugDrawer`; `HotReloadProbe`; `ChecklistReporter` | script; transform; script; script | `EventBus`: custom events send/receive; `DebugDrawProbe`: DrawLine/Box/Sphere/Text; `HotReloadProbe`: `[Serialized]` counter used by `test_hot_reload`; `FeatureChecklist`: reports `feature_test.complete` on frame 600 |
+| Scripting | `FieldZoo` | script | `FieldZoo`: every serialised field type (bool, int, float, string, Vector2/3/4, Quaternion, Color, Entity, AssetRef<T>, enum, List<T>) round-trip; the asset entries on its two texture references (`texcoord_test.jxl`, `sprites.jxl`), where a cooked or exported run, which has no path table, records the informational `FieldZoo.path_lookups_not_supported` in place of `FieldZoo.find` and `FieldZoo.path_of` |
+| | `LifecycleProbe`; `ComponentAccessor`; `QueryUser` | script; transform; transform | `LifecycleProbe`: OnCreate/OnEnable/OnStart/OnUpdate/OnFixedUpdate/OnLateUpdate/OnDisable/OnDestroy order; `ComponentApi`: Has/Get/Add/Remove native and script components; `QueryApi`: `ComponentQuery.Begin<Tag>()` to count by tag, plus the finders by name, tag, layer and guid |
+| | `SceneLoader`; `Logger`; `TimeProbe` | script | `SceneLoader`: additive load/unload of `sub_scene`, async load, `IsLoaded`; `LogProbe`: Trace/Debug/Info/Warn; `TimeProbe`: DeltaTime, FixedDeltaTime, TimeScale, CurrentPhase, `FrameIndex`, `Seconds`, `UnscaledSeconds`, `FixedStepIndex`, the latest frame stats |
+| | `InputProbe`; `RenderingProbe` | script; script | `InputProbe`: every `Input.Inject` entry read back through the next frame's snapshot, cursor mode, clipboard, gamepad name; `RenderingProbe`: MSAA/FXAA round trip, resolved render settings of `MainCamera`'s view and of the scene level |
+| | `DebugDrawer`; `HotReloadProbe`; `ChecklistReporter` | transform; script; script | `DebugDrawProbe`: DrawLine/Box/Sphere/Text; `HotReloadProbe`: `[Serialized]` counter used by `test_hot_reload`; `FeatureChecklist`: reports the informational `feature_test.complete` and `feature_test.call_counts` (every native entry not called so far) on frame 600 |
 | Misc | `DisabledEntity`; `TaggedOnly` | transform + mesh_renderer, disabled; name, tag `Pickup`, layer `Gameplay` | `MustNotRun`: reports failure if ever updated |
 
 Binding call counters: the `bindings` module keeps a `uint32_t` per function id, incremented in the
@@ -715,46 +752,59 @@ native thunk when `!CONJURE_DISTRIBUTION`; `bindings::call_counters()` returns t
 `tests/binding_exclusions.json` (authored, not downloaded; schema in `15_bindings.md` 10, R62) lists functions
 reachable only on error paths, each with a one-line reason.
 
-### 7.3 CI (`.github/workflows/ci.yml`: push to `main` and pull requests; `fail-fast: false`, 60 min)
+### 7.3 CI (`.github/workflows/ci.yml`: push to `main` and pull requests; `fail-fast: false`, 120 min)
+
+Every job runs on one of the owner's two self-hosted runners, which share one PC: GitHub-hosted runners are not
+available to the account. The Windows runner has the labels `self-hosted, Windows, X64`; the Linux runner,
+`self-hosted, Linux, X64`, is Ubuntu 26.04 in WSL with 15 GB of memory, runs every step in bash, installs no package
+(its user has no sudo) and builds and tests 12 jobs wide (`CMAKE_BUILD_PARALLEL_LEVEL`, `ctest -j 12`). Each runner
+runs its jobs one after another from a clean checkout, hence the 120-minute timeouts. There is no macOS leg: it was
+removed (commit 2189d97) until a macOS runner exists.
 
 | Job | Runner | Preset | Notes |
 |---|---|---|---|
-| `windows-msvc-debug` | windows-latest | `windows-msvc-debug` | full unit + integration incl. `[scripting]`; .NET 8 via `actions/setup-dotnet@v4` |
-| `windows-msvc-dev` | windows-latest | `windows-msvc-dev` | Development config; plus `conjure_editor --export` of `feature_test` and `conjure_runtime --headless --frames 120` on the result |
-| `linux-gcc-debug` | ubuntu-24.04 | `linux-gcc-debug` | apt: `ninja-build xorg-dev libwayland-dev libxkbcommon-dev libasound2-dev libvulkan-dev` |
-| `linux-clang-sanitize` | ubuntu-24.04 | `linux-clang-sanitize` + `-DCONJURE_WITH_SCRIPTING=OFF` (D13) | `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1`, `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`; no suppression files (none are needed) |
-| `macos-debug` | macos-14 | `macos-debug` | Vulkan backend compiles against Vulkan-Headers; MoltenVK not needed for null tests |
-| `style-and-headers` | ubuntu-24.04 | - | `python tools/check_style.py` (tabs, > 120 cols, missing `#pragma once`, file naming, `enum` without `class` outside `_flags`, third-party includes in public headers, test-mirrors-header), `cmake --build --target conjure_header_check`, then as the last step, run after a failed step too, `dotnet format --verify-no-changes` on `Conjure.Managed`, `Conjure.Bootstrap` and `Conjure.TestScripts` with the SDK `actions/setup-dotnet` installed, selected through a `global.json` (blocking; C++ has no formatter step, D17) |
+| `windows-msvc-debug` (`build-test`) | Windows | `windows-msvc-debug` | full unit + integration incl. `[scripting]`; the configure must report scripting on |
+| `windows-msvc-dev` (`build-test`) | Windows | `windows-msvc-dev` | Development config; plus the export smoke: `conjure_editor --headless --trust-project --export` of a copy of `tests/assets/projects/minimal` and `conjure_runtime --headless --frames 120` on the result |
+| `linux-gcc-debug` (`build-test-linux`) | Linux | `linux-gcc-debug` | the configure must report scripting on; compilers, CMake, Ninja, git-lfs and the libraries are on the machine (no apt step) |
+| `linux-clang-sanitize` (`build-test-linux`) | Linux | `linux-clang-sanitize` + `-DCONJURE_WITH_SCRIPTING=OFF` through the leg's `configure-args` (D13) | `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1`, `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`; no suppression files; `VK_DRIVER_FILES` names Mesa's lavapipe alone (the workaround for a leak in that driver) |
+| `style-and-headers` | Windows | - | Set up MSVC, `python tools/check_style.py --tests-mirror-headers`, the Distribution path check tests, `tools/check_exports.py` and its self-test, the tool self-tests, the documentation checks (`check_docs.py`, the documentation tools' self-tests, `regenerate_docs.py --check`, `mkdocs build --strict`), `cmake --build --preset windows-msvc-debug --target conjure_header_check`, then as the last step, run after a failed step too, `dotnet format --verify-no-changes` on `Conjure.Managed`, `Conjure.Bootstrap` and `Conjure.TestScripts` with the SDK the repository's `global.json` selects (blocking; C++ has no formatter step, D17) |
 
-Common steps: `actions/checkout@v4` (`lfs: true`), `actions/setup-dotnet@v4` (8.0.x), `actions/cache`
-on `build/<preset>/_deps` keyed by the hash of `third_party/CMakeLists.txt`, cache on
-`tests/.downloaded` keyed by the hash of `tools/test_assets.json`, `python tools/download_test_assets.py`
-(hashes verified against the committed `tools/test_assets.lock`), configure, build,
-`ctest --preset <preset> --output-junit junit.xml` followed by
-`ctest --test-dir build/<preset> -L "downloaded|process" --no-tests=error --output-junit junit_labels.xml`
-(the preset's filter excludes those labels, so the label run goes through `--test-dir`; a label that matches
-nothing fails the step), `python tools/ctest_check_skips.py` over both reports with
-`CONJURE_TEST_ALLOWED_SKIPS=golden` and the leg's `--allow-tag` list (D12), upload `junit.xml`,
-`junit_labels.xml` and `build/<preset>/test_output` on failure. Both workflows run with
+Steps of `build-test` and `build-test-linux`, the same in the same order: `actions/checkout` (`lfs: true`),
+`actions/setup-dotnet` with `dotnet-version: "10.0.x"` (installed into the runner's tool cache), `actions/setup-python`
+(3.12), Set up MSVC (Windows only), `actions/cache` on `build/<preset>/_deps` keyed by the leg, the repository and the
+hash of `third_party/CMakeLists.txt` and `third_party/*.cmake`, a cache on `tests/.downloaded` and
+`tests/.assets_ready` keyed by the hash of `tools/test_assets.json` and `tools/test_assets.lock`,
+`python tools/download_test_assets.py --locked` (hashes verified against the committed lock), configure (a leg that
+requires scripting fails when the configure turned it off), build, `ctest --preset <preset> --output-junit junit.xml`,
+then `ctest --test-dir build/<preset> -L "downloaded|process" --no-tests=error --output-junit junit_labels.xml` (the
+preset's filter excludes those labels, so the label run goes through `--test-dir`; a label that matches nothing fails
+the step), then on Windows the widget kit goldens (`-L kit_visual --no-tests=error`, `junit_kit_golden.xml`), then
+`python tools/ctest_check_skips.py` over every report with `CONJURE_TEST_ALLOWED_SKIPS=golden` and the leg's
+`--allow-tag` list (D12: `window`, `downloaded` and `audio_device` everywhere, `gpu` on Linux), the export smoke
+(Development leg), and the upload of the reports and `build/<preset>/test_output` on failure. Both workflows run with
 `permissions: contents: read`; `ci.yml` cancels a superseded run for pull requests only.
 
 `.github/workflows/nightly.yml` (cron 03:00 UTC + manual):
 
 | Job | Purpose |
 |---|---|
-| `full-matrix-nightly` | all five build jobs with `*-nightly` test presets (adds `slow`, scripting hot reload on all three OSes) |
-| `linux-clang-tsan` | `CONJURE_ENABLE_TSAN=ON`, scripting off; labels `core`, `ecs`, `scene`, `engine`, `integration`; `TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1`, no suppression files |
-| `distribution-export` | `windows-msvc-dist` and `linux-gcc-dist`: `ctest -L "process|runtime" --no-tests=error` on the Distribution tree, export `feature_test`, run the exported runtime 300 frames headless, assert exit 0 and no editor symbols in the binary; then the whole unit suite in Distribution (D16): `ctest --preset <dist-preset> --output-junit junit_dist.xml` and `ctest_check_skips.py` with `--allow-tag window`, `audio_device` and `downloaded` (plus `gpu` on Linux), `junit_dist.xml` and `test_output` uploaded on failure |
-| `golden-d3d12-warp` | windows-latest, `CONJURE_TEST_GOLDEN_IMAGES=ON`, `ctest --test-dir build/windows-msvc-dev -L golden --no-tests=error` (red with "No tests were found" until `tests/golden` registers its cases, never green with zero comparisons), upload `test_output` on failure (the gate) |
-| `golden-vulkan-lavapipe` | ubuntu-24.04, apt `mesa-vulkan-drivers`, `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`, the same `ctest -L golden --no-tests=error`; `continue-on-error: true` until two weeks stable |
-| `benchmarks-ci-class` | windows-latest + ubuntu-24.04, Development, `conjure_benchmarks --class ci --enforce --out bench.json`; the job fails on a breach; results appended to the job summary and uploaded as the `bench-<os>` artefact (the workflow has read permissions only, no history branch is written) |
+| `full-matrix-nightly` (Windows), `full-matrix-nightly-linux` | the four build legs of `ci.yml` (no macOS): `windows-msvc-debug` and `linux-gcc-debug` with their `*-nightly` test presets, `windows-msvc-dev` and `linux-clang-sanitize` (scripting off through `configure-args`) with the same filter through `ctest --test-dir ... -LE "benchmark|kit_visual"`; the `slow` (scripting hot reload included), `process` and `downloaded` cases run, and only `[window]` and `[audio_device]` (plus `[gpu]` on Linux) may skip |
+| `linux-clang-tsan` | Linux; the `linux-clang-tsan` presets: `CONJURE_ENABLE_TSAN=ON`, scripting off, labels `core`, `ecs`, `scene`, `engine`, `integration`; `TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1`, no suppression files |
+| `distribution-export` (Windows), `distribution-export-linux` | `windows-msvc-dist` + `windows-msvc-dev`, `linux-gcc-dist` + `linux-gcc-dev`: `runtime.distribution_symbols` and `runtime.distribution_paths` must be registered, then `ctest -L "process|runtime" --no-tests=error` on the Distribution tree; the Development editor exports a copy of `tests/assets/projects/scripted` with `--distribution`, the export must hold the notices, the three managed assemblies (and `vcruntime140.dll` on Windows), and the exported runtime runs 300 frames headless with scripting, must log its `ExportProbe` line and carries no editor symbols; the managed assemblies are checked for build paths; then the whole unit suite in Distribution (D16): `ctest --preset <dist-preset> --output-junit junit_dist.xml` and `ctest_check_skips.py` with `--allow-tag window`, `audio_device` and `downloaded` (plus `gpu` on Linux), the reports and `test_output` uploaded on failure |
+| `golden-d3d12-warp` | Windows, `windows-msvc-dev` with `CONJURE_TEST_GOLDEN_IMAGES=ON`, `ctest --test-dir build/windows-msvc-dev -L golden --no-tests=error` (red with "No tests were found" until `tests/golden` registers its cases, never green with zero comparisons), upload `test_output` on failure (the gate) |
+| `golden-vulkan-lavapipe` | Linux, `linux-gcc-dev` with `CONJURE_TEST_GOLDEN_IMAGES=ON` (`mesa-vulkan-drivers` is installed on the runner), `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json`, the same `ctest -L golden --no-tests=error`; `continue-on-error: true` until two weeks stable, the only nightly job that may fail without failing the run |
+| `benchmarks-ci-class` (Windows), `benchmarks-linux` | `windows-msvc-dev` and `linux-gcc-dev`: `conjure_benchmarks --class ci --enforce --out build/bench-<name>.json`; the job fails on a breach or a `SKIPPED` row; results appended to the job summary and uploaded as the `bench-windows` / `bench-linux` artefact (the workflow has read permissions only, no history branch is written) |
+
+Every nightly job runs on the runners of `ci.yml` with a 120-minute timeout and installs .NET with
+`dotnet-version: "10.0.x"` where it builds managed code; `CONJURE_TEST_ALLOWED_SKIPS` is empty.
 
 ### 7.4 Definition of done for a module
 
 1. Public headers compile alone (`conjure_header_check`) and contain no third-party includes;
    `engine/src/<module>/README.md` exists: purpose, main types, threading model, how to test.
 2. `tests/<module>/` contains every file in 5.2 for the module; every public type has the universal
-   four; every `result` error code has a test; all cases pass on all six PR jobs.
+   four; every `result` error code has a test; all cases pass on the four build-and-test legs of `ci.yml`
+   (the fifth PR job, `style-and-headers`, runs no test cases; there is no macOS leg).
 3. If the module has backends, a `null` backend with a stats recorder exists and is what tests use;
    the real backend is tagged `[window]` / `[gpu]` and runs locally.
 4. Every test leaves `memory_guard` clean and logs no unallowed ERROR.
@@ -764,8 +814,12 @@ nothing fails the step), `python tools/ctest_check_skips.py` over both reports w
 6. New component type -> entity in `feature_test` (D8a); new binding -> script call in `feature_test`
    (D8b); new editor command -> `tests/editor/data/commands/<name>.json` (D8c); new feature -> a
    `Conjure.Diagnostics.Check` (D8d). `test_feature_test_scene` and `test_feature_test_replay` pass.
-7. The public API wiki and handbook pages for the change are written or updated and `docs.check` passes
-   (`16_documentation.md` section 5).
+7. The docs lane writes and updates the wiki and handbook pages (`AGENTS.md` section 6). The change lists
+   DOCS OWED (each page and the change it needs) in its report and commit body, and makes only the docs edits
+   that `docs.check`, `docs.generated_up_to_date` and the strict site build need: a new public header named by
+   include path in `docs/api/<module>/`, a new module's handbook stub, the `mkdocs.yml` navigation entries of
+   that stub and of the new module's wiki pages, and the output of `python tools/docs.py regenerate` after a
+   public header changed (generated text only, never authored prose). `docs.check` passes.
 8. If the module adds a system, `test_determinism` still passes with 0, 2 and 8 threads; if it
    participates in the frame loop, at least one `tests/integration` case exercises it.
 9. Zero warnings under the project warning set, `check_style.py` clean, `dotnet format --verify-no-changes`
@@ -804,13 +858,19 @@ adds a component, binding or command updates it in the same PR.
 - Fixture construction failure (project missing, backend creation error) is a `REQUIRE` failure
   with the `core::error` message, never a crash.
 - Unmet precondition: exit 77 (3.2); CI fails on unlisted skips. Missing in-repo asset: failure.
-  Missing downloaded asset inside `conjure_downloaded_tests`: skip 77 with the download command in
-  the message; CI's allowlist does not include `downloaded`, so it is red there.
+  Missing downloaded set inside `conjure_downloaded_tests` (no `tests/.downloaded/` or no stamp
+  `tests/.assets_ready`): skip 77 through `CONJURE_TEST_REQUIRE(precondition::DOWNLOADED_ASSETS)`. Pull-request CI
+  allows a `[downloaded]` skip by its tag (D12); the nightly full-matrix and TSan jobs do not, so it is red there.
+  With the stamp present but a file missing, the case does not skip: it fails at
+  `CONJURE_REQUIRE_OK(stage_downloaded_asset_project(...))`, whose `NOT_FOUND` names the file and
+  `python tools/download_test_assets.py`.
 - Golden mismatch or missing reference outside update mode: failure with `actual.png` / `diff.png`.
   Benchmark over threshold under `--enforce` or missing threshold entry: table printed, exit 1.
 - Unallowed ERROR log or live-allocation delta: failure at fixture destruction naming the first
   offending entry or the delta. A crash takes down exactly one CTest entry (D1).
-- Timeouts: 120 s per case by default, 300 s for integration and downloaded, 600 s for golden.
+- Timeouts: 120 s per case by default; 600 s for `conjure_integration_tests` and 300 s for
+  `conjure_integration_plugin_tests`; 900 s for `conjure_downloaded_tests` (`TIMEOUT 900`, room for the
+  `feature_test` scenarios, 600 Debug frames with the real CLR); 600 s for golden.
 
 ### 8.4 Headless / null behaviour required of the engine
 

@@ -28,7 +28,7 @@ generated or downloaded and therefore never committed.
 | `editor/` | the `conjure_editor` executable: `src/main.cpp` over `conjure::shared` ([Editor module](../editor/editor.md)); `resources/` the Windows icon resource and its generated `.ico` |
 | `runtime/` | the `conjure_runtime` executable: `src/main.cpp` over `conjure::shared` ([Runtime](../engine/runtime.md)); `cmake/` holds `ConjureMsvcRuntime.cmake` (which Visual C++ redistributable folder a Distribution build ships) and its probe |
 | `managed/` | the C# SDK (`Conjure.Managed`), the test scripts and the project templates built with `dotnet` |
-| `samples/` | sample projects, first `feature_test` (skipped until `feature_test/CMakeLists.txt` exists) |
+| `samples/` | sample projects: `feature_test`, a project of data and C# scripts that tests stage into a scratch folder and never open in place (`samples/feature_test/README.md`); `CMakeLists.txt` lists the samples, and a listed one without its `CMakeLists.txt` stops the configure |
 | `tests/` | the test support library, one test directory per module, the style check registration |
 | `tools/` | Python scripts: build driver, style, export, documentation, Distribution-symbol and CI-skip checks, asset download, the native API and icon generators; `tests/` holds the self-tests of the documentation checker, the icon generator and the other tools ([Tools](#4-tools)) |
 | `docs/` | Create with Conjure (the API documentation), Learn the Source, style reference, and generated protocol data |
@@ -118,9 +118,9 @@ has its own `README.md` with the same four sections as a module README.
 
 ```
 tests/CMakeLists.txt                   adds support/, benchmarks/ with CONJURE_BUILD_BENCHMARKS, then one directory per
-                                       module (CONJURE_TEST_MODULES), integration/ and third_party/; a listed
-                                       directory without its CMakeLists.txt stops the configure. Registers the Python
-                                       CTest entries: style.check and docs.check, the tools' self-tests and
+                                       module (CONJURE_TEST_MODULES), integration/, downloaded/ and third_party/; a
+                                       listed directory without its CMakeLists.txt stops the configure. Registers the
+                                       Python CTest entries: style.check and docs.check, the tools' self-tests and
                                        brand.icons_up_to_date (section 4)
 tests/support/                         conjure_test_support (and conjure_test_support_shared, the same sources against
                                        conjure::shared): include/conjure/testing/*.h, src/*.cpp, src/test_main.cpp,
@@ -130,6 +130,8 @@ tests/<module>/                        conjure_<module>_tests: test_<header>.cpp
 tests/core/<area>/                     conjure_core_<area>_tests, mirroring engine/src/core/<area>
 tests/modules/fixtures/<name>/         one fixture plugin per directory (module.json and a .cpp), built with
                                        conjure_add_game_module() into build/<preset>/test_modules/<name>/
+tests/downloaded/                      conjure_downloaded_tests (label downloaded): test_gltf_damaged_helmet.cpp and
+                                       test_hdri_import.cpp over the assets in tests/.downloaded/
 tests/third_party/                     configure probes of the third-party pin checks and of jxl.cmake
                                        (third_party.jxl_*): no executable, no download
 tests/editor/                          conjure_editor_tests: the editor_core headers at the top level and in
@@ -157,7 +159,9 @@ Conventions worth knowing when looking for something:
 - `tests/assets/` is both the `assets` module unit-test directory and the in-repo fixture root: `projects/`, `scenes/` and `prefabs/` hold the read-only fixtures
   `conjure::testing::repo_asset()` resolves through `CONJURE_TEST_REPO_ASSET_ROOT` (`tests/assets/README.md`
   lists each).
-- `tests/.downloaded/` is created by `tools/download_test_assets.py` and ignored (section 6). The following directories do not exist yet: `tests/downloaded/`, `tests/golden/`, `tests/sanitizers/`.
+- `tests/.downloaded/` is created by `tools/download_test_assets.py` and ignored (section 6); `tests/downloaded/` holds
+  the tests that read it ([Downloaded-asset tests](../development/testing-and-benchmarks.md#downloaded-asset-tests)).
+  The following directories do not exist yet: `tests/golden/`, `tests/sanitizers/`.
 
 <a id="4-tools"></a>
 

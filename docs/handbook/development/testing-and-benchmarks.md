@@ -67,7 +67,8 @@ registration, used for helper programs such as `conjure_support_child`. `tests/C
 Every module test directory guards itself the same way, so disabling a subsystem disables its tests. Every module
 directory is in the tree; `tests/integration/` adds cross-module scenarios
 (`conjure_integration_tests`, plus `conjure_integration_plugin_tests` with `LINK_ENGINE_SHARED` for the sample plugin
-scenario), `tests/runtime/` the process tests of the runtime, `tests/third_party/` the probes of the third-party pins
+scenario), `tests/downloaded/` the scenarios over downloaded assets ([Downloaded-asset tests](#downloaded-asset-tests)),
+`tests/runtime/` the process tests of the runtime, `tests/third_party/` the probes of the third-party pins
 (section 10), and `tests/benchmarks/` the benchmark harness (section 11).
 
 `LINK_ENGINE_SHARED` (used by `tests/modules/`) links the umbrella `conjure::shared` and
@@ -141,11 +142,12 @@ also takes ImGui's include directories and definitions, never its code, for `sof
 
 | Header | Provides | Use it for |
 |---|---|---|
-| `conjure/testing/headless_engine.h` | `headless_engine_options` (`workerCount`, `fixedDeltaSeconds`, `enableRenderer`, `enablePhysics`, `enableAudio`, `enableScripting`, `useNullScriptHost`, `allowErrors`, `checkMemory`, `project`, `gameAssembly`, `registerSystems`), `headless_engine`: `load_scene`, `load_scene_json`, `step_frames`, `step_seconds`, `application()`, `context()`, `world()`, `scenes()`, `active_scene()`, `window()`, `input()`, `rhi_stats()`, `audio_stats()`, `checks()`, `logs()`, `frame_index()`, `fixed_update_count()`, `world_hash()`, `find_entity()` | a whole `engine::application` on the null window, device and audio backend with `log_capture` and `memory_guard` built in; `workerCount` 0 runs the jobs inline; a one-time warm-up process absorbs the process-wide first-use allocations |
+| `conjure/testing/headless_engine.h` | `headless_engine_options` (`jobThreadCount`, `fixedDeltaSeconds`, `enableRenderer`, `enablePhysics`, `enableAudio`, `enableScripting`, `useNullScriptHost`, `allowErrors`, `checkMemory`, `projectDirectory`, `gameAssembly`, `registerSystems`, `addSubsystems`), `headless_engine`: `load_scene`, `load_scene_json`, `step_frames`, `step_seconds`, `application()`, `context()`, `world()`, `scenes()`, `active_scene()`, `window()`, `input()`, `rhi_stats()`, `audio_stats()`, `checks()`, `logs()`, `frame_index()`, `fixed_update_count()`, `world_hash()`, `find_entity()` | a whole `engine::application` on the null window, device and audio backend with `log_capture` and `memory_guard` built in; `jobThreadCount` 0 runs the jobs inline; a one-time warm-up process absorbs the process-wide first-use allocations |
 | `conjure/testing/input_script.h` | `input_script`: `key`, `tap_key`, `text`, `mouse_move`, `mouse_button`, `mouse_scroll`, `gamepad_*`, `push`, `events_for(frame)`, `close_frames_before`, `late_event_count` | scripted input replayed into the null window frame by frame; frames are absolute (schedule at `frame_index() + n` after stepping) and an event scheduled for a frame that already ran fails the case at the next `step_frames` |
 | `conjure/testing/world_builder.h` | `spawn_many`, `spawn_hierarchy(scene, hierarchy_shape)`, `hierarchy_entity_count`, `spawn_box_body`, `spawn_script_entity`, `mark_dirty_fraction` | populating a world or scene with 10,000 entities in one call |
 | `conjure/testing/protocol_client.h` | `protocol_channel`, `scripted_protocol_channel`, `protocol_client`: `send(command, args)`, `send_raw`, `receive`, `events()`, `response_ok`, `error_code_of` | driving the editor protocol from a test without sockets |
-| `conjure/testing/golden_image.h` | `golden_options`, `golden_result`, `golden_image::render_headless`, `compare`, `compare_images`, `make_diff`, `reference_path`, `output_directory` | the golden-image scenarios behind `CONJURE_TEST_GOLDEN_IMAGES` (`render_offscreen` waits for off-screen rendering); the default limits let up to 0.5 % of the pixels be wholly wrong (a 33x33 block at 640x360), so review the reference images of a PR, which is the guard against a small missing object |
+| `conjure/testing/sample_project.h` | `sample_stage_options`, `stage_sample_project`, `downloaded_asset_project_options`, `stage_downloaded_asset_project`, the constants `SAMPLE_DOWNLOADED_ASSETS_FILE`, `SAMPLE_PLUGIN_FOLDER`, `SAMPLE_MANAGED_FOLDER` and `DOWNLOADED_PROJECT_ASSETS_ROOT` | copying a sample, or the smallest project one downloaded asset imports in, into a scratch folder before a test opens it ([Staging a sample project](#staging-a-sample-project)) |
+| `conjure/testing/golden_image.h` | `golden_options`, `golden_result`, `golden_image::render_headless`, `compare`, `compare_images`, `make_diff`, `reference_path`, `output_directory` | the golden-image scenarios behind `CONJURE_TEST_GOLDEN_IMAGES` (`render_offscreen` and `render_headless` still fail with `UNSUPPORTED`: the engine's off-screen target and `application::read_back_offscreen` exist, but the helpers do not use them yet); the default limits let up to 0.5 % of the pixels be wholly wrong (a 33x33 block at 640x360), so review the reference images of a PR, which is the guard against a small missing object |
 | `conjure/testing/soft_raster.h` | `soft_raster` (`add_texture`, `clear`, `draw`, `pixels`, `pixel`, `width`, `height`, `pixel_hash`, `to_image`, `write_png`), `raster_texture`, `raster_stats` (`outOfRangeTriangles` among its counters) | rasterising ImGui's `ImDrawData` on the CPU into the same bytes on every compiler and platform (integer pipeline after one rounding to 8 sub-pixel bits, top-left fill rule, the renderer backend's scissor arithmetic), for the [widget kit goldens](#widget-kit-goldens) and the painter's pixel-coverage cases; built only in a tree with ImGui, and the header itself includes no ImGui |
 | `conjure/testing/log_category.h` | `LOG_TESTING` | the library's own messages |
 
@@ -159,6 +161,31 @@ also takes ImGui's include directories and definitions, never its code, for `sof
 > Outside an `expect_assert` scope a failed `CONJURE_ASSERT` fails the current case, prints the captured
 > log and aborts the process, in a direct run as much as under CTest. Code under test must early-out after
 > its assert so that a scope which records and continues cannot corrupt state.
+
+### Staging a sample project
+
+Opening a project writes into it: `.meta` sidecars, a `.conjure/` folder and, through `script.compile`, a
+`scripts/obj/` folder. Tests and editor sessions therefore stage `samples/feature_test` into a scratch folder and never
+open it in place. `conjure/testing/sample_project.h` does the copying:
+
+- `stage_sample_project(options)` copies `options.sampleDirectory` into `options.destination`, which must be missing or
+  an empty folder outside the sample, and returns the staged root. It leaves out every `.conjure`, `bin` and `obj`
+  folder, the top-level `commands/` folder and the paths of `excludeRelative`. With `withDownloaded` it adds each
+  asset `downloaded_assets.json` lists, from `environment().downloadedAssetRoot` to `<assets root>/<destination>`,
+  with the sample's meta file for it. `gameAssembly` is copied into `managed/` with its `.pdb` and `.deps.json`, and
+  `pluginDirectory` into `modules/sample_plugin/`.
+- `stage_downloaded_asset_project(options)` writes the smallest project one downloaded asset imports in: a
+  `project.json` with the assets root `assets` and the one file, so every record of the startup scan belongs to it.
+  The [downloaded-asset tests](#downloaded-asset-tests) use it.
+
+Both return `NOT_FOUND` naming `python tools/download_test_assets.py` when a downloaded file is missing. On any error
+they return the destination to the state they found it in; a removal the file system refuses is logged as a `WARN`
+and leaves files behind. `tests/support/engine/README.md` lists every error code.
+
+The build order serves the sample. The root `CMakeLists.txt` runs `include(ConjureManaged)` itself, not only in
+`managed/`, because the samples, a sibling of `managed/`, declare managed projects with `conjure_add_managed_project`
+too. It adds `samples/` before `tests/`, because the tests look for the sample's game assembly target
+(`conjure_managed_feature_test_scripts`) with `if(TARGET ...)`, and a target declared later is invisible to that check.
 
 <a id="5-test-executable-start-up"></a>
 
@@ -194,9 +221,9 @@ turns into *Not Run*; in a direct run it emits a doctest `MESSAGE` and returns f
 |---|---|
 | `DOWNLOADED_ASSETS` | `tests/.downloaded/` exists and the stamp file `.assets_ready` exists in its parent directory, i.e. `tests/.assets_ready` (`precondition_holds()` in `tests/support/src/test_environment.cpp`, as implemented) |
 | `REAL_WINDOW` | `CONJURE_TEST_WINDOW=1`; used by `tests/platform/test_backend_conformance.cpp` to run the GLFW backend through the same cases as the null backend |
-| `SOFTWARE_GPU_ADAPTER` | the probe `tests/rhi/rhi_test_support.cpp` installs with `set_precondition_probe()` can create a device with `preferSoftwareAdapter` (WARP on Windows); guards the D3D12 and Vulkan cases of `test_device`, `test_swapchain` and `test_shader_library` ([RHI module](../engine/rhi.md#9-tests)) |
+| `SOFTWARE_GPU_ADAPTER` | the probe that `tests/rhi/rhi_test_support.cpp`, `tests/renderer/renderer_test_support.cpp` (also compiled into `conjure_editor_tests` when the renderer is built) and `tests/engine/engine_test_support.cpp` each install with `set_precondition_probe()` can create a D3D12 device with `preferSoftwareAdapter` (WARP; false wherever D3D12 is not compiled); guards the D3D12 and Vulkan cases of `test_device`, `test_swapchain` and `test_shader_library` ([RHI module](../engine/rhi.md#9-tests)) |
 | `AUDIO_DEVICE` | the probe `tests/audio/audio_test_support.cpp` installs finds a miniaudio playback device; guards `test_miniaudio_backend` ([Audio module](../engine/audio.md#13-tests)) |
-| `DOTNET_RUNTIME` | the probe the scripting, bindings and engine support libraries install finds the managed SDK this tree built (`Conjure.Managed.dll` under the `CONJURE_TEST_MANAGED_DIR` definition) and a .NET 8 runtime; guards every `[dotnet]` and `[scripting]` case. The runtime tests install their own probe (`tests/runtime/runtime_test_support.cpp`): the managed SDK in `managed/` next to `conjure_runtime`, `Conjure.TestScripts` v1 and a .NET runtime; their `[dotnet]` case is compiled only where `CONJURE_RUNTIME_TEST_HAS_DOTNET` is 1 |
+| `DOTNET_RUNTIME` | the probe the scripting, bindings and engine support libraries install finds the managed SDK this tree built (`Conjure.Managed.dll` under the `CONJURE_TEST_MANAGED_DIR` definition) and a .NET runtime (`scripting::is_runtime_available()` finds `hostfxr`); guards every `[dotnet]` and `[scripting]` case. The runtime tests install their own probe (`tests/runtime/runtime_test_support.cpp`): the managed SDK in `managed/` next to `conjure_runtime`, `Conjure.TestScripts` v1 and a .NET runtime; their `[dotnet]` case is compiled only where `CONJURE_RUNTIME_TEST_HAS_DOTNET` is 1 |
 | `LOOPBACK_TCP` | the probe `tests/editor/editor_test_support.cpp` installs can open and connect a loopback socket; guards the TCP transport cases |
 
 The default test presets exclude the labels `benchmark|golden|kit_visual|downloaded|slow|process`, so a fresh clone
@@ -204,7 +231,36 @@ without network is green. `tools/ctest_check_skips.py` reads the JUnit reports o
 `ctest` runs (`--junit`, repeatable) and the labels from `ctest --show-only=json-v1` and fails on any *Not Run*
 whose labels are not in `CONJURE_TEST_ALLOWED_SKIPS` (or `--allow-label`) and whose name carries no `--allow-tag`
 tag; CI runs it over both reports of a leg with `--allow-tag window --allow-tag downloaded --allow-tag audio_device`,
-plus `--allow-tag gpu` on Linux and macOS where no D3D12 WARP adapter exists ([Continuous Integration](continuous-integration.md)).
+plus `--allow-tag gpu` on Linux, where no D3D12 WARP adapter exists ([Continuous Integration](continuous-integration.md)).
+
+### Downloaded-asset tests
+
+`tests/downloaded/` builds `conjure_downloaded_tests` (label `downloaded`), the cases over the public assets
+`tools/download_test_assets.py` fetches into `tests/.downloaded/`. `tests/CMakeLists.txt` adds the directory after
+`integration/`, whose fixture plugin folder it reads from the cache.
+
+| File | Scenario |
+|---|---|
+| `test_gltf_damaged_helmet.cpp` | Khronos' DamagedHelmet through the glTF importer and the asset database: one node, one mesh of 14,556 vertices and 46,356 indices, one material and five 2048 x 2048 textures in their colour spaces, uploaded by the renderer on the null device over several frames |
+| `test_hdri_import.cpp` | the 1k `kloofendal_48d_partly_cloudy_puresky` HDRI through the environment importer and its bake: the sky and prefiltered cubemaps at the default sizes and mip counts, finite texels, the SH9 irradiance, and the upload on the null device in one frame |
+
+Each case starts with `CONJURE_TEST_REQUIRE(precondition::DOWNLOADED_ASSETS)` and carries `[downloaded]` in its name,
+so a run without the stamp `tests/.assets_ready` reports it as *Not Run*. With the stamp present but a file missing,
+the case fails instead: `stage_downloaded_asset_project` returns `NOT_FOUND` naming the file
+([Staging a sample project](#staging-a-sample-project)). Both scenarios run through `headless_engine` and compile only
+where `conjure::renderer` exists.
+
+The executable is registered with `ENGINE` and `LINK_ENGINE_SHARED`, so that a scenario can load the `feature_test`
+sample's `sample_plugin`, which links `conjure_shared` as well: the process must hold one engine copy. A
+`LINK_ENGINE_SHARED` executable keeps the C runtime's allocation functions, so these cases have no leak gate and set
+`checkMemory = false`. Its timeout is 900 s (`TIMEOUT 900`).
+
+The test presets leave the label out. Fetch the assets once, then run the label through the build tree:
+
+```bash
+python tools/download_test_assets.py
+ctest --test-dir build/<preset> -L downloaded --no-tests=error
+```
 
 <a id="7-writing-a-test"></a>
 
@@ -373,7 +429,7 @@ leak; an unexpected `CONJURE_ASSERT` prints its source location and aborts the p
 | `integration`, `engine`, `bindings`, `editor`, `runtime`, `benchmarks` | the suites (`benchmarks` is the harness self-test, not the scenarios) | run |
 | `dotnet` | cases that start the real CLR (`tests/scripting`, `tests/bindings`, the `[scripting]` integration scenarios, the scripting benchmarks) | run; *Not Run* without the SDK |
 | `benchmark` | one entry per scenario of `conjure_benchmarks` (`benchmark.<module>.<scenario>`, plus the module label) | excluded; nightly `benchmarks-ci-class` |
-| `golden`, `downloaded`, `slow`, `process` | GPU golden images, downloaded fixtures, > 1 s cases, tests that spawn an executable (`tests/runtime`, `test_editor_process`, the export round trip) | excluded; `nightly-test` excludes only `benchmark` and `kit_visual`; CI runs `downloaded|process` in a second step |
+| `golden`, `downloaded`, `slow`, `process` | GPU golden images, downloaded fixtures (`conjure_downloaded_tests`, [Downloaded-asset tests](#downloaded-asset-tests)), > 1 s cases, tests that spawn an executable (`tests/runtime`, `test_editor_process`, the export round trip) | excluded; `nightly-test` excludes only `benchmark` and `kit_visual`; CI runs `downloaded|process` in a second step |
 
 Filter with `ctest -L <label>` or `python tools/build.py --test -L <label>`; `-R` filters by entry name.
 

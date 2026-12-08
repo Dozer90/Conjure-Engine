@@ -14,7 +14,8 @@ it with `conjure_add_test_module(<module> ... ENGINE)` (`cmake/ConjureTesting.cm
 | `input_script.h` | `input_script` | Key, mouse, text and gamepad events scheduled on frame indices; scheduling keeps the view sorted so every reader is allocation-free and `noexcept`. `headless_engine::step_frames` pushes each frame's events into the null window before the frame runs. Frames are absolute (`frame_index() + n` after stepping); late scheduling, for a frame that already ran, fails the case at the next `step_frames`. |
 | `world_builder.h` | `spawn_many`, `spawn_hierarchy`, `hierarchy_shape`, `spawn_box_body`, `spawn_script_entity`, `mark_dirty_fraction` | Bulk construction for tests and benchmarks: one-archetype spawns through a command buffer, the 10,000-entity hierarchy (padded or trimmed at its last level), physics bodies, scripted entities, deterministic `transform_dirty` tagging. |
 | `protocol_client.h` | `protocol_client`, `protocol_channel`, `scripted_protocol_channel` | The newline-delimited JSON protocol of `04_editor.md` 2.3 from the client side: `send` matches the echoed id and buffers events, `send_raw` proves garbage yields an error document. The channel is the client end of a connection; the scripted channel answers from a handler (which may itself send through the channel). |
-| `golden_image.h` | `golden_image`, `golden_options`, `golden_result` | Reference comparison with channel tolerance, mismatch fraction and mean absolute error; `actual.png` / `diff.png` on failure (an alpha-only difference shows grey in the diff); `--conjure-update-golden` writes the reference when it is missing, unreadable or out of date. `render_offscreen` is gated on `CONJURE_TEST_GOLDEN_IMAGES` and, like `render_headless`, is **not functional yet**: it fails with `UNSUPPORTED` until the engine can point a view at an off-screen target headlessly (see below). |
+| `golden_image.h` | `golden_image`, `golden_options`, `golden_result` | Reference comparison with channel tolerance, mismatch fraction and mean absolute error; `actual.png` / `diff.png` on failure (an alpha-only difference shows grey in the diff); `--conjure-update-golden` writes the reference when it is missing, unreadable or out of date. `render_offscreen` is gated on `CONJURE_TEST_GOLDEN_IMAGES` and, like `render_headless`, is **not functional yet**: it fails with `UNSUPPORTED` until the golden layer renders through the engine's off-screen target (see below). |
+| `sample_project.h` | `sample_stage_options`, `stage_sample_project`, `downloaded_asset_project_options`, `stage_downloaded_asset_project`; the constants `SAMPLE_DOWNLOADED_ASSETS_FILE` (`downloaded_assets.json`), `SAMPLE_PLUGIN_FOLDER` (`modules/sample_plugin`), `SAMPLE_MANAGED_FOLDER` (`managed`) and `DOWNLOADED_PROJECT_ASSETS_ROOT` (`assets`); `detail::` overloads of both functions that take the downloaded root as an argument, for the self-tests | Staging a project for a test (`08_testing.md` 7.2): a copy of a sample under `samples/` with the pinned downloaded assets, the built game assembly and the built game module added, or the smallest project one downloaded asset imports in (`tests/downloaded`). The samples are never opened in place (see below). |
 | `log_category.h` | `LOG_TESTING` | The library's log category ("testing"). |
 | `soft_raster.h` | `soft_raster`, `raster_texture`, `raster_stats` | A CPU rasteriser of ImGui's `ImDrawData` (built where ImGui is: a tree with the editor): integer-only after one rounding per vertex (8 sub-pixel bits), top-left fill rule, the scissor of the renderer's ImGui backend (`imgui_renderer.cpp`: the clip minus `DisplayPos`, times `FramebufferScale`, clamped to the target, then the minimum truncated and the maximum rounded up; the arithmetic is copied, not shared), bilinear RGBA8 sampling at texel centres with clamped edges, straight alpha blending; `pixel_hash()`, `to_image()` for `golden_image`, `write_png()`. A triangle with a position 2^21 px or more from the origin, a texture coordinate of 2^21 texels or more, or a value that is not finite is not drawn and is counted in `raster_stats::outOfRangeTriangles`, so no fixed-point step can overflow; inside that range a giant triangle (an image zoomed to thousands of pixels) drops low bits of its weights until every product fits in 64 bits (within a thousandth of a texel up to 2^16 texels), and an ordinary frame interpolates exactly. A moved-from raster is an empty 0 x 0 target without textures. A self-test pins the `pixel_hash()` of hand-built draw data (fractional positions and clip edges, a `DisplayPos` offset at scale 1.5, translucency, a 4 x 4 texture), so drift on any compiler or platform fails. The infrastructure of the widget kit's deterministic PNG goldens and pixel-coverage tests (`docs/design/04b_editor_widget_kit.md` 3.16.10); it takes ImGui's headers only and links no ImGui. |
 
@@ -63,13 +64,43 @@ threads touch.
 - **Renderer on the null device.** `enableRenderer` needs the shader index `conjure_shaders` writes
   (`CONJURE_TEST_SHADER_DIR`); without the shader target the renderer stays off, `rhi_stats()` is zero,
   `renderer_enabled()` is false and construction logs a WARN on `LOG_TESTING` saying why.
-- **Off-screen rendering is not functional yet.** A headless `engine::application` has no swapchain, and
-  `renderer_subsystem` submits camera views only to the swapchain (`engine/src/engine/subsystems/
-  renderer_subsystem.cpp`), so a render target created by `golden_image::render_headless` would be read
-  back untouched (on WARP or lavapipe a golden comparison would then compare an untouched texture). The
-  function fails with `UNSUPPORTED` instead; it needs an engine hook such as
-  `renderer_subsystem::set_headless_target(render_target_id)` or `engine_config.rendering.headlessTarget`
-  that points the extracted views at an off-screen target when no swapchain exists.
+- **Off-screen rendering is not wired yet.** The engine side exists: in a headless runtime (not the editor)
+  rendering on a real backend with `rendering.offscreenWidth` x `offscreenHeight` set, `renderer_subsystem`
+  draws the camera views into an RGBA8 target of that size, and `application::read_back_offscreen()` returns
+  the latest picture on the main thread. `rendering.preferSoftwareAdapter` (`--software-adapter`) asks for
+  WARP on D3D12 or a CPU driver on Vulkan. `golden_image::render_headless` does not use it yet: it creates no such
+  application and still fails with `UNSUPPORTED`, and `render_offscreen` with it, until the golden layer sets the
+  off-screen size and reads the image back through `read_back_offscreen`.
+- **Samples are staged, never opened in place.** Opening a project writes `.meta` sidecars, a `.conjure/`
+  folder and, through `script.compile`, `scripts/obj/` into it, so tests and editor sessions open a copy made
+  by `stage_sample_project`. In order, it copies the sample's tree, then (with `withDownloaded`) each asset
+  `downloaded_assets.json` lists to `<assets root>/<destination>` with the sample's meta beside it, then
+  `gameAssembly` into `managed/` (with the `.pdb` and `.deps.json` beside it when they exist), then the contents
+  of `pluginDirectory` into `modules/sample_plugin/`. The copy leaves out every folder named `.conjure`, `bin`
+  or `obj` at any depth, the top-level `commands/` folder (the command files that build the sample's scenes)
+  and each `excludeRelative` path with everything below it, compared in the sample's own spelling. The walk
+  does not descend through links: a link to a folder becomes an empty folder, a link to a file is copied as
+  the file it names, and sockets and pipes are left out. What it refuses:
+  - `INVALID_ARGUMENT` for an empty sample folder or destination, a destination inside the sample, an exclude
+    that is empty, absolute, climbs out with `..` or names the whole sample, or (with `withDownloaded`) an
+    assets root that is absolute or climbs out. An assets root of `.` or `""` (the project folder itself) is
+    allowed;
+  - `NOT_FOUND` naming the path for a missing sample folder, `downloaded_assets.json`, downloaded file (the
+    message names `python tools/download_test_assets.py`), meta file, game assembly or plugin folder, and for a
+    `project.json` that is missing or left out by an exclude when the downloaded assets need its assets root;
+  - `ALREADY_EXISTS` when the destination is a file or a folder that is not empty;
+  - `PARSE_FAILURE` for a list that does not parse or is not an object with an integer `schema` and an array
+    `assets` of objects, and for an entry path that is empty, absolute, climbs out or names a folder (`.` or a
+    trailing `/`); `UNSUPPORTED` for a `schema` other than 1;
+  - `IO_FAILURE` when the file system refuses a read, a copy or a folder, including an entry the copy keeps
+    whose type cannot be read, such as a dangling link;
+  - the error of `engine::project::load` for a `project.json` it rejects.
+
+  On an error the destination is removed again when the call created it, and emptied when it was an empty
+  folder. A removal the file system refuses (on Windows, a file another program holds open) is logged as a
+  `WARN` and leaves behind what it could not remove; the call still returns the error that stopped the stage.
+  `stage_downloaded_asset_project` follows the same rules for its project: it looks for the download before it
+  touches the destination, so a missing file leaves the destination alone.
 - **The real .NET host.** `enableScripting` without `useNullScriptHost` starts the CLR with the managed
   SDK this tree built (`CONJURE_TEST_MANAGED_DIR`, from `conjure_managed_sdk`); the `DOTNET_RUNTIME`
   precondition probe this library installs holds only when hostfxr is found *and* `Conjure.Managed.dll` is
