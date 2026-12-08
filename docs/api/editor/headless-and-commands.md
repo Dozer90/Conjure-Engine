@@ -132,9 +132,11 @@ const std::optional<editor::protocol_response> response = app.context().dispatch
 ```
 
 > [!IMPORTANT]
-> `--offscreen` asks for a real device without a window so `view.screenshot` has pixels. The engine configuration
-> refuses that today (headless rendering means the null device), the editor logs a warning and falls back to the
-> null device, and `view.screenshot` answers `NOT_AVAILABLE`.
+> `--offscreen` renders without a window so `view.screenshot` has pixels, but only together with
+> `--software-adapter`: the session then runs on a real software device (WARP on D3D12, a CPU driver on Vulkan).
+> Without that flag the editor logs a warning and falls back to the null device, and `view.screenshot` answers
+> `NOT_AVAILABLE`, naming `--software-adapter`. An off-screen session always lets the engine pick the backend
+> (`rhi_backend_choice::AUTO`), and `--rhi` has no effect with `--headless`.
 
 ### The startup order
 
@@ -484,7 +486,7 @@ backend draws the scene through the requested camera into a render target of the
 back; a frame counts as waited only once the engine has rendered one for the request
 (`screenshot_backend::frame_rendered`), so the capture is never an empty target. Pictures are taken one at a
 time, in request order: a request made while another waits is begun when its turn comes. Tests install
-`memory_screenshot_backend`, and headless there is no backend (`available()` false, `NOT_AVAILABLE`).
+`memory_screenshot_backend`, and without a real device there is no backend (`available()` false, `NOT_AVAILABLE`).
 `view.screenshot`'s `camera` is `"editor"`, `"game"` or an entity by guid, path or name that must carry a camera
 component (`COMPONENT_NOT_FOUND` otherwise); the service receives its guid. `"game"` is the scene camera the engine
 shows first (the main camera of the highest priority, any enabled camera when none is main), the one the Game panel

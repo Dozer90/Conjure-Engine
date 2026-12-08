@@ -46,8 +46,11 @@ kit/text/              the typography's font files and their checks (font_loader
 kit/icons/             the built-in icons (*.svg) and embed_builtin_icons.cmake, which embeds them at build time
 ui/                    editor_layer, editor_workspace (+ editor_workspace_layout.cpp: the layout file and the
                        default layout; editor_workspace_menus.cpp: menus, shortcuts, dialogs, the unsaved-changes
-                       question), editor_panel, hierarchy_cache, property_drawer, gizmo_controller,
-                       imgui_frame_scope, start_screen, status_bar, theme_applier, editor_icon (+ generated
+                       question; editor_workspace_script_menus.cpp: Assets' New script... and Compile scripts,
+                       Entity's Attach script... and Create prefab..., their dialogs and the answers they wait
+                       for through support::tracked_command), editor_panel, hierarchy_cache,
+                       property_drawer, gizmo_controller, imgui_frame_scope, start_screen, status_bar,
+                       theme_applier, editor_icon (+ generated
                        editor_icon_data.cpp, see docs/handbook/brand.md); private: ui_common (helpers without
                        ImGui), ui_forms (the kit forms of dialogs), project_flow (typed project paths),
                        scene_picture and scene_overlays (the Scene and Game pictures), module_compat (COMPAT for
@@ -149,11 +152,14 @@ records as `log` events and flush. The UI layer (`editor-ui`) only draws; it is 
 works without a window or .NET (`--dotnet` keeps the real .NET host for play tests that run C#; in every mode
 `editor_application::start_engine` adds `bindings::scripting_bindings_subsystem` before `initialise()`, startup
 step 16, when the bindings module is built: `CONJURE_EDITOR_WITH_BINDINGS`); `view.screenshot` and
-`view.debug_draw` answer `NOT_AVAILABLE` on the null device
+`view.debug_draw` answer `NOT_AVAILABLE` (the first on the null device, the second without `--offscreen`)
 and `script.compile` / `module.build` spawn `dotnet` / `cmake` when present (`module.build` always runs the
 `cmake` on the PATH; `config` and `target` must be plain names, and only MSVC / GCC / Clang / CMake diagnostic
-lines count as errors or warnings). `--offscreen` asks for a real device without a swapchain; when the engine
-configuration refuses it the editor logs a warning and falls back to the null device. A screenshot draws the scene
+lines count as errors or warnings). `--offscreen` asks for a real device without a swapchain, which
+`engine_config::validate` allows a headless editor only on the software adapter: with `--software-adapter` the
+device is WARP (D3D12) or a CPU driver (Vulkan) and `view.screenshot` has pixels; without it the editor logs a
+warning and falls back to the null device. `--offscreen` always asks for `rhi_backend_choice::AUTO`, and `--rhi` has
+no effect with `--headless` (`application_desc::from_options` warns). A screenshot draws the scene
 through its camera into a render target (`core/scene_view.h`: `scene_view`, `make_editor_camera_view`,
 `resolve_camera_view`; the viewport panel shows the editor camera the same way), is captured on the main thread
 once a frame has been rendered into the target, and is encoded and written on a `core::jobs` job that posts the

@@ -139,7 +139,9 @@ root, name)` captures a subtree (references to entities outside the subtree beco
 asset type publishes it as `prefab_asset {archive, name, rootGuid, dependencies, id}`. Like every subtree capture
 (`capture_subtree`, `save_subtree`, `duplicate_subtree`, and `diff` and `apply`, which capture the instance), it
 refuses an entity whose `layer` index is 32 or more with `BAD_FORMAT` naming the entity, because instantiating
-the result would fail.
+the result would fail. In the editor, Entity > Create prefab... makes a prefab from the primary selection and keeps
+that entity as its first instance (`prefab.create`,
+[The workspace UI](../editor/workspace-ui.md#the-default-layout-and-the-menus)).
 
 Instances are fully materialised: `prefab::instantiate(scene, asset, options)` creates real entities with fresh
 guids, puts `prefab_instance {asset_ref<prefab_asset>}` on the root and `prefab_link {assetGuid}` on every

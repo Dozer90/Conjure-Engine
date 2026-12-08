@@ -71,7 +71,7 @@ one copy of their values.
 | module records | `command_desc`, `panel_desc`, `kit_panel_desc` (with `kit_icon_desc` and `kit_drawer_desc`), `editor_module_consumer` | same |
 | protocol | `protocol/protocol_message`, `protocol_server`, `protocol_transport`, `loopback_transport`, `line_splitter`, `access_token`, `audit_log`; private `stdio_transport`, `tcp_transport`, `net/socket` | [The AI control protocol](../../api/editor/ai-protocol.md), [Access tokens and the audit log](../../api/editor/access-and-audit.md) |
 | widget kit | `kit/` (`conjure_editor_kit`), the hooks archive `conjure_editor_kit_hooks`; in the UI the Widget gallery `ui/panels/widget_gallery_panel` | [The widget kit](../../api/editor/widget-kit.md) |
-| workspace | `ui/editor_layer`, `editor_workspace` (with `editor_workspace_layout.cpp` and `editor_workspace_menus.cpp`), `editor_panel`, `property_drawer`, `gizmo_controller`, `hierarchy_cache`, `imgui_frame_scope`, `ui/start_screen`, `ui/status_bar`, `ui/panels/*`; private `ui_common`, `ui_forms`, `project_flow`, `scene_picture`, `scene_overlays`, `module_compat`, `display_text.h` | [The workspace UI](../../api/editor/workspace-ui.md), [The toolbar and the status bar](../../api/editor/toolbar-and-status-bar.md) |
+| workspace | `ui/editor_layer`, `editor_workspace` (with `editor_workspace_layout.cpp`, `editor_workspace_menus.cpp`, and `editor_workspace_script_menus.cpp`), `editor_panel`, `property_drawer`, `gizmo_controller`, `hierarchy_cache`, `imgui_frame_scope`, `ui/start_screen`, `ui/status_bar`, `ui/panels/*`; private `ui_common`, `ui_forms`, `project_flow`, `scene_picture`, `scene_overlays`, `module_compat`, `display_text.h` | [The workspace UI](../../api/editor/workspace-ui.md), [The toolbar and the status bar](../../api/editor/toolbar-and-status-bar.md) |
 | `editor_error.h`, `log_category.h` | `protocol_error_code` (23 codes besides `NONE`), `LOG_EDITOR` | not user-facing |
 
 ### How a command runs
@@ -221,10 +221,14 @@ directory first, because a command line is not a protocol client.
 transports, cancel disconnected clients' requests, resolve completions, dispatch inbound requests, tick play,
 screenshots and frame tasks (waits, `editor.exec_file`, compiles, module builds, tap releases), forward console
 records as `log` events, flush. The UI layer (`editor-ui`) only draws and is pushed after the engine's
-`imgui_layer`, which owns the one ImGui context. `--headless` runs the null platform, rhi and audio with the
-script runtime on the null host; `view.screenshot` and `view.debug_draw` answer `NOT_AVAILABLE`; `script.compile`
-and `module.build` spawn `dotnet` / `cmake` when present. `--offscreen` asks for a real device without a
-swapchain; the engine configuration refuses it today and the editor falls back to the null device with a warning.
+`imgui_layer`, which owns the one ImGui context. `--headless` runs the null platform, rhi and audio with the script
+runtime on the null host; `view.screenshot` answers `NOT_AVAILABLE` on the null device and `view.debug_draw` without
+`--offscreen`; `script.compile` and `module.build` spawn `dotnet` / `cmake` when present. `--offscreen` asks for a real
+device without a swapchain, which the engine configuration allows a headless editor only on the software adapter: with
+`--software-adapter` the session renders on WARP (D3D12) or a CPU driver (Vulkan) and `view.screenshot` has pixels;
+without it the editor falls back to the null device with a warning. `--offscreen` always asks for the
+`rhi_backend_choice::AUTO` backend, and `--rhi` has no effect with `--headless` (`application_desc::from_options` warns
+about it).
 `--exec` runs a JSON array or NDJSON of requests through `headless_runner` (a leading UTF-8 byte order mark
 skipped, `${project}` expanded per request to the project open at the time, `--keep-going`); an asynchronous
 request is bounded by the dispatcher's `--timeout-seconds` in wall time, not by a frame count, and `editor.quit`
@@ -365,9 +369,7 @@ modules before the editor exists and the module manager refuses a new consumer w
 
 ### Open items
 
-Off-screen rendering (`--offscreen`, `view.screenshot` with pixels) has its renderer view hook
-(`renderer::submit_view`) but still needs an engine configuration that allows a real backend without a window. The
-game reads mouse positions relative to the editor window, not to the Game panel, because platform input has no
+The game reads mouse positions relative to the editor window, not to the Game panel, because platform input has no
 viewport offset. A pre-load consumer hook on `modules_subsystem` would remove the unload / load dance of
 `install_module_consumer`; a public `importer_registry` accessor on `asset_database` would replace the importer
 inference of `reflection.asset_types`; `scene::root_index_of` and an id-independent `ecs::world_hash` would

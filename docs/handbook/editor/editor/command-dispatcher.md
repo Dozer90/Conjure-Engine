@@ -34,8 +34,14 @@ kind: header
 class editor_context;
 ```
 
-<!-- doc-content:notes:start -->
+## Implementation Notes
 
+<!-- doc-content:notes:start -->
+`execute()` wraps a `command_request` in a `protocol_request` without an id and returns at once. A request whose
+handler parks it (`ASYNC`) is answered there with an empty object; its real reply reaches `on_local_response()`
+frames later as a `protocol_response` that carries the request's id but not the command's name. A UI caller that
+needs that reply therefore dispatches through `support::tracked_command` (`ui/ui_common.h`), which gives each request
+an id of its own and keeps the response that echoes it; see [Panels](../user-interface.md#panels).
 <!-- doc-content:notes:end -->
 
 <!-- doc-content:threading:start -->

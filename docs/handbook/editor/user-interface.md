@@ -107,7 +107,11 @@ selection, and `hierarchy_cache` keeps the hierarchy's flat rows.
 Panels are `editor_panel` subclasses in `ui/panels/`. Each owns only UI state, draws with the kit inside the
 `kit::panel_shell` its base class opens, and submits every edit through the dispatcher as the UI client (client 0)
 with `support::run_command` (`ui/ui_common.h`), so it is validated, recorded for undo and announced like a protocol
-request. Selection, camera and view toggles are UI state written directly. A panel's window is
+request. A menu or panel that needs a command's answer, including one that parks (`ASYNC`), uses
+`support::tracked_command` from the same header instead: `command_dispatcher::execute()` answers a parked request
+with an empty object, so the tracker gives each request the id `ui-<command>-<n>` and keeps the
+`on_local_response()` answer that echoes it. It holds one request at a time and logs nothing itself.
+Selection, camera and view toggles are UI state written directly. A panel's window is
 `<spacers>###<registry name>`: the registry name is its identity and its key in the saved layout, so a title change
 keeps its place. The built-in panels, in the Window menu's order:
 
@@ -139,10 +143,12 @@ new binary under the same owner and title; the open state a panel had is kept fo
 
 ### The shell
 
-The shell spans three files. `ui/editor_workspace.cpp` holds the built-in panel table (`BUILTIN_PANELS`, one entry
+The shell spans four files. `ui/editor_workspace.cpp` holds the built-in panel table (`BUILTIN_PANELS`, one entry
 and factory per panel), the instances and `draw()`; `ui/editor_workspace_layout.cpp` the layout file, the default
 layout and the open-panel section of the layout file; `ui/editor_workspace_menus.cpp` the menu bar, the global
-shortcuts, Save scene as, the unsaved-changes question and the dialogs the menus open. The toolbar
+shortcuts, Save scene as, the unsaved-changes question and the dialogs the menus open;
+`ui/editor_workspace_script_menus.cpp` the Assets menu's New script... and Compile scripts, the Entity menu's Attach
+script... and Create prefab..., their dialogs, and the answers they wait for. The toolbar
 (`ui/panels/toolbar_panel`), the status bar (`ui/status_bar`), the start screen (`ui/start_screen`) and the private
 `ui/project_flow` complete it. The menus, dialogs, bars and the start screen draw with the kit alone; the form
 helpers they share are in the private `ui/ui_forms.h`.
@@ -172,6 +178,41 @@ global route, submitted every frame so the route stays claimed. A modal popup do
 shortcuts wait while a workspace dialog, Save scene as or the trust question is up. `play_action(state, hasScene)`
 in `editor_workspace_menus.cpp` is the one rule for Play: `play.start` while editing with a scene, `play.resume`
 while paused, and nothing while playing; F5, the Play menu and the toolbar's Play button follow it.
+
+**Script and prefab items.** After a separator, Assets ends with New script... (every build, with a project) and
+Compile scripts (a build with the scripting module, with a project, `scripts/Game.csproj` present, and no compile
+pending, the editor's or a protocol client's). Entity has a group of its own between Delete and Focus: Attach
+script... (a build with the scripting module, with a primary selection and a running scripting runtime, also while
+playing) and Create prefab... (a primary selection, editing, an asset database, so not a cooked project, and no
+prefab request waiting). Their four dialogs:
+
+- *New script* has a Name field and a Template dropdown (`Behaviour`, the default, or `Empty`). An empty name, or
+  one that is not a C# identifier, is refused in the dialog before `script.create {name, template}` is sent; the
+  hint says the file is `scripts/<name>.cs` in the `Game` namespace.
+- *Script errors* says "The build found N error(s) and M warning(s)." over a console-look `kit::list_view` of code,
+  location (relative to `scripts/` when inside it), and message. It shows up to `MAX_ERROR_ROWS` (10) rows before
+  it scrolls, and has a Close button.
+- *Attach script* lists the sorted, de-duplicated union of `script.list`'s `scripts[].className` and
+  `loadedClasses`, read once as the dialog opens, and sends `script.attach {entity, className}`. With no class,
+  Attach is disabled and a hint says the project has no script yet. When `script.list` was refused, its message
+  shows in the problem line instead and the hint is left out.
+- *Create prefab* has a Path field filled with `prefabs/<entity name>`: every character but an ASCII letter, a
+  digit, `-`, `_`, and a space becomes `_`, and a name that is empty or all spaces gives `prefabs/prefab`. It sends
+  `prefab.create {entity, path}`, never wrapped in `editor.batch`, so the main thread stays free while the new
+  prefab loads.
+
+Attach script and Create prefab act on the entity that was primary as they opened; when it was destroyed meanwhile
+they say "The entity is gone: select another one." Compile scripts and Create prefab wait for their answers through
+two `support::tracked_command`s, which `poll_script_requests` takes once per frame, before the dialogs draw:
+
+- Compile scripts: success sends `script.reload` when a scripting runtime exists. A `COMPILE_FAILED` whose
+  diagnostics hold at least one error opens Script errors. Any other failure, warnings alone or no diagnostics
+  included, is a message with the command's text, and `CANCELLED` (the engine went away) shows nothing.
+- Create prefab: Create is disabled while the request waits. While the dialog is up, a refusal (at dispatch, or
+  `STALE_STATE` at completion) stays in it and a success closes it. Cancel only closes the dialog, and the request
+  still completes: a refusal after that becomes a message, and `CANCELLED` is silent.
+- What an answer opens (a message or Script errors) waits while another workspace dialog, Save scene as, or the
+  trust question is up, and they open one at a time.
 
 **Unsaved changes.** Opening a project or a scene, New scene, Quit and closing the window ask first while the scene
 has unsaved changes: Save, Discard or Cancel. The workspace holds a `pending_action` meanwhile and performs it after
@@ -385,7 +426,9 @@ context through shutdown hooks, so the UI tests can make and destroy contexts in
 - **Property drawers.** `property_drawer_registry::set(kind, drawer)` replaces the drawer of a reflection field kind;
   a module's `kit_drawer_desc` draws the values of one reflected type.
 - **Menus and shortcuts.** A menu item that sends a fixed command is a row of the menu-command table in
-  `editor_workspace_menus.cpp`, so the menus, the shortcuts and `menu_requests()` cannot disagree.
+  `editor_workspace_menus.cpp`, so the menus, the shortcuts and `menu_requests()` cannot disagree. An item that
+  needs its command's answer, a parked one included, starts it through a `support::tracked_command` and takes the
+  answer once per frame before the dialogs draw, as `editor_workspace_script_menus.cpp` does.
 <!-- doc-content:extensions:end -->
 
 ## Testing

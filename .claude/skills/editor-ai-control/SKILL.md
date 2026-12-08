@@ -34,7 +34,7 @@ build/<preset>/bin/conjure_editor --project <dir> --trust-project --headless --e
 | `--out <file>` | write the `--exec` responses and events to a file (default stdout) |
 | `--keep-going` | continue `--exec` after a failed request |
 | `--timeout-seconds <s>` | asynchronous replies time out after `s` seconds (default 120) |
-| `--offscreen` | render without a window so `view.screenshot` has pixels (falls back to the null device when the configuration refuses) |
+| `--offscreen` | with `--headless`: render without a window. Add `--software-adapter` (an engine flag: WARP on D3D12, a CPU driver on Vulkan) so `view.screenshot` has pixels; without it the editor warns and stays on the null device. The backend is always chosen automatically: `--rhi` has no effect with `--headless` |
 | `--user-config <dir>` | the folder of the per-user `editor_settings.json` (theme, recent projects) instead of the user's own; give CI and agent runs a scratch folder |
 
 The bound port is written to `<project>/.conjure/ai_port` and the two tokens to `<project>/.conjure/ai_token`
@@ -208,7 +208,7 @@ mode below), `read_only` (the command changes nothing, so an inspect-only sessio
   path whose extension names no format, writes a lossless JPEG XL instead: the same pixels, usually a third to a
   half of the bytes. `format` is `"png"` or `"jxl"` only, and one that contradicts a `.png` / `.jxl` path is
   `INVALID_ARGS`; the answer's `format` says which was written. Headless (the null device) answers
-  `NOT_AVAILABLE`: run with `--offscreen` or a window.
+  `NOT_AVAILABLE`: run with `--offscreen --software-adapter` or a window.
 - **Themes** (per-user UI state: no undo, no revision; `docs/api/editor/themes.md`): `editor.theme.list` gives
   `{active, requested, themes:[{name, builtIn, valid, file?, problems?}]}`; `editor.theme.get {name?}` the theme
   document (`theme`, null for a user file that is no theme document) and its `problems`, or without a name the

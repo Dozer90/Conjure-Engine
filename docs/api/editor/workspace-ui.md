@@ -153,8 +153,8 @@ and the result is saved. Without a project there is no layout: the start screen 
 |---|---|
 | File | New project..., Open project..., Recent projects (the user's recent list, each with its folder), New scene, Open scene... (the scenes `project.list_scenes` finds), Save scene (Ctrl+S), Save scene as..., Save project, Export..., Quit |
 | Edit | Undo (Ctrl+Z), Redo (Ctrl+Y), Create entity, Delete selection (Del), Preferences > Themes... (opens the Themes panel, [Themes](themes.md)), Preferences > Code ligatures (`editor.preferences.set {codeLigatures}`, saved at once, [Fonts and code ligatures](fonts.md#code-ligatures)) |
-| Assets | Import... (`asset.import`), New folder... (`asset.create_folder`), New material... (`asset.create_material`) |
-| Entity | Create empty, Create child (of the primary selection), Duplicate, Delete (Del), Focus (`view.focus`: the selection, or the whole scene when nothing is selected) |
+| Assets | Import... (`asset.import`), New folder... (`asset.create_folder`), New material... (`asset.create_material`), then New script... (`script.create {name, template}`) and Compile scripts (`script.compile`, then `script.reload`; only in a build with scripting) |
+| Entity | Create empty, Create child (of the primary selection), Duplicate, Delete (Del), then Attach script... (`script.attach {entity, className}`; only in a build with scripting, also while playing) and Create prefab... (`prefab.create {entity, path}`; only while editing), both for the primary selection, then Focus (`view.focus`: the selection, or the whole scene when nothing is selected) |
 | Play | Play (F5: starts the scene, or resumes a paused game), Pause, Resume, Step (one fixed update), Stop (Shift+F5) |
 | Window | every registered panel with a check mark, built-in and module panels, then Reset layout |
 | Help | About Conjure... (the version, the build configuration, the GPU and the AI protocol's port), then a line that names the AI protocol's port or says it is off |
@@ -169,6 +169,23 @@ typo gets a sentence that says what to do (`dialog_problem()`). Open project tak
 `project.json`, with or without the quotes a file manager adds when it copies a path. New project takes a name,
 which becomes the project's own folder, and the folder to create it in; a folder of that name may exist only when it
 is empty. Import's Into names a folder under `assets://` that the file is copied into under its own name.
+
+New script takes a class name and a template (`Behaviour` or `Empty`) and saves `scripts/<name>.cs` in the `Game`
+namespace. The dialog refuses a name that is not a C# class name before anything is sent. Compile scripts is enabled
+once `scripts/Game.csproj` exists (the first script makes it) and no build is running. Its answer comes frames later:
+
+- A build that failed with at least one error opens Script errors: the error and warning counts over a list of code,
+  location (relative to `scripts/` for a file in that folder), and message, ten rows high before it scrolls.
+- Any other failure, a build with only warnings included, is a message with the command's text.
+- A build cancelled because the engine went away (a project switch, closing the editor) shows nothing.
+- What an answer opens waits while another dialog, Save scene as, or the trust question is up.
+
+Attach script and Create prefab act on the entity that was primary when the dialog opened, and say so when it was
+destroyed meanwhile. Attach script lists the classes `script.list` names, from the project's sources and the running
+scripting runtime; when that command is refused, the dialog says why. Create prefab takes a path under `assets://`,
+filled in as `prefabs/<entity name>`, and its Create button waits while the request does. A refusal stays in the
+dialog and a success closes it. Cancel only closes the dialog: the request still completes, and a later refusal is
+a message.
 
 Opening a project (`request_open_project`, `request_create_project`), opening a scene (`request_open_scene`, also a
 scene the Assets panel opens), New scene (`request_new_scene`), Quit (`request_quit`) and closing the window (its

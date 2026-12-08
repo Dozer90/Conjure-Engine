@@ -58,7 +58,7 @@ forces it OFF for Distribution). Targets: `conjure_editor_core`, `conjure_editor
 | D11 | **Hierarchy and inspector are cache-driven**: flat `hierarchy_row` array rebuilt only when `scene::structure_version()` changes, drawn with `ImGuiListClipper`; inspector reads one JSON document per selected component per frame via `reflection_path`. | 10,000 entities cost O(visible rows) per frame. |
 | D12 | **Selection is UI state** (not undoable); every change emits `selection.changed`. Editor-only state lives in sidecars: `<scene>.editor.json`, `<project>/.conjure/editor_layout.ini`, `<project>/.conjure/ai_port`, `<project>/.conjure/ai_token` and `ai_token_inspect` (D23, D25), `<project>/.conjure/ai_audit.log` (D26). Per-user preferences (active theme, user themes, recent projects) live in the user configuration folder (3.15), never in a project; the answers of project trust live in the per-user state folder of the machine (D27), outside every project for a reason of their own. | Scene/prefab/project files never learn the editor exists. |
 | D13 | **Distribution stripping is linkage**: no `CONJURE_EDITOR*` macro in `engine/` outside the editor libraries themselves (whose private `CONJURE_EDITOR_WITH_BINDINGS` is allowed); a review rule, the CI grep is not written yet. Module hooks are data: trivially copyable `editor::panel_desc` / `editor::command_desc` extension records (headers `conjure/editor/panel_desc.h`, `command_desc.h`, installable with the SDK without editor internals) that an `editor_module_consumer` (`modules::module_consumer`, exists only in the editor process) applies; the runtime simply has no consumer for those extension points (R14). CI checks the Distribution runtime binary for `conjure::editor` / `ImGui` symbols. | Impossible to ship editor code by accident; zero preprocessor coupling. |
-| D14 | Headless: `--headless` selects `null` platform/rhi/audio; `--offscreen` additionally creates a real RHI device without a swapchain so `view.screenshot` works without a window. | Agents get pixels in CI-like runs; unit tests stay GPU-free. |
+| D14 | Headless: `--headless` selects `null` platform/rhi/audio; `--offscreen` additionally creates a real RHI device without a swapchain so `view.screenshot` works without a window. As built (code sweep W5-GOLDEN-NIGHTLY-B): `engine_config::validate` allows a headless editor a real device only on the software adapter, so the device is real only with `--offscreen --software-adapter` (WARP on D3D12, a CPU driver on Vulkan); `--offscreen` alone falls back to the null device with a WARN, and `view.screenshot` answers `NOT_AVAILABLE` naming `--software-adapter`. `--offscreen` always asks for `rhi_backend_choice::AUTO`, and `--rhi` has no effect with `--headless`; letting `--rhi` choose the off-screen backend is a backlog item. | Agents get pixels in CI-like runs; unit tests stay GPU-free. |
 | D16 | **Play-mode persist.** While playing or paused, a user or protocol client may pin a field, a whole component or a whole entity. On `play.stop` the snapshot is restored as before, then the pinned values (read at the moment of Stop) are re-applied as **one undoable edit**. The persist list is session state: cleared on every `play.start` and after every Stop, never saved, never carried into the next play. | Designers tune live and keep exactly what they chose; everything else still resets. One undo entry makes a bad persist one Ctrl+Z away. Clearing at Start as well as Stop means a crash mid-play cannot leave stale pins. |
 | D17 | **A default docked layout is built on first run** (no saved layout for the project) with ImGui's DockBuilder, and every later arrangement is saved to `<project>/.conjure/editor_layout.ini` (D12). Window > Reset layout rebuilds the default. | An editor whose panels open as loose floating windows is unusable (code sweep of 2026-11-12, editor UI blockers). |
 | D18 | **Themes are data.** A theme is a JSON document of semantic colour roles, chrome gradients, fonts and metrics. Built-in themes ship inside the editor; users duplicate, edit and save their own in a per-user folder; the active theme is a per-user setting, not a project setting. | Taste is personal and must not churn project files or version control. Data, not code, lets users and agents create themes without rebuilding the editor. |
@@ -270,6 +270,8 @@ parse_editor_options(argv)                      bad flag -> print usage, exit 3
 editor_application::initialise(options):
     backends = headless ? (null, offscreen ? rhi:real-no-swapchain : rhi:null, audio:null)
                         : (glfw, rhi:default, audio:miniaudio)
+        (as built: offscreen asks for rhi:AUTO, real only with --software-adapter, else rhi:null + WARN;
+         --rhi has no effect headless)
     desc = engine::application_desc::from_command_line(args, config{editor = true, backends})   (R13)
     if options.execFile and no exportDir:                        (D22: before anything heavy starts)
         mExecRequests = headless_runner::load_command_file(options.execFile)   missing / malformed -> exit 3
@@ -479,8 +481,9 @@ target: a request that arrives over the protocol is ticked in its own frame, bef
 The editor presents no scene camera to the back buffer: `renderer_subsystem::presents_cameras` is false whenever
 `engine_config::editor` is set, because the panels cover the window and the editor draws every camera it shows into
 a render target of its own; the extraction still counts the cameras it selects. The Game panel shows the game
-camera that way (3.14, as built). Still open: a real device without a window (`--offscreen`) is still refused by the
-engine configuration.
+camera that way (3.14, as built). A real device without a window is allowed on the software adapter (code sweep
+W5-GOLDEN-NIGHTLY-B): `--offscreen --software-adapter` renders, so `view.screenshot` has pixels headless, while
+`--offscreen` alone still falls back to the null device (D14).
 
 As built (the editor UX landing, MERGE-02): a screenshot of the "editor" camera and the Scene panel differ where the
 scene draws nothing, by design. The screenshot's view (`make_editor_camera_view`) keeps the opaque grey
@@ -824,13 +827,43 @@ As built (2026-11-17), the shell around the panels (code sweep F105, F107):
   toolbar's Persist button pins every selected entity whole (`play.persist` from the UI client, ENTITY scope).
 - **Menus.** As drawn above, with these choices: Edit > Preferences > Themes... opens the Theme editor (3.15; also on
   the start screen, since themes belong to no project); Assets holds Import, New Folder and New Material (`asset.import`, `asset.create_folder`,
-  `asset.create_material`); Entity holds Create Empty (a root entity), Create Child and Duplicate for the primary
-  selection, Delete for the selection, and Focus (`view.focus` without an entity: it frames the selection, or the
-  whole scene when nothing is selected); Help holds About (version, build configuration, GPU adapter, AI port) and the
+  `asset.create_material`), then, after a separator, New script... (`script.create {name, template}`) and Compile
+  scripts (`script.compile`, then `script.reload`); Entity holds Create Empty (a root entity), Create Child and
+  Duplicate for the primary selection, Delete for the selection, then a group of Attach script...
+  (`script.attach {entity, className}`) and Create prefab... (`prefab.create {entity, path}`) for the primary
+  selection, and Focus (`view.focus` without an entity: it frames the selection, or the whole scene when nothing is
+  selected); Help holds About (version, build configuration, GPU adapter, AI port) and the
   port. There is no native file dialog (it would be a new dependency): paths are typed or pasted into in-app fields
   that check them first and say what to do. Import's Into is a folder: a file from outside the project is copied into
   it under its own name. While one of the workspace's dialogs is up the global shortcuts wait (ImGui's global routes
   pass a modal popup).
+- **Script and prefab items (as built, code sweep W5-EDITOR-MENUS-B and -C, `editor_workspace_script_menus.cpp`).**
+  New script... is in every build and needs a project. Compile scripts is drawn only in a build with the scripting
+  module and needs a project, `scripts/Game.csproj`, and no compile pending (the editor's or a protocol client's).
+  Attach script... is drawn only in a build with the scripting module and needs a primary selection and a scripting
+  runtime; it works while playing. Create prefab... needs a primary selection, the editing state, an asset database
+  (not a cooked project), and no prefab request waiting. Four dialogs come with them:
+  - *New script*: a Name field and a Template dropdown (`Behaviour`, the default, or `Empty`); an empty name or one
+    that is not a C# identifier is refused in the dialog before anything is sent, and the hint says the file is
+    `scripts/<name>.cs` in the `Game` namespace.
+  - *Script errors*: "The build found N error(s) and M warning(s)." over a console-look list (code, location relative
+    to `scripts/`, message), up to 10 rows before it scrolls, and a Close button.
+  - *Attach script*: the sorted, de-duplicated union of `script.list`'s `scripts[].className` and `loadedClasses`.
+    With no class, Attach is disabled and the hint "This project has no script yet" shows; when `script.list` was
+    refused, the refusal shows in the problem line instead and the hint is left out.
+  - *Create prefab*: the path is filled with `prefabs/<entity name>`, unsafe characters made `_`, or `prefabs/prefab`.
+    The request is never wrapped in `editor.batch`, which would finish it with a blocking load.
+
+  Both entity dialogs act on the entity that was primary when they opened, and say "The entity is gone: select
+  another one." when it was destroyed meanwhile. The answers of `script.compile` and `prefab.create` come frames
+  later, through `support::tracked_command` (`ui/ui_common.h`: id `ui-<command>-<n>`, one request at a time, no
+  logging of its own), taken once per frame before the dialogs draw. Compile scripts: a `COMPILE_FAILED` whose
+  diagnostics hold at least one error opens Script errors; any other failure, warnings alone or no diagnostics
+  included, is a message with the command's text; `CANCELLED` (the engine went away) shows nothing. Create prefab:
+  Create is disabled while the request waits; a refusal at dispatch, or `STALE_STATE` at completion, stays in the
+  open dialog and a success closes it; Cancel while waiting only closes the dialog and the request still completes,
+  after which a refusal becomes a held message and `CANCELLED` is silent. What an answer opens (a message or Script
+  errors) waits while another workspace dialog, Save scene as, or the trust prompt (D27) is up, one at a time.
 - **Unsaved changes.** Opening a project, opening a scene, New Scene, Quit and closing the window ask Save / Discard /
   Cancel while the scene has unsaved changes (New Scene and Quit lose the scene the same way as a switch). A window
   close reaches the editor through the engine's `layer::on_close_request` (06_engine_loop.md 2.8): `editor_layer`
@@ -1713,8 +1746,11 @@ Listed in 3.16.1 ([`04b_editor_widget_kit.md`](04b_editor_widget_kit.md)): `kit.
 - `--headless`: `null` platform/RHI/audio; no workspace or panels are created (the layer factory is
   unused). `view.screenshot`, `view.debug_draw`, `profiler.frame_stats.gpuMs` -> `NOT_AVAILABLE`;
   `view.pick`, `view.set_camera`, `view.focus` work (editor camera lives in core). All else is identical.
-- `--offscreen`: `null` platform + real RHI device without a swapchain; `view.screenshot` works. CI
-  without a GPU uses `--headless` only.
+- `--offscreen --software-adapter`: `null` platform + a real software RHI device (WARP on D3D12, a CPU driver on
+  Vulkan) without a swapchain; `view.screenshot` works, also on a machine without a GPU (where neither backend has a
+  software adapter, device creation fails). `--offscreen` alone falls back to the
+  `null` RHI with a WARN, and `view.screenshot` answers `NOT_AVAILABLE` naming `--software-adapter` (D14). The
+  backend is always `AUTO`: `--rhi` has no effect with `--headless`.
 - A headless session has nobody to ask, so `--project` on a project nobody answered for fails before the engine
   starts (`PROJECT_NOT_TRUSTED`, exit 2) unless `--trust-project` is given or the trust store names the project;
   a session started without a project opens one with `project.trust` followed by `project.open` (D27).
