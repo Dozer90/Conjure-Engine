@@ -21,7 +21,7 @@ every AI agent (and human) working in the repository. Read it fully before touch
 | How to add a module | `.claude/skills/add-engine-module/SKILL.md` |
 | How to add a component | `.claude/skills/add-component/SKILL.md` |
 | Review checklist before every commit | `.claude/skills/code-review-checklist/SKILL.md` |
-| Driving the editor as an agent | `.claude/skills/editor-ai-control/SKILL.md` (the command catalogue itself: `docs/generated/editor_protocol.json`, wiki page `docs/api/editor/ai-protocol.md`) |
+| Driving the editor as an agent | `.claude/skills/editor-ai-control/SKILL.md`; every command with its arguments and result: `.claude/skills/editor-ai-control/commands.md` (generated from `docs/generated/editor_protocol.json` by `python tools/generate_agent_skills.py`; after `conjure_editor_tests --conjure-update-golden` rewrites the dump, rerun `python tools/generate_agent_skills.py` and commit both in the same commit (CTest `agents.skills_up_to_date`)); wiki page `docs/api/editor/ai-protocol.md` |
 | Benchmarks (harness, scenarios, thresholds, how to run them) | `tests/benchmarks/README.md`, `docs/handbook/development/testing-and-benchmarks.md` (Benchmarks) |
 | Module internals | `engine/src/<module>/README.md` |
 | Which design note covers a topic | `docs/ARCHITECTURE.md` section 10 |

@@ -165,8 +165,14 @@ if(Python3_Interpreter_FOUND)
     )
     set_tests_properties(kit.triptych_tool PROPERTIES LABELS "tools" TIMEOUT 120)
 
-    # The editor's application icon (docs/handbook/brand.md): the .ico and the embedded PNGs must match what
-    # tools/generate_brand_icons.py renders from the logo drawings, plus the generator's own self-test.
+    # Generated files held equal to their generators, each with the generator's own self-test. The editor's
+    # application icon (docs/handbook/brand.md): the .ico and the embedded PNGs must match what
+    # tools/generate_brand_icons.py renders from the logo drawings. The editor-ai-control agent skill
+    # (04_editor.md D15): the generated regions of its SKILL.md and its commands.md must match what
+    # tools/generate_agent_skills.py writes from docs/generated/editor_protocol.json (which editor.editor.schema
+    # holds equal to the live schema) and the editor's HELP_TEXT; in the hand-written text, a backticked command name
+    # of a known group must name a real command or event, every command flag must appear backticked, and the flag
+    # rows of the start table must be exactly the editor's command-line flags.
     add_test(NAME brand.icons_up_to_date
         COMMAND Python3::Interpreter -I "${PROJECT_SOURCE_DIR}/tools/generate_brand_icons.py" --check
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
@@ -177,6 +183,16 @@ if(Python3_Interpreter_FOUND)
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
     )
     set_tests_properties(brand.icons_tool PROPERTIES LABELS "generated" TIMEOUT 120)
+    add_test(NAME agents.skills_up_to_date
+        COMMAND Python3::Interpreter -I "${PROJECT_SOURCE_DIR}/tools/generate_agent_skills.py" --check
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
+    set_tests_properties(agents.skills_up_to_date PROPERTIES LABELS "generated" TIMEOUT 120)
+    add_test(NAME agents.skills_tool
+        COMMAND Python3::Interpreter -I "${PROJECT_SOURCE_DIR}/tools/tests/test_generate_agent_skills.py"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
+    set_tests_properties(agents.skills_tool PROPERTIES LABELS "tools" TIMEOUT 120)
 else()
     message(STATUS "tests: Python 3 not found, the style, docs and tool self-test entries are not registered")
 endif()
