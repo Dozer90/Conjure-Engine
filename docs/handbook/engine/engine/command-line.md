@@ -44,8 +44,15 @@ kind: header
 
 <p>Parses the arguments (argv[1..], not the program name). Fails with <code>BAD_ARGUMENTS</code> for a flag without its value (a value token that starts with -- counts as a missing value), a value that does not parse (a non-number, a zero where a positive count is needed, an unknown backend, validation level or log level), and for --scripting together with --no-scripting in either order. When --audio or --gpu-validation is given several times the last one wins. Unknown tokens, and the values that follow one until the next known flag, land in <code>unrecognisedArguments</code> in order.</p>
 
-<!-- doc-content:notes:start -->
+## Implementation Notes
 
+<!-- doc-content:notes:start -->
+`--software-adapter` (`command_line_options::softwareAdapter`) sets `rendering.preferSoftwareAdapter` for one run.
+`apply_command_line` only ever turns it on, so options without the flag keep an adapter the configuration already
+prefers. The device is then created on WARP (D3D12) or a CPU driver (Vulkan), and startup fails with
+`DEVICE_CREATE_FAILED` where no candidate backend has one; the null device ignores the field. `--headless` turns
+rendering off, so `--headless --software-adapter` changes nothing on its own, and `--rhi d3d12` or `--rhi vulkan`
+together with `--headless` logs a WARN that the flag has no effect (`application_desc::from_options`).
 <!-- doc-content:notes:end -->
 
 <!-- doc-content:threading:start -->

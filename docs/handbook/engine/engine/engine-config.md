@@ -162,8 +162,18 @@ How the exported managed runtime is published.
 
 <p>&quot;framework-dependent&quot; or &quot;self-contained&quot;.</p>
 
-<!-- doc-content:notes:start -->
+## Implementation Notes
 
+<!-- doc-content:notes:start -->
+A headless run with rendering on gets a real backend only when it has an off-screen size or
+`rendering.preferSoftwareAdapter`; otherwise `validate()` holds it to the null device. The off-screen rules in
+`validate()` refuse a size with one zero side, a side above `MAX_OFFSCREEN_EXTENT`, a size anywhere but a headless
+runtime (not the editor) with rendering on a real backend, and an `offscreenDebugView` other than `NONE` without a
+size. The device's own limit is checked later: `renderer_subsystem` compares each side with
+`rhi::device_capabilities::maxTextureDimension2d` before it creates the target, and a larger side fails startup with
+`RENDERER_INIT_FAILED`. `preferSoftwareAdapter` and the three off-screen fields have no `project.json` key;
+`preferSoftwareAdapter` also comes from `--software-adapter`. The user-facing walkthrough is
+[Rendering without a window](../../../api/engine/running-the-engine.md#rendering-without-a-window).
 <!-- doc-content:notes:end -->
 
 <!-- doc-content:threading:start -->

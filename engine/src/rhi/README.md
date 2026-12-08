@@ -208,10 +208,12 @@ record from different threads at once (08_testing.md 8.1) and `null_stats()` may
 `tests/rhi/` builds `conjure_rhi_tests`: one `test_<header>.cpp` per public header plus the topic
 files the design names (`test_null_device.cpp`, `test_device_lost.cpp`, `test_null_swapchain.cpp`,
 `test_shader_library.cpp`). Every case runs on the null device; the `[gpu]` cases create a WARP
-D3D12 device (`precondition::SOFTWARE_GPU_ADAPTER`, probe installed by `rhi_test_support.cpp`)
-and skip with exit 77 where no software adapter exists. `test_shader_library.cpp` reads the
-`index.json` that `conjure_shaders` built (`CONJURE_TEST_SHADER_DIR`), so the shader pipeline is
-proven on every CI platform; its `[gpu]` case opens the same index on the WARP device and checks
+D3D12 device (`precondition::SOFTWARE_GPU_ADAPTER`, probe installed by `rhi_test_support.cpp` in this
+executable) and skip with exit 77 where no software adapter exists. The renderer, engine and editor test
+executables install a D3D12-only probe of the same kind: `tests/renderer/renderer_test_support.cpp` (also
+compiled into `conjure_editor_tests` when the renderer is built) and `tests/engine/engine_test_support.cpp`.
+`test_shader_library.cpp` reads the `index.json` that `conjure_shaders` built (`CONJURE_TEST_SHADER_DIR`),
+so the shader pipeline is proven on every CI platform; its `[gpu]` case opens the same index on the WARP device and checks
 that the DXIL column is selected. The null device is an `nvrhi::IDevice` reachable only through
 `device::native_device()`, so `test_null_device.cpp`, `test_null_swapchain.cpp`,
 `test_device_lost.cpp` and `test_swapchain.cpp` include `<nvrhi/nvrhi.h>`: NVRHI is the API under

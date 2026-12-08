@@ -317,14 +317,17 @@ else { acc -= steps * dt; } alpha = acc / dt`.
 ### 2.3 Configuration (`conjure/engine/engine_config.h`)
 
 Enums: `rhi_backend_choice : uint8_t { AUTO, D3D12, VULKAN, NULL_DEVICE }`,
-`audio_backend_choice : uint8_t { AUTO, MINIAUDIO, NULL_DEVICE }`. Settings structs (all fields initialised):
+`audio_backend_choice : uint8_t { AUTO, MINIAUDIO, NULL_DEVICE }`,
+`offscreen_debug_view : uint8_t { NONE, AMBIENT_OCCLUSION }` (W5-GOLDEN-NIGHTLY-B). Constant:
+`MAX_OFFSCREEN_EXTENT = 16384`, the largest off-screen side `validate()` accepts (the D3D12 2D texture limit at
+feature level 11_0). Settings structs (all fields initialised):
 
 | Struct | Fields (type, default) |
 |---|---|
 | `window_settings` | `std::string title = "Conjure"`, `uint32_t width = 1600`, `uint32_t height = 900`, `bool fullscreen = false`, `bool resizable = true`, `bool vsync = true` |
 | `time_settings` | `float fixedDeltaSeconds = 1/60`, `float maxFrameDeltaSeconds = 0.1f`, `uint32_t maxFixedStepsPerFrame = 8`, `float timeScale = 1`, `float forcedFrameDeltaSeconds = 0` (> 0 replaces the wall clock), `bool interpolatePhysics = true` |
 | `pacing_settings` | `uint32_t targetHz = 0` (0 = unpaced; used only when no vsync present happened), `bool sleepWhenUnfocused = true` |
-| `rendering_settings` | `bool enabled = true`, `rhi_backend_choice backend = AUTO`, `bool gpuValidation = false` (forced on in Debug by `defaults()`) |
+| `rendering_settings` | `bool enabled = true`, `rhi_backend_choice backend = AUTO`, `gpu_validation_level gpuValidation = OFF` (`DEBUG_LAYER` in Debug by `defaults()`; `--gpu-validation off|debug|gpu`), `std::filesystem::path shaderDirectory = {}` (where `index.json` lies; empty = `<executable>/shaders`), `bool preferSoftwareAdapter = false` (WARP on D3D12, a CPU ICD on Vulkan through `rhi::device_desc::preferSoftwareAdapter`; the backend choice and the `AUTO` order stay, the null device ignores it; `--software-adapter`, no `project.json` key), `uint32_t offscreenWidth = 0`, `uint32_t offscreenHeight = 0` (the off-screen target of a headless runtime, not the editor, on a real backend, read back by `application::read_back_offscreen`; 0 x 0 = no target; set in code only), `offscreen_debug_view offscreenDebugView = NONE` (what that target's camera views show; `AMBIENT_OCCLUSION` is the SSAO term as grey, without shadows; needs a size; set in code only) (W5-GOLDEN-NIGHTLY-B) |
 | `physics_config` | `bool enabled = true`, `math::vec3 gravity = (0, -9.81, 0)`, `uint32_t maxBodies = 65536`. Engine-side summary only (D13): `physics_subsystem` builds the full `physics::physics_settings` with `physics::physics_settings::from_json(project.physics, project.extensions["physics_layers"])`, so every field of `14_physics.md` 2.1 is authorable under `"physics"` (snake_case) without the engine naming it (R53) |
 | `audio_config` | `bool enabled = true`, `audio_backend_choice backend = AUTO`, `uint32_t sampleRate = 48000`, `std::string deviceName = ""` (empty = default; the `project.json` key is `device`), `float masterGain = 1`, `float dopplerFactor = 0`, `float speedOfSound = 343`, `std::vector<audio_group_setting> groups` (`{ std::string name; std::string parent; float gain; }`); mapped one-to-one onto `audio::audio_settings` by `audio_subsystem` (`12_audio.md` 4.4, 8; `NULL_DEVICE` -> `audio_backend_kind::NULL_BACKEND`) (R52) |
 | `assets_settings` | `bool hotReload = true` (polling file watcher + `hot_reload_controller`; ignored in Distribution and by cooked projects, off in `headless_defaults()` so a headless frame stays allocation-free, 09 item 15a) |
@@ -366,8 +369,16 @@ scripting (D12).
 
 `validate()` rejects (`engine_error::INVALID_CONFIG`, message names the field): `fixedDeltaSeconds <= 0`;
 `maxFrameDeltaSeconds < fixedDeltaSeconds`; `maxFixedStepsPerFrame == 0`; zero window size when not headless;
-`rendering.backend == NULL_DEVICE` when not headless; `headless && rendering.enabled && backend != NULL_DEVICE`;
-`frameThreadBlockBytes > frameArenaBytes`; `forcedFrameDeltaSeconds < 0`.
+`rendering.backend == NULL_DEVICE` when not headless; `headless && rendering.enabled && backend != NULL_DEVICE`
+unless the run has an off-screen size or `preferSoftwareAdapter` (W5-GOLDEN-NIGHTLY-B: a real device without a window
+exists only for an off-screen target or on the software adapter, which is how the editor's `--offscreen
+--software-adapter` gets one); an off-screen size with one side 0 and the other not, or a side above
+`MAX_OFFSCREEN_EXTENT`; a non-zero off-screen size outside a headless runtime with rendering enabled on a real backend
+(not headless, the editor, rendering off or `NULL_DEVICE`); an `offscreenDebugView` other than `NONE` without an
+off-screen size; `frameThreadBlockBytes > frameArenaBytes`; `forcedFrameDeltaSeconds < 0`. `validate()` bounds a side
+by `MAX_OFFSCREEN_EXTENT` only: a device may report less (a Vulkan `maxImageDimension2D`), so `renderer_subsystem`
+compares each side with `rhi::device_capabilities::maxTextureDimension2d` before it creates the target, and a larger
+side fails startup with `RENDERER_INIT_FAILED`.
 
 ### 2.4 Phases (`conjure/ecs/system_phase.h`; helpers in `conjure/engine/engine_phase.h`)
 
@@ -604,9 +615,15 @@ struct application_desc {
 Recognised flags: `--project <dir>`, `--scene <asset path>`, `--headless`, `--frames <n>`,
 `--rhi d3d12|vulkan|null`, `--audio miniaudio|null|off`, `--no-physics`, `--scripting`, `--no-scripting`,
 `--no-render`, `--width <n>`, `--height <n>`, `--fullscreen`, `--no-vsync`, `--fixed-hz <n>`,
-`--fixed-frame-delta <seconds>`, `--target-hz <n>`, `--time-scale <f>`, `--jobs <n>`, `--log-level <level>`,
-`--log-file <path>`, `--help`.
-`--headless` applies `headless_defaults()` *before* the project and remaining flags. `--scripting` sets
+`--fixed-frame-delta <seconds>`, `--target-hz <n>`, `--time-scale <f>`, `--jobs <n>`, `--software-adapter`,
+`--gpu-validation off|debug|gpu`, `--log-level <level>`, `--log-file <path>`, `--help`.
+`--software-adapter` sets `rendering.preferSoftwareAdapter` for one run (W5-GOLDEN-NIGHTLY-B; `apply_command_line`
+only ever turns it on): the device is created on WARP (D3D12) or a CPU driver (Vulkan), and its creation fails
+(`DEVICE_CREATE_FAILED`) where no candidate backend has one; the null device ignores it, and with `--headless` alone it
+changes nothing because rendering is off.
+`--headless` applies `headless_defaults()` *before* the project and remaining flags. `--rhi d3d12|vulkan` together with
+`--headless` logs a WARN and has no effect: `--headless` turns rendering off, and the project cannot turn it back on
+under `headless` (`project::apply_to`). `--scripting` sets
 `scripting.enabled = true` with the remaining flags, which is how a headless run executes scripts (D12);
 `--scripting` with `--no-scripting` returns `BAD_ARGUMENTS`. Bad numeric values return `BAD_ARGUMENTS`.
 
@@ -614,11 +631,12 @@ Recognised flags: `--project <dir>`, `--scene <asset path>`, `--headless`, `--fr
 
 ```cpp
 enum class engine_error : uint16_t {
-    INVALID_CONFIG, BAD_ARGUMENTS, PROJECT_NOT_FOUND, PROJECT_PARSE_FAILED, PROJECT_INVALID,
+    NONE = 0, INVALID_CONFIG, BAD_ARGUMENTS, PROJECT_NOT_FOUND, PROJECT_PARSE_FAILED, PROJECT_INVALID,
     PROJECT_SCHEMA_TOO_NEW, JOBS_START_FAILED, WINDOW_CREATE_FAILED, DEVICE_CREATE_FAILED,
     ASSET_DATABASE_FAILED, RENDERER_INIT_FAILED, PHYSICS_INIT_FAILED, SCRIPT_RUNTIME_NOT_FOUND,
-    SCRIPT_ASSEMBLY_LOAD_FAILED, MODULE_LOAD_FAILED, SCHEDULER_CONFLICT, LAYER_ATTACH_FAILED,
-    STARTUP_SCENE_FAILED, ALREADY_INITIALISED, NOT_INITIALISED, DEVICE_LOST
+    SCRIPT_ASSEMBLY_LOAD_FAILED, SCRIPT_RUNTIME_INIT_FAILED, MODULE_LOAD_FAILED, SCHEDULER_CONFLICT,
+    LAYER_ATTACH_FAILED, STARTUP_SCENE_FAILED, ALREADY_INITIALISED, NOT_INITIALISED, DEVICE_LOST, EXPORT_FAILED,
+    NOT_AVAILABLE
 };
 [[nodiscard]] core::error make_error(engine_error code, std::string message);
 

@@ -490,13 +490,20 @@ from a note in detail, the note is right.
     vector), core (`finish_emit` without a local vector when nothing died), ecs (swap the deferred buffer
     pointers) and scene (`instantiate_many` scratch kept across calls). (b) Jolt settles ten stacked unit boxes
     1.3 cm low at the top and lets them slide up to 4 cm sideways before sleeping (penetrationSlop 0.005 m per
-    contact); `test_physics_stack` gates 2 cm and 5 cm instead of the design's 1 cm. (c) `samples/feature_test` does
-    not exist yet (wave 5); `test_engine_project_boot` boots `tests/assets/projects/minimal` and `test_export_roundtrip`
-    exports it; the CI `windows-msvc-dev` export smoke runs the same fixture until the sample lands. (d) Off-screen
-    rendering is not available: `engine_config::validate` refuses a real backend when headless, `renderer_subsystem`
-    counts but drops camera views without a swapchain and `golden_image::render_offscreen` fails with `UNSUPPORTED`;
-    the editor's `--offscreen` and `view.screenshot` fall back to the null device. A `preferSoftwareAdapter` switch,
-    a headless view target in `renderer_subsystem` and the validation change are one engine/renderer task. (e)
+    contact); `test_physics_stack` gates 2 cm and 5 cm instead of the design's 1 cm. (c) `samples/feature_test` exists
+    since wave 5 as a scaffold (no scene committed, no scene test written yet); `test_engine_project_boot` boots
+    `tests/assets/projects/minimal` and `test_export_roundtrip` exports it, and the CI `windows-msvc-dev` export smoke
+    still runs that fixture. (d) *Engine half
+    resolved in wave 5 (W5-GOLDEN-NIGHTLY-B)*: `rendering.preferSoftwareAdapter` (`--software-adapter`) asks the
+    device for WARP or a CPU driver; `renderer_subsystem` gives a headless runtime with `rendering.offscreenWidth` x
+    `offscreenHeight` an RGBA8 off-screen target its cameras draw into, read back on the main thread by
+    `application::read_back_offscreen` (`engine_error::NOT_AVAILABLE` without a target); and
+    `engine_config::validate` lets a headless run use a real backend with an off-screen size or the software adapter,
+    bounding each side by `MAX_OFFSCREEN_EXTENT` (16384; the device's own limit is checked at startup). The editor's
+    `--offscreen --software-adapter` gets a real software device with working `view.screenshot`; `--offscreen`
+    without the flag still falls back to the null device. Still open: `golden_image::render_offscreen` (and
+    `render_headless`, for any non-zero size) keep returning `UNSUPPORTED` until the golden layer wires them to the
+    engine's target. (e)
     Requests recorded, not applied: `core::system::executable_directory()` replacing the engine's private
     `executable_path.{h,cpp}`; `service_id` / `CONJURE_MODULE_SERVICE` moved into core so `ecs::world`,
     `assets::asset_database` and `scene::scene_manager` can be module services; `script_runtime::add_assembly(path)` for

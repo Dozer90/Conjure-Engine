@@ -64,6 +64,7 @@ int run_game(std::span<const std::string_view> arguments) {
 | Stop from inside a frame | `application::request_quit(exit_code)` |
 | Pause, resume, step the simulation | `set_simulation_mode(PAUSED / RUNNING / STEP_ONCE)`, `step_fixed(n)` |
 | Run jobs inline for a deterministic run | `config.jobs.workerCount = 0` (`AUTO_WORKER_COUNT` picks the machine's count) |
+| Render a headless run into a picture and read it | `rendering.offscreenWidth` / `offscreenHeight`, then `application::read_back_offscreen()` ([Rendering without a window](#rendering-without-a-window)) |
 <!-- doc-content:at_a_glance:end -->
 
 ## Variables and Properties
@@ -84,7 +85,7 @@ combination once (`INVALID_CONFIG` names the field). The merge order is fixed: d
 | `window` | `title`, `width`, `height`, `fullscreen`, `resizable`, `vsync` |
 | `time` | `fixedDeltaSeconds` (1/60), `maxFrameDeltaSeconds`, `maxFixedStepsPerFrame`, `timeScale`, `forcedFrameDeltaSeconds` (> 0 replaces the clock; at most `maxFrameDeltaSeconds`), `interpolatePhysics` |
 | `pacing` | `targetHz` (0 = unpaced), `sleepWhenUnfocused` |
-| `rendering` | `enabled`, `backend` (`AUTO`, `D3D12`, `VULKAN`, `NULL_DEVICE`), `gpuValidation`, `shaderDirectory` |
+| `rendering` | `enabled`, `backend` (`AUTO`, `D3D12`, `VULKAN`, `NULL_DEVICE`), `gpuValidation`, `shaderDirectory`, `preferSoftwareAdapter` (`--software-adapter` or code; no `project.json` key), `offscreenWidth` / `offscreenHeight` (headless runtime only, set in code; 0 x 0 = no target), `offscreenDebugView` (`NONE` or `AMBIENT_OCCLUSION`; needs an off-screen size) |
 | `physics` | `enabled`, `gravity`, `maxBodies`; the rest of the physics settings come from the project's `"physics"` section |
 | `audio` | `enabled`, `backend` (`AUTO`, `MINIAUDIO`, `NULL_DEVICE`), `sampleRate`, `deviceName` (the `project.json` key `device`), `masterGain`, `dopplerFactor`, `speedOfSound`, `groups` |
 | `assets` | `hotReload`: the file watcher that re-imports changed sources while a development project runs (on by default, off in `headless_defaults()`, ignored in Distribution and by cooked projects) |
@@ -104,24 +105,95 @@ fields over the base configuration, and a project cannot switch the devices, scr
 under it (a project whose `max_frame_delta_seconds` is below 1/60 lowers the forced delta to that clamp). Tests
 opt subsystems back in field by field, and the command line opts scripting back in with `--scripting`.
 
-> [!IMPORTANT]
-> `validate()` rejects rendering on a real backend while `headless` is true. Headless rendering means the null
-> device: it exercises extraction and the render graph without pixels. Off-screen rendering to a texture is not
-> available yet.
+## Rendering without a window
+
+With rendering on, a headless run normally uses the null device: extraction and the render graph run, but no pixels
+are made. `validate()` refuses a real backend (`AUTO`, `D3D12` or `VULKAN`) in a headless run unless the run has an
+off-screen size or prefers the software adapter.
+
+`rendering.preferSoftwareAdapter` asks for the [software adapter](../glossary.md): WARP on D3D12, a CPU driver on
+Vulkan. The backend choice and the `AUTO` fallback order stay the same, and the null device ignores it. When no backend
+has a software adapter, the start fails with `DEVICE_CREATE_FAILED`. Set it in code or with `--software-adapter`;
+`project.json` has no key for it.
+
+`rendering.offscreenWidth` x `offscreenHeight` gives a headless runtime a picture to draw into. The engine draws the
+cameras a windowed run would show into an RGBA8 target of that size, and `application::read_back_offscreen()` returns
+it as a `core::image`. `rendering.offscreenDebugView` picks what those cameras show: `NONE` for the lit picture, or
+`AMBIENT_OCCLUSION` for the ambient occlusion as grey (white where nothing occludes), without shadows. The three
+off-screen fields are set in code only.
+
+`validate()` also refuses (`INVALID_CONFIG`):
+
+- an off-screen size with one side 0 and the other not (0 x 0 means no target);
+- a side above `MAX_OFFSCREEN_EXTENT` (16384);
+- an off-screen size anywhere but a headless runtime with rendering on a real backend (the editor never gets one);
+- an `offscreenDebugView` other than `NONE` without an off-screen size.
+
+A device may allow less than `MAX_OFFSCREEN_EXTENT`. At startup the engine compares each side with the device's largest
+texture side, and a larger side fails the start with `RENDERER_INIT_FAILED`.
+
+```cpp
+#include "conjure/core/image.h"
+#include "conjure/engine/application.h"
+#include "conjure/engine/application_desc.h"
+#include "conjure/engine/engine_config.h"
+#include "conjure/engine/project.h"
+
+using namespace conjure;
+
+core::result<core::image> take_picture(const std::filesystem::path &projectDirectory) {
+    CONJURE_TRY_ASSIGN(engine::project loaded, engine::project::load(projectDirectory));
+    engine::application_desc desc = {};
+    desc.config = engine::engine_config::headless_defaults();
+    desc.config.projectPath = loaded.root_directory();
+    loaded.apply_to(desc.config);                           // its startup scene has a camera
+    desc.project = std::move(loaded);
+    desc.config.rendering.enabled = true;
+    desc.config.rendering.backend = engine::rhi_backend_choice::AUTO;
+    desc.config.rendering.preferSoftwareAdapter = true;     // optional: render on the CPU
+    desc.config.rendering.offscreenWidth = 640;
+    desc.config.rendering.offscreenHeight = 360;
+
+    engine::application app(std::move(desc));
+    CONJURE_TRY(app.initialise());
+    CONJURE_TRY(app.step_frame());
+    return app.read_back_offscreen();                       // RGBA8, 640 x 360
+}
+```
+
+`read_back_offscreen()` waits for the GPU and returns what the latest frame that drew a camera left in the target. A
+frame without a camera leaves the older picture in place, and a mesh whose asset is not on the GPU yet is left out of
+the frame. The call fails with:
+
+| Error | When |
+|---|---|
+| `engine_error::NOT_AVAILABLE` | there is no target: the application is not running, rendering is off, the run is on the null device or in the editor, or the size is 0 x 0 |
+| core `INVALID_STATE` | no frame has drawn a camera into the target yet |
+| core `UNSUPPORTED` | the engine was built without the renderer |
+| any other error | what `renderer::read_back` fails with, such as a lost device |
+
+> [!WARNING]
+> `read_back_offscreen()` belongs to the main thread. A call from any other thread asserts.
 
 ## The command line
 
 `parse_command_line()` understands `--project <dir>`, `--scene <path>`, `--headless`, `--frames <n>`, `--rhi
 auto|d3d12|vulkan|null`, `--audio auto|miniaudio|null|off`, `--no-physics`, `--scripting`, `--no-scripting`,
 `--no-render`, `--width`, `--height`, `--fullscreen`, `--no-vsync`, `--fixed-hz`, `--fixed-frame-delta`,
-`--target-hz`, `--time-scale`, `--jobs <n|auto>`, `--log-level`, `--log-file` and `--help`. Anything else lands in
-`unrecognisedArguments` for the executable (the editor reads `--exec` and `--export` from there; the runtime
-refuses unknown options). `command_line_help()` is the text the executables print.
+`--target-hz`, `--time-scale`, `--jobs <n|auto>`, `--software-adapter`, `--gpu-validation off|debug|gpu`,
+`--log-level`, `--log-file` and `--help`.
+Anything else lands in `unrecognisedArguments` for the executable (the editor reads `--exec` and `--export` from
+there; the runtime refuses unknown options). `command_line_help()` is the text the executables print.
 
 A flag that takes a value never takes another flag as it: `--scene --no-physics` is `BAD_ARGUMENTS` (missing value), not
 a scene named `--no-physics`. When `--audio` is given several times the last one wins, so `--audio off --audio null`
-runs on the null backend. `--rhi d3d12` or `--rhi vulkan` together with `--headless` logs a warning and has no effect: a
-headless run renders on the null device only.
+runs on the null backend. `--rhi d3d12` or `--rhi vulkan` together with `--headless` logs a warning and has no effect:
+`--headless` turns rendering off, so no device is created. Code that turns rendering back on gets a real backend only
+as [Rendering without a window](#rendering-without-a-window) describes.
+
+`--software-adapter` sets `rendering.preferSoftwareAdapter` for one run: the device is created on the
+[software adapter](../glossary.md) (WARP on D3D12, a CPU driver on Vulkan), and the start fails where there is none.
+The null device ignores it, and with `--headless` alone it changes nothing, because rendering is off.
 
 `--headless` leaves scripting off whatever `project.json` says, so a smoke test or a CI boot of a scripted game needs
 neither a .NET runtime nor the game assembly. `--scripting` turns scripting on: it is applied after the project, so it
@@ -245,8 +317,9 @@ project errors (`PROJECT_NOT_FOUND`, `PROJECT_PARSE_FAILED`, `PROJECT_INVALID`, 
 `*_FAILED` per startup step (`JOBS_START_FAILED`, `WINDOW_CREATE_FAILED`, `DEVICE_CREATE_FAILED`,
 `ASSET_DATABASE_FAILED`, `RENDERER_INIT_FAILED`, `PHYSICS_INIT_FAILED`, `SCRIPT_RUNTIME_NOT_FOUND`,
 `SCRIPT_ASSEMBLY_LOAD_FAILED`, `SCRIPT_RUNTIME_INIT_FAILED`, `MODULE_LOAD_FAILED`, `SCHEDULER_CONFLICT`,
-`LAYER_ATTACH_FAILED`, `STARTUP_SCENE_FAILED`), `ALREADY_INITIALISED`, `NOT_INITIALISED`, `DEVICE_LOST` and
-`EXPORT_FAILED`. `engine_version_string()` and the `ENGINE_VERSION_*` constants identify the build.
+`LAYER_ATTACH_FAILED`, `STARTUP_SCENE_FAILED`), `ALREADY_INITIALISED`, `NOT_INITIALISED`, `DEVICE_LOST`,
+`EXPORT_FAILED` and `NOT_AVAILABLE` (what a call reads does not exist in this run, such as the off-screen target of
+`read_back_offscreen()`). `engine_version_string()` and the `ENGINE_VERSION_*` constants identify the build.
 <!-- doc-content:body:end -->
 
 ## Functions
@@ -266,6 +339,7 @@ project errors (`PROJECT_NOT_FOUND`, `PROJECT_PARSE_FAILED`, `PROJECT_INVALID`, 
 | `explicit application(application_desc)` | takes the descriptor; nothing starts yet |
 | `result<void> application::initialise()` / `step_frame()` / `step_frame(f64)` / `int run()` / `void shutdown()` | the lifecycle |
 | `const optional<core::error> &application::startup_scene_failure() const` | the `STARTUP_SCENE_FAILED` error of the last `initialise()`, empty when the startup scene loaded or none was named |
+| `result<core::image> application::read_back_offscreen()` | the off-screen target of a headless runtime as an RGBA8 image (main thread; waits for the GPU) |
 | `void request_quit(exit_code = OK)` / `bool is_quit_requested()` / `exit_code current_exit_code()` | stopping |
 | `void set_simulation_mode(simulation_mode)` / `step_fixed(u32)` / `cancel_fixed_steps()` / `set_time_scale(f32)` | editor play, pause and step (`cancel_fixed_steps` drops a step the next frame has not run yet) |
 | `engine_context &context()` / `const engine_time &time()` / `const frame_stats &stats()` / `layer_stack &layers()` | what the application exposes |

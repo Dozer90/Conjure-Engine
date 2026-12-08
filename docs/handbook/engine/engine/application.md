@@ -97,8 +97,17 @@ CONJURE_MODULE_SERVICE(conjure::engine::application)
 
 <p>The enumerator name of a mode (&quot;<code>PAUSED</code>&quot;).</p>
 
-<!-- doc-content:notes:start -->
+## Implementation Notes
 
+<!-- doc-content:notes:start -->
+`application::read_back_offscreen()` reads the off-screen target that `renderer_subsystem` creates for a headless
+runtime with `rendering.offscreenWidth` x `offscreenHeight` on a real backend, as an RGBA8 `core::image` of that size,
+and waits for the GPU. It asserts the main thread first, on every call. It fails with core `UNSUPPORTED` in a build
+without `CONJURE_WITH_RENDERER`, `engine_error::NOT_AVAILABLE` when there is no target (not `RUNNING`, rendering off,
+the null device, a 0 x 0 size, the editor), core `INVALID_STATE` while no frame has drawn a camera view into the
+target, and otherwise with what `renderer::read_back` fails with. A frame without a camera leaves the target as it
+was. `engine_context` carries no pointer to the renderer subsystem, so scripts and modules reach the target only
+through this call.
 <!-- doc-content:notes:end -->
 
 <!-- doc-content:threading:start -->

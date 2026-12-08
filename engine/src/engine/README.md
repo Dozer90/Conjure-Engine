@@ -101,8 +101,9 @@ How the window is presented follows `engine_config::editor` (04_editor.md 3.10 a
 - `renderer_subsystem::presents_cameras(config, hasSwapchain)`: true only for a runtime with a swapchain, decided
   once at startup (`mPresentCameras`). The editor's panels cover its window, so a scene camera drawn into the back
   buffer would only show through the gaps between them; the editor draws the scene into render targets of its own
-  (`renderer::submit_view`). Without a swapchain the views would have nowhere to go. `extract` still selects every
-  camera and counts it in `render_extract_stats::views`; it only skips `target.views.push_back`.
+  (`renderer::submit_view`). Without a swapchain the views would have nowhere to go unless the headless runtime has
+  the off-screen target below. `extract` still selects every camera and counts it in `render_extract_stats::views`;
+  without either destination it only skips `target.views.push_back`.
 - `renderer_subsystem::default_back_buffer_clear(config)`: `EDITOR_BACK_BUFFER_CLEAR` (0.06 grey, ImGui's dark
   window background, display-referred) for the editor, `std::nullopt` for the runtime, whose cameras cover the
   window. `startup` passes it to `renderer::set_back_buffer_clear` right after creating the renderer, so no editor
@@ -112,6 +113,24 @@ How the window is presented follows `engine_config::editor` (04_editor.md 3.10 a
   `ImGuiBackendFlags_RendererHasVtxOffset` in the context it has just created
   (`renderer::imgui_renderer::attach_to_current_context`): the renderer starts before any layer attaches, so the backend
   found no context at creation.
+
+A headless runtime renders off-screen on a real backend (W5-GOLDEN-NIGHTLY-B). `engine_config::validate` lets a
+headless run with rendering on use a real backend only with an off-screen size (`rendering.offscreenWidth` x
+`offscreenHeight`) or `rendering.preferSoftwareAdapter` (`--software-adapter`, which `rhi_subsystem` passes on as
+`rhi::device_desc::preferSoftwareAdapter` for every candidate backend). It allows a size only for a headless runtime
+(not the editor) rendering on a real backend, with both sides non-zero and neither above `MAX_OFFSCREEN_EXTENT`
+(16384), and an `offscreenDebugView` only with a size. For such a runtime `renderer_subsystem::startup` creates the
+off-screen target right after the renderer: `RGBA8_SRGB` colour with depth, of the configured size. It first compares
+each side with the device's `maxTextureDimension2d`, because a Vulkan image above `maxImageDimension2D` is invalid
+usage the driver need not refuse; a larger side, or a target the renderer refuses, fails startup with
+`RENDERER_INIT_FAILED` and leaves no renderer, shader library or target behind. `extract` sends the selected cameras'
+views into the target (the whole target as their viewport, the debug view mapped by `to_view_debug_mode`), and the
+debug text faces the main camera sized against the target's height instead of the window's. Shutdown destroys the
+target before the renderer. `application::read_back_offscreen()` reads it back as an RGBA8 image, waiting for the GPU:
+it asserts the main thread first, answers `engine_error::NOT_AVAILABLE` without a target (not `RUNNING`, or no
+target was created), core `INVALID_STATE` while the target's `frames_rendered()` is 0, core `UNSUPPORTED` in a build
+without the renderer, and otherwise what `renderer::read_back` returns. A frame without a camera leaves the older
+picture. `engine_context` carries no pointer to the subsystem, so nothing but this call reaches the target.
 
 `export_pipeline::run` refuses (`BAD_ARGUMENTS`) the project directory itself and any folder inside the assets
 root as output, ships only `index.json` and the `.dxil` / `.spv` blobs of `shaders/` (subfolders included, `.d`
@@ -261,4 +280,9 @@ python tools/build.py --build-dir build/mod_engine --target conjure_engine_tests
 order, frame pacer, main-thread queue, the headless application, render transforms) plus one file per adapter
 that has behaviour of its own (renderer, rhi, audio, scripting, module consumers, built-in modules, export). The
 renderer-backed cases read the shader index `conjure_shaders` built (`CONJURE_TEST_SHADER_DIR`); scripting
-cases run on the null host.
+cases run on the null host. The `[gpu]` off-screen cases (`test_application.cpp`, `test_renderer_subsystem.cpp`)
+start from `engine_test::software_offscreen_config`, a headless runtime on D3D12's software adapter (WARP, the
+backend named explicitly, GPU validation off), and require `precondition::SOFTWARE_GPU_ADAPTER`.
+`tests/engine/engine_test_support.cpp` installs that precondition's probe for this executable: it tries a D3D12 WARP
+device once per process and is false wherever D3D12 is not compiled, so those cases skip with 77 there (Linux,
+macOS) and never run on a Vulkan CPU driver.
