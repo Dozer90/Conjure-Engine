@@ -155,11 +155,12 @@ step 16, when the bindings module is built: `CONJURE_EDITOR_WITH_BINDINGS`); `vi
 `view.debug_draw` answer `NOT_AVAILABLE` (the first on the null device, the second without `--offscreen`)
 and `script.compile` / `module.build` spawn `dotnet` / `cmake` when present (`module.build` always runs the
 `cmake` on the PATH; `config` and `target` must be plain names, and only MSVC / GCC / Clang / CMake diagnostic
-lines count as errors or warnings). `--offscreen` asks for a real device without a swapchain, which
-`engine_config::validate` allows a headless editor only on the software adapter: with `--software-adapter` the
-device is WARP (D3D12) or a CPU driver (Vulkan) and `view.screenshot` has pixels; without it the editor logs a
-warning and falls back to the null device. `--offscreen` always asks for `rhi_backend_choice::AUTO`, and `--rhi` has
-no effect with `--headless` (`application_desc::from_options` warns). A screenshot draws the scene
+lines count as errors or warnings). `--offscreen` (refused without `--headless`, exit 3) asks for a real device
+without a swapchain, which `engine_config::validate` allows a headless editor only on the software adapter: with
+`--software-adapter` the device is WARP (D3D12) or a CPU driver (Vulkan) and `view.screenshot` has pixels; without
+it the editor logs a warning and falls back to the null device. `--offscreen` always asks for
+`rhi_backend_choice::AUTO`, and `--rhi` has no effect with `--headless` (`application_desc::from_options` warns). A
+screenshot draws the scene
 through its camera into a render target (`core/scene_view.h`: `scene_view`, `make_editor_camera_view`,
 `resolve_camera_view`; the viewport panel shows the editor camera the same way), is captured on the main thread
 once a frame has been rendered into the target, and is encoded and written on a `core::jobs` job that posts the
@@ -324,4 +325,8 @@ python tools/build.py --build-dir build/mod_editor --target conjure_editor_tests
 ```
 
 `docs/generated/editor_protocol.json` is the `editor.schema` dump; regenerate it with `--conjure-update-golden`
-when the catalogue changes, then refresh `.claude/skills/editor-ai-control/SKILL.md`.
+when the catalogue changes, then rerun `python tools/generate_agent_skills.py`, which writes the editor-ai-control
+skill's `commands.md` and the generated regions of its `SKILL.md` from the dump and `HELP_TEXT`, and commit both
+together. Never edit those regions or `commands.md` by hand: CTest `agents.skills_up_to_date` runs the generator
+with `--check` and fails on drift, and also when the hand-written part of `SKILL.md` names a command that does not
+exist, leaves a command flag out or lists flags other than `HELP_TEXT`'s in its start table.

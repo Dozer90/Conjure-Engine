@@ -439,7 +439,10 @@ unloads in reverse load order then `scene.clear()`s remaining authored entities 
   and `prefab_link{guid_of(e)}` to every entity of the subtree (the document's guids at this moment).
 - `instantiate` / `instantiate_many`: 3.9 with `REGENERATE_ALL`; `prefab_link` is already in the archive,
   the root gets `prefab_instance` bound to the asset if the archive root lacks one (first instantiation of a
-  freshly authored prefab). Nested markers inside the archive are copied as-is.
+  freshly authored prefab). Nested markers inside the archive are copied as-is. The scene module always gives an
+  instance fresh guids; the editor's `prefab.instantiate` then sets a root guid its request pins and re-derives the
+  other members' guids from it, the `prefab_link` guid and an ordinal, so a command file replays into the same
+  guids (04_editor.md 4.4).
 - `instance_root_of`: nearest ancestor (inclusive) with `prefab_instance`.
 - `diff(scene, root)`: requires `prefab_instance.prefab.get()` (else `PREFAB_NOT_LOADED`). Match instance
   entities to asset entries by `prefab_link::assetGuid` <-> entry `guid`; compare each non-TRANSIENT component

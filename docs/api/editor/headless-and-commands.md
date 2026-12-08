@@ -60,8 +60,10 @@ Types, fields, and state are described in the reference sections below.
 <!-- doc-content:body:start -->
 ## The process object
 
-`editor_options` is the parsed command line (`parse_editor_options(args)`): `projectPath`, `execFile`,
-`outputFile`, `exportDirectory`, `exportDistribution` (`--distribution <dir>`, only with `--export`: the folder
+`editor_options` is the parsed command line (`parse_editor_options(args)`; every flag is listed in
+[The command line](ai-protocol.md#the-command-line)): `projectPath`, `execFile`, `outputFile` (`--out`, which needs
+`--exec`), `exportDirectory` (`--export <dir>`, which needs `--project`), `exportDistribution` (`--distribution
+<dir>`, only with `--export`: the folder
 `conjure_runtime`, `conjure_shared`, `shaders/` and `THIRD_PARTY_NOTICES.txt` are copied from, with
 `nethost.dll` and the Visual C++ runtime DLLs when it holds them; without it the export holds the pack and the
 project files only and its reply warns that the runtime was not copied; a folder without the notices, or on
@@ -71,7 +73,8 @@ warning), `aiToken` and `aiInspectToken`
 empty value on the command line is refused, and so is the same text for both; see
 [Access tokens and the audit log](access-and-audit.md#who-may-connect-and-what-a-client-may-do)), `aiPort`
 (`0` disables the server), `timeoutSeconds` (a positive
-finite number; `0` is refused), `headless`, `offscreen`, `keepGoing`, `aiStdio`, `noScripting`, `dotnetHost`
+finite number; `0` is refused), `headless`, `offscreen` (`--offscreen`, which needs `--headless`), `keepGoing`,
+`aiStdio`, `noScripting` (`--no-scripting`, also handed on to the engine), `dotnetHost`
 (`--dotnet`: a headless session keeps the real .NET script host), `trustProject` and `trustStoreFile`
 (`--trust-project`, which needs `--project`, and `--trust-store <file>`; see [Project trust](#project-trust)),
 `userConfigDirectory` (`--user-config <dir>`, read as UTF-8 whatever the code page: the folder of the user's own
@@ -111,7 +114,9 @@ frame boundary (the AI port file moves with it; `PROJECT_NOT_TRUSTED`, and no re
 answered for), stopping a play session first, and `play.start` answers `BUSY`
 while such a restart is pending; `make_engine_desc(options, projectPath)` shows the merged engine
 configuration. A headless `--ai-stdio` session without a TCP server ends `run()` with 0 once standard input
-ends.
+ends. A session that loops frames returns the engine's own exit code when the engine quits by itself:
+`engine::exit_code::DEVICE_LOST` (4) after the graphics device was lost, which needs a real device (a window, or
+`--offscreen` with `--software-adapter`).
 
 ```cpp
 editor::editor_options options = {};
@@ -132,11 +137,12 @@ const std::optional<editor::protocol_response> response = app.context().dispatch
 ```
 
 > [!IMPORTANT]
-> `--offscreen` renders without a window so `view.screenshot` has pixels, but only together with
-> `--software-adapter`: the session then runs on a real software device (WARP on D3D12, a CPU driver on Vulkan).
-> Without that flag the editor logs a warning and falls back to the null device, and `view.screenshot` answers
-> `NOT_AVAILABLE`, naming `--software-adapter`. An off-screen session always lets the engine pick the backend
-> (`rhi_backend_choice::AUTO`), and `--rhi` has no effect with `--headless`.
+> `--offscreen` needs `--headless` (without it the arguments are refused, exit code 3). It renders without a window
+> so `view.screenshot` has pixels, but only together with `--software-adapter`: the session then runs on a real
+> software device (WARP on D3D12, a CPU driver on Vulkan). Without that flag the editor logs a warning and falls
+> back to the null device, and `view.screenshot` answers `NOT_AVAILABLE`, naming `--software-adapter`. An
+> off-screen session always lets the engine pick the backend (`rhi_backend_choice::AUTO`), and `--rhi` has no
+> effect with `--headless`.
 
 ### The startup order
 
@@ -487,7 +493,7 @@ back; a frame counts as waited only once the engine has rendered one for the req
 (`screenshot_backend::frame_rendered`), so the capture is never an empty target. Pictures are taken one at a
 time, in request order: a request made while another waits is begun when its turn comes. Tests install
 `memory_screenshot_backend`, and without a real device there is no backend (`available()` false, `NOT_AVAILABLE`).
-`view.screenshot`'s `camera` is `"editor"`, `"game"` or an entity by guid, path or name that must carry a camera
+`view.screenshot`'s `camera` is `"editor"`, `"game"` or an entity by guid or hierarchy path that must carry a camera
 component (`COMPONENT_NOT_FOUND` otherwise); the service receives its guid. `"game"` is the scene camera the engine
 shows first (the main camera of the highest priority, any enabled camera when none is main), the one the Game panel
 shows. A scene camera is drawn as the runtime presents it, with its own settings and the debug lines the game draws.
@@ -516,11 +522,17 @@ the newest ones (still oldest first), which is what the panel draws so new lines
 
 ## Addressing and events
 
-`entity_ref::resolve(json, scene)` accepts a guid string, a hierarchy path or a unique name; `resolve_many` an
-array; `guid_of(scene, entity)` generates and indexes a guid where missing; `path_of` and `to_json` go the other
-way. `reflection_path::parse("transform.position.x")` splits a component (an alias, a unique registered-name
-suffix or the full name) from field segments and array indices; `resolve(typeInfo)` yields a `field_ref` (offset,
-field, `is_whole_component()`), `read_at` / `write_at` move JSON in and out of a component through the reflection
+`entity_ref::resolve(json, scene, details)` accepts a guid string or a hierarchy path, matched by name from the scene
+roots, so a root's name alone is a one-segment path. A segment that matches several siblings is `INVALID_ARGS`, and
+`details`, when given, receives their guids as `candidates`. `resolve_many` takes an array; `guid_of(scene, entity)`
+generates and indexes a guid where missing; `path_of` and `to_json` go the other way. A guid a request pins
+(`entity.create`'s `guid`, `entity.create_many`'s and `prefab.instantiate`'s `guids`) is the one the entity keeps;
+for a prefab instance the pinned root guid also decides the guids of its other entities
+([Prefabs](ai-protocol.md#prefabs)).
+
+`reflection_path::parse("transform.position.x")` splits a component (an alias, a unique registered-name suffix or
+the full name) from field segments and array indices; `resolve(typeInfo)` yields a `field_ref` (offset, field,
+`is_whole_component()`), `read_at` / `write_at` move JSON in and out of a component through the reflection
 description. `event_broadcaster` fans `protocol_event`s out to clients (`register_client`, `set_subscriptions`,
 `set_min_log_level`, `emit`, `make_event`); the `editor_event` enumeration names the eighteen events.
 

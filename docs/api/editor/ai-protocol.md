@@ -39,7 +39,7 @@ Usage and complete examples are described in the reference sections below.
 | Run a prepared command file and exit | `conjure_editor --project <dir> --trust-project --headless --exec commands.json [--out replies.ndjson] [--keep-going]` (without `--out` standard output carries only the NDJSON and the log goes to stderr) |
 | Choose a token yourself | `--ai-token <t>` replaces the generated full-control token, `--ai-inspect-token <t>` the inspect-only one; either makes stdio and loopback clients present a token too. A command line is visible to other users of the machine, so prefer the generated tokens there |
 | Discover commands, components, assets | `editor.schema`, `reflection.components`, `reflection.type`, `reflection.asset_types`, `editor.state` |
-| Address an entity | by guid string, by hierarchy path `"Board/Cell_3"`, or by unique name |
+| Address an entity | by guid string or by hierarchy path `"Board/Cell_3"`, matched by name from the scene roots: a root's name alone is a one-segment path. A segment that matches several siblings answers `INVALID_ARGS` with their guids in `details.candidates` |
 | Address a field | `transform.position.x`, `script.scripts[0].fields.mine`, `camera.cameraData.projection` |
 | Connect from a C++ test without sockets | `loopback_transport` added through `protocol_server::add_transport`, `loopback_client` on the other end |
 | Keep an agent or CI run away from the user's own settings | `--user-config <dir>`: the folder of `editor_settings.json` (the theme, the recent projects, the UI scale, code ligatures) and of the user themes, in place of `%APPDATA%/Conjure` on Windows, `$XDG_CONFIG_HOME/conjure` (`~/.config/conjure`) on Linux or `~/Library/Application Support/Conjure` on macOS |
@@ -197,8 +197,8 @@ per group the scene's winning `render_settings` component, and a camera's `post_
 read and write those layers:
 
 - `render.resolved_settings {camera?}` answers `{settings, sources, sceneEntities, ambiguous, postProcessDisabled}`.
-  `camera` is `"editor"` (the default: what the Scene panel renders with), `"game"`, or a camera entity by guid,
-  hierarchy path or name. `settings` holds all four groups (post process, shadows, SSAO, anti-aliasing), `sources` names
+  `camera` is `"editor"` (the default: what the Scene panel renders with), `"game"`, or a camera entity by guid or
+  hierarchy path. `settings` holds all four groups (post process, shadows, SSAO, anti-aliasing), `sources` names
   each group's layer (`"project"`, `"scene"` or `"camera"`; shadows and anti-aliasing have no camera layer),
   `sceneEntities` the guid of the scene layer's winner per group, and `ambiguous` whether two components share a group's
   top priority. `postProcessDisabled` is true when the camera turns post-processing off; it does not report the Scene
@@ -237,9 +237,23 @@ they are asynchronous: each answers once the prefab is loaded, at once when it i
 `editor.batch` or an undo or redo step (`sync_in_batch`). Each acts on the scene as it is when it completes, and
 answers `STALE_STATE`, having changed nothing, when the scene, the play state or its target changed meanwhile.
 
+`prefab.instantiate {prefab, parent?, name?, transform?, count?, guids?}` makes `count` instances (1 to 100,000; 1 by
+default) of the prefab (its uuid or asset path) under `parent`, each root with the optional `name` and `transform`.
+It answers `{guids, prefab, revision}`: the root guid of each instance and the prefab's uuid. `guids` pins those
+root guids: one uuid per instance, none in use and none listed twice (`INVALID_ARGS` otherwise).
+
+A pinned root also fixes the guids of the rest of its instance, nested instances included. Each other entity gets a
+guid derived from three things: the root guid, the prefab entry it was made from (the guid its `prefab_link` names)
+and its place among the entities made from that entry. So a command file that pins its roots gives the same guids
+throughout every instance, run after run, and destroying an instance and instantiating it again with the same root
+guid gives the same guids. When a derived guid is already taken (an entity kept it after leaving an earlier
+instance), the next guid of a fixed chain is used instead, so the request does not fail on it. Without `guids`
+every guid is fresh.
+
 `prefab.revert {entity}` (`mutates`, `requires_project`, `requires_scene`, `async`, `sync_in_batch`) replaces a
 prefab instance (any entity of it names it) with a fresh one from its asset at the same place, keeping the root's
-guid, name and local transform. The instance's overrides are dropped and every other entity gets a fresh guid; it
+guid, name and local transform. The instance's overrides are dropped and every other entity gets a fresh guid, even
+in an instance whose root guid was pinned; it
 answers `{guid, entities, overrides, revision}`, `overrides` counting what it dropped, and undo puts the instance
 back as it was. It answers once the prefab is loaded (at once when it is resident or inside `editor.batch`) and
 reverts the instance as it is then, with `STALE_STATE` when the scene or the play state changed or the entity left
@@ -260,7 +274,8 @@ with the pinned values: `applied`, `skipped` and `undoLabel`. A script's anti-al
 `profiler.frame_stats` has two fields of the same names that are instead the engine's clocks (`engine_time.time` and
 `fixedStepIndex`, the clocks game code reads) since the engine started: they run on across play sessions, and
 `project.open` restarts them. In a session with a renderer its `renderer` object holds the last frame's counters,
-`msaaSampleCount` among them (the count the frame used, after any override and the device's fallback);
+`msaaSampleCount` among them (the MSAA sample count the frame's views rendered with, after any override and the
+device's fallback; 1 when no view rendered);
 `viewsSkipped`, `lightsDropped` and `spritesDropped` count what that frame left out, every frame, while the log
 warns only once when it starts. `managedAllocatedBytes` (the main thread's managed allocation in the latest frame),
 `managedHeapBytes`, `managedCollections` and `managedFullCollections` are the script host's figures, 0 without a
@@ -274,7 +289,8 @@ ready script host.
 > [!TIP]
 > Pass `guid` / `guids` / `uuid` to `entity.create`, `entity.create_many`, `prefab.create` and
 > `prefab.instantiate` in a command file: the replay then produces the same guids, and the saved scene is
-> byte-identical run after run.
+> byte-identical run after run. A prefab instance needs only its root guid: the guids of its other entities follow
+> from it ([Prefabs](#prefabs)).
 
 > [!WARNING]
 > Undo is frozen while playing (`history.undo` and `history.redo` answer `WRONG_PLAY_STATE`), and `play.stop`
@@ -400,6 +416,43 @@ answers `PATH_NOT_FOUND` (`IO_ERROR` when it is not a folder) before anything is
 > `project.export` no longer takes `config` and `project.create` no longer takes `template`: neither ever selected
 > anything. A request that still sends one is refused with `INVALID_ARGS`, like any unknown argument.
 
+## The command line
+
+`conjure_editor [options] [engine options]`. `--help` prints the editor's options, then the engine options it passes
+on, such as `--software-adapter`. An option neither the editor nor the engine knows is a bad argument (exit code 3).
+
+- `--project <dir>`: open the project in `<dir>` (its `project.json`).
+- `--headless`: no window. The platform, rhi and audio are the null ones, and scripting runs on the null host.
+- `--offscreen`: needs `--headless`. Render without a window. Add the engine option `--software-adapter` for a real
+  software device (WARP on D3D12, a CPU driver on Vulkan), so `view.screenshot` has pixels; without it the editor
+  warns and stays on the null device, and `view.screenshot` answers `NOT_AVAILABLE`.
+- `--exec <file.json>`: run the requests of the file (a JSON array or NDJSON), then exit
+  ([The headless runner](#the-headless-runner)). Not together with `--ai-stdio`.
+- `--out <file.ndjson>`: needs `--exec`. Write its responses and events to the file instead of standard output.
+- `--keep-going`: carry on with `--exec` after a failed request.
+- `--ai-port <n>`: the TCP port, the only one tried; `0` disables the server. Without the flag the editor tries 47820
+  and, when it is busy, the next nine.
+- `--ai-stdio`: the protocol over standard input and output, with the log on standard error.
+- `--ai-token <t>`, `--ai-inspect-token <t>`: your own full-control or inspect-only token instead of the generated
+  one. The clients of every transport must then present a token, and the two tokens must differ.
+- `--timeout-seconds <s>`: asynchronous replies time out after `<s>` seconds (more than 0; 120 by default).
+- `--export <dir>`: needs `--project`. Export the project to `<dir>` (always a Distribution export, as
+  `project.export` makes) and exit with 0 when it worked, 1 when it failed. The answer goes to standard output.
+- `--distribution <dir>`: needs `--export`. Copy the runtime into the export from `<dir>`: `conjure_runtime`,
+  `conjure_shared`, `shaders/`, `THIRD_PARTY_NOTICES.txt` and, from an MSVC build, `nethost.dll` and the Visual C++
+  runtime DLLs (never the debug ones).
+- `--trust-project`: needs `--project`. Trust that project for this run only
+  ([Project trust](headless-and-commands.md#project-trust)).
+- `--trust-store <file>`: keep the remembered trust answers in `<file>` instead of the per-user store.
+- `--no-scripting`: run without the scripting runtime.
+- `--scripting`: turn scripting on in a windowed session of a project that disables it. It has no effect with
+  `--headless` and cannot be combined with `--no-scripting`.
+- `--dotnet`: with `--headless`, the real .NET script host instead of the null host, for play tests that run C#.
+- `--user-config <dir>`: the folder of the per-user settings, themes and recent projects instead of the platform's.
+
+Exit codes: 0 ok, 1 a request of `--exec` or the `--export` failed, 2 the project or the engine failed to start, 3 bad
+arguments, 4 the graphics device was lost. The runner's section below says when each one happens.
+
 ## The headless runner
 
 `headless_runner` executes `--exec`. `load_command_file(path)` reads and parses the file, and
@@ -420,8 +473,10 @@ windowed editor (no `--headless`, `--exec` or `--export`) whose `--project` cann
 starts on the start screen, which says why
 ([The startup order](headless-and-commands.md#the-startup-order)); 3 bad
 arguments (an option neither the editor nor the engine knows, a bad flag value, a flag that makes
-the configuration invalid) or a command file that is missing or does not parse, 4 the graphics device was lost
-(windowed only).
+the configuration invalid) or a command file that is missing or does not parse, 4 the graphics device was lost (only
+on a real device that runs frames: a window, or a headless session started with `--offscreen` and
+`--software-adapter`; an `--exec` run that loses the device while a request steps frames stops there and reports
+4, because a non-zero quit code wins over the request count).
 `exec_summary { executed, succeeded, failed, firstFailedIndex, exitCode }` summarises (`record(ok, index)` counts
 one answer, the runner and `editor.exec_file` both use it);
 `parse_command_file(text)` and `run_requests(application, requests, out, keepGoing)` are the in-process halves

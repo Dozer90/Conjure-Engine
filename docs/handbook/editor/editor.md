@@ -450,7 +450,9 @@ trusts is remembered anywhere; a case that opens a second hand-written project c
 the process cases pass `--trust-store <scratch file>` so the real executable never reads or writes the store of
 whoever runs the tests. `docs/generated/editor_protocol.json` is the
 `editor.schema` dump; regenerate it with `conjure_editor_tests --conjure-update-golden` when the catalogue
-changes.
+changes, then rerun `python tools/generate_agent_skills.py` in the same commit: it rewrites the command reference it
+generates from the dump and the `--help` text (`HELP_TEXT` in `editor_options.cpp`). CTest
+`agents.skills_up_to_date` runs it with `--check` and fails on drift, and `agents.skills_tool` is its self-test.
 
 ```
 python tools/build.py --build-dir build/mod_editor --target conjure_editor_tests --test -R editor

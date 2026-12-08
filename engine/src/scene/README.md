@@ -207,7 +207,10 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   C# mirror follows `type_info::layout_hash()`.
 - A transformless ancestor contributes the identity but does not cut the chain: its own ancestors still
   apply, in the pass and in the fresh walk alike.
-- The guid policy of a multi-copy instantiation is always `REGENERATE_ALL`.
+- The guid policy of a multi-copy instantiation is always `REGENERATE_ALL`. The editor's `prefab.instantiate`
+  builds on that: for each root guid its request pins, it sets the root's guid and re-derives every other
+  member's guid (a version-8 uuid from the root guid, the `prefab_link` guid and an ordinal), so a command file
+  replays into the same guids; `prefab.revert` still gives the members fresh guids (04_editor.md 4.4).
 - `set_enabled` is not a structural change: it does not bump `structure_version()`.
 - `transform_dirty` is only added to entities that carry a `local_transform` (3.2 step 5 says "always"):
   the propagation pass is the tag's only remover and never visits a transformless entity, which would keep

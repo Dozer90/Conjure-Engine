@@ -505,7 +505,9 @@ malformed file ends the process with exit code 3 after the arguments and the pro
 window, a device or the asset scan exists. For each request: dispatch, pump `engine::application::run_frame()`
 until the response exists (async), write the response as one NDJSON line to `--out` or stdout; events
 are written to the same stream (they carry `event`, not `id`). Stop at the first `ok:false` unless
-`--keep-going`. Exit codes: 0 all ok, 1 a command failed, 2 startup/project failure, 3 bad arguments.
+`--keep-going`. Exit codes: 0 all ok, 1 a command failed, 2 startup/project failure, 3 bad arguments, 4 the
+graphics device was lost while a request stepped frames on a real device (`--offscreen --software-adapter`; a
+non-zero quit code wins over the request count).
 
 When the engine could not load the project's startup scene (the file is gone, does not import or does not load),
 the editor starts over an empty world as in every other mode, and the runner writes `warning {code:
@@ -1616,7 +1618,7 @@ other command. Required args in **bold**. Every mutating result includes `revisi
 | `asset.create_material` | M P D | `{path, baseColor?, metallic?, roughness?, emissive?, textures?:{albedo, normal, metallicRoughness, occlusion, emissive}}` -> `{uuid}` |
 | `asset.set` | M P D | `{asset, path, value}` (reflection path on any asset type) |
 | `prefab.create` | M A P S E | `{entity, path}` -> `{uuid}` (editing-only since D21: its inverse unpacks the entity, which `play.stop` would have thrown away) |
-| `prefab.instantiate` | M A S | `{prefab, parent?, name?, transform?, count?}` -> `{guids}` |
+| `prefab.instantiate` | M A S | `{prefab, parent?, name?, transform?, count?, guids?:[uuid]}` -> `{guids, prefab}` (`guids`: the root guid of each instance, `count` uuids, none null, in use or listed twice, else `INVALID_ARGS`. A pinned root also fixes the guids of the other members of its instance, nested instances included: each member that carries a `prefab_link` gets a version-8 uuid (RFC 9562 variant) hashed from the root guid, the entry guid its `prefab_link` names and its ordinal among the members linking that guid, depth first in sibling order (`instance_member_guid`), so a command file replays into the same guids throughout, and destroying an instance and instantiating it again with the same root guid gives the same member guids. A derived guid already in use (an entity that left an earlier instance kept it) moves on along a deterministic chain, the next candidate hashed from the previous one, over `entity_count() + 1` candidates (`free_member_guid`), so the request does not fail on it; only two candidates colliding as hashes would leave the last one to `set_guid`'s `DUPLICATE_GUID`. Without `guids` every guid is fresh, and `prefab.revert` keeps the root's guid but still gives the members fresh guids. `STALE_STATE` when the parent was destroyed or a requested guid came into use while the prefab loaded) |
 | `prefab.apply` / `prefab.unpack` | M A P S D / M S | `{entity}` (`prefab.apply` while playing replays as an `asset.restore` of the bytes it wrote, D21) |
 | `prefab.revert` | M A P S | `{entity}` (any entity of the instance) -> `{guid, entities, overrides}`: replaces the instance with a fresh one from its asset at the same place, keeping the root's guid, name and local transform; its overrides (`overrides` counts them: each entity added or removed and each component changed, the root's name, transform and parent left out) are dropped and every other entity gets a fresh guid; undo puts the instance back as it was; `STALE_STATE` when the scene or the play state changed or the entity left the instance while the prefab loaded |
 | `script.create` | M P D | `{name, template?:"Behaviour"\|"Empty", namespace?}` -> `{path, className, project}` (`INVALID_ARGS` when the script exists; its text is `managed/Conjure.Templates/Scripts/<template>.cs.template` with `{NAMESPACE}` and `{NAME}` substituted, and a missing `Game.csproj` is `managed/Conjure.Templates/Game/Game.csproj`, both embedded byte for byte at configure time into the generated `editor/script_templates.h`; each file is replaced in one step (`core::vfs::write_native_file_atomic`), `IO_ERROR` naming the file and the cause, and a `Game.csproj` the call created is removed again when the script write then fails, since the refused command records no undo entry) |
@@ -1649,7 +1651,7 @@ other command. Required args in **bold**. Every mutating result includes `revisi
 | `module.list` / `module.discover` | / | -> `{modules:[{name, version, state, lastError, providedBy}]}` / `{directory}` (relative to the project root when not absolute, D24) -> `{added}` |
 | `module.load` / `module.unload` / `module.reload` | M / M / M | `{name}` / `{name, policy?:"refuse_if_in_use"\|"remove_instances"}` / `{name, scope?:"full"\|"managed_only"}`; each only enqueues `module_manager::request_*`, applied at the next frame start (async completion through the `module.state` event; the editor auto-saves the scene and stops play before a reload; R14) |
 | `module.build` | P A | `{name}` -> `{succeeded, diagnostics}` (runs the project's CMake build for the editor's config through `core::process`, then `request_reload`) |
-| `profiler.frame_stats` | | `{frames?}` -> `{cpuMs, gpuMs, systems:[{name, ms}], drawCalls, entityCount, simulationTime, fixedStepIndex}` (the last two are the engine's clocks since the engine started (`project.open` restarts them), not the play session's, 3.7) |
+| `profiler.frame_stats` | | `{frames?}` -> `{cpuMs, gpuMs, systems:[{name, phase, ms}], phases, drawCalls, entityCount, managedAllocatedBytes, managedHeapBytes, managedCollections, managedFullCollections, renderer?, simulationTime, fixedStepIndex, ...}` (`simulationTime` and `fixedStepIndex` are the engine's clocks since the engine started (`project.open` restarts them), not the play session's, 3.7; `renderer`, in a session with a renderer, holds the last frame's counters, among them `msaaSampleCount`, the MSAA sample count the frame's views rendered with after the device's fallback, 1 when no view rendered; `editor.schema` lists every field) |
 
 Events: `log`, `selection.changed`, `play.state`, `scene.changed {revision, label}`, `scene.loaded {path}`,
 `progress {operation, fraction, message}` (export, imports, module builds), `script.compiled`, `script.reloaded`,
@@ -1777,12 +1779,24 @@ Listed in 3.16.1 ([`04b_editor_widget_kit.md`](04b_editor_widget_kit.md)): `kit.
 | `modules` | `modules::module_consumer` interface, `module_manager::add_consumer` (before `load_all`), `request_load/unload/reload`, `registry()`, module events (R14); `editor_module_consumer` removes a module's commands/panels on detach |
 
 **Offers**: `command_registry` (module-prefixed commands), `panel_registry` / `property_drawer_registry`
-for module tooling; `headless_runner` as a CI tool; `.claude/skills/editor-ai-control` generated from
-`editor.schema`; `conjure_editor` CLI (`--project`, `--headless`, `--exec`, `--out`, `--keep-going`,
-`--offscreen`, `--ai-port`, `--ai-stdio`, `--ai-token`, `--ai-inspect-token`, `--timeout-seconds`, `--export`,
-`--distribution`, `--trust-project`, `--trust-store`, `--no-scripting`,
+for module tooling; `headless_runner` as a CI tool; the `.claude/skills/editor-ai-control` agent skill, generated
+from the `editor.schema` dump (below); `conjure_editor` CLI (`--project`, `--headless`, `--exec`, `--out`,
+`--keep-going`, `--offscreen` (needs `--headless`; a real device only with the engine option `--software-adapter`,
+D14), `--ai-port`, `--ai-stdio`, `--ai-token`, `--ai-inspect-token`, `--timeout-seconds`, `--export`,
+`--distribution`, `--trust-project`, `--trust-store`, `--no-scripting`, `--scripting` (an engine flag `HELP_TEXT`
+lists: it turns scripting on for a windowed session of a project that disables it),
 `--dotnet`: a headless session keeps the real .NET script host instead of the null host, for play tests that
 run C#; `--user-config <dir>`, added 2026-11-16: the per-user configuration folder instead of the platform's, 3.15).
+
+**The agent skill is generated.** `python tools/generate_agent_skills.py` writes the skill's `commands.md` and the
+marked regions of its `SKILL.md` (between `BEGIN GENERATED <id>` and `END GENERATED <id>` comment lines) from
+`docs/generated/editor_protocol.json`, the `editor.schema` dump of D15, and the flag lines of `HELP_TEXT` in
+`editor_options.cpp`; every other line of `SKILL.md` is hand-written and left as it is. `--check` (CTest
+`agents.skills_up_to_date`, label `generated`) fails on drift and holds the hand-written text to three rules: a
+backticked command name of a known group names a command or an event, every command flag appears backticked, and the
+flag rows of the start table are exactly the `HELP_TEXT` flags. `agents.skills_tool` (label `tools`) is the
+generator's self-test. After `conjure_editor_tests --conjure-update-golden` rewrites the dump, rerun the generator
+and commit both together.
 
 **Distribution stripping**: the editor is never part of a Distribution build. Root CMake forces
 `CONJURE_BUILD_EDITOR OFF` in a single-config Distribution tree; a multi-config generator (the `windows-vs`
@@ -1818,7 +1832,8 @@ libraries; `tools/check_distribution_symbols.py` fails CI if the Distribution `c
     history, hierarchy (`hierarchy_cache` + clipper), inspector (`property_drawer_registry`), asset
     browser, viewport (`gizmo_controller`, picking), profiler, AI session panel, export dialog.
 19. `tests/benchmarks/bench_editor.cpp`; `docs/generated/editor_protocol.json` dump test;
-    `.claude/skills/editor-ai-control` generated from it; `tools/check_distribution_symbols.py`.
+    `.claude/skills/editor-ai-control` generated from it and `HELP_TEXT` by `tools/generate_agent_skills.py` (CTest
+    `agents.skills_up_to_date`, section 8); `tools/check_distribution_symbols.py`.
 20. `persist_list` + `play.persist` / `play.unpersist` / `play.persisted`; capture and apply wired into
     `play.stop`; scene module by-guid snapshot component read; Persist panel, inspector pins and markers, toolbar
     and status bar counts (3.13).
@@ -1863,7 +1878,9 @@ libraries; `tools/check_distribution_symbols.py` fails CI if the Distribution `c
 - `test_commands_scene_project.cpp`: `new_save_open_round_trip`, `query_with_without_fields`,
   `hierarchy_depth_limit`, `project_create_open_info`, `set_settings_undo`.
 - `test_commands_asset_prefab.cpp`: `create_material_set_undo`, `import_async_reports_sub_assets`,
-  `prefab_create_instantiate_apply_unpack_undo`.
+  `prefab_create_instantiate_apply_unpack_undo`, `prefab.instantiate - a pinned root guid derives every member guid,
+  the same on each run` (six literal version-8 guids of a nested instance, the same after destroy and instantiate,
+  other guids for another root, and a derived guid in use moving only that member along its chain).
 - `test_commands_script.cpp`: `create_from_template_writes_file`, `write_outside_scripts_rejected`,
   `compile_failed_payload_shape` (fake host), `attach_is_component_add`.
 - `test_play_controller.cpp`: `file_edits_during_play_one_undo_entry_at_stop` (D21),
