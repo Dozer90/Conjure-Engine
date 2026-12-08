@@ -6,6 +6,7 @@
 #include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/editor_layer.h"
 
+#include "conjure/core/assert.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/string_utils.h"
 
@@ -18,6 +19,11 @@
 #include <utility>
 
 namespace conjure::editor::ui::support {
+
+    namespace {
+        // The number of the next tracked request ("ui-<command>-<n>"); main thread only, as the dispatcher is.
+        u64 sNextTrackedRequest = 1;
+    }
 
     core::result<core::json::document> run_command(
       editor_context &context,
@@ -39,6 +45,81 @@ namespace conjure::editor::ui::support {
 
     void fire_command(editor_context &context, std::string_view name, core::json::document args) {
         (void) run_command(context, name, std::move(args), 0);
+    }
+
+    core::result<void> run_status(editor_context &context, std::string_view name, core::json::document args) {
+        const core::result<core::json::document> ran = run_command(context, name, std::move(args), 0);
+        if (!ran.has_value()) {
+            return ran.get_error();
+        }
+        return core::result<void>::success();
+    }
+
+    bool succeeded(const core::result<void> &outcome, std::string &problem) {
+        if (outcome.has_value()) {
+            return true;
+        }
+        problem = outcome.get_error().message();
+        return false;
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // tracked_command
+
+    tracked_command::tracked_command() {}
+
+    tracked_command::~tracked_command() {}
+
+    core::result<void> tracked_command::start(
+      editor_context &context,
+      std::string_view name,
+      core::json::document args
+    ) {
+        CONJURE_ASSERT(!mWaiting, "tracked_command::start: '{}' is still waiting for its answer", mId);
+        if (mWaiting) {
+            return core::make_error(
+              protocol_error_code::BUSY,
+              std::format("the tracked request '{}' is still waiting for its answer", mId)
+            );
+        }
+        const u64 number = sNextTrackedRequest;
+        ++sNextTrackedRequest;
+        mId = std::format("ui-{}-{}", name, number);
+        mAnswer.reset();
+
+        protocol_request request = {};
+        request.id = make_id(std::string_view(mId));
+        request.command = std::string(name);
+        request.args = std::move(args);
+        request.clientId = 0;
+        request.coalesceKey = 0;
+        std::optional<protocol_response> answered = context.dispatcher().dispatch(request);
+        if (answered.has_value()) {
+            mAnswer = std::move(answered);
+            return core::result<void>::success();
+        }
+
+        // Parked: the reply comes through resolve_completed() in a later frame, never inside dispatch(), so the
+        // subscription made now hears it.
+        mSubscription = context.dispatcher().on_local_response().subscribe([this](const protocol_response &response) {
+            const core::json::value &id = response.id.root();
+            if (!id.is_string() || id.as_string() != mId) {
+                return;
+            }
+            // The event hands out a const reference the dispatcher passes on afterwards: the answer is a copy.
+            mAnswer = response;
+            mWaiting = false;
+            mSubscription.release();
+        });
+        mWaiting = true;
+        return core::result<void>::success();
+    }
+
+    std::optional<protocol_response> tracked_command::take() {
+        std::optional<protocol_response> answer = std::move(mAnswer);
+        mAnswer.reset();
+        return answer;
     }
 
     u64 coalesce_key(std::string_view guid, std::string_view path) {

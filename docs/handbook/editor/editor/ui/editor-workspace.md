@@ -19,6 +19,7 @@ kind: header
 |---|---|
 | [`ui::editor_workspace::panel_instance`](editor-workspace/ui-editor-workspace-panel-instance.md) |  |
 | [`ui::editor_workspace::pending_action`](editor-workspace/ui-editor-workspace-pending-action.md) |  |
+| [`ui::editor_workspace::script_diagnostic`](editor-workspace/ui-editor-workspace-script-diagnostic.md) | One diagnostic of the build Compile scripts ran and that failed (<code>script.compile</code>&#x27;s <code>COMPILE_FAILED</code>), as the Script errors dialog lists it. |
 | [`ui::menu_request`](editor-workspace/ui-menu-request.md) | A command the menu bar fires with a fixed argument set. |
 
 ## Classes
@@ -40,6 +41,10 @@ enum class dialog_kind : u8 {
     IMPORT_ASSET,
     CREATE_FOLDER,
     CREATE_MATERIAL,
+    NEW_SCRIPT,
+    SCRIPT_ERRORS,
+    ATTACH_SCRIPT,
+    CREATE_PREFAB,
     UNSAVED_CHANGES,
     ABOUT,
     MESSAGE
@@ -74,6 +79,14 @@ enum class unsaved_choice : u8 {
 ```
 
 An answer to the unsaved-changes prompt.
+
+## Forward Declarations
+
+### `ui::support::tracked_command` {#symbol-ui-support-tracked-command}
+
+```cpp
+class tracked_command;
+```
 
 ## Constants
 
@@ -161,6 +174,7 @@ An answer to the unsaved-changes prompt.
 <a id="menu_requestargs"></a>
 <a id="menu_requestcommand"></a>
 <a id="structs-and-types"></a>
+<a id="symbol-kit-modal-dialog"></a>
 <a id="tests"></a>
 <a id="threading-model"></a>
 <a id="uieditor_workspace"></a>

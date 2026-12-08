@@ -60,26 +60,6 @@ namespace {
         return core::json::object({{"cmd", command}, {"args", args}});
     }
 
-    /// <summary>
-    /// Lets INFO lines through for its lifetime and puts the previous global level back.
-    /// </summary>
-    class info_log_scope {
-        private:
-            core::log_level mPrevious = core::log::global_level();
-
-        public:
-            info_log_scope() {
-                core::log::set_global_level(core::log_level::INFO);
-            }
-
-            ~info_log_scope() {
-                core::log::set_global_level(mPrevious);
-            }
-
-            info_log_scope(const info_log_scope &) = delete;
-            info_log_scope &operator=(const info_log_scope &) = delete;
-    };
-
     constexpr std::string_view FULL_TOKEN = "tok-7f3a9c41";
     constexpr std::string_view INSPECT_TOKEN = "look-51d0e2b7";
 
@@ -974,7 +954,7 @@ TEST_SUITE("editor/command_dispatcher") {
         (void) gated_server(editor);
         editor_test::loopback_session session(editor);
         // The line in question is an INFO; the fixture's editor logs from WARN up.
-        const info_log_scope infoLogging = {};
+        const editor_test::info_log_scope infoLogging = {};
         // The token in the wrong argument as well as in the right one.
         (void) session.ok(
           "session.hello",

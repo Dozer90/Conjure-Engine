@@ -1559,6 +1559,7 @@ nav:
                   - "ui::editor_workspace": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace.md
                   - "ui::editor_workspace::panel_instance": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace-panel-instance.md
                   - "ui::editor_workspace::pending_action": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace-pending-action.md
+                  - "ui::editor_workspace::script_diagnostic": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace-script-diagnostic.md
                   - "ui::menu_request": handbook/editor/editor/ui/editor-workspace/ui-menu-request.md
               - "export_dialog.h":
                   - handbook/editor/editor/ui/panels/export-dialog.md

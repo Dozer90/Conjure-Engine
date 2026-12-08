@@ -539,17 +539,13 @@ TEST_SUITE("editor/commands_script") {
             found = "--version' exited with 2";
         }
         SUBCASE("a dotnet with an older SDK only") {
-            const core::result<std::filesystem::path> fake = testing::replaying_copy(
+            editor_test::use_fake_dotnet(
+              editor,
               tools,
-              std::filesystem::path(CONJURE_EDITOR_TEST_PROCESS_CHILD),
-              "old_dotnet",
               "when build echo-exit 1 /sdk/Microsoft.NET.TargetFrameworkInference.targets(166,5): error NETSDK1045: "
               "The current .NET SDK does not support targeting .NET 10.0. [/project/scripts/Game.csproj]\n"
               "echo 8.0.100\n"
             );
-            CONJURE_REQUIRE_OK(fake);
-            const std::u8string fakeText = fake.value().u8string();
-            editor.context().set_dotnet_executable(std::string(fakeText.begin(), fakeText.end()));
             found = "--version' reports the SDK '8.0.100'";
         }
         const protocol_response response = editor.send("script.compile");
@@ -573,15 +569,7 @@ TEST_SUITE("editor/commands_script") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("script.create", core::json::object({{"name", "Compiled"}}));
         const testing::temp_directory tools("editor_script_compile_probe_directory");
-        const core::result<std::filesystem::path> fake = testing::replaying_copy(
-          tools,
-          std::filesystem::path(CONJURE_EDITOR_TEST_PROCESS_CHILD),
-          "cwd_dotnet",
-          "when build exit 1\ncwd\n"
-        );
-        CONJURE_REQUIRE_OK(fake);
-        const std::u8string fakeText = fake.value().u8string();
-        editor.context().set_dotnet_executable(std::string(fakeText.begin(), fakeText.end()));
+        editor_test::use_fake_dotnet(editor, tools, "when build exit 1\ncwd\n");
 
         const protocol_response response = editor.send("script.compile");
         REQUIRE_FALSE(response.ok);

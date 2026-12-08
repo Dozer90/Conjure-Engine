@@ -803,6 +803,18 @@ namespace editor_test {
         return "conjure-editor-tests-no-dotnet-here";
     }
 
+    void use_fake_dotnet(headless_editor &editor, const testing::temp_directory &tools, std::string_view replay) {
+        const core::result<std::filesystem::path> fake = testing::replaying_copy(
+          tools,
+          std::filesystem::path(CONJURE_EDITOR_TEST_PROCESS_CHILD),
+          "fake_dotnet",
+          replay
+        );
+        CONJURE_REQUIRE_OK(fake);
+        const std::u8string text = fake.value().u8string();
+        editor.context().set_dotnet_executable(std::string(text.begin(), text.end()));
+    }
+
     std::filesystem::path managed_directory() {
         return std::filesystem::path(CONJURE_EDITOR_TEST_MANAGED_DIR);
     }

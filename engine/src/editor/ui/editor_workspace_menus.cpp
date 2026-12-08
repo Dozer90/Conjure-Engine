@@ -37,7 +37,8 @@
 // (automation and tests activate them by id); a kit item that is disabled never presses, not even by id. Labels and
 // titles are in sentence case ("Save scene as...", "Unsaved changes"), and a menu whose items are all disabled shows
 // its title disabled (3.16.12). The global shortcuts are kit::shortcut's, on ImGui's global route. The file includes
-// no ImGui (the kit-only rule, 3.16.7).
+// no ImGui (the kit-only rule, 3.16.7). The Assets menu's script items, the Entity menu's Attach script and Create
+// prefab, their dialogs and the answers they wait for are editor_workspace_script_menus.cpp's.
 
 namespace conjure::editor::ui {
 
@@ -59,28 +60,41 @@ namespace conjure::editor::ui {
         constexpr std::string_view SCENE_LIST_KEY = "scenes";
 
         /// <summary>
-        /// A dialog's popup key, hashed in the workspace's id stack as an ImGui label is, and its title.
+        /// The least width of the Script errors dialog at 100 % UI scale: its list's rows hold a location and a
+        /// compiler message each.
+        /// </summary>
+        constexpr f32 SCRIPT_ERRORS_WIDTH = 640.0f;
+
+        /// <summary>
+        /// A dialog's popup key, hashed in the workspace's id stack as an ImGui label is, its title and its least
+        /// width at 100 % UI scale.
         /// </summary>
         struct dialog_text {
             std::string_view key = {};
             std::string_view title = {};
+            f32 minWidth = DIALOG_WIDTH;
         };
 
-        constexpr dialog_text SAVE_AS_DIALOG = {"save_scene_as", "Save scene as"};
+        constexpr dialog_text SAVE_AS_DIALOG = {.key = "save_scene_as", .title = "Save scene as"};
 
         // By dialog_kind: NONE, OPEN_PROJECT, NEW_PROJECT, OPEN_SCENE, IMPORT_ASSET, CREATE_FOLDER, CREATE_MATERIAL,
-        // UNSAVED_CHANGES, ABOUT, MESSAGE (draw_dialogs asserts the count).
-        constexpr std::array<dialog_text, 10> DIALOGS = {{
-            {"", ""},
-            {"open_project", "Open project"},
-            {"new_project", "New project"},
-            {"open_scene", "Open scene"},
-            {"import_asset", "Import asset"},
-            {"new_folder", "New folder"},
-            {"new_material", "New material"},
-            {"unsaved_changes", "Unsaved changes"},
-            {"about", "About Conjure"},
-            {"message", "Conjure"},
+        // NEW_SCRIPT, SCRIPT_ERRORS, ATTACH_SCRIPT, CREATE_PREFAB, UNSAVED_CHANGES, ABOUT, MESSAGE (draw_dialogs
+        // asserts the count).
+        constexpr std::array<dialog_text, 14> DIALOGS = {{
+            {},
+            {.key = "open_project", .title = "Open project"},
+            {.key = "new_project", .title = "New project"},
+            {.key = "open_scene", .title = "Open scene"},
+            {.key = "import_asset", .title = "Import asset"},
+            {.key = "new_folder", .title = "New folder"},
+            {.key = "new_material", .title = "New material"},
+            {.key = "new_script", .title = "New script"},
+            {.key = "script_errors", .title = "Script errors", .minWidth = SCRIPT_ERRORS_WIDTH},
+            {.key = "attach_script", .title = "Attach script"},
+            {.key = "create_prefab", .title = "Create prefab"},
+            {.key = "unsaved_changes", .title = "Unsaved changes"},
+            {.key = "about", .title = "About Conjure"},
+            {.key = "message", .title = "Conjure"},
         }};
 
         /// <summary>
@@ -137,35 +151,7 @@ namespace conjure::editor::ui {
         }
 
         [[nodiscard]] core::result<void> run_menu_item(editor_context &context, const menu_command &item) {
-            const core::result<core::json::document> ran = support::run_command(context, item.command, menu_args(item));
-            if (!ran.has_value()) {
-                return ran.get_error();
-            }
-            return core::result<void>::success();
-        }
-
-        [[nodiscard]] core::result<void> run_args(
-          editor_context &context,
-          std::string_view name,
-          core::json::document args
-        ) {
-            const core::result<core::json::document> ran = support::run_command(context, name, std::move(args));
-            if (!ran.has_value()) {
-                return ran.get_error();
-            }
-            return core::result<void>::success();
-        }
-
-        /// <summary>
-        /// True when 'outcome' succeeded; otherwise its sentence becomes the dialog's problem and false is returned,
-        /// so the dialog stays up with the reason.
-        /// </summary>
-        [[nodiscard]] bool succeeded(const core::result<void> &outcome, std::string &problem) {
-            if (outcome.has_value()) {
-                return true;
-            }
-            problem = outcome.get_error().message();
-            return false;
+            return support::run_status(context, item.command, menu_args(item));
         }
 
         [[nodiscard]] std::string_view without_assets_scheme(std::string_view path) noexcept {
@@ -259,10 +245,11 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// The props of a workspace dialog: its title, and at least DIALOG_WIDTH wide.
+        /// The props of a workspace dialog: its title, and at least its least width (DIALOG_WIDTH but for Script
+        /// errors).
         /// </summary>
         [[nodiscard]] kit::dialog_props dialog_props_of(const dialog_text &text) noexcept {
-            return kit::dialog_props{.title = text.title, .minWidth = DIALOG_WIDTH};
+            return kit::dialog_props{.title = text.title, .minWidth = text.minWidth};
         }
     }
 
@@ -504,7 +491,7 @@ namespace conjure::editor::ui {
             case pending_kind::CREATE_PROJECT:
                 return project_flow::create_project(context, support::path_from_utf8(action.path), action.name);
             case pending_kind::OPEN_SCENE:
-                return run_args(context, "scene.open", core::json::object({{"path", action.path}}));
+                return support::run_status(context, "scene.open", core::json::object({{"path", action.path}}));
             case pending_kind::NEW_SCENE:
                 return run_menu_item(context, NEW_SCENE_ITEM);
             case pending_kind::QUIT:
@@ -737,8 +724,8 @@ namespace conjure::editor::ui {
     }
 
     void editor_workspace::draw_assets_menu(editor_context &context) {
-        // asset.import, asset.create_folder and asset.create_material change the project's files, which play.stop
-        // keeps (D21), so they stay available while playing; they need a project.
+        // asset.import, asset.create_folder, asset.create_material and script.create change the project's files, which
+        // play.stop keeps (D21), so they stay available while playing; they need a project.
         const bool hasProject = context.has_project();
         const kit::menu menu("Assets", {.label = "Assets", .enabled = any_enabled({hasProject})});
         if (!menu.open()) {
@@ -753,10 +740,13 @@ namespace conjure::editor::ui {
         if (item("New material...", {}, hasProject)) {
             open_dialog(context, dialog_kind::CREATE_MATERIAL);
         }
+        kit::menu_separator();
+        // New script... and Compile scripts (editor_workspace_script_menus.cpp).
+        draw_script_items(context);
     }
 
     void editor_workspace::draw_entity_menu(editor_context &context) {
-        // Every item acts on the scene: without one, the menu is disabled.
+        // Every item acts on the scene: without one, the menu is disabled (Attach script and Create prefab included).
         const bool hasScene = context.has_scene();
         const bool selected = hasScene && !context.selection().empty();
         const kit::menu menu("Entity", {.label = "Entity", .enabled = any_enabled({hasScene, selected})});
@@ -777,6 +767,9 @@ namespace conjure::editor::ui {
         if (item("Delete", "Del", selected)) {
             destroy_selection(context);
         }
+        kit::menu_separator();
+        // Attach script... and Create prefab... (editor_workspace_script_menus.cpp), a group of their own.
+        draw_entity_script_items(context);
         kit::menu_separator();
         // view.focus without an entity frames the selection, or the whole scene when nothing is selected.
         if (item("Focus", {}, hasScene)) {
@@ -866,6 +859,12 @@ namespace conjure::editor::ui {
         mDialogProblem.clear();
         mDialogField.clear();
         mDialogSecondField.clear();
+        if (kind == dialog_kind::NEW_SCRIPT) {
+            mScriptTemplate = 0;
+        }
+        if (kind == dialog_kind::ATTACH_SCRIPT || kind == dialog_kind::CREATE_PREFAB) {
+            prepare_entity_dialog(context, kind);
+        }
         if (kind == dialog_kind::NEW_PROJECT && context.project() != nullptr) {
             // Next to the open project is the likeliest place for another one.
             mDialogSecondField = support::utf8_from_path(context.project()->root_directory().parent_path());
@@ -900,6 +899,8 @@ namespace conjure::editor::ui {
         static_assert(DIALOGS.size() == static_cast<usize>(dialog_kind::MESSAGE) + 1, "one key and title per dialog");
         // A stock ImGui widget in a dialog would show the canary (3.16.7): they are drawn with the kit alone.
         const kit::stock_canary_scope canary;
+        // Once per frame, before the dialogs: a compile's answer may open Script errors or a message now.
+        poll_script_requests(context);
         // A dialog that ended outside its popup (resolve_unsaved_prompt from a protocol-driven test, a switch to
         // another dialog) still has its popup up: it is closed first.
         if (mShownDialog != dialog_kind::NONE && mShownDialog != mDialog) {
@@ -952,7 +953,7 @@ namespace conjure::editor::ui {
                 support::problem_line(mDialogProblem);
                 const kit::dialog_choice choice = dialog.buttons({.confirm = "Open", .cancel = "Cancel"});
                 if (choice == kit::dialog_choice::CONFIRM) {
-                    close = succeeded(request_open_project(context, mDialogField), mDialogProblem);
+                    close = support::succeeded(request_open_project(context, mDialogField), mDialogProblem);
                 } else {
                     close = choice == kit::dialog_choice::CANCEL;
                 }
@@ -971,7 +972,7 @@ namespace conjure::editor::ui {
                       mDialogSecondField,
                       mDialogField
                     );
-                    close = succeeded(created, mDialogProblem);
+                    close = support::succeeded(created, mDialogProblem);
                 } else {
                     close = choice == kit::dialog_choice::CANCEL;
                 }
@@ -1010,7 +1011,8 @@ namespace conjure::editor::ui {
                   .confirmEnabled = hasScenes,
                 });
                 if (choice == kit::dialog_choice::CONFIRM && hasScenes) {
-                    close = succeeded(request_open_scene(context, mSceneList[mSceneChoice]), mDialogProblem);
+                    const core::result<void> opened = request_open_scene(context, mSceneList[mSceneChoice]);
+                    close = support::succeeded(opened, mDialogProblem);
                 } else {
                     close = choice == kit::dialog_choice::CANCEL;
                 }
@@ -1041,7 +1043,8 @@ namespace conjure::editor::ui {
                     const std::string name = support::utf8_from_path(support::path_from_utf8(source).filename());
                     args.set("destination", std::format("{}/{}", folder, name));
                 }
-                close = succeeded(run_args(context, "asset.import", std::move(args)), mDialogProblem);
+                const core::result<void> imported = support::run_status(context, "asset.import", std::move(args));
+                close = support::succeeded(imported, mDialogProblem);
                 break;
             }
             case dialog_kind::CREATE_FOLDER:
@@ -1062,9 +1065,23 @@ namespace conjure::editor::ui {
                     break;
                 }
                 const std::string_view command = folder ? "asset.create_folder" : "asset.create_material";
-                close = succeeded(run_args(context, command, core::json::object({{"path", path}})), mDialogProblem);
+                core::json::document args = core::json::object({{"path", path}});
+                const core::result<void> created = support::run_status(context, command, std::move(args));
+                close = support::succeeded(created, mDialogProblem);
                 break;
             }
+            case dialog_kind::NEW_SCRIPT:
+                close = draw_new_script_dialog(context, dialog, appearing);
+                break;
+            case dialog_kind::SCRIPT_ERRORS:
+                close = draw_script_errors_dialog(dialog);
+                break;
+            case dialog_kind::ATTACH_SCRIPT:
+                close = draw_attach_script_dialog(context, dialog);
+                break;
+            case dialog_kind::CREATE_PREFAB:
+                close = draw_create_prefab_dialog(context, dialog, appearing);
+                break;
             case dialog_kind::UNSAVED_CHANGES: {
                 std::string_view scene = without_assets_scheme(context.scene_path());
                 if (scene.empty()) {

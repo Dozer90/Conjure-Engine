@@ -7,6 +7,7 @@
 
 #include "conjure/core/clock.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/log.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 #include "conjure/editor/editor_application.h"
@@ -31,8 +32,8 @@
 // until an asynchronous reply arrives, a paced wait for work on other threads bounded by wall time instead of a
 // frame count, a second in-process client that leaves a request parked, a protocol client of that editor on a
 // loopback transport, state snapshots for the inverse round trips of the command catalogue, the fixture file format
-// of tests/editor/data/commands/, the LOOPBACK_TCP precondition probe and the helpers that move bytes over a test's
-// loopback socket.
+// of tests/editor/data/commands/, the LOOPBACK_TCP precondition probe, the helpers that move bytes over a test's
+// loopback socket, a fake dotnet without an SDK and a scope that lets INFO log lines through.
 
 namespace conjure::editor::net {
     class socket_handle;
@@ -56,7 +57,8 @@ namespace editor_test {
         bool withScene = true;                          // scene.new after start (needs a project)
         bool scripting = true;                          // the null-host script runtime
         bool dotnetHost = false;                        // --dotnet: the real .NET host (DOTNET_RUNTIME cases)
-        // --offscreen: a renderer on a device without a window, the null device where the build refuses a real one
+        // --offscreen: a renderer without a window, on the null device unless --software-adapter is given
+        // (engine_config::validate)
         bool offscreen = false;
         bool recordRecentProjects = false;              // record opened projects as a windowed editor does
         std::string projectName = "editor_test";
@@ -589,6 +591,38 @@ namespace editor_test {
     [[nodiscard]] std::string missing_dotnet_executable();
 
     /// <summary>
+    /// Makes the editor's dotnet a copy of conjure_process_child in 'tools' that replays 'replay'
+    /// (testing::replaying_copy): a dotnet whose build prints and exits as the case needs, without an SDK. Fails the
+    /// case when the copy cannot be made.
+    /// </summary>
+    void use_fake_dotnet(
+      headless_editor &editor,
+      const conjure::testing::temp_directory &tools,
+      std::string_view replay
+    );
+
+    /// <summary>
+    /// Lets INFO lines through for its lifetime (the headless editor logs from WARN up) and puts the previous global
+    /// level back, also when a REQUIRE ends the case early.
+    /// </summary>
+    class info_log_scope {
+        private:
+            conjure::core::log_level mPrevious = conjure::core::log::global_level();
+
+        public:
+            info_log_scope() {
+                conjure::core::log::set_global_level(conjure::core::log_level::INFO);
+            }
+
+            ~info_log_scope() {
+                conjure::core::log::set_global_level(mPrevious);
+            }
+
+            info_log_scope(const info_log_scope &) = delete;
+            info_log_scope &operator=(const info_log_scope &) = delete;
+    };
+
+    /// <summary>
     /// Directory holding Conjure.Bootstrap.* and Conjure.Managed.dll; empty when the SDK was not built.
     /// </summary>
     [[nodiscard]] std::filesystem::path managed_directory();
@@ -627,8 +661,8 @@ namespace editor_test {
       R"("rendering": {"defaults": {"anti_aliasing": {"msaa_sample_count": 2}}})";
 
     /// <summary>
-    /// Options for an editor with a renderer (--offscreen; the null device where the build refuses a real device
-    /// without a window) over a project.json holding 'extraProjectJson'.
+    /// Options for an editor with a renderer (--offscreen; the null device unless --software-adapter is given,
+    /// engine_config::validate) over a project.json holding 'extraProjectJson'.
     /// </summary>
     [[nodiscard]] headless_editor_options offscreen_options(std::string_view extraProjectJson);
 

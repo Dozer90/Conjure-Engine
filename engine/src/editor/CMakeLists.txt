@@ -518,6 +518,7 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/editor_workspace.cpp
     ui/editor_workspace_layout.cpp
     ui/editor_workspace_menus.cpp
+    ui/editor_workspace_script_menus.cpp
     ui/gizmo_controller.cpp
     ui/hierarchy_cache.cpp
     ui/imgui_frame_scope.cpp

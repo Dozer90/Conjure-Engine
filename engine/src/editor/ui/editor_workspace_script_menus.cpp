@@ -1,0 +1,632 @@
+#include "conjure/editor/ui/editor_workspace.h"
+
+#include "editor/ui/display_text.h"
+#include "editor/ui/ui_common.h"
+#include "editor/ui/ui_forms.h"
+
+#include "conjure/editor/kit/kit.h"
+#include "conjure/editor/log_category.h"
+#include "conjure/editor/play_controller.h"
+#include "conjure/editor/selection_set.h"
+
+#include "conjure/core/json/value.h"
+#include "conjure/core/log.h"
+#include "conjure/core/string_utils.h"
+#include "conjure/core/uuid.h"
+#include "conjure/scene/scene.h"
+
+#include <algorithm>
+#include <array>
+#include <filesystem>
+#include <format>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+// The script items of editor_workspace's Assets menu (code sweep W5-EDITOR-MENUS-B): New script..., which sends
+// script.create, and Compile scripts, which sends script.compile and, once the build succeeded, script.reload; with
+// them the New script and Script errors dialogs. The compile's answer comes frames later (the command parks): a
+// support::tracked_command waits for it, and poll_script_requests() takes it once per frame, before the dialogs draw.
+// A build that failed with an error to list opens Script errors; any other refusal is a message; a compile cancelled
+// by the engine going away is neither. What the answer opens waits while another dialog is up.
+//
+// The Entity menu's Attach script... and Create prefab... (code sweep W5-EDITOR-MENUS-C) and their dialogs, which act
+// on the entity that was the primary selection as the dialog opened: Attach script sends script.attach with a class
+// chosen from script.list's, Create prefab sends prefab.create through a second tracker, whose answer comes once the
+// new prefab loaded. While the dialog is up a refusal stays in it and a success closes it; once it was cancelled a
+// refusal is a message (held like a compile's), unless the engine cancelled the request as it went away.
+//
+// Drawn with the widget kit alone, so the file includes no ImGui (the kit-only rule,
+// docs/design/04b_editor_widget_kit.md 3.16.7).
+
+namespace conjure::editor::ui {
+
+    namespace {
+        // Compile scripts is drawn only in a build with the scripting module: without it script.compile can only
+        // answer NOT_AVAILABLE. New script... is drawn in every build (script.create writes files alone).
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        constexpr bool SCRIPTING_BUILT = true;
+#else
+        constexpr bool SCRIPTING_BUILT = false;
+#endif
+
+        // Where script.create puts a project's scripts and the project file script.compile builds.
+        constexpr std::string_view SCRIPTS_FOLDER = "scripts";
+        constexpr std::string_view SCRIPT_PROJECT_FILE = "Game.csproj";
+
+        // The kit keys of the New script dialog's field, its template dropdown and that dropdown's list, and of the
+        // Script errors dialog's list.
+        constexpr std::string_view NAME_FIELD = "name";
+        constexpr std::string_view TEMPLATE_KEY = "template";
+        constexpr std::string_view TEMPLATE_LIST_KEY = "templates";
+        constexpr std::string_view ERRORS_LIST_KEY = "errors";
+
+        // The kit keys of Attach script's class dropdown and of its list, and of Create prefab's path field.
+        constexpr std::string_view SCRIPT_KEY = "script";
+        constexpr std::string_view SCRIPT_LIST_KEY = "scripts";
+        constexpr std::string_view PATH_FIELD = "path";
+
+        // What Attach script and Create prefab say when the entity they act on was destroyed while they were up.
+        constexpr std::string_view ENTITY_GONE = "The entity is gone: select another one.";
+
+        // Create prefab's path field: "prefabs/" and the entity's name, or this for an entity without a usable name.
+        constexpr std::string_view PREFABS_FOLDER = "prefabs/";
+        constexpr std::string_view DEFAULT_PREFAB_NAME = "prefab";
+
+        // script.create's templates, by editor_workspace::mScriptTemplate; the first is its default.
+        constexpr std::array<std::string_view, 2> SCRIPT_TEMPLATES = {"Behaviour", "Empty"};
+
+        // The most rows the Script errors list shows before it scrolls.
+        constexpr usize MAX_ERROR_ROWS = 10;
+
+        /// <summary>
+        /// <project>/scripts, where script.create writes; empty without a project.
+        /// </summary>
+        [[nodiscard]] std::filesystem::path scripts_folder(editor_context &context) {
+            const engine::project *project = context.project();
+            if (project == nullptr) {
+                return {};
+            }
+            return project->root_directory() / std::filesystem::path(SCRIPTS_FOLDER);
+        }
+
+        /// <summary>
+        /// True when <project>/scripts/Game.csproj exists, which script.compile needs: one file system query, made
+        /// only while the Assets menu is open. Called only from a branch a build without the scripting module discards
+        /// (if constexpr), hence maybe_unused: Clang's -Wunneeded-internal-declaration would fail that build.
+        /// </summary>
+        [[nodiscard, maybe_unused]] bool script_project_exists(editor_context &context) {
+            const std::filesystem::path folder = scripts_folder(context);
+            if (folder.empty()) {
+                return false;
+            }
+            std::error_code ignored = {};
+            return std::filesystem::exists(folder / std::filesystem::path(SCRIPT_PROJECT_FILE), ignored);
+        }
+
+        /// <summary>
+        /// Where a diagnostic of script.compile's answer points: "<file>(<line>,<column>)", "<file>(<line>)" without
+        /// a column and "<file>" without a line; "" when it names no file. An absolute file inside 'scriptsFolder' as
+        /// spelt (lexically, so a file the build named through another spelling of the folder keeps its whole path)
+        /// is shown relative to it, with forward slashes; any other file as the build named it.
+        /// </summary>
+        [[nodiscard]] std::string diagnostic_location(
+          const core::json::value &diagnostic,
+          const std::filesystem::path &scriptsFolder
+        ) {
+            const std::string_view file = diagnostic["file"].as_string();
+            if (file.empty()) {
+                return {};
+            }
+            std::string shown(file);
+            const std::filesystem::path path = support::path_from_utf8(file);
+            if (!scriptsFolder.empty() && path.is_absolute()) {
+                const std::filesystem::path relative = path.lexically_normal().lexically_relative(
+                  scriptsFolder.lexically_normal()
+                );
+                const bool inside = !relative.empty() && relative != std::filesystem::path(".") &&
+                  *relative.begin() != std::filesystem::path("..");
+                if (inside) {
+                    shown = support::utf8_from_path(relative);
+                }
+            }
+            const u64 line = diagnostic["line"].as_u64();
+            const u64 column = diagnostic["column"].as_u64();
+            if (line == 0) {
+                return shown;
+            }
+            if (column == 0) {
+                return std::format("{}({})", shown, line);
+            }
+            return std::format("{}({},{})", shown, line, column);
+        }
+
+        /// <summary>
+        /// True when 'guid' names a live entity of the open scene; false without a scene.
+        /// </summary>
+        [[nodiscard]] bool entity_exists(editor_context &context, std::string_view guid) {
+            if (!context.has_scene()) {
+                return false;
+            }
+            const std::optional<core::uuid> parsed = core::uuid::parse(guid);
+            if (!parsed.has_value() || parsed->is_null()) {
+                return false;
+            }
+            return context.scene().resolve_guid(*parsed).has_value();
+        }
+
+        /// <summary>
+        /// An entity's name as the last segment of a prefab path: every character but an ASCII letter, a digit,
+        /// '-', '_' and a space becomes one '_' (a UTF-8 sequence is one character), and a name that is empty or
+        /// all spaces becomes DEFAULT_PREFAB_NAME.
+        /// </summary>
+        [[nodiscard]] std::string prefab_file_name(std::string_view name) {
+            std::string out = {};
+            out.reserve(name.size());
+            for (const char character : name) {
+                const u8 byte = static_cast<u8>(character);
+                const bool kept = (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
+                  (byte >= '0' && byte <= '9') || byte == '-' || byte == '_' || byte == ' ';
+                if (kept) {
+                    out.push_back(character);
+                    continue;
+                }
+                // A UTF-8 continuation byte belongs to the character its lead byte already replaced.
+                if ((byte & 0xC0) == 0x80) {
+                    continue;
+                }
+                out.push_back('_');
+            }
+            if (core::str::trim(out).empty()) {
+                return std::string(DEFAULT_PREFAB_NAME);
+            }
+            return out;
+        }
+
+        /// <summary>
+        /// The classes Attach script offers: the sorted, de-duplicated union of script.list's scripts[].className
+        /// (read from the project's sources) and its loadedClasses (the running runtime's), empty names left out.
+        /// </summary>
+        [[nodiscard]] std::vector<std::string> listed_classes(const core::json::value &listed) {
+            std::vector<std::string> classes = {};
+            const core::json::value scripts = listed["scripts"];
+            for (usize index = 0; index < scripts.size(); ++index) {
+                const std::string_view name = scripts[index]["className"].as_string();
+                if (!name.empty()) {
+                    classes.emplace_back(name);
+                }
+            }
+            const core::json::value loaded = listed["loadedClasses"];
+            for (usize index = 0; index < loaded.size(); ++index) {
+                const std::string_view name = loaded[index].as_string();
+                if (!name.empty()) {
+                    classes.emplace_back(name);
+                }
+            }
+            std::sort(classes.begin(), classes.end());
+            classes.erase(std::unique(classes.begin(), classes.end()), classes.end());
+            return classes;
+        }
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Scripts
+
+    usize editor_workspace::script_error_count() const noexcept {
+        return static_cast<usize>(std::count_if(
+          mScriptDiagnostics.begin(),
+          mScriptDiagnostics.end(),
+          [](const script_diagnostic &diagnostic) {
+              return diagnostic.isError;
+          }
+        ));
+    }
+
+    void editor_workspace::draw_script_items(editor_context &context) {
+        // script.create changes the project's files, which play.stop keeps (D21): New script... needs a project only.
+        const bool hasProject = context.has_project();
+        if (kit::menu_item("New script...", {.label = "New script...", .enabled = hasProject})) {
+            open_dialog(context, dialog_kind::NEW_SCRIPT);
+        }
+        if constexpr (SCRIPTING_BUILT) {
+            // One build at a time, the editor's or a protocol client's; and none before script.create made the
+            // project file (the file system query comes last, and only while this menu is open).
+            const bool waiting = mCompileRequest != nullptr && mCompileRequest->waiting();
+            const bool canCompile = hasProject && !context.script_compile_pending() && !waiting &&
+              script_project_exists(context);
+            if (kit::menu_item("Compile scripts", {.label = "Compile scripts", .enabled = canCompile})) {
+                start_script_compile(context);
+            }
+        }
+    }
+
+    void editor_workspace::draw_entity_script_items(editor_context &context) {
+        // Both act on the primary selection alone, as Create child and Duplicate do.
+        const bool hasPrimary = context.has_scene() && !context.selection().primary().is_null();
+        if constexpr (SCRIPTING_BUILT) {
+            // script.attach is a scene edit allowed while playing (the play-edit log keeps it); it needs a runtime.
+            const bool canAttach = hasPrimary && context.scripting() != nullptr;
+            if (kit::menu_item("Attach script...", {.label = "Attach script...", .enabled = canAttach})) {
+                open_dialog(context, dialog_kind::ATTACH_SCRIPT);
+            }
+        }
+        // prefab.create is an editing-state command and needs the asset database, which a cooked project lacks; one
+        // request at a time.
+        const bool waiting = mPrefabRequest != nullptr && mPrefabRequest->waiting();
+        const bool canCreatePrefab = hasPrimary && context.play().is_editing() && context.asset_database() != nullptr &&
+          context.assets() != nullptr && !waiting;
+        if (kit::menu_item("Create prefab...", {.label = "Create prefab...", .enabled = canCreatePrefab})) {
+            open_dialog(context, dialog_kind::CREATE_PREFAB);
+        }
+    }
+
+    void editor_workspace::prepare_entity_dialog(editor_context &context, dialog_kind kind) {
+        mDialogEntity.clear();
+        mDialogEntityName.clear();
+        const core::uuid primary = context.has_scene() ? context.selection().primary() : core::uuid();
+        if (!primary.is_null()) {
+            mDialogEntity = primary.to_string();
+            const core::result<ecs::entity> entity = context.scene().resolve_guid(primary);
+            if (entity.has_value()) {
+                mDialogEntityName = std::string(context.scene().name_of(entity.value()).view());
+            }
+        }
+        if (kind == dialog_kind::CREATE_PREFAB) {
+            mDialogField = std::format("{}{}", PREFABS_FOLDER, prefab_file_name(mDialogEntityName));
+            return;
+        }
+        // Read once when the dialog opens, not every frame it is up (as Open scene reads project.list_scenes).
+        mScriptClasses.clear();
+        mScriptChoice = 0;
+        const core::result<core::json::document> listed = support::run_command(
+          context,
+          "script.list",
+          core::json::document::object()
+        );
+        if (!listed.has_value()) {
+            mDialogProblem = listed.get_error().message();
+            return;
+        }
+        mScriptClasses = listed_classes(listed.value().root());
+    }
+
+    void editor_workspace::start_script_compile(editor_context &context) {
+        if (mCompileRequest == nullptr) {
+            mCompileRequest = std::make_unique<support::tracked_command>();
+        }
+        // What an earlier compile left for the dialogs belongs to the build this one replaces.
+        mScriptDiagnostics.clear();
+        mScriptErrorsWaiting = false;
+        mScriptMessageWaiting.clear();
+        // The twin of the protocol's script.compile, then script.reload (poll_script_requests, once the build
+        // answered).
+        const core::result<void> started = mCompileRequest->start(
+          context,
+          "script.compile",
+          core::json::document::object()
+        );
+        if (!started.has_value()) {
+            mScriptMessageWaiting = started.get_error().message();
+        }
+    }
+
+    void editor_workspace::poll_script_requests(editor_context &context) {
+        if (mCompileRequest != nullptr) {
+            const std::optional<protocol_response> answer = mCompileRequest->take();
+            if (answer.has_value()) {
+                take_compile_answer(context, *answer);
+            }
+        }
+        if (mPrefabRequest != nullptr) {
+            const std::optional<protocol_response> answer = mPrefabRequest->take();
+            if (answer.has_value()) {
+                take_prefab_answer(*answer);
+            }
+        }
+        // What an answer opens waits until no other dialog is up: replacing one would drop what the user typed in
+        // it, or an action the unsaved-changes prompt holds. The trust question (D27) is one of them, as it is for
+        // the global shortcuts. One at a time: the next waits until the dialog opened here closes.
+        if (mDialog != dialog_kind::NONE || mSaveAsPending || context.trust_prompt().has_value()) {
+            return;
+        }
+        if (!mScriptMessageWaiting.empty()) {
+            show_message(std::exchange(mScriptMessageWaiting, std::string()));
+            return;
+        }
+        if (!mPrefabMessageWaiting.empty()) {
+            show_message(std::exchange(mPrefabMessageWaiting, std::string()));
+            return;
+        }
+        if (mScriptErrorsWaiting) {
+            mScriptErrorsWaiting = false;
+            open_dialog(context, dialog_kind::SCRIPT_ERRORS);
+        }
+    }
+
+    void editor_workspace::take_compile_answer(editor_context &context, const protocol_response &answer) {
+        if (answer.ok) {
+            // The build wrote bin/<configuration>/Game.dll: the running scripts become that build's. Without a
+            // scripting runtime (a build without the module, an editor that started none) there is nothing to reload.
+            if (context.scripting() != nullptr) {
+                const core::result<void> reloaded = support::run_status(
+                  context,
+                  "script.reload",
+                  core::json::document::object()
+                );
+                if (!reloaded.has_value()) {
+                    mScriptMessageWaiting = reloaded.get_error().message();
+                }
+            }
+            const core::json::value result = answer.result.root();
+            CONJURE_LOG_INFO(
+              LOG_EDITOR,
+              "Scripts compiled: {} error(s), {} warning(s) in {:.1f} s",
+              result["errors"].as_u64(),
+              result["warnings"].as_u64(),
+              result["durationMs"].as_f64() / 1000.0
+            );
+            return;
+        }
+        if (answer.errorCode == protocol_error_code::CANCELLED) {
+            // The engine went away before the build ended (a project switch, the editor closing): nothing to report.
+            return;
+        }
+        const core::json::value diagnostics = answer.errorDetails.root()["diagnostics"];
+        if (answer.errorCode == protocol_error_code::COMPILE_FAILED && diagnostics.size() > 0) {
+            const std::filesystem::path folder = scripts_folder(context);
+            mScriptDiagnostics.clear();
+            mScriptDiagnostics.reserve(diagnostics.size());
+            for (usize index = 0; index < diagnostics.size(); ++index) {
+                const core::json::value diagnostic = diagnostics[index];
+                script_diagnostic entry = {};
+                entry.code = std::string(diagnostic["code"].as_string());
+                entry.location = diagnostic_location(diagnostic, folder);
+                entry.message = std::string(diagnostic["message"].as_string());
+                entry.isError = diagnostic["severity"].as_string() == "error";
+                mScriptDiagnostics.push_back(std::move(entry));
+            }
+            if (script_error_count() > 0) {
+                mScriptErrorsWaiting = true;
+                return;
+            }
+            // Warnings alone: the build failed for a reason no diagnostic names (an MSBuild or SDK failure the
+            // output's parser does not read), which only the command's message says. Listing the warnings instead
+            // would hide it.
+            mScriptDiagnostics.clear();
+        }
+        // NOT_AVAILABLE (no usable .NET SDK, with where to get one), BUSY, PATH_NOT_FOUND, TIMEOUT, and a failed build
+        // without an error among its diagnostics ("dotnet build exited with 1 (0 error(s))"): the message says it all.
+        mScriptMessageWaiting = answer.errorMessage;
+    }
+
+    void editor_workspace::take_prefab_answer(const protocol_response &answer) {
+        const bool dialogUp = mDialog == dialog_kind::CREATE_PREFAB;
+        if (answer.ok) {
+            // The prefab is saved and the entity is its first instance, one undoable step (Undo deletes the file and
+            // unpacks the instance through the command's inverse). The dialog, if still up, is done; draw_dialogs
+            // closes its popup.
+            if (dialogUp) {
+                mDialog = dialog_kind::NONE;
+            }
+            return;
+        }
+        if (dialogUp) {
+            // A refusal at dispatch ("already exists", the mount rule) or at completion (STALE_STATE): the dialog
+            // stays up with the reason, and Create may be pressed again.
+            mDialogProblem = answer.errorMessage;
+            return;
+        }
+        // The user cancelled the dialog while the request waited. The engine going away (a project switch, the editor
+        // closing) cancels it too, which, as for a compile, is nothing to report.
+        if (answer.errorCode == protocol_error_code::CANCELLED) {
+            return;
+        }
+        mPrefabMessageWaiting = answer.errorMessage;
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Dialogs
+
+    bool editor_workspace::draw_new_script_dialog(
+      editor_context &context,
+      kit::modal_dialog &dialog,
+      bool appearing
+    ) {
+        (void) support::labelled_field(NAME_FIELD, "Name", mDialogField, "Mover", kit::type_role::BODY, appearing);
+        mScriptTemplate = std::min(mScriptTemplate, SCRIPT_TEMPLATES.size() - 1);
+        kit::label({.text = "Template", .role = kit::type_role::BODY, .colour = kit::colour_token::MUTED});
+        const kit::dropdown_props props = {
+          .value = SCRIPT_TEMPLATES[mScriptTemplate],
+          .look = kit::dropdown_look::FIELD,
+          .open = kit::is_popup_open(TEMPLATE_LIST_KEY),
+          .fill = true,
+        };
+        if (kit::dropdown(TEMPLATE_KEY, props)) {
+            kit::open_popup(TEMPLATE_LIST_KEY);
+        }
+        const std::array<kit::list_row, SCRIPT_TEMPLATES.size()> rows = {
+            kit::list_row{.text = SCRIPT_TEMPLATES[0]},
+            kit::list_row{.text = SCRIPT_TEMPLATES[1]},
+        };
+        const kit::popup_list_props listProps = {.selected = mScriptTemplate};
+        const std::optional<usize> chosen = kit::popup_list(TEMPLATE_LIST_KEY, rows, listProps);
+        if (chosen.has_value()) {
+            mScriptTemplate = *chosen;
+        }
+        support::hint_line("A C# class name: the script is saved as scripts/<name>.cs in the Game namespace.");
+        support::problem_line(mDialogProblem);
+        const kit::dialog_choice choice = dialog.buttons({.confirm = "Create", .cancel = "Cancel"});
+        if (choice != kit::dialog_choice::CONFIRM) {
+            return choice == kit::dialog_choice::CANCEL;
+        }
+        // The command's own check, said as a sentence first, so a typo is not an error in the log.
+        const std::string_view name = core::str::trim(mDialogField);
+        if (name.empty()) {
+            mDialogProblem = "Enter a name for the script.";
+            return false;
+        }
+        if (!core::str::is_valid_identifier(name)) {
+            mDialogProblem = "Use a C# class name: letters, digits and underscores, not starting with a digit.";
+            return false;
+        }
+        // Undo deletes the script again through the command's inverse (and the Game.csproj it made).
+        core::json::document args = core::json::object({
+          {"name", name},
+          {"template", SCRIPT_TEMPLATES[mScriptTemplate]},
+        });
+        return support::succeeded(support::run_status(context, "script.create", std::move(args)), mDialogProblem);
+    }
+
+    bool editor_workspace::draw_script_errors_dialog(kit::modal_dialog &dialog) {
+        const usize errors = script_error_count();
+        const usize warnings = mScriptDiagnostics.size() - errors;
+        const std::string summary = std::format("The build found {} error(s) and {} warning(s).", errors, warnings);
+        support::paragraph(summary, kit::type_role::BODY, kit::colour_token::BODY_TEXT);
+        // The console's look (LOG rows: the code in the category column, the location and the message after it, in
+        // the level's colours) without its time column, as wide as the dialog's body and up to MAX_ERROR_ROWS tall;
+        // more rows scroll. A list sized so is stable inside the dialog, which sizes itself from its content.
+        const kit::token_set &tokens = kit::require_kit().tokens();
+        const usize shownRows = std::min(mScriptDiagnostics.size(), MAX_ERROR_ROWS);
+        const f32 width = std::max(0.0f, kit::available_width());
+        const f32 height = tokens.px(kit::metric::LOG_ROW) * static_cast<f32>(shownRows);
+        const kit::list_view_props props = {
+          .rows = mScriptDiagnostics.size(),
+          .look = kit::list_look::LOG,
+          .size = math::vec2(width, height),
+          .follow = false,
+          .showTime = false,
+        };
+        {
+            kit::list_view list(ERRORS_LIST_KEY, props);
+            while (list.step()) {
+                for (usize index = list.first(); index < list.last(); ++index) {
+                    const script_diagnostic &diagnostic = mScriptDiagnostics[index];
+                    const std::string text = diagnostic.location.empty() ? diagnostic.message :
+                      std::format("{}: {}", diagnostic.location, diagnostic.message);
+                    const kit::log_line line = {
+                      .category = diagnostic.code,
+                      .message = text,
+                      .level = diagnostic.isError ? core::log_level::ERR : core::log_level::WARN,
+                    };
+                    list.line(index, line);
+                }
+            }
+        }
+        return dialog.buttons({.confirm = "Close"}) != kit::dialog_choice::NONE;
+    }
+
+    bool editor_workspace::draw_attach_script_dialog(editor_context &context, kit::modal_dialog &dialog) {
+        // An entity without a name goes by its guid's first group, as the Hierarchy shows it.
+        const std::string shownName = mDialogEntityName.empty() ? display::short_guid(mDialogEntity) :
+          mDialogEntityName;
+        support::hint_line(std::format("Adds the script to '{}'.", shownName));
+        const bool hasClasses = !mScriptClasses.empty();
+        if (!hasClasses) {
+            // Without a class Attach is disabled, so the only problem is script.list's refusal, which says why the
+            // list is empty; the hint would not be true then.
+            if (mDialogProblem.empty()) {
+                support::hint_line("This project has no script yet: Assets > New script makes one.");
+            }
+        } else {
+            mScriptChoice = std::min(mScriptChoice, mScriptClasses.size() - 1);
+            // The class, chosen from the project's in a list under the field, by its full name ("Game.Mover").
+            kit::label({.text = "Script", .role = kit::type_role::BODY, .colour = kit::colour_token::MUTED});
+            const kit::dropdown_props props = {
+              .value = mScriptClasses[mScriptChoice],
+              .look = kit::dropdown_look::FIELD,
+              .open = kit::is_popup_open(SCRIPT_LIST_KEY),
+              .fill = true,
+            };
+            if (kit::dropdown(SCRIPT_KEY, props)) {
+                kit::open_popup(SCRIPT_LIST_KEY);
+            }
+            std::vector<kit::list_row> rows = {};
+            rows.reserve(mScriptClasses.size());
+            for (const std::string &className : mScriptClasses) {
+                rows.push_back(kit::list_row{.text = className});
+            }
+            const kit::popup_list_props listProps = {.selected = mScriptChoice};
+            const std::optional<usize> chosen = kit::popup_list(SCRIPT_LIST_KEY, rows, listProps);
+            if (chosen.has_value()) {
+                mScriptChoice = *chosen;
+            }
+        }
+        support::problem_line(mDialogProblem);
+        const kit::dialog_choice choice = dialog.buttons({
+          .confirm = "Attach",
+          .cancel = "Cancel",
+          .confirmEnabled = hasClasses,
+        });
+        if (choice != kit::dialog_choice::CONFIRM || !hasClasses) {
+            return choice == kit::dialog_choice::CANCEL;
+        }
+        if (!entity_exists(context, mDialogEntity)) {
+            mDialogProblem = ENTITY_GONE;
+            return false;
+        }
+        // A class that is not compiled yet may be attached: the component keeps its name's hash until a build loads
+        // it. Undo comes from the command's inverse (component.remove, or component.set of the previous set).
+        core::json::document args = core::json::object({
+          {"entity", mDialogEntity},
+          {"className", mScriptClasses[mScriptChoice]},
+        });
+        return support::succeeded(support::run_status(context, "script.attach", std::move(args)), mDialogProblem);
+    }
+
+    bool editor_workspace::draw_create_prefab_dialog(
+      editor_context &context,
+      kit::modal_dialog &dialog,
+      bool appearing
+    ) {
+        support::hint_line("A path under assets://, saved as a .prefab.json file.");
+        (void) support::labelled_field(PATH_FIELD, "Path", mDialogField, {}, kit::type_role::MONO, appearing);
+        support::problem_line(mDialogProblem);
+        // While the request waits for its prefab to load, Create waits too; Cancel only closes the dialog (the request
+        // still completes, and its success is an ordinary undoable edit).
+        const bool waiting = mPrefabRequest != nullptr && mPrefabRequest->waiting();
+        const kit::dialog_choice choice = dialog.buttons({
+          .confirm = "Create",
+          .cancel = "Cancel",
+          .confirmEnabled = !waiting,
+        });
+        if (choice != kit::dialog_choice::CONFIRM || waiting) {
+            return choice == kit::dialog_choice::CANCEL;
+        }
+        const std::string_view path = support::trim_path_text(mDialogField);
+        if (path.empty()) {
+            mDialogProblem = "Enter a path under assets://.";
+            return false;
+        }
+        if (!entity_exists(context, mDialogEntity)) {
+            mDialogProblem = ENTITY_GONE;
+            return false;
+        }
+        if (mPrefabRequest == nullptr) {
+            mPrefabRequest = std::make_unique<support::tracked_command>();
+        }
+        mDialogProblem.clear();
+        // The twin of the protocol's prefab.create {entity, path}, never wrapped in editor.batch, which would finish it
+        // with a blocking load: the tracker keeps the main thread free while the new prefab loads.
+        const core::result<void> started = mPrefabRequest->start(
+          context,
+          "prefab.create",
+          core::json::object({{"entity", mDialogEntity}, {"path", path}})
+        );
+        if (!started.has_value()) {
+            mDialogProblem = started.get_error().message();
+            return false;
+        }
+        // An answer that came at once (a refusal, a prefab that was loaded already) is taken now, so a refusal shows
+        // in this frame and a success closes the dialog; otherwise poll_script_requests() takes it when it comes.
+        const std::optional<protocol_response> answer = mPrefabRequest->take();
+        if (answer.has_value()) {
+            take_prefab_answer(*answer);
+        }
+        return false;
+    }
+}

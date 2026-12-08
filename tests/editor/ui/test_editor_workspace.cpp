@@ -1,17 +1,22 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/assert_capture.h"
 #include "conjure/testing/log_capture.h"
 
 #include "editor_test_support.h"
 
 #include "editor/kit/item_probe.h"
+#include "editor/ui/display_text.h"
+#include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
 #include "kit/support/kit_test_support.h"
 #include "ui/draw_test_support.h"
 
+#include "conjure/core/log.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/uuid.h"
+#include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/command_registry.h"
 #include "conjure/editor/editor_command.h"
 #include "conjure/editor/kit/kit_context.h"
@@ -38,6 +43,7 @@
 #include "conjure/editor/undo_stack.h"
 #include "conjure/editor/user_settings.h"
 #include "conjure/engine/engine_version.h"
+#include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
 #include "conjure/modules/module_context.h"
 #include "conjure/modules/module_entry.h"
@@ -45,6 +51,13 @@
 #include "conjure/modules/module_registrar.h"
 #include "conjure/modules/module_registry.h"
 #include "conjure/modules/module_types.h"
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+#include "conjure/scripting/null_script_host.h"
+#include "conjure/scripting/script_class_registry.h"
+#include "conjure/scripting/script_component.h"
+#include "conjure/scripting/script_runtime.h"
+#endif
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -56,6 +69,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
 #include <initializer_list>
 #include <memory>
 #include <optional>
@@ -66,7 +80,8 @@
 #include <vector>
 
 // editor_workspace.h: the dockspace and its default layout, the layout file, the panels, the menus' requests, the
-// global shortcuts, Save scene as, the unsaved-changes prompt and the start screen without a project.
+// global shortcuts, Save scene as, the unsaved-changes prompt and the start screen without a project; with them the
+// client-0 tracker the menus wait for an answer through (support::tracked_command, ui_common.h).
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -77,9 +92,6 @@ namespace {
         "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
     };
 
-    /// <summary>
-    /// One frame of the workspace, in a kit frame of the test's ui_kit (as editor_layer brackets it).
-    /// </summary>
     /// <summary>
     /// Counts the items ImGui registers in the main menu bar and in popup windows by whether the canary was pushed on
     /// the stock-widget colours as they were submitted (PlotLines, which nothing else pushes): what a stock widget
@@ -135,6 +147,9 @@ namespace {
             }
     };
 
+    /// <summary>
+    /// One frame of the workspace, in a kit frame of the test's ui_kit (as editor_layer brackets it).
+    /// </summary>
     void draw_frame(editor_test::headless_editor &editor, editor_workspace &workspace, imgui_frame_scope &scope) {
         workspace.update(editor.context());
         scope.begin_frame();
@@ -351,6 +366,55 @@ namespace {
     }
 
     /// <summary>
+    /// Presses and releases Enter over two frames: in a dialog's field being edited it commits the field and confirms
+    /// the dialog.
+    /// </summary>
+    void press_enter(editor_test::headless_editor &editor, editor_workspace &workspace, imgui_frame_scope &scope) {
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddKeyEvent(ImGuiKey_Enter, true);
+        draw_frame(editor, workspace, scope);
+        io.AddKeyEvent(ImGuiKey_Enter, false);
+        draw_frame(editor, workspace, scope);
+    }
+
+    /// <summary>
+    /// Presses and releases 'key' over two frames, as press_enter does.
+    /// </summary>
+    void press_key(
+      editor_test::headless_editor &editor,
+      editor_workspace &workspace,
+      imgui_frame_scope &scope,
+      ImGuiKey key
+    ) {
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddKeyEvent(key, true);
+        draw_frame(editor, workspace, scope);
+        io.AddKeyEvent(key, false);
+        draw_frame(editor, workspace, scope);
+    }
+
+    /// <summary>
+    /// Turns ImGui's keyboard navigation on for its lifetime, as the editor's ImGui layer has it (Tab, the arrows,
+    /// Space and Enter reach the items), and puts the previous flags back.
+    /// </summary>
+    class keyboard_navigation_scope {
+        private:
+            ImGuiConfigFlags mPrevious = ImGui::GetIO().ConfigFlags;
+
+        public:
+            keyboard_navigation_scope() {
+                ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+            }
+
+            ~keyboard_navigation_scope() {
+                ImGui::GetIO().ConfigFlags = mPrevious;
+            }
+
+            keyboard_navigation_scope(const keyboard_navigation_scope &) = delete;
+            keyboard_navigation_scope &operator=(const keyboard_navigation_scope &) = delete;
+    };
+
+    /// <summary>
     /// Replaces the text of a dialog's field (by its key, "path") with 'text', and presses Enter in it when 'enter'
     /// (which commits the field and confirms the dialog), drawing the frames that takes. Without Enter the field is
     /// still being edited: its text is written when the edit ends.
@@ -377,13 +441,9 @@ namespace {
         io.AddKeyEvent(shortcut_modifier(), false);
         io.AddInputCharactersUTF8(text);
         draw_frame(editor, workspace, scope);
-        if (!enter) {
-            return;
+        if (enter) {
+            press_enter(editor, workspace, scope);
         }
-        io.AddKeyEvent(ImGuiKey_Enter, true);
-        draw_frame(editor, workspace, scope);
-        io.AddKeyEvent(ImGuiKey_Enter, false);
-        draw_frame(editor, workspace, scope);
     }
 
     /// <summary>
@@ -597,6 +657,211 @@ namespace {
         const editor_panel *panel = workspace.find_panel(PLUGIN_PANEL);
         return workspace.panels().find(PLUGIN_PANEL) != nullptr && (panel == nullptr || !panel->is_open());
     }
+
+    /*-----------------------------------------------------------------------*/
+    // The menus' tracked requests: Compile scripts and Create prefab (code sweep W5-EDITOR-MENUS-B and -C)
+
+    /// <summary>
+    /// Pumps the editor until no request is parked and no build runs, and one frame more (a reply completed in a
+    /// frame reaches on_local_response at the start of the next, editor_context::tick), then draws the frames in which
+    /// the workspace takes the answer and opens what it opens.
+    /// </summary>
+    void pump_answer(editor_test::headless_editor &editor, editor_workspace &workspace, imgui_frame_scope &scope) {
+        REQUIRE(editor_test::pump_until(editor, [&editor]() {
+            return !editor.context().script_compile_pending() && editor.context().dispatcher().pending_count() == 0;
+        }));
+        editor.pump();
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+    }
+
+    /// <summary>
+    /// Opens a menu of the main menu bar, tells whether one of its items is enabled, and closes the menu again.
+    /// </summary>
+    [[nodiscard]] bool menu_item_enabled(
+      editor_test::headless_editor &editor,
+      editor_workspace &workspace,
+      imgui_frame_scope &scope,
+      const char *menu,
+      std::string_view label
+    ) {
+        (void) open_menu(editor, workspace, scope, menu);
+        const kit::record_item *item = kit::current()->record().find(label);
+        REQUIRE(item != nullptr);
+        const bool enabled = !item->has(kit::item_state_flags::DISABLED);
+        press_escape(editor, workspace, scope);
+        return enabled;
+    }
+
+    /// <summary>
+    /// True when a button of a workspace dialog's row ("confirm", "cancel") was drawn enabled in the last frame.
+    /// </summary>
+    [[nodiscard]] bool dialog_button_enabled(const char *dialog, std::string_view button) {
+        const kit::record_item *item = kit::current()->record().find_id(dialog_item(dialog, button));
+        REQUIRE(item != nullptr);
+        return !item->has(kit::item_state_flags::DISABLED);
+    }
+
+    /// <summary>
+    /// Makes 'guid' the whole selection, and so its primary.
+    /// </summary>
+    void select_only(editor_test::headless_editor &editor, std::string_view guid) {
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+    }
+
+    /// <summary>
+    /// The .prefab.json files anywhere under the project's folder.
+    /// </summary>
+    [[nodiscard]] usize prefab_file_count(const editor_test::headless_editor &editor) {
+        usize count = 0;
+        std::error_code error = {};
+        std::filesystem::recursive_directory_iterator walk(editor.project_directory(), error);
+        REQUIRE_FALSE(error);
+        for (const std::filesystem::directory_entry &entry : walk) {
+            if (entry.path().filename().generic_string().ends_with(".prefab.json")) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    /// <summary>
+    /// True when the entity carries the prefab_instance marker, as prefab.create leaves its first instance.
+    /// </summary>
+    [[nodiscard]] bool is_prefab_instance(editor_test::headless_editor &editor, std::string_view guid) {
+        const core::json::document info = editor.ok("entity.get", core::json::object({{"entity", guid}}));
+        return info.root()["components"].contains("conjure.scene.prefab_instance");
+    }
+
+    /// <summary>
+    /// The dialogs the script and prefab items of the Assets and Entity menus open, as {menu, item, popup}: Attach
+    /// script only in a build with the scripting module, which draws it. Create prefab and Attach script open on the
+    /// primary selection, so a case selects an entity first; Script errors opens on a compile's answer, not an item
+    /// (force_script_errors).
+    /// </summary>
+    [[nodiscard]] std::vector<std::array<const char *, 3>> script_and_prefab_dialogs() {
+        std::vector<std::array<const char *, 3>> dialogs = {
+            {"Assets", "New script...", "new_script"},
+            {"Entity", "Create prefab...", "create_prefab"},
+        };
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        dialogs.push_back({"Entity", "Attach script...", "attach_script"});
+#endif
+        return dialogs;
+    }
+
+    /// <summary>
+    /// True when a label of the last frame holds 'text' (a dialog's paragraph is one label of its whole text).
+    /// </summary>
+    [[nodiscard]] bool label_contains(std::string_view text) {
+        const kit::frame_record &record = kit::current()->record();
+        for (const kit::record_item &item : record.items()) {
+            if (item.kind == kit::widget_kind::LABEL && record.text_of(item).find(text) != std::string_view::npos) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // Assets > New script... and Compile scripts (code sweep W5-EDITOR-MENUS-B)
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    /// <summary>
+    /// The value the last frame showed in a workspace dialog's dropdown, by its key ("script").
+    /// </summary>
+    [[nodiscard]] std::string dropdown_text(const char *dialog, std::string_view key) {
+        const kit::record_item *item = kit::current()->record().find_id(dialog_item(dialog, key));
+        REQUIRE(item != nullptr);
+        CHECK(item->kind == kit::widget_kind::DROPDOWN);
+        return std::string(kit::current()->record().text_of(*item));
+    }
+
+    /// <summary>
+    /// <project>/scripts as the build names it: the project's own root, UTF-8 with forward slashes.
+    /// </summary>
+    [[nodiscard]] std::string scripts_text(editor_test::headless_editor &editor) {
+        REQUIRE(editor.context().project() != nullptr);
+        return support::utf8_from_path(editor.context().project()->root_directory() / "scripts");
+    }
+
+    /// <summary>
+    /// Replaces the editor's script.compile with a stand-in that parks every request and keeps its reply in 'parked',
+    /// so a case answers the menu's compile as it chooses (the cases that need dotnet's own output run the real
+    /// command against a fake dotnet instead).
+    /// </summary>
+    void park_script_compile(editor_test::headless_editor &editor, async_reply &parked) {
+        command_registry &registry = editor.context().registry();
+        REQUIRE(registry.remove("script.compile"));
+        command_descriptor descriptor = {};
+        descriptor.name = "script.compile";
+        descriptor.flags = command_flags::ASYNC;
+        descriptor.handler = [&parked](command_invocation &invocation) -> core::result<command_outcome> {
+            parked = invocation.reply;
+            return command_outcome{};
+        };
+        CONJURE_REQUIRE_OK(registry.add(std::move(descriptor)));
+    }
+
+    /// <summary>
+    /// One diagnostic as script.compile's answer carries it.
+    /// </summary>
+    [[nodiscard]] core::json::document compile_diagnostic(
+      std::string_view file,
+      u32 line,
+      u32 column,
+      bool error,
+      std::string_view code,
+      std::string_view message
+    ) {
+        return core::json::object({
+          {"file", file},
+          {"line", line},
+          {"column", column},
+          {"severity", error ? "error" : "warning"},
+          {"code", code},
+          {"message", message},
+        });
+    }
+
+    /// <summary>
+    /// Opens Script errors the way a failed build does: Assets > Compile scripts, whose request the stand-in of
+    /// park_script_compile (installed first, with a scripts/Game.csproj there) holds in 'parked', answered
+    /// COMPILE_FAILED with one diagnostic. Requires the dialog up afterwards.
+    /// </summary>
+    void force_script_errors(
+      editor_test::headless_editor &editor,
+      editor_workspace &workspace,
+      imgui_frame_scope &scope,
+      async_reply &parked
+    ) {
+        click_menu(editor, workspace, scope, "Assets", "Compile scripts");
+        REQUIRE(parked.is_valid());
+        core::json::document diagnostics = core::json::document::array();
+        diagnostics.push_back(compile_diagnostic("Mover.cs", 3, 1, true, "CS1002", "; expected"));
+        core::json::document details = core::json::object({{"diagnostics", diagnostics}});
+        parked.fail(protocol_error_code::COMPILE_FAILED, "dotnet build exited with 1 (1 error(s))", std::move(details));
+        pump_answer(editor, workspace, scope);
+        REQUIRE(popup_open(editor, workspace, scope, "script_errors"));
+    }
+
+    /// <summary>
+    /// The LOG rows the last frame drew inside a workspace dialog's window, in the order drawn (the Console panel's
+    /// rows, under the dialog, are left out).
+    /// </summary>
+    [[nodiscard]] std::vector<const kit::record_item *> dialog_log_rows(const char *dialog) {
+        const ImRect area = dialog_window(dialog)->Rect();
+        std::vector<const kit::record_item *> rows = {};
+        for (const kit::record_item *row : all_recorded("row", kit::widget_kind::LOG_ROW)) {
+            const math::vec2 centre = row->bounds.centre();
+            if (area.Contains(ImVec2(centre.x, centre.y))) {
+                rows.push_back(row);
+            }
+        }
+        return rows;
+    }
+
+#endif
 }
 
 TEST_SUITE("editor/ui/editor_workspace") {
@@ -1785,7 +2050,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");
         for (const std::array<const char *, 3> &dialog : dialogs) {
-            CAPTURE(dialog[1]);
+            const std::string_view item = dialog[1];
+            CAPTURE(item);
             // A fresh context per dialog: each starts from a menu bar nobody navigated yet.
             editor_workspace workspace = {};
             set_up(editor, workspace);
@@ -2283,7 +2549,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         // ImGui presses a disabled item on an activation by id (ActivateItemByID, a navigation cursor left on it when
         // it became disabled); the command it sent was refused with a WARN. Editing, with nothing selected:
         editor_test::headless_editor editor = {};
-        (void) editor.create_entity("Kept");
+        const std::string kept = editor.create_entity("Kept");
         (void) editor.ok("selection.clear");
         editor_workspace workspace = {};
         set_up(editor, workspace);
@@ -2314,20 +2580,27 @@ TEST_SUITE("editor/ui/editor_workspace") {
         }
         CHECK(editor.context().revision() == revision);
 
-        // Playing: the File menu's project and scene dialogs wait for Stop.
+        // Playing, with an entity selected: the File menu's project and scene dialogs and Create prefab (an
+        // editing-state command) wait for Stop. Compile scripts, playing or not, waits for a scripts/Game.csproj,
+        // which this project has not got: had it acted, script.compile's refusal would be up as a message.
+        select_only(editor, kept);
         (void) editor.ok("play.start");
-        const std::array<std::array<const char *, 2>, 3> dialogs = {{
-            {"New project...", "new_project"},
-            {"Open project...", "open_project"},
-            {"Open scene...", "open_scene"},
-        }};
+        const std::vector<std::array<const char *, 3>> dialogs = {
+            {"File", "New project...", "new_project"},
+            {"File", "Open project...", "open_project"},
+            {"File", "Open scene...", "open_scene"},
+            {"Entity", "Create prefab...", "create_prefab"},
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            {"Assets", "Compile scripts", "message"},
+#endif
+        };
         {
             const testing::log_capture logs;
-            for (const std::array<const char *, 2> &dialog : dialogs) {
-                const std::string_view item = dialog[0];
+            for (const std::array<const char *, 3> &dialog : dialogs) {
+                const std::string_view item = dialog[1];
                 CAPTURE(item);
-                click_menu(editor, workspace, scope, "File", dialog[0]);
-                CHECK_FALSE(popup_open(editor, workspace, scope, dialog[1]));
+                click_menu(editor, workspace, scope, dialog[0], dialog[1]);
+                CHECK_FALSE(popup_open(editor, workspace, scope, dialog[2]));
             }
             CHECK(logs.count(core::log_level::WARN) == 0);
         }
@@ -2479,8 +2752,16 @@ TEST_SUITE("editor/ui/editor_workspace") {
         // 3.16.12, one rule for every label the kit draws, following the mockup ("Project settings", "AI session",
         // "Reset layout"): before, the File, Edit, Assets and Entity menus and the dialogs were in Title Case.
         editor_test::headless_editor editor = {};
+        // Create prefab and Attach script open on the primary selection.
+        select_only(editor, editor.create_entity("Chosen"));
         (void) editor.ok("scene.save");
         editor.context().user_settings().recentProjects.push_back(recent_project{editor.project_directory(), "Mine"});
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        // Script errors opens on a failed build, which the stand-in compile gives (force_script_errors).
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        async_reply parked = {};
+        park_script_compile(editor, parked);
+#endif
         editor_workspace workspace = {};
         set_up(editor, workspace);
         imgui_frame_scope scope{};
@@ -2503,7 +2784,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
             }
         };
         for (const char *menu : {"File", "Edit", "Assets", "Entity", "Play", "Window", "Help"}) {
-            CAPTURE(menu);
+            const std::string_view menuTitle = menu;
+            CAPTURE(menuTitle);
             (void) open_menu(editor, workspace, scope, menu);
             check_open_menus();
             close_menus(editor, workspace, scope);
@@ -2518,22 +2800,31 @@ TEST_SUITE("editor/ui/editor_workspace") {
             check_open_menus();
             close_menus(editor, workspace, scope);
         }
-        for (const std::array<const char *, 3> &dialog : {
-          std::array<const char *, 3>{"File", "Open project...", "open_project"},
-          std::array<const char *, 3>{"File", "New project...", "new_project"},
-          std::array<const char *, 3>{"File", "Open scene...", "open_scene"},
-          std::array<const char *, 3>{"Assets", "Import...", "import_asset"},
-          std::array<const char *, 3>{"Assets", "New folder...", "new_folder"},
-          std::array<const char *, 3>{"Assets", "New material...", "new_material"},
-          std::array<const char *, 3>{"Help", "About Conjure...", "about"},
-        }) {
-            CAPTURE(dialog[1]);
+        std::vector<std::array<const char *, 3>> dialogs = {
+            {"File", "Open project...", "open_project"},
+            {"File", "New project...", "new_project"},
+            {"File", "Open scene...", "open_scene"},
+            {"Assets", "Import...", "import_asset"},
+            {"Assets", "New folder...", "new_folder"},
+            {"Assets", "New material...", "new_material"},
+            {"Help", "About Conjure...", "about"},
+        };
+        const std::vector<std::array<const char *, 3>> scriptAndPrefab = script_and_prefab_dialogs();
+        dialogs.insert(dialogs.end(), scriptAndPrefab.begin(), scriptAndPrefab.end());
+        for (const std::array<const char *, 3> &dialog : dialogs) {
+            const std::string_view item = dialog[1];
+            CAPTURE(item);
             click_menu(editor, workspace, scope, dialog[0], dialog[1]);
             REQUIRE(popup_open(editor, workspace, scope, dialog[2]));
             draw_frame(editor, workspace, scope);
             check_open_menus();
             press_escape(editor, workspace, scope);
         }
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        force_script_errors(editor, workspace, scope, parked);
+        check_open_menus();
+        press_escape(editor, workspace, scope);
+#endif
         // The unsaved-changes prompt and Save scene as.
         (void) editor.ok("entity.create", core::json::object({{"name", "Dirty"}}));
         click_menu(editor, workspace, scope, "File", "New scene");
@@ -2682,16 +2973,35 @@ TEST_SUITE("editor/ui/editor_workspace") {
         imgui_frame_scope scope{};
         editor_test::ui_kit uiKit;
         draw_frame(editor, workspace, scope);
-        workspace.request_new_scene(editor.context());
-        REQUIRE(popup_open(editor, workspace, scope, "unsaved_changes"));
+        // The dialog the shortcuts wait behind, and how the user puts it away.
+        const char *dialog = "";
+        std::function<void()> dismiss = {};
+        SUBCASE("the unsaved-changes prompt") {
+            dialog = "unsaved_changes";
+            workspace.request_new_scene(editor.context());
+            dismiss = [&]() {
+                CHECK(workspace.unsaved_prompt_pending());
+                CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::CANCEL));
+            };
+        }
+        SUBCASE("New script") {
+            dialog = "new_script";
+            click_menu(editor, workspace, scope, "Assets", "New script...");
+            dismiss = [&]() {
+                press_escape(editor, workspace, scope);
+            };
+        }
+        const std::string_view dialogKey = dialog;
+        CAPTURE(dialogKey);
+        REQUIRE(popup_open(editor, workspace, scope, dialog));
         ImGuiIO &io = ImGui::GetIO();
-        // F5 behind the prompt does not start play under the action it holds.
+        // F5 behind the dialog does not start play under it (the prompt holds an action for the scene).
         io.AddKeyEvent(ImGuiKey_F5, true);
         draw_frame(editor, workspace, scope);
         io.AddKeyEvent(ImGuiKey_F5, false);
         draw_frame(editor, workspace, scope);
         CHECK(editor.context().play().state() == play_state::EDITING);
-        // Ctrl+Z does not change the scene the prompt asks about.
+        // Ctrl+Z does not change the scene behind the dialog.
         io.AddKeyEvent(shortcut_modifier(), true);
         io.AddKeyEvent(ImGuiKey_Z, true);
         draw_frame(editor, workspace, scope);
@@ -2699,10 +3009,9 @@ TEST_SUITE("editor/ui/editor_workspace") {
         io.AddKeyEvent(shortcut_modifier(), false);
         draw_frame(editor, workspace, scope);
         CHECK_FALSE(editor.scene().find_guid(*core::uuid::parse(guid)).is_null());
-        CHECK(workspace.unsaved_prompt_pending());
-        CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::CANCEL));
+        dismiss();
         draw_frame(editor, workspace, scope);
-        // With the prompt gone, F5 plays again.
+        // With the dialog gone, F5 plays again.
         io.AddKeyEvent(ImGuiKey_F5, true);
         draw_frame(editor, workspace, scope);
         io.AddKeyEvent(ImGuiKey_F5, false);
@@ -3223,7 +3532,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(editor.context().scene().name() == "Untitled");
 
         // The prompt again, then the message an action that fails leaves behind: the scene to open is not there.
-        (void) editor.create_entity("Unsaved again");
+        const std::string again = editor.create_entity("Unsaved again");
         CONJURE_REQUIRE_OK(workspace.request_open_scene(editor.context(), "scenes/missing.scene.json"));
         REQUIRE(popup_open(editor, workspace, scope, "unsaved_changes"));
         CHECK_FALSE(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::DISCARD).has_value());
@@ -3235,6 +3544,31 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(editor.context().scene().name() == "Untitled");
         press_escape(editor, workspace, scope);
         CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
+
+        // The dialogs of the script and prefab items, Create prefab and Attach script on the selected entity, then
+        // Script errors as a failed build opens it.
+        select_only(editor, again);
+        for (const std::array<const char *, 3> &dialog : script_and_prefab_dialogs()) {
+            const std::string_view key = dialog[2];
+            CAPTURE(key);
+            click_menu(editor, workspace, scope, dialog[0], dialog[1]);
+            for (int frame = 0; frame < 3; ++frame) {
+                CHECK(popup_open(editor, workspace, scope, dialog[2]));
+            }
+            press_escape(editor, workspace, scope);
+            CHECK_FALSE(popup_open(editor, workspace, scope, dialog[2]));
+        }
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        async_reply parked = {};
+        park_script_compile(editor, parked);
+        force_script_errors(editor, workspace, scope, parked);
+        for (int frame = 0; frame < 3; ++frame) {
+            CHECK(popup_open(editor, workspace, scope, "script_errors"));
+        }
+        press_escape(editor, workspace, scope);
+        CHECK_FALSE(popup_open(editor, workspace, scope, "script_errors"));
+#endif
     }
 
     /*===========================================================================*/
@@ -3397,7 +3731,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
             {"Assets", "New material...", "new_material", "##path"},
         }};
         for (const std::array<const char *, 4> &dialog : dialogs) {
-            CAPTURE(dialog[2]);
+            const std::string_view key = dialog[2];
+            CAPTURE(key);
             click_menu(editor, workspace, scope, dialog[0], dialog[1]);
             REQUIRE(popup_open(editor, workspace, scope, dialog[2]));
             CHECK(ImGui::GetActiveID() == dialog_item(dialog[2], dialog[3]));
@@ -3663,7 +3998,12 @@ TEST_SUITE("editor/ui/editor_workspace") {
     TEST_CASE("editor_workspace - every menu and a submenu: zero canary and stock items in six themes, 100 and 150 % "
       "[kit_conformance]") {
         editor_test::headless_editor editor = {};
-        (void) editor.create_entity("Selected");
+        // Assets and Entity open with their script and prefab items enabled: an entity selected, and (with the
+        // scripting module) the scripts/Game.csproj Compile scripts needs.
+        select_only(editor, editor.create_entity("Selected"));
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+#endif
         editor.context().user_settings().recentProjects.push_back(
           recent_project{editor.project_directory() / "other", "Other"}
         );
@@ -3702,7 +4042,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
                 CAPTURE(scale);
                 uiKit.kit().apply_theme(editor.context().themes().active(), scale);
                 for (const char *menu : {"File", "Edit", "Assets", "Entity", "Play", "Window", "Help"}) {
-                    CAPTURE(menu);
+                    const std::string_view menuTitle = menu;
+                    CAPTURE(menuTitle);
                     (void) open_menu(editor, workspace, scope, menu);
                     check_clean();
                     press_escape(editor, workspace, scope);
@@ -3723,7 +4064,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
 
     TEST_CASE("editor_workspace - every dialog: zero canary and zero stock items in six themes at 100 and 150 % "
       "[kit_conformance]") {
-        const std::array<std::array<const char *, 3>, 7> dialogs = {{
+        std::vector<std::array<const char *, 3>> dialogs = {
             {"File", "Open project...", "open_project"},
             {"File", "New project...", "new_project"},
             {"File", "Open scene...", "open_scene"},
@@ -3731,9 +4072,19 @@ TEST_SUITE("editor/ui/editor_workspace") {
             {"Assets", "New folder...", "new_folder"},
             {"Assets", "New material...", "new_material"},
             {"Help", "About Conjure...", "about"},
-        }};
+        };
+        const std::vector<std::array<const char *, 3>> scriptAndPrefab = script_and_prefab_dialogs();
+        dialogs.insert(dialogs.end(), scriptAndPrefab.begin(), scriptAndPrefab.end());
         editor_test::headless_editor editor = {};
+        // Create prefab and Attach script open on the primary selection.
+        select_only(editor, editor.create_entity("Chosen"));
         (void) editor.ok("scene.save");
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        // A script for Attach script's list, and the stand-in compile whose failed build opens Script errors.
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        async_reply parked = {};
+        park_script_compile(editor, parked);
+#endif
         editor_workspace workspace = {};
         set_up(editor, workspace);
         imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
@@ -3767,12 +4118,19 @@ TEST_SUITE("editor/ui/editor_workspace") {
                 CAPTURE(scale);
                 uiKit.kit().apply_theme(editor.context().themes().active(), scale);
                 for (const std::array<const char *, 3> &dialog : dialogs) {
-                    CAPTURE(dialog[2]);
+                    const std::string_view key = dialog[2];
+                    CAPTURE(key);
                     click_menu(editor, workspace, scope, dialog[0], dialog[1]);
                     REQUIRE(popup_open(editor, workspace, scope, dialog[2]));
                     check_clean();
                     press_escape(editor, workspace, scope);
                 }
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+                // Script errors, with its LOG list.
+                force_script_errors(editor, workspace, scope, parked);
+                check_clean();
+                press_escape(editor, workspace, scope);
+#endif
                 // Open scene's list open over its dialog.
                 click_menu(editor, workspace, scope, "File", "Open scene...");
                 REQUIRE(popup_open(editor, workspace, scope, "open_scene"));
@@ -3826,6 +4184,1433 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(end_of("\ntwo", 1000.0f) == 0);
         // Characters, not bytes, are measured: "été" is three wide.
         CHECK(end_of("\xC3\xA9t\xC3\xA9 x", 7.2f * 3.0f) == 5);
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // The client-0 tracker (support::tracked_command, code sweep W5-EDITOR-MENUS-A)
+
+    TEST_CASE("tracked_command - a synchronous entity.create answers at once with ok and the guid") {
+        editor_test::headless_editor editor = {};
+        const usize subscribers = editor.context().dispatcher().on_local_response().subscriber_count();
+        support::tracked_command tracker = {};
+        CHECK_FALSE(tracker.waiting());
+        CHECK_FALSE(tracker.take().has_value());
+
+        CONJURE_REQUIRE_OK(tracker.start(editor.context(), "entity.create", core::json::object({{"name", "Tracked"}})));
+        CHECK_FALSE(tracker.waiting());
+        CHECK(editor.context().dispatcher().on_local_response().subscriber_count() == subscribers);
+        std::optional<protocol_response> answer = tracker.take();
+        REQUIRE(answer.has_value());
+        REQUIRE(answer->ok);
+        CHECK(answer->clientId == 0);
+        REQUIRE(answer->id.root().is_string());
+        CHECK(answer->id.root().as_string().starts_with("ui-entity.create-"));
+        const std::string guid(answer->result.root()["guid"].as_string());
+        const core::json::document info = editor.ok("entity.get", core::json::object({{"entity", guid}}));
+        CHECK(info.root()["name"].as_string() == "Tracked");
+        // The answer is handed out once.
+        CHECK_FALSE(tracker.take().has_value());
+        CHECK_FALSE(tracker.waiting());
+    }
+
+    TEST_CASE("tracked_command - a refused command answers at once with the refusal and nothing changed") {
+        editor_test::headless_editor editor = {};
+        const usize entities = editor.scene().world().entity_count();
+        support::tracked_command tracker = {};
+        std::string command = {};
+        core::json::document args = core::json::document::object();
+        protocol_error_code expected = protocol_error_code::NONE;
+        SUBCASE("an argument the command refuses") {
+            command = "script.create";
+            args = core::json::object({{"name", "1x"}});
+            expected = protocol_error_code::INVALID_ARGS;
+        }
+        SUBCASE("an argument the schema refuses") {
+            command = "entity.create";
+            args = core::json::object({{"name", 3}});
+            expected = protocol_error_code::INVALID_ARGS;
+        }
+        SUBCASE("a command that does not exist") {
+            command = "no.such_command";
+            expected = protocol_error_code::UNKNOWN_COMMAND;
+        }
+        CAPTURE(command);
+        // The refusal is the answer: start() itself succeeds.
+        CONJURE_REQUIRE_OK(tracker.start(editor.context(), command, std::move(args)));
+        CHECK_FALSE(tracker.waiting());
+        std::optional<protocol_response> answer = tracker.take();
+        REQUIRE(answer.has_value());
+        CHECK_FALSE(answer->ok);
+        CHECK(answer->errorCode == expected);
+        REQUIRE(answer->id.root().is_string());
+        CHECK(answer->id.root().as_string().starts_with(std::format("ui-{}-", command)));
+        CHECK(editor.scene().world().entity_count() == entities);
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "scripts" / "1x.cs"));
+    }
+
+    TEST_CASE("tracked_command - a parked prefab.create waits, then answers ok with its path once the prefab loaded") {
+        editor_test::headless_editor editor = {};
+        const usize subscribers = editor.context().dispatcher().on_local_response().subscriber_count();
+        const std::string root = editor.create_entity("Cell");
+        support::tracked_command tracker = {};
+        CONJURE_REQUIRE_OK(tracker.start(
+          editor.context(),
+          "prefab.create",
+          core::json::object({{"entity", root}, {"path", "prefabs/a"}})
+        ));
+        REQUIRE(tracker.waiting());
+        CHECK_FALSE(tracker.take().has_value());
+        CHECK(editor.context().dispatcher().on_local_response().subscriber_count() == subscribers + 1);
+        // The load runs on the engine's job system (code sweep FT2: bounded by time).
+        REQUIRE(editor_test::pump_until(editor, [&tracker]() { return !tracker.waiting(); }));
+        CHECK(editor.context().dispatcher().on_local_response().subscriber_count() == subscribers);
+        std::optional<protocol_response> answer = tracker.take();
+        REQUIRE(answer.has_value());
+        REQUIRE_MESSAGE(answer->ok, answer->errorMessage);
+        CHECK(answer->result.root()["path"].as_string() == "assets://prefabs/a.prefab.json");
+        CHECK(answer->result.root()["guid"].as_string() == root);
+        REQUIRE(answer->id.root().is_string());
+        CHECK(answer->id.root().as_string().starts_with("ui-prefab.create-"));
+        CHECK_FALSE(tracker.take().has_value());
+        // A tracker is reused for the next request once its answer is there.
+        CONJURE_REQUIRE_OK(tracker.start(editor.context(), "entity.create", core::json::object({{"name", "Next"}})));
+        answer = tracker.take();
+        REQUIRE(answer.has_value());
+        CHECK(answer->ok);
+    }
+
+    TEST_CASE("tracked_command - two prefab.create requests in flight answer to their own ids") {
+        editor_test::headless_editor editor = {};
+        const std::string first = editor.create_entity("First");
+        const std::string second = editor.create_entity("Second");
+        const std::string untracked = editor.create_entity("Untracked");
+        support::tracked_command firstTracker = {};
+        support::tracked_command secondTracker = {};
+        CONJURE_REQUIRE_OK(firstTracker.start(
+          editor.context(),
+          "prefab.create",
+          core::json::object({{"entity", first}, {"path", "prefabs/a"}})
+        ));
+        CONJURE_REQUIRE_OK(secondTracker.start(
+          editor.context(),
+          "prefab.create",
+          core::json::object({{"entity", second}, {"path", "prefabs/b"}})
+        ));
+        // A parked request of the UI that is not tracked answers with a null id, which no tracker takes.
+        support::fire_command(
+          editor.context(),
+          "prefab.create",
+          core::json::object({{"entity", untracked}, {"path", "prefabs/c"}})
+        );
+        REQUIRE(firstTracker.waiting());
+        REQUIRE(secondTracker.waiting());
+        REQUIRE(editor_test::pump_until(editor, [&]() {
+            return !firstTracker.waiting() && !secondTracker.waiting() &&
+              editor.context().dispatcher().pending_count() == 0;
+        }));
+        const std::optional<protocol_response> firstAnswer = firstTracker.take();
+        const std::optional<protocol_response> secondAnswer = secondTracker.take();
+        REQUIRE(firstAnswer.has_value());
+        REQUIRE(secondAnswer.has_value());
+        REQUIRE_MESSAGE(firstAnswer->ok, firstAnswer->errorMessage);
+        REQUIRE_MESSAGE(secondAnswer->ok, secondAnswer->errorMessage);
+        CHECK(firstAnswer->result.root()["path"].as_string() == "assets://prefabs/a.prefab.json");
+        CHECK(firstAnswer->result.root()["guid"].as_string() == first);
+        CHECK(secondAnswer->result.root()["path"].as_string() == "assets://prefabs/b.prefab.json");
+        CHECK(secondAnswer->result.root()["guid"].as_string() == second);
+        CHECK(firstAnswer->id != secondAnswer->id);
+    }
+
+    TEST_CASE("tracked_command - a start while waiting asserts and answers BUSY with nothing dispatched") {
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("Cell");
+        support::tracked_command tracker = {};
+        CONJURE_REQUIRE_OK(tracker.start(
+          editor.context(),
+          "prefab.create",
+          core::json::object({{"entity", root}, {"path", "prefabs/a"}})
+        ));
+        REQUIRE(tracker.waiting());
+        const usize entities = editor.scene().world().entity_count();
+        {
+            testing::expect_assert guard = {};
+            const core::result<void> refused = tracker.start(
+              editor.context(),
+              "entity.create",
+              core::json::object({{"name", "Refused"}})
+            );
+            CHECK(guard.count() == (CONJURE_ASSERTS_ENABLED ? 1u : 0u));
+            CONJURE_CHECK_ERROR(refused, protocol_error_code::BUSY);
+        }
+        CHECK(editor.scene().world().entity_count() == entities);
+        // The request it waits for is still the one it answers.
+        CHECK(tracker.waiting());
+        REQUIRE(editor_test::pump_until(editor, [&tracker]() { return !tracker.waiting(); }));
+        const std::optional<protocol_response> answer = tracker.take();
+        REQUIRE(answer.has_value());
+        REQUIRE_MESSAGE(answer->ok, answer->errorMessage);
+        CHECK(answer->result.root()["path"].as_string() == "assets://prefabs/a.prefab.json");
+    }
+
+    TEST_CASE("tracked_command - a tracker destroyed while waiting unsubscribes, and its answer reaches nobody") {
+        editor_test::headless_editor editor = {};
+        const usize subscribers = editor.context().dispatcher().on_local_response().subscriber_count();
+        const std::string root = editor.create_entity("Cell");
+        {
+            support::tracked_command tracker = {};
+            CONJURE_REQUIRE_OK(tracker.start(
+              editor.context(),
+              "prefab.create",
+              core::json::object({{"entity", root}, {"path", "prefabs/a"}})
+            ));
+            REQUIRE(tracker.waiting());
+        }
+        CHECK(editor.context().dispatcher().on_local_response().subscriber_count() == subscribers);
+        // The request still completes: the prefab is made, with no tracker left to hear it.
+        REQUIRE(editor_test::pump_until(editor, [&editor]() {
+            return editor.context().dispatcher().pending_count() == 0;
+        }));
+        const core::json::document info = editor.ok("entity.get", core::json::object({{"entity", root}}));
+        CHECK(info.root()["components"].contains("conjure.scene.prefab_instance"));
+    }
+
+    TEST_CASE("tracked_command - a tracker that outlives its editor keeps waiting and is destroyed safely") {
+        // The dispatcher answers what is pending CANCELLED as the editor goes, but no frame hands that answer out
+        // any more: the tracker keeps waiting, and its subscription to the destroyed event is inert.
+        support::tracked_command tracker = {};
+        std::optional<editor_test::headless_editor> editor = std::nullopt;
+        editor.emplace();
+        const std::string root = editor->create_entity("Cell");
+        CONJURE_REQUIRE_OK(tracker.start(
+          editor->context(),
+          "prefab.create",
+          core::json::object({{"entity", root}, {"path", "prefabs/a"}})
+        ));
+        REQUIRE(tracker.waiting());
+        editor.reset();
+        CHECK(tracker.waiting());
+        CHECK_FALSE(tracker.take().has_value());
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("tracked_command - a script.compile cancelled by release_engine_work answers CANCELLED") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("script.create", core::json::object({{"name", "Compiled"}}));
+        support::tracked_command tracker = {};
+        CONJURE_REQUIRE_OK(tracker.start(editor.context(), "script.compile", core::json::document::object()));
+        REQUIRE(tracker.waiting());
+        REQUIRE(editor.context().script_compile_pending());
+        editor.context().release_engine_work();
+        REQUIRE(editor_test::pump_until(editor, [&tracker]() { return !tracker.waiting(); }));
+        const std::optional<protocol_response> answer = tracker.take();
+        REQUIRE(answer.has_value());
+        CHECK_FALSE(answer->ok);
+        CHECK(answer->errorCode == protocol_error_code::CANCELLED);
+        REQUIRE(answer->id.root().is_string());
+        CHECK(answer->id.root().as_string().starts_with("ui-script.compile-"));
+        CHECK_FALSE(editor.context().script_compile_pending());
+    }
+#else
+    TEST_CASE("tracked_command - script.compile without the scripting module answers NOT_AVAILABLE at once") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("script.create", core::json::object({{"name", "Compiled"}}));
+        support::tracked_command tracker = {};
+        CONJURE_REQUIRE_OK(tracker.start(editor.context(), "script.compile", core::json::document::object()));
+        CHECK_FALSE(tracker.waiting());
+        const std::optional<protocol_response> answer = tracker.take();
+        REQUIRE(answer.has_value());
+        CHECK_FALSE(answer->ok);
+        CHECK(answer->errorCode == protocol_error_code::NOT_AVAILABLE);
+        CHECK_FALSE(editor.context().script_compile_pending());
+    }
+#endif
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Assets > New script... and Compile scripts, the Script errors dialog (code sweep W5-EDITOR-MENUS-B)
+
+    TEST_CASE("editor_workspace - New script writes the class named in its dialog and keeps a refusal in it") {
+        constexpr const char *SCRIPT_DIALOG = "new_script";
+        constexpr std::string_view HINT =
+          "A C# class name: the script is saved as scripts/<name>.cs in the Game namespace.";
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path scripts = editor.project_directory() / "scripts";
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        const auto template_shown = [&]() {
+            const kit::record_item *field = kit::current()->record().find_id(dialog_item(SCRIPT_DIALOG, "template"));
+            REQUIRE(field != nullptr);
+            CHECK(field->kind == kit::widget_kind::DROPDOWN);
+            return std::string(kit::current()->record().text_of(*field));
+        };
+
+        // The name field has the keyboard as the dialog appears; the template is Behaviour; the hint says where the
+        // script goes.
+        click_menu(editor, workspace, scope, "Assets", "New script...");
+        REQUIRE(popup_open(editor, workspace, scope, SCRIPT_DIALOG));
+        CHECK(ImGui::GetActiveID() == dialog_item(SCRIPT_DIALOG, "##name"));
+        CHECK(template_shown() == "Behaviour");
+        CHECK(find_text(kit::widget_kind::LABEL, HINT) != nullptr);
+
+        // What the command would refuse is a sentence under the field, in the error colour; nothing is written.
+        struct refusal {
+            const char *typed = "";
+            std::string_view sentence = {};
+        };
+        const std::array<refusal, 2> refusals = {{
+            {"   ", "Enter a name for the script."},
+            {"1x", "Use a C# class name: letters, digits and underscores, not starting with a digit."},
+        }};
+        for (const refusal &refused : refusals) {
+            const std::string_view typed = refused.typed;
+            CAPTURE(typed);
+            type_into_dialog(editor, workspace, scope, SCRIPT_DIALOG, "name", refused.typed, true);
+            CHECK(popup_open(editor, workspace, scope, SCRIPT_DIALOG));
+            CHECK(workspace.dialog_problem() == refused.sentence);
+            const kit::record_item *problem = find_text(kit::widget_kind::LABEL, workspace.dialog_problem());
+            REQUIRE(problem != nullptr);
+            CHECK(problem->text == kit::colour_token::ERR);
+            CHECK_FALSE(std::filesystem::exists(scripts / "Game.csproj"));
+        }
+
+        // A name with white space around it is the class it names: Mover.cs from the Behaviour template, in the Game
+        // namespace, with the project file beside it; the dialog closes.
+        type_into_dialog(editor, workspace, scope, SCRIPT_DIALOG, "name", " Mover ", true);
+        CHECK_FALSE(popup_open(editor, workspace, scope, SCRIPT_DIALOG));
+        REQUIRE(std::filesystem::is_regular_file(scripts / "Mover.cs"));
+        CHECK(std::filesystem::is_regular_file(scripts / "Game.csproj"));
+        const std::string mover = editor_test::read_text_file(scripts / "Mover.cs");
+        CHECK(mover.find("namespace Game;") != std::string::npos);
+        CHECK(mover.find("public sealed class Mover : ScriptBehaviour") != std::string::npos);
+        CHECK(mover.find("OnUpdate") != std::string::npos);
+
+        // The same name again: the command's refusal stays in the open dialog, and Cancel closes it.
+        click_menu(editor, workspace, scope, "Assets", "New script...");
+        type_into_dialog(editor, workspace, scope, SCRIPT_DIALOG, "name", "Mover", true);
+        CHECK(popup_open(editor, workspace, scope, SCRIPT_DIALOG));
+        CHECK(workspace.dialog_problem().find("already exists") != std::string::npos);
+        click_dialog_button(editor, workspace, scope, SCRIPT_DIALOG, "cancel");
+        CHECK_FALSE(popup_open(editor, workspace, scope, SCRIPT_DIALOG));
+
+        // The Empty template, chosen in the list under the template field, writes the class without its methods.
+        click_menu(editor, workspace, scope, "Assets", "New script...");
+        REQUIRE(popup_open(editor, workspace, scope, SCRIPT_DIALOG));
+        CHECK(workspace.dialog_problem().empty());
+        ImGui::ActivateItemByID(dialog_item(SCRIPT_DIALOG, "template"));
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        std::vector<const kit::record_item *> rows = list_rows();
+        REQUIRE(rows.size() == 2);
+        CHECK(kit::current()->record().text_of(*rows[0]) == "Behaviour");
+        CHECK(kit::current()->record().text_of(*rows[1]) == "Empty");
+        ImGui::ActivateItemByID(rows[1]->id);
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        CHECK(list_rows().empty());
+        REQUIRE(popup_open(editor, workspace, scope, SCRIPT_DIALOG));
+        CHECK(template_shown() == "Empty");
+        type_into_dialog(editor, workspace, scope, SCRIPT_DIALOG, "name", "Marker", true);
+        CHECK_FALSE(popup_open(editor, workspace, scope, SCRIPT_DIALOG));
+        const std::string marker = editor_test::read_text_file(scripts / "Marker.cs");
+        CHECK(marker.find("public sealed class Marker : ScriptBehaviour") != std::string::npos);
+        CHECK(marker.find("OnUpdate") == std::string::npos);
+
+        // The template is Behaviour again each time the dialog opens.
+        click_menu(editor, workspace, scope, "Assets", "New script...");
+        REQUIRE(popup_open(editor, workspace, scope, SCRIPT_DIALOG));
+        CHECK(template_shown() == "Behaviour");
+        press_escape(editor, workspace, scope);
+        CHECK_FALSE(popup_open(editor, workspace, scope, SCRIPT_DIALOG));
+
+        // Undo takes each script back through the command's inverse, the project file with the last one.
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(scripts / "Marker.cs"));
+        CHECK(std::filesystem::exists(scripts / "Mover.cs"));
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(scripts / "Mover.cs"));
+        CHECK_FALSE(std::filesystem::exists(scripts / "Game.csproj"));
+    }
+
+    TEST_CASE("editor_workspace - New script works while playing, and the script stays after Stop") {
+        // script.create changes the project's files, which play.stop keeps (D21).
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        (void) editor.ok("play.start");
+        draw_frame(editor, workspace, scope);
+        CHECK(menu_item_enabled(editor, workspace, scope, "Assets", "New script..."));
+        click_menu(editor, workspace, scope, "Assets", "New script...");
+        REQUIRE(popup_open(editor, workspace, scope, "new_script"));
+        type_into_dialog(editor, workspace, scope, "new_script", "name", "Runner", true);
+        CHECK(workspace.dialog_problem().empty());
+        CHECK_FALSE(popup_open(editor, workspace, scope, "new_script"));
+        (void) editor.ok("play.stop");
+        CHECK(std::filesystem::is_regular_file(editor.project_directory() / "scripts" / "Runner.cs"));
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("editor_workspace - Compile scripts waits for a script project and for the build that runs [scripting]"
+      * doctest::timeout(60)) {
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        const auto compile_enabled = [&]() {
+            return menu_item_enabled(editor, workspace, scope, "Assets", "Compile scripts");
+        };
+        const auto nothing_started = [&]() {
+            CHECK_FALSE(editor.context().script_compile_pending());
+            CHECK(editor.context().dispatcher().pending_count() == 0);
+            CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
+        };
+
+        // No scripts/Game.csproj yet: disabled, and an activation by its id starts nothing.
+        CHECK_FALSE(compile_enabled());
+        {
+            const testing::log_capture logs;
+            click_menu(editor, workspace, scope, "Assets", "Compile scripts");
+            nothing_started();
+            CHECK(logs.count(core::log_level::WARN) == 0);
+        }
+
+        // script.create writes the project file: enabled.
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        CHECK(compile_enabled());
+
+        // A build that runs (a protocol client's: its task holds the compile token) disables it.
+        std::shared_ptr<void> token = std::make_shared<int>(0);
+        editor.context().set_script_compile_token(token);
+        CHECK_FALSE(compile_enabled());
+        click_menu(editor, workspace, scope, "Assets", "Compile scripts");
+        CHECK(editor.context().dispatcher().pending_count() == 0);
+        token.reset();
+        nothing_started();
+        CHECK(compile_enabled());
+
+        // So does the menu's own request while it waits for its answer, a build or not; a compile the engine
+        // cancelled reports nothing and enables it again.
+        async_reply parked = {};
+        park_script_compile(editor, parked);
+        click_menu(editor, workspace, scope, "Assets", "Compile scripts");
+        REQUIRE(parked.is_valid());
+        REQUIRE_FALSE(editor.context().script_compile_pending());
+        CHECK_FALSE(compile_enabled());
+        parked.fail(protocol_error_code::CANCELLED, "the engine stopped before script.compile ended");
+        pump_answer(editor, workspace, scope);
+        CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
+        CHECK_FALSE(popup_open(editor, workspace, scope, "script_errors"));
+        CHECK(compile_enabled());
+    }
+
+    TEST_CASE("editor_workspace - a build that fails opens Script errors with the compiler's diagnostic [scripting]"
+      * doctest::timeout(60)) {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        const testing::temp_directory tools("editor_workspace_compile_errors");
+        const std::string scripts = scripts_text(editor);
+        editor_test::use_fake_dotnet(editor, tools, std::format(
+          "when build echo-exit 1 {0}/Mover.cs(3,1): error CS1002: ; expected [{0}/Game.csproj]\n",
+          scripts
+        ));
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        CHECK(workspace.script_error_count() == 0);
+        click_menu(editor, workspace, scope, "Assets", "Compile scripts");
+        pump_answer(editor, workspace, scope);
+
+        REQUIRE(popup_open(editor, workspace, scope, "script_errors"));
+        CHECK(workspace.script_error_count() == 1);
+        CHECK(label_contains("The build found 1 error(s) and 0 warning(s)."));
+        // One LOG row: the file relative to scripts/ with its line and column, then the compiler's message, in the
+        // error colour.
+        const std::vector<const kit::record_item *> rows = dialog_log_rows("script_errors");
+        REQUIRE(rows.size() == 1);
+        const std::string_view text = kit::current()->record().text_of(*rows[0]);
+        CAPTURE(text);
+        CHECK(text.find("Mover.cs(3,1)") != std::string_view::npos);
+        CHECK(text.find("; expected") != std::string_view::npos);
+        CHECK(text.find(scripts) == std::string_view::npos);
+        CHECK(rows[0]->text == kit::colours_of(core::log_level::ERR).message);
+        // Close closes it; the count stays until the next compile.
+        click_dialog_button(editor, workspace, scope, "script_errors", "confirm");
+        CHECK_FALSE(popup_open(editor, workspace, scope, "script_errors"));
+        CHECK(workspace.script_error_count() == 1);
+    }
+
+    TEST_CASE("editor_workspace - a build that succeeds reloads the scripts and logs it, with no dialog [scripting]"
+      * doctest::timeout(60)) {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        // What the build writes, there before the fake one runs; the null runtime loads any file. Loaded once first,
+        // so the menu's script.reload is a reload.
+        const std::filesystem::path assembly = editor.project_directory() / "scripts" / "bin" / "Debug" / "Game.dll";
+        std::filesystem::create_directories(assembly.parent_path());
+        {
+            std::ofstream file(assembly, std::ios::binary | std::ios::trunc);
+            REQUIRE(file.is_open());
+            file << "not really an assembly";
+        }
+        const u64 before = editor.ok("script.reload").root()["reloadCount"].as_u64();
+        const testing::temp_directory tools("editor_workspace_compile_success");
+        editor_test::use_fake_dotnet(editor, tools, "when build exit 0\n");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        const testing::log_capture logs;
+        {
+            const editor_test::info_log_scope infoLines = {};
+            click_menu(editor, workspace, scope, "Assets", "Compile scripts");
+            pump_answer(editor, workspace, scope);
+        }
+
+        CHECK_FALSE(popup_open(editor, workspace, scope, "script_errors"));
+        CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
+        CHECK(workspace.script_error_count() == 0);
+        CHECK(logs.contains(core::log_level::INFO, "Scripts compiled: 0 error(s), 0 warning(s) in "));
+        // The menu's reload, then this one.
+        CHECK(editor.ok("script.reload").root()["reloadCount"].as_u64() == before + 2);
+    }
+
+    TEST_CASE("editor_workspace - Compile scripts without a usable .NET SDK says where to get one [scripting]"
+      * doctest::timeout(60)) {
+        // The headless editor's dotnet cannot be started (editor_test::missing_dotnet_executable).
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "Assets", "Compile scripts");
+        pump_answer(editor, workspace, scope);
+        REQUIRE(popup_open(editor, workspace, scope, "message"));
+        CHECK(label_contains(engine::dotnet_sdk_download_page()));
+        CHECK(label_contains(engine::required_dotnet_sdk_version()));
+        CHECK_FALSE(popup_open(editor, workspace, scope, "script_errors"));
+        CHECK(workspace.script_error_count() == 0);
+        press_escape(editor, workspace, scope);
+        CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
+    }
+
+    TEST_CASE("editor_workspace - Script errors lists each diagnostic where it points, ten rows high [scripting]"
+      * doctest::timeout(60)) {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        async_reply parked = {};
+        park_script_compile(editor, parked);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "Assets", "Compile scripts");
+        REQUIRE(parked.is_valid());
+
+        // A file inside scripts/ is shown relative to it; one elsewhere, a tool's name or none as the build gave it.
+        const std::string scripts = scripts_text(editor);
+        const std::string outside = support::utf8_from_path(editor.project_directory().parent_path() / "Other.cs");
+        core::json::document diagnostics = core::json::document::array();
+        diagnostics.push_back(compile_diagnostic(scripts + "/Mover.cs", 3, 1, true, "CS1002", "; expected"));
+        diagnostics.push_back(compile_diagnostic(scripts + "/sub/Timer.cs", 7, 0, false, "CS0168", "unused"));
+        diagnostics.push_back(compile_diagnostic("MSBUILD", 0, 0, true, "MSB1009", "no project"));
+        diagnostics.push_back(compile_diagnostic("", 0, 0, true, "NU1101", "no package"));
+        diagnostics.push_back(compile_diagnostic(outside, 1, 2, true, "CS0246", "no type"));
+        for (u32 line = 1; line <= 7; ++line) {
+            diagnostics.push_back(compile_diagnostic(scripts + "/Filler.cs", line, 1, true, "CS1513", "} expected"));
+        }
+        // A row reads its level, its code (the category column), then its location and message.
+        const std::array<std::string, 5> expected = {
+            "CS1002 Mover.cs(3,1): ; expected",
+            "CS0168 sub/Timer.cs(7): unused",
+            "MSB1009 MSBUILD: no project",
+            "NU1101 no package",
+            "CS0246 " + outside + "(1,2): no type",
+        };
+        core::json::document details = core::json::object({{"diagnostics", diagnostics}});
+        parked.fail(
+          protocol_error_code::COMPILE_FAILED,
+          "dotnet build exited with 1 (11 error(s))",
+          std::move(details)
+        );
+        pump_answer(editor, workspace, scope);
+
+        REQUIRE(popup_open(editor, workspace, scope, "script_errors"));
+        CHECK(workspace.script_error_count() == 11);
+        CHECK(label_contains("The build found 11 error(s) and 1 warning(s)."));
+        const kit::frame_record &record = kit::current()->record();
+        const std::vector<const kit::record_item *> rows = dialog_log_rows("script_errors");
+        // Twelve diagnostics, ten rows high: the rows past the tenth wait below, for the list to scroll to them.
+        CHECK(rows.size() == 10);
+        REQUIRE(rows.size() >= expected.size());
+        for (usize index = 0; index < expected.size(); ++index) {
+            CAPTURE(index);
+            const std::string_view text = record.text_of(*rows[index]);
+            CAPTURE(text);
+            CHECK(text.ends_with(expected[index]));
+        }
+        // Each row in its level's colours: the warning's, the errors'.
+        CHECK(rows[1]->text == kit::colours_of(core::log_level::WARN).message);
+        CHECK(rows[0]->text == kit::colours_of(core::log_level::ERR).message);
+        CHECK(rows[0]->bounds.height() == doctest::Approx(uiKit.kit().tokens().px(kit::metric::LOG_ROW)));
+        click_dialog_button(editor, workspace, scope, "script_errors", "confirm");
+        CHECK_FALSE(popup_open(editor, workspace, scope, "script_errors"));
+
+        // The next Compile scripts starts from no errors.
+        click_menu(editor, workspace, scope, "Assets", "Compile scripts");
+        REQUIRE(parked.is_valid());
+        CHECK(workspace.script_error_count() == 0);
+        parked.fail(protocol_error_code::CANCELLED, "dropped");
+        pump_answer(editor, workspace, scope);
+    }
+
+    TEST_CASE("editor_workspace - what a compile's answer opens waits while another dialog is up [scripting]"
+      * doctest::timeout(60)) {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        const std::filesystem::path other = editor.project_directory() / "downloaded";
+        editor_test::write_project(other, "downloaded");
+        async_reply parked = {};
+        park_script_compile(editor, parked);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "Assets", "Compile scripts");
+        REQUIRE(parked.is_valid());
+
+        // Each answer, given while a dialog is up; dismiss closes that dialog.
+        const auto answer_while_up = [&](const char *blocking, const std::function<void()> &dismiss) {
+            const std::string_view blockingKey = blocking;
+            CAPTURE(blockingKey);
+            REQUIRE(popup_open(editor, workspace, scope, blocking));
+
+            // The dialog the answer opens ("" for none) with a text that dialog shows.
+            const char *opened = "";
+            std::string shown = {};
+            usize errors = 0;
+            SUBCASE("a failed build with a diagnostic") {
+                core::json::document diagnostics = core::json::document::array();
+                diagnostics.push_back(compile_diagnostic("Mover.cs", 3, 1, true, "CS1002", "; expected"));
+                parked.fail(
+                  protocol_error_code::COMPILE_FAILED,
+                  "dotnet build exited with 1 (1 error(s))",
+                  core::json::object({{"diagnostics", diagnostics}})
+                );
+                opened = "script_errors";
+                shown = "The build found 1 error(s) and 0 warning(s).";
+                errors = 1;
+            }
+            SUBCASE("a failed build without a diagnostic") {
+                parked.fail(
+                  protocol_error_code::COMPILE_FAILED,
+                  "dotnet build exited with 1 (0 error(s))",
+                  core::json::object({{"diagnostics", core::json::document::array()}})
+                );
+                opened = "message";
+                shown = "dotnet build exited with 1 (0 error(s))";
+            }
+            SUBCASE("a failed build whose diagnostics are warnings alone") {
+                // The failure is one no diagnostic names: the message says the build failed, the warnings would not.
+                core::json::document diagnostics = core::json::document::array();
+                diagnostics.push_back(compile_diagnostic("Mover.cs", 7, 0, false, "CS0168", "unused"));
+                parked.fail(
+                  protocol_error_code::COMPILE_FAILED,
+                  "dotnet build exited with 1 (0 error(s))",
+                  core::json::object({{"diagnostics", diagnostics}})
+                );
+                opened = "message";
+                shown = "dotnet build exited with 1 (0 error(s))";
+            }
+            SUBCASE("a build that timed out") {
+                parked.fail(protocol_error_code::TIMEOUT, "script.compile timed out after 54 s");
+                opened = "message";
+                shown = "script.compile timed out after 54 s";
+            }
+            SUBCASE("a build that succeeded, whose assembly is not there to reload") {
+                const testing::log_capture logs;
+                {
+                    const editor_test::info_log_scope infoLines = {};
+                    parked.succeed(core::json::object({{"errors", 0}, {"warnings", 2}, {"durationMs", 1500.0}}));
+                    pump_answer(editor, workspace, scope);
+                }
+                // Logged at once; the reload's refusal waits.
+                CHECK(logs.contains(core::log_level::INFO, "Scripts compiled: 0 error(s), 2 warning(s) in 1.5 s"));
+                opened = "message";
+                shown = "run script.compile first";
+            }
+            SUBCASE("a build the engine cancelled") {
+                parked.fail(protocol_error_code::CANCELLED, "the engine stopped before script.compile ended");
+            }
+            const std::string_view openedKey = opened;
+            CAPTURE(openedKey);
+            pump_answer(editor, workspace, scope);
+            CHECK(workspace.script_error_count() == errors);
+            for (int frame = 0; frame < 3; ++frame) {
+                CAPTURE(frame);
+                CHECK(popup_open(editor, workspace, scope, blocking));
+                CHECK_FALSE(popup_open(editor, workspace, scope, "script_errors"));
+                CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
+            }
+            dismiss();
+            draw_frame(editor, workspace, scope);
+            CHECK_FALSE(popup_open(editor, workspace, scope, blocking));
+            if (openedKey.empty()) {
+                CHECK_FALSE(popup_open(editor, workspace, scope, "script_errors"));
+                CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
+                return;
+            }
+            REQUIRE(popup_open(editor, workspace, scope, opened));
+            CHECK(label_contains(shown));
+            press_escape(editor, workspace, scope);
+            CHECK_FALSE(popup_open(editor, workspace, scope, opened));
+        };
+        SUBCASE("New folder") {
+            click_menu(editor, workspace, scope, "Assets", "New folder...");
+            answer_while_up("new_folder", [&]() {
+                click_dialog_button(editor, workspace, scope, "new_folder", "cancel");
+            });
+        }
+        SUBCASE("Save scene as") {
+            workspace.request_save_scene_as(editor.context());
+            answer_while_up("save_scene_as", [&]() {
+                click_dialog_button(editor, workspace, scope, "save_scene_as", "cancel");
+            });
+        }
+        SUBCASE("the trust question") {
+            editor.context().set_trust_prompt_enabled(true);
+            CHECK(editor.fail(
+              "project.open",
+              core::json::object({{"path", other.generic_string()}})
+            ) == protocol_error_code::PROJECT_NOT_TRUSTED);
+            answer_while_up("trust_project", [&]() {
+                CHECK(workspace.answer_trust_prompt(editor.context(), false));
+            });
+        }
+    }
+#else
+    TEST_CASE("editor_workspace - without the scripting module Assets has New script but no Compile scripts") {
+        // script.compile could only answer NOT_AVAILABLE: the item is not drawn, and its id activates nothing.
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        ImGuiWindow *assets = open_menu(editor, workspace, scope, "Assets");
+        const kit::record_item *item = kit::current()->record().find("New script...");
+        REQUIRE(item != nullptr);
+        CHECK_FALSE(item->has(kit::item_state_flags::DISABLED));
+        CHECK(kit::current()->record().find("Compile scripts") == nullptr);
+        {
+            const testing::log_capture logs;
+            ImGui::ActivateItemByID(assets->GetID("Compile scripts"));
+            draw_frame(editor, workspace, scope);
+            draw_frame(editor, workspace, scope);
+            close_menus(editor, workspace, scope);
+            CHECK(editor.context().dispatcher().pending_count() == 0);
+            CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
+            CHECK(logs.count(core::log_level::WARN) == 0);
+        }
+        // New script works as with the module.
+        click_menu(editor, workspace, scope, "Assets", "New script...");
+        REQUIRE(popup_open(editor, workspace, scope, "new_script"));
+        type_into_dialog(editor, workspace, scope, "new_script", "name", "Timer", true);
+        CHECK(workspace.dialog_problem().empty());
+        CHECK(std::filesystem::is_regular_file(editor.project_directory() / "scripts" / "Timer.cs"));
+    }
+#endif
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Entity > Attach script... and Create prefab... (code sweep W5-EDITOR-MENUS-C)
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("editor_workspace - Entity > Attach script... lists the project's scripts and attaches the one chosen, "
+      "which Undo removes [scripting]") {
+        constexpr const char *ATTACH_DIALOG = "attach_script";
+        editor_test::headless_editor editor = {};
+        const std::string target = editor.create_entity("Target");
+        (void) editor.ok("selection.clear");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+
+        // Nothing selected: disabled, and an activation by its id opens nothing.
+        CHECK_FALSE(menu_item_enabled(editor, workspace, scope, "Entity", "Attach script..."));
+        click_menu(editor, workspace, scope, "Entity", "Attach script...");
+        CHECK_FALSE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+
+        // Selected, in a project without a script: the dialog names the entity, says how to make a script, and
+        // Attach is disabled.
+        select_only(editor, target);
+        CHECK(menu_item_enabled(editor, workspace, scope, "Entity", "Attach script..."));
+        click_menu(editor, workspace, scope, "Entity", "Attach script...");
+        REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+        CHECK(find_text(kit::widget_kind::LABEL, "Adds the script to 'Target'.") != nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, "This project has no script yet: Assets > New script makes one.") !=
+          nullptr);
+        CHECK(kit::current()->record().find_id(dialog_item(ATTACH_DIALOG, "script")) == nullptr);
+        CHECK_FALSE(dialog_button_enabled(ATTACH_DIALOG, "confirm"));
+        press_escape(editor, workspace, scope);
+        CHECK_FALSE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+
+        // Two scripts, made Timer first: the list holds both by full name, sorted, the first chosen.
+        (void) editor.ok("script.create", core::json::object({{"name", "Timer"}}));
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        click_menu(editor, workspace, scope, "Entity", "Attach script...");
+        REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+        CHECK(find_text(kit::widget_kind::LABEL, "This project has no script yet: Assets > New script makes one.") ==
+          nullptr);
+        CHECK(dialog_button_enabled(ATTACH_DIALOG, "confirm"));
+        CHECK(dropdown_text(ATTACH_DIALOG, "script") == "Game.Mover");
+        ImGui::ActivateItemByID(dialog_item(ATTACH_DIALOG, "script"));
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        const std::vector<const kit::record_item *> rows = list_rows();
+        REQUIRE(rows.size() == 2);
+        CHECK(kit::current()->record().text_of(*rows[0]) == "Game.Mover");
+        CHECK(kit::current()->record().text_of(*rows[1]) == "Game.Timer");
+        ImGui::ActivateItemByID(rows[1]->id);
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+        CHECK(dropdown_text(ATTACH_DIALOG, "script") == "Game.Timer");
+
+        // Attach: the entity's script component holds Game.Timer (by its name's hash: no build loaded it yet).
+        const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
+        click_dialog_button(editor, workspace, scope, ATTACH_DIALOG, "confirm");
+        CHECK_FALSE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+        CHECK(workspace.dialog_problem().empty());
+        const core::json::document component = editor.ok(
+          "component.get",
+          core::json::object({{"entity", target}, {"path", "script"}})
+        );
+        const core::json::value scripts = component.root()["value"]["scripts"];
+        REQUIRE(scripts.size() == 1);
+        CHECK(scripts[0]["hash"].as_u64() == scripting::script_name_hash("Game.Timer"));
+
+        // Edit > Undo takes it off again through the command's inverse: the scene is as it was.
+        click_menu(editor, workspace, scope, "Edit", "Undo");
+        const editor_test::editor_snapshot after = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(before == after, editor_test::describe_difference(before, after));
+
+        // script.attach is a scene edit allowed while playing: the item stays enabled.
+        (void) editor.ok("play.start");
+        CHECK(menu_item_enabled(editor, workspace, scope, "Entity", "Attach script..."));
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("editor_workspace - Attach script lists the runtime's loaded classes with the project's, each once "
+      "[scripting]") {
+        constexpr const char *ATTACH_DIALOG = "attach_script";
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        // The runtime knows Game.Mover (also a source of the project) and Game.Loaded (no source here).
+        scripting::script_runtime *runtime = editor.context().scripting();
+        REQUIRE(runtime != nullptr);
+        REQUIRE(runtime->host().backend() == scripting::script_backend::NULL_HOST);
+        scripting::null_script_host &host = static_cast<scripting::null_script_host &>(runtime->host());
+        for (const std::string_view fullName : {"Game.Mover", "Game.Loaded"}) {
+            scripting::script_class_info info = {};
+            info.fullName = std::string(fullName);
+            info.hash = scripting::script_name_hash(fullName);
+            host.add_fake_class(std::move(info));
+        }
+        CONJURE_REQUIRE_OK(runtime->load_game_assembly({}));
+        // An entity without a name is named as the Hierarchy names it: by its guid's first group.
+        const core::result<ecs::entity> unnamed = editor.context().scene().create_entity(core::string_id());
+        CONJURE_REQUIRE_OK(unnamed);
+        const std::optional<core::uuid> guid = editor.context().scene().guid_of(unnamed.value());
+        REQUIRE(guid.has_value());
+        select_only(editor, guid->to_string());
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+
+        click_menu(editor, workspace, scope, "Entity", "Attach script...");
+        REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+        const std::string hint = std::format("Adds the script to '{}'.", display::short_guid(guid->to_string()));
+        CAPTURE(hint);
+        CHECK(find_text(kit::widget_kind::LABEL, hint) != nullptr);
+        ImGui::ActivateItemByID(dialog_item(ATTACH_DIALOG, "script"));
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        const std::vector<const kit::record_item *> rows = list_rows();
+        REQUIRE(rows.size() == 2);
+        CHECK(kit::current()->record().text_of(*rows[0]) == "Game.Loaded");
+        CHECK(kit::current()->record().text_of(*rows[1]) == "Game.Mover");
+        press_escape(editor, workspace, scope);
+        press_escape(editor, workspace, scope);
+        CHECK_FALSE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+    }
+
+    TEST_CASE("editor_workspace - Attach script keeps a refusal and a vanished entity in the dialog [scripting]") {
+        constexpr const char *ATTACH_DIALOG = "attach_script";
+        editor_test::headless_editor editor = {};
+        const std::string target = editor.create_entity("Target");
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        // Every script slot of the entity taken: script.attach refuses one more.
+        for (u32 slot = 0; slot < scripting::MAX_SCRIPTS_PER_ENTITY; ++slot) {
+            (void) editor.ok("script.attach", core::json::object({{"entity", target}, {"className", "Game.Other"}}));
+        }
+        select_only(editor, target);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        const auto script_count = [&]() {
+            const core::json::document component = editor.ok(
+              "component.get",
+              core::json::object({{"entity", target}, {"path", "script"}})
+            );
+            return component.root()["value"]["scripts"].size();
+        };
+
+        // The command's refusal stays in the open dialog, and nothing changed.
+        click_menu(editor, workspace, scope, "Entity", "Attach script...");
+        REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+        click_dialog_button(editor, workspace, scope, ATTACH_DIALOG, "confirm");
+        CHECK(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+        CHECK(workspace.dialog_problem().find("could not be attached") != std::string::npos);
+        CHECK(script_count() == scripting::MAX_SCRIPTS_PER_ENTITY);
+
+        // The entity destroyed by a protocol client while the dialog is up: Attach says so, and the dialog stays.
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", target}}));
+        const u64 revision = editor.context().revision();
+        click_dialog_button(editor, workspace, scope, ATTACH_DIALOG, "confirm");
+        CHECK(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+        CHECK(workspace.dialog_problem() == "The entity is gone: select another one.");
+        CHECK(editor.context().revision() == revision);
+        click_dialog_button(editor, workspace, scope, ATTACH_DIALOG, "cancel");
+        CHECK_FALSE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+    }
+
+    TEST_CASE("editor_workspace - Attach script whose script.list is refused shows the refusal, not the no-script "
+      "hint, and Attach stays disabled [scripting]") {
+        constexpr const char *ATTACH_DIALOG = "attach_script";
+        constexpr std::string_view REFUSAL = "cannot read scripts";
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        // A script.list that refuses, in a project that has a script: the list stays empty for the refusal alone.
+        command_registry &registry = editor.context().registry();
+        REQUIRE(registry.remove("script.list"));
+        command_descriptor descriptor = {};
+        descriptor.name = "script.list";
+        descriptor.handler = [](command_invocation &) -> core::result<command_outcome> {
+            return core::make_error(protocol_error_code::IO_ERROR, "cannot read scripts");
+        };
+        CONJURE_REQUIRE_OK(registry.add(std::move(descriptor)));
+        select_only(editor, editor.create_entity("Target"));
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        const u64 revision = editor.context().revision();
+
+        {
+            // The UI client's refusal is logged as any menu command's is.
+            const testing::log_capture logs;
+            click_menu(editor, workspace, scope, "Entity", "Attach script...");
+            CHECK(logs.contains(core::log_level::WARN, "ui: script.list failed: cannot read scripts"));
+        }
+        REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+        CHECK(workspace.dialog_problem() == REFUSAL);
+        const kit::record_item *problem = find_text(kit::widget_kind::LABEL, workspace.dialog_problem());
+        REQUIRE(problem != nullptr);
+        CHECK(problem->text == kit::colour_token::ERR);
+        CHECK(find_text(kit::widget_kind::LABEL, "This project has no script yet: Assets > New script makes one.") ==
+          nullptr);
+        CHECK(kit::current()->record().find_id(dialog_item(ATTACH_DIALOG, "script")) == nullptr);
+        CHECK_FALSE(dialog_button_enabled(ATTACH_DIALOG, "confirm"));
+        // A click on the disabled Attach sends nothing.
+        click_dialog_button(editor, workspace, scope, ATTACH_DIALOG, "confirm");
+        CHECK(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+        CHECK(workspace.dialog_problem() == REFUSAL);
+        CHECK(editor.context().revision() == revision);
+        press_escape(editor, workspace, scope);
+        CHECK_FALSE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+    }
+
+    TEST_CASE("editor_workspace - Attach script by keyboard alone: Enter attaches the class shown, Tab and Shift+Tab "
+      "reach the list and the buttons, Space or Enter use them, and Escape cancels and sends nothing [scripting]") {
+        // The menu item is activated as click_menu does: the main menu bar is not reachable by keys (Alt goes to the
+        // dock tabs' layer, and the kit turns ImGui's Ctrl+Tab window switching off). From there, keys alone.
+        constexpr const char *ATTACH_DIALOG = "attach_script";
+        editor_test::headless_editor editor = {};
+        const std::string target = editor.create_entity("Target");
+        (void) editor.ok("script.create", core::json::object({{"name", "Timer"}}));
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        select_only(editor, target);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        const keyboard_navigation_scope keys = {};
+        draw_frame(editor, workspace, scope);
+        const ImGuiContext &imgui = *ImGui::GetCurrentContext();
+        ImGuiIO &io = ImGui::GetIO();
+        const auto scripts = [&]() {
+            const protocol_response response = editor.send(
+              "component.get",
+              core::json::object({{"entity", target}, {"path", "script"}})
+            );
+            std::vector<u64> hashes = {};
+            if (response.ok) {
+                const core::json::value list = response.result.root()["value"]["scripts"];
+                for (usize index = 0; index < list.size(); ++index) {
+                    hashes.push_back(list[index]["hash"].as_u64());
+                }
+            }
+            return hashes;
+        };
+        const auto shift_tab = [&]() {
+            io.AddKeyEvent(ImGuiMod_Shift, true);
+            press_key(editor, workspace, scope, ImGuiKey_Tab);
+            io.AddKeyEvent(ImGuiMod_Shift, false);
+            draw_frame(editor, workspace, scope);
+        };
+
+        // The class dropdown has the keyboard as the dialog opens, its cursor not shown yet (as after the pointer
+        // chose the menu item): Enter goes to the dialog's default button and attaches the class shown.
+        click_menu(editor, workspace, scope, "Entity", "Attach script...");
+        REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+        CHECK(imgui.NavId == dialog_item(ATTACH_DIALOG, "script"));
+        CHECK(dropdown_text(ATTACH_DIALOG, "script") == "Game.Mover");
+        press_enter(editor, workspace, scope);
+        CHECK_FALSE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+        CHECK(workspace.dialog_problem().empty());
+        CHECK(scripts() == std::vector<u64>{scripting::script_name_hash("Game.Mover")});
+        const u64 revision = editor.context().revision();
+
+        // Escape closes it: nothing sent.
+        click_menu(editor, workspace, scope, "Entity", "Attach script...");
+        REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+        press_escape(editor, workspace, scope);
+        CHECK_FALSE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+        CHECK(editor.context().revision() == revision);
+
+        // The first Tab shows the keyboard's cursor on the dropdown, the next reaches Attach, a third Cancel, which
+        // Space presses: nothing sent.
+        click_menu(editor, workspace, scope, "Entity", "Attach script...");
+        REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+        CHECK_FALSE(imgui.NavCursorVisible);
+        press_key(editor, workspace, scope, ImGuiKey_Tab);
+        CHECK(imgui.NavCursorVisible);
+        CHECK(imgui.NavId == dialog_item(ATTACH_DIALOG, "script"));
+        press_key(editor, workspace, scope, ImGuiKey_Tab);
+        CHECK(imgui.NavId == dialog_item(ATTACH_DIALOG, "confirm"));
+        press_key(editor, workspace, scope, ImGuiKey_Tab);
+        CHECK(imgui.NavId == dialog_item(ATTACH_DIALOG, "cancel"));
+        press_key(editor, workspace, scope, ImGuiKey_Space);
+        CHECK_FALSE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+        CHECK(editor.context().revision() == revision);
+
+        // The cursor shown, the dialog opens with it on the dropdown, whose list Space opens; Escape closes the list
+        // alone, a second Escape the dialog: nothing sent.
+        click_menu(editor, workspace, scope, "Entity", "Attach script...");
+        REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+        CHECK(imgui.NavCursorVisible);
+        CHECK(imgui.NavId == dialog_item(ATTACH_DIALOG, "script"));
+        press_key(editor, workspace, scope, ImGuiKey_Space);
+        // The list opens as the key goes up, and is drawn from the frame after.
+        draw_frame(editor, workspace, scope);
+        CHECK(list_rows().size() == 2);
+        press_escape(editor, workspace, scope);
+        CHECK(list_rows().empty());
+        CHECK(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+        press_escape(editor, workspace, scope);
+        CHECK_FALSE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+        CHECK(editor.context().revision() == revision);
+
+        // Tab to Attach and Shift+Tab back: Enter on the dropdown opens its list, Down and Enter choose the second
+        // class, Tab reaches Attach, and Space presses it.
+        click_menu(editor, workspace, scope, "Entity", "Attach script...");
+        REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+        press_key(editor, workspace, scope, ImGuiKey_Tab);
+        shift_tab();
+        CHECK(imgui.NavId == dialog_item(ATTACH_DIALOG, "script"));
+        press_enter(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        CHECK(list_rows().size() == 2);
+        press_key(editor, workspace, scope, ImGuiKey_DownArrow);
+        press_enter(editor, workspace, scope);
+        REQUIRE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+        CHECK(dropdown_text(ATTACH_DIALOG, "script") == "Game.Timer");
+        CHECK(editor.context().revision() == revision);
+        press_key(editor, workspace, scope, ImGuiKey_Tab);
+        CHECK(imgui.NavId == dialog_item(ATTACH_DIALOG, "confirm"));
+        press_key(editor, workspace, scope, ImGuiKey_Space);
+        CHECK_FALSE(popup_open(editor, workspace, scope, ATTACH_DIALOG));
+        CHECK(workspace.dialog_problem().empty());
+        const std::vector<u64> both = {
+            scripting::script_name_hash("Game.Mover"),
+            scripting::script_name_hash("Game.Timer"),
+        };
+        CHECK(scripts() == both);
+    }
+
+    TEST_CASE("editor_workspace - Attach script waits for a scripting runtime [scripting]") {
+        // A build with the module whose editor started no runtime: script.attach could only answer NOT_AVAILABLE.
+        editor_test::headless_editor_options options = {};
+        options.scripting = false;
+        editor_test::headless_editor editor(options);
+        REQUIRE(editor.context().scripting() == nullptr);
+        select_only(editor, editor.create_entity("Target"));
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        CHECK_FALSE(menu_item_enabled(editor, workspace, scope, "Entity", "Attach script..."));
+        CHECK(menu_item_enabled(editor, workspace, scope, "Entity", "Create prefab..."));
+    }
+#else
+    TEST_CASE("editor_workspace - without the scripting module Entity has Create prefab but no Attach script") {
+        // script.attach could only answer NOT_AVAILABLE: the item is not drawn, and its id activates nothing.
+        editor_test::headless_editor editor = {};
+        select_only(editor, editor.create_entity("Target"));
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        ImGuiWindow *entity = open_menu(editor, workspace, scope, "Entity");
+        CHECK(kit::current()->record().find("Attach script...") == nullptr);
+        const kit::record_item *item = kit::current()->record().find("Create prefab...");
+        REQUIRE(item != nullptr);
+        CHECK_FALSE(item->has(kit::item_state_flags::DISABLED));
+        {
+            const testing::log_capture logs;
+            ImGui::ActivateItemByID(entity->GetID("Attach script..."));
+            draw_frame(editor, workspace, scope);
+            draw_frame(editor, workspace, scope);
+            close_menus(editor, workspace, scope);
+            CHECK_FALSE(popup_open(editor, workspace, scope, "attach_script"));
+            CHECK(logs.count(core::log_level::WARN) == 0);
+        }
+        // Create prefab opens as with the module.
+        click_menu(editor, workspace, scope, "Entity", "Create prefab...");
+        CHECK(popup_open(editor, workspace, scope, "create_prefab"));
+    }
+#endif
+
+    TEST_CASE("editor_workspace - Entity > Create prefab... saves the selection as a prefab, keeps a refusal in the "
+      "dialog, and Undo removes it") {
+        constexpr const char *PREFAB_DIALOG = "create_prefab";
+        editor_test::headless_editor editor = {};
+        const std::string crate = editor.create_entity("Crate");
+        const std::string barrel = editor.create_entity("Barrel");
+        const std::filesystem::path prefabs = editor.project_directory() / "assets" / "prefabs";
+        select_only(editor, crate);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+
+        // The path field has the keyboard as the dialog appears (its pre-filled text: the next case).
+        click_menu(editor, workspace, scope, "Entity", "Create prefab...");
+        REQUIRE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
+        CHECK(ImGui::GetActiveID() == dialog_item(PREFAB_DIALOG, "##path"));
+        CHECK(find_text(kit::widget_kind::LABEL, "A path under assets://, saved as a .prefab.json file.") != nullptr);
+
+        // An empty path, and one that leaves its mount: a sentence under the field, and nothing written.
+        struct refusal {
+            const char *typed = "";
+            std::string_view sentence = {};
+        };
+        const std::array<refusal, 2> refusals = {{
+            {"   ", "Enter a path under assets://."},
+            {"../x", "must stay inside its mount"},
+        }};
+        for (const refusal &refused : refusals) {
+            const std::string_view typed = refused.typed;
+            CAPTURE(typed);
+            type_into_dialog(editor, workspace, scope, PREFAB_DIALOG, "path", refused.typed, true);
+            CHECK(popup_open(editor, workspace, scope, PREFAB_DIALOG));
+            CHECK(workspace.dialog_problem().find(refused.sentence) != std::string::npos);
+            CHECK(editor.context().dispatcher().pending_count() == 0);
+            CHECK(prefab_file_count(editor) == 0);
+        }
+
+        // A path that works: the request waits for the new prefab to load, and Create and the menu item with it.
+        type_into_dialog(editor, workspace, scope, PREFAB_DIALOG, "path", "prefabs/Crate", true);
+        REQUIRE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
+        CHECK(workspace.dialog_problem().empty());
+        CHECK(editor.context().dispatcher().pending_count() == 1);
+        CHECK_FALSE(dialog_button_enabled(PREFAB_DIALOG, "confirm"));
+        CHECK(dialog_button_enabled(PREFAB_DIALOG, "cancel"));
+        // Its answer closes the dialog: the file is there and the entity is its first instance.
+        pump_answer(editor, workspace, scope);
+        CHECK_FALSE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
+        CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
+        CHECK(std::filesystem::is_regular_file(prefabs / "Crate.prefab.json"));
+        CHECK(is_prefab_instance(editor, crate));
+
+        // The same path for another entity: the command's refusal stays in the dialog, and Cancel closes it.
+        select_only(editor, barrel);
+        CHECK(menu_item_enabled(editor, workspace, scope, "Entity", "Create prefab..."));
+        click_menu(editor, workspace, scope, "Entity", "Create prefab...");
+        REQUIRE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
+        type_into_dialog(editor, workspace, scope, PREFAB_DIALOG, "path", "prefabs/Crate", true);
+        CHECK(popup_open(editor, workspace, scope, PREFAB_DIALOG));
+        CHECK(workspace.dialog_problem().find("already exists") != std::string::npos);
+        CHECK(dialog_button_enabled(PREFAB_DIALOG, "confirm"));
+        CHECK_FALSE(is_prefab_instance(editor, barrel));
+        click_dialog_button(editor, workspace, scope, PREFAB_DIALOG, "cancel");
+        CHECK_FALSE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
+
+        // Undo deletes the file and unpacks the instance through the command's inverse.
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(prefabs / "Crate.prefab.json"));
+        CHECK_FALSE(is_prefab_instance(editor, crate));
+
+        // The entity destroyed by a protocol client while the dialog is up: Create says so, and the dialog stays.
+        click_menu(editor, workspace, scope, "Entity", "Create prefab...");
+        REQUIRE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", barrel}}));
+        type_into_dialog(editor, workspace, scope, PREFAB_DIALOG, "path", "prefabs/Gone", true);
+        CHECK(popup_open(editor, workspace, scope, PREFAB_DIALOG));
+        CHECK(workspace.dialog_problem() == "The entity is gone: select another one.");
+        CHECK(editor.context().dispatcher().pending_count() == 0);
+        CHECK(prefab_file_count(editor) == 0);
+        press_escape(editor, workspace, scope);
+        CHECK_FALSE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
+    }
+
+    TEST_CASE("editor_workspace - Create prefab by keyboard alone: Escape cancels and sends nothing, Tab reaches "
+      "Create and Cancel, which Space presses, and Enter in the path field creates") {
+        // The menu item is activated as click_menu does: the main menu bar is not reachable by keys (Alt goes to the
+        // dock tabs' layer, and the kit turns ImGui's Ctrl+Tab window switching off). From there, keys alone.
+        constexpr const char *PREFAB_DIALOG = "create_prefab";
+        editor_test::headless_editor editor = {};
+        const std::string crate = editor.create_entity("Crate");
+        const std::string barrel = editor.create_entity("Barrel");
+        const std::filesystem::path prefabs = editor.project_directory() / "assets" / "prefabs";
+        select_only(editor, crate);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        const keyboard_navigation_scope keys = {};
+        draw_frame(editor, workspace, scope);
+        const ImGuiContext &imgui = *ImGui::GetCurrentContext();
+
+        // The path field has the keyboard as the dialog opens; Escape, with nothing typed, closes it: nothing sent.
+        click_menu(editor, workspace, scope, "Entity", "Create prefab...");
+        REQUIRE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
+        CHECK(ImGui::GetActiveID() == dialog_item(PREFAB_DIALOG, "##path"));
+        press_escape(editor, workspace, scope);
+        CHECK_FALSE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
+        CHECK(editor.context().dispatcher().pending_count() == 0);
+        CHECK(prefab_file_count(editor) == 0);
+
+        // Tab leaves the field for Create, a second Tab reaches Cancel, which Space presses: nothing sent.
+        click_menu(editor, workspace, scope, "Entity", "Create prefab...");
+        REQUIRE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
+        press_key(editor, workspace, scope, ImGuiKey_Tab);
+        CHECK(imgui.NavId == dialog_item(PREFAB_DIALOG, "confirm"));
+        press_key(editor, workspace, scope, ImGuiKey_Tab);
+        CHECK(imgui.NavId == dialog_item(PREFAB_DIALOG, "cancel"));
+        press_key(editor, workspace, scope, ImGuiKey_Space);
+        CHECK_FALSE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
+        CHECK(editor.context().dispatcher().pending_count() == 0);
+        CHECK(prefab_file_count(editor) == 0);
+        CHECK_FALSE(is_prefab_instance(editor, crate));
+
+        // Tab to Create and Space: the prefab at the pre-filled path, once its answer came.
+        click_menu(editor, workspace, scope, "Entity", "Create prefab...");
+        REQUIRE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
+        press_key(editor, workspace, scope, ImGuiKey_Tab);
+        CHECK(imgui.NavId == dialog_item(PREFAB_DIALOG, "confirm"));
+        press_key(editor, workspace, scope, ImGuiKey_Space);
+        pump_answer(editor, workspace, scope);
+        CHECK(workspace.dialog_problem().empty());
+        CHECK_FALSE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
+        CHECK(std::filesystem::is_regular_file(prefabs / "Crate.prefab.json"));
+        CHECK(is_prefab_instance(editor, crate));
+
+        // Enter in the path field, which has the keyboard, creates the next one.
+        select_only(editor, barrel);
+        click_menu(editor, workspace, scope, "Entity", "Create prefab...");
+        REQUIRE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
+        press_enter(editor, workspace, scope);
+        pump_answer(editor, workspace, scope);
+        CHECK(workspace.dialog_problem().empty());
+        CHECK_FALSE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
+        CHECK(std::filesystem::is_regular_file(prefabs / "Barrel.prefab.json"));
+        CHECK(is_prefab_instance(editor, barrel));
+        CHECK(prefab_file_count(editor) == 2);
+    }
+
+    TEST_CASE("editor_workspace - Create prefab pre-fills prefabs/ and the entity's name as a file name") {
+        editor_test::headless_editor editor = {};
+        std::string name = {};
+        std::string expected = {};
+        SUBCASE("a plain name") {
+            name = "Crate";
+            expected = "prefabs/Crate";
+        }
+        SUBCASE("a name with spaces, a letter beyond ASCII and punctuation") {
+            name = "Big crate \xC3\xA9#1.v2";
+            expected = "prefabs/Big crate __1_v2";
+        }
+        SUBCASE("a name of spaces alone") {
+            name = "   ";
+            expected = "prefabs/prefab";
+        }
+        SUBCASE("an entity without a name") {
+            expected = "prefabs/prefab";
+        }
+        CAPTURE(name);
+        std::string guid = {};
+        if (name.empty()) {
+            const core::result<ecs::entity> unnamed = editor.context().scene().create_entity(core::string_id());
+            CONJURE_REQUIRE_OK(unnamed);
+            const std::optional<core::uuid> found = editor.context().scene().guid_of(unnamed.value());
+            REQUIRE(found.has_value());
+            guid = found->to_string();
+        } else {
+            guid = editor.create_entity(name);
+        }
+        select_only(editor, guid);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "Entity", "Create prefab...");
+        REQUIRE(popup_open(editor, workspace, scope, "create_prefab"));
+        // Enter in the field, which has the keyboard, creates the prefab at the pre-filled path as it stands.
+        press_enter(editor, workspace, scope);
+        pump_answer(editor, workspace, scope);
+        CHECK(workspace.dialog_problem().empty());
+        CHECK_FALSE(popup_open(editor, workspace, scope, "create_prefab"));
+        CHECK(prefab_file_count(editor) == 1);
+        CHECK(std::filesystem::is_regular_file(editor.project_directory() / "assets" / (expected + ".prefab.json")));
+        CHECK(is_prefab_instance(editor, guid));
+    }
+
+    TEST_CASE("editor_workspace - Create prefab's late answer: a refusal stays in the dialog while it is up, and after "
+      "Cancel a success stays quiet and a refusal is a message once no dialog is up") {
+        constexpr const char *PREFAB_DIALOG = "create_prefab";
+        editor_test::headless_editor editor = {};
+        const std::string crate = editor.create_entity("Crate");
+        const std::filesystem::path file = editor.project_directory() / "assets" / "prefabs" / "Crate.prefab.json";
+        select_only(editor, crate);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "Entity", "Create prefab...");
+        type_into_dialog(editor, workspace, scope, PREFAB_DIALOG, "path", "prefabs/Crate", true);
+        REQUIRE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
+        REQUIRE(editor.context().dispatcher().pending_count() == 1);
+
+        SUBCASE("a refusal while the dialog is up stays in it") {
+            // A child added while the prefab loads: the subtree changed, and the command removes its file.
+            (void) editor.create_entity("Added", crate);
+            pump_answer(editor, workspace, scope);
+            CHECK(popup_open(editor, workspace, scope, PREFAB_DIALOG));
+            CHECK(workspace.dialog_problem().find("nothing was changed") != std::string::npos);
+            CHECK(dialog_button_enabled(PREFAB_DIALOG, "confirm"));
+            CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
+            CHECK_FALSE(std::filesystem::exists(file));
+        }
+        SUBCASE("a success after Cancel is an ordinary edit, with nothing shown") {
+            // Cancel closes the dialog at once; the request goes on, and the menu item waits for it.
+            click_dialog_button(editor, workspace, scope, PREFAB_DIALOG, "cancel");
+            CHECK_FALSE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
+            CHECK_FALSE(menu_item_enabled(editor, workspace, scope, "Entity", "Create prefab..."));
+            pump_answer(editor, workspace, scope);
+            CHECK_FALSE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
+            CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
+            CHECK(std::filesystem::is_regular_file(file));
+            CHECK(is_prefab_instance(editor, crate));
+            CHECK(menu_item_enabled(editor, workspace, scope, "Entity", "Create prefab..."));
+        }
+        SUBCASE("a refusal after Cancel is a message, held while another dialog is up") {
+            press_escape(editor, workspace, scope);
+            CHECK_FALSE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
+            click_menu(editor, workspace, scope, "Assets", "New folder...");
+            REQUIRE(popup_open(editor, workspace, scope, "new_folder"));
+            (void) editor.create_entity("Added", crate);
+            pump_answer(editor, workspace, scope);
+            for (int frame = 0; frame < 3; ++frame) {
+                CAPTURE(frame);
+                CHECK(popup_open(editor, workspace, scope, "new_folder"));
+                CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
+            }
+            click_dialog_button(editor, workspace, scope, "new_folder", "cancel");
+            REQUIRE(popup_open(editor, workspace, scope, "message"));
+            CHECK(label_contains("nothing was changed"));
+            CHECK_FALSE(std::filesystem::exists(file));
+            press_escape(editor, workspace, scope);
+            CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
+        }
+        SUBCASE("a request the engine cancelled after Cancel shows nothing") {
+            press_escape(editor, workspace, scope);
+            CHECK_FALSE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
+            editor.context().release_engine_work();
+            pump_answer(editor, workspace, scope);
+            CHECK_FALSE(popup_open(editor, workspace, scope, "message"));
+            CHECK_FALSE(popup_open(editor, workspace, scope, PREFAB_DIALOG));
+        }
+    }
+
+    TEST_CASE("editor_workspace - Create prefab is disabled without a selection and while playing, and its id then "
+      "writes nothing") {
+        editor_test::headless_editor editor = {};
+        const std::string crate = editor.create_entity("Crate");
+        (void) editor.ok("selection.clear");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        SUBCASE("nothing selected") {
+        }
+        SUBCASE("playing") {
+            // prefab.create is an editing-state command: play.stop would drop the instance and keep the file.
+            select_only(editor, crate);
+            (void) editor.ok("play.start");
+        }
+        CHECK_FALSE(menu_item_enabled(editor, workspace, scope, "Entity", "Create prefab..."));
+        {
+            const testing::log_capture logs;
+            click_menu(editor, workspace, scope, "Entity", "Create prefab...");
+            CHECK_FALSE(popup_open(editor, workspace, scope, "create_prefab"));
+            CHECK(editor.context().dispatcher().pending_count() == 0);
+            CHECK(logs.count(core::log_level::WARN) == 0);
+        }
+        CHECK(prefab_file_count(editor) == 0);
+        if (!editor.context().play().is_editing()) {
+            (void) editor.ok("play.stop");
+        }
     }
 
     /*===========================================================================*/

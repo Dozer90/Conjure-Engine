@@ -47,10 +47,13 @@ class CONJURE_API editor_workspace
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>private</td><td><code class="signature">m<wbr>Compile<wbr>Request</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-workspace.html">support::<wbr>tracked_<wbr>command</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Default<wbr>Layout<wbr>Pending</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Default<wbr>Layouts<wbr>Built</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Default<wbr>Tabs<wbr>Frames</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDialog</code></td><td><code class="signature"><a href="../editor-workspace.html#symbol-ui-editor-workspace-dialog-kind">dialog_kind</a></code></td><td><code class="signature">dialog_<wbr>kind::<wbr>NONE</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Dialog<wbr>Entity</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Dialog<wbr>Entity<wbr>Name</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDialogField</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Dialog<wbr>Open<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Dialog<wbr>Problem</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
@@ -72,6 +75,8 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">m<wbr>Panels<wbr>To<wbr>Hide</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPanelToShow</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPending</code></td><td><code class="signature"><a href="ui-editor-workspace-pending-action.html">pending_action</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Prefab<wbr>Message<wbr>Waiting</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Prefab<wbr>Request</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-workspace.html">support::<wbr>tracked_<wbr>command</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSaveAsError</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Save<wbr>As<wbr>Open<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSaveAsPath</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
@@ -80,6 +85,12 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">m<wbr>Saved<wbr>Open<wbr>States</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>pair&lt;<wbr>std::<wbr>string,<wbr> <span class="k">bool</span>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSceneChoice</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSceneList</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Choice</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Classes</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Diagnostics</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="ui-editor-workspace-script-diagnostic.html">script_<wbr>diagnostic</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Errors<wbr>Waiting</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Message<wbr>Waiting</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Template</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Settings<wbr>Context</code></td><td><code class="signature"><span class="k">void</span> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Settings<wbr>Hook</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mShownDialog</code></td><td><code class="signature"><a href="../editor-workspace.html#symbol-ui-editor-workspace-dialog-kind">dialog_kind</a></code></td><td><code class="signature">dialog_<wbr>kind::<wbr>NONE</code></td><td></td></tr>
@@ -188,7 +199,7 @@ class CONJURE_API editor_workspace
 
 <div class="function-declaration" id="function-menu-requests-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> std::vector&lt;<a href="ui-menu-request.html">menu_request</a>&gt; menu_requests();</code></pre></div>
 
-<p>Every request the menus fire with fixed arguments, as the menus send them (the items that build their arguments at click time, such as Delete or Open scene, are not listed). Tests validate them against the command registry&#x27;s schemas.</p>
+<p>Every request the menus fire with fixed arguments, as the menus send them (the items that build their arguments at click time, such as Delete, Open scene, Attach script or Create prefab, are not listed, nor is Compile scripts, whose <code>script.compile</code> goes through a tracked request and is followed by <code>script.reload</code> once the build succeeded). Tests validate them against the command registry&#x27;s schemas.</p>
 
 #### `open_panel` {#function-open-panel}
 
@@ -320,6 +331,12 @@ class CONJURE_API editor_workspace
 
 <p>Saves the scene through <code>scene.save_as</code> (the path is relative to assets:// unless it names a scheme; .<code>scene.json</code> is added). True on success, which also closes the dialog and carries out an action the unsaved-changes prompt held for this save; on failure the error text is kept for the dialog (<code><a href="#function-save-as-error-1">save_as_error</a>()</code>) and <code>false</code> is returned.</p>
 
+#### `script_error_count` {#function-script-error-count}
+
+<div class="function-declaration" id="function-script-error-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-usize">usize</a> script_error_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The errors of the last Compile scripts whose build failed with an error among its diagnostics, the ones the Script errors dialog lists beside its warnings: 0 before any such build, and again from the next Compile scripts on (a build that fails without a diagnostic, or with warnings alone, is a message instead).</p>
+
 #### `set_layout_file` {#function-set-layout-file}
 
 <div class="function-declaration" id="function-set-layout-file-1"><pre><code><span class="k">void</span> set_layout_file(
@@ -399,6 +416,19 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-draw-assets-menu-1"><pre><code><span class="k">void</span> draw_assets_menu(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
+#### `draw_attach_script_dialog` {#function-draw-attach-script-dialog}
+
+<div class="function-declaration" id="function-draw-attach-script-dialog-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> draw_attach_script_dialog(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../kit/popups/kit-modal-dialog.html">kit::modal_dialog</a> &amp;dialog);</code></pre></div>
+
+#### `draw_create_prefab_dialog` {#function-draw-create-prefab-dialog}
+
+<div class="function-declaration" id="function-draw-create-prefab-dialog-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> draw_create_prefab_dialog(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../kit/popups/kit-modal-dialog.html">kit::modal_dialog</a> &amp;dialog,
+    <span class="k">bool</span> appearing);</code></pre></div>
+
 #### `draw_dialog_body` {#function-draw-dialog-body}
 
 <div class="function-declaration" id="function-draw-dialog-body-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> draw_dialog_body(
@@ -420,6 +450,11 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-draw-entity-menu-1"><pre><code><span class="k">void</span> draw_entity_menu(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
+#### `draw_entity_script_items` {#function-draw-entity-script-items}
+
+<div class="function-declaration" id="function-draw-entity-script-items-1"><pre><code><span class="k">void</span> draw_entity_script_items(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
 #### `draw_file_menu` {#function-draw-file-menu}
 
 <div class="function-declaration" id="function-draw-file-menu-1"><pre><code><span class="k">void</span> draw_file_menu(
@@ -435,6 +470,13 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-draw-menu-bar-1"><pre><code><span class="k">void</span> draw_menu_bar(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
+#### `draw_new_script_dialog` {#function-draw-new-script-dialog}
+
+<div class="function-declaration" id="function-draw-new-script-dialog-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> draw_new_script_dialog(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../kit/popups/kit-modal-dialog.html">kit::modal_dialog</a> &amp;dialog,
+    <span class="k">bool</span> appearing);</code></pre></div>
+
 #### `draw_panel` {#function-draw-panel}
 
 <div class="function-declaration" id="function-draw-panel-1"><pre><code><span class="k">void</span> draw_panel(
@@ -449,6 +491,16 @@ class CONJURE_API editor_workspace
 #### `draw_save_as_modal` {#function-draw-save-as-modal}
 
 <div class="function-declaration" id="function-draw-save-as-modal-1"><pre><code><span class="k">void</span> draw_save_as_modal(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `draw_script_errors_dialog` {#function-draw-script-errors-dialog}
+
+<div class="function-declaration" id="function-draw-script-errors-dialog-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> draw_script_errors_dialog(
+    <a href="../../kit/popups/kit-modal-dialog.html">kit::modal_dialog</a> &amp;dialog);</code></pre></div>
+
+#### `draw_script_items` {#function-draw-script-items}
+
+<div class="function-declaration" id="function-draw-script-items-1"><pre><code><span class="k">void</span> draw_script_items(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
 #### `draw_tab_menu` {#function-draw-tab-menu}
@@ -522,6 +574,17 @@ class CONJURE_API editor_workspace
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">const</span> <a href="ui-editor-workspace-pending-action.html">pending_action</a> &amp;action);</code></pre></div>
 
+#### `poll_script_requests` {#function-poll-script-requests}
+
+<div class="function-declaration" id="function-poll-script-requests-1"><pre><code><span class="k">void</span> poll_script_requests(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `prepare_entity_dialog` {#function-prepare-entity-dialog}
+
+<div class="function-declaration" id="function-prepare-entity-dialog-1"><pre><code><span class="k">void</span> prepare_entity_dialog(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../editor-workspace.html#symbol-ui-editor-workspace-dialog-kind">dialog_kind</a> kind);</code></pre></div>
+
 #### `release_settings_handler` {#function-release-settings-handler}
 
 <div class="function-declaration" id="function-release-settings-handler-1"><pre><code><span class="k">void</span> release_settings_handler() <span class="k">noexcept</span>;</code></pre></div>
@@ -568,9 +631,25 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-show-message-1"><pre><code><span class="k">void</span> show_message(
     std::string message);</code></pre></div>
 
+#### `start_script_compile` {#function-start-script-compile}
+
+<div class="function-declaration" id="function-start-script-compile-1"><pre><code><span class="k">void</span> start_script_compile(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
 #### `submit_dockspace` {#function-submit-dockspace}
 
 <div class="function-declaration" id="function-submit-dockspace-1"><pre><code><span class="k">void</span> submit_dockspace() <span class="k">const</span>;</code></pre></div>
+
+#### `take_compile_answer` {#function-take-compile-answer}
+
+<div class="function-declaration" id="function-take-compile-answer-1"><pre><code><span class="k">void</span> take_compile_answer(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../protocol/protocol-message/protocol-response.html">protocol_response</a> &amp;answer);</code></pre></div>
+
+#### `take_prefab_answer` {#function-take-prefab-answer}
+
+<div class="function-declaration" id="function-take-prefab-answer-1"><pre><code><span class="k">void</span> take_prefab_answer(
+    <span class="k">const</span> <a href="../../protocol/protocol-message/protocol-response.html">protocol_response</a> &amp;answer);</code></pre></div>
 
 #### `track_open_states` {#function-track-open-states}
 

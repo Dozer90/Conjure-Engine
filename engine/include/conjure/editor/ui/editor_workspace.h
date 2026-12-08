@@ -2,6 +2,8 @@
 
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_module_consumer.h"
+#include "conjure/editor/kit/popups.h"
+#include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/ui/editor_panel.h"
 #include "conjure/editor/ui/gizmo_controller.h"
 #include "conjure/editor/ui/panels/toolbar_panel.h"
@@ -58,8 +60,24 @@
 // The project trust question (decision D27: "Do you trust the authors of this project?") is a kit dialog shown while
 // the context's trust_prompt() names a project, over the start screen or the panels; it closes when the person
 // answers it or when somebody else does (a protocol client trusts the project, or it is opened).
+//
+// Assets > New script... and Assets > Compile scripts (code sweep W5-EDITOR-MENUS-B) send script.create, and
+// script.compile followed by script.reload, from the UI client; the compile's answer arrives frames later through a
+// support::tracked_command (editor/ui/ui_common.h, private), which this header only names. A build that failed with
+// an error among its diagnostics opens the Script errors dialog with them; any other refusal is a message, except a
+// compile the engine cancelled as it went away (a project switch, the editor closing), which shows nothing.
+//
+// Entity > Attach script... and Entity > Create prefab... (code sweep W5-EDITOR-MENUS-C) act on the primary selection
+// alone. Attach script (a build with the scripting module) lists the classes script.list names and sends
+// script.attach; Create prefab sends prefab.create, whose answer arrives through a second tracked request once the
+// new prefab loaded: a refusal stays in the dialog while it is up, and is a message once it was cancelled (unless the
+// engine cancelled the request as it went away).
 
 namespace conjure::editor::ui {
+
+    namespace support {
+        class tracked_command;
+    }
 
     /// <summary>
     /// A command the menu bar fires with a fixed argument set.
@@ -139,9 +157,25 @@ namespace conjure::editor::ui {
                 IMPORT_ASSET,
                 CREATE_FOLDER,
                 CREATE_MATERIAL,
+                NEW_SCRIPT,
+                SCRIPT_ERRORS,
+                ATTACH_SCRIPT,
+                CREATE_PREFAB,
                 UNSAVED_CHANGES,
                 ABOUT,
                 MESSAGE
+            };
+
+            /// <summary>
+            /// One diagnostic of the build Compile scripts ran and that failed (script.compile's COMPILE_FAILED), as
+            /// the Script errors dialog lists it.
+            /// </summary>
+            struct script_diagnostic {
+                std::string code = "";                  // "CS1002"
+                std::string location = "";              // "<file>(<line>,<column>)", the file relative to
+                                                        // <project>/scripts when inside it; "" when none is named
+                std::string message = "";
+                bool isError = false;                   // the severity: an error, or else a warning
             };
 
             panel_registry mPanels = {};
@@ -158,6 +192,17 @@ namespace conjure::editor::ui {
             pending_action mPending = {};
             std::vector<std::string> mSceneList = {};   // project.list_scenes, read when Open scene opens
             std::vector<std::string> mPanelsToHide = {};    // the Window menu's hides, done once the panels drew
+            // Compile scripts' script.compile, whose answer arrives frames later; made by the first Compile scripts.
+            // Braces, not '= nullptr': GCC needs tracked_command complete for the copy-initialised form.
+            std::unique_ptr<support::tracked_command> mCompileRequest{};
+            std::vector<script_diagnostic> mScriptDiagnostics = {};    // the last failed compile's, for Script errors
+            std::string mScriptMessageWaiting = "";     // a compile's message held while another dialog is up
+            // Create prefab's prefab.create, answered once the new prefab loaded; made by the first Create.
+            std::unique_ptr<support::tracked_command> mPrefabRequest{};
+            std::string mPrefabMessageWaiting = "";     // a refusal that came after the dialog closed, held likewise
+            std::vector<std::string> mScriptClasses = {};   // Attach script's list, read from script.list as it opens
+            std::string mDialogEntity = "";             // Attach script's and Create prefab's entity: its guid
+            std::string mDialogEntityName = "";         // and its name as the dialog opened ("" for an unnamed one)
             std::string mLayoutFile = "";
             std::string mSavedLayout = "";              // the layout text last read from or written to the file
             std::string mSaveAsPath = "";
@@ -178,6 +223,8 @@ namespace conjure::editor::ui {
             u32 mDefaultLayoutsBuilt = 0;
             u32 mDefaultTabsFrames = 0;                 // frames left to bring the default layout's front tabs forward
             usize mSceneChoice = 0;
+            usize mScriptTemplate = 0;                  // New script's template: 0 Behaviour, 1 Empty
+            usize mScriptChoice = 0;                    // the class chosen in Attach script's list
             dialog_kind mDialog = dialog_kind::NONE;    // the dialog that is up or asked for
             dialog_kind mShownDialog = dialog_kind::NONE;   // the dialog whose popup was drawn last
             bool mDialogOpenRequested = false;          // open mDialog's popup on the next draw
@@ -188,6 +235,7 @@ namespace conjure::editor::ui {
             bool mModulePanelsChanged = false;          // a module came, went or was reloaded since the last sync
             bool mSaveAsPending = false;                // the Save scene as dialog is requested or open
             bool mSaveAsOpenRequested = false;          // open the dialog's popup on the next draw
+            bool mScriptErrorsWaiting = false;          // Script errors is due once no other dialog is up
 
             friend struct workspace_settings_bridge;
 
@@ -367,8 +415,10 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// Every request the menus fire with fixed arguments, as the menus send them (the items that build their
-            /// arguments at click time, such as Delete or Open scene, are not listed). Tests validate them against the
-            /// command registry's schemas.
+            /// arguments at click time, such as Delete, Open scene, Attach script or Create prefab, are not listed, nor
+            /// is Compile scripts, whose script.compile goes through a tracked request and is followed by script.reload
+            /// once the build succeeded).
+            /// Tests validate them against the command registry's schemas.
             /// </summary>
             [[nodiscard]] static std::vector<menu_request> menu_requests();
 
@@ -494,6 +544,17 @@ namespace conjure::editor::ui {
             }
 
             /*---------------------------------------------------------------*/
+            // Scripts (code sweep W5-EDITOR-MENUS-B)
+
+            /// <summary>
+            /// The errors of the last Compile scripts whose build failed with an error among its diagnostics, the ones
+            /// the Script errors dialog lists beside its warnings: 0 before any such build, and again from the next
+            /// Compile scripts on (a build that fails without a diagnostic, or with warnings alone, is a message
+            /// instead).
+            /// </summary>
+            [[nodiscard]] usize script_error_count() const noexcept;
+
+            /*---------------------------------------------------------------*/
             // Project trust (D27)
 
             /// <summary>
@@ -563,5 +624,26 @@ namespace conjure::editor::ui {
             [[nodiscard]] bool draw_dialog_body(editor_context &context, dialog_kind kind);
             [[nodiscard]] core::result<void> guard_scene(editor_context &context, pending_action action);
             [[nodiscard]] core::result<void> perform(editor_context &context, const pending_action &action);
+
+            // editor_workspace_script_menus.cpp
+            void draw_script_items(editor_context &context);
+            void draw_entity_script_items(editor_context &context);
+            void prepare_entity_dialog(editor_context &context, dialog_kind kind);
+            void start_script_compile(editor_context &context);
+            void poll_script_requests(editor_context &context);
+            void take_compile_answer(editor_context &context, const protocol_response &answer);
+            void take_prefab_answer(const protocol_response &answer);
+            [[nodiscard]] bool draw_new_script_dialog(
+              editor_context &context,
+              kit::modal_dialog &dialog,
+              bool appearing
+            );
+            [[nodiscard]] bool draw_script_errors_dialog(kit::modal_dialog &dialog);
+            [[nodiscard]] bool draw_attach_script_dialog(editor_context &context, kit::modal_dialog &dialog);
+            [[nodiscard]] bool draw_create_prefab_dialog(
+              editor_context &context,
+              kit::modal_dialog &dialog,
+              bool appearing
+            );
     };
 }
