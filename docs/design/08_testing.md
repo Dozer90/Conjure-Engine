@@ -56,7 +56,8 @@ tests/support/include/conjure/testing/
                                 core lib:   doctest.h test_environment.h approx.h log_capture.h assert_capture.h
                                             memory_guard.h allocation_scope.h temp_directory.h test_assets.h
                                 engine lib: headless_engine.h input_script.h world_builder.h protocol_client.h
-                                            golden_image.h
+                                            golden_image.h; stress_sample.h only where editor_core is built,
+                                            and in the static library only (not test_support_engine_shared)
 tests/support/{src,tests}/      test_main.cpp, tracked_global_new.cpp, one .cpp per header; self-tests (sec. 11)
 tests/assets/                   tiny in-repo fixtures: primitives .gltf, two_materials.glb, malformed.gltf, 8x8 PBR
                                 textures, 16x8 sky.hdr, sprites.png, beep.wav, tone.ogg, scenes/, prefabs/,
@@ -115,10 +116,27 @@ not guaranteed); counts are what the gates need.
 ```cpp
 namespace conjure::testing {
 
+    // The real backend softwareDevice renders on: always one named backend, never AUTO or the null device.
+    enum class software_device_backend : uint8_t {
+        D3D12,                                         // WARP
+        VULKAN                                         // the CPU driver the loader picks (VK_DRIVER_FILES; lavapipe)
+    };
+
+    // D3D12 on Windows, VULKAN elsewhere; the default of softwareBackend.
+    constexpr software_device_backend platform_software_backend() noexcept;
+
     struct headless_engine_options {
         uint32_t jobThreadCount = UINT32_MAX;          // UINT32_MAX = test_environment value
         double fixedDeltaSeconds = 1.0 / 60.0;
-        bool enableRenderer = true;                    // renderer runs on rhi::null_device
+        bool enableRenderer = true;                    // renderer runs on rhi::null_device (or see softwareDevice)
+        bool softwareDevice = false;                   // with the renderer: softwareBackend's software adapter
+                                                       // instead of the null device, GPU validation off
+        software_device_backend softwareBackend = platform_software_backend();
+        uint32_t offscreenWidth = 0;                   // the camera views' off-screen target; 0 x 0 = none.
+        uint32_t offscreenHeight = 0;                  // Needs softwareDevice: on the null device engine_config
+                                                       // refuses it and construction fails; ignored, like
+                                                       // softwareDevice, while the renderer is off
+        engine::offscreen_debug_view offscreenDebugView = NONE;   // or AMBIENT_OCCLUSION; needs a size
         bool enablePhysics = true;
         bool enableAudio = true;                       // audio::null_backend
         bool enableScripting = false;                  // starts the .NET host; opt in per case
@@ -131,9 +149,24 @@ namespace conjure::testing {
 `hierarchy_shape { rootCount = 100, depth = 3, childrenPerNode = 4, totalEntityCount = 10000 }` drives
 `spawn_hierarchy` (the builder pads or trims the last level). `golden_options { uint8_t
 channelTolerance = 3; float maxMismatchFraction = 0.005f; float maxMeanAbsoluteError = 1.0f; uint32_t
-width = 640, height = 360, settleFrames = 3 }` and `golden_result { passed, referenceMissing,
-mismatchPixelCount, mismatchFraction, meanAbsoluteError, actualPath, diffPath }` belong to
-`golden_image::compare`.
+width = 640, height = 360, settleFrames = 3; bool aoDebugView = false; std::string backendName = "null";
+golden_reference_format referenceFormat = JPEG_XL; path projectDirectory = {}; register_systems_fn
+registerSystems = nullptr }` and `golden_result { passed, referenceMissing, mismatchPixelCount, mismatchFraction,
+meanAbsoluteError, actualPath, diffPath }` belong to `golden_image` (3.5, 4.6). `aoDebugView` renders the
+ambient-occlusion debug view (`ssao_only`); `backendName` names the reference and, for rendering, must be `"d3d12"` or
+`"vulkan"`; `projectDirectory` is the project `render_headless` mounts (empty = an in-memory project, and the scene
+path must then be absolute); `registerSystems` installs the scene's own systems at startup step 18.
+`enum class golden_reference_format : uint8_t { JPEG_XL, PNG }` picks the reference file: `<backend>.jxl` (lossless,
+tagged sRGB, read and written by the renderer module) or `<backend>.png` (`core::image`).
+
+`stress_sample.h` (only where `editor_core` is built, static library only) names `samples/stress_test` for the
+integration case and the benchmark that replay it: the command file, the saved scene, the cube mesh's sidecar, the
+counts (`STRESS_SAMPLE_BOX_COUNT` 10,000 on a 100 x 100 grid, `STRESS_SAMPLE_ENTITY_COUNT` 10,004,
+`STRESS_SAMPLE_BODY_COUNT` 10,001), `HEADLESS_EDITOR_REPLY_TIMEOUT_SECONDS = 30.0` and `stress_sample_replay {
+summary, requestCount, entityCount, output }`, which `replay_stress_sample` returns. Its functions are
+`headless_editor_options` (any test's in-process headless editor: no protocol server, a scratch user folder, the
+project trusted for that editor only, the 30 s timeout for an asynchronous reply), `stress_sample_mesh_id`,
+`stage_stress_sample` and `replay_stress_sample`.
 
 ### 2.4 Benchmark types (`conjure::bench`)
 
@@ -208,14 +241,31 @@ only, never the bound slot pointer (`17_demo_games.md` P1). Allocation-free, ~1 
 
 ### 3.5 Golden compare
 
-1. `golden_image::render_offscreen(scenePath, options)` creates an `rhi::device` with
-   `rhi::device_options::preferSoftwareAdapter = true` (D3D12: `IDXGIFactory4::EnumWarpAdapter`;
-   Vulkan: the ICD selected by `VK_DRIVER_FILES`, lavapipe in CI), runs the engine in deterministic
-   render mode (fixed exposure, constant SSAO noise seed, no temporal passes) for `settleFrames`, then
-   reads back the tonemapped RGBA8 target.
-2. Load `reference/<scene>/<backend>.png` via `core::image`. Missing reference: failure, unless
-   `updateGoldens`, in which case the actual image becomes the reference and the case passes with WARN.
-   Dimension mismatch is an immediate failure; no resizing, ever.
+1. `golden_image::render_headless(scenePath, options)` builds a `headless_engine` with `softwareDevice` on the
+   backend `backendName` names (`"d3d12"`: WARP through `IDXGIFactory4::EnumWarpAdapter`; `"vulkan"`: the CPU
+   driver the loader picks, selected by `VK_DRIVER_FILES`, lavapipe in CI), an off-screen target of `width` x
+   `height` and, with `aoDebugView`, the ambient-occlusion debug view. It mounts `projectDirectory`, installs
+   `registerSystems`, loads the scene, steps `settleFrames` frames at 1/60 s and reads the target back as RGBA8
+   through `application::read_back_offscreen`. It sets no render mode of its own: the scene's settings decide what is
+   drawn (the deterministic mode once planned here, with fixed exposure, a constant SSAO noise seed and no temporal
+   passes, is not built). Before any fixture it fails with `INVALID_ARGUMENT` for a zero size, a side above
+   `engine::MAX_OFFSCREEN_EXTENT`, a `backendName` other than `"d3d12"` or `"vulkan"` (the `"null"` default
+   included) and, without a project, a scene path that is not absolute (a scheme-qualified one included); with
+   `engine::project::load`'s error for a `projectDirectory` that does not load; with `UNSUPPORTED` in a build
+   without the renderer, or without the rhi backend the name maps to (the message names that backend); and with
+   the device's error when the software adapter cannot be created (a probe device, gone before the fixture
+   starts). After the fixture it fails with `UNSUPPORTED` when the renderer did not start (no shader index), with
+   `load_scene`'s error, and with `INVALID_STATE` when no camera drew a view (a scene with no camera, or
+   `settleFrames` 0): it never returns an image nothing was rendered into. `render_offscreen` is the same behind
+   the golden gate: `UNSUPPORTED` while `CONJURE_TEST_GOLDEN_IMAGES` is off. `platform_backend_name()` is `"d3d12"`
+   on Windows, `"vulkan"` elsewhere. Only one fixture may be alive, so no other `headless_engine` may exist while it
+   renders, and a fixture failure (an unallowed ERROR, a leak) fails the calling case.
+2. Load `reference/<scene>/<backend>.jxl` (lossless JPEG XL tagged sRGB, decoded and encoded by the renderer
+   module), or `<backend>.png` through `core::image` with `referenceFormat = PNG`. A missing or unreadable
+   reference fails (a `.jxl` without the JPEG XL signature, or any `.jxl` in a build without the renderer, is
+   unreadable). With `updateGoldens`, a reference that is missing, unreadable or fails the comparison (a size
+   mismatch included) is written from the actual image in the reference's format and the case passes with WARN;
+   a passing comparison never rewrites. Dimension mismatch is otherwise an immediate failure; no resizing, ever.
 3. One pass computes per-pixel max channel delta, mismatch count and mean absolute error. Pass iff
    `mismatchFraction <= maxMismatchFraction` and `meanAbsoluteError <= maxMeanAbsoluteError`. A
    mismatching pixel counts once however far off it is, so with the defaults up to 0.5 % of the pixels
@@ -419,7 +469,12 @@ namespace conjure::testing {
             [[nodiscard]] ecs::world &world() noexcept;
             [[nodiscard]] scene::scene_manager &scenes() noexcept;
             [[nodiscard]] input_script &input() noexcept;
+            // All zero while the renderer is off and on a software device, which keeps no null-device record.
             [[nodiscard]] const rhi::null_device_stats &rhi_stats() const noexcept;
+            // engine::application::read_back_offscreen: the latest camera picture, offscreenWidth x offscreenHeight,
+            // RGBA8, offscreenDebugView applied. UNSUPPORTED without the renderer, engine_error::NOT_AVAILABLE
+            // without a target (renderer off, null device, 0 x 0), INVALID_STATE before a camera drew into it.
+            [[nodiscard]] core::result<core::image> read_back_offscreen();
             [[nodiscard]] const audio::null_backend_stats &audio_stats() const noexcept;
             [[nodiscard]] const engine::diagnostics::check_registry &checks() const noexcept;
             [[nodiscard]] log_capture &logs() noexcept;
@@ -498,10 +553,13 @@ namespace conjure::testing {
 }
 ```
 
-`class golden_image` has two static functions: `[[nodiscard]] static core::result<core::image>
-render_offscreen(const std::filesystem::path &scenePath, const golden_options &options)` and
-`[[nodiscard]] static golden_result compare(std::string_view sceneName, const core::image_view &actual,
-const golden_options &options)`; both follow 3.5.
+`class golden_image` has static functions only, all following 3.5: `[[nodiscard]] static core::result<core::image>
+render_headless(const std::filesystem::path &scenePath, const golden_options &options)` renders on the software
+adapter, `render_offscreen` (same signature) is `render_headless` behind the `CONJURE_TEST_GOLDEN_IMAGES` gate,
+`[[nodiscard]] static std::string_view platform_backend_name() noexcept` is `"d3d12"` on Windows and `"vulkan"`
+elsewhere (`platform_software_backend()` as a backend name), and `[[nodiscard]] static golden_result
+compare(std::string_view sceneName, const core::image &actual, const golden_options &options)` measures against the
+reference. `compare_images` (the pure comparison), `make_diff`, `reference_path` and `output_directory` are its parts.
 
 ### 4.7 `conjure/bench/benchmark.h`
 
@@ -587,17 +645,21 @@ scenario, one case per file (so one CTest entry each).
 | `test_hot_reload.cpp` `[scripting]` | rebuild `Conjure.TestScripts` variant B into a temp dir, trigger reload: `[Serialized]` field preserved, removed type -> component disabled with WARN. |
 | `test_export_roundtrip.cpp` | export in-repo `assets/projects/minimal` to `temp_directory` through `engine::export_pipeline`; an `application` built from `--project <dir> --headless --frames 60` returns 0 (R21); component counts equal the editor load. |
 | `test_ai_protocol_e2e.cpp` | `assets/commands/build_grid_sweeper.json` through `editor::headless_runner::run` (R15): a minesweeper-style grid of cell prefab instances, reveal/flag scripts, timer and win/lose state script (docs/design/17_demo_games.md 2.1); saved scene reloads with equal `world_hash`. |
+| `test_stress_sample.cpp` `[slow]` | `samples/stress_test/commands/build_stress_test.json` replayed in process over a staged copy through `testing::replay_stress_sample` (a headless editor with a 30 s timeout for an asynchronous reply): every request succeeds and the editor's scene holds 10,004 entities. The saved scene boots as the project's startup scene (physics on with sleeping off in its `project.json`, the renderer on the null device) and holds, before any frame, 10,000 root DYNAMIC boxes with a 0.5 m box collider and the committed cube mesh at exactly the authored 100 x 100 grid positions (2 m cells), one STATIC ground with half extents (110, 0.5, 110), 10,001 mesh renderers, one main camera and one directional light. Once the cube mesh has loaded, 120 frames: 10,001 bodies with 10,000 active, no box sleeping, every box at y in [0.49, 0.51] and within 0.01 m of its authored x and z; zero ERROR; no timing (7.1). Built where `editor_core` and physics are; labelled `unit;integration;slow` through `tests/integration`'s tag-label side file (as in `tests/editor`), so only the nightly presets run it. |
 
 `tests/downloaded/` (`conjure_downloaded_tests`, label `downloaded`, every case starts with
 `CONJURE_TEST_REQUIRE(precondition::DOWNLOADED_ASSETS)` and carries `[downloaded]` in its name; `ENGINE` +
-`LINK_ENGINE_SHARED`, `TIMEOUT 900`). The two `feature_test` files are not written yet; the import files exist. Both
-import files build their project with `stage_downloaded_asset_project` (7.2) and run it through `headless_engine` with
-`checkMemory = false`:
+`LINK_ENGINE_SHARED`, `TIMEOUT 900`). The `feature_test` scene file is not written yet: it waits for engine fixes and
+authoring that the replay found (7.2). The replay and the import files exist. Both import files build their project
+with `stage_downloaded_asset_project` (7.2) and run it through `headless_engine` with `checkMemory = false`. The
+import files compile where the renderer is built. The replay is guarded only on what its source needs to compile
+(`editor_core`, `scripting` and the sample plugin), so a tree that has those but not the renderer, physics or audio
+builds it and fails it at run time on the components it cannot set.
 
 | File | Scenario |
 |---|---|
-| `test_feature_test_scene.cpp` `[scripting]` | `samples/feature_test`, 600 frames with scripted input (W at frame 10, mouse delta at 20, gamepad A at 30): zero ERROR; every registered component type without `component_flags::INTERNAL` present at least once (D8a); every binding call counter > 0 except entries in `binding_exclusions.json`, each with a reason (D8b); `checks().all_passed()` with failed records printed (D8d); check count >= 120, not counting the informational records a run makes in place of checks it cannot make (`FieldZoo.path_lookups_not_supported` in a cooked project, `PluginProbe.sample_plugin_not_loaded` without the plugin). |
-| `test_feature_test_replay.cpp` | replay `commands/build_feature_test.json` in a headless editor session into a temp project; canonical serialisation equals the committed `feature_test.scene.json` byte-for-byte and `world_hash` matches (D9). |
+| `test_feature_test_scene.cpp` `[scripting]` | `samples/feature_test`, 600 frames with scripted input (W at frame 10, mouse delta at 20, gamepad A at 30): zero ERROR; every registered component type without `component_flags::INTERNAL` present at least once (D8a); every binding call counter > 0 except entries in `binding_exclusions.json`, each with a reason (D8b); `checks().all_passed()` with failed records printed (D8d); check count >= 120, not counting the informational records a run makes in place of checks it cannot make (`FieldZoo.path_lookups_not_supported` in a cooked project, `PluginProbe.sample_plugin_not_loaded` without the plugin, `FeatureChecklist.call_count` with the detail `no call counters in this build` in Distribution). |
+| `test_feature_test_replay.cpp` | `commands/build_feature_test.json` replayed through a headless editor (the null script host, no `Game.dll`, the sample plugin staged, a dotnet that does not exist) over a staged copy of the sample that leaves out the files `commands/generated.json` lists under `compare` and keeps the two scene `.meta` files it lists under `pinned`: every request succeeds; every `compare` file is byte-equal to the committed one (a differing one is written below `test_output/conjure_downloaded_tests/feature_test_replay/` for review); the `pinned` files stay byte-equal and the two scene ids are their pinned ids; any other scene or prefab file, or `.meta` of one, in the replayed project's `assets` folder fails the case; `compare` and `pinned` may not share an entry; the committed and the replayed `feature_test` scene, each loaded into a fresh `headless_engine` (scripting off) and stepped one frame, have equal `world_hash` (the editor's live world reuses entity slots, so only fresh loads compare; D9). |
 | `test_gltf_damaged_helmet.cpp` `[slow]` | Khronos `DamagedHelmet.glb` scanned and imported at startup through the glTF importer: one node, one mesh of one submesh (14556 vertices, 46356 indices), one material (`Material_MR`) whose five texture slots name the file's five textures, each resident at 2048 x 2048 with a full mip chain in the colour space of its use (base colour and emissive sRGB; metallic-roughness, occlusion and normal linear); the five textures exceed one frame's `UPLOAD_BUDGET_BYTES_PER_FRAME`, so the null device takes the seven uploads (mesh, material, five textures) over several frames; five textures are created and the texture writes equal their mip counts. |
 | `test_hdri_import.cpp` `[slow]` | 1k `kloofendal_48d_partly_cloudy_puresky` through the environment importer, whose default settings equal the `environment_bake_options` defaults: the sky (512) and prefiltered (128) cubemaps hold `ENVIRONMENT_MIP_COUNT` mips each, every texel a finite half in [0, 65504] and the sky not black; SH9 coefficients finite with positive irradiance from above; one upload on the null device in one frame (two cube textures, one write per face and mip). No pass names are checked. |
 
@@ -611,9 +673,10 @@ headless editor renders on the null device and `view.screenshot` answers `NOT_AV
 engine's own off-screen target: a headless runtime (not the editor) rendering on a real backend with
 `rendering.offscreenWidth` x `offscreenHeight` set has `renderer_subsystem` draw its camera views into an RGBA8 target
 of that size, read back with `application::read_back_offscreen()`, and `rendering.preferSoftwareAdapter`
-(`--software-adapter`) puts the device on WARP or a CPU Vulkan driver. `golden_image::render_offscreen` and
-`render_headless` still fail with `UNSUPPORTED` until they render through that target. Defaults from `golden_options`;
-`ssao_only` and `shadows_*` use `channelTolerance = 8`, `maxMismatchFraction = 0.02`. References are
+(`--software-adapter`) puts the device on WARP or a CPU Vulkan driver. `golden_image::render_headless` and
+`render_offscreen` render through that target (3.5); `ssao_only` sets `aoDebugView`. Defaults from `golden_options`;
+`ssao_only` and `shadows_*` use `channelTolerance = 8`, `maxMismatchFraction = 0.02`. References are lossless JPEG
+XL, `reference/<scene>/<backend>.jxl` tagged sRGB (`actual.png` and `diff.png` stay PNG). They are
 regenerated only with `--conjure-update-golden` on the matching backend and reviewed as PR images. That
 review is the guard against a small missing or wrong object, which the limits accept (D11): up to 0.5 %
 wholly wrong pixels with the defaults, and about 0.52 % in the 2 % scenes, where the unchanged mean
@@ -680,6 +743,7 @@ absolute error limit of 1.0 binds first.
 | `engine.full_frame_10k_transform_render` | headless, 10,000 moving mesh renderers | `step_frames(1)` | 4.00 ms (p99 8) | 12.0 ms | 0 |
 | `engine.full_frame_10k_physics` | headless, 10,000 active bodies | `step_frames(1)` | 12.0 ms (p99 16) | 36.0 ms (p99 48) | 0 |
 | `engine.full_frame_10k_scripts` `[scripting]` | headless, 10,000 scripted movers | `step_frames(1)` | 5.00 ms (p99 10) | 15.0 ms | 0 |
+| `engine.full_frame_10k_stress_sample` | `samples/stress_test`'s command file replayed through `testing::replay_stress_sample` (an in-process headless editor with a 30 s timeout for an asynchronous reply) over a scratch copy; the saved scene booted with physics on and the renderer on the null device: 10,000 awake dynamic boxes resting on the ground, their mesh renderers, a camera and a directional light. Ignores `--entities`; built only with physics, the renderer and `editor_core` (it links `conjure::test_support_engine`); every failure is FAILED, not SKIPPED, except a missing shader index | one `step_frame` | 12.0 ms (p99 16) | 36.0 ms (p99 48) | 0 |
 
 Budget rationale: 60 Hz is 16.67 ms. Each customer scenario (transform, physics body, script update
 on 10,000 entities) fits with headroom on `desktop`; `engine.full_frame_10k_physics` is the tightest
@@ -688,7 +752,12 @@ and its p99 gate is the "no frame loss" claim. Allocation gates are steady-state
 through `write_file_atomic`, which flushes each file to the storage device (`10_core.md` C11), so its
 time follows the drive, not the processor. Its budget is a regression guard of 10 ms per source, not a
 measured design figure (`tests/benchmarks/README.md`).
-`samples/stress_test` is the visual counterpart with the profiler overlay and is not in ctest.
+`samples/stress_test` is the visual twin of `engine.full_frame_10k_physics`: an agent builds its 10,000 dynamic boxes
+by replaying `commands/build_stress_test.json`, and a person opens the result in the editor and watches the frame in
+the editor's Profiler panel (the sample draws no overlay of its own). Ctest runs it functionally as the `[slow]`
+case of `test_stress_sample.cpp` (6.1), labelled `slow`, so only the nightly presets run it; ctest still times
+nothing. Its timing twin is `engine.full_frame_10k_stress_sample`, which replays the same command file through
+`testing::replay_stress_sample` and measures one frame of the result.
 
 ### 7.2 The `feature_test` sample (`samples/feature_test/`)
 
@@ -708,8 +777,26 @@ Layout (committed in the scaffold):
   `kloofendal_48d_partly_cloudy_puresky.hdr` only, placed under `assets/downloaded/` when staged, with their metas in
   `downloaded_meta/`.
 
-Not committed yet: `commands/build_feature_test.json` (source, D9), `scenes/feature_test.scene.json` (generated),
-`scenes/sub_scene.scene.json` and `prefabs/{crate,coin,particle,sprite_cell}.prefab.json`.
+Generated by the replay (D9): `commands/build_feature_test.json` is the authored source. A headless editor replays it
+over the staged sample (6.1, `test_feature_test_replay.cpp`) and writes `assets/scenes/feature_test.scene.json`,
+`assets/scenes/sub_scene.scene.json` and `assets/prefabs/{crate,coin,particle,sprite_cell}.prefab.json` with their
+`.meta` files, committed as written (single-line JSON, LF, no trailing newline) and never edited by hand. The two
+scene `.meta` files are pinned inputs: committed, staged with the sample, kept byte-equal by the replay and never
+copied from one (a difference means an id changed, an engine finding). `commands/generated.json` lists both sets
+(`compare`, the ten files the replay writes; `pinned`, the two scene `.meta` files) and gives the recipe in its
+`description`: edit the command file, run the replay case (`ctest -R downloaded`), review each replayed file it
+writes below `test_output/conjure_downloaded_tests/feature_test_replay/` and copy the reviewed files over the sample.
+The description also records the id rule for extending the command file: every entity guid is the version-5 uuid of
+namespace `6f1e2d3c-4b5a-5968-8776-a5b4c3d2e1f0` and the name `feature_test/<entity name>` (the one exception, the
+`CoinCrate` instance made under `CoinTemplate`, uses `feature_test/CoinTemplate/CoinCrate`); every prefab uuid is the
+version-5 uuid of the same namespace and `feature_test/prefab/<file name without .prefab.json>`; the two scene ids
+are the version-4 ids of the pinned `.meta` files; every other uuid is the id of a committed or downloaded asset.
+
+Not authored yet, and awaited by the scene test (6.1): `FieldZoo`'s `Link` and `Links` entity fields; collision
+meshes for `ConvexProp` and `Terrain`, whose `convex_collider` and `mesh_collider` name none (a collider without a
+mesh is left out of the body); a material for `TexCoordTest`, whose `mesh_renderer` names only its mesh, so
+`texcoord_test.jxl` is not shown yet; and an `EventBus` row, absent from the table below: no entity or script
+exists for it because the managed API has no custom-events API to exercise (`15_bindings.md` 10).
 
 The sample is never opened in place: opening a project writes `.meta` sidecars, `.conjure/` and `scripts/obj/` into
 it. Tests and editor sessions stage a copy with `conjure::testing::stage_sample_project`
@@ -749,8 +836,14 @@ exact; component names follow areas A/B/E/G.
 
 Binding call counters: the `bindings` module keeps a `uint32_t` per function id, incremented in the
 native thunk when `!CONJURE_DISTRIBUTION`; `bindings::call_counters()` returns the span.
-`tests/binding_exclusions.json` (authored, not downloaded; schema in `15_bindings.md` 10, R62) lists functions
-reachable only on error paths, each with a one-line reason.
+`tests/binding_exclusions.json` (authored, not downloaded; schema in `15_bindings.md` 10, R62) lists the four native
+entries a clean run of the sample does not reach, each with a one-line reason that names the test covering it:
+`script_mark_faulted`, reached only by a script that faults three times in a row, which logs an ERROR per fault
+(`tests/scripting/test_script_exceptions.cpp`); and `transform_set_parent`, `asset_state_of` and `asset_type_of`,
+which no managed API calls (`Entity.SetParent` uses `transform_set_parent_ex`, and managed asset state and type are
+read through `asset_ref_get`; ticket #236), covered in `tests/bindings/`. Two offline `bindings.call_counters` cases
+hold the file to its rules on every leg that builds the bindings: schema 1, every name a native entry, none twice,
+and a reason that is neither empty nor more than one line.
 
 ### 7.3 CI (`.github/workflows/ci.yml`: push to `main` and pull requests; `fail-fast: false`, 120 min)
 
@@ -960,6 +1053,14 @@ adds a component, binding or command updates it in the same PR.
 
 Case names use the `"<type> - <behaviour>"` convention; the type prefix is elided after the first.
 
+The engine library's self-tests (`tests/support/tests/engine/`, the ones marked "engine library" below and
+`test_golden_image.cpp`) are `conjure_support_engine_tests`. They run headless on the null device except the
+`[gpu]` cases, which render on D3D12's software adapter (WARP) behind the `SOFTWARE_GPU_ADAPTER` probe
+`test_headless_engine.cpp` installs. The probe asks for D3D12 only, never the platform's backend, because those
+cases name D3D12; where D3D12 is not compiled (Linux, macOS) they report 77, which only legs that allow the `[gpu]`
+tag accept (D12). A second doctest program, `conjure_support_engine_child`, never registered with CTest, is spawned
+to observe a fixture failing its case.
+
 - `test_log_capture.cpp`: `"log_capture - counts per level"`, captures from job threads, ring buffer wraps
   at capacity, destructor fails on ERROR unless allowed, restores previous sinks.
 - `test_assert_capture.cpp`: `"expect_assert - records exactly one assert"`, restores handler, nested
@@ -974,7 +1075,12 @@ Case names use the `"<type> - <behaviour>"` convention; the type prefix is elide
   direct mode.
 - `test_headless_engine.cpp` (engine library): constructs in under 5 ms, 60 frames give 60 fixed
   updates, one frame at 0.1 s gives 6, `load_scene_json` error on bad json, destructor joins job
-  threads, rhi stats count submissions.
+  threads, rhi stats count submissions. Off-screen: `platform_software_backend()` is D3D12 on Windows and VULKAN
+  elsewhere; the default options keep the null device and no off-screen target; `read_back_offscreen` answers
+  `NOT_AVAILABLE` on the null device and with the renderer off (an off-screen size is then ignored); an off-screen
+  size on the null device fails construction exactly once, through `engine_config::validate` (a child case);
+  `[gpu]` a D3D12 software device, lit and with the ambient-occlusion debug view, answers `INVALID_STATE` before a
+  camera drew, then reads back a target of the asked size, while `rhi_stats()` stays zero.
 - `test_input_script.cpp`: events delivered on exact frame, out-of-order insertion sorted, key pressed
   then held. `test_world_builder.cpp`: `spawn_many` count in one archetype, `spawn_hierarchy` total and
   depth match shape, `mark_dirty_fraction` deterministic for seed.
@@ -982,7 +1088,25 @@ Case names use the `"<type> - <behaviour>"` convention; the type prefix is elide
   sends, `send_raw` garbage returns error document, closed port returns error.
 - `test_golden_image.cpp`: identical passes, one pixel off by 5 passes, 1 percent pixels off fails,
   a wholly wrong 33x33 block at 640x360 passes the defaults (the D11 blind spot) while a 34x34 one fails,
-  size mismatch fails, writes actual and diff on failure, missing reference reported.
+  size mismatch fails, writes actual and diff on failure, missing reference reported. References: the file
+  cases name PNG explicitly and the default path ends in `d3d12.jxl`; a JPEG XL reference written in update mode
+  reads back the same pixels (the update-mode halves run in a second process with `--conjure-update-golden`); a
+  `.jxl` holding PNG bytes is unreadable. Rendering: `platform_backend_name()` is `"d3d12"` on Windows and
+  `"vulkan"` elsewhere; `render_offscreen` is refused while golden images are off; `render_headless` rejects a zero
+  or oversized extent and, without a project, a relative or scheme-qualified path before building a fixture,
+  returns `engine::project::load`'s error for a missing project or a `project.json` that is not JSON, names only
+  `"d3d12"` and `"vulkan"`, answers `UNSUPPORTED` naming the rhi backend for a backend the build cannot render
+  on, and refuses instead of returning an image nothing rendered into (the `"null"` name, a host without WARP, a
+  scene with no camera, `settleFrames` 0, a missing scene file, a build without the renderer); `[gpu]` it draws a
+  one-quad scene at size from an absolute path in an in-memory project and from a project-relative path in a
+  mounted one, running the `registerSystems` system once per settled frame, and draws the ambient-occlusion debug
+  view as grey on request.
+- `test_stress_sample.cpp` (engine library, only where `editor_core` is built): `headless_editor_options` is
+  headless, without a protocol server, trusted, quiet, with a scratch user folder; `stress_sample_mesh_id` is the
+  uuid the sidecar records for `mesh/0`, equals the committed command file's, and fails for a missing or malformed
+  sidecar and one without `mesh/0`; the stage leaves out the generated scenes; `replay_stress_sample` runs every
+  request, counts the scene's entities and saves the scene, stops at a failed request and reports it in the
+  summary rather than as an error, and fails for a command file it cannot read and an editor that does not start.
 - `test_benchmark.cpp` (in `tests/benchmarks/tests/`): `summarise` exact p50/p95/p99 on known samples,
   allocation gate exact, `load_thresholds` missing scenario is unthresholded, `--enforce` fails on
   breach, `write_json` round trip.

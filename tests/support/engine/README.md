@@ -10,12 +10,13 @@ it with `conjure_add_test_module(<module> ... ENGINE)` (`cmake/ConjureTesting.cm
 
 | Header | Type | Purpose |
 |---|---|---|
-| `headless_engine.h` | `headless_engine`, `headless_engine_options` | An `engine::application` on the null window, null rhi device and null audio backend, stepped with an explicit delta (`step_frames`, `step_seconds`); scene loading by uuid, vfs path, absolute path or inline JSON; `world()`, `scenes()`, `active_scene()`, `rhi_stats()`, `renderer_enabled()`, `audio_stats()` (with `CONJURE_WITH_AUDIO`), `checks()`, `world_hash()`, `find_entity()`. Owns a `log_capture` and a `memory_guard` (D6). |
+| `headless_engine.h` | `headless_engine`, `headless_engine_options`, `software_device_backend`, `platform_software_backend()` | An `engine::application` on the null window, null rhi device and null audio backend, stepped with an explicit delta (`step_frames`, `step_seconds`); scene loading by uuid, vfs path, absolute path or inline JSON; `world()`, `scenes()`, `active_scene()`, `rhi_stats()`, `renderer_enabled()`, `read_back_offscreen()`, `audio_stats()` (with `CONJURE_WITH_AUDIO`), `checks()`, `world_hash()`, `find_entity()`. With `softwareDevice` the renderer runs on the software adapter of `softwareBackend` (`D3D12`: WARP; `VULKAN`: the CPU driver the loader picks; default `platform_software_backend()`, D3D12 on Windows and Vulkan elsewhere) instead of the null device; `offscreenWidth` x `offscreenHeight` (and `offscreenDebugView`) give its camera views an off-screen target that `read_back_offscreen()` reads back (see below). Owns a `log_capture` and a `memory_guard` (D6). |
 | `input_script.h` | `input_script` | Key, mouse, text and gamepad events scheduled on frame indices; scheduling keeps the view sorted so every reader is allocation-free and `noexcept`. `headless_engine::step_frames` pushes each frame's events into the null window before the frame runs. Frames are absolute (`frame_index() + n` after stepping); late scheduling, for a frame that already ran, fails the case at the next `step_frames`. |
 | `world_builder.h` | `spawn_many`, `spawn_hierarchy`, `hierarchy_shape`, `spawn_box_body`, `spawn_script_entity`, `mark_dirty_fraction` | Bulk construction for tests and benchmarks: one-archetype spawns through a command buffer, the 10,000-entity hierarchy (padded or trimmed at its last level), physics bodies, scripted entities, deterministic `transform_dirty` tagging. |
 | `protocol_client.h` | `protocol_client`, `protocol_channel`, `scripted_protocol_channel` | The newline-delimited JSON protocol of `04_editor.md` 2.3 from the client side: `send` matches the echoed id and buffers events, `send_raw` proves garbage yields an error document. The channel is the client end of a connection; the scripted channel answers from a handler (which may itself send through the channel). |
-| `golden_image.h` | `golden_image`, `golden_options`, `golden_result` | Reference comparison with channel tolerance, mismatch fraction and mean absolute error; `actual.png` / `diff.png` on failure (an alpha-only difference shows grey in the diff); `--conjure-update-golden` writes the reference when it is missing, unreadable or out of date. `render_offscreen` is gated on `CONJURE_TEST_GOLDEN_IMAGES` and, like `render_headless`, is **not functional yet**: it fails with `UNSUPPORTED` until the golden layer renders through the engine's off-screen target (see below). |
+| `golden_image.h` | `golden_image`, `golden_options`, `golden_result`, `golden_reference_format` | Reference comparison with channel tolerance, mismatch fraction and mean absolute error; `actual.png` / `diff.png` on failure (an alpha-only difference shows grey in the diff); `--conjure-update-golden` writes the reference when it is missing, unreadable or out of date, in the reference's format. References are `reference/<scene>/<backend>.jxl`, lossless JPEG XL tagged sRGB that the renderer module decodes and encodes (a build without it reads every `.jxl` reference as unreadable and cannot write one), or `.png` with `referenceFormat` `PNG`. `render_headless` renders a scene on the software adapter of `backendName` (`"d3d12"` or `"vulkan"`; `platform_backend_name()` gives the platform's) into a `width` x `height` off-screen target, optionally the ambient-occlusion debug view (`aoDebugView`), with `projectDirectory` mounted and `registerSystems` installed, steps `settleFrames` frames at 1/60 s and reads it back; `render_offscreen` is the same behind `CONJURE_TEST_GOLDEN_IMAGES` (see below). |
 | `sample_project.h` | `sample_stage_options`, `stage_sample_project`, `downloaded_asset_project_options`, `stage_downloaded_asset_project`; the constants `SAMPLE_DOWNLOADED_ASSETS_FILE` (`downloaded_assets.json`), `SAMPLE_PLUGIN_FOLDER` (`modules/sample_plugin`), `SAMPLE_MANAGED_FOLDER` (`managed`) and `DOWNLOADED_PROJECT_ASSETS_ROOT` (`assets`); `detail::` overloads of both functions that take the downloaded root as an argument, for the self-tests | Staging a project for a test (`08_testing.md` 7.2): a copy of a sample under `samples/` with the pinned downloaded assets, the built game assembly and the built game module added, or the smallest project one downloaded asset imports in (`tests/downloaded`). The samples are never opened in place (see below). |
+| `stress_sample.h` | the sample's names and counts (`STRESS_SAMPLE_COMMAND_FILE`, `STRESS_SAMPLE_SCENE_FILE`, `STRESS_SAMPLE_GENERATED_SCENES`, `STRESS_SAMPLE_MESH_META_FILE`, `STRESS_SAMPLE_MESH_SUB_ASSET`, `STRESS_SAMPLE_GRID_SIDE`, `STRESS_SAMPLE_BOX_COUNT`, `STRESS_SAMPLE_ENTITY_COUNT`, `STRESS_SAMPLE_BODY_COUNT`), `HEADLESS_EDITOR_REPLY_TIMEOUT_SECONDS`, `MISSING_DOTNET_EXECUTABLE`, `stress_sample_replay`, `headless_editor_options`, `stress_sample_mesh_id`, `stage_stress_sample`, `replay_stress_sample` | `samples/stress_test` as `integration.stress_sample` and the benchmark `engine.full_frame_10k_stress_sample` use it (`08_testing.md` 2.3): the cube mesh's uuid from its committed `.meta`, a stage that also leaves out `assets/scenes/` (the scenes a replay in place writes), and a replay of the command file through an in-process headless editor over the copy, shut down before it returns, whose summary, request count, entity count and NDJSON output it reports (a failed request is no error of the call). `headless_editor_options` is any test's in-process headless editor: headless, no protocol server, the engine at `WARN`, a scratch user configuration folder, a 30 s asynchronous-reply timeout, recent projects not recorded, the project trusted for that editor only. Built only where `conjure::editor_core` exists, and only in the static library: a `LINK_ENGINE_SHARED` module has the editor core inside `conjure_shared` and must not link a second copy. |
 | `log_category.h` | `LOG_TESTING` | The library's log category ("testing"). |
 | `soft_raster.h` | `soft_raster`, `raster_texture`, `raster_stats` | A CPU rasteriser of ImGui's `ImDrawData` (built where ImGui is: a tree with the editor): integer-only after one rounding per vertex (8 sub-pixel bits), top-left fill rule, the scissor of the renderer's ImGui backend (`imgui_renderer.cpp`: the clip minus `DisplayPos`, times `FramebufferScale`, clamped to the target, then the minimum truncated and the maximum rounded up; the arithmetic is copied, not shared), bilinear RGBA8 sampling at texel centres with clamped edges, straight alpha blending; `pixel_hash()`, `to_image()` for `golden_image`, `write_png()`. A triangle with a position 2^21 px or more from the origin, a texture coordinate of 2^21 texels or more, or a value that is not finite is not drawn and is counted in `raster_stats::outOfRangeTriangles`, so no fixed-point step can overflow; inside that range a giant triangle (an image zoomed to thousands of pixels) drops low bits of its weights until every product fits in 64 bits (within a thousandth of a texel up to 2^16 texels), and an ordinary frame interpolates exactly. A moved-from raster is an empty 0 x 0 target without textures. A self-test pins the `pixel_hash()` of hand-built draw data (fractional positions and clip edges, a `DisplayPos` offset at scale 1.5, translucency, a 4 x 4 texture), so drift on any compiler or platform fails. The infrastructure of the widget kit's deterministic PNG goldens and pixel-coverage tests (`docs/design/04b_editor_widget_kit.md` 3.16.10); it takes ImGui's headers only and links no ImGui. |
 
@@ -64,13 +65,32 @@ threads touch.
 - **Renderer on the null device.** `enableRenderer` needs the shader index `conjure_shaders` writes
   (`CONJURE_TEST_SHADER_DIR`); without the shader target the renderer stays off, `rhi_stats()` is zero,
   `renderer_enabled()` is false and construction logs a WARN on `LOG_TESTING` saying why.
-- **Off-screen rendering is not wired yet.** The engine side exists: in a headless runtime (not the editor)
-  rendering on a real backend with `rendering.offscreenWidth` x `offscreenHeight` set, `renderer_subsystem`
-  draws the camera views into an RGBA8 target of that size, and `application::read_back_offscreen()` returns
-  the latest picture on the main thread. `rendering.preferSoftwareAdapter` (`--software-adapter`) asks for
-  WARP on D3D12 or a CPU driver on Vulkan. `golden_image::render_headless` does not use it yet: it creates no such
-  application and still fails with `UNSUPPORTED`, and `render_offscreen` with it, until the golden layer sets the
-  off-screen size and reads the image back through `read_back_offscreen`.
+- **A software device, one named backend.** `softwareDevice` sets `rendering.backend` to D3D12 or Vulkan as
+  `softwareBackend` says, never AUTO, with `rendering.preferSoftwareAdapter` (WARP on D3D12, a CPU driver on
+  Vulkan), so a picture never depends on which backends the build compiles. GPU validation stays off, since WARP
+  runs without the Graphics Tools the debug layer needs. A software device that cannot be created fails the
+  construction (`REQUIRE`). `rhi_stats()` stays zero on a software device, which keeps no null-device record.
+- **The off-screen target.** In a headless runtime rendering on a real backend with `rendering.offscreenWidth` x
+  `offscreenHeight` set, `renderer_subsystem` draws the camera views into an RGBA8 target of that size, and
+  `read_back_offscreen()` forwards `application::read_back_offscreen()`: the picture the latest frame that drew a
+  camera view left there, on the main thread. It fails with `UNSUPPORTED` in a build without the renderer,
+  `NOT_AVAILABLE` without a target and `INVALID_STATE` before a frame drew a camera view. The fixture passes the
+  off-screen size and debug view to the engine as given while the renderer is on, and `engine_config::validate`
+  refuses `rendering.offscreen` wherever no target would be created, so an off-screen size on the null device fails
+  the construction instead of being ignored (the child case "an off-screen size on the null device fails
+  construction" pins this). With the renderer off both options are ignored, like `softwareDevice`.
+- **Golden images render on the software adapter.** `golden_image::render_headless` builds a `headless_engine`
+  of its own with `softwareDevice` and an off-screen size, so no other fixture may be alive while it runs and a
+  fixture failure (an unallowed `ERROR`, a leak, a failed frame) fails the calling case. Before any fixture it
+  refuses with `INVALID_ARGUMENT` a zero size or one above `engine::MAX_OFFSCREEN_EXTENT`, a backend name other
+  than `"d3d12"` or `"vulkan"` (the `"null"` default included) and, without `projectDirectory`, a scene path that is
+  not absolute (a scheme-qualified one included); it returns `engine::project::load`'s error for a project that
+  does not load, `UNSUPPORTED` in a build without the renderer or without that backend, and the device's error
+  when the software adapter cannot be created. Once a fixture is built it fails with `UNSUPPORTED` when the renderer
+  did not start (no shader index), with `load_scene`'s errors, and with `INVALID_STATE` when no camera drew a view
+  in the `settleFrames` frames (0 included): it never returns an image nothing was rendered into.
+  `render_offscreen` adds the `CONJURE_TEST_GOLDEN_IMAGES` gate (`environment().goldenEnabled`), failing with
+  `UNSUPPORTED` where golden images are disabled.
 - **Samples are staged, never opened in place.** Opening a project writes `.meta` sidecars, a `.conjure/`
   folder and, through `script.compile`, `scripts/obj/` into it, so tests and editor sessions open a copy made
   by `stage_sample_project`. In order, it copies the sample's tree, then (with `withDownloaded`) each asset
@@ -146,6 +166,11 @@ executable also passes when run in update mode. The fixture-failure cases run `c
 destructor or `step_frames`; the parent checks the exit code, the failure text and that exactly one assertion
 failed. The `[scripting]` case that starts the real .NET host skips (exit 77) when
 `precondition::DOTNET_RUNTIME` does not hold; the probe case checks that the precondition holds exactly when
-hostfxr and the managed SDK (`CONJURE_SUPPORT_ENGINE_TEST_MANAGED_DIR`) are present. To prove the
-`CONJURE_WITH_AUDIO=OFF` guards, configure a second directory with `-DCONJURE_WITH_AUDIO=OFF` and build the
-same target.
+hostfxr and the managed SDK (`CONJURE_SUPPORT_ENGINE_TEST_MANAGED_DIR`) are present. The `[gpu]` cases of
+`test_headless_engine.cpp` and `test_golden_image.cpp` render on D3D12's software adapter (WARP) behind the
+`SOFTWARE_GPU_ADAPTER` probe that `test_headless_engine.cpp` installs. The probe tries D3D12 only, never the
+platform's backend, since those cases name D3D12, so they report 77 where D3D12 is not compiled. Every other
+case runs on the null device. `test_stress_sample.cpp` is built where the editor core is; it replays small
+command files of its own and reads the committed `samples/stress_test`
+(`CONJURE_SUPPORT_ENGINE_TEST_STRESS_SAMPLE_DIR`). To prove the `CONJURE_WITH_AUDIO=OFF` guards, configure a
+second directory with `-DCONJURE_WITH_AUDIO=OFF` and build the same target.
