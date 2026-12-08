@@ -111,26 +111,26 @@ TEST_SUITE("editor/kit/kit_context") {
       "[kit_conformance]") {
         // The global style stayed COMPAT after every surface migrated: a stock widget outside a canary scope drew in
         // the kit's look, and the sweeps' canary checks of the surfaces without a scope could not fail.
-        if constexpr (CONJURE_DEBUG == 0) {
-            return;
+        // Release-like builds compile the body out (an early return there is unreachable code, C4702 as an error).
+        if constexpr (CONJURE_DEBUG != 0) {
+            testing::log_capture log;
+            ui::imgui_frame_scope scope;
+            kit_context kit;
+            const current_kit_scope current(kit);
+            kit.set_canary_enabled(true);
+            kit.apply_theme(kit_test::builtin("Midnight"));
+            REQUIRE(kit.stock() == stock_style::CANARY);
+            scope.begin_frame();
+            kit.begin_frame();
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+            ImGui::SetNextWindowSize(ImVec2(300.0f, 200.0f));
+            ImGui::Begin("Plain", nullptr, ImGuiWindowFlags_NoDecoration);
+            (void) ImGui::Button("Stock");
+            ImGui::End();
+            const canary_report report = kit.end_frame();
+            scope.end_frame();
+            CHECK(report.vertices > 0);
         }
-        testing::log_capture log;
-        ui::imgui_frame_scope scope;
-        kit_context kit;
-        const current_kit_scope current(kit);
-        kit.set_canary_enabled(true);
-        kit.apply_theme(kit_test::builtin("Midnight"));
-        REQUIRE(kit.stock() == stock_style::CANARY);
-        scope.begin_frame();
-        kit.begin_frame();
-        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
-        ImGui::SetNextWindowSize(ImVec2(300.0f, 200.0f));
-        ImGui::Begin("Plain", nullptr, ImGuiWindowFlags_NoDecoration);
-        (void) ImGui::Button("Stock");
-        ImGui::End();
-        const canary_report report = kit.end_frame();
-        scope.end_frame();
-        CHECK(report.vertices > 0);
     }
 
     TEST_CASE("current - set_current, current_kit_scope and a destroyed context") {
