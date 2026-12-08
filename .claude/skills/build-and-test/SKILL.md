@@ -28,9 +28,17 @@ python tools/build.py --test -L style                            # only the styl
 
 Every doctest `TEST_CASE` is one CTest entry named `<module>.<case>` (for example
 `core_math.transform - to_matrix equals translate * rotate * scale`), so `ctest -R` filters by
-module or by case name and `ctest -L <module>` by label. The default test presets exclude the
-labels `benchmark|golden|downloaded|slow|process`. An unmet precondition exits 77 and CTest reports
-the entry as *Not Run*.
+module or by case name and `ctest -L <module>` by label. The default test presets (`base-test` in
+`CMakePresets.json`) exclude the labels `benchmark|golden|kit_visual|downloaded|slow|process`; the `*-nightly` test
+presets exclude only `benchmark|kit_visual`. Run an excluded label by name, as CI does after the preset:
+`ctest --test-dir build/<preset> -L "downloaded|process"`. An unmet precondition exits 77 and CTest reports the
+entry as *Not Run*.
+
+A test executable is registered with `conjure_add_test_module(<module> SOURCES ...)` (`cmake/ConjureTesting.cmake`),
+which also takes `DEPS` (more targets to link, for test groups without a library of their own), `LABELS` (added to
+`unit;<module>`), `TIMEOUT` (seconds per case, default 120), `ENGINE` (links the engine test support library) and
+`LINK_ENGINE_SHARED` (links `conjure::shared` instead of the static `conjure::<module>`, so `memory_guard` and
+`allocation_scope` count nothing in that executable).
 
 Build output lands in `build/<preset>/bin` (executables, shaders, managed assemblies) and
 `build/<preset>/lib`.
@@ -45,12 +53,21 @@ build/windows-msvc-debug/bin/conjure_core_jobs_tests.exe --conjure-threads=0 --c
 ```
 
 doctest flags: `-ts` suite filter, `-tc` test case filter, `-s` success output, `-d` durations.
-Conjure flags (stripped before doctest sees them): `--conjure-seed=N`, `--conjure-threads=N`,
-`--conjure-isolated` (what CTest passes: unmet preconditions exit 77 instead of returning),
-`--conjure-update-golden`; the environment variables `CONJURE_TEST_SEED`, `CONJURE_TEST_THREADS`
-and `CONJURE_TEST_WINDOW=1` are the fallback. Every run prints `seed=<n> threads=<n>` first. Passing
-tests print nothing else: the console log sink is replaced by a ring buffer that is dumped only when
-a case fails.
+Conjure flags (stripped before doctest sees them; `tests/support/src/test_main.cpp`):
+
+- `--conjure-seed=N` and `--conjure-threads=N` (0 to 1024 job workers);
+- `--conjure-isolated`, what CTest passes: an unmet precondition exits 77 instead of returning;
+- `--conjure-update-golden`: golden comparisons write the reference instead of failing on it;
+- `--conjure-continue-on-assert`: an unexpected `CONJURE_ASSERT` on the test thread fails the case and the run goes
+  on, so a direct run shows every failure; off the test thread the process still aborts.
+
+An unknown or malformed `--conjure-` option ends the run with exit code 3. The variables `CONJURE_TEST_SEED`,
+`CONJURE_TEST_THREADS`, `CONJURE_TEST_ISOLATED`, `CONJURE_TEST_UPDATE_GOLDEN` and `CONJURE_TEST_CONTINUE_ON_ASSERT`
+are the fallback (a seed or thread count on the command line overrides its variable; either source turns a flag
+on), and `CONJURE_TEST_WINDOW=1` allows the real-window cases; a flag variable counts as off when it is unset, `0`,
+`false` or `FALSE`. Every run except a listing (`-ltc` and the other doctest queries) prints `seed=<n> threads=<n>`
+to stderr first. Passing tests print nothing else: the console log sink is replaced by a ring buffer that is dumped
+only when a case fails.
 
 ## Parallel agents
 
@@ -85,13 +102,16 @@ only when no one else is building.
 
 - `error C2xxx` / `error:` lines are compiler errors. Fix the code; never weaken warnings.
 - `ninja: build stopped` after errors is normal. Scroll up for the first error.
-- `Could not find the .NET host pack` means the .NET 8+ SDK is missing; install it or configure
-  with `-DCONJURE_WITH_SCRIPTING=OFF`.
+- `CONJURE_WITH_SCRIPTING is ON but no .NET 10+ host pack was found` is a configure warning, not an error: the tree
+  configures with scripting and the managed build off (`CMakeLists.txt`, `cmake/FindNetHost.cmake`), so no
+  `[dotnet]` case is registered and the summary line reads `Scripting ... OFF`. Install the .NET 10 SDK (or set
+  `DOTNET_ROOT`) and configure again, or pass `-DCONJURE_WITH_SCRIPTING=OFF` to make the choice explicit and silent.
 - ctest output `***Failed` names the exact case. Run the executable directly with
   `-tc="<case name>"` for doctest's detailed report (and the captured log of the failing case).
 - Unexpected `CONJURE_ASSERT` failures inside tests are reported as doctest failures with the
-  source location of the assert (and abort the process under CTest or on a worker thread). Use
-  `conjure::testing::expect_assert` or `CONJURE_CHECK_ASSERTS(statement)` when a test expects one.
+  source location of the assert, and then the process aborts, unless the run passed
+  `--conjure-continue-on-assert` (or set `CONJURE_TEST_CONTINUE_ON_ASSERT`) and the assert fired on the test
+  thread. Use `conjure::testing::expect_assert` or `CONJURE_CHECK_ASSERTS(statement)` when a test expects one.
 - `log_capture: unexpected ERROR logged` means the case logged an ERROR without calling
   `allow_errors()` on its `log_capture`; `memory_guard: N allocation(s) still live` is a leak.
 - `style.check` failures list `path:line: rule: message`; run `python tools/check_style.py
@@ -105,14 +125,39 @@ only when no one else is building.
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every push to `main` and every pull request: `windows-msvc-debug` and
-`windows-msvc-dev` (tests; the Development leg also runs the export smoke), `linux-gcc-debug` (tests),
-`linux-clang-sanitize` (Clang Debug with ASan + UBSan, scripting off; sanitizer failures are fatal),
-`macos-debug` (tests) and `style-and-headers` (check_style, check_exports, check_docs, mkdocs, header check,
-then `dotnet format --verify-no-changes` on `Conjure.Managed`, `Conjure.Bootstrap` and `Conjure.TestScripts`
-with the SDK the job installs). Every build leg runs its test preset and then a second `ctest -L "downloaded|process"` pass,
-and the skip check covers both. The Distribution build with the unit suite run in Distribution, the `slow`
-cases (the `*-nightly` test presets exclude only `benchmark`), TSan, golden images and benchmarks run only
-in `.github/workflows/nightly.yml`
-(`distribution-export`, `full-matrix-nightly`, `linux-clang-tsan`, `golden-d3d12-warp` /
-`golden-vulkan-lavapipe`, `benchmarks-ci-class`); see `docs/handbook/ci.md`. Keep every leg green.
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request. Its jobs run on the owner's two
+self-hosted runners, which share one PC:
+
+- the Windows runner (`self-hosted, Windows, X64`): the legs `windows-msvc-debug` and `windows-msvc-dev` (the
+  Development leg also runs the export smoke: a headless editor export booted by the runtime for 120 frames) and the
+  `style-and-headers` job;
+- the Linux runner (`self-hosted, Linux, X64`, Ubuntu in WSL): the legs `linux-gcc-debug` and `linux-clang-sanitize`
+  (Clang Debug with ASan + UBSan, sanitizer failures fatal; scripting is off through the leg's
+  `-DCONJURE_WITH_SCRIPTING=OFF` configure argument, not through the preset);
+- no macOS leg until a macOS runner exists.
+
+Every build leg configures (a leg that requires scripting fails when the configure turned it off), builds, runs its
+test preset, then `ctest -L "downloaded|process" --no-tests=error`, then on Windows the widget kit goldens
+(`-L kit_visual`), and last `tools/ctest_check_skips.py` over every report of the leg: a skip fails the leg unless
+its label or name tag is allowed there. `style-and-headers` runs `check_style.py --tests-mirror-headers`, the
+Distribution path check tests, `check_exports.py`, the tool self-tests, the documentation checks (`check_docs.py`,
+the docs tools' tests, `regenerate_docs.py --check`, `mkdocs build --strict`), the header check
+(`conjure_header_check`) and `dotnet format --verify-no-changes` on `Conjure.Managed`, `Conjure.Bootstrap` and
+`Conjure.TestScripts`.
+
+`.github/workflows/nightly.yml` runs daily and gates no pull request: `full-matrix-nightly` and
+`full-matrix-nightly-linux` (the four build legs with the `*-nightly` test presets, or `-LE "benchmark|kit_visual"`
+for a leg without one, so the `slow`, `process` and `downloaded` cases run), `linux-clang-tsan`,
+`distribution-export` and `distribution-export-linux` (the Distribution build with its unit suite, the symbol and
+path checks and the export round trip), `golden-d3d12-warp` and `golden-vulkan-lavapipe` (only the lavapipe job
+is `continue-on-error`, until its references are stable, 08_testing D11; the WARP job fails while no
+`golden`-labelled case is registered, `docs/design/09_cross_area_resolutions.md` 4 item 15), and
+`benchmarks-ci-class` and `benchmarks-linux`. See `docs/handbook/development/continuous-integration.md`. Keep every
+leg green.
+
+## Design references
+
+- `docs/ARCHITECTURE.md` section 10 (where to find what) and section 9 (build and configuration matrix)
+- `docs/design/08_testing.md` 2-4 (test support library, start-up, preconditions and skips, CMake integration,
+  public API), 5.2 (required coverage per module), 7 (benchmarks, `feature_test`, CI) and 7.4 (definition of done)
+- `docs/design/06_engine_loop.md` 2.11 (command line) and 2.12 (errors and exit codes)

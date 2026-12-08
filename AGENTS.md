@@ -22,8 +22,10 @@ every AI agent (and human) working in the repository. Read it fully before touch
 | How to add a component | `.claude/skills/add-component/SKILL.md` |
 | Review checklist before every commit | `.claude/skills/code-review-checklist/SKILL.md` |
 | Driving the editor as an agent | `.claude/skills/editor-ai-control/SKILL.md` (the command catalogue itself: `docs/generated/editor_protocol.json`, wiki page `docs/api/editor/ai-protocol.md`) |
-| Benchmarks (harness, scenarios, thresholds, how to run them) | `tests/benchmarks/README.md`, `docs/handbook/testing.md` section 11 |
+| Benchmarks (harness, scenarios, thresholds, how to run them) | `tests/benchmarks/README.md`, `docs/handbook/development/testing-and-benchmarks.md` (Benchmarks) |
 | Module internals | `engine/src/<module>/README.md` |
+| Which design note covers a topic | `docs/ARCHITECTURE.md` section 10 |
+| Console-portability rules for new code | `docs/CONVENTIONS.md` section 9 |
 
 ## 2. Non-negotiable rules
 
@@ -37,7 +39,13 @@ every AI agent (and human) working in the repository. Read it fully before touch
    120 columns max, every variable initialised, one declaration per line.
 4. **Engine code never throws.** Use `conjure::core::result<T>` / `status` and `CONJURE_ASSERT`.
 5. **Every module ships tests** (`tests/<module>/`), every public type is covered, tests are
-   headless (null backends) and pass under `/W4 /WX` and `-Wall -Wextra -Werror`.
+   headless (null backends) and build under the warning set of `cmake/ConjureWarnings.cmake`. MSVC: `/W4
+   /permissive-` plus the extra `/w1`/`/we` warnings listed there, with C4201, C4251 and C4275 disabled and
+   `SYSTEM` headers at `/external:W0`. GCC and Clang: `-Wall -Wextra -Wpedantic -Wshadow -Wnon-virtual-dtor
+   -Wold-style-cast -Wcast-align -Wunused -Woverloaded-virtual -Wconversion -Wsign-conversion -Wnull-dereference
+   -Wdouble-promotion -Wformat=2 -Wimplicit-fallthrough`, and on GCC also `-Wmisleading-indentation
+   -Wduplicated-cond -Wduplicated-branches -Wlogical-op`. `CONJURE_WARNINGS_AS_ERRORS` (ON by default) adds `/WX`
+   and `-Werror`.
 6. **Warnings are errors.** Do not disable a warning to make a build pass; fix the code. If a
    third-party header is at fault, include it through the `SYSTEM` mechanism already in place.
 7. **Build and run the tests before reporting done.** `python tools/build.py --test` (add
@@ -52,6 +60,8 @@ every AI agent (and human) working in the repository. Read it fully before touch
    `python tools/third_party_notices.py --build-dir <tree>`; CTest `notices.up_to_date` fails until then).
 10. **Platform code stays behind backends.** No `#ifdef _WIN32` outside `platform_detect.h` and
     backend implementation files. Everything must build on Windows, Linux and macOS.
+11. **Never change a test's conditions, workload or environment to make it pass.** Fixing broken setup or a
+    harness bug is allowed; say so plainly in the commit and the report.
 
 ## 3. Repository layout
 
@@ -65,8 +75,9 @@ third_party/                       pinned dependencies      cmake/              
 docs/                              design + conventions     .claude/skills/        agent skills
 ```
 
-Modules (dependency order): `core -> ecs, platform, rhi, assets, audio, modules -> scene,
-renderer, physics, scripting -> engine -> editor, runtime`.
+Modules (dependency order; `CONJURE_ENGINE_MODULES` in `engine/CMakeLists.txt`, then the `runtime/` executable):
+`core -> ecs, platform, rhi, assets, audio, modules -> scene, renderer, physics, scripting -> engine -> bindings (when
+scripting is built) -> editor, runtime`.
 
 ## 4. Working on a module
 
@@ -139,7 +150,10 @@ Presets live in `CMakePresets.json`; `tools/build.py` wraps them and sets up MSV
       are documented with `<summary>` blocks; module README updated.
 - [ ] No third-party header leaks into public headers (glm excepted).
 - [ ] No platform ifdefs outside the allowed files.
-- [ ] The public API wiki and handbook pages for the change are written or updated
-      (`.claude/skills/write-docs/SKILL.md`; every public header referenced by include path) and
-      `python tools/docs.py check` passes.
+- [ ] Documentation: the docs lane writes and updates the wiki and handbook pages. The report and the
+      commit body list DOCS OWED (each page and the change it needs). The change makes only the docs edits
+      that `docs.check`, `docs.generated_up_to_date` and the strict site build need: a new public header named
+      by include path in `docs/api/<module>/`, a new module's handbook stub, the `mkdocs.yml` navigation entries
+      of a new module's handbook stub and wiki pages, and the output of `python tools/docs.py regenerate` after a
+      public header changed (generated text only, never authored prose). `python tools/docs.py check` passes.
 - [ ] Report lists what was built, what was tested, and anything left undone.

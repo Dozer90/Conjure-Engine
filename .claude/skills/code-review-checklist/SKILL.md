@@ -12,6 +12,18 @@ touching. Every item must hold. Fix, do not waive.
 
 - [ ] Builds with warnings as errors in Debug on the host (`python tools/build.py --test`).
 - [ ] All tests pass. New behaviour has tests: happy path, failure path, edge cases.
+- [ ] Test integrity (owner's rule): "Never change a test's conditions, workload or environment to make it pass;
+      fixing broken setup or a harness bug is allowed when the change says so plainly."
+- [ ] No test is skipped or disabled. A case that cannot run exits 77 through a precondition and CI's
+      `tools/ctest_check_skips.py` fails the leg unless the skip's label or name tag is allowed there; a disabled
+      test always fails it.
+- [ ] The change is read as GCC and Clang compile it, which a Windows host does not do: `cmake/ConjureWarnings.cmake`
+      gives them `-Wall -Wextra -Wpedantic -Wshadow -Wnon-virtual-dtor -Wold-style-cast -Wcast-align -Wunused
+      -Woverloaded-virtual -Wconversion -Wsign-conversion -Wnull-dereference -Wdouble-promotion -Wformat=2
+      -Wimplicit-fallthrough`, on GCC also `-Wmisleading-indentation -Wduplicated-cond -Wduplicated-branches
+      -Wlogical-op`, all errors under `-Werror`, and MSVC's `/W4` does not report all of them. POSIX and macOS
+      sources, which the host never compiles, include every header they use and match the shared header's
+      signatures.
 - [ ] No undefined behaviour: no uninitialised reads, no signed overflow, no dangling
       references/`string_view`s/`span`s, no use-after-move, no data races.
 - [ ] Every `result<T>` is checked before `value()`. Every `CONJURE_TRY` return type matches.
@@ -52,7 +64,19 @@ touching. Every item must hold. Fix, do not waive.
 - [ ] No exceptions thrown or caught in engine code.
 - [ ] Log categories per module; no `printf`/`std::cout` outside the console sink and tools.
 - [ ] CMake: files listed explicitly, deps through `conjure::` / `conjure::thirdparty::` aliases.
-- [ ] Module README updated; architecture docs updated if a design decision changed.
+- [ ] Every non-template public class that declares a member out of line, every namespace-scope function that is not a
+      template, inline, constexpr, consteval or friend, and every `extern` variable carries `CONJURE_API`
+      (`tools/check_exports.py`, CTest `exports.check_annotations`).
+- [ ] Code that a Distribution build ships follows `docs/CONVENTIONS.md` section 9 (console portability): no new
+      runtime code-loading path, file IO through `core::vfs`, explicit memory budgets, narrow seams.
+- [ ] Module README updated; if a design decision changed, the design note and `docs/ARCHITECTURE.md` sections it
+      changes are listed as DOCS OWED.
+- [ ] Documentation (docs lane): the docs lane writes and updates the wiki and handbook pages. The report and the
+      commit body list DOCS OWED (each page and the change it needs). The change makes only the docs edits that
+      `docs.check`, `docs.generated_up_to_date` and the strict site build need: a new public header named by
+      include path in `docs/api/<module>/`, a new module's handbook stub, the `mkdocs.yml` navigation entries of a
+      new module's handbook stub and wiki pages, and the output of `python tools/docs.py regenerate` after a public
+      header changed (generated text only, never authored prose).
 
 ## Hygiene
 
@@ -60,9 +84,30 @@ touching. Every item must hold. Fix, do not waive.
 - [ ] No build outputs, downloaded assets or IDE files staged (`git status`).
 - [ ] Commit subject `module: imperative summary`; body explains why when non-obvious.
 
+## Cross-wave gates
+
+From the end of `docs/ARCHITECTURE.md` section 11:
+
+- [ ] A public header change in a lower wave is a change to that module with its own tests; higher waves never
+      patch around it.
+- [ ] Every new component type, binding, editor command or feature lands in the same change as its `feature_test`
+      entity, call site, command fixture (`tests/editor/data/commands/<name>.json`) or `Conjure.Diagnostics.Check`
+      (`docs/design/08_testing.md` 7.4 item 6).
+- [ ] `tests/integration/test_determinism.cpp` stays green at 0, 2 and 8 job workers for every system added.
+- [ ] A `[NativeComponent]` mirror changes in the same change as the native struct it mirrors; the layout-hash
+      test is the gate.
+
 ## How to run a review as an agent
 
 1. `git diff --cached --stat` then read every changed file in full.
-2. Walk the four sections above, noting each violation with `file:line`.
+2. Walk every section above, noting each violation with `file:line`.
 3. Fix all violations, rebuild, rerun tests.
 4. Only then commit.
+
+## Design references
+
+- `docs/CODE_STYLE.cpp` (authoritative style) and `docs/CONVENTIONS.md` (naming, headers, errors, tests, CMake,
+  git, console portability)
+- `docs/design/08_testing.md` 5.1 (doctest conventions) and 7.4 (definition of done for a module)
+- `docs/design/09_cross_area_resolutions.md` (cross-area resolutions)
+- `docs/ARCHITECTURE.md` section 10 (where to find what)
