@@ -51,6 +51,13 @@ if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/integration/CMakeLists.txt")
 endif()
 add_subdirectory(integration)
 
+# The downloaded-asset tests (label downloaded, 08_testing.md 6.1, D12) after integration: they read the fixture
+# plugin directory tests/integration places in the cache.
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/downloaded/CMakeLists.txt")
+    message(FATAL_ERROR "tests: ${CMAKE_CURRENT_SOURCE_DIR}/downloaded/CMakeLists.txt does not exist")
+endif()
+add_subdirectory(downloaded)
+
 # The configure probes of the third-party pins (third_party/jxl_checks.cmake, jxl.cmake): no compiler, no download.
 add_subdirectory(third_party)
 

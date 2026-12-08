@@ -137,7 +137,9 @@ endif()
 # The plugin scenario: the fixture module and its LINK_ENGINE_SHARED host
 #------------------------------------------------------------------------------
 if(integrationHasEngine AND TARGET conjure::shared AND TARGET conjure::test_support_engine_shared)
-    set(CONJURE_INTEGRATION_MODULE_DIR "${PROJECT_BINARY_DIR}/test_modules_integration")
+    set(CONJURE_INTEGRATION_MODULE_DIR "${PROJECT_BINARY_DIR}/test_modules_integration" CACHE INTERNAL
+        "Where the build places the integration fixture modules; tests/downloaded reads it as well"
+    )
     set(pluginSourceDir "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sample_plugin")
     configure_file(
         "${pluginSourceDir}/module.json"

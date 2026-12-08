@@ -21,6 +21,7 @@ set(CONJURE_TEST_SUPPORT_ENGINE_HEADERS
     include/conjure/testing/input_script.h
     include/conjure/testing/log_category.h
     include/conjure/testing/protocol_client.h
+    include/conjure/testing/sample_project.h
     include/conjure/testing/world_builder.h
 )
 
@@ -30,6 +31,7 @@ set(CONJURE_TEST_SUPPORT_ENGINE_SOURCES
     src/input_script.cpp
     src/log_category.cpp
     src/protocol_client.cpp
+    src/sample_project.cpp
     src/world_builder.cpp
 )
 

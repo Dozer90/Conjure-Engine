@@ -20,6 +20,7 @@ set(CONJURE_SUPPORT_ENGINE_TEST_SOURCES
     test_input_script.cpp
     test_log_category.cpp
     test_protocol_client.cpp
+    test_sample_project.cpp
     test_world_builder.cpp
 )
 

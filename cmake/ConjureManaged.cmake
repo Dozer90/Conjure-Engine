@@ -42,6 +42,9 @@
 #     last configuration built is the one the executables find (the same rule as the test discovery of
 #     the windows-vs presets, CMakePresets.json).
 #
+#     A call from a directory that include(ConjureManaged) does not enclose, where CONJURE_MANAGED_CMAKE_FILE or
+#     CONJURE_DOTNET_EXECUTABLE reads empty, is a configure error.
+#
 #     Result variables: CONJURE_MANAGED_<N>_OUTPUT_DIR (the output directory) and the target properties
 #     CONJURE_MANAGED_OUTPUT_DIR and CONJURE_MANAGED_STAMP (the stamp file) on conjure_managed_<n>.
 #
@@ -246,6 +249,15 @@ function(conjure_add_managed_project)
             message(FATAL_ERROR "conjure_add_managed_project: ${required} is required")
         endif()
     endforeach()
+    # The include sets these as variables of the directory that includes this file, once (include_guard(GLOBAL)),
+    # while the function is visible everywhere. Called from a directory the include does not enclose, they read empty:
+    # the build step would only touch its stamp and both CTest entries would run 'cmake -P ""' and pass without
+    # checking anything, so the configure stops instead.
+    if(NOT CONJURE_MANAGED_CMAKE_FILE OR NOT CONJURE_DOTNET_EXECUTABLE)
+        message(FATAL_ERROR "conjure_add_managed_project(${ARG_NAME}): CONJURE_MANAGED_CMAKE_FILE or "
+            "CONJURE_DOTNET_EXECUTABLE is empty in ${CMAKE_CURRENT_SOURCE_DIR}; include(ConjureManaged) in a directory "
+            "that encloses it (the root CMakeLists.txt does)")
+    endif()
     # dotnet build runs from the source root (global.json), so a relative OUTPUT keeps its old meaning only as an
     # absolute path below the current binary directory.
     get_filename_component(ARG_OUTPUT "${ARG_OUTPUT}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}")

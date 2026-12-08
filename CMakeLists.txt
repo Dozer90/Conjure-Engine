@@ -126,7 +126,11 @@ add_subdirectory(engine)
 # the LINK_ENGINE_SHARED test modules link conjure::shared and nothing else from the engine.
 conjure_finalise_engine()
 
+# cmake/ConjureManaged.cmake is included here rather than in managed/ alone: the dotnet program and the helper's own
+# paths it sets are variables of the including directory, and the samples, a sibling of managed/, declare managed
+# projects with conjure_add_managed_project too.
 if(CONJURE_BUILD_MANAGED AND CONJURE_WITH_SCRIPTING)
+    include(ConjureManaged)
     add_subdirectory(managed)
 endif()
 
@@ -138,15 +142,18 @@ if(CONJURE_BUILD_RUNTIME)
     add_subdirectory(runtime)
 endif()
 
+# Before tests/: the samples declare targets the tests look for with if(TARGET ...) (the game assembly of feature_test,
+# conjure_managed_feature_test_scripts), and a target declared later is invisible to that check. The samples need the
+# managed SDK, which managed/ above has declared.
+if(CONJURE_BUILD_SAMPLES)
+    add_subdirectory(samples)
+endif()
+
 # The benchmarks live in the test tree (they share the support library and doctest), so the directory is
 # entered for either option; tests/CMakeLists.txt gates the test modules on CONJURE_BUILD_TESTS.
 if(CONJURE_BUILD_TESTS OR CONJURE_BUILD_BENCHMARKS)
     enable_testing()
     add_subdirectory(tests)
-endif()
-
-if(CONJURE_BUILD_SAMPLES)
-    add_subdirectory(samples)
 endif()
 
 conjure_print_configuration_summary()

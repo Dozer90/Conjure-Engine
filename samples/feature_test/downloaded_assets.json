@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "assets": [
+    {
+      "source": "models/DamagedHelmet.glb",
+      "destination": "downloaded/DamagedHelmet.glb",
+      "meta": "downloaded_meta/DamagedHelmet.glb.meta"
+    },
+    {
+      "source": "hdri/kloofendal_48d_partly_cloudy_puresky_1k.hdr",
+      "destination": "downloaded/kloofendal_48d_partly_cloudy_puresky_1k.hdr",
+      "meta": "downloaded_meta/kloofendal_48d_partly_cloudy_puresky_1k.hdr.meta"
+    }
+  ]
+}

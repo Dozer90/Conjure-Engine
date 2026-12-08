@@ -1,0 +1,14 @@
+{
+    "importer": "conjure.audio.clip",
+    "importerVersion": 1,
+    "schema": 1,
+    "settings": {
+        "forceMono": false,
+        "normalize": false,
+        "sampleRate": 0,
+        "storage": "auto",
+        "streamThresholdSeconds": 10.0
+    },
+    "subAssets": {},
+    "uuid": "3a877ac1-fe4e-4890-98b4-3ba808f4890b"
+}

@@ -1,0 +1,13 @@
+{
+    "importer": "conjure.renderer.texture",
+    "importerVersion": 2,
+    "schema": 1,
+    "settings": {
+        "colourSpace": "srgb",
+        "filter": "linear",
+        "generateMips": true,
+        "wrap": "repeat"
+    },
+    "subAssets": {},
+    "uuid": "9dda2d2e-b1b3-4ad1-9370-86f3278a8dc9"
+}

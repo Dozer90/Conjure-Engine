@@ -1,0 +1,12 @@
+{
+    "importer": "conjure.renderer.environment",
+    "importerVersion": 3,
+    "schema": 1,
+    "settings": {
+        "prefilteredSize": 128,
+        "sampleCount": 128,
+        "skySize": 512
+    },
+    "subAssets": {},
+    "uuid": "521b33ef-c2c4-4c2b-9405-b6514a8bc8f4"
+}

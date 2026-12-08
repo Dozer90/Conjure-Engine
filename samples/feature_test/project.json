@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "name": "feature_test",
+  "version": "0.1.0",
+  "assets_root": "assets",
+  "startup_scene": "scenes/feature_test.scene.json",
+  "modules": {
+    "search_paths": ["modules"],
+    "required": []
+  },
+  "scripting": {
+    "enabled": true,
+    "assembly": "managed/Game.dll"
+  },
+  "audio": {
+    "groups": [
+      {"name": "Music"},
+      {"name": "Effects"}
+    ]
+  },
+  "layers": ["Default", "Gameplay", "UI2D", "LayerA", "LayerB", "LayerC"],
+  "extensions": {
+    "physics_layers": {
+      "names": ["Default", "Gameplay", "UI2D", "LayerA", "LayerB", "LayerC"],
+      "ignore": [["LayerA", "LayerB"]]
+    }
+  }
+}
