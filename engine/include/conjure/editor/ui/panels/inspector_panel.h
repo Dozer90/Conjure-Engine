@@ -19,7 +19,10 @@
 // The inspector (docs/design/04_editor.md D11, 3.5), drawn with the widget kit alone (04b_editor_widget_kit.md 3.16.3,
 // 3.16.5, 3.16.11): one component.get document per component of the primary selection per frame, drawn through the
 // property drawers in a kit::property_grid; edits go back through component.set with a coalesce key per component,
-// so a drag is one undo entry. Top to bottom (editor UX round 2, items 12, 13 and 13a):
+// so a drag is one undo entry. It shows the entity block, the Entity section, a section per component and Add
+// component.
+//
+// Top to bottom (editor UX round 2, items 12, 13 and 13a):
 //
 // - The entity block: a note when several entities are selected (the primary, the one selected last, is shown); row 1,
 //   the enabled checkbox, the name field (TITLE, 26 px; entity.rename on a commit), while playing or paused the entity
