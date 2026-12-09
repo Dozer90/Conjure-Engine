@@ -49,6 +49,8 @@ class CONJURE_API persist_panel final : public editor_panel
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature">EMPTY_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"nothing_pinned"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">INSPECTOR_<wbr>PANEL</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"inspector"</span></code></td><td>The registry name of the panel a row&#x27;s go-to brings forward (the workspace shows it and hands it the pin).</td></tr>
+<tr><td>private</td><td><code class="signature">mGoTo</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../../../persist-list/persist-entry.html">persist_<wbr>entry</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRowsDrawn</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSkipsDrawn</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">SKIPPED_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"skipped"</span></code></td><td></td></tr>
@@ -74,7 +76,7 @@ class CONJURE_API persist_panel final : public editor_panel
     <span class="k">const</span> scene::scene *scene,
     <span class="k">const</span> <a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a> &amp;guid);</code></pre></div>
 
-<p>Appends to <code>text</code> the name a pin&#x27;s row gives its entity, here and in the toolbar&#x27;s pinned list: the entity&#x27;s name in <code>scene</code>, or its guid shortened to its first group (<code>display::short_guid</code>) when <code>scene</code> is <code>null</code>, the entity is gone (destroyed in play) or it has no name.</p>
+<p>Appends to <code>text</code> the name a pin&#x27;s row gives its entity, here and in the skipped pins&#x27; table: the entity&#x27;s name in <code>scene</code>, or its guid shortened to its first group (<code>display::short_guid</code>) when <code>scene</code> is <code>null</code>, the entity is gone (destroyed in play) or it has no name.</p>
 
 #### `before_summary` {#function-before-summary}
 
@@ -105,7 +107,7 @@ class CONJURE_API persist_panel final : public editor_panel
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <a href="../../../kit/containers/kit-panel-shell.html">kit::panel_shell</a> &amp;shell) <span class="k">override</span>;</code></pre></div>
 
-<p>The tab&#x27;s badge: the count of values pinned in the play session (<code>persisted()</code>) while there is one, in the persist tone, as the toolbar&#x27;s Persist pill counts them. In play the body begins at the window&#x27;s edges (<code>kit::panel_shell::set_flush</code>) so the tool row and the table run across the panel; while editing its sentences keep the window&#x27;s padding.</p>
+<p>The tab&#x27;s badge: the count of values pinned in the play session (<code>persisted()</code>) while there is one, in the persist tone. In play the body begins at the window&#x27;s edges (<code>kit::panel_shell::set_flush</code>) so the tool row and the table run across the panel; while editing its sentences keep the window&#x27;s padding.</p>
 
 #### `draw_contents` {#function-draw-contents}
 
@@ -132,6 +134,12 @@ class CONJURE_API persist_panel final : public editor_panel
 
 <p>Skipped pins of the last stop the last draw listed (0 while playing).</p>
 
+#### `take_go_to_request` {#function-take-go-to-request}
+
+<div class="function-declaration" id="function-take-go-to-request-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../../../persist-list/persist-entry.html">persist_entry</a>&gt; take_go_to_request() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The pin a row went to since the last call (nullopt when none), and forgets it: a copy of the entry whose row was pressed or activated, set once its entity was selected (never for a pin whose entity is gone, or when <code>selection.set</code> was refused). The workspace takes it after its panels drew, shows <code>INSPECTOR_PANEL</code> (<code>editor_workspace::show_panel</code>, which gives it the focus) and hands it the pin (<code>inspector_panel::reveal_pin</code>).</p>
+
 #### `target_text` {#function-target-text}
 
 <div class="function-declaration" id="function-target-text-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> std::string target_text(
@@ -146,7 +154,7 @@ class CONJURE_API persist_panel final : public editor_panel
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">const</span> <a href="../../../persist-list/persist-entry.html">persist_entry</a> &amp;entry);</code></pre></div>
 
-<p>What a <code>COMPONENT</code> or <code>FIELD</code> pin keeps, in the names people see (the inspector&#x27;s section titles and row labels, <code>display_text.h</code>), as the toolbar&#x27;s pinned list reads it after the entity: &quot;Transform &gt; Position&quot;, &quot;Sprite&quot;; a script&#x27;s field under its class&#x27;s own name (&quot;CellBehaviour &gt; Revealed&quot;, read from the entity&#x27;s script while it is there, else &quot;Script &gt; Revealed&quot;). &quot;&quot; for an <code>ENTITY</code> pin.</p>
+<p>What a <code>COMPONENT</code> or <code>FIELD</code> pin keeps, in the names people see (the inspector&#x27;s section titles and row labels, <code>display_text.h</code>), as the table&#x27;s Value column reads it after the entity: &quot;Transform &gt; Position&quot;, &quot;Sprite&quot;; a script&#x27;s field under its class&#x27;s own name (&quot;CellBehaviour &gt; Revealed&quot;, read from the entity&#x27;s script while it is there, else &quot;Script &gt; Revealed&quot;). &quot;&quot; for an <code>ENTITY</code> pin.</p>
 
 #### `value_summary` {#function-value-summary}
 
@@ -167,19 +175,27 @@ class CONJURE_API persist_panel final : public editor_panel
 
 #### `draw_pin` {#function-draw-pin}
 
-<div class="function-declaration" id="function-draw-pin-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> draw_pin(
+<div class="function-declaration" id="function-draw-pin-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../persist-panel.html#symbol-ui-persist-panel-pin-action">pin_action</a> draw_pin(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <a href="../../../kit/views/kit-table-view.html">kit::table_view</a> &amp;table,
     <span class="k">const</span> <a href="../../../persist-list/persist-entry.html">persist_entry</a> &amp;entry,
     <a href="../../../../../engine/core/types.html#symbol-usize">usize</a> index);</code></pre></div>
 
-<p>One pin&#x27;s row of the table; <code>true</code> when its unpin was pressed.</p>
+<p>One pin&#x27;s row of the table, drawn selected while its entity is the primary selection; what the row asked for (its unpin&#x27;s press wins over the row&#x27;s).</p>
 
 #### `draw_playing` {#function-draw-playing}
 
 <div class="function-declaration" id="function-draw-playing-1"><pre><code><span class="k">void</span> draw_playing(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <a href="../../../kit/containers/kit-panel-shell.html">kit::panel_shell</a> &amp;shell);</code></pre></div>
+
+#### `go_to_pin` {#function-go-to-pin}
+
+<div class="function-declaration" id="function-go-to-pin-1"><pre><code><span class="k">void</span> go_to_pin(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../../persist-list/persist-entry.html">persist_entry</a> &amp;entry);</code></pre></div>
+
+<p>Goes to a pin (a row&#x27;s press or activation): nothing for a pin whose entity is gone (<code>selection.set</code> would be refused with a <code>WARN</code>); otherwise <code>selection.set</code> from the UI client and, when it worked, the go-to request (a copy of <code>entry</code>).</p>
 
 #### `summary_at` {#function-summary-at}
 

@@ -21,6 +21,20 @@ kind: header
 |---|---|
 | [`ui::persist_panel`](persist-panel/ui-persist-panel.md) |  |
 
+## Enumerations
+
+### `ui::persist_panel::pin_action` {#symbol-ui-persist-panel-pin-action}
+
+```cpp
+enum class pin_action : u8 {
+    NONE = 0,
+    GO_TO,          // the row was pressed or activated
+    UNPIN           // its unpin was pressed
+};
+```
+
+What a pin&#x27;s row asked for in the frame it was drawn.
+
 ## Forward Declarations
 
 ### `scene` {#symbol-scene}

@@ -62,6 +62,8 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">mDrawers</code></td><td><code class="signature"><a href="../property-drawer/ui-property-drawer-registry.html">property_drawer_registry</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Drawn<wbr>Chromes</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><span class="k">const</span> <a href="../../kit/containers/kit-panel-chrome.html">kit::<wbr>panel_<wbr>chrome</a> *&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFramesDrawn</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mFrontFocus</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mFrontFrames</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mInstances</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="ui-editor-workspace-panel-instance.html">panel_<wbr>instance</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLayoutFile</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Layout<wbr>Loaded</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -73,8 +75,11 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">m<wbr>Module<wbr>Panels<wbr>Subscription</code></td><td><code class="signature"><a href="../../../../engine/core/event/event-subscription.html">core::event_subscription</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPanels</code></td><td><code class="signature"><a href="../editor-panel/ui-panel-registry.html">panel_registry</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Panels<wbr>To<wbr>Hide</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Panel<wbr>To<wbr>Front</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPanelToShow</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPending</code></td><td><code class="signature"><a href="ui-editor-workspace-pending-action.html">pending_action</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mPinsAdopted</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mPinsSeen</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Prefab<wbr>Message<wbr>Waiting</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Prefab<wbr>Request</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-workspace.html">support::<wbr>tracked_<wbr>command</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSaveAsError</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
@@ -101,6 +106,11 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">mToolbar</code></td><td><code class="signature"><a href="../panels/toolbar-panel/ui-toolbar-panel.html">toolbar_panel</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Trust<wbr>Prompt<wbr>Error</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">SAVE_AS_HINT</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"A path under assets://,<wbr> saved as a .scene.json file."</span></code></td><td>The hint over the Save scene as dialog&#x27;s path field: <code>true</code> whether the path typed or pre-filled ends in .<code>scene.json</code> or not (the suffix is added where it is missing, <code>editor_context::normalise_scene_path</code>), and for a path with or without its assets:// scheme.</td></tr>
+<tr><td>public</td><td><code class="signature">TITLE_<wbr>DIVIDER_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"title.divider"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">TITLE_<wbr>PROJECT_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"title.project"</span></code></td><td>The frame record keys of the menu bar&#x27;s title area (the board&#x27;s title row): the project&#x27;s name (muted), the &quot;/&quot; between (faint), the scene&#x27;s file name (strong) and the unsaved-changes dot, a 7 px circle in the play tone after the name, drawn only while the open scene has unsaved changes (<code>editor_context::scene_dirty</code>), with no text beside it; hovered, it shows <code>TITLE_UNSAVED_TIP</code>.</td></tr>
+<tr><td>public</td><td><code class="signature">TITLE_<wbr>SCENE_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"title.scene"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">TITLE_<wbr>UNSAVED_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"title.unsaved"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">TITLE_<wbr>UNSAVED_<wbr>TIP</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"Unsaved changes"</span></code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -115,6 +125,13 @@ class CONJURE_API editor_workspace
     <span class="k">bool</span> trust);</code></pre></div>
 
 <p>Answers the question the context&#x27;s <code>trust_prompt()</code> asks; <code>false</code>, and nothing happens, when it asks none. With <code>trust</code> (the &quot;Trust and open&quot; button) the project is trusted through <code>project.trust</code> and then opened through <code>project.open</code>, the same two requests a protocol client sends: <code>true</code> when both were accepted. A <code>project.trust</code> that fails leaves the question open and its error in <code><a href="#function-trust-prompt-error-1">trust_prompt_error</a>()</code>; a <code>project.open</code> that fails afterwards (playing, say) is logged like any menu command, and the project stays trusted. Without <code>trust</code> (&quot;Don&#x27;t open&quot;) the question is closed, nothing is recorded and the editor stays as it is: <code>true</code>.</p>
+
+#### `bring_forward` {#function-bring-forward}
+
+<div class="function-declaration" id="function-bring-forward-1"><pre><code><span class="k">bool</span> bring_forward(
+    std::string_view name);</code></pre></div>
+
+<p>Brings a registered panel forward without taking the focus: opens it as <code><a href="#function-open-panel-1">open_panel</a>()</code> does, then over the next few frames, once its window is in its dock node&#x27;s tab bar, selects its tab there. The focus moves with the tab only when the focused window is in that node (as a click on the tab would move it); a floating window is put in front of the others. What a new pin does with the Persist panel while playing or paused (editor UX round 2, item 16). False when unknown. A later request replaces one not carried out yet.</p>
 
 #### `close_panel` {#function-close-panel}
 
@@ -213,6 +230,12 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-open-panel-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-usize">usize</a> open_panel_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The panels that are instantiated and open (hidden instances are not counted).</p>
+
+#### `panel_to_front` {#function-panel-to-front}
+
+<div class="function-declaration" id="function-panel-to-front-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string_view panel_to_front() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The panel <code><a href="#function-bring-forward-1">bring_forward</a>()</code> is bringing forward; &quot;&quot; when none.</p>
 
 #### `panel_to_show` {#function-panel-to-show}
 
@@ -349,7 +372,7 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-show-panel-1"><pre><code><span class="k">bool</span> show_panel(
     std::string_view name);</code></pre></div>
 
-<p>Brings a registered panel to the front: opens it as <code><a href="#function-open-panel-1">open_panel</a>()</code> does and, when it next draws, gives its window the focus, which shows its tab in its dock node (from the frame after). What the Persist pill&#x27;s pinned list does with the Inspector. False when unknown. A later request replaces one not carried out yet.</p>
+<p>Brings a registered panel to the front: opens it as <code><a href="#function-open-panel-1">open_panel</a>()</code> does and, when it next draws, gives its window the focus, which shows its tab in its dock node (from the frame after). What a Persist panel row&#x27;s go-to does with the Inspector (editor UX round 2, item 16). False when unknown. A later request replaces one not carried out yet.</p>
 
 #### `start` {#function-start}
 
@@ -526,6 +549,11 @@ class CONJURE_API editor_workspace
 
 <div class="function-declaration" id="function-focus-next-window-1"><pre><code><span class="k">static</span> <span class="k">void</span> focus_next_window() <span class="k">noexcept</span>;</code></pre></div>
 
+#### `front_persist_on_pin` {#function-front-persist-on-pin}
+
+<div class="function-declaration" id="function-front-persist-on-pin-1"><pre><code><span class="k">void</span> front_persist_on_pin(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
 #### `guard_scene` {#function-guard-scene}
 
 <div class="function-declaration" id="function-guard-scene-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; guard_scene(
@@ -626,6 +654,10 @@ class CONJURE_API editor_workspace
 
 <div class="function-declaration" id="function-settle-default-tabs-1"><pre><code><span class="k">void</span> settle_default_tabs();</code></pre></div>
 
+#### `settle_front_panel` {#function-settle-front-panel}
+
+<div class="function-declaration" id="function-settle-front-panel-1"><pre><code><span class="k">void</span> settle_front_panel();</code></pre></div>
+
 #### `show_message` {#function-show-message}
 
 <div class="function-declaration" id="function-show-message-1"><pre><code><span class="k">void</span> show_message(
@@ -645,6 +677,10 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-take-compile-answer-1"><pre><code><span class="k">void</span> take_compile_answer(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">const</span> <a href="../../protocol/protocol-message/protocol-response.html">protocol_response</a> &amp;answer);</code></pre></div>
+
+#### `take_persist_go_to` {#function-take-persist-go-to}
+
+<div class="function-declaration" id="function-take-persist-go-to-1"><pre><code><span class="k">void</span> take_persist_go_to();</code></pre></div>
 
 #### `take_prefab_answer` {#function-take-prefab-answer}
 

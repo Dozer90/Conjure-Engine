@@ -31,6 +31,7 @@ struct CONJURE_API field_walk
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">assetName</code></td><td><code class="signature"><span class="k">const</span> <a href="../property-drawer.html#symbol-ui-asset-name-fn">asset_name_fn</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">entityName</code></td><td><code class="signature"><span class="k">const</span> <a href="../property-drawer.html#symbol-ui-entity-name-fn">entity_name_fn</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">marks</code></td><td><code class="signature"><span class="k">const</span> <a href="ui-property-marks.html">property_marks</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">path</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
@@ -75,9 +76,10 @@ struct CONJURE_API field_walk
 
 <div class="function-declaration" id="function-pin-pressed-1"><pre><code><span class="k">void</span> pin_pressed(
     <span class="k">const</span> <a href="../../../../engine/core/reflect/field-info/reflect-field-info.html">core::reflect::field_info</a> *field,
-    <span class="k">bool</span> container) <span class="k">const</span>;</code></pre></div>
+    <span class="k">bool</span> container,
+    std::optional&lt;<a href="../../../../engine/core/types.html#symbol-u8">u8</a>&gt; component = std::nullopt) <span class="k">const</span>;</code></pre></div>
 
-<p>Tells the caller the pin of the field the walk is at was pressed.</p>
+<p>Tells the caller the pin of the field the walk is at was pressed (<code>component</code>: the vector component an Alt + left click landed on, nullopt for the whole value).</p>
 
 <!-- doc-content:notes:start -->
 

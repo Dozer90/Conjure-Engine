@@ -46,6 +46,17 @@ enum class icon_command_kind : u8 {
 
 One step of a path in absolute <code>viewBox</code> units: <code>MOVE</code> and <code>LINE</code> use points[0]; <code>CUBIC</code> uses points[0] and points[1] as control points and points[2] as its end; <code>CLOSE</code> uses none.
 
+### `kit::icon_fill_rule` {#symbol-kit-icon-fill-rule}
+
+```cpp
+enum class icon_fill_rule : u8 {
+    NONZERO = 0,
+    EVENODD
+};
+```
+
+How a filled shape&#x27;s subpaths decide what is inside: <code>NONZERO</code> (SVG&#x27;s initial value) fills where the outlines wind around a point any number of times other than zero, <code>EVENODD</code> where they cross an odd number of times.
+
 ### `kit::icon_line_cap` {#symbol-kit-icon-line-cap}
 
 ```cpp

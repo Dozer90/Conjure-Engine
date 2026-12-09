@@ -1670,7 +1670,6 @@ nav:
               - "toolbar_panel.h":
                   - handbook/editor/editor/ui/panels/toolbar-panel.md
                   - "ui::toolbar_panel": handbook/editor/editor/ui/panels/toolbar-panel/ui-toolbar-panel.md
-                  - "ui::toolbar_panel::pinned_pin": handbook/editor/editor/ui/panels/toolbar-panel/ui-toolbar-panel-pinned-pin.md
               - "viewport_panel.h":
                   - handbook/editor/editor/ui/panels/viewport-panel.md
                   - "ui::viewport_panel": handbook/editor/editor/ui/panels/viewport-panel/ui-viewport-panel.md

@@ -80,7 +80,7 @@ class CONJURE_API property_grid final
 
 <div class="function-declaration" id="function-pin-column-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> pin_column() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True when the rows keep their pin slot.</p>
+<p>True while pins exist (play, <code>property_grid_props::pinColumn</code>): section headers show their pins.</p>
 
 #### `reveal` {#function-reveal}
 

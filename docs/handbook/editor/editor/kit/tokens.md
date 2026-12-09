@@ -72,7 +72,7 @@ enum class colour_token : u8 {
     ACCENT_HELD,            // derived: ACCENT_FILL further from its ink
     PLAY_HOVERED,           // derived: playSoft towards play (a play-toned control that is on)
     PLAY_HELD,
-    PERSIST_HOVERED,        // derived: persistSoft towards persist (the Persist pill, a pin that is on)
+    PERSIST_HOVERED,        // derived: persistSoft towards persist (the entity pin, a pin that is on)
     PERSIST_HELD,
     DISABLED_TEXT,          // derived: faint dimmed towards panel (a disabled widget's content)
     DISABLED_LINE,          // derived: controlLine dimmed towards panel (a disabled widget's edge)
@@ -149,6 +149,7 @@ enum class metric : u8 {
     STATUS_DOT,             // 7: the connected dot
     SEPARATOR_HEIGHT,       // 20
     SCROLLBAR,              // 6
+    ICON_XLARGE,            // 18: the toolbar's space toggle, the owner's icons
     ICON_LARGE,             // 16: tool and history icons
     ICON,                   // 14: tree and component icons
     ICON_SMALL,             // 12: tab, search and action icons
@@ -168,7 +169,7 @@ enum class metric : u8 {
     GAP_HEADER,             // 8: inside headers and tool rows
     GAP_LOG,                // 10: between console columns
     GAP_CHECK,              // 5: a checkbox and its label, the status dot and its text
-    GAP_VECTOR,             // 5: between a vector field's components
+    GAP_VECTOR,             // 0: between a vector field's components, which abut (owner 2026-12-09)
     GAP_ICON_TEXT,          // 4: a status segment's icon and its text
     TREE_INDENT,            // 16: per depth
     TREE_INDENT_BASE,       // 6
@@ -195,7 +196,7 @@ enum class tone : u8 {
     NONE = 0,       // control, controlLine, text
     ACCENT,         // accentSoft, accent, accentText
     PLAY,           // playSoft, play, playText
-    PERSIST,        // persistSoft, persist, persist (the Persist pill)
+    PERSIST,        // persistSoft, persist, persist (the inspector's entity pin)
     PREFAB,         // prefabSoft, prefabLine, strong (the prefab banner)
     WARNING,        // clear, warning, warning
     ERR             // clear, error, error

@@ -58,6 +58,7 @@ class CONJURE_API play_controller
 <tr><td>private</td><td><code class="signature">m<wbr>Marker<wbr>Version</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPendingStep</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="play-controller-pending-step.html">pending_<wbr>step</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPersist</code></td><td><code class="signature"><a href="../persist-list/persist-list.html">persist_list</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mPinsAdded</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Selection<wbr>Backup</code></td><td><code class="signature">std::vector&lt;<a href="../../../engine/core/uuid/uuid.html">core::uuid</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Session<wbr>Start<wbr>Fixed<wbr>Step</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Session<wbr>Start<wbr>Fixed<wbr>Time</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-f64">f64</a></code></td><td><code class="signature"><span class="mi">0.0</span></code></td><td></td></tr>
@@ -172,6 +173,12 @@ class CONJURE_API play_controller
     <span class="k">const</span> <a href="../persist-list/persist-request.html">persist_request</a> &amp;request);</code></pre></div>
 
 <p>Pins a field, a component or an entity (<code>persist_list::pin</code>) and emits <code>persist.changed</code> when the list changed. <code>WRONG_PLAY_STATE</code> while <code>EDITING</code>.</p>
+
+#### `pins_added` {#function-pins-added}
+
+<div class="function-declaration" id="function-pins-added-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u64">u64</a> pins_added() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>How many <code><a href="#function-pin-1">pin</a>()</code> calls added an entry (<code>persist_pin_result::added</code>) since the controller was made, over every play session: the Inspector&#x27;s pins, Alt+click, entity pins and the protocol&#x27;s <code>play.persist</code> alike. A request an existing pin covered, an unpin and <code>play.start</code>&#x27;s clearing of the list do not move it. The workspace brings the Persist panel forward when it grows (editor UX round 2, item 16).</p>
 
 #### `resume` {#function-resume}
 

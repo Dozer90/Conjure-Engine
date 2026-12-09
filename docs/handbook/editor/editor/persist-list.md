@@ -67,6 +67,16 @@ struct scene_snapshot;
 
 ### Public
 
+#### `persist_covers` {#function-persist-covers}
+
+<div class="function-declaration" id="function-persist-covers-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> persist_covers(
+    <span class="k">const</span> <a href="persist-list/persist-entry.html">persist_entry</a> &amp;entry,
+    <span class="k">const</span> <a href="../../engine/core/uuid/uuid.html">core::uuid</a> &amp;entity,
+    std::string_view component,
+    std::string_view pointer) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when the pin keeps a place of its own entity, by the list&#x27;s rules: <code>component</code> is the registered name (&quot;&quot; = the entity as a whole) and <code>pointer</code> the place inside it (&quot;&quot; = all of it). An <code>ENTITY</code> pin keeps every place of its entity; a <code>COMPONENT</code> pin every place of its component; a <code>FIELD</code> pin the places within its pointer, so a whole component is kept only by a <code>COMPONENT</code> or an <code>ENTITY</code> pin and the entity as a whole only by an <code>ENTITY</code> pin. A place of another entity is <code>false</code>: what a children pin keeps below its entity depends on the tree, which the caller walks.</p>
+
 #### `to_json` {#function-to-json}
 
 <div class="function-declaration" id="function-to-json-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../engine/core/json/document/json-document.html">core::json::document</a> to_json(

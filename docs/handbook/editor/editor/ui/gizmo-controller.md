@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/gizmo_controller.h` |
 | API ↗ | [The editor](../../../../api/editor/index.md), [The workspace UI](../../../../api/editor/workspace-ui.md) |
 
-<p>Transform gizmos over ImGuizmo: the first manipulated frame opens a transaction and caches the selected entities&#x27; world matrices; every frame with a delta dispatches <code>component.set_many</code> on the local transforms (through the parents&#x27; inverse world matrices, pivoting at the centroid) with the drag session as coalesce key; the release ends the transaction. Descendants of selected entities follow their ancestor instead of receiving the delta themselves. A drag keeps the operation it began with; a tool chosen meanwhile applies from the next drag.</p>
+<p>Transform gizmos over ImGuizmo: the first manipulated frame opens a transaction and caches the selected entities&#x27; world matrices; every frame with a delta dispatches <code>component.set_many</code> on the local transforms (through the parents&#x27; inverse world matrices, pivoting at the centroid) with the drag session as coalesce key; the release ends the transaction. Descendants of selected entities follow their ancestor instead of receiving the delta themselves. A drag keeps the operation it began with; a tool chosen meanwhile applies from the next drag. The Select tool (<code>SELECT</code>) draws no handles and starts no drag: the Scene view still picks entities by click.</p>
 
 ## Structs
 
@@ -46,9 +46,12 @@ enum class gizmo_operation : u8 {
     TRANSLATE = 0,
     ROTATE,
     SCALE,
-    UNIVERSAL
+    UNIVERSAL,
+    SELECT                  // no handles: the Select tool; the Scene view still picks by click
 };
 ```
+
+The gizmo&#x27;s tool: <code>TRANSLATE</code> (Move), <code>ROTATE</code>, <code>SCALE</code>, <code>UNIVERSAL</code> (all three at once; no toolbar button reaches it), and <code>SELECT</code>, which has no handles: the Select tool, under which the Scene view still picks by click.
 
 ### `ui::gizmo_space` {#symbol-ui-gizmo-space}
 
@@ -85,7 +88,7 @@ enum class gizmo_space : u8 {
 
 <div class="function-declaration" id="function-ui-to-string-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string_view to_string(<a href="gizmo-controller.html#symbol-ui-gizmo-operation">gizmo_operation</a> operation) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The wire name of an operation (&quot;translate&quot;).</p>
+<p>The wire name of an operation (&quot;translate&quot;, &quot;select&quot;).</p>
 
 <div class="function-declaration" id="function-ui-to-string-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string_view to_string(<a href="gizmo-controller.html#symbol-ui-gizmo-axis">gizmo_axis</a> axis) <span class="k">noexcept</span>;</code></pre></div>
 

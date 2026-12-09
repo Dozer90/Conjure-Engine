@@ -114,7 +114,7 @@ The rule a problem breaks.
 
 <div class="function-declaration" id="function-builtin-themes-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::span&lt;<span class="k">const</span> <a href="theme/theme.html">theme</a>&gt; builtin_themes();</code></pre></div>
 
-<p>The built-in themes in their fixed order: Midnight (the default and the &quot;dark&quot; base), Autumn, Deep Ocean, Aurora, Synthwave, High contrast. Embedded into the editor at build time from their <code><a href="theme/theme.html">theme</a></code> files, parsed once on the first call (thread-safe) and complete; every one passes <code>validate_theme</code>.</p>
+<p>The built-in themes in their fixed order: Midnight (the default and the &quot;dark&quot; base), Autumn, Deep Ocean, Aurora, Synthwave, High contrast, then the simple dark variations of Midnight, each with its own accent: Emerald, Citrine, Amethyst, Ruby, Tangerine, Teal, Rose, Sky, Graphite (15 in all). Embedded into the editor at build time from their <code><a href="theme/theme.html">theme</a></code> files, parsed once on the first call (thread-safe) and complete; every one passes <code>validate_theme</code>.</p>
 
 #### `derive_theme_roles` {#function-derive-theme-roles}
 

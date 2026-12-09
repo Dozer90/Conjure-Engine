@@ -181,7 +181,7 @@ class CONJURE_API theme_editor_panel final : public editor_panel
 <div class="function-declaration" id="function-label-slot-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../../../../engine/core/types.html#symbol-f32">f32</a> label_slot(
     <span class="k">const</span> <a href="../../../kit/kit-context/kit-kit-context.html">kit::kit_context</a> &amp;kit);</code></pre></div>
 
-<p>The width of the grid&#x27;s label slot, in pixels at 100 % as <code>kit::property_grid_props::labelWidth</code> takes it: the widest of its row labels, colour roles, fill groups (after their chevron) and a fill&#x27;s rows (indented one depth), measured with the kit&#x27;s text metrics. The grid takes at most what leaves the values 198 px (<code>kit::property_label_room</code>).</p>
+<p>The width of the grid&#x27;s label slot, in pixels at 100 % as <code>kit::property_grid_props::labelWidth</code> takes it: the widest of its row labels, colour roles, fill groups (after their chevron) and a fill&#x27;s rows (indented one depth), measured with the kit&#x27;s text metrics. The grid takes at most what leaves the values 198 px after the rows&#x27; status column (<code>kit::property_label_room</code>).</p>
 
 #### `last_problem` {#function-last-problem}
 

@@ -61,6 +61,7 @@ class CONJURE_API widget_gallery_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">mFieldOfView</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">60.0</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFilter</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFlip</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mGlobalSpace</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mGlow</code></td><td><code class="signature">std::array&lt;f32, <span class="mi">4</span>&gt;</code></td><td><code class="signature">{<span class="mi">2.4</span>f,<wbr> <span class="mi">1.2</span>f,<wbr> <span class="mi">0.36</span>f,<wbr> <span class="mi">1.0</span>f}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mGradient</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../../../theme/theme-gradient-stop.html">theme_<wbr>gradient_<wbr>stop</a>&gt;</code></td><td><code class="signature">{ <a href="../../../theme/theme-gradient-stop.html">theme_<wbr>gradient_<wbr>stop</a>{<a href="../../../theme/theme-colour.html">theme_<wbr>colour</a>{<span class="mi">0</span>x2f,<wbr> <span class="mi">0</span>x4b,<wbr> <span class="mi">0</span>x7f,<wbr> <span class="mi">0</span>xff},<wbr> <span class="mi">0.0</span>f},<wbr> <a href="../../../theme/theme-gradient-stop.html">theme_<wbr>gradient_<wbr>stop</a>{<a href="../../../theme/theme-colour.html">theme_<wbr>colour</a>{<span class="mi">0</span>x3e,<wbr> <span class="mi">0</span>x72,<wbr> <span class="mi">0</span>xcf,<wbr> <span class="mi">0</span>xff},<wbr> <span class="mi">0.55</span>f},<wbr> <a href="../../../theme/theme-gradient-stop.html">theme_<wbr>gradient_<wbr>stop</a>{<a href="../../../theme/theme-colour.html">theme_<wbr>colour</a>{<span class="mi">0</span>x6a,<wbr> <span class="mi">0</span>x4f,<wbr> <span class="mi">0</span>xc8,<wbr> <span class="mi">0</span>xff},<wbr> <span class="mi">1.0</span>f},<wbr> }</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mGrid</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
@@ -83,6 +84,8 @@ class CONJURE_API widget_gallery_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">mSearch</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSeed</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">1284</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSize</code></td><td><code class="signature">std::array&lt;f32, <span class="mi">2</span>&gt;</code></td><td><code class="signature">{<span class="mi">0.9</span>f, <span class="mi">0.9</span>f}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSnap</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSnapStep</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.5</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSpace</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSpeed</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-f64">f64</a></code></td><td><code class="signature"><span class="mi">4.5</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Sprite<wbr>Enabled</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
@@ -91,6 +94,7 @@ class CONJURE_API widget_gallery_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">m<wbr>Tile<wbr>Selected</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">1</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTint</code></td><td><code class="signature">std::array&lt;f32, <span class="mi">4</span>&gt;</code></td><td><code class="signature">{<span class="mi">1.0</span>f,<wbr> <span class="mi">0.886</span>f,<wbr> <span class="mi">0.722</span>f,<wbr> <span class="mi">1.0</span>f}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTool</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">1</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mToolbarTool</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">1</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTreeClosed</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Tree<wbr>Selected</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">6</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mUvRect</code></td><td><code class="signature">std::array&lt;f32, <span class="mi">4</span>&gt;</code></td><td><code class="signature">{<span class="mi">0.0</span>f,<wbr> <span class="mi">0.0</span>f,<wbr> <span class="mi">0.5</span>f,<wbr> <span class="mi">0.5</span>f}</code></td><td></td></tr>
@@ -200,6 +204,13 @@ class CONJURE_API widget_gallery_panel final : public editor_panel
 
 <div class="function-declaration" id="function-draw-property-grid-1"><pre><code><span class="k">void</span> draw_property_grid(
     <a href="../../../../../engine/core/types.html#symbol-f32">f32</a> width);</code></pre></div>
+
+#### `draw_snap` {#function-draw-snap}
+
+<div class="function-declaration" id="function-draw-snap-1"><pre><code><span class="k">void</span> draw_snap(
+    <a href="../../../kit/containers/kit-toolbar-strip.html">kit::toolbar_strip</a> &amp;strip);</code></pre></div>
+
+<p>The toolbar specimen&#x27;s Snap: the icon-only button with its step field joined to its right, as the editor&#x27;s.</p>
 
 #### `draw_strips` {#function-draw-strips}
 

@@ -51,6 +51,7 @@ class CONJURE_API property_row final : public layout_host
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>private</td><td><code class="signature">mAltPinAt</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::<wbr>vec2</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mBounds</code></td><td><code class="signature"><a href="../layout/kit-rect.html">rect</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mCursor</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFieldMarks</code></td><td><code class="signature"><a href="../widget.html#symbol-kit-field-mark-flags">field_mark_flags</a></code></td><td><code class="signature">field_<wbr>mark_<wbr>flags::<wbr>NONE</code></td><td></td></tr>
@@ -66,6 +67,12 @@ class CONJURE_API property_row final : public layout_host
 ## Functions
 
 ### Public
+
+#### `alt_pin_at` {#function-alt-pin-at}
+
+<div class="function-declaration" id="function-alt-pin-at-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a>&gt; alt_pin_at() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Where the Alt + left click that pinned the row landed this frame, in screen pixels (a vector&#x27;s component is found from it); nullopt in every other frame, and for a press of the status pin.</p>
 
 #### `bounds` {#function-bounds}
 
@@ -98,7 +105,7 @@ class CONJURE_API property_row final : public layout_host
 
 <div class="function-declaration" id="function-pin-pressed-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> pin_pressed() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True in the frame the row&#x27;s pin was pressed (never while covered).</p>
+<p>True in the frame the row&#x27;s status pin was pressed (never while covered) or the row was Alt + clicked while pinnable.</p>
 
 #### `place` {#function-place}
 

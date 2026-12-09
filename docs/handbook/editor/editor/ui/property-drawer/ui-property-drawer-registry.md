@@ -49,7 +49,9 @@ class CONJURE_API property_drawer_registry
 <tbody>
 <tr><td>private</td><td><code class="signature">mDrawers</code></td><td><code class="signature"><a href="../property-drawer.html#symbol-ui-draw-fn">draw_<wbr>fn</a>[<span class="na">static_<wbr>cast</span>&lt;<wbr><a href="../../../../engine/core/types.html#symbol-usize">usize</a>&gt;(core::<wbr>reflect::<wbr>field_<wbr>kind::<wbr>COUNT)]</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFallback</code></td><td><code class="signature"><a href="../property-drawer.html#symbol-ui-draw-fn">draw_fn</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mInstalled</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Module<wbr>Drawers</code></td><td><code class="signature"><span class="k">const</span> <a href="../../editor-module-consumer/editor-module-consumer.html">editor_<wbr>module_<wbr>consumer</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mReplaced</code></td><td><code class="signature"><span class="k">bool</span>[<span class="na">static_<wbr>cast</span>&lt;<wbr><a href="../../../../engine/core/types.html#symbol-usize">usize</a>&gt;(core::<wbr>reflect::<wbr>field_<wbr>kind::<wbr>COUNT)]</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -99,7 +101,7 @@ class CONJURE_API property_drawer_registry
     <span class="k">const</span> <a href="ui-property-field-marks.html">property_field_marks</a> &amp;marks = {},
     std::string_view valueScope = {}) <span class="k">const</span>;</code></pre></div>
 
-<p>One property on the section&#x27;s next line: a <code><a href="../../kit/containers/kit-property-row.html">kit::property_row</a></code> keyed <code>key</code> (unique in the section; never starting with &#x27;#&#x27;, which the kit&#x27;s own scopes use) with the context&#x27;s label, the field&#x27;s tooltip as its hint, <code>value_lines(kind)</code> lines, read only as the context says and the given marks, and the drawer of <code>kind</code> drawing the value in it, its fields&#x27; ids under <code>valueScope</code> when it is not empty (the row&#x27;s own id, its groups&#x27; open state and its pin are the same whatever the scope: an entity&#x27;s fields are its own while what the rows show is shared). The section must be open.</p>
+<p>One property on the section&#x27;s next line: a <code><a href="../../kit/containers/kit-property-row.html">kit::property_row</a></code> keyed <code>key</code> (unique in the section; never starting with &#x27;#&#x27;, which the kit&#x27;s own scopes use) with the context&#x27;s label, the field&#x27;s tooltip as its hint, <code>value_lines(kind)</code> lines, read only as the context says and the given marks, and the drawer of <code>kind</code> drawing the value in it, its fields&#x27; ids under <code>valueScope</code> when it is not empty (the row&#x27;s own id, its groups&#x27; open state and its pin are the same whatever the scope: an entity&#x27;s fields are its own while what the rows show is shared). An Alt + left click on one component of a plain vector reports it in <code>pinComponent</code>. The section must be open.</p>
 
 #### `drawer` {#function-drawer}
 
@@ -120,7 +122,7 @@ class CONJURE_API property_drawer_registry
     <a href="../../../../engine/core/reflect/field-info.html#symbol-reflect-field-kind">core::reflect::field_kind</a> kind,
     <a href="../property-drawer.html#symbol-ui-draw-fn">draw_fn</a> drawer);</code></pre></div>
 
-<p>Replaces the drawer of a kind (an empty function restores the built-in one).</p>
+<p>Replaces the drawer of a kind (an empty function restores the built-in one). A replaced vector drawer&#x27;s row pins its value whole: its components&#x27; places are its own.</p>
 
 #### `set_module_drawers` {#function-set-module-drawers}
 

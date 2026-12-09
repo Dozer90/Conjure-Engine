@@ -90,7 +90,7 @@ class CONJURE_API gizmo_controller
     <span class="k">const</span> <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;rectMin,
     <span class="k">const</span> <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;rectSize);</code></pre></div>
 
-<p>Draws the gizmo for the current selection inside the viewport rectangle and applies the user&#x27;s manipulation. Call once per frame between <code>ImGui::Begin</code> and End of the viewport window. Returns <code>true</code> in a frame that moved the selection (ImGuizmo reported a manipulation, or a drag&#x27;s delta was applied).</p>
+<p>Draws the gizmo for the current selection inside the viewport rectangle and applies the user&#x27;s manipulation. Call once per frame between <code>ImGui::Begin</code> and End of the viewport window. Returns <code>true</code> in a frame that moved the selection (ImGuizmo reported a manipulation, or a drag&#x27;s delta was applied). While <code>SELECT</code> is the active operation it draws nothing, reports no hover and starts no drag; a drag begun with another tool before <code>SELECT</code> was chosen finishes with that tool.</p>
 
 #### `end_drag` {#function-end-drag}
 

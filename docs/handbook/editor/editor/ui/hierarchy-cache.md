@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/ui/hierarchy_cache.h` |
 | API ↗ | [The editor](../../../../api/editor/index.md), [The workspace UI](../../../../api/editor/workspace-ui.md) |
 
-<p>The hierarchy panel&#x27;s flat row list: one pre-order walk per structural change, expansion state (by scene guid) and name filter, drawn with a list clipper so 10,000 entities cost <code>O(visible rows)</code>. Each row knows its parent&#x27;s row (where the tree&#x27;s Left key goes) and its entity&#x27;s child count. Names, enabled state, prefab-instance state and the selection, which change without a structural change, are refreshed for the visible rows only (<code>refresh_labels</code>), so no frame&#x27;s work grows with the rows outside the view (the hierarchy under 0.15 ms at any entity count). During play the rows also carry the play-mode markers: <code>PINNED</code> for an entity a pin names (with how many <code>FIELD</code> and <code>COMPONENT</code> pins, and whether an <code>ENTITY</code> pin keeps it whole), <code>TOUCHED</code> for one an editor command changed; the rows are rebuilt when <code>play_controller::marker_version()</code> moves, and the hierarchy never diffs the scene for them.</p>
+<p>The hierarchy panel&#x27;s flat row list: one pre-order walk per structural change, expansion state (by scene guid) and name filter, drawn with a list clipper so 10,000 entities cost <code>O(visible rows)</code>. Each row knows its parent&#x27;s row (where the tree&#x27;s Left key goes) and its entity&#x27;s child count. Names, enabled state, prefab-instance state and the selection, which change without a structural change, are refreshed for the visible rows only (<code>refresh_labels</code>), so no frame&#x27;s work grows with the rows outside the view (the hierarchy under 0.15 ms at any entity count). During play the rows also carry the play-mode markers: <code>PINNED</code> for an entity a pin names (with how many <code>FIELD</code> and <code>COMPONENT</code> pins, and whether an <code>ENTITY</code> pin keeps it whole), <code>TOUCHED</code> for one an editor command changed, and <code>UNPINNED_CHANGE</code> for a touched one with a logged change no pin keeps (<code>persist_covers</code>; an ancestor&#x27;s children pin keeps its whole subtree). The rows are rebuilt when <code>play_controller::marker_version()</code> or the edit log&#x27;s <code>places_version()</code> moves, never for a repeat of a place already logged, and the hierarchy never diffs the scene for them: a change the game made without a command marks nothing.</p>
 
 ## Structs
 
@@ -40,7 +40,8 @@ enum class hierarchy_row_flags : u16 {
     PINNED = 1 << 5,                // a pin of the play session names the entity
     TOUCHED = 1 << 6,               // an editor command changed the entity during the play session
     PINNED_WHOLE = 1 << 7,          // an ENTITY pin names the entity: it is kept whole
-    PINNED_WITH_CHILDREN = 1 << 8   // an ENTITY pin keeps its children too
+    PINNED_WITH_CHILDREN = 1 << 8,  // an ENTITY pin keeps its children too
+    UNPINNED_CHANGE = 1 << 9        // TOUCHED, and some logged change of the entity is kept by no pin (the dot)
 };
 ```
 

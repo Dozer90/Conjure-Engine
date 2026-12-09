@@ -13,11 +13,7 @@ kind: header
 
 <p>The toolbar (drawn with the widget kit): a fixed bar under the main menu bar, not a dock node and not a panel, so it cannot be closed, undocked or lost. It is the mockup&#x27;s toolbar strip (40 px, the theme&#x27;s toolbar fill, a line2 edge below), left to right:</p>
 
-## Structs
 
-| File | Description |
-|---|---|
-| [`ui::toolbar_panel::pinned_pin`](toolbar-panel/ui-toolbar-panel-pinned-pin.md) | One pin as its row shows it, kept between frames so the row&#x27;s views stay valid. |
 
 ## Classes
 
@@ -57,6 +53,7 @@ class toolbar_strip;
 <a id="extension-points"></a>
 <a id="functions"></a>
 <a id="internals-and-algorithms"></a>
+<a id="structs"></a>
 <a id="structs-and-types"></a>
 <a id="tests"></a>
 <a id="threading-model"></a>

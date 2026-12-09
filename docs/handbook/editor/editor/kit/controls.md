@@ -18,7 +18,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`kit::badge_props`](controls/kit-badge-props.md) | A badge (a tab&#x27;s count): <code>BADGE</code> text with <code>PAD_FIELD</code> on each side, 15 tall, radius <code>RADIUS_BADGE</code>, in the tone&#x27;s soft fill and text colour (<code>NONE</code>: control and muted). |
-| [`kit::button_props`](controls/kit-button-props.md) | A button: an optional leading icon, the label (<code>CONTROL</code>), a muted detail (&quot;Local&quot;, &quot;Default&quot;; <code>MONO</code> when it is a number, as Snap&#x27;s &quot;0.5&quot;), a shortcut hint (&quot;F&quot;) and a trailing chevron, in that order with <code>GAP_ROW</code> between them. The hint is faint at rest; hovered or held, and on a tone, it takes the detail&#x27;s colour, which those fills keep readable. A tone recolours a <code>FRAMED</code> or <code>GHOST</code> button (<code>PERSIST</code>: the Persist pill). |
+| [`kit::button_props`](controls/kit-button-props.md) | A button: an optional leading icon, the label (<code>CONTROL</code>), a muted detail (&quot;Local&quot;, &quot;Default&quot;; <code>MONO</code> when it is a number, as Snap&#x27;s &quot;0.5&quot;), a shortcut hint (&quot;F&quot;) and a trailing chevron, in that order with <code>GAP_ROW</code> between them. The hint is faint at rest; hovered or held, and on a tone, it takes the detail&#x27;s colour, which those fills keep readable. A tone recolours a <code>FRAMED</code> or <code>GHOST</code> button (<code>PERSIST</code>: the inspector&#x27;s entity pin while it keeps the entity). A button without a label (an icon-only one, such as the toolbar&#x27;s Snap) records <code>name</code> as its accessible name: never drawn, it is the widget&#x27;s text in the frame record, as an icon button&#x27;s label is. |
 | [`kit::checkbox_props`](controls/kit-checkbox-props.md) | A checkbox (.chk): a 14 px box (radius <code>RADIUS_CHECKBOX</code>, controlLine edge, sunken fill), ticked when checked: the accent fill (<code>ACCENT_FILL</code>) as fill and edge with a <code>check.tick</code> in its ink, <code>ACCENT_FILL_TEXT</code> (the tick, so High contrast does not rest on the fill alone). An optional label follows at <code>GAP_CHECK</code> (<code>BODY</code>, text) and the whole row (22 tall) takes the click. It takes a field&#x27;s marks (a bool row of the inspector): <code>PERSISTED</code> a persist edge and a persistSoft ring outside, <code>INVALID</code> an error edge, <code>READ_ONLY</code> no fill and a muted tick (it never presses), <code>MIXED</code> a faint dash in a clear box instead of the tick (pressing it reports the press: the caller sets every value). |
 | [`kit::dot_props`](controls/kit-dot-props.md) | A dot: the 6 px change dot (<code>DOT</code>, play) or the 7 px connected dot (<code>STATUS_DOT</code>, online). |
 | [`kit::dropdown_props`](controls/kit-dropdown-props.md) | A dropdown: the label (<code>BUTTON</code>: <code>CONTROL</code> text; <code>FIELD</code>: unused), the current value (<code>BUTTON</code>: the muted detail; <code>FIELD</code>: <code>BODY</code> in strong) and a <code>chevron.down</code>. While <code>open</code> it has a look of its own: the hovered fill (<code>BUTTON</code>: <code>CONTROL_HOVERED</code>; <code>FIELD</code>: <code>GHOST_HOVERED</code>, the hover a borderless control takes, where the closed field keeps sunken) inside an edge in <code>FOCUS_RING</code>, the accent, its chevron turned to point up, so it differs from a closed one at rest, under the pointer and with the keyboard&#x27;s focus ring. Pressed, open or not, it takes the held fill (<code>BUTTON</code>: <code>CONTROL_HELD</code>; <code>FIELD</code>: <code>SUNKEN_HELD</code>, as a clear checkbox&#x27;s box). The menu it opens is the caller&#x27;s. |
@@ -78,11 +78,12 @@ How a dropdown is drawn: <code>BUTTON</code> is a <code>FRAMED</code> button wit
 enum class icon_button_size : u8 {
     REGULAR = 0,
     PLAY,
-    HEADER
+    HEADER,
+    SMALL
 };
 ```
 
-The size of an icon button or toggle: <code>REGULAR</code> 28 x 26 (tools, history), <code>PLAY</code> 34 x 26 (the play group), <code>HEADER</code> 22 x 22 (a header&#x27;s action).
+The size of an icon button or toggle: <code>REGULAR</code> 28 x 26 (tools, history), <code>PLAY</code> 34 x 26 (the play group), <code>HEADER</code> 22 x 22 (a header&#x27;s action), <code>SMALL</code> 24 x 24 (the Scene view&#x27;s options strip).
 
 ### `kit::separator_direction` {#symbol-kit-separator-direction}
 
@@ -148,7 +149,7 @@ Which way a separator runs.
 
 <div class="function-declaration" id="function-kit-draw-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">bool</span> draw(<a href="widget/kit-widget-scope.html">widget_scope</a> &amp;scope, <span class="k">const</span> <a href="controls/kit-button-props.html">button_props</a> &amp;props);</code></pre></div>
 
-<p>Paints a button in its scope and returns whether it was pressed.</p>
+<p>Paints a button in its scope, records its name as its accessible name when it has no label, and returns whether it was pressed.</p>
 
 <div class="function-declaration" id="function-kit-draw-2"><pre><code><span class="na">CONJURE_API</span> <span class="k">bool</span> draw(<a href="widget/kit-widget-scope.html">widget_scope</a> &amp;scope, <span class="k">const</span> <a href="controls/kit-icon-button-props.html">icon_button_props</a> &amp;props);</code></pre></div>
 

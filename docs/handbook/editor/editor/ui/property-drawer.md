@@ -20,9 +20,9 @@ kind: header
 | [`ui::property_draw_context`](property-drawer/ui-property-draw-context.md) | What a drawer receives: the field description (attributes drive limits, steps, units and tooltips), how the row reads, the marks its fields take and where it draws. |
 | [`ui::property_drawer_registry::field_walk`](property-drawer/ui-property-drawer-registry-field-walk.md) | Where a path-aware draw is: the path and the pointer of the value being drawn, extended and cut back as the walk goes down and up, and what the caller gave it. |
 | [`ui::property_field`](property-drawer/ui-property-field.md) | A field a path-aware <code>draw_object</code> or <code>draw_json</code> draws, as its caller&#x27;s marks see it. The views are valid during the call only. |
-| [`ui::property_field_marks`](property-drawer/ui-property-field-marks.md) | What a field&#x27;s row shows during play: its marks (the change dot, the persisted mark of its values, its pin) and the pin&#x27;s and the dot&#x27;s tooltips. The texts must outlive the draw. |
+| [`ui::property_field_marks`](property-drawer/ui-property-field-marks.md) | What a field&#x27;s row shows during play: its marks (the change dot, the persisted mark of its values, its pin), the pin&#x27;s and the dot&#x27;s tooltips and, for a vector kept in part, the components a pin keeps (bit k: component k shows the persisted mark alone). The texts must outlive the draw. |
 | [`ui::property_marks`](property-drawer/ui-property-marks.md) | What a path-aware draw asks its caller about each field and tells it: the <code><a href="../kit/containers/kit-row-marks.html">row_marks</a></code> of the field&#x27;s row (the inspector&#x27;s pins and change dots during play; they replace the stock drawers&#x27; field hooks) and the press of its pin. Either may be empty: no marks, no pin. |
-| [`ui::property_row_reply`](property-drawer/ui-property-row-reply.md) | What one property row reported: its value changed, its pin was pressed. |
+| [`ui::property_row_reply`](property-drawer/ui-property-row-reply.md) | What one property row reported: its value changed, its pin was pressed and, for an Alt + left click on one component of a plain vector (see the header comment), which component (nullopt: the whole value). |
 | [`ui::property_walk`](property-drawer/ui-property-walk.md) | Where a path-aware draw starts and what it shows around the fields. |
 
 ## Classes
@@ -32,6 +32,14 @@ kind: header
 | [`ui::property_drawer_registry`](property-drawer/ui-property-drawer-registry.md) |  |
 
 ## Type Aliases
+
+### `ui::asset_name_fn` {#symbol-ui-asset-name-fn}
+
+```cpp
+using asset_name_fn = std::function<std::optional<std::string>(std::string_view guid)>;
+```
+
+Names the asset a reference value points at: its file name for a guid the asset database knows, nullopt for one it does not (the asset slot then shows the guid).
 
 ### `ui::draw_fn` {#symbol-ui-draw-fn}
 
@@ -63,7 +71,7 @@ The marks of the row a path-aware draw opens for a field.
 using field_pin_fn = std::function<void(const property_field &field)>;
 ```
 
-Called in the frame a field&#x27;s pin (on its row or its group) is pressed.
+Called in the frame a field&#x27;s pin (on its row or its group) is pressed, or its row Alt + clicked: the field&#x27;s <code>component</code> names the vector component the click landed on, nullopt for the whole value.
 
 ## Forward Declarations
 
