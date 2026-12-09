@@ -10,7 +10,7 @@ Every module ships tests, every public header has a test file, and every test is
 deterministic. This chapter documents the machinery that makes that cheap: the test support library under
 `tests/support/include/conjure/testing/`, the shared `main`, CMake registration, test naming and content, labels,
 preconditions and skipping, the header and style checks, how to write and run one test, the editor's and widget
-kit's tests and goldens, and the benchmarks.
+kit's tests and goldens, the GPU golden images, and the benchmarks.
 <!-- doc-content:purpose:end -->
 
 <!-- doc-content:body:start -->
@@ -97,7 +97,7 @@ Follow these test conventions:
 | Case names | `TEST_CASE("<type> - <behaviour in plain English>")`, e.g. `"slot_map - erase invalidates the handle generation"`; bug fixes add `"regression - <issue id> <summary>"` |
 | Variants | `SUBCASE`, never copied cases; loops `CAPTURE(index)` |
 | Tags in the name | `[slow]` (> 1 s), `[parallel]` (asserts on multi-worker behaviour), `[scripting]` (+ `* doctest::timeout(60)`), `[window]` (needs a real window; guarded by `CONJURE_TEST_REQUIRE(precondition::REAL_WINDOW)`) |
-| Assertions | `REQUIRE` only when continuing would dereference an invalid result, `CHECK` otherwise; floats through `doctest::Approx` or `CONJURE_CHECK_APPROX`; results through `CONJURE_REQUIRE_OK`, `CONJURE_CHECK_OK`, `CONJURE_CHECK_ERROR` |
+| Assertions | `REQUIRE` only when continuing would dereference an invalid result, `CHECK` otherwise; floats through `doctest::Approx` or `CONJURE_CHECK_APPROX`; results through `CONJURE_REQUIRE_OK`, `CONJURE_CHECK_OK`, `CONJURE_CHECK_ERROR`; a nullable pointer the case goes on to use through `CONJURE_REQUIRE_NOT_NULL` |
 | Fixtures | locals in the case body; `TEST_CASE_FIXTURE` allowed, fixture inheritance not |
 | Coverage per public type | construction/destruction, happy path, failure path (every `error_code` a `result` function can return), edge cases (empty, max, invalid or stale handle) |
 | Forbidden, checked by `check_style.py` (`forbidden-in-tests`) | `std::thread` / `std::jthread` (use `core::jobs`), `sleep_for`, wall-clock reads (`steady_clock` / `system_clock` / `high_resolution_clock::now`), `getenv` (only `test_main` reads variables); `doctest-include` catches a direct `<doctest/doctest.h>` |
@@ -119,8 +119,8 @@ a self-test in `tests/support/tests/` (`conjure_support_tests`, label `support`)
 
 | Header | Provides | Use it for |
 |---|---|---|
-| `conjure/testing/doctest.h` | `CONJURE_REQUIRE_OK(expr)`, `CONJURE_CHECK_OK(expr)`, `CONJURE_CHECK_ERROR(expr, errorCode)`, `CONJURE_TEST_REQUIRE(precondition)`, `describe_error(result)`, `has_error(result, code)`, `doctest::StringMaker` for `core::uuid` and `core::error`, `toString(core::error_code)` | every test file; the result macros evaluate their expression exactly once and print `category.CODE: message` on failure |
-| `conjure/testing/test_environment.h` | `enum class precondition : u8 { DOTNET_RUNTIME, DOWNLOADED_ASSETS, SOFTWARE_GPU_ADAPTER, LOOPBACK_TCP, REAL_WINDOW, AUDIO_DEVICE, COUNT }`, `struct test_environment` (seed, `jobThreadCount`, `isolatedProcess`, `goldenEnabled`, `updateGoldens`, `realWindowAllowed`, `continueOnAssert`, the four paths `repoAssetRoot`, `downloadedAssetRoot`, `outputRoot`, `temporaryRoot`, `executableName`), `environment()`, `precondition_holds()`, `require_precondition()`, `set_precondition_probe()`, `to_string(precondition)`, `SKIP_EXIT_CODE = 77` | reading the seed and thread count instead of environment variables; installing a probe for a module-dependent precondition |
+| `conjure/testing/doctest.h` | `CONJURE_REQUIRE_OK(expr)`, `CONJURE_CHECK_OK(expr)`, `CONJURE_CHECK_ERROR(expr, errorCode)`, `CONJURE_REQUIRE_NOT_NULL(expr)`, `CONJURE_TEST_REQUIRE(precondition)`, `describe_error(result)`, `has_error(result, code)`, `require_not_null(pointer, expression, file, line)`, `doctest::StringMaker` for `core::uuid` and `core::error`, `toString(core::error_code)` | every test file; the result macros evaluate their expression exactly once and print `category.CODE: message` on failure; see [Null pointers](#null-pointers) |
+| `conjure/testing/test_environment.h` | `enum class precondition : u8 { DOTNET_RUNTIME, DOWNLOADED_ASSETS, SOFTWARE_GPU_ADAPTER, LOOPBACK_TCP, REAL_WINDOW, AUDIO_DEVICE, SOFTWARE_VULKAN_ADAPTER, COUNT }`, `struct test_environment` (seed, `jobThreadCount`, `isolatedProcess`, `goldenEnabled`, `updateGoldens`, `realWindowAllowed`, `continueOnAssert`, the four paths `repoAssetRoot`, `downloadedAssetRoot`, `outputRoot`, `temporaryRoot`, `executableName`), `environment()`, `precondition_holds()`, `require_precondition()`, `set_precondition_probe()`, `to_string(precondition)`, `SKIP_EXIT_CODE = 77` | reading the seed and thread count instead of environment variables; installing a probe for a module-dependent precondition |
 | `conjure/testing/approx.h` | `approx_equal(left, right, epsilon = EPSILON)` for `f32`, `vec2/3/4`, `quat` (q and -q equal), `mat3/4`, `aabb`, `transform`; `EPSILON = 1.0e-5f`; `CONJURE_CHECK_APPROX(actual, expected)`; `StringMaker` for every math type | comparing results of whole computations |
 | `conjure/testing/log_capture.h` | `log_capture`: `contains(level, substring)`, `contains(substring)`, `count(level)`, `count()`, `entries()`, `messages()`, `messages(level)`, `allow_errors()`, `errors_allowed()`, `clear()`; `captured_log_entry { level, category, text }` | asserting on log output; the destructor fails the case when an `ERR` or `FATAL` was logged without `allow_errors()` |
 | `conjure/testing/assert_capture.h` | `expect_assert`: `count()`, `failures()` (span of `asserted_failure`, at most `CAPACITY = 8`), `last_message()`, `reset()`; `CONJURE_CHECK_ASSERTS(statement)` | code that must assert; scopes nest, record asserts from helper threads, and never allocate |
@@ -128,6 +128,26 @@ a self-test in `tests/support/tests/` (`conjure_support_tests`, label `support`)
 | `conjure/testing/allocation_scope.h` | `allocation_scope`: `allocation_count()`, `free_count()`, `allocated_bytes()`, `reset()`; `CONJURE_CHECK_NO_ALLOCATIONS(statement)` | allocation gates on hot paths (`parallel_for` dispatch, `slot_map` lookup) |
 | `conjure/testing/temp_directory.h` | `temp_directory` (optional name prefix): `path()`, `file(name)`, `write_text(name, text) -> result<void>`, `write_file(path, contents)` | the only place tests may do file I/O; unique per instance under `environment().temporaryRoot`, removed on destruction |
 | `conjure/testing/test_assets.h` | `repo_asset(relativePath)`, `downloaded_asset(relativePath)` | fixtures under `tests/assets` (always present) and `tests/.downloaded` (behind `precondition::DOWNLOADED_ASSETS`) |
+
+### Null pointers
+
+`CONJURE_REQUIRE_NOT_NULL(expr)` is for a case that goes on to use a nullable result, such as a `find()` or an
+asset's `get()`. It evaluates the expression once and yields a reference to what it points at. A null pointer logs a
+failure at the caller's file and line, with the expression's text, and ends the case as a failed `REQUIRE` does:
+
+```cpp
+CHECK(CONJURE_REQUIRE_NOT_NULL(map.find(first)) == "one");   // tests/core/containers/test_slot_map.cpp
+```
+
+The end of the case is a call the compiler knows never returns, so an optimising build sees the dereference on the
+non-null path only. A `REQUIRE(pointer != nullptr)` before the use cannot show it that. GCC's `-Wnull-dereference`
+(`cmake/ConjureWarnings.cmake`) needs this in the Linux GCC Development build, which compiles at `-O2` with warnings
+as errors. The macro also ends the case from inside a `CHECK(...)`, because `DOCTEST_CONFIG_SUPER_FAST_ASSERTS`
+leaves doctest's assertions without a `try`/`catch`.
+
+> [!WARNING]
+> Never use `CONJURE_REQUIRE_NOT_NULL` inside `CHECK_NOTHROW` or `CHECK_THROWS*`. They catch the exception that ends
+> the case and report it as their own result.
 
 <a id="41-the-engine-support-library"></a>
 
@@ -212,7 +232,7 @@ option exits with code 3.
 | `--conjure-seed=N` (decimal or `0x` hex) | `CONJURE_TEST_SEED` | `0x5EED` | seeds `core::random::default_engine()`; read back through `environment().seed` |
 | `--conjure-threads=N` (<= 1024) | `CONJURE_TEST_THREADS` | `clamp(hardware_concurrency(), 2, 8)` | `environment().jobThreadCount`; `0` runs every job inline |
 | `--conjure-isolated` | `CONJURE_TEST_ISOLATED` | off (CTest passes it) | unmet preconditions exit 77 instead of returning |
-| `--conjure-update-golden` | `CONJURE_TEST_UPDATE_GOLDEN` | off | tests that keep a reference overwrite it: the GPU golden images, the [widget kit goldens](#widget-kit-goldens), the protocol dump `docs/generated/editor_protocol.json` and the scene round-trip fixture |
+| `--conjure-update-golden` | `CONJURE_TEST_UPDATE_GOLDEN` | off | tests that keep a reference overwrite it: the [GPU golden images](#gpu-golden-images), the [widget kit goldens](#widget-kit-goldens), the protocol dump `docs/generated/editor_protocol.json` and the scene round-trip fixture |
 | `--conjure-continue-on-assert` | `CONJURE_TEST_CONTINUE_ON_ASSERT` | off | an unexpected assert on the test thread fails the case and continues instead of aborting |
 | - | `CONJURE_TEST_WINDOW=1` | off | `precondition::REAL_WINDOW` holds; never in CI |
 | - | `CONJURE_TEST_DOWNLOADED_ASSET_ROOT` | compile definition | the one variable that overrides a compiled-in path, for testing the precondition itself |
@@ -230,7 +250,8 @@ turns into *Not Run*; in a direct run it emits a doctest `MESSAGE` and returns f
 |---|---|
 | `DOWNLOADED_ASSETS` | `tests/.downloaded/` exists and the stamp file `.assets_ready` exists in its parent directory, i.e. `tests/.assets_ready` (`precondition_holds()` in `tests/support/src/test_environment.cpp`, as implemented) |
 | `REAL_WINDOW` | `CONJURE_TEST_WINDOW=1`; used by `tests/platform/test_backend_conformance.cpp` to run the GLFW backend through the same cases as the null backend |
-| `SOFTWARE_GPU_ADAPTER` | the probe that the rhi, renderer, engine and editor test executables install with `set_precondition_probe()` (`tests/rhi/rhi_test_support.cpp`, `tests/renderer/renderer_test_support.cpp`, also compiled into `conjure_editor_tests` when the renderer is built, and `tests/engine/engine_test_support.cpp`) can create a D3D12 device with `preferSoftwareAdapter` (WARP; false wherever D3D12 is not compiled); guards the D3D12 and Vulkan cases of `test_device`, `test_swapchain` and `test_shader_library` ([RHI module](../engine/rhi.md#9-tests)). `conjure_support_engine_tests` installs a D3D12-only copy of the probe (`tests/support/tests/engine/test_headless_engine.cpp`), never the platform's backend: it guards the `[gpu]` cases of `test_headless_engine.cpp` and `test_golden_image.cpp`, which name D3D12 and therefore report *Not Run* where D3D12 is not compiled |
+| `SOFTWARE_GPU_ADAPTER` | the probe that the rhi, renderer, engine and editor test executables install with `set_precondition_probe()` (`tests/rhi/rhi_test_support.cpp`, `tests/renderer/renderer_test_support.cpp`, also compiled into `conjure_editor_tests` when the renderer is built, and `tests/engine/engine_test_support.cpp`) can create a D3D12 device with `preferSoftwareAdapter` (WARP; false wherever D3D12 is not compiled); guards the D3D12 and Vulkan cases of `test_device`, `test_swapchain` and `test_shader_library` ([RHI module](../engine/rhi.md#9-tests)). `conjure_support_engine_tests` installs a D3D12-only copy of the probe (`tests/support/tests/engine/test_headless_engine.cpp`), never the platform's backend: it guards the `[gpu]` cases of `test_headless_engine.cpp` and `test_golden_image.cpp`, which name D3D12 and therefore report *Not Run* where D3D12 is not compiled. `conjure_golden_tests` installs a probe on the platform's golden backend instead (`tests/golden/golden_test_support.cpp`): the software adapter of D3D12 on Windows (WARP) and of Vulkan elsewhere (the CPU driver the loader picks); it guards every image case of the [GPU golden images](#gpu-golden-images) |
+| `SOFTWARE_VULKAN_ADAPTER` | the probe that the rhi, renderer and editor test executables install (`tests/rhi/rhi_test_support.cpp`, `tests/renderer/renderer_test_support.cpp`, also compiled into `conjure_editor_tests` when the renderer is built) can create a Vulkan device with `preferSoftwareAdapter`, a CPU driver such as Mesa's lavapipe (false at once wherever Vulkan is not compiled); guards the `[gpu]` cases on a CPU Vulkan device: the `test_swapchain` case that records barriers, a clear, a render pass and a read-back, and the two `test_renderer_gpu` cases that draw two lit spheres in perspective and a cube's shadows under a sun, a spot and a point light. All three are compiled only where the Vulkan backend is (`CONJURE_RHI_VULKAN`), so a Windows tree with the default D3D12-only backend has no such case to skip |
 | `AUDIO_DEVICE` | the probe `tests/audio/audio_test_support.cpp` installs finds a miniaudio playback device; guards `test_miniaudio_backend` ([Audio module](../engine/audio.md#13-tests)) |
 | `DOTNET_RUNTIME` | the probe the scripting, bindings and engine support libraries install finds the managed SDK this tree built (`Conjure.Managed.dll` under the `CONJURE_TEST_MANAGED_DIR` definition) and a .NET runtime (`scripting::is_runtime_available()` finds `hostfxr`); guards every `[dotnet]` and `[scripting]` case. The runtime tests install their own probe (`tests/runtime/runtime_test_support.cpp`): the managed SDK in `managed/` next to `conjure_runtime`, `Conjure.TestScripts` v1 and a .NET runtime; their `[dotnet]` case is compiled only where `CONJURE_RUNTIME_TEST_HAS_DOTNET` is 1 |
 | `LOOPBACK_TCP` | the probe `tests/editor/editor_test_support.cpp` installs can open and connect a loopback socket; guards the TCP transport cases |
@@ -240,7 +261,9 @@ without network is green. `tools/ctest_check_skips.py` reads the JUnit reports o
 `ctest` runs (`--junit`, repeatable) and the labels from `ctest --show-only=json-v1` and fails on any *Not Run*
 whose labels are not in `CONJURE_TEST_ALLOWED_SKIPS` (or `--allow-label`) and whose name carries no `--allow-tag`
 tag; CI runs it over both reports of a leg with `--allow-tag window --allow-tag downloaded --allow-tag audio_device`,
-plus `--allow-tag gpu` on Linux, where no D3D12 WARP adapter exists ([Continuous Integration](continuous-integration.md)).
+plus `--allow-tag gpu` on Linux, where no D3D12 WARP adapter exists. The nightly golden jobs pass no tag and allow no
+label, because every golden case must run; the tool's self-test holds each workflow job's `--allow-tag` set to its
+policy ([Continuous Integration](continuous-integration.md#6-the-nightly-workflow)).
 
 ### Downloaded-asset tests
 
@@ -250,8 +273,8 @@ plus `--allow-tag gpu` on Linux, where no D3D12 WARP adapter exists ([Continuous
 
 | File | Scenario |
 |---|---|
-| `test_gltf_damaged_helmet.cpp` | Khronos' DamagedHelmet through the glTF importer and the asset database: one node, one mesh of 14,556 vertices and 46,356 indices, one material and five 2048 x 2048 textures in their colour spaces, uploaded by the renderer on the null device over several frames |
-| `test_hdri_import.cpp` | the 1k `kloofendal_48d_partly_cloudy_puresky` HDRI through the environment importer and its bake: the sky and prefiltered cubemaps at the default sizes and mip counts, finite texels, the SH9 irradiance, and the upload on the null device in one frame |
+| `test_gltf_damaged_helmet.cpp` `[slow]` | Khronos' DamagedHelmet through the glTF importer and the asset database: one node, one mesh of 14,556 vertices and 46,356 indices, one material and five 2048 x 2048 textures in their colour spaces, uploaded by the renderer on the null device over several frames |
+| `test_hdri_import.cpp` `[slow]` | the 1k `kloofendal_48d_partly_cloudy_puresky` HDRI through the environment importer and its bake: the sky and prefiltered cubemaps at the default sizes and mip counts, finite texels, the SH9 irradiance, and the upload on the null device in one frame |
 | `test_feature_test_replay.cpp` | `samples/feature_test/commands/build_feature_test.json` replayed by an in-process headless editor (no protocol server, the null script host) over a stage of the sample with the downloaded assets and the sample plugin, which leaves out the files the replay writes: every file `commands/generated.json` lists under `compare` must equal the committed one byte for byte, the two scene `.meta` files under `pinned` must stay unchanged and the scenes keep their ids, no other scene or prefab file (or `.meta` of one) may appear in the replayed project's assets folder, the two lists may not share an entry, and the committed and the replayed scene must load into fresh `headless_engine`s with equal world hashes |
 | `test_feature_test_scene.cpp` | the sample staged with the downloaded assets, its built `Game.dll` and the sample plugin, run for 600 frames in a `headless_engine` with the real CLR, the scripting bindings, the renderer on the null device, physics and the null audio backend, with scripted input (W tapped at frame 10, a mouse move of (32, 16) at frame 20, gamepad 0 connected with A tapped at frame 30); see [The feature_test scene run](#the-feature_test-scene-run) |
 | `test_export_roundtrip.cpp` `[slow]` | the sample staged with the downloaded assets (no `Game.dll`, no plugin) exported through `engine::export_pipeline` with the runtime and its licence notices, and `alwaysInclude` naming `assets://scenes/sub_scene.scene.json`, the scene only the `SceneLoader` script names: the cooked `manifest.json` holds both roots, the startup scene and `sub_scene`; the notices travel byte for byte; the exported `conjure_runtime`, spawned with `--project <dir> --headless --frames 60`, exits 0 within 180 s and reports its 60-frame shutdown; and the development and the exported project, each loaded headless for one frame with the renderer, physics, audio and scripting off, hold as many entities with each component type on as many of them |
@@ -264,8 +287,12 @@ compile only where `conjure::renderer` exists. The replay compiles where the edi
 plugin are built, and the scene run where scripting, the bindings, the sample's `Game.dll` target and the sample plugin
 are; a tree without the renderer, physics or audio that the sample uses builds them and fails them at run time. The
 export round trip compiles where `conjure_runtime` is built and needs nothing else, since it loads the sample with
-every optional subsystem off. The directory writes no tag-label file, so every case is labelled `unit;downloaded`, the
-`[slow]` export round trip included, and `ctest -L downloaded` runs them all.
+every optional subsystem off.
+
+The three cases tagged `[slow]`, the export round trip and the two import scenarios, carry `unit;downloaded;slow`:
+the directory writes a tag-label file like `tests/integration` does, so `ctest -L slow` lists them with the other slow
+cases. They keep the `downloaded` label, so `ctest -L downloaded` still runs every case, and so does pull-request
+CI's `-L "downloaded|process"` step; no CI run gains or loses a case through the label.
 
 The `feature_test` sample's scenes and prefabs are the replay's output, committed as written. To change them, edit
 `build_feature_test.json`, run the replay, review each replayed file it writes below
@@ -492,14 +519,15 @@ leak; an unexpected `CONJURE_ASSERT` prints its source location and aborts the p
 | `integration`, `engine`, `bindings`, `editor`, `runtime`, `benchmarks` | the suites (`benchmarks` is the harness self-test, not the scenarios) | run |
 | `dotnet` | cases that start the real CLR (`tests/scripting`, `tests/bindings`, the `[scripting]` integration scenarios, the scripting benchmarks) | run; *Not Run* without the SDK |
 | `benchmark` | one entry per scenario of `conjure_benchmarks` (`benchmark.<module>.<scenario>`, plus the module label) | excluded; nightly `benchmarks-ci-class` |
-| `golden`, `downloaded`, `slow`, `process` | GPU golden images, downloaded fixtures (`conjure_downloaded_tests`, [Downloaded-asset tests](#downloaded-asset-tests)), > 1 s cases, tests that spawn an executable (`tests/runtime`, `test_editor_process`) | excluded; `nightly-test` excludes only `benchmark` and `kit_visual`; CI runs `downloaded|process` in a second step |
+| `golden`, `downloaded`, `slow`, `process` | GPU golden images (`conjure_golden_tests`, registered only with `CONJURE_TEST_GOLDEN_IMAGES` on, [GPU golden images](#gpu-golden-images)), downloaded fixtures (`conjure_downloaded_tests`, [Downloaded-asset tests](#downloaded-asset-tests)), > 1 s cases, tests that spawn an executable (`tests/runtime`, `test_editor_process`) | excluded; `nightly-test` excludes only `benchmark` and `kit_visual`; CI runs `downloaded|process` in a second step |
 
-Doctest's discovery gives every case of an executable the same labels. `tests/editor`, `tests/engine` and
-`tests/integration` therefore each write a file of label rules that CTest reads after discovery
+Doctest's discovery gives every case of an executable the same labels. `tests/editor`, `tests/engine`,
+`tests/integration` and `tests/downloaded` therefore each write a file of label rules that CTest reads after discovery
 (`conjure_<module>_tests_tag_labels.cmake`, a `TEST_INCLUDE_FILES` entry), which gives a case whose name carries
 `[slow]` the label `slow` as well. A `[slow]` integration case, such as `integration.stress_sample`, carries
-`unit;integration;slow`: the default presets leave it out and the nightly presets run it. The editor's file handles
-more tags ([Conformance](#conformance)).
+`unit;integration;slow`: the default presets leave it out and the nightly presets run it. A `[slow]` downloaded case
+carries `unit;downloaded;slow` ([Downloaded-asset tests](#downloaded-asset-tests)). The editor's file handles more
+tags ([Conformance](#conformance)).
 
 Filter with `ctest -L <label>` or `python tools/build.py --test -L <label>`; `-R` filters by entry name.
 
@@ -560,7 +588,7 @@ must leave every `[kit_visual]` case out.
 
 The widget kit's goldens are CPU renders of editor frames compared with committed reference images. They need no GPU:
 `soft_raster` rasterises ImGui's draw data in an integer pipeline, so the same draw data gives the same bytes on every
-compiler, optimisation level and platform. They are not the GPU golden images of `CONJURE_TEST_GOLDEN_IMAGES`, and
+compiler, optimisation level and platform. They are not the [GPU golden images](#gpu-golden-images), and
 their labels, `kit_visual` and `kit_conformance`, hold no `golden`, so the nightly GPU jobs' `ctest -L golden` (a
 regular expression) never selects them.
 
@@ -578,7 +606,7 @@ regular expression) never selects them.
 A reference is `tests/editor/data/kit_golden/<name>/<variant>.jxl`. `<name>` is `layout`, `gallery/<section>`, or
 `gallery_open/choices` (the open list), and `<variant>` is `<theme>_<percent>`, for example
 `gallery/buttons/autumn_150.jxl` or `layout/deep_ocean_150.jxl`. The files are lossless JPEG XL tagged sRGB, the
-repository's image format, in an ordinary folder outside Git LFS. The
+repository's image format, committed directly in an ordinary folder: the repository tracks no file in Git LFS. The
 renderer's codec (`conjure/renderer/jpeg_xl.h`) reads and writes them. The cases that compare references therefore
 compile with the renderer module only; the harness and the Grid Sweeper fixture, which `ui/test_default_layout.cpp`
 shares, build without it.
@@ -659,6 +687,102 @@ difference with the text hatched in blue. The statistics give the share of pixel
 outside the hatching, per region of the layout. The triptych is for review and is not a gate; the goldens are.
 `kit.triptych_tool` (label `tools`) is the tool's self-test.
 
+## GPU golden images
+
+`tests/golden/` builds `conjure_golden_tests`. It renders ten engine scenes, one Dear ImGui frame and one editor
+screenshot on a software adapter and compares each picture with a committed reference image.
+
+The executable is built in every test build that has the renderer and the engine support library, so a change that
+breaks it fails the build. `CONJURE_TEST_GOLDEN_IMAGES` (default `OFF`, `cmake/ConjureTesting.cmake`) only decides
+whether its cases are registered with CTest, under the label `golden` with a 600 s timeout. With the option off no
+golden case is registered, so no other run selects or skips one. Only the two nightly golden jobs turn it on
+([Continuous Integration](continuous-integration.md#6-the-nightly-workflow)).
+
+Each platform renders on one backend. `golden_image::platform_backend_name()` makes the choice, and the case names
+carry it, for example `golden - pbr_spheres matches its d3d12 reference`:
+
+| Platform | Backend | Software adapter | References |
+|---|---|---|---|
+| Windows | D3D12 | WARP | `tests/golden/reference/<name>/d3d12.jxl` |
+| every other platform | Vulkan | the CPU driver the Vulkan loader picks: Mesa's lavapipe on the CI runner | `tests/golden/reference/<name>/vulkan.jxl` |
+
+The executable installs its own `SOFTWARE_GPU_ADAPTER` probe on that backend
+([Preconditions and skipping](#6-preconditions-and-skipping)).
+
+### The staged project
+
+The scenes belong to `tests/golden/project`, a small project with scripting off. Only its ten scene files and the
+`.meta` file of every asset are committed. Each case copies the project into a temporary folder, and
+`golden_test::stage_project` writes every asset payload beside its `.meta` file: a sphere, a cube, a 40 x 40 m plane
+and a quad as glTF files, 22 materials, a 32 x 32 sprite texture and a 128 x 64 Radiance sky. Staging fails the case
+when a generated payload has no `.meta` file or a `.meta` file has no payload.
+
+The committed `.meta` files fix every uuid. A scene file names its meshes, materials, texture and environment by uuid,
+and a case loads its scene by the scene's own uuid. The scene manager then loads every asset the scene names before
+the first frame, so a picture never depends on how fast a job worker finishes a load.
+
+### The cases
+
+| Case | What it checks |
+|---|---|
+| `golden_project` | the staged project on the null device, without a software adapter: all 38 committed `.meta` files get their payloads, and each asset and mesh sub-asset imports under the uuid its `.meta` file fixes, with no import failure logged |
+| `pbr_spheres`, `ibl_only`, `shadows_directional_cascades`, `shadows_spot_point_soft`, `ssao_only`, `hdr_bloom_tonemap_aces`, `tonemap_reinhard`, `tonemap_agx`, `sprites_2d_ortho`, `debug_draw` | the scene rendered by `golden_image::render_offscreen` into a 640 x 360 off-screen target after three frames at 1/60 s; `ssao_only` shows the ambient-occlusion debug view, and `debug_draw` adds a system that draws a line, a box, a sphere and a line of text every frame |
+| `imgui_frame` | one fixed Dear ImGui window (text, a button, a ticked checkbox, a slider, a progress bar and a plot) drawn by the renderer's `imgui_renderer` into a 640 x 360 sRGB texture; it also checks the draw statistics and that no warning was logged |
+| `ai_screenshot` | an in-process headless editor with `--offscreen` and the engine arguments `--software-adapter --gpu-validation off` opens `pbr_spheres` and answers `view.screenshot` at 640 x 360; it also checks that the editor runs on the software device, not the null fallback, that every asset of the scene reached the GPU before the shot, and the renderer's counts of the frame the shot drew |
+
+Before its image comparison, each scene case checks the renderer's counts of the frame that was read back, recorded by
+a main-thread system at the end of every frame: three frames ran, one view was drawn, the extracted meshes, lights and
+sprites and the environment match the scene, no mesh renderer lacked its GPU mesh, and every mesh, material, sprite
+texture and environment the scene names was uploaded. A scene drawn with fallback assets therefore fails on its
+counts, not on its picture.
+
+`tests/golden/test_golden_editor.cpp` holds the two editor cases. `imgui_frame` is compiled only in a build with the
+editor and Dear ImGui, where the renderer compiles `imgui_renderer`; `ai_screenshot` only where the editor core is
+built. In Distribution, or without the editor, the file compiles to nothing.
+
+The comparison uses the `golden_options` defaults: a pixel mismatches when a channel differs by more than 3 of 255,
+up to 0.5 % of the pixels may mismatch, and the mean absolute error may be at most 1.0. The two shadow scenes and
+`ssao_only` allow a channel difference of 8 and 2 % mismatching pixels.
+
+### Running the golden images
+
+Configure a private tree with the option, build the executable and run the label:
+
+```bash
+python tools/build.py --preset windows-msvc-dev --build-dir build/golden --target conjure_golden_tests \
+    --test -L golden -- -DCONJURE_TEST_GOLDEN_IMAGES=ON
+build/golden/bin/conjure_golden_tests -tc="*pbr_spheres*"
+```
+
+On Linux use `--preset linux-gcc-dev`, and set `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json` so that the
+Vulkan loader takes lavapipe alone, as the nightly job does.
+
+A tree configured without the option still builds the executable. Run directly there, an image case skips where its
+software adapter is missing and otherwise fails with the message that golden images are disabled in this build;
+`golden_project` runs.
+
+A failing comparison writes `actual.png` and, when the sizes agree, `diff.png` (each channel's difference magnified
+eight times) under `<build>/test_output/conjure_golden_tests/golden/<name>/<backend>/`. A missing or unreadable
+reference fails as well.
+
+### Updating the golden references
+
+```bash
+build/golden/bin/conjure_golden_tests --conjure-update-golden -tc="*pbr_spheres*"
+```
+
+Update mode needs a tree configured with the option, and it renders on the platform's backend: regenerate the
+`d3d12.jxl` references on Windows and the `vulkan.jxl` references on Linux with lavapipe. A reference is rewritten
+only when it is missing, unreadable or fails the comparison, and the case then passes with a warning. A reference
+that still passes is never rewritten, so a change within the limits leaves the old image in place. The references are
+lossless JPEG XL tagged sRGB, the repository's image format, read and written by the renderer module and committed
+directly: the repository tracks no file in Git LFS.
+
+> [!IMPORTANT]
+> View every new or rewritten reference before committing it, then run the golden cases three times in a row: no
+> comparison may find a mismatching pixel. The committed references were checked this way. The limits let a small,
+> wholly wrong region pass, so the reference images of a pull request are the guard against a small missing object.
+
 <a id="11-benchmarks"></a>
 
 ## Benchmarks
@@ -713,7 +837,8 @@ in an ImGui frame without a renderer backend, with the bundled fonts the build i
 
 The items of `editor.default_layout_frame` are the most vertices a measured frame drew. The checks of what a frame drew
 apply to the measured frames, not the warm-up's. `tests/benchmarks/README.md` records the measured figures and the
-reasons for each budget.
+reasons for each budget. In the latest measurement the four `engine.full_frame_10k_*` rows passed their `desktop`
+budgets in Development builds on Windows and Linux.
 
 ## Related
 
@@ -724,7 +849,8 @@ reasons for each budget.
   [Assets](../engine/assets.md#12-tests), [Audio](../engine/audio.md#13-tests), [Modules](../engine/modules.md#9-tests-and-fixtures),
   [Engine](../engine/engine.md#11-tests), [Bindings](../engine/bindings.md#9-tests), [Editor](../editor/editor.md#10-tests),
   [Runtime](../engine/runtime.md#6-tests)
-- `tests/integration/CMakeLists.txt` (the scenario list), `tests/benchmarks/README.md`, `tests/support/engine/README.md`
+- `tests/integration/CMakeLists.txt` (the scenario list), `tests/benchmarks/README.md`,
+  `tests/support/engine/README.md`, `tests/golden/README.md`
 - [Setup and First Run](../getting-started/setup-and-first-run.md), [Building and Configuration](building-and-configuration.md), [Continuous Integration](continuous-integration.md)
 
 <a id="contents"></a>

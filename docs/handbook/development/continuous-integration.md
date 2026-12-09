@@ -76,10 +76,13 @@ build because
 `conjure_header_check` is part of `ALL`. Every leg stays headless: the `rhi` and `renderer` `[gpu]` cases, the
 `audio` `[audio_device]` cases and the `platform` `[window]` cases guard themselves with `CONJURE_TEST_REQUIRE`
 and report *Not Run* where the runner lacks the software GPU adapter, a playback endpoint or a display, and the
-skip check allows exactly those tags per leg. `[gpu]` is allowed on the Linux legs only: the Windows runner has
-the D3D12 WARP adapter, so the `[gpu]` cases run there. `[audio_device]` is allowed everywhere, because neither
-runner is guaranteed a playback endpoint (the Linux runner runs as a systemd service, and the Windows runner may
-run as a Windows service). On the legs that require scripting the `[dotnet]` cases run, because
+skip check allows exactly those tags per leg. Most `[gpu]` cases need D3D12's WARP adapter; the few on a CPU Vulkan
+device need a CPU driver such as Mesa's lavapipe (`SOFTWARE_VULKAN_ADAPTER`) and are compiled only where the Vulkan
+backend is, so the Windows legs, built with the default D3D12-only backend, have none. `[gpu]` is allowed on the
+Linux legs only: the Windows runner has the D3D12 WARP adapter, so the WARP cases run there.
+`[audio_device]` is allowed everywhere, because neither runner is guaranteed a playback endpoint (the Linux runner
+runs as a systemd service, and the Windows runner may run as a Windows service). On the legs that require scripting
+the `[dotnet]` cases run, because
 `actions/setup-dotnet` installs the SDK and the Configure step refuses a tree without scripting
 ([Testing and Benchmarks](testing-and-benchmarks.md#6-preconditions-and-skipping)).
 
@@ -100,7 +103,7 @@ version beside it is the release that SHA tags.
 
 | Step | Action | Notes |
 |---|---|---|
-| Checkout | `actions/checkout` (`v4.4.0`) with `lfs: true` | the LFS fixtures under `tests/assets`; checkout cleans the workspace |
+| Checkout | `actions/checkout` (`v4.4.0`) with `lfs: true` | the repository tracks no file in Git LFS (`.gitattributes` has no `filter=lfs` rule), so the option fetches nothing: the binary fixtures and the golden references are committed directly; checkout cleans the workspace |
 | .NET | `actions/setup-dotnet` (`v4.3.1`) with `dotnet-version: "10.0.x"`, installed into the runner's tool cache (`DOTNET_INSTALL_DIR`) | `cmake/FindNetHost.cmake`, the managed build and the `[dotnet]` cases; the runners' users cannot write the default install directories, and the tool cache persists between jobs |
 | Python | `actions/setup-python` (`v5.6.0`) with `3.12` | the `tools/*.py` checks and `download_test_assets.py`; the Linux runner's own `python3` has no `python` command |
 | MSVC | Windows only: `ilammy/msvc-dev-cmd` (`v1.13.0`) with `arch: x64` | the equivalent of `vcvars64.bat`, which `tools/build.py` does locally |
@@ -110,11 +113,11 @@ version beside it is the release that SHA tags.
 | Build | `cmake --build --preset <preset>`, with `--parallel` on Windows and `CMAKE_BUILD_PARALLEL_LEVEL` on Linux | warnings are errors |
 | Vulkan driver | `linux-clang-sanitize` only: `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json` for the later steps | the Vulkan loader loads Mesa's lavapipe alone (section 4) |
 | Test | `ctest --preset <preset> --output-junit junit.xml`, with `-j 12` on Linux in place of the preset's 4 jobs | the preset's label filter excludes `benchmark|golden|kit_visual|downloaded|slow|process`; output on failure; the Linux steps set the sanitizer options (section 4) |
-| Downloaded-asset and process tests | `ctest --test-dir build/<preset> -L "downloaded|process" --no-tests=error --output-junit junit_labels.xml` | the runtime and editor process tests, and the cases over the assets the download step fetched (the import scenarios and the `feature_test` replay, scene run and export round trip); a label that matches no test fails the step instead of passing with nothing run |
+| Downloaded-asset and process tests | `ctest --test-dir build/<preset> -L "downloaded|process" --no-tests=error --output-junit junit_labels.xml` | the runtime and editor process tests, and the cases over the assets the download step fetched (the import scenarios and the `feature_test` replay, scene run and export round trip; the `[slow]` ones among them carry `unit;downloaded;slow` and still match); a label that matches no test fails the step instead of passing with nothing run |
 | Kit goldens | Windows legs only: `ctest --test-dir build/<preset> -L kit_visual --no-tests=error --output-junit junit_kit_golden.xml` | the widget kit's CPU-rasterised goldens ([Widget kit goldens](testing-and-benchmarks.md#widget-kit-goldens)); they need no GPU, but their references were made with MSVC, so they gate the Windows legs alone; a failure leaves `actual.png` and `diff.png` under `test_output/conjure_editor_tests/kit_golden`, uploaded with the reports |
-| Check skips | `python tools/ctest_check_skips.py --build-dir ... --junit junit.xml --junit junit_labels.xml [--junit junit_kit_golden.xml] <skip-tags>` | reads every report of the leg (the kit goldens' on Windows) and fails on any *Not Run* outside `CONJURE_TEST_ALLOWED_SKIPS` and the leg's name tags: `window`, `downloaded`, `audio_device` everywhere, plus `gpu` on Linux |
+| Check skips | `python tools/ctest_check_skips.py --build-dir ... --junit junit.xml --junit junit_labels.xml [--junit junit_kit_golden.xml] <skip-tags>` | reads every report of the leg (the kit goldens' on Windows) and fails on any *Not Run* outside `CONJURE_TEST_ALLOWED_SKIPS` and the leg's name tags: `window`, `downloaded`, `audio_device` everywhere, plus `gpu` on Linux. The tool's self-test, run by `style-and-headers`, checks that every `--allow-tag` set in `ci.yml` and `nightly.yml` is the policy of its workflow, job and runner: this pull-request policy, the nightly and Distribution policies, and the golden policy of no tag for a `nightly.yml` job whose id starts with `golden-` ([The nightly workflow](#6-the-nightly-workflow)) |
 | Export smoke | `windows-msvc-dev` only: copy `samples/feature_test` to `build/export_smoke_project`, add each asset its `downloaded_assets.json` lists (from `tests/.downloaded`, below the copy's assets root, with the sample's `.meta` beside it), `conjure_editor --headless --trust-project --export build/export_smoke_out`, then `conjure_runtime --project build/export_smoke_out --headless --scripting --frames 120` | the sample is copied because opening a project writes `.meta` sidecars, `.conjure/` and `scripts/obj/` into it; the runner's editor has not approved that copy, so without `--trust-project` the export exits with 2 (`PROJECT_NOT_TRUSTED`); the export publishes the sample's scripts into `managed/Game.dll`, which `--scripting` runs on the CLR (a headless run leaves scripting off otherwise); the sample plugin is not staged, so `PluginProbe` records only that it is missing. The step fails on either exit code and reads no log: the editor's export names no `alwaysInclude`, so `sub_scene`, which only a script names, is not cooked and its load logs an `ERROR` without changing the runtime's exit code |
-| Upload test reports | `actions/upload-artifact` (`v4.6.2`) on failure: `junit.xml`, `junit_labels.xml`, `junit_kit_golden.xml` (Windows), `test_output/` | golden diffs, the kit goldens' failure images and the JUnit reports of a red leg |
+| Upload test reports | `actions/upload-artifact` (`v4.6.2`) on failure: `junit.xml`, `junit_labels.xml`, `junit_kit_golden.xml` (Windows), `test_output/` | the kit goldens' failure images, every case's output and the JUnit reports of a red leg |
 
 <a id="4-sanitizer-options"></a>
 
@@ -201,12 +204,13 @@ nightly `linux-clang-tsan` job runs with `TSAN_OPTIONS=halt_on_error=1:second_de
    process-wide singleton created by the test (a log sink, a job system) that is never destroyed.
 
 5. **Not Run.** An entry marked *Not Run* exited with 77: a precondition was not met. On the PR legs the
-   guarded cases are *Not Run* by design and allowed by their case-name tag: `[gpu]` (`SOFTWARE_GPU_ADAPTER`) on
-   the Linux legs, `[audio_device]` (`AUDIO_DEVICE`) and `[window]` (`REAL_WINDOW`) everywhere, and
-   `[downloaded]`; `ctest_check_skips.py` fails the leg on any other *Not Run*, which means a test was added
-   without its precondition probe, label or executable, a runner lost something it was set up to have (a
-   `[gpu]` skip on Windows: no WARP adapter; any `[dotnet]` skip), or a `[process]` case did not find its
-   executable (the label run writes `junit_labels.xml`, which the check reads too). Reproduce with
+   guarded cases are *Not Run* by design and allowed by their case-name tag: `[gpu]` (`SOFTWARE_GPU_ADAPTER`, or
+   `SOFTWARE_VULKAN_ADAPTER` for the cases on a CPU Vulkan device) on the Linux legs, `[audio_device]`
+   (`AUDIO_DEVICE`) and `[window]` (`REAL_WINDOW`) everywhere, and `[downloaded]`; `ctest_check_skips.py` fails
+   the leg on any other *Not Run*, which means a test was added without its precondition probe, label or
+   executable, a runner lost something it was set up to have (a `[gpu]` skip on Windows: no WARP adapter; any
+   `[dotnet]` skip), or a `[process]` case did not find its executable (the label run writes `junit_labels.xml`,
+   which the check reads too). Reproduce with
    `python tools/ctest_check_skips.py --build-dir build/<preset> --junit <file> [--junit <file>]` and the leg's
    `--allow-tag` list from `ci.yml` after `ctest --output-junit`.
 
@@ -221,6 +225,15 @@ pull request; a red nightly is a ticket for the module owner. `full-matrix-night
 and `benchmarks-ci-class`: the same steps in the same order, written for `bash` and without the MSVC step; the
 test steps of `full-matrix-nightly-linux` also set the sanitizer options.
 
+Every skip check of the workflow allows no label, and each passes the tag policy of its job. `ctest_check_skips.py`
+holds every `--allow-tag` set to that policy in its self-test, by job id and runner:
+
+| Jobs | Tags a skip may carry |
+|---|---|
+| the nightly test runs (`full-matrix-nightly`, `full-matrix-nightly-linux`, `linux-clang-tsan`) | `window`, `audio_device`, plus `gpu` on Linux; the downloaded cases must run |
+| a job whose id starts with `distribution-export` | the same plus `downloaded`, since these jobs fetch no downloaded assets |
+| a job whose id starts with `golden-` | none: every golden case must run, so the skip check passes no `--allow-tag` at all |
+
 | Job | Runner | What it runs |
 |---|---|---|
 | `full-matrix-nightly` | Windows | `windows-msvc-debug` with the `windows-msvc-debug-nightly` test preset and `windows-msvc-dev` with `ctest -LE "benchmark|kit_visual"`: the `slow`, `process` and `downloaded` cases included, the widget kit's goldens left to the pull-request legs; skips checked with `--allow-tag window --allow-tag audio_device` (the downloaded cases must run) |
@@ -228,8 +241,8 @@ test steps of `full-matrix-nightly-linux` also set the sanitizer options.
 | `linux-clang-tsan` | Linux | the `linux-clang-tsan` preset (ThreadSanitizer, scripting off, labels `core|ecs|scene|engine|integration`, only `benchmark` excluded) with `TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1`; no .NET step; it fetches the downloaded assets because its downloaded cases run; skips checked with `--allow-tag window --allow-tag audio_device --allow-tag gpu` |
 | `distribution-export` | Windows | builds `windows-msvc-dist`, and `conjure_editor` and `conjure_runtime` in `windows-msvc-dev`; requires both `runtime.distribution_symbols` and `runtime.distribution_paths` to be registered, then runs the Distribution `process|runtime` tests with `--no-tests=error`; exports a copy of `tests/assets/projects/scripted` with the Development editor (`--trust-project --export <dir> --distribution build/<dist-preset>/bin`, so the export copies the Distribution runtime, `conjure_shared`, `nethost.dll` when present, the Visual C++ runtime DLLs, `THIRD_PARTY_NOTICES.txt` and `shaders/`, publishes `Conjure.Bootstrap` and builds the project's `scripts/Game.csproj`); checks that the notices, `vcruntime140.dll`, `Conjure.Bootstrap.dll`, `Conjure.Managed.dll` and `Game.dll` arrived; runs the exported runtime headless with scripting for 300 frames, requires the log line of the project's `ExportProbe` script and runs `check_distribution_symbols.py --binary` on it; checks the exported assemblies and `.pdb` files with `check_distribution_paths.py`; then the whole unit suite in Distribution, `ctest --preset <dist-preset> --output-junit junit_dist.xml`, with its own skip check (below) |
 | `distribution-export-linux` | Linux | the same with `linux-gcc-dist` and `linux-gcc-dev`; no Visual C++ runtime ships, so the export check does not look for `vcruntime140.dll` |
-| `golden-d3d12-warp` | Windows | `windows-msvc-dev` with `-DCONJURE_TEST_GOLDEN_IMAGES=ON`, `ctest -L golden --no-tests=error` on WARP; diffs uploaded on failure |
-| `golden-vulkan-lavapipe` | Linux | `linux-gcc-dev` with golden images on lavapipe (`VK_DRIVER_FILES`), the same `ctest -L golden --no-tests=error`; the only `continue-on-error` job, until the references are stable for two weeks |
+| `golden-d3d12-warp` | Windows | `windows-msvc-dev` with `-DCONJURE_TEST_GOLDEN_IMAGES=ON`; `ctest -L golden --no-tests=error --output-junit junit_golden.xml`, serial because WARP already spreads each frame over the cores: the ten engine scenes, `imgui_frame` and `ai_screenshot` on WARP against their `d3d12.jxl` references, and `golden_project` ([GPU golden images](testing-and-benchmarks.md#gpu-golden-images)); a Check skips step that runs whenever the golden step ran, green or red, reads `junit_golden.xml` and allows no label and no tag; on failure `junit_golden.xml` and `test_output/` (the `actual.png` and `diff.png` of each failed comparison) are uploaded as `golden-d3d12-warp` |
+| `golden-vulkan-lavapipe` | Linux | the same with `linux-gcc-dev` and `ctest -j 12`, against the `vulkan.jxl` references; the golden step sets `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json`, so the Vulkan loader takes lavapipe alone; the golden cases carry no `[gpu]` tag, so a case that skips because lavapipe is missing fails the skip check; uploads as `golden-vulkan-lavapipe`; the only `continue-on-error` job, until the references are stable for two weeks |
 | `benchmarks-ci-class` | Windows | `conjure_benchmarks --class ci --enforce --out build/bench-windows.json` on `windows-msvc-dev`; the table goes to the step summary, and the JSON and text reports to an artefact, uploaded on failure too; a `status=SKIPPED` row fails the job after the summary is written; nothing is pushed anywhere (`permissions: contents: read`) |
 | `benchmarks-linux` | Linux | the same on `linux-gcc-dev`, writing `build/bench-linux.json` |
 
@@ -247,12 +260,12 @@ The configure presets no workflow uses are for local work only: `windows-msvc-as
 `linux-clang-debug`, `macos-debug`, `macos-dev` and `macos-dist`.
 
 > [!NOTE]
-> No CTest entry carries the `golden` label yet: `tests/golden` does not exist, and the test helper that renders a
-> scene for comparison (`golden_image::render_offscreen`) still answers `UNSUPPORTED`. The widget kit's goldens are
-> labelled `kit_visual`, not `golden`, and run on pull requests. The golden
-> steps run with `--no-tests=error`, so until the cases land both jobs fail with "No tests were found" rather than
-> passing with zero image comparisons (the lavapipe job stays `continue-on-error`). Every `ctest -L` run in both
-> workflows carries the flag for the same reason: a label that matches nothing is a broken registration, not a pass.
+> Only a tree configured with `CONJURE_TEST_GOLDEN_IMAGES=ON` registers the `golden` cases, and only the two golden
+> jobs configure one; elsewhere `conjure_golden_tests` is built with the tests but registers no case. The widget kit's
+> goldens are labelled `kit_visual`, not `golden`, and run on pull requests. The golden steps run with
+> `--no-tests=error`, so a configure that registered no golden case fails the job instead of passing with zero image
+> comparisons. Every `ctest -L` run in both workflows carries the flag for the same reason: a label that matches
+> nothing is a broken registration, not a pass.
 
 ## Related
 

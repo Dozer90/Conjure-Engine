@@ -165,6 +165,33 @@ The Debug tree (`build/debug`) of the same day reports the default layout at 1.3
 bar's build segment says "Debug"), both hierarchy rows at 0.051 ms, the steady console at 0.091 ms and the scrolled
 one at 1.42 ms; Debug only reports thresholds.
 
+### Full-frame rows, 2026-12-09
+
+The four `engine.full_frame_10k_*` rows were measured again on 2026-12-09, on an idle machine, in Development trees:
+`windows-msvc-dev` (MSVC) on Windows and `linux-gcc-dev` (GCC) on Linux. `engine.full_frame_10k_stress_sample` is
+the frame of `samples/stress_test` and was not in the table above. Every row passes its `desktop` budget; no
+threshold changed. The Windows figures:
+
+| Scenario | items | median_ms | p99_ms | allocs | desktop budget (p50 / p99 / allocs) | status |
+|---|---|---|---|---|---|---|
+| `engine.full_frame_10k_transform_render` | 10,000 | 0.47 | 0.69 | 0 | 4.000 / 8.000 / 0 | PASSED |
+| `engine.full_frame_10k_physics` | 10,000 | 4.0 | 4.7 | 0 | 12.0 / 16.0 / 0 | PASSED |
+| `engine.full_frame_10k_stress_sample` | 10,000 | 4.5 - 4.9 | 5.5 | 0 | 12.0 / 16.0 / 0 | PASSED |
+| `engine.full_frame_10k_scripts` | 10,000 | 0.13 | 0.17 | 0 | 5.000 / 10.0 / 0 | PASSED |
+
+The stress sample's median was 4.5 to 4.9 ms. The Linux run recorded the median alone:
+
+| Scenario | items | median_ms | p99_ms | allocs | desktop budget (p50 / p99 / allocs) | status |
+|---|---|---|---|---|---|---|
+| `engine.full_frame_10k_transform_render` | 10,000 | 1.09 | - | - | 4.000 / 8.000 / 0 | PASSED |
+| `engine.full_frame_10k_physics` | 10,000 | 5.75 | - | - | 12.0 / 16.0 / 0 | PASSED |
+| `engine.full_frame_10k_stress_sample` | 10,000 | 6.76 | - | - | 12.0 / 16.0 / 0 | PASSED |
+| `engine.full_frame_10k_scripts` | 10,000 | 0.24 | - | - | 5.000 / 10.0 / 0 | PASSED |
+
+A Windows tree first configured from a shell without the MSVC environment once built Development at `/Od` and ran
+these rows 4 to 30 times slower. The configure now refuses such a tree and prints the repair command
+(`conjure_derive_config_flags`, `cmake/ConjureConfigs.cmake`): configure Windows trees through `tools/build.py`.
+
 ## What each scenario does
 
 - `core.job_parallel_for_1m`: one `job_system::parallel_for` over 1,000,000 `u32` items (an increment each)

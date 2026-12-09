@@ -67,7 +67,10 @@ each time. The command file is the source; build the scene from it.
   presets run it.
 - `benchmark.engine.full_frame_10k_stress_sample` (`tests/benchmarks/bench_full_frame_10k.cpp`) replays the command
   file the same way and measures one frame of the sample with physics on and the renderer on the null device, against
-  the budgets of `engine.full_frame_10k_physics` (`tests/benchmarks/README.md`).
+  the budgets of `engine.full_frame_10k_physics` (`tests/benchmarks/README.md`): a `desktop` p50 of 12 ms and p99 of
+  16 ms with no allocation. Measured on 2026-12-09 on an idle machine, the frame took a median of 4.5 to 4.9 ms and a
+  p99 of 5.5 ms with 0 allocations in a Windows Development tree (`windows-msvc-dev`), and a median of 6.76 ms in a
+  Linux GCC Development tree (`linux-gcc-dev`).
 - Both stage and replay through `conjure::testing` (`tests/support/engine/include/conjure/testing/stress_sample.h`),
   which holds the sample's names and counts. Its self-test checks that the uuid the command file gives the mesh
   renderers is the one `cube.gltf.meta` records.
