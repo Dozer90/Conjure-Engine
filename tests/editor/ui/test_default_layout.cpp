@@ -387,6 +387,21 @@ namespace {
     }
 
     /// <summary>
+    /// True when the last frame drew an item of 'kind' inside 'area' (to half a pixel).
+    /// </summary>
+    [[nodiscard]] bool kind_inside(const kit::kit_context &kit, const kit::rect &area, kit::widget_kind kind) {
+        for (const kit::record_item &item : kit.record().items()) {
+            const kit::rect &bounds = item.bounds;
+            const bool inside = bounds.min.x >= area.min.x - 0.5f && bounds.min.y >= area.min.y - 0.5f &&
+              bounds.max.x <= area.max.x + 0.5f && bounds.max.y <= area.max.y + 0.5f;
+            if (item.kind == kind && inside) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
     /// What the data gaps of phase 4a (3.16.11) put on the default layout while play is paused with the fixture's
     /// pins: each console line's time first; the Persist table's pinned field before and after its edit (at 100 %:
     /// at 150 % the edit column cuts the runs after the value before) and who changed it, the fixture's commands
@@ -406,9 +421,12 @@ namespace {
             CHECK(any_holds(pins, " \xE2\x86\x92 "));
         }
         CHECK(any_holds(pins, persist_panel::changed_by_text(edit_origin::CLIENT)));
-        const kit::record_item *layer = session.find(kit::widget_kind::BUTTON, inspector_panel::LAYER_KEY);
+        // editor UX round 2, item 13a: Layer is a property row of the Entity section (was a "Layer: ..." button), its
+        // value a dropdown naming the layer.
+        const kit::record_item *layer = session.find(kit::widget_kind::PROPERTY_ROW, inspector_panel::LAYER_KEY);
         REQUIRE(layer != nullptr);
-        CHECK(kit.record().text_of(*layer).starts_with("Layer: "));
+        CHECK(kit.record().text_of(*layer) == "Layer");
+        CHECK(kind_inside(kit, layer->bounds, kit::widget_kind::DROPDOWN));
         const kit::record_item *banner = session.find(kit::widget_kind::OVERLAY, "prefab");
         REQUIRE(banner != nullptr);
         CHECK(label_inside(kit, banner->bounds, "1 override"));
@@ -564,8 +582,10 @@ TEST_SUITE("editor/ui/default_layout") {
         console_panel *console = dynamic_cast<console_panel *>(workspace.find_panel("console"));
         REQUIRE(console != nullptr);
         console->set_min_level(core::log_level::TRACE);
-        const inspector_panel *inspector = dynamic_cast<inspector_panel *>(workspace.find_panel("inspector"));
+        inspector_panel *inspector = dynamic_cast<inspector_panel *>(workspace.find_panel("inspector"));
         REQUIRE(inspector != nullptr);
+        // editor UX round 2, item 8: Info is off by default, so the sweep turns it on to keep the stats card in it.
+        editor.context().debug_draw().info = true;
         kit_test::kit_probe_scope probe;
 
         const auto check_clean = [&]() {
@@ -640,22 +660,28 @@ TEST_SUITE("editor/ui/default_layout") {
                 check_new_data(kit, session, scale);
                 sweep_phase_4a();
                 // The inspector scrolled to its end: the entity's own components, the guid's read-only row and the
-                // prefab markers; then back to its top.
+                // prefab markers; then back to its top. editor UX round 2, items 13 and 13a: those show only in
+                // Advanced, as the Entity section's Guid row and its groups (were sections of their own), so the sweep
+                // turns Advanced on for this step.
+                inspector->set_advanced(true);
+                session.frames(2);
                 const kit::record_item *block = session.find(kit::widget_kind::CONTAINER, "#entity");
                 REQUIRE(block != nullptr);
                 scope.set_mouse(block->bounds.centre(), false);
                 ImGui::GetIO().AddMouseWheelEvent(0.0f, -100.0f);
                 sweep_frame();
-                CHECK(session.find(kit::widget_kind::SECTION, "conjure.scene.guid") != nullptr);
-                CHECK(session.find(kit::widget_kind::SECTION, "conjure.scene.prefab_link") != nullptr);
+                CHECK(session.find(kit::widget_kind::PROPERTY_ROW, inspector_panel::GUID_KEY) != nullptr);
+                CHECK(session.find(kit::widget_kind::PROPERTY_GROUP, "conjure.scene.prefab_link") != nullptr);
                 ImGui::GetIO().AddMouseWheelEvent(0.0f, 100.0f);
+                inspector->set_advanced(false);
                 session.frames(2);
                 session.away();
                 // Playing.
                 (void) editor.ok("play.resume");
                 sweep_frame();
-                // editor UX round 2, items 5 and 16a: the pill is gone, so the Persist panel's first row (Cell (19)'s
-                // position) is sent to the inspector, which lights the field's row in the persist tone.
+                // editor UX round 2, items 5 and 16a: the pill is gone, so the Persist panel's row of Cell (19)'s
+                // position (named by the entity's name, "Cell", and the field) is sent to the inspector, which lights
+                // the field's row in the persist tone.
                 REQUIRE(workspace.show_panel("persist"));
                 session.frames(2);
                 probe.reset();
@@ -663,7 +689,8 @@ TEST_SUITE("editor/ui/default_layout") {
                 check_clean();
                 const kit::record_item *row = nullptr;
                 for (const kit::record_item &item : kit.record().items()) {
-                    const bool cell = kit.record().text_of(item).starts_with("Cell (19)");
+                    const std::string_view text = kit.record().text_of(item);
+                    const bool cell = text.starts_with("Cell Transform > Position");
                     if (item.kind == kit::widget_kind::TABLE_ROW && cell) {
                         row = &item;
                         break;
