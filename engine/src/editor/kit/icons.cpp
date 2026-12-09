@@ -1,6 +1,7 @@
 #include "conjure/editor/kit/icons.h"
 
 #include "editor/kit/builtin_icon_data.h"
+#include "editor/kit/icon_fill.h"
 
 #include "conjure/editor/log_category.h"
 
@@ -20,7 +21,8 @@
 // anti-aliased fill and stroke tessellation produces for the flattened icon in a scratch draw list at the origin, in
 // white with the opacity in the alpha: a draw copies it with a whole-pixel offset (so the anti-aliasing fringes stay
 // exact) and each run's colour. The mesh holds atlas coordinates (the white pixel, the baked line texture), so it is
-// rebuilt when the target draw list's atlas changes.
+// rebuilt when the target draw list's atlas changes. A fill with holes is planned by icon_fill.h and written here in
+// the layout ImGui's own anti-aliased concave fill writes.
 
 namespace conjure::editor::kit {
 
@@ -45,6 +47,11 @@ namespace conjure::editor::kit {
         // A bevel's two points sit at most this share of a neighbouring segment from their vertex, so the points of
         // two joins never meet.
         constexpr f32 MAX_BEVEL_SHARE = 0.4f;
+
+        // ImGui's clamp of an averaged fill normal (IM_FIXNORMAL2F in imgui_draw.cpp): a normal whose squared length is
+        // above the first is divided by that squared length, which scales it by no more than the second.
+        constexpr f32 MIN_NORMAL_LENGTH_SQUARED = 0.000001f;
+        constexpr f32 MAX_NORMAL_SCALE = 100.0f;
 
         // A disc (a round cap or join) never has fewer sides than this. ICON_FLATTEN_TOLERANCE alone would give a disc
         // of one or two pixels' radius five to seven sides (ImGui's own circles four to six: a dot drawn as a
@@ -534,39 +541,193 @@ namespace conjure::editor::kit {
         }
 
         /*-------------------------------------------------------------------*/
+        // Fills
+
+        /// <summary>
+        /// Fills one subpath on its own with ImGui's anti-aliased concave fill; false when the list grew past
+        /// ICON_MAX_MESH_VERTICES.
+        /// </summary>
+        [[nodiscard]] bool fill_subpath(ImDrawList &scratch, const std::vector<ImVec2> &points, ImU32 colour) {
+            // ImGui's anti-aliased fill puts its fringe outside a clockwise polygon only (imgui.h: counter-clockwise
+            // shapes get inward anti-aliasing), so a counter-clockwise subpath is filled reversed.
+            std::vector<ImVec2> outline = points;
+            if (signed_area(outline) < 0.0f) {
+                std::reverse(outline.begin(), outline.end());
+            }
+            scratch.AddConcavePolyFilled(outline.data(), static_cast<int>(outline.size()), colour);
+            return within_mesh_limit(scratch);
+        }
+
+        /// <summary>
+        /// Fills every subpath of three or more points on its own, in order: their union.
+        /// </summary>
+        [[nodiscard]] bool fill_each_subpath(
+          ImDrawList &scratch,
+          const std::vector<flat_subpath> &subpaths,
+          ImU32 colour
+        ) {
+            for (const flat_subpath &subpath : subpaths) {
+                if (subpath.points.size() < 3) {
+                    continue;
+                }
+                if (!fill_subpath(scratch, subpath.points, colour)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Writes a planned group in ImGui's own layout for a concave fill: with ImDrawListFlags_AntiAliasedFill an
+        /// inner and an outer vertex per point, half the fringe either side of it along the averaged normal of its
+        /// edges (clamped as ImGui clamps it), the group's triangles over the inner vertices and two triangles of
+        /// fringe per ring edge, which run outside the outer ring and into each hole; without it, one vertex per point
+        /// and the triangles. The bridges between holes and outer only repeat indices and get no fringe.
+        /// </summary>
+        void emit_group(ImDrawList &scratch, const fill_group &group, ImU32 colour) {
+            if ((colour & IM_COL32_A_MASK) == 0) {
+                return;
+            }
+            const ImVec2 uv = scratch._Data->TexUvWhitePixel;
+            const int pointCount = static_cast<int>(group.points.size());
+            const int triangleIndices = static_cast<int>(group.triangles.size());
+            const auto position = [&group](u32 index) noexcept {
+                return ImVec2(group.points[index].x, group.points[index].y);
+            };
+            if ((scratch.Flags & ImDrawListFlags_AntiAliasedFill) == 0) {
+                scratch.PrimReserve(triangleIndices, pointCount);
+                const u32 base = scratch._VtxCurrentIdx;
+                for (const u32 index : group.triangles) {
+                    scratch.PrimWriteIdx(static_cast<ImDrawIdx>(base + index));
+                }
+                for (u32 index = 0; index < static_cast<u32>(pointCount); ++index) {
+                    scratch.PrimWriteVtx(position(index), uv, colour);
+                }
+                return;
+            }
+
+            const f32 fringe = scratch._FringeScale;
+            const ImU32 clear = colour & ~IM_COL32_A_MASK;
+            scratch.PrimReserve(triangleIndices + pointCount * 6, pointCount * 2);
+            const u32 inner = scratch._VtxCurrentIdx;
+            const u32 outer = inner + 1;
+            for (const u32 index : group.triangles) {
+                scratch.PrimWriteIdx(static_cast<ImDrawIdx>(inner + (index << 1)));
+            }
+            std::vector<ImVec2> normals = {};
+            u32 ringStart = 0;
+            for (const u32 ringEnd : group.ringEnds) {
+                const u32 count = ringEnd - ringStart;
+                // The normal of each edge, from a point to the next: (dy, -dx) of its unit direction.
+                normals.assign(count, ImVec2(0.0f, 0.0f));
+                u32 from = count - 1;
+                for (u32 to = 0; to < count; ++to) {
+                    ImVec2 direction = position(ringStart + to) - position(ringStart + from);
+                    const f32 lengthSquared = direction.x * direction.x + direction.y * direction.y;
+                    if (lengthSquared > 0.0f) {
+                        direction = direction * ImRsqrt(lengthSquared);
+                    }
+                    normals[from] = ImVec2(direction.y, -direction.x);
+                    from = to;
+                }
+                from = count - 1;
+                for (u32 to = 0; to < count; ++to) {
+                    ImVec2 average = (normals[from] + normals[to]) * 0.5f;
+                    const f32 lengthSquared = average.x * average.x + average.y * average.y;
+                    if (lengthSquared > MIN_NORMAL_LENGTH_SQUARED) {
+                        average = average * std::min(1.0f / lengthSquared, MAX_NORMAL_SCALE);
+                    }
+                    average = average * (fringe * 0.5f);
+                    const ImVec2 point = position(ringStart + to);
+                    scratch.PrimWriteVtx(point - average, uv, colour);
+                    scratch.PrimWriteVtx(point + average, uv, clear);
+                    const u32 fromInner = inner + ((ringStart + from) << 1);
+                    const u32 toInner = inner + ((ringStart + to) << 1);
+                    const u32 fromOuter = outer + ((ringStart + from) << 1);
+                    const u32 toOuter = outer + ((ringStart + to) << 1);
+                    scratch.PrimWriteIdx(static_cast<ImDrawIdx>(toInner));
+                    scratch.PrimWriteIdx(static_cast<ImDrawIdx>(fromInner));
+                    scratch.PrimWriteIdx(static_cast<ImDrawIdx>(fromOuter));
+                    scratch.PrimWriteIdx(static_cast<ImDrawIdx>(fromOuter));
+                    scratch.PrimWriteIdx(static_cast<ImDrawIdx>(toOuter));
+                    scratch.PrimWriteIdx(static_cast<ImDrawIdx>(toInner));
+                    from = to;
+                }
+                ringStart = ringEnd;
+            }
+        }
+
+        /// <summary>
+        /// Fills one element's subpaths as one region under its rule (icon_fill.h). An element with at most one subpath
+        /// of three or more points, or whose plan has no hole, is filled subpath by subpath as ever; one with holes
+        /// fills its hole-free outers so and its holed groups from their planned triangles. False when the list grew
+        /// past ICON_MAX_MESH_VERTICES or the plan was refused (past the icon's budget, or no ear left).
+        /// </summary>
+        [[nodiscard]] bool fill_element(
+          ImDrawList &scratch,
+          const std::vector<flat_subpath> &subpaths,
+          icon_fill_rule rule,
+          ImU32 colour,
+          fill_budget &budget
+        ) {
+            // Step 0: a single ring is drawn as before, spending nothing.
+            const auto rings = std::count_if(subpaths.begin(), subpaths.end(), [](const flat_subpath &subpath) {
+                return subpath.points.size() >= 3;
+            });
+            if (rings <= 1) {
+                return fill_each_subpath(scratch, subpaths, colour);
+            }
+            std::vector<std::vector<math::vec2>> outlines(subpaths.size());
+            for (usize index = 0; index < subpaths.size(); ++index) {
+                for (const ImVec2 &point : subpaths[index].points) {
+                    outlines[index].push_back(math::vec2(point.x, point.y));
+                }
+            }
+            const fill_plan plan = plan_fill(outlines, rule, budget);
+            if (plan.outcome == fill_outcome::REFUSED) {
+                return false;
+            }
+            if (plan.outcome == fill_outcome::AS_BEFORE) {
+                return fill_each_subpath(scratch, subpaths, colour);
+            }
+            usize own = 0;
+            usize group = 0;
+            for (usize index = 0; index < subpaths.size(); ++index) {
+                if (own < plan.ownSubpaths.size() && plan.ownSubpaths[own] == index) {
+                    ++own;
+                    if (!fill_subpath(scratch, subpaths[index].points, colour)) {
+                        return false;
+                    }
+                } else if (group < plan.groups.size() && plan.groups[group].outerSubpath == index) {
+                    emit_group(scratch, plan.groups[group], colour);
+                    ++group;
+                    if (!within_mesh_limit(scratch)) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        /*-------------------------------------------------------------------*/
         // Meshes
 
         /// <summary>
         /// Tessellates one element's fill and stroke into the scratch list and records their runs; false when the list
-        /// grew past ICON_MAX_MESH_VERTICES.
+        /// grew past ICON_MAX_MESH_VERTICES or the fill's holes could not be planned within the icon's budget.
         /// </summary>
         [[nodiscard]] bool add_element(
           ImDrawList &scratch,
           const icon_element &element,
           const std::vector<flat_subpath> &subpaths,
           f32 unit,
+          fill_budget &budget,
           std::vector<mesh_run> &runs
         ) {
             if (element.fill.kind != icon_paint_kind::NONE && element.fillOpacity > 0.0f) {
                 const u32 start = static_cast<u32>(scratch.VtxBuffer.Size);
-                for (const flat_subpath &subpath : subpaths) {
-                    if (subpath.points.size() < 3) {
-                        continue;
-                    }
-                    // ImGui's anti-aliased fill puts its fringe outside a clockwise polygon only (imgui.h: counter-
-                    // clockwise shapes get inward anti-aliasing), so a counter-clockwise subpath is filled reversed.
-                    std::vector<ImVec2> outline = subpath.points;
-                    if (signed_area(outline) < 0.0f) {
-                        std::reverse(outline.begin(), outline.end());
-                    }
-                    scratch.AddConcavePolyFilled(
-                      outline.data(),
-                      static_cast<int>(outline.size()),
-                      white_with_alpha(element.fillOpacity)
-                    );
-                    if (!within_mesh_limit(scratch)) {
-                        return false;
-                    }
+                if (!fill_element(scratch, subpaths, element.fillRule, white_with_alpha(element.fillOpacity), budget)) {
+                    return false;
                 }
                 const u32 end = static_cast<u32>(scratch.VtxBuffer.Size);
                 runs.push_back({element.fill, start, end - start});
@@ -648,8 +809,10 @@ namespace conjure::editor::kit {
             scratch._ResetForNewFrame();
             scratch.PushClipRect(ImVec2(-pixelSize, -pixelSize), ImVec2(pixelSize * 2.0f, pixelSize * 2.0f));
             scratch.PushTextureID(texture);
+            // One budget for the hole work of the whole mesh, shared by its elements.
+            fill_budget budget = {};
             for (usize index = 0; index < icon.elements.size(); ++index) {
-                if (!add_element(scratch, icon.elements[index], outlines[index], unit, mesh.runs)) {
+                if (!add_element(scratch, icon.elements[index], outlines[index], unit, budget, mesh.runs)) {
                     mesh.runs.clear();
                     mesh.refused = true;
                     return mesh;
@@ -808,12 +971,13 @@ namespace conjure::editor::kit {
             if (built.refused) {
                 CONJURE_LOG_WARN(
                   LOG_EDITOR,
-                  "the icon '{}' is too complex to draw at {} px (over {} points or {} vertices); a crossed box is "
-                  "drawn instead",
+                  "the icon '{}' is too complex to draw at {} px (over {} points or {} vertices, or holes past {} "
+                  "steps of work or that cannot be cut into triangles); a crossed box is drawn instead",
                   name,
                   pixelSize,
                   ICON_MAX_MESH_POINTS,
-                  ICON_MAX_MESH_VERTICES
+                  ICON_MAX_MESH_VERTICES,
+                  ICON_FILL_WORK_BUDGET
                 );
             }
             if (mesh != nullptr) {

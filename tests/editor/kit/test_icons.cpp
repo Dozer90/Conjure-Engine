@@ -2,12 +2,15 @@
 
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/soft_raster.h"
+#include "conjure/testing/test_environment.h"
 
 #include "kit/support/kit_test_support.h"
 
 #include "conjure/core/error.h"
+#include "conjure/core/image.h"
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/types.h"
 #include "conjure/editor/kit/icons.h"
 #include "conjure/editor/kit/kit_context.h"
@@ -20,12 +23,14 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <filesystem>
 #include <format>
 #include <limits>
 #include <numbers>
 #include <set>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 // icons.h (docs/design/04b_editor_widget_kit.md 3.16.6): the strict SVG subset with its problems by path, the built-in
@@ -185,6 +190,757 @@ namespace {
 
     // The owner's icons (editor UX round 2, UPDATE), shipped as his path data.
     constexpr std::array<std::string_view, 3> OWNER_ICONS = {"space.global", "space.local", "snap.magnet"};
+
+    /*-----------------------------------------------------------------------*/
+    // Meshes as drawn, and rasterised
+
+    /// <summary>
+    /// What one draw of an icon wrote: its vertices, and its indices counted from its first vertex.
+    /// </summary>
+    struct drawn_mesh {
+        std::vector<ImDrawVert> vertices = {};
+        std::vector<ImDrawIdx> indices = {};
+    };
+
+    /// <summary>
+    /// The vertices and indices one draw of an icon wrote at 'position', in a frame of its own; every paint white
+    /// (icon_tint::CALLER), so a vertex's alpha is its coverage and no theme colour enters the mesh.
+    /// </summary>
+    [[nodiscard]] drawn_mesh drawn_mesh_of(
+      kit_test::kit_test_frame &frame,
+      std::string_view name,
+      f32 pixelSize,
+      const math::vec2 &position = math::vec2(0.0f, 0.0f)
+    ) {
+        drawn_mesh mesh = {};
+        (void) frame.frame([&] {
+            ImDrawList &drawList = *ImGui::GetWindowDrawList();
+            const int firstVertex = drawList.VtxBuffer.Size;
+            const int firstIndex = drawList.IdxBuffer.Size;
+            const u32 base = drawList._VtxCurrentIdx;
+            const token_set &tokens = frame.kit().tokens();
+            (void) frame.kit().icons().draw(drawList, name, position, pixelSize, WHITE, tokens, icon_tint::CALLER);
+            const ImDrawVert *vertices = drawList.VtxBuffer.Data;
+            mesh.vertices.assign(vertices + firstVertex, vertices + drawList.VtxBuffer.Size);
+            for (int index = firstIndex; index < drawList.IdxBuffer.Size; ++index) {
+                mesh.indices.push_back(static_cast<ImDrawIdx>(static_cast<u32>(drawList.IdxBuffer[index]) - base));
+            }
+        });
+        return mesh;
+    }
+
+    /// <summary>
+    /// A mesh drawn in white, rasterised alone by testing::soft_raster over opaque black in a 'side' x 'side' square:
+    /// the coverage of each pixel (row by row from the top) and the rasteriser's counters.
+    /// </summary>
+    struct mesh_raster {
+        std::vector<f32> coverage = {};
+        testing::raster_stats stats = {};
+    };
+
+    [[nodiscard]] mesh_raster rasterise_mesh(const drawn_mesh &mesh, u32 side) {
+        ImFontAtlas &atlas = *ImGui::GetIO().Fonts;
+        unsigned char *pixels = nullptr;
+        int width = 0;
+        int height = 0;
+        atlas.GetTexDataAsRGBA32(&pixels, &width, &height);
+        testing::soft_raster raster(side, side);
+        raster.add_texture(testing::raster_texture{
+          static_cast<u64>(atlas.TexID),
+          static_cast<u32>(width),
+          static_cast<u32>(height),
+          pixels
+        });
+        raster.clear(core::rgba8{0, 0, 0, 255});
+
+        // One draw list holding the mesh alone, in one command over the whole square.
+        ImDrawList list(ImGui::GetDrawListSharedData());
+        list.VtxBuffer.resize(static_cast<int>(mesh.vertices.size()));
+        std::copy(mesh.vertices.begin(), mesh.vertices.end(), list.VtxBuffer.Data);
+        list.IdxBuffer.resize(static_cast<int>(mesh.indices.size()));
+        std::copy(mesh.indices.begin(), mesh.indices.end(), list.IdxBuffer.Data);
+        ImDrawCmd command = {};
+        command.ClipRect = ImVec4(0.0f, 0.0f, static_cast<f32>(side), static_cast<f32>(side));
+        command.TextureId = atlas.TexID;
+        command.ElemCount = static_cast<unsigned int>(mesh.indices.size());
+        list.CmdBuffer.push_back(command);
+        ImDrawData data = {};
+        data.Valid = true;
+        data.CmdLists.push_back(&list);
+        data.CmdListsCount = 1;
+        data.TotalVtxCount = list.VtxBuffer.Size;
+        data.TotalIdxCount = list.IdxBuffer.Size;
+        data.DisplayPos = ImVec2(0.0f, 0.0f);
+        data.DisplaySize = ImVec2(static_cast<f32>(side), static_cast<f32>(side));
+        data.FramebufferScale = ImVec2(1.0f, 1.0f);
+
+        mesh_raster result = {};
+        result.stats = raster.draw(data);
+        result.coverage.resize(static_cast<usize>(side) * side);
+        for (u32 y = 0; y < side; ++y) {
+            for (u32 x = 0; x < side; ++x) {
+                result.coverage[static_cast<usize>(y) * side + x] = static_cast<f32>(raster.pixel(x, y).r) / 255.0f;
+            }
+        }
+        return result;
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // The reference raster (editor UX round 2, UPDATE Tests): an independent rasteriser of a parsed icon's fills,
+    // written from the SVG rules alone (no icons.cpp internals), to judge what the mesher draws.
+
+    // Each cubic is cut into this many chords: at 24 px no chord of an icon's curve strays a visible distance.
+    constexpr u32 REFERENCE_CHORDS = 128;
+
+    // Each pixel is sampled on a grid of this many samples a side (256 samples a pixel).
+    constexpr u32 REFERENCE_SAMPLES = 16;
+
+    // The pixels the meshes and references are compared on lie this far around the icon's square, so the
+    // anti-aliasing fringe half a pixel outside it is kept.
+    constexpr f32 RASTER_MARGIN = 2.0f;
+
+    using reference_ring = std::vector<math::vec2>;
+
+    /// <summary>
+    /// The subpaths of an element's commands in pixels, the viewBox placed as the registry places it ('unit' pixels
+    /// a unit, then 'offset'). Each is closed implicitly, as a fill closes it; a command after a closepath starts a
+    /// new subpath where the closed one started.
+    /// </summary>
+    [[nodiscard]] std::vector<reference_ring> reference_rings(
+      const std::vector<icon_command> &commands,
+      f32 unit,
+      const math::vec2 &offset
+    ) {
+        std::vector<reference_ring> rings = {};
+        const auto to_pixels = [&](const math::vec2 &point) {
+            return math::vec2(point.x * unit + offset.x, point.y * unit + offset.y);
+        };
+        math::vec2 current(0.0f, 0.0f);
+        math::vec2 start(0.0f, 0.0f);
+        bool open = false;
+        const auto open_ring = [&]() {
+            if (!open) {
+                rings.push_back({start});
+                open = true;
+            }
+        };
+        for (const icon_command &command : commands) {
+            switch (command.kind) {
+                case icon_command_kind::MOVE:
+                    current = to_pixels(command.points[0]);
+                    start = current;
+                    rings.push_back({current});
+                    open = true;
+                    break;
+                case icon_command_kind::LINE:
+                    open_ring();
+                    current = to_pixels(command.points[0]);
+                    rings.back().push_back(current);
+                    break;
+                case icon_command_kind::CUBIC: {
+                    open_ring();
+                    const math::vec2 first = to_pixels(command.points[0]);
+                    const math::vec2 second = to_pixels(command.points[1]);
+                    const math::vec2 end = to_pixels(command.points[2]);
+                    for (u32 chord = 1; chord <= REFERENCE_CHORDS; ++chord) {
+                        const f32 t = static_cast<f32>(chord) / static_cast<f32>(REFERENCE_CHORDS);
+                        const f32 u = 1.0f - t;
+                        const f32 a = u * u * u;
+                        const f32 b = 3.0f * u * u * t;
+                        const f32 c = 3.0f * u * t * t;
+                        const f32 d = t * t * t;
+                        rings.back().push_back(math::vec2(
+                          current.x * a + first.x * b + second.x * c + end.x * d,
+                          current.y * a + first.y * b + second.y * c + end.y * d
+                        ));
+                    }
+                    current = end;
+                    break;
+                }
+                case icon_command_kind::CLOSE:
+                    current = start;
+                    open = false;
+                    break;
+            }
+        }
+        return rings;
+    }
+
+    /// <summary>
+    /// The distance from a point to a segment.
+    /// </summary>
+    [[nodiscard]] f32 distance_to_segment(const math::vec2 &point, const math::vec2 &from, const math::vec2 &to) {
+        const f32 dx = to.x - from.x;
+        const f32 dy = to.y - from.y;
+        const f32 lengthSquared = dx * dx + dy * dy;
+        f32 along = 0.0f;
+        if (lengthSquared > 0.0f) {
+            along = std::clamp(((point.x - from.x) * dx + (point.y - from.y) * dy) / lengthSquared, 0.0f, 1.0f);
+        }
+        return std::hypot(point.x - (from.x + dx * along), point.y - (from.y + dy * along));
+    }
+
+    /// <summary>
+    /// What the reference raster gives a 'side' x 'side' square of pixels (row by row from the top): each pixel's
+    /// coverage, and the distance from its centre to the nearest outline of a filled element.
+    /// </summary>
+    struct reference_raster {
+        std::vector<f32> coverage = {};
+        std::vector<f32> edgeDistance = {};
+    };
+
+    /// <summary>
+    /// The reference raster of an icon's fills drawn as a 'pixelSize' square at ('margin', 'margin'): per filled
+    /// element, the winding number of each of 16 x 16 samples a pixel decides under the element's fill rule whether
+    /// the sample is inside (nonzero: not zero; evenodd: odd); the pixel's coverage is the inside share times the
+    /// fill opacity, and the elements are composited over each other in order, as a draw list blends them. Strokes
+    /// are not drawn: the icons it judges are fills alone.
+    /// </summary>
+    [[nodiscard]] reference_raster reference_of(const icon_definition &icon, f32 pixelSize, f32 margin, u32 side) {
+        const f32 boxWidth = icon.viewBox.width();
+        const f32 boxHeight = icon.viewBox.height();
+        const f32 unit = pixelSize / std::max(boxWidth, boxHeight);
+        const math::vec2 offset(
+          margin - icon.viewBox.min.x * unit + (pixelSize - boxWidth * unit) * 0.5f,
+          margin - icon.viewBox.min.y * unit + (pixelSize - boxHeight * unit) * 0.5f
+        );
+        const usize pixelCount = static_cast<usize>(side) * side;
+        reference_raster result = {};
+        result.coverage.assign(pixelCount, 0.0f);
+        result.edgeDistance.assign(pixelCount, std::numeric_limits<f32>::max());
+
+        struct crossing {
+            f32 x = 0.0f;
+            i32 direction = 0;
+        };
+        std::vector<crossing> crossings = {};
+        std::vector<u32> inside(pixelCount, 0);
+        for (const icon_element &element : icon.elements) {
+            if (element.fill.kind == icon_paint_kind::NONE || !(element.fillOpacity > 0.0f)) {
+                continue;
+            }
+            const std::vector<reference_ring> rings = reference_rings(element.path, unit, offset);
+            std::fill(inside.begin(), inside.end(), 0u);
+            for (u32 row = 0; row < side * REFERENCE_SAMPLES; ++row) {
+                const f32 y = (static_cast<f32>(row) + 0.5f) / static_cast<f32>(REFERENCE_SAMPLES);
+                // Where each edge crosses the sample row, and which way: an edge owns its upper end, not its lower.
+                crossings.clear();
+                for (const reference_ring &ring : rings) {
+                    for (usize index = 0; index < ring.size(); ++index) {
+                        const math::vec2 &from = ring[index];
+                        const math::vec2 &to = ring[(index + 1) % ring.size()];
+                        if ((from.y <= y) == (to.y <= y)) {
+                            continue;
+                        }
+                        const f32 x = from.x + (y - from.y) * (to.x - from.x) / (to.y - from.y);
+                        crossings.push_back({x, to.y > from.y ? 1 : -1});
+                    }
+                }
+                std::sort(crossings.begin(), crossings.end(), [](const crossing &left, const crossing &right) {
+                    return left.x < right.x;
+                });
+                // The winding number of a sample sums the crossings to its left.
+                usize next = 0;
+                i32 winding = 0;
+                for (u32 column = 0; column < side * REFERENCE_SAMPLES; ++column) {
+                    const f32 x = (static_cast<f32>(column) + 0.5f) / static_cast<f32>(REFERENCE_SAMPLES);
+                    while (next < crossings.size() && crossings[next].x < x) {
+                        winding += crossings[next].direction;
+                        ++next;
+                    }
+                    const bool filled = element.fillRule == icon_fill_rule::EVENODD ? (winding % 2) != 0 : winding != 0;
+                    if (filled) {
+                        ++inside[static_cast<usize>(row / REFERENCE_SAMPLES) * side + column / REFERENCE_SAMPLES];
+                    }
+                }
+            }
+            const f32 samples = static_cast<f32>(REFERENCE_SAMPLES * REFERENCE_SAMPLES);
+            for (usize pixel = 0; pixel < pixelCount; ++pixel) {
+                const f32 covered = static_cast<f32>(inside[pixel]) / samples * std::min(element.fillOpacity, 1.0f);
+                result.coverage[pixel] += covered * (1.0f - result.coverage[pixel]);
+            }
+            for (u32 y = 0; y < side; ++y) {
+                for (u32 x = 0; x < side; ++x) {
+                    const math::vec2 centre(static_cast<f32>(x) + 0.5f, static_cast<f32>(y) + 0.5f);
+                    f32 &nearest = result.edgeDistance[static_cast<usize>(y) * side + x];
+                    for (const reference_ring &ring : rings) {
+                        for (usize index = 0; index < ring.size(); ++index) {
+                            const math::vec2 &next = ring[(index + 1) % ring.size()];
+                            nearest = std::min(nearest, distance_to_segment(centre, ring[index], next));
+                        }
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
+    // A pixel whose centre lies further than this from every outline lies more than a pixel from any edge.
+    constexpr f32 FAR_FROM_EDGE = 1.5f;
+
+    /// <summary>
+    /// How a mesh's coverage differs from the reference: the mean absolute difference over the pixels either covers,
+    /// and the most coverage the mesh gives a pixel the reference leaves empty that lies more than a pixel from any
+    /// edge (a hole the mesh filled, or a shape where there is none).
+    /// </summary>
+    struct raster_comparison {
+        f32 meanError = 0.0f;
+        f32 worstFarOutside = 0.0f;
+    };
+
+    [[nodiscard]] raster_comparison compare_rasters(const std::vector<f32> &mesh, const reference_raster &reference) {
+        raster_comparison result = {};
+        f32 errorSum = 0.0f;
+        usize footprint = 0;
+        for (usize pixel = 0; pixel < mesh.size(); ++pixel) {
+            const f32 expected = reference.coverage[pixel];
+            if (expected > 0.0f || mesh[pixel] > 0.0f) {
+                errorSum += std::abs(mesh[pixel] - expected);
+                ++footprint;
+            }
+            if (expected == 0.0f && reference.edgeDistance[pixel] > FAR_FROM_EDGE) {
+                result.worstFarOutside = std::max(result.worstFarOutside, mesh[pixel]);
+            }
+        }
+        result.meanError = footprint > 0 ? errorSum / static_cast<f32>(footprint) : 0.0f;
+        return result;
+    }
+
+    /// <summary>
+    /// The side in pixels of the square a 'pixelSize' icon is compared on.
+    /// </summary>
+    [[nodiscard]] u32 raster_side(f32 pixelSize) noexcept {
+        return static_cast<u32>(pixelSize + 2.0f * RASTER_MARGIN);
+    }
+
+    /// <summary>
+    /// The mesh and the reference side by side (mesh | reference), white on black, each pixel eight pixels a side, a
+    /// grey bar between them, written as a PNG for the owner's review. Returns the error when the folder cannot be made
+    /// or the PNG cannot be written.
+    /// </summary>
+    [[nodiscard]] core::result<void> write_side_by_side(
+      const std::vector<f32> &mesh,
+      const std::vector<f32> &reference,
+      u32 side,
+      const std::filesystem::path &path
+    ) {
+        constexpr u32 ZOOM = 8;
+        const u32 panel = side * ZOOM;
+        core::image image(panel * 2 + ZOOM, panel);
+        image.fill(core::rgba8{0x80, 0x80, 0x80, 0xff});
+        const auto level = [](f32 coverage) {
+            return static_cast<u8>(std::lround(std::clamp(coverage, 0.0f, 1.0f) * 255.0f));
+        };
+        for (u32 y = 0; y < panel; ++y) {
+            for (u32 x = 0; x < panel; ++x) {
+                const usize pixel = static_cast<usize>(y / ZOOM) * side + x / ZOOM;
+                const u8 meshLevel = level(mesh[pixel]);
+                const u8 referenceLevel = level(reference[pixel]);
+                image.set_pixel(x, y, core::rgba8{meshLevel, meshLevel, meshLevel, 0xff});
+                image.set_pixel(panel + ZOOM + x, y, core::rgba8{referenceLevel, referenceLevel, referenceLevel, 0xff});
+            }
+        }
+        std::error_code failure = {};
+        std::filesystem::create_directories(path.parent_path(), failure);
+        if (failure) {
+            return core::error(core::error_code::IO_FAILURE, failure.message());
+        }
+        return image.save_png(path);
+    }
+
+    /// <summary>
+    /// An icon file drawing every subpath of an icon's fills as a filled path of its own: the union of its subpaths,
+    /// what a mesher that knows no holes draws (in the same viewBox, so the reference of the icon itself judges it).
+    /// </summary>
+    [[nodiscard]] std::string solid_variant(const icon_definition &icon) {
+        std::string body = {};
+        std::string data = {};
+        const auto flush = [&]() {
+            if (!data.empty()) {
+                body += std::format("<path d=\"{}\" fill=\"currentColor\"/>", data);
+                data.clear();
+            }
+        };
+        for (const icon_element &element : icon.elements) {
+            for (const icon_command &command : element.path) {
+                switch (command.kind) {
+                    case icon_command_kind::MOVE:
+                        flush();
+                        data += std::format("M{} {}", command.points[0].x, command.points[0].y);
+                        break;
+                    case icon_command_kind::LINE:
+                        data += std::format("L{} {}", command.points[0].x, command.points[0].y);
+                        break;
+                    case icon_command_kind::CUBIC:
+                        data += std::format(
+                          "C{} {} {} {} {} {}",
+                          command.points[0].x,
+                          command.points[0].y,
+                          command.points[1].x,
+                          command.points[1].y,
+                          command.points[2].x,
+                          command.points[2].y
+                        );
+                        break;
+                    case icon_command_kind::CLOSE:
+                        data += "Z";
+                        break;
+                }
+            }
+            flush();
+        }
+        return std::format(
+          "<svg viewBox=\"{} {} {} {}\">{}</svg>",
+          icon.viewBox.min.x,
+          icon.viewBox.min.y,
+          icon.viewBox.width(),
+          icon.viewBox.height(),
+          body
+        );
+    }
+
+    /// <summary>
+    /// True when every element of an icon that paints anything paints a fill alone: what the reference raster draws.
+    /// </summary>
+    [[nodiscard]] bool fills_only(const icon_definition &icon) noexcept {
+        bool filled = false;
+        for (const icon_element &element : icon.elements) {
+            const bool stroked = element.stroke.kind != icon_paint_kind::NONE && element.strokeOpacity > 0.0f &&
+              element.strokeWidth > 0.0f;
+            if (stroked) {
+                return false;
+            }
+            filled = filled || element.fill.kind != icon_paint_kind::NONE;
+        }
+        return filled;
+    }
+
+    /// <summary>
+    /// One icon drawn at a size and compared with the reference raster of 'reference' (the icon itself by default).
+    /// </summary>
+    struct icon_check {
+        raster_comparison comparison = {};
+        mesh_raster mesh = {};
+        reference_raster reference = {};
+        u32 side = 0;
+    };
+
+    [[nodiscard]] icon_check check_against_reference(
+      kit_test::kit_test_frame &frame,
+      std::string_view name,
+      const icon_definition &reference,
+      f32 pixelSize
+    ) {
+        icon_check check = {};
+        check.side = raster_side(pixelSize);
+        const drawn_mesh mesh = drawn_mesh_of(frame, name, pixelSize, math::vec2(RASTER_MARGIN, RASTER_MARGIN));
+        check.mesh = rasterise_mesh(mesh, check.side);
+        check.reference = reference_of(reference, pixelSize, RASTER_MARGIN, check.side);
+        check.comparison = compare_rasters(check.mesh.coverage, check.reference);
+        return check;
+    }
+
+    /// <summary>
+    /// The 64-bit FNV-1a digest of vertex keys, each value's eight bytes from the lowest.
+    /// </summary>
+    [[nodiscard]] u64 digest_of(const std::vector<std::array<i64, 3>> &keys) noexcept {
+        u64 hash = 0xcbf29ce484222325ull;
+        for (const std::array<i64, 3> &key : keys) {
+            for (const i64 value : key) {
+                const u64 bits = static_cast<u64>(value);
+                for (u32 byte = 0; byte < 8; ++byte) {
+                    hash ^= (bits >> (byte * 8)) & 0xFFull;
+                    hash *= 0x100000001b3ull;
+                }
+            }
+        }
+        return hash;
+    }
+}
+
+namespace {
+    /*-----------------------------------------------------------------------*/
+    // The reference raster's thresholds
+
+    // Calibrated at c9a29268 (editor-ux2 after ux2.themes) on the mesher before holes, before any hole code was written
+    // (editor UX round 2, UPDATE Tests): (a) the built-ins that paint fills alone and have no hole (action.more,
+    // play.pause, play.play, play.step, play.stop, snap.magnet, tab.game) at 16, 18 and 24 px: worst mean absolute
+    // coverage error 0.06578 (action.more at 24 px; snap.magnet 0.06028 at 16 px), worst far-outside pixel 0; (b)
+    // space.global and space.local drawn solid by that mesher: mean 0.37504, 0.37844, 0.38631 and 0.54531, 0.54738,
+    // 0.54787 at 16, 18 and 24 px, worst far-outside pixel 0, 0, 1 and 1, 1, 1, so rejected at every size. The
+    // thresholds are max(0.06, 1.25 x the worst of (a)) and max(0.25, 1.25 x the worst of (a)); they never change to
+    // let a mesher pass.
+    constexpr f32 CALIBRATED_WORST_MEAN_ERROR = 0.06578f;
+    constexpr f32 CALIBRATED_WORST_FAR_OUTSIDE = 0.0f;
+    constexpr f32 REFERENCE_MAX_MEAN_ERROR = std::max(0.06f, 1.25f * CALIBRATED_WORST_MEAN_ERROR);
+    constexpr f32 REFERENCE_MAX_FAR_OUTSIDE = std::max(0.25f, 1.25f * CALIBRATED_WORST_FAR_OUTSIDE);
+    /// The owner accepted space.global at 16 and 18 px (2026-12-10): its rings are under a pixel wide there, and
+    /// ImGui's anti-aliased fill draws them a touch heavier than the reference (0.0845 measured). Only that icon at
+    /// those sizes gets this limit; every other icon and size keeps REFERENCE_MAX_MEAN_ERROR.
+    constexpr f32 OWNER_ACCEPTED_GLOBAL_MEAN_ERROR = 0.086f;
+
+    /// <summary>
+    /// True when a mesh is within the reference raster's thresholds.
+    /// </summary>
+    [[nodiscard]] bool within_thresholds(const icon_check &check) noexcept {
+        return check.comparison.meanError <= REFERENCE_MAX_MEAN_ERROR &&
+          check.comparison.worstFarOutside <= REFERENCE_MAX_FAR_OUTSIDE;
+    }
+
+    /// <summary>
+    /// Registers a 16-unit icon around 'body' under 'name' (once) and checks its mesh at a size against the reference.
+    /// </summary>
+    [[nodiscard]] icon_check registered_check(
+      kit_test::kit_test_frame &frame,
+      std::string_view name,
+      std::string_view body,
+      f32 pixelSize
+    ) {
+        icon_registry &icons = frame.kit().icons();
+        if (!icons.contains(name)) {
+            CONJURE_REQUIRE_OK(icons.add(name, square_icon(body)));
+        }
+        return check_against_reference(frame, name, *icons.find(name), pixelSize);
+    }
+
+    /// <summary>
+    /// The mesh's coverage of the pixel holding a point of a 16-unit icon, in viewBox units.
+    /// </summary>
+    [[nodiscard]] f32 coverage_at(const icon_check &check, f32 pixelSize, f32 x, f32 y) {
+        const f32 unit = pixelSize / 16.0f;
+        const u32 column = static_cast<u32>(std::floor(RASTER_MARGIN + x * unit));
+        const u32 row = static_cast<u32>(std::floor(RASTER_MARGIN + y * unit));
+        REQUIRE(column < check.side);
+        REQUIRE(row < check.side);
+        return check.mesh.coverage[static_cast<usize>(row) * check.side + column];
+    }
+
+    // Two circles about (8, 8) of radii 7 and 3.5: both clockwise on screen, or the inner one counter-clockwise.
+    constexpr std::string_view SAME_WOUND_CIRCLES =
+      "M15 8A7 7 0 1 1 1 8A7 7 0 1 1 15 8ZM11.5 8A3.5 3.5 0 1 1 4.5 8A3.5 3.5 0 1 1 11.5 8Z";
+    constexpr std::string_view OPPOSITE_WOUND_CIRCLES =
+      "M15 8A7 7 0 1 1 1 8A7 7 0 1 1 15 8ZM11.5 8A3.5 3.5 0 1 0 4.5 8A3.5 3.5 0 1 0 11.5 8Z";
+
+    /*-----------------------------------------------------------------------*/
+    // The hostile file
+
+    // Three elements alike, each 1359 points: an outer of 4 + HOSTILE_SLITS points whose right side zigzags, around
+    // HOSTILE_SLITS slits of 4 points each, long thin holes across its width. Every edge of an element meets every
+    // other in x, so the crossing check tests nearly every pair; every slit's corners are reflex, so each ear is
+    // tested against nearly all of them; and every slit is bridged.
+    constexpr usize HOSTILE_ELEMENTS = 3;
+    constexpr usize HOSTILE_SLITS = 271;
+    constexpr usize HOSTILE_POINTS = 4 + HOSTILE_SLITS + 4 * HOSTILE_SLITS;
+
+    /// <summary>
+    /// One element of the hostile file, by evenodd, as path data without a closepath (one command a point).
+    /// </summary>
+    [[nodiscard]] std::string hostile_element() {
+        const auto slit_y = [](usize slit) {
+            return 2.0f + 12.0f * (static_cast<f32>(slit) + 0.5f) / static_cast<f32>(HOSTILE_SLITS);
+        };
+        std::string data = "M1 1L15 1";
+        for (usize slit = 0; slit < HOSTILE_SLITS; ++slit) {
+            data += std::format("L{} {}", slit % 2 == 0 ? 15.0f : 15.05f, slit_y(slit));
+        }
+        data += "L15 15L1 15";
+        for (usize slit = 0; slit < HOSTILE_SLITS; ++slit) {
+            data += std::format("M3 {}H13V{}H3", slit_y(slit) - 0.01f, slit_y(slit) + 0.01f);
+        }
+        return std::format("<path d=\"{}\" fill=\"currentColor\" fill-rule=\"evenodd\"/>", data);
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // The built-ins' meshes before the hole mesher
+
+    /// <summary>
+    /// One built-in's mesh at one size: its vertex and index counts and the digest of its vertex keys.
+    /// </summary>
+    struct mesh_baseline {
+        std::string_view name = {};
+        u32 size = 0;
+        usize vertices = 0;
+        usize indices = 0;
+        u64 digest = 0;
+    };
+
+    // Captured at c9a29268 (editor-ux2 after ux2.themes, before the hole mesher) with Visual Studio 18 (MSVC) in the
+    // Development preset by drawn_mesh_of() at scale 1, every paint white: every built-in but space.global and
+    // space.local, whose meshes gain their holes by design, at 14, 16, 18 and 24 px.
+    constexpr std::array<mesh_baseline, 172> MESH_BASELINE = {{
+            {"action.add", 14, 16, 36, 0x7df296f1ad444541ull},
+            {"action.add", 16, 8, 12, 0xbb51de484452ea45ull},
+            {"action.add", 18, 16, 36, 0x024b6b673366b325ull},
+            {"action.add", 24, 8, 12, 0x7308608249cef94dull},
+            {"action.more", 14, 48, 198, 0x0643be10099a43adull},
+            {"action.more", 16, 48, 198, 0x8e5bd370b41a7a78ull},
+            {"action.more", 18, 48, 198, 0x9c4fe2952cf2e5beull},
+            {"action.more", 24, 48, 198, 0xb7429faa4ef080beull},
+            {"action.remove", 14, 16, 36, 0x088f3e973aa0a791ull},
+            {"action.remove", 16, 16, 36, 0xc1e295c2898f16b5ull},
+            {"action.remove", 18, 16, 36, 0xe4424edfeb4373edull},
+            {"action.remove", 24, 16, 36, 0x40e760f2e80241c9ull},
+            {"check.tick", 14, 88, 360, 0x9715e0a665c4ee7eull},
+            {"check.tick", 16, 88, 360, 0xd1b024b7abac0df8ull},
+            {"check.tick", 18, 88, 360, 0xa996c8487627c15full},
+            {"check.tick", 24, 88, 360, 0x7b50ec1341464505ull},
+            {"chevron.down", 14, 12, 36, 0x95e29a529e0f8db7ull},
+            {"chevron.down", 16, 12, 36, 0x43ffaa296b37ef46ull},
+            {"chevron.down", 18, 12, 36, 0x24840e6be9836b05ull},
+            {"chevron.down", 24, 12, 36, 0xc537b6d32ae2a130ull},
+            {"component.script", 14, 24, 72, 0x81dba70f6ce65e72ull},
+            {"component.script", 16, 24, 72, 0x3a41047beb40e7feull},
+            {"component.script", 18, 24, 72, 0x72598a92469a663dull},
+            {"component.script", 24, 24, 72, 0x2e2044bb074953f3ull},
+            {"component.sprite", 14, 68, 288, 0x26f071b3c969bc13ull},
+            {"component.sprite", 16, 68, 288, 0x912bdd86f508db78ull},
+            {"component.sprite", 18, 68, 288, 0x8dceacc6ed8e5037ull},
+            {"component.sprite", 24, 68, 288, 0x8f7f791535381c23ull},
+            {"component.transform", 14, 16, 36, 0x050e82055177d745ull},
+            {"component.transform", 16, 16, 36, 0x990ac3b3c0b14fedull},
+            {"component.transform", 18, 16, 36, 0xa01928a27a946bb5ull},
+            {"component.transform", 24, 16, 36, 0xf732d48c32cd4d95ull},
+            {"entity.camera", 14, 64, 270, 0x660e867a1cd57bb7ull},
+            {"entity.camera", 16, 64, 270, 0xf0d2125ee7ecea14ull},
+            {"entity.camera", 18, 64, 270, 0x759ec7588ee55e27ull},
+            {"entity.camera", 24, 64, 270, 0x3005dba69d725cffull},
+            {"entity.group", 14, 192, 864, 0x50a5e216f0e30eddull},
+            {"entity.group", 16, 192, 864, 0xd19d0f17d74a463dull},
+            {"entity.group", 18, 192, 864, 0x7dc89fa46ec34c1dull},
+            {"entity.group", 24, 192, 864, 0x206df7edf49ec53dull},
+            {"entity.prefab", 14, 24, 108, 0x686a632b8354cfebull},
+            {"entity.prefab", 16, 24, 108, 0x15c219822feb3e9aull},
+            {"entity.prefab", 18, 24, 108, 0xf6be7105234e8fb2ull},
+            {"entity.prefab", 24, 24, 108, 0x56478e870d4cb5a2ull},
+            {"entity.scene", 14, 48, 216, 0xf67e09fceffef095ull},
+            {"entity.scene", 16, 48, 216, 0xbf83358bf60e85cdull},
+            {"entity.scene", 18, 48, 216, 0xb1de1a93a85dc265ull},
+            {"entity.scene", 24, 48, 216, 0xfa66e57187700cb9ull},
+            {"entity.script", 14, 24, 72, 0x81dba70f6ce65e72ull},
+            {"entity.script", 16, 24, 72, 0x3a41047beb40e7feull},
+            {"entity.script", 18, 24, 72, 0x72598a92469a663dull},
+            {"entity.script", 24, 24, 72, 0x2e2044bb074953f3ull},
+            {"history.redo", 14, 48, 180, 0x813a26f33cb6385dull},
+            {"history.redo", 16, 48, 180, 0xae853cec9bcbe003ull},
+            {"history.redo", 18, 48, 180, 0x538ca71041b9e01aull},
+            {"history.redo", 24, 48, 180, 0x29b3aa6d14488fb6ull},
+            {"history.undo", 14, 48, 180, 0x108581ea520af9fbull},
+            {"history.undo", 16, 48, 180, 0x5c05a4c1548926eeull},
+            {"history.undo", 18, 48, 180, 0xa6047c730f5f4014ull},
+            {"history.undo", 24, 48, 180, 0x89d46c7812a340f5ull},
+            {"persist.pin.outline", 14, 144, 606, 0xb3bc8670db8dd0b9ull},
+            {"persist.pin.outline", 16, 144, 606, 0xbed90ed053c7a7ceull},
+            {"persist.pin.outline", 18, 144, 606, 0x42906c9a2c69a0b0ull},
+            {"persist.pin.outline", 24, 144, 606, 0xe7487790d5bef0abull},
+            {"persist.pin", 14, 156, 654, 0x2d100402dc81ca24ull},
+            {"persist.pin", 16, 156, 654, 0xb8e360d6d56bb9adull},
+            {"persist.pin", 18, 156, 654, 0x35117e83e40865c2ull},
+            {"persist.pin", 24, 156, 654, 0x3679d474690ce052ull},
+            {"play.pause", 14, 16, 60, 0x6e6acdf66f3850ddull},
+            {"play.pause", 16, 16, 60, 0xb2b38d7a5585a615ull},
+            {"play.pause", 18, 16, 60, 0x3b61c10b35baa261ull},
+            {"play.pause", 24, 16, 60, 0xb07467ab0c2d3aa1ull},
+            {"play.play", 14, 6, 21, 0x42665656f40c4d7full},
+            {"play.play", 16, 6, 21, 0xc2dea37624d2c942ull},
+            {"play.play", 18, 6, 21, 0x2c64293903a14481ull},
+            {"play.play", 24, 6, 21, 0x21e495a36c5cecd1ull},
+            {"play.step", 14, 14, 51, 0x2ffac313f35d7e1dull},
+            {"play.step", 16, 14, 51, 0x23002abe5a7b8fcfull},
+            {"play.step", 18, 14, 51, 0x02ee6922a66e6e7bull},
+            {"play.step", 24, 14, 51, 0xca89b61c75873b0eull},
+            {"play.stop", 14, 24, 102, 0xcaa620c108a9d765ull},
+            {"play.stop", 16, 24, 102, 0xf9a38d7e03abf239ull},
+            {"play.stop", 18, 24, 102, 0x5ebd9000f029a671ull},
+            {"play.stop", 24, 24, 102, 0xf09e70af77beb245ull},
+            {"search", 14, 56, 234, 0x732a3482eeff7ce9ull},
+            {"search", 16, 56, 234, 0x528213f17af6e4e9ull},
+            {"search", 18, 56, 234, 0x3da3828796991cf1ull},
+            {"search", 24, 72, 306, 0xecdcb627b62aa60dull},
+            {"snap.grid", 14, 32, 72, 0x367686150f841abdull},
+            {"snap.grid", 16, 32, 72, 0xd5b66836c3e76b51ull},
+            {"snap.grid", 18, 32, 72, 0xd95fa8eb4a918721ull},
+            {"snap.grid", 24, 32, 72, 0xfc04732643fa07e1ull},
+            {"snap.magnet", 14, 100, 426, 0xc310eb78b3c8a599ull},
+            {"snap.magnet", 16, 104, 444, 0x5db186fc9f90ea89ull},
+            {"snap.magnet", 18, 104, 444, 0xc5c36b93460a7a35ull},
+            {"snap.magnet", 24, 104, 444, 0xf560f610869f210dull},
+            {"tab.game", 14, 6, 21, 0x63e264a584db330eull},
+            {"tab.game", 16, 6, 21, 0x8168e9823416b1eaull},
+            {"tab.game", 18, 6, 21, 0x9b81f9198443ca97ull},
+            {"tab.game", 24, 6, 21, 0x613bf13908a11db3ull},
+            {"tab.scene", 14, 48, 216, 0x8cca05d3f2774c65ull},
+            {"tab.scene", 16, 48, 216, 0x87253880948f87e5ull},
+            {"tab.scene", 18, 48, 216, 0x1b1e2cc6ccd4b0c9ull},
+            {"tab.scene", 24, 48, 216, 0x125bdf9828e0cbd5ull},
+            {"tool.move", 14, 80, 180, 0xd4efe1c474d38af5ull},
+            {"tool.move", 16, 80, 180, 0x658bde528cfbb7d5ull},
+            {"tool.move", 18, 80, 180, 0x456f3b56cc1b6985ull},
+            {"tool.move", 24, 80, 180, 0x5d5b7d501eabfbe9ull},
+            {"tool.rect", 14, 100, 234, 0x11aa4637a9a53f2dull},
+            {"tool.rect", 16, 100, 234, 0x6d8815d1d6d49335ull},
+            {"tool.rect", 18, 100, 234, 0xfb8dbabac4a87291ull},
+            {"tool.rect", 24, 100, 234, 0xfcd4b6a9fbb742f1ull},
+            {"tool.rotate", 14, 64, 252, 0x6fc4485c8fd0075aull},
+            {"tool.rotate", 16, 64, 252, 0x69385b51aaa52332ull},
+            {"tool.rotate", 18, 64, 252, 0x21c5f0fddcf2c995ull},
+            {"tool.rotate", 24, 64, 252, 0x137988c2225deffbull},
+            {"tool.scale", 14, 36, 126, 0xcb96853421c285e3ull},
+            {"tool.scale", 16, 36, 126, 0x40b6c07b656f926dull},
+            {"tool.scale", 18, 36, 126, 0x0d494934b4fb3daaull},
+            {"tool.scale", 24, 36, 126, 0xc3496d1396e8de29ull},
+            {"tool.select", 14, 100, 432, 0x259db35c4817de67ull},
+            {"tool.select", 16, 100, 432, 0x949fee9b2ee4673eull},
+            {"tool.select", 18, 100, 432, 0x1b01fb1e6744d116ull},
+            {"tool.select", 24, 100, 432, 0xb27a4d00187c7bd5ull},
+            {"view.2d", 14, 120, 468, 0x1eb92de577d62c8eull},
+            {"view.2d", 16, 120, 468, 0x95c8d81cf0117640ull},
+            {"view.2d", 18, 120, 468, 0xa38d72aca66e0c8full},
+            {"view.2d", 24, 120, 468, 0xe482a2118bf9ff53ull},
+            {"view.bounds", 14, 160, 624, 0x2dee0ea64eec580dull},
+            {"view.bounds", 16, 160, 624, 0x014374f00fc2a665ull},
+            {"view.bounds", 18, 160, 624, 0xa59c13729629cf19ull},
+            {"view.bounds", 24, 160, 624, 0xb4d106e87a11cf41ull},
+            {"view.focus", 14, 96, 354, 0xd1f19cf2f32215c5ull},
+            {"view.focus", 16, 96, 354, 0x3c27534b1503ac5dull},
+            {"view.focus", 18, 96, 354, 0xfcfa46baeaeda58dull},
+            {"view.focus", 24, 112, 426, 0x24020db4325ba4a9ull},
+            {"view.gizmos", 14, 144, 522, 0x84d3bf1299ad53f9ull},
+            {"view.gizmos", 16, 144, 522, 0x7550a07b070875d5ull},
+            {"view.gizmos", 18, 144, 522, 0x8ab20945bbda64e4ull},
+            {"view.gizmos", 24, 144, 522, 0x5cd627260428fba9ull},
+            {"view.grid", 14, 160, 624, 0x67da09c686b9bd4dull},
+            {"view.grid", 16, 160, 624, 0x92b2f5f86b385895ull},
+            {"view.grid", 18, 160, 624, 0xa9c4b45bd415cfa5ull},
+            {"view.grid", 24, 160, 624, 0x2202983a3a572279ull},
+            {"view.info", 14, 72, 300, 0xd86c09cc288807cfull},
+            {"view.info", 16, 72, 300, 0x4a0c6bcdeef7a459ull},
+            {"view.info", 18, 88, 372, 0x4634d65ac84c123dull},
+            {"view.info", 24, 88, 372, 0x735315a385088e5eull},
+            {"view.orthographic", 14, 288, 1176, 0x1c300bf0c198ebc1ull},
+            {"view.orthographic", 16, 288, 1176, 0x4348a5adc6ccc325ull},
+            {"view.orthographic", 18, 288, 1176, 0xee2e3c61cd11bb4dull},
+            {"view.orthographic", 24, 288, 1176, 0x3b8c7371563db589ull},
+            {"view.physics", 14, 56, 234, 0xd9379e0bb2073f61ull},
+            {"view.physics", 16, 56, 234, 0xdb5fa75266b9cd59ull},
+            {"view.physics", 18, 56, 234, 0xef2d0437e8719490ull},
+            {"view.physics", 24, 56, 234, 0x58c6f63303af0731ull},
+            {"view.shading", 14, 78, 345, 0x8a061b4ecfe1c416ull},
+            {"view.shading", 16, 78, 345, 0xe0346685cae07f8aull},
+            {"view.shading", 18, 94, 417, 0x5f18aeefc64539ceull},
+            {"view.shading", 24, 104, 462, 0x648469198ff19f99ull},
+            {"window.close", 14, 16, 36, 0x418c29541ebbd459ull},
+            {"window.close", 16, 16, 36, 0x99a957b8e1d038e5ull},
+            {"window.close", 18, 16, 36, 0xac645ee2dc2f0285ull},
+            {"window.close", 24, 16, 36, 0xb7c66a2dd7a75065ull},
+            {"window.maximise", 14, 16, 72, 0x56d0abe659b94db1ull},
+            {"window.maximise", 16, 16, 72, 0xcc8e41b32c72da69ull},
+            {"window.maximise", 18, 16, 72, 0x55d2db08dbf189b9ull},
+            {"window.maximise", 24, 16, 72, 0x95d10322125851e1ull},
+            {"window.minimise", 14, 8, 18, 0x8b1ca629edd78b35ull},
+            {"window.minimise", 16, 8, 18, 0xb26b87763210b71dull},
+            {"window.minimise", 18, 8, 18, 0xa0a8421a0b625da5ull},
+            {"window.minimise", 24, 8, 18, 0x2cc51d2209ace56dull},
+    }};
 }
 
 TEST_SUITE("editor/kit/icons") {
@@ -1387,6 +2143,377 @@ TEST_SUITE("editor/kit/icons") {
                 // The gap between the top and bottom squares, down the same column.
                 CHECK(darkest_between(6.0f, 8.0f, row, false) <= DARK);
             }
+        }
+    }
+
+    TEST_CASE("icon_registry - the reference raster covers a known square and disc (self-check)") {
+        // editor UX round 2, UPDATE Tests: the reference the owner's icons are judged by is itself checked on shapes
+        // whose coverage is known exactly or by area.
+        const auto reference_for = [](std::string_view body) {
+            const icon_parse_result parsed = parse_icon_svg(square_icon(body));
+            REQUIRE_MESSAGE(parsed.ok(), describe(parsed.problems));
+            return reference_of(parsed.value, 16.0f, 0.0f, 16);
+        };
+        const auto total = [](const reference_raster &raster) {
+            f32 sum = 0.0f;
+            for (const f32 coverage : raster.coverage) {
+                sum += coverage;
+            }
+            return sum;
+        };
+        const auto at = [](const reference_raster &raster, u32 x, u32 y) {
+            return raster.coverage[static_cast<usize>(y) * 16 + x];
+        };
+        constexpr f32 PI = std::numbers::pi_v<f32>;
+
+        SUBCASE("a square on whole pixels covers exactly those pixels, and knows how far each lies from its edges") {
+            const reference_raster square = reference_for("<rect x=\"4\" y=\"4\" width=\"8\" height=\"8\"/>");
+            for (u32 y = 0; y < 16; ++y) {
+                for (u32 x = 0; x < 16; ++x) {
+                    CAPTURE(x);
+                    CAPTURE(y);
+                    const bool covered = x >= 4 && x < 12 && y >= 4 && y < 12;
+                    CHECK(at(square, x, y) == (covered ? 1.0f : 0.0f));
+                }
+            }
+            // The centre (8.5, 8.5) lies 3.5 px from the nearest side, (0.5, 0.5) its corner's diagonal away.
+            CHECK(square.edgeDistance[8 * 16 + 8] == doctest::Approx(3.5f));
+            CHECK(square.edgeDistance[0] == doctest::Approx(std::hypot(3.5f, 3.5f)));
+        }
+        SUBCASE("a square on quarter pixels covers its edge pixels by the share inside, half as much at half opacity") {
+            const reference_raster square = reference_for("<rect x=\"4.25\" y=\"4\" width=\"7.5\" height=\"8\"/>");
+            CHECK(at(square, 4, 6) == 0.75f);
+            CHECK(at(square, 11, 6) == 0.75f);
+            CHECK(at(square, 8, 6) == 1.0f);
+            CHECK(total(square) == doctest::Approx(60.0f));
+            const reference_raster faded =
+              reference_for("<rect x=\"4.25\" y=\"4\" width=\"7.5\" height=\"8\" fill-opacity=\"0.5\"/>");
+            CHECK(at(faded, 4, 6) == 0.375f);
+            CHECK(total(faded) == doctest::Approx(30.0f));
+        }
+        SUBCASE("a disc covers its area, its middle and none of the corners") {
+            const reference_raster disc = reference_for("<circle cx=\"8\" cy=\"8\" r=\"6\"/>");
+            CHECK(total(disc) == doctest::Approx(36.0f * PI).epsilon(0.002));
+            CHECK(at(disc, 7, 7) == 1.0f);
+            CHECK(at(disc, 0, 0) == 0.0f);
+            CHECK(at(disc, 15, 15) == 0.0f);
+        }
+        SUBCASE("two circles in one path: a ring under evenodd or wound against each other, a disc wound alike") {
+            // Both circles clockwise on screen, then the inner one counter-clockwise.
+            const std::string_view outer = "M14 8A6 6 0 1 1 2 8A6 6 0 1 1 14 8Z";
+            const std::string_view alike = "M11 8A3 3 0 1 1 5 8A3 3 0 1 1 11 8Z";
+            const std::string_view against = "M11 8A3 3 0 1 0 5 8A3 3 0 1 0 11 8Z";
+            const auto path = [&](std::string_view inner, std::string_view rule) {
+                return reference_for(std::format("<path d=\"{}{}\" fill-rule=\"{}\"/>", outer, inner, rule));
+            };
+            const std::array<reference_raster, 3> rings = {
+              path(alike, "evenodd"),
+              path(against, "evenodd"),
+              path(against, "nonzero")
+            };
+            for (const reference_raster &ring : rings) {
+                CHECK(total(ring) == doctest::Approx(27.0f * PI).epsilon(0.003));
+                CHECK(at(ring, 7, 7) == 0.0f);
+                CHECK(at(ring, 8, 3) == 1.0f);
+            }
+            const reference_raster disc = path(alike, "nonzero");
+            CHECK(total(disc) == doctest::Approx(36.0f * PI).epsilon(0.002));
+            CHECK(at(disc, 7, 7) == 1.0f);
+        }
+    }
+
+    TEST_CASE("icon_registry - the owner's icons match a reference raster of the same SVG at 16, 18 and 24 px") {
+        // editor UX round 2, UPDATE Tests: the owner's icons drawn white on black through the registry (the built-ins
+        // that ship) and rasterised by testing::soft_raster, against the reference raster of the same parsed SVG.
+        kit_test::kit_test_frame frame;
+        icon_registry &icons = frame.kit().icons();
+        constexpr std::array<f32, 3> SIZES = {16.0f, 18.0f, 24.0f};
+
+        // The calibration set (a) still passes: every built-in that paints fills alone and has no hole.
+        std::vector<std::string_view> holeFree = {};
+        for (const std::string_view name : builtin_icon_names()) {
+            const icon_definition *icon = icons.find(name);
+            REQUIRE(icon != nullptr);
+            if (name != "space.global" && name != "space.local" && fills_only(*icon)) {
+                holeFree.push_back(name);
+            }
+        }
+        CHECK(std::find(holeFree.begin(), holeFree.end(), "snap.magnet") != holeFree.end());
+        CHECK(holeFree.size() >= 7);
+        for (const std::string_view name : holeFree) {
+            for (const f32 size : SIZES) {
+                CAPTURE(name);
+                CAPTURE(size);
+                const icon_check check = check_against_reference(frame, name, *icons.find(name), size);
+                CHECK(check.comparison.meanError <= REFERENCE_MAX_MEAN_ERROR);
+                CHECK(check.comparison.worstFarOutside <= REFERENCE_MAX_FAR_OUTSIDE);
+            }
+        }
+
+        // The owner's three, each written as mesh | reference for the owner's review.
+        for (const std::string_view name : OWNER_ICONS) {
+            const icon_definition *icon = icons.find(name);
+            REQUIRE(icon != nullptr);
+            REQUIRE(fills_only(*icon));
+            for (const f32 size : SIZES) {
+                CAPTURE(name);
+                CAPTURE(size);
+                const icon_check check = check_against_reference(frame, name, *icon, size);
+                CHECK(check.mesh.stats.outOfRangeTriangles == 0);
+                CHECK(check.mesh.stats.unknownTextures == 0);
+                const bool accepted = name == "space.global" && size < 24.0f;
+                CHECK(check.comparison.meanError <=
+                      (accepted ? OWNER_ACCEPTED_GLOBAL_MEAN_ERROR : REFERENCE_MAX_MEAN_ERROR));
+                CHECK(check.comparison.worstFarOutside <= REFERENCE_MAX_FAR_OUTSIDE);
+                const std::filesystem::path path = testing::environment().outputRoot / "kit_icons" / "owner" /
+                  std::format("{}_{}.png", name, static_cast<u32>(size));
+                CONJURE_CHECK_OK(write_side_by_side(check.mesh.coverage, check.reference.coverage, check.side, path));
+            }
+        }
+
+        // The check sees holes: the holed two drawn solid (each subpath a filled path of its own, as the mesher before
+        // holes drew them) are rejected at every size.
+        for (const std::string_view name : {std::string_view("space.global"), std::string_view("space.local")}) {
+            const icon_definition *icon = icons.find(name);
+            REQUIRE(icon != nullptr);
+            const std::string solidName = std::format("test.solid.{}", name);
+            CONJURE_REQUIRE_OK(icons.add(solidName, solid_variant(*icon)));
+            for (const f32 size : SIZES) {
+                CAPTURE(name);
+                CAPTURE(size);
+                const icon_check solid = check_against_reference(frame, solidName, *icon, size);
+                const bool passes = solid.comparison.meanError <= REFERENCE_MAX_MEAN_ERROR &&
+                  solid.comparison.worstFarOutside <= REFERENCE_MAX_FAR_OUTSIDE;
+                CHECK_FALSE(passes);
+            }
+        }
+    }
+
+    TEST_CASE("icon_registry - every built-in's mesh is unchanged by the hole mesher") {
+        // editor UX round 2, UPDATE: every built-in but the two whose meshes gain their holes by design is in the
+        // table, and nothing else is.
+        std::set<std::string_view> expected = {};
+        for (const std::string_view name : builtin_icon_names()) {
+            if (name != "space.global" && name != "space.local") {
+                expected.insert(name);
+            }
+        }
+        std::set<std::string_view> tabled = {};
+        for (const mesh_baseline &row : MESH_BASELINE) {
+            tabled.insert(row.name);
+        }
+        CHECK(tabled == expected);
+
+        kit_test::kit_test_frame frame;
+        for (const mesh_baseline &row : MESH_BASELINE) {
+            CAPTURE(row.name);
+            CAPTURE(row.size);
+            const drawn_mesh mesh = drawn_mesh_of(frame, row.name, static_cast<f32>(row.size));
+            CHECK(mesh.vertices.size() == row.vertices);
+            CHECK(mesh.indices.size() == row.indices);
+            // The digest was captured under MSVC; another compiler may round a vertex differently.
+            if constexpr (CONJURE_COMPILER_MSVC == 1) {
+                CHECK(digest_of(vertex_keys(mesh.vertices)) == row.digest);
+            }
+        }
+    }
+
+    TEST_CASE("icon_registry - both fill rules on a ring") {
+        // editor UX round 2, UPDATE: a filled path's subpaths form one region under its rule. Two circles about (8, 8),
+        // of radii 7 and 3.5, both clockwise on screen: evenodd makes a ring, nonzero a disc.
+        kit_test::kit_test_frame frame;
+        testing::log_capture log;
+        const std::string evenodd = std::format("<path d=\"{}\" fill-rule=\"evenodd\"/>", SAME_WOUND_CIRCLES);
+        const std::string nonzero = std::format("<path d=\"{}\" fill-rule=\"nonzero\"/>", SAME_WOUND_CIRCLES);
+        for (const f32 size : {16.0f, 24.0f}) {
+            CAPTURE(size);
+            const icon_check ring = registered_check(frame, "test.ring.evenodd", evenodd, size);
+            CHECK(coverage_at(ring, size, 8.0f, 8.0f) <= 0.02f);
+            CHECK(coverage_at(ring, size, 8.0f, 2.5f) >= 0.98f);
+            CHECK(coverage_at(ring, size, 13.5f, 8.0f) >= 0.98f);
+            CHECK(within_thresholds(ring));
+            const icon_check disc = registered_check(frame, "test.ring.nonzero", nonzero, size);
+            CHECK(coverage_at(disc, size, 8.0f, 8.0f) >= 0.98f);
+            CHECK(coverage_at(disc, size, 8.0f, 2.5f) >= 0.98f);
+            CHECK(within_thresholds(disc));
+        }
+        CHECK(log.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("icon_registry - a nonzero ring wound the opposite way is a ring, wound the same way a disc") {
+        kit_test::kit_test_frame frame;
+        testing::log_capture log;
+        // The inner circle counter-clockwise: nonzero winds 1 in the band and 0 inside it.
+        const std::string opposite = std::format("<path d=\"{}\"/>", OPPOSITE_WOUND_CIRCLES);
+        const std::string same = std::format("<path d=\"{}\"/>", SAME_WOUND_CIRCLES);
+        const std::string evenodd = std::format("<path d=\"{}\" fill-rule=\"evenodd\"/>", SAME_WOUND_CIRCLES);
+        for (const f32 size : {16.0f, 24.0f}) {
+            CAPTURE(size);
+            const icon_check ring = registered_check(frame, "test.wound.opposite", opposite, size);
+            CHECK(coverage_at(ring, size, 8.0f, 8.0f) <= 0.02f);
+            CHECK(coverage_at(ring, size, 8.0f, 2.5f) >= 0.98f);
+            CHECK(within_thresholds(ring));
+            const icon_check disc = registered_check(frame, "test.wound.same", same, size);
+            CHECK(coverage_at(disc, size, 8.0f, 8.0f) >= 0.98f);
+            CHECK(within_thresholds(disc));
+            // The opposite-wound nonzero ring covers what the evenodd ring covers.
+            const icon_check even = registered_check(frame, "test.wound.evenodd", evenodd, size);
+            f32 largest = 0.0f;
+            for (usize pixel = 0; pixel < ring.mesh.coverage.size(); ++pixel) {
+                largest = std::max(largest, std::abs(ring.mesh.coverage[pixel] - even.mesh.coverage[pixel]));
+            }
+            CHECK(largest <= 0.02f);
+        }
+        CHECK(log.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("icon_registry - nested holes and a hole touching its outline") {
+        kit_test::kit_test_frame frame;
+        testing::log_capture log;
+        const theme_colour error = frame.kit().tokens().colour(colour_token::ERR);
+        // Four nested squares, 14, 10, 6 and 2 units a side: a frame, a hole, an island in it and a hole in the island,
+        // by evenodd with every square clockwise and by nonzero with every other one turned.
+        const std::string evenodd =
+          "<path d=\"M1 1H15V15H1Z M3 3H13V13H3Z M5 5H11V11H5Z M7 7H9V9H7Z\" fill-rule=\"evenodd\"/>";
+        const std::string nonzero = "<path d=\"M1 1H15V15H1Z M3 3V13H13V3Z M5 5H11V11H5Z M7 7V9H9V7Z\"/>";
+        const std::array<std::pair<std::string_view, std::string>, 2> nestings = {{
+          {"test.nested.evenodd", evenodd},
+          {"test.nested.nonzero", nonzero},
+        }};
+        for (const auto &[name, body] : nestings) {
+            for (const f32 size : {16.0f, 24.0f}) {
+                CAPTURE(name);
+                CAPTURE(size);
+                const icon_check nested = registered_check(frame, name, body, size);
+                CHECK(within_thresholds(nested));
+                if (size == 24.0f) {
+                    CHECK(coverage_at(nested, size, 2.0f, 8.0f) >= 0.98f);       // the frame
+                    CHECK(coverage_at(nested, size, 4.0f, 8.0f) <= 0.02f);       // the hole
+                    CHECK(coverage_at(nested, size, 6.0f, 8.0f) >= 0.98f);       // the island
+                    CHECK(coverage_at(nested, size, 8.0f, 8.0f) <= 0.02f);       // the hole in the island
+                }
+            }
+        }
+
+        // Holes that touch the outline: a rectangle along its right side, and a diamond whose corner meets it.
+        const std::string alongSide = "<path d=\"M1 1H15V15H1Z M8 5H15V11H8Z\" fill-rule=\"evenodd\"/>";
+        const std::string atCorner = "<path d=\"M1 1H15V15H1Z M10 4L15 8L10 12L5 8Z\" fill-rule=\"evenodd\"/>";
+        const std::array<std::pair<std::string_view, std::string>, 2> touchings = {{
+          {"test.touching.side", alongSide},
+          {"test.touching.corner", atCorner},
+        }};
+        for (const auto &[name, body] : touchings) {
+            for (const f32 size : {16.0f, 24.0f}) {
+                CAPTURE(name);
+                CAPTURE(size);
+                const icon_check touching = registered_check(frame, name, body, size);
+                CHECK(within_thresholds(touching));
+                CHECK(coverage_at(touching, size, 10.5f, 8.0f) <= 0.02f);        // inside the hole
+                CHECK(coverage_at(touching, size, 3.0f, 8.0f) >= 0.98f);         // the outline left of it
+                CHECK(count_colour(drawn_vertices(frame, name, size), error) == 0);
+            }
+        }
+        CHECK(log.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("regression - icons-fill degenerate and self-intersecting input draws or is refused without UB") {
+        testing::log_capture log;
+        kit_test::kit_test_frame frame;
+        icon_registry &icons = frame.kit().icons();
+        const theme_colour error = frame.kit().tokens().colour(colour_token::ERR);
+        struct fill_case {
+            std::string_view name = {};
+            std::string_view body = {};
+            bool draws = false;             // drawn, never refused (as each draws today)
+        };
+        const std::array<fill_case, 10> cases = {{
+            {"test.fill.zero_area", "<path d=\"M2 2H14V14H2Z M4 4H10H6Z\" fill-rule=\"evenodd\"/>", true},
+            {"test.fill.collinear",
+             "<path d=\"M2 2H8H14V8V14H8H2V8Z M5 5V8V11H8H11V8V5H8Z\" fill-rule=\"evenodd\"/>",
+             true},
+            {"test.fill.duplicate", "<path d=\"M2 2H14V14H2Z M2 2H14V14H2Z M5 5H11V11H5Z\" fill-rule=\"evenodd\"/>"},
+            {"test.fill.hole_is_outline", "<path d=\"M2 2H14V14H2Z M2 2V14H14V2Z\"/>"},
+            {"test.fill.bowtie", "<path d=\"M2 2L14 14V2L2 14Z\"/>", true},
+            {"test.fill.pentagram", "<path d=\"M8 1L12.1 13.7L1.3 5.8H14.7L3.9 13.7Z\" fill-rule=\"evenodd\"/>", true},
+            {"test.fill.crossing", "<path d=\"M2 2H10V10H2Z M6 6V14H14V6Z\"/>", true},
+            {"test.fill.crossing_hole", "<path d=\"M1 1H15V15H1Z M3 3L13 13V3L3 13Z\" fill-rule=\"evenodd\"/>", true},
+            {"test.fill.repeated", "<path d=\"M4 4L4 4L4 4Z M2 2H14V14H2Z M5 5V11H11V5Z\"/>", true},
+            {"test.fill.sliver", "<path d=\"M2 2H14V14H2Z M4 8H12V8.0001H4Z\" fill-rule=\"evenodd\"/>", true},
+        }};
+        for (const fill_case &test : cases) {
+            CONJURE_REQUIRE_OK(icons.add(test.name, square_icon(test.body)));
+            for (const f32 size : {16.0f, 24.0f}) {
+                CAPTURE(test.name);
+                CAPTURE(size);
+                const u32 warnings = log.count(core::log_level::WARN);
+                const drawn_mesh mesh = drawn_mesh_of(frame, test.name, size, math::vec2(RASTER_MARGIN, RASTER_MARGIN));
+                for (const ImDrawVert &vertex : mesh.vertices) {
+                    CHECK((std::isfinite(vertex.pos.x) && std::isfinite(vertex.pos.y)));
+                }
+                for (const ImDrawIdx index : mesh.indices) {
+                    CHECK(static_cast<usize>(index) < mesh.vertices.size());
+                }
+                const mesh_raster raster = rasterise_mesh(mesh, raster_side(size));
+                CHECK(raster.stats.outOfRangeTriangles == 0);
+                // A drawing, or one crossed box and one WARN.
+                const bool refused = count_colour(mesh.vertices, error) > 0;
+                CHECK(log.count(core::log_level::WARN) - warnings == (refused ? 1u : 0u));
+                if (test.draws) {
+                    CHECK_FALSE(refused);
+                    CHECK_FALSE(mesh.vertices.empty());
+                }
+            }
+        }
+
+        // The collinear points are cleaned from both rings and the hole stays a hole, never drawn solid.
+        for (const f32 size : {16.0f, 24.0f}) {
+            CAPTURE(size);
+            const icon_check collinear = registered_check(frame, "test.fill.collinear", cases[1].body, size);
+            CHECK(coverage_at(collinear, size, 8.0f, 8.0f) <= 0.02f);         // the hole
+            CHECK(coverage_at(collinear, size, 3.5f, 8.0f) >= 0.98f);         // the band left of it
+        }
+    }
+
+    TEST_CASE("regression - icons-fill a hostile holed file near ICON_MAX_MESH_POINTS finishes and draws or is "
+      "refused") {
+        // HOSTILE_ELEMENTS elements alike (hostile_element), every point one command, so the file stays within
+        // ICON_MAX_COMMANDS and its outlines within ICON_MAX_MESH_POINTS. The hole work of one element fits the one
+        // budget of a mesh; that of all of them does not, so the icon is refused as one, with one crossed box and one
+        // WARN per size, however long it took (the outcome is asserted, never a time).
+        testing::log_capture log;
+        kit_test::kit_test_frame frame;
+        icon_registry &icons = frame.kit().icons();
+        const theme_colour error = frame.kit().tokens().colour(colour_token::ERR);
+        const std::string element = hostile_element();
+        std::string all = {};
+        for (usize index = 0; index < HOSTILE_ELEMENTS; ++index) {
+            all += element;
+        }
+        CONJURE_REQUIRE_OK(icons.add("test.hostile", square_icon(all)));
+        CONJURE_REQUIRE_OK(icons.add("test.hostile.one", square_icon(element)));
+        usize commands = 0;
+        for (const icon_element &shape : icons.find("test.hostile")->elements) {
+            commands += shape.path.size();
+        }
+        CHECK(commands == HOSTILE_ELEMENTS * HOSTILE_POINTS);
+        CHECK(commands <= ICON_MAX_MESH_POINTS);
+        CHECK(commands > ICON_MAX_MESH_POINTS - 64);
+
+        for (const f32 size : {16.0f, 24.0f}) {
+            CAPTURE(size);
+            u32 warnings = log.count(core::log_level::WARN);
+            const std::vector<ImDrawVert> refused = drawn_vertices(frame, "test.hostile", size);
+            CHECK(count_colour(refused, error) > 0);
+            CHECK(refused.size() < 64);
+            CHECK(log.count(core::log_level::WARN) - warnings == 1);
+            CHECK(log.contains(core::log_level::WARN, "test.hostile"));
+
+            // One such element alone draws, its holes and all.
+            warnings = log.count(core::log_level::WARN);
+            const std::vector<ImDrawVert> one = drawn_vertices(frame, "test.hostile.one", size);
+            CHECK(count_colour(one, error) == 0);
+            CHECK(one.size() >= 2 * HOSTILE_POINTS);
+            CHECK(log.count(core::log_level::WARN) == warnings);
         }
     }
 }

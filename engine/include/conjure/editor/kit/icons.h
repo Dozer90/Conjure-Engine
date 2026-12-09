@@ -26,6 +26,12 @@
 //   stroke-linejoin, stroke-dasharray, fill-opacity and stroke-opacity are parsed and inherited as SVG inherits them;
 //   opacity is approximated: it multiplies into the fill and stroke opacity of the element and its descendants instead
 //   of compositing the group, so overlapping shapes, or a stroke over its own fill, show darker where they overlap;
+// - fills: a filled shape's subpaths form one region under its fill-rule, so holes work, by either rule and either
+//   winding; subpaths that cross each other or themselves are drawn as the union of the subpaths instead. The hole work
+//   of one icon mesh (one icon at one pixel size, all its shapes together) is capped at 4,194,304 counted steps (a
+//   step is a segment pair the crossing check tests, a containment test or an edge it walks, or a point a bridge or
+//   ear test tests); past them, or with a region that cannot be cut into triangles, the icon is refused at that size
+//   (a crossed box in the error token and one WARN);
 // - joins as SVG draws them with its initial miter limit of 4 (a sharper miter becomes a bevel), except that a corner
 //   whose bevel or round join lies within ICON_FLATTEN_TOLERANCE of the miter keeps the miter (a flattened curve);
 //   stroke-miterlimit itself is not supported;
@@ -40,8 +46,8 @@
 // side, and a shape with a stroke has no stroke wider than that side and no dash that is not finite (a shape without
 // one is not bounded by the width and dashes it inherits). A file beyond a limit is refused like any other problem.
 //
-// Not supported: holes and even-odd fills (a filled subpath is one simple polygon, wound either way), so the brand logo
-// keeps its PNGs. Missing paints default as SVG's do (fill black, stroke none). Main thread only.
+// Missing paints default as SVG's do (fill black, stroke none). Moving the brand logo off its PNGs is a later, separate
+// item. Main thread only.
 
 struct ImDrawList;
 
@@ -316,7 +322,8 @@ namespace conjure::editor::kit {
             /// 'tokens' and literals their own, unless 'tint' is CALLER, which gives every paint 'colour'. The mesh for
             /// that pixel size is flattened at ICON_FLATTEN_TOLERANCE on first use and cached until the draw list's
             /// atlas changes or drop_meshes(). A name with no icon draws a crossed box in the error token and logs one
-            /// WARN per name; so does an icon beyond ICON_MAX_MESH_POINTS or ICON_MAX_MESH_VERTICES at that size (one
+            /// WARN per name; so does an icon beyond ICON_MAX_MESH_POINTS or ICON_MAX_MESH_VERTICES at that size, or
+            /// whose holes take more than the capped work of the header comment or cannot be cut into triangles (one
             /// WARN each time its mesh is built). A size that is not positive or above ICON_MAX_PIXEL_SIZE draws
             /// nothing. Returns the vertices written. Inside an ImGui frame.
             /// </summary>

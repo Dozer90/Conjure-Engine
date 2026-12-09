@@ -370,6 +370,8 @@ set(CONJURE_EDITOR_KIT_SOURCES
     kit/fields.cpp
     kit/gradient_stops.cpp
     kit/grid_view.cpp
+    kit/icon_fill.cpp
+    kit/icon_fill.h
     kit/icon_svg.cpp
     kit/icons.cpp
     kit/input.cpp
