@@ -113,8 +113,10 @@ applies a pending `project.open`; `request_open_project(dir)` restarts the engin
 frame boundary (the AI port file moves with it; `PROJECT_NOT_TRUSTED`, and no restart, for a project nobody
 answered for), stopping a play session first, and `play.start` answers `BUSY`
 while such a restart is pending; `make_engine_desc(options, projectPath)` shows the merged engine
-configuration. A headless `--ai-stdio` session without a TCP server ends `run()` with 0 once standard input
-ends. A session that loops frames returns the engine's own exit code when the engine quits by itself:
+configuration. When the new project's engine does not start, the engine starts again on the project that was open
+(on none, when that one is no longer trusted); when that fails as well, the editor quits with
+`editor::EXIT_STARTUP_FAILURE` (2). A headless `--ai-stdio` session without a TCP server ends `run()` with 0 once
+standard input ends. A session that loops frames returns the engine's own exit code when the engine quits by itself:
 `engine::exit_code::DEVICE_LOST` (4) after the graphics device was lost, which needs a real device (a window, or
 `--offscreen` with `--software-adapter`). `--exec` and `--export` never return it: they return what their requests
 reported.

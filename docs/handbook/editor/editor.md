@@ -240,8 +240,10 @@ kept by `engine::application::startup_scene_failure()`; `run_requests` writes it
 `warning {code: "STARTUP_SCENE_FAILED", message}`, through `editor_application::startup_scene_warning()`, and
 `apply_pending_project_open` emits the same event to every client after a restart. Neither changes the exit code.
 `editor/src/main.cpp` maps the outcome to the exit code: 0 ok, 1 a
-command (or `--export`) failed, 2 a startup or project failure (a failed `initialise()`, unless the arguments are
-at fault, which includes `PROJECT_NOT_TRUSTED`, or a `project.open` whose restart failed for both projects; a
+command (or `--export`) failed, 2 a startup or project failure (`editor::EXIT_STARTUP_FAILURE` in
+`conjure/editor/headless_runner.h`, which main shares with `editor_application`: a failed `initialise()`, unless the
+arguments are at fault, which includes `PROJECT_NOT_TRUSTED`, or a `project.open` whose restart failed for both
+projects, after which `editor_application::apply_pending_project_open` calls `request_quit(EXIT_STARTUP_FAILURE)`; a
 windowed editor whose `--project` cannot be opened starts on the start screen instead,
 `falls_back_to_start_screen`), 3 bad arguments (a bad editor flag, an
 option neither the editor nor the engine knows, which `make_engine_desc` refuses as `BAD_ARGUMENTS` before the

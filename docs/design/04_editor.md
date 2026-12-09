@@ -505,10 +505,12 @@ malformed file ends the process with exit code 3 after the arguments and the pro
 window, a device or the asset scan exists. For each request: dispatch, pump `engine::application::run_frame()`
 until the response exists (async), write the response as one NDJSON line to `--out` or stdout; events
 are written to the same stream (they carry `event`, not `id`). Stop at the first `ok:false` unless
-`--keep-going`. Exit codes: 0 all ok, 1 a command failed, 2 startup/project failure, 3 bad arguments. A run
+`--keep-going`. Exit codes: 0 all ok, 1 a command failed, 2 startup/project failure, 3 bad arguments; the 2 is
+`editor::EXIT_STARTUP_FAILURE` (`conjure/editor/headless_runner.h`), which `conjure_editor`'s `main` shares. A run
 never exits with 4 (`DEVICE_LOST`), even when the device is lost while a request steps frames on a real device
 (`--offscreen --software-adapter`): the run exits with what its requests reported. The non-zero quit code that
-wins over the request count is the editor's own (`editor.quit`'s `exitCode`, or a failed project restart, read
+wins over the request count is the editor's own (`editor.quit`'s `exitCode`, or `EXIT_STARTUP_FAILURE` from a
+`project.open` whose restart failed for the new and the previous project, read
 through `editor_application::is_quit_requested()` and `exit_code()`), never the engine's. Only the frame loop of
 a window or of a headless server reads the engine's quit (`engine::application::is_quit_requested()`), so only
 those sessions return 4 (`editor/src/main.cpp`).
@@ -889,7 +891,8 @@ As built (2026-11-17), the shell around the panels (code sweep F105, F107):
   then the start screen, whose Open section says why (`editor_host::startup_problem`). A bad or unknown flag is still
   exit code 3. The rule is `editor_application::falls_back_to_start_screen`; `editor_options::fallBackToStartScreen`
   (no flag) overrides it for embedders and for the tests that boot the start screen headless. A `project.open` that
-  fails restarts the project that was open before, so it ends on the start screen only when none was.
+  fails restarts the project that was open before, so it ends on the start screen only when none was. When that
+  restart fails as well, the editor quits (`request_quit(EXIT_STARTUP_FAILURE)`, exit code 2, 3.11).
 - **Still owed: the real-window tier of 10.** No editor test runs on a real window (code sweep F082, F192): the
   windowed start, resize, minimise, restore and exit run, the back-buffer clear, the panels inside their dock
   rectangles, the theme reference screenshots and the gizmo-drag persist run (3.13). Today the clear and the docking
@@ -1967,7 +1970,8 @@ libraries; `tools/check_distribution_symbols.py` fails CI if the Distribution `c
 - `test_headless_runner.cpp`: `array_and_ndjson_inputs`, `stop_on_first_error_exit_1`, `keep_going`,
   `output_file_contains_events`, `missing_project_exit_2`, `bad_args_exit_3`, `async_pumped_to_completion`,
   `load_command_file_needs_no_engine`, `startup_scene_failure_is_first_line` (D22; `test_editor_application.cpp`
-  holds `unusable_exec_file_before_engine_start` and the repair run, `test_editor_process.cpp` the exit codes).
+  holds `unusable_exec_file_before_engine_start` and the repair run, `test_editor_process.cpp` the exit codes), and
+  a `project.open` whose restart fails for both projects, which exits 2 (`EXIT_STARTUP_FAILURE`).
 - `test_editor_options.cpp`, `test_hierarchy_cache.cpp` (`rebuild_only_on_version_change`,
   `filter_keeps_ancestors`, `10k_rows_flat`), `test_reflection_commands.cpp`
   (`every_component_listed_with_fields`, `every_command_has_schema`, `schema_dump_matches_generated_file`).

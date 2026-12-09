@@ -491,9 +491,10 @@ standard output, and the run stops at the first failure unless `--keep-going`. `
 its reply, and a non-zero `exitCode` becomes the process exit code (its default 0 still reports 1 when an earlier
 request failed under `--keep-going`). The warning logged for a failed request names its 1-based position and its
 `id`. Exit codes of `conjure_editor`: 0 every request ok, 1 a request failed (the NDJSON names the index), 2 the
-project or engine failed to start (project.json missing or invalid, a project nobody answered for and no
-`--trust-project`, a device or subsystem that did not start, a busy explicit `--ai-port`, or a `project.open` in the file whose restart failed for the new and the previous
-project) or the responses could not be written (the run stops after the request whose answer was lost); a
+project or engine failed to start (`editor::EXIT_STARTUP_FAILURE`: project.json missing or invalid, a project
+nobody answered for and no `--trust-project`, a device or subsystem that did not start, a busy explicit
+`--ai-port`, or a `project.open` in the file whose restart failed for the new and the previous project) or the
+responses could not be written (the run stops after the request whose answer was lost); a
 windowed editor (no `--headless`, `--exec` or `--export`) whose `--project` cannot be opened does not exit but
 starts on the start screen, which says why
 ([The startup order](headless-and-commands.md#the-startup-order)); 3 bad
@@ -597,6 +598,7 @@ frames bytes into lines with the size limit and reports an oversized line as a m
 | `loopback_client loopback_transport::connect()` | an in-process client |
 | `static result<vector<protocol_request>> headless_runner::load_command_file(const path &)` / `parse_command_file(string_view)` | reading and parsing a command file, without an engine |
 | `result<exec_summary> headless_runner::run(editor_application &, const editor_options &, span<const protocol_request>)` / `exec_summary run_requests(...)` | `--exec` |
+| `inline constexpr int EXIT_STARTUP_FAILURE = 2` | the exit code of a startup or project failure, and of a `project.open` whose restart failed for both projects |
 | `optional<json::document> editor_application::startup_scene_warning()` | the `STARTUP_SCENE_FAILED` warning data, when the startup scene did not load |
 | `std::string_view to_string(protocol_error_code)` | the wire spelling of a code |
 <!-- doc-content:functions:end -->
