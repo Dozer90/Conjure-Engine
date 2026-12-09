@@ -478,7 +478,7 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
         CHECK(panel.rows_drawn() == 5);
         CHECK(items_of(kit::widget_kind::TABLE_ROW).size() == 5);
         CHECK(contains(shown, "Thing"));
-        // What a pin keeps, in the inspector's names, as the pinned list words it (3.16.12).
+        // What a pin keeps, in the inspector's names (3.16.12).
         CHECK(contains(shown, "Transform > Position"));
         CHECK_FALSE(contains(shown, "local_transform"));
         CHECK(contains(shown, "(3, 0, 0)"));

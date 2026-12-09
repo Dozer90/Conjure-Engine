@@ -54,7 +54,7 @@
 // the play markers or the simulated frame move. Pins go to play_controller directly as the UI client (0): they are UI
 // state, so drawing and pinning never change the scene revision.
 //
-// The Persist panel's pinned list sends the inspector to a pin (reveal_pin, 04b 3.16.11 phase 3): its section opens,
+// The Persist panel's rows send the inspector to a pin (reveal_pin, 04b 3.16.11 phase 3): its section opens,
 // the groups on the way open, the grid scrolls to the field's row (a component pin to its section's header, an entity
 // pin to the entity block) and lights it in the persist tone for a moment. The panel draws nothing without a current
 // kit context.
@@ -162,7 +162,7 @@ namespace conjure::editor::ui {
             void draw_contents(editor_context &context, kit::panel_shell &shell) override;
 
             /// <summary>
-            /// Sends the inspector to what a pin keeps (the Persist panel's pinned list, 04b 3.16.11): an entity pin to
+            /// Sends the inspector to what a pin keeps (the Persist panel's rows, 04b 3.16.11): an entity pin to
             /// the entity block, a component pin to its section's header, a field pin to its field's row (a script's
             /// fields pin to its section's header), opening the section and the groups on the way, scrolling it into
             /// view and lighting it in the persist tone (kit::property_reveal). A pin on one of the entity's own

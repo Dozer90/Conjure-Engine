@@ -561,7 +561,7 @@ TEST_SUITE("editor/ui/default_layout") {
       "item [kit_conformance]") {
         // 3.16.7 item 5 for the whole default layout: the hierarchy with pins, changes and a dimmed row, the inspector
         // with several components and a prefab instance, the Scene view playing and paused, Persist with pins (one
-        // skipped at Stop) and its last stop's report, the console with a line of every level, the pinned list's
+        // skipped at Stop) and its last stop's report, the console with a line of every level, the Persist panel row's
         // reveal, and every other panel in front in turn: Game, Project settings, Assets, AI session, History, the
         // Profiler, the Theme editor and the Widget gallery.
         const std::filesystem::path fonts = editor_test::bundled_font_folder();

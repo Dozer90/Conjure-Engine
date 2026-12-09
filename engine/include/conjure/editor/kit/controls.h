@@ -94,9 +94,9 @@ namespace conjure::editor::kit {
     /// A button: an optional leading icon, the label (CONTROL), a muted detail ("Local", "Default"; MONO when it is a
     /// number, as Snap's "0.5"), a shortcut hint ("F") and a trailing chevron, in that order with GAP_ROW between
     /// them. The hint is faint at rest; hovered or held, and on a tone, it takes the detail's colour, which those fills
-    /// keep readable (3.16.12). A tone recolours a FRAMED or GHOST button (PERSIST: the Persist pill). A button
-    /// without a label (an icon-only one, such as the toolbar's Snap) records 'name' as its accessible name: never
-    /// drawn, it is the widget's text in the frame record, as an icon button's label is.
+    /// keep readable (3.16.12). A tone recolours a FRAMED or GHOST button (PERSIST: the inspector's entity pin while it
+    /// keeps the entity). A button without a label (an icon-only one, such as the toolbar's Snap) records 'name' as its
+    /// accessible name: never drawn, it is the widget's text in the frame record, as an icon button's label is.
     /// </summary>
     struct button_props {
         std::string_view label = {};
@@ -108,15 +108,15 @@ namespace conjure::editor::kit {
         button_look look = button_look::FRAMED;
         tone emphasis = tone::NONE;
         control_height height = control_height::REGULAR;
-        metric iconSize = metric::ICON;         // 14 (Snap); PIN_ICON 13 (the Persist pill), ICON_SMALL 12 (Add)
+        metric iconSize = metric::ICON;         // 14 (Snap); PIN_ICON 13 (the entity pin), ICON_SMALL 12 (Add)
         bool monoDetail = false;                // the detail in MONO
         bool dropdown = false;                  // the trailing chevron.down
         bool compact = false;                   // padding PAD_SEARCH (8) instead of PAD_CONTROL (10): the Entity button
         bool fill = false;                      // at the cursor, take the width left on the line; content centred
         corner_flags corners = corner_flags::ALL;   // the rounded corners: LEFT for a button joined to the field
                                                     // after it (the toolbar's Snap and its step); DASHED rounds all
-        bool open = false;                      // the opener of a popup that is up (the Persist pill and its pinned
-                                                // list): an open dropdown's look (3.16.12, S2)
+        bool open = false;                      // the opener of a popup that is up (the toolbar's Layout and its
+                                                // menu): an open dropdown's look (3.16.12, S2)
     };
 
     /// <summary>

@@ -18,9 +18,9 @@
 
 // How the editor's UI words what it shows (docs/design/04b_editor_widget_kit.md 3.16.12): the names people see for
 // components and fields (the inspector's section titles and row labels, in sentence case), a value in short as the
-// Persist panel, the pinned list and the inspector show it ("(-1.25, -0.5, 0)", "#ffe2b8", never JSON), a guid
+// Persist panel and the inspector show it ("(-1.25, -0.5, 0)", "#ffe2b8", never JSON), a guid
 // shortened, and a path shown in a width with the end that tells it apart kept. One place, so the surfaces that word a
-// thing word it one way: the toolbar's pinned list, the Persist panel's table and the hierarchy name an entity, its
+// thing word it one way: the Persist panel's table and the hierarchy name an entity, its
 // pinned targets and a value alike. Pure functions of their arguments: no ImGui, no editor state (the kit-only rule of
 // tools/check_style.py lets a kit-drawn surface include this header).
 

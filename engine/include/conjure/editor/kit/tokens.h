@@ -74,7 +74,7 @@ namespace conjure::editor::kit {
         ACCENT_HELD,            // derived: ACCENT_FILL further from its ink
         PLAY_HOVERED,           // derived: playSoft towards play (a play-toned control that is on)
         PLAY_HELD,
-        PERSIST_HOVERED,        // derived: persistSoft towards persist (the Persist pill, a pin that is on)
+        PERSIST_HOVERED,        // derived: persistSoft towards persist (the entity pin, a pin that is on)
         PERSIST_HELD,
         DISABLED_TEXT,          // derived: faint dimmed towards panel (a disabled widget's content)
         DISABLED_LINE,          // derived: controlLine dimmed towards panel (a disabled widget's edge)
@@ -319,7 +319,7 @@ namespace conjure::editor::kit {
         NONE = 0,       // control, controlLine, text
         ACCENT,         // accentSoft, accent, accentText
         PLAY,           // playSoft, play, playText
-        PERSIST,        // persistSoft, persist, persist (the Persist pill)
+        PERSIST,        // persistSoft, persist, persist (the inspector's entity pin)
         PREFAB,         // prefabSoft, prefabLine, strong (the prefab banner)
         WARNING,        // clear, warning, warning
         ERR             // clear, error, error

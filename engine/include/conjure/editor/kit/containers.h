@@ -38,7 +38,7 @@ struct ImGuiWindow;
 //       }
 //       (void) kit::button("pivot", {.label = "Pivot", .detail = "Local"});
 //       strip.spacer();
-//       ... the play group, the Persist pill ...
+//       ... the play group ...
 //       strip.spacer();
 //       (void) kit::button("layout", {.label = "Layout", .detail = "Default", .dropdown = true});
 //   }

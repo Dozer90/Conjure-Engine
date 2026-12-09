@@ -30,7 +30,7 @@
 // angles in degrees, a matrix four rows of four numbers, a transform its position, rotation and scale on three lines,
 // an enumeration an enum field opening on its value (a flags enumeration a checkbox per flag, one a line), anything
 // else its value in short, read only. A nested struct, a list and a JSON object are kit::property_groups, keyed by
-// their JSON pointers, so a reveal (the Persist panel's pinned list) opens the groups on its way to a row.
+// their JSON pointers, so a reveal (from the Persist panel's rows) opens the groups on its way to a row.
 //
 // A float arrives in the reflection JSON encoding (docs/design/10_core.md C15): a number, the string "inf" or "-inf"
 // for an infinity, null for NaN. The built-in drawers show those as inf, -inf and nan, write them back unchanged when

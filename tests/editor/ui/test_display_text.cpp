@@ -19,7 +19,7 @@
 
 // editor/ui/display_text.h (04b 3.16.12): the private header that words what the editor shows, the names people see
 // (a component's title, a field's label), a value in short, a guid shortened and a path shown in a width. The Persist
-// panel and the toolbar's pinned list are its first users.
+// panel and the hierarchy are its first users.
 
 using namespace conjure;
 using namespace conjure::editor;

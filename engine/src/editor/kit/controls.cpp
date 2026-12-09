@@ -103,9 +103,10 @@ namespace conjure::editor::kit {
         /// <summary>
         /// The tokens of one button state; 'open' is an open dropdown's look (3.16.12): the hovered fill (held while
         /// pressed) inside an edge in the focus ring's accent, so an open dropdown is told from a closed one at rest by
-        /// its fill and its edge, and from a closed one under the pointer by its edge. A button in a tone (the Persist
-        /// pill) keeps its tone's own colour for that edge and doubles it with a ring just outside, never the accent
-        /// beside the tone's hue (the v8 images: orange around green in Autumn). Disabled, it is drawn disabled.
+        /// its fill and its edge, and from a closed one under the pointer by its edge. A button in a tone (a
+        /// persist-toned opener) keeps its tone's own colour for that edge and doubles it with a ring just outside,
+        /// never the accent beside the tone's hue (the v8 images: orange around green in Autumn). Disabled, it is drawn
+        /// disabled.
         /// </summary>
         [[nodiscard]] button_colours colours_for(
           const button_props &props,

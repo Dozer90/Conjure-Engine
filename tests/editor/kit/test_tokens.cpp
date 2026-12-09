@@ -1425,7 +1425,7 @@ TEST_SUITE("editor/kit/tokens") {
               {{{colour_token::PLAY_TEXT, MIN_TEXT_CONTRAST}}},
               1,
             },
-            // The Persist pill, a pin that is on.
+            // The entity pin, a pin that is on.
             {
               "persist",
               {colour_token::PERSIST_SOFT, colour_token::PERSIST_HOVERED, colour_token::PERSIST_HELD},

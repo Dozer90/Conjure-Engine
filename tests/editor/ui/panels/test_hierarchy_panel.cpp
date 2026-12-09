@@ -1242,7 +1242,7 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         // A group of children shows its count after its name; an entity without children none.
         CHECK(record().text_of(row_of("Parent")) == "Parent 2");
         CHECK(record().text_of(row_of("Plain")) == "Plain");
-        // An unnamed entity reads as its guid's first group and an ellipsis, as the pinned list words it.
+        // An unnamed entity reads as its guid's first group and an ellipsis, as the Persist panel words it.
         CHECK(row_named(unnamed.substr(0, 8) + "\xE2\x80\xA6") != nullptr);
 
         (void) editor.ok("play.start");

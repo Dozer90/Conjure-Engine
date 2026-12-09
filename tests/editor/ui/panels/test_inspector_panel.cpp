@@ -50,7 +50,7 @@
 // inspector_panel.h: the components of the primary selection through the property drawers in the kit's property grid
 // (04b_editor_widget_kit.md 3.16.3, 3.16.5), the entity block and the Entity section above them with Advanced (editor
 // UX round 2, items 12, 13 and 13a), and during play the pins (Alt + left click on a row, item 14) and "changed in
-// play" dots of play-mode persist (04_editor.md 3.13), and the pinned list's reveal (04b 3.16.11).
+// play" dots of play-mode persist (04_editor.md 3.13), and the Persist panel's reveal (04b 3.16.11).
 
 namespace inspector_test {
 
@@ -2545,7 +2545,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
     }
 
     /*-----------------------------------------------------------------------*/
-    // The pinned list's reveal (04b 3.16.11, phase 3)
+    // The Persist panel's reveal (04b 3.16.11, phase 3)
 
     TEST_CASE("inspector_panel - reveal_pin opens a collapsed section, scrolls to the field and lights its row") {
         editor_test::headless_editor editor = {};

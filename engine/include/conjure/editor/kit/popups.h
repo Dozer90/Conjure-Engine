@@ -363,8 +363,8 @@ namespace conjure::editor::kit {
     /// <summary>
     /// Closes the popup of this key when it is open at the current level of the popup stack (where its scope is drawn,
     /// as open_popup), with the popups opened from it; the focus goes back to the window under it. Nothing for an empty
-    /// key or a popup that is not open there. For a popup whose opener can no longer act (the Persist pill once play
-    /// stops).
+    /// key or a popup that is not open there. For a popup whose opener can no longer act (an opener disabled while its
+    /// popup is up).
     /// </summary>
     CONJURE_API void close_popup(std::string_view key);
 
@@ -560,7 +560,7 @@ namespace conjure::editor::kit {
     );
 
     /// <summary>
-    /// A list of rows in a popup opened by a widget (the Persist pill's pinned list, later the pickers):
+    /// A list of rows in a popup opened by a widget (the console's level list, later the pickers):
     /// open_popup(key) in the frame the widget is pressed, then this each frame. It opens below its anchor (above when
     /// there is no room), takes the keyboard focus on its first row (or on props.selected's, scrolled into view, a
     /// selected row: ACCENT_SOFT, its steps, everything on it in ACCENT_TEXT), moves it with Up and Down (scrolling to

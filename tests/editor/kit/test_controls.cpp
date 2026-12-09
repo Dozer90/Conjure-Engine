@@ -1568,10 +1568,10 @@ TEST_SUITE("editor/kit/controls") {
     }
 
     TEST_CASE("button - open draws an open dropdown's look in its tone, its held fill pressed, disabled as disabled") {
-        // The opener of a popup that is up (the Persist pill and its pinned list) is drawn as an open dropdown
-        // (3.16.12, S2): its tone's hovered fill inside an edge in its tone's own colour, doubled by a ring outside
-        // (never the accent beside the tone's hue: orange around green in Autumn, the v8 images); a plain one inside
-        // the focus ring's accent edge; pressed, its held fill.
+        // The opener of a popup that is up (a persist-toned one, as the round 1 Persist pill was) is drawn as an open
+        // dropdown (3.16.12, S2): its tone's hovered fill inside an edge in its tone's own colour, doubled by a ring
+        // outside (never the accent beside the tone's hue: orange around green in Autumn, the v8 images); a plain one
+        // inside the focus ring's accent edge; pressed, its held fill.
         kit_test::kit_test_frame frame;
         const button_props pill = {.label = "Persist", .detail = "4", .emphasis = tone::PERSIST, .open = true};
         const button_props plain = {.label = "Layout", .open = true};

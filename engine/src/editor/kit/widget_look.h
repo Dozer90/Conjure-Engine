@@ -41,7 +41,7 @@ namespace conjure::editor::kit::detail {
     };
 
     /// <summary>
-    /// A framed control's fills in a tone (the value button, the Persist pill).
+    /// A framed control's fills in a tone (the value button, the inspector's entity pin).
     /// </summary>
     [[nodiscard]] constexpr state_fills framed_fills(tone emphasis) noexcept {
         switch (emphasis) {
