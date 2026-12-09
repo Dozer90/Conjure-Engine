@@ -158,7 +158,7 @@ namespace conjure::editor::ui {
         // The label slot holds the widest label ("Frame memory" is wider than the kit's 78 px), as long as the values
         // keep 3.16.3's 198 px.
         const kit::kit_context &kit = kit::require_kit();
-        const f32 room = kit::property_label_room(std::max(0.0f, kit::available_width()), false, kit.tokens());
+        const f32 room = kit::property_label_room(std::max(0.0f, kit::available_width()), kit.tokens());
         // The tool row's line is the first section's rule: one line between them, not two (the v11 images).
         const kit::property_grid_props props = {
           .pinColumn = false,

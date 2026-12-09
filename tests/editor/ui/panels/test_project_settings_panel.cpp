@@ -632,9 +632,10 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK(widthField->bounds.width() >= kit::PROPERTY_VALUES_WIDTH);
         // Only a label the slot cannot hold wraps: a row is taller than a line exactly when its label is wider. A row
         // inside groups (the rendering Defaults' rows, two groups deep) has its label indented by a chevron and its gap
-        // per group, so its slot is that much narrower.
+        // per group, so its slot is that much narrower. (editor UX round 2, item 14: the label follows the 11 px status
+        // column, ICON_STATUS, where it followed the 6 px change dot.)
         const f32 slot = widthField->bounds.min.x - tokens.px(kit::metric::GAP_ROW) -
-          (width.bounds.min.x + tokens.px(kit::metric::DOT) + tokens.px(kit::metric::GAP_ROW));
+          (width.bounds.min.x + tokens.px(kit::metric::ICON_STATUS) + tokens.px(kit::metric::GAP_ROW));
         const f32 groupIndent = tokens.px(kit::metric::ICON_TINY) + tokens.px(kit::metric::GAP_ICON_TEXT);
         CHECK(metrics.measure(kit::type_role::BODY, "Max frame delta seconds").x > slot);
         for (const kit::record_item &item : record().items()) {
@@ -657,13 +658,14 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         editor_test::ui_kit uiKit;
         const kit::token_set &tokens = uiKit.kit().tokens();
         const kit::text_metrics &metrics = uiKit.kit().metrics();
-        // The label slot of a row: from after the change dot and its gap to the value's field less its gap.
+        // The label slot of a row: from after the status column and its gap to the value's field less its gap
+        // (editor UX round 2, item 14: the 11 px status column, ICON_STATUS, where the 6 px change dot was).
         const auto label_slot = [&](std::string_view pointer) {
             const kit::rect row = record().items()[row_index(pointer)].bounds;
             const kit::record_item *field = field_in(pointer);
             REQUIRE(field != nullptr);
             const f32 gap = tokens.px(kit::metric::GAP_ROW);
-            return field->bounds.min.x - gap - (row.min.x + tokens.px(kit::metric::DOT) + gap);
+            return field->bounds.min.x - gap - (row.min.x + tokens.px(kit::metric::ICON_STATUS) + gap);
         };
         const f32 longest = metrics.measure(kit::type_role::BODY, "Max fixed steps per frame").x;
         frames_at(editor, panel, scope, 700.0f, 2);

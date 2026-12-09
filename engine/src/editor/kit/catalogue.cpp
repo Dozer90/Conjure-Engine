@@ -589,7 +589,8 @@ namespace conjure::editor::kit {
         constexpr std::array<prop_desc, 5> PROPERTY_GRID_PROPS = {{
             {"reveal", RECORD, "none", {}, FIXED_NULLABLE, "A request to scroll to a row and highlight it."},
             {"width", NUMBER, "0", {}, FIXED, "The grid's width; 0 takes the width left."},
-            {"pinColumn", BOOL, "true", {}, BOUND, "The rows keep their pin slot (false while no pin can exist)."},
+            {"pinColumn", BOOL, "true", {}, BOUND,
+              "Pins exist (play): section headers show their pin; rows reserve no pin slot."},
             {"labelWidth", NUMBER, "0", {}, FIXED, "The label slot at 100 %; 0: 78 px, the inspector's."},
             {"firstRule", BOOL, "true", {}, FIXED, "The first section's rule above its header; false under a rule."},
         }};
@@ -616,7 +617,8 @@ namespace conjure::editor::kit {
         constexpr std::array<prop_desc, 9> PROPERTY_ROW_PROPS = {{
             {"label", STRING, "", {}, BOUND, "The label slot's text."},
             {"hint", STRING, "", {}, BOUND, "The row's tooltip."},
-            {"marks", RECORD, "{}", {}, BOUND, "The change dot, the persisted mark and the pin (row_marks)."},
+            {"marks", RECORD, "{}", {}, BOUND,
+              "The status column's pin or change dot, and the persisted mark (row_marks)."},
             {"pinLabel", STRING, "", {}, FIXED, "The pin's accessible name and tooltip."},
             {"changeLabel", STRING, "", {}, FIXED, "The change dot's tooltip."},
             {"lines", INTEGER, "1", {}, FIXED, "Value lines (a matrix's four)."},
@@ -626,14 +628,14 @@ namespace conjure::editor::kit {
         }};
 
         constexpr std::array<event_desc, 1> PINNED = {{
-            {"pinned", "The row's pin pressed."},
+            {"pinned", "The row's pin pressed, or the row Alt+clicked."},
         }};
 
         constexpr std::array<prop_desc, 7> PROPERTY_GROUP_PROPS = {{
             {"label", STRING, "", {}, BOUND, "The group row's label."},
             {"detail", STRING, "", {}, BOUND, "A muted summary in the values (\"3 items\")."},
             {"hint", STRING, "", {}, BOUND, "The row's tooltip."},
-            {"marks", RECORD, "{}", {}, BOUND, "The change dot and the pin of the whole (row_marks)."},
+            {"marks", RECORD, "{}", {}, BOUND, "The status column's pin or change dot of the whole (row_marks)."},
             {"pinLabel", STRING, "", {}, FIXED, "The pin's accessible name and tooltip."},
             {"changeLabel", STRING, "", {}, FIXED, "The change dot's tooltip."},
             {"defaultOpen", BOOL, "false", {}, FIXED, "The open state of a group never toggled."},
@@ -641,7 +643,7 @@ namespace conjure::editor::kit {
 
         constexpr std::array<event_desc, 2> GROUP_EVENTS = {{
             {"toggled", "The row's chevron clicked: the group opens or closes."},
-            {"pinned", "The row's pin pressed."},
+            {"pinned", "The row's pin pressed, or the row Alt+clicked."},
         }};
 
         constexpr std::array<prop_desc, 6> OVERLAY_SPAN_PROPS = {{
@@ -797,7 +799,7 @@ namespace conjure::editor::kit {
               WIDGETS, {}, "A menu a right click opens over an item or a window.",
               "const kit::context_menu menu(\"row_menu\"); if (menu.open()) { ... }"},
             {"popup_list", 1, widget_kind::LIST_ROW, {}, POPUPS_H, "popup_list_props", POPUP_LIST_PROPS,
-              POPUP_LIST_EVENTS, ITEMS, POPUP_LIST_ITEMS, "A list of rows under its opener (the pinned list).",
+              POPUP_LIST_EVENTS, ITEMS, POPUP_LIST_ITEMS, "A list of rows under its opener.",
               "if (const auto row = kit::popup_list(\"pins\", rows, {.empty = \"No pins\"})) { ... }"},
             {"modal_dialog", 1, widget_kind::DIALOG, {}, POPUPS_H, "dialog_props", DIALOG_PROPS, DIALOG_EVENTS,
               WIDGETS, {}, "A modal dialog: a title row, its content and a row of buttons.",
@@ -854,7 +856,8 @@ namespace conjure::editor::kit {
               "A collapsible section with a header: a chevron, an icon, the title, a pin and a checkbox.",
               "kit::property_section section(grid, \"transform\", {.title = \"Transform\"}); ..."},
             {"property_row", 1, widget_kind::PROPERTY_ROW, {}, CONTAINERS_H, "property_row_props",
-              PROPERTY_ROW_PROPS, PINNED, WIDGETS, {}, "A property's row: a change dot, label, values, pin.",
+              PROPERTY_ROW_PROPS, PINNED, WIDGETS, {},
+              "A property's row: a status column (pin or change dot), the label, the values.",
               "kit::property_row row(section, \"position\", {.label = \"Position\"}); ..."},
             {"property_group", 1, widget_kind::PROPERTY_GROUP, {}, CONTAINERS_H, "property_group_props",
               PROPERTY_GROUP_PROPS, GROUP_EVENTS, WIDGETS, {}, "A collapsible row for a struct or a list.",

@@ -640,12 +640,12 @@ namespace conjure::editor::ui {
         const core::json::document file = project->to_json();
         mEditSeen = false;
         {
-            // No pins in project settings: the rows keep no pin slot. The labels are sentences ("Max fixed steps per
-            // frame"): the slot is as wide as the widest, as long as the values keep 3.16.3's 198 px, which a vector's
-            // three fields need; a label the slot cuts then wraps onto lines of its own (the default 340 px dock cut
-            // "Max frame delta seconds"), so every label reads whole.
+            // No pins in project settings: the section headers show none. The labels are sentences ("Max fixed steps
+            // per frame"): the slot is as wide as the widest, as long as the values keep 3.16.3's 198 px, which a
+            // vector's three fields need; a label the slot cuts then wraps onto lines of its own (the default 340 px
+            // dock cut "Max frame delta seconds"), so every label reads whole.
             const kit::kit_context &kit = kit::require_kit();
-            const f32 room = kit::property_label_room(std::max(0.0f, kit::available_width()), false, kit.tokens());
+            const f32 room = kit::property_label_room(std::max(0.0f, kit::available_width()), kit.tokens());
             const f32 labelWidth = std::min(widest_label(file.root(), kit), room);
             kit::property_grid grid(GRID_KEY, {.pinColumn = false, .labelWidth = labelWidth});
             draw_project_section(context, grid, file);

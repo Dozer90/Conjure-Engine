@@ -1452,38 +1452,34 @@ namespace {
 }
 
 TEST_SUITE("editor/kit/containers") {
-    TEST_CASE("arrange_property_row - the inspector's row at 340 px is 6 | 78 | 198 | 20 at x 10, 22, 106 and 310") {
+    TEST_CASE("arrange_property_row - the inspector's row at 340 px is 11 | 78 | 219 at x 10, 27 and 111") {
         kit_test::kit_test_frame frame;
         const token_set &tokens = frame.kit().tokens();
         // The body of a 340 px inspector: PAD_CONTROL in on each side.
         const rect row{math::vec2(10.0f, 40.0f), math::vec2(330.0f, 62.0f)};
-        const property_row_slots slots = arrange_property_row(row, true, tokens);
-        CHECK(slots.change == rect{math::vec2(10.0f, 40.0f), math::vec2(16.0f, 62.0f)});
-        CHECK(slots.label == rect{math::vec2(22.0f, 40.0f), math::vec2(100.0f, 62.0f)});
-        CHECK(slots.values == rect{math::vec2(106.0f, 40.0f), math::vec2(304.0f, 62.0f)});
-        CHECK(slots.pin == rect{math::vec2(310.0f, 40.0f), math::vec2(330.0f, 62.0f)});
-
-        // Without the pin column (editing) the values take its width and gap; the pin is empty at their end.
-        const property_row_slots editing = arrange_property_row(row, false, tokens);
-        CHECK(editing.values == rect{math::vec2(106.0f, 40.0f), math::vec2(330.0f, 62.0f)});
-        CHECK(editing.pin.min.x == 330.0f);
-        CHECK(editing.pin.empty());
+        // editor UX round 2, item 14: [status 11][label 78][values to the right edge], no trailing pin slot, in edit
+        // and in play alike (was [change 6][label 78][values 198][pin 20], the pin's 26 px to the values in edit).
+        const property_row_slots slots = arrange_property_row(row, tokens);
+        CHECK(slots.status == rect{math::vec2(10.0f, 40.0f), math::vec2(21.0f, 62.0f)});
+        CHECK(slots.label == rect{math::vec2(27.0f, 40.0f), math::vec2(105.0f, 62.0f)});
+        CHECK(slots.values == rect{math::vec2(111.0f, 40.0f), math::vec2(330.0f, 62.0f)});
+        CHECK(slots.values.width() == 219.0f);
 
         // Too narrow: the fixed slots keep their sizes, the values none.
-        const property_row_slots narrow = arrange_property_row(rect{row.min, math::vec2(60.0f, 62.0f)}, true, tokens);
+        const property_row_slots narrow = arrange_property_row(rect{row.min, math::vec2(60.0f, 62.0f)}, tokens);
         CHECK(narrow.label.width() == 78.0f);
         CHECK(narrow.values.width() == 0.0f);
 
-        // At 150 %: the metrics scaled.
+        // At 150 %: the metrics scaled, the status column whole pixels (editor UX round 2, item 14: ICON_STATUS).
         frame.kit().apply_theme(kit_test::builtin("Midnight"), 1.5f);
         const token_set &large = frame.kit().tokens();
         const rect wide{math::vec2(0.0f, 0.0f), math::vec2(480.0f, 33.0f)};
-        const property_row_slots scaled = arrange_property_row(wide, true, large);
-        CHECK(scaled.change.width() == large.px(metric::DOT));
-        CHECK(scaled.label.min.x == large.px(metric::DOT) + large.px(metric::GAP_ROW));
+        const property_row_slots scaled = arrange_property_row(wide, large);
+        CHECK(scaled.status.width() == large.px(metric::ICON_STATUS));
+        CHECK(scaled.status.width() == std::round(scaled.status.width()));
+        CHECK(scaled.label.min.x == large.px(metric::ICON_STATUS) + large.px(metric::GAP_ROW));
         CHECK(scaled.label.width() == large.px(metric::LABEL_WIDTH));
-        CHECK(scaled.pin.width() == large.px(metric::PIN));
-        CHECK(scaled.pin.max.x == 480.0f);
+        CHECK(scaled.values.max.x == 480.0f);
     }
 
     TEST_CASE("property_section - a line2 line, a 28 px header, then 22 px rows 5 apart in a body padded 8 10 10") {
@@ -1777,7 +1773,7 @@ TEST_SUITE("editor/kit/containers") {
 }
 
 TEST_SUITE("editor/kit/containers") {
-    TEST_CASE("property_row - its marks: the change dot in play, the persisted fields, the pin's four states") {
+    TEST_CASE("property_row - its marks: the status column's dot or pin, the persisted fields, the pin's states") {
         kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
         const fixed_text_metrics metrics;
         frame.kit().set_metrics(&metrics);
@@ -1804,18 +1800,20 @@ TEST_SUITE("editor/kit/containers") {
         CHECK(fieldMarks == field_mark_flags::NONE);
         const record_item *vector = first_of(frame, widget_kind::VECTOR_FIELD);
         REQUIRE(vector != nullptr);
-        CHECK(vector->bounds == rect{math::vec2(106.0f, row.bounds.min.y), math::vec2(304.0f, row.bounds.max.y)});
+        // editor UX round 2, item 14: the values from x 111 to the row's end (no trailing pin slot).
+        CHECK(vector->bounds == rect{math::vec2(111.0f, row.bounds.min.y), math::vec2(330.0f, row.bounds.max.y)});
         CHECK(vertices_in(kit_test::window_draw_list(plain), colour_of(frame, colour_token::PERSIST), row.bounds) == 0);
 
-        // Changed by play and persisted: the 6 px play dot centred in the change slot (x 10 to 16), the persist edge
-        // on every component.
+        // Changed by play and persisted: the 6 px play dot centred in the status column (x 10 to 21), the persist
+        // edge on every component.
         marks.changedByPlay = true;
         marks.persisted = true;
         const ImGuiWindow *changed = frame.frame(body);
         const record_item *dot = first_of(frame, widget_kind::DOT);
         REQUIRE(dot != nullptr);
         const f32 top = row.bounds.min.y;
-        CHECK(dot->bounds == rect{math::vec2(10.0f, top + 8.0f), math::vec2(16.0f, top + 14.0f)});
+        // editor UX round 2, item 14: the dot centred in the 11 px status column (was the 6 px change slot at x 10).
+        CHECK(dot->bounds == rect{math::vec2(12.0f, top + 8.0f), math::vec2(18.0f, top + 14.0f)});
         CHECK(vertices_in(kit_test::window_draw_list(changed), colour_of(frame, colour_token::PLAY), dot->bounds) > 0);
         CHECK(fieldMarks == field_mark_flags::PERSISTED);
         usize persisted = 0;
@@ -1824,35 +1822,46 @@ TEST_SUITE("editor/kit/containers") {
         }
         CHECK(persisted == 3);
 
-        // Pinnable: the pin in the pin slot (x 310 to 330), in each of its states.
+        // editor UX round 2, item 14: pinnable with nothing pinned shows no pin (Alt + click pins; no right-side
+        // pin); the dot keeps the status column.
         marks.pinnable = true;
         (void) frame.frame(body);
+        CHECK(frame.kit().record().count(widget_kind::PIN_TOGGLE) == 0);
+        CHECK(frame.kit().record().count(widget_kind::DOT) == 1);
+
+        // editor UX round 2, item 14: pinned, the pin takes the status column in place of the dot: the column by the
+        // first line (x 10 to 21), the 11 px icon in persist on no fill, named by pinLabel.
+        marks.pin = pin_state::PINNED;
+        const ImGuiWindow *pinned = frame.frame(body);
+        CHECK(frame.kit().record().count(widget_kind::DOT) == 0);
         const record_item *pin = first_of(frame, widget_kind::PIN_TOGGLE);
         REQUIRE(pin != nullptr);
-        CHECK(pin->bounds.min.x == 310.0f);
-        CHECK(pin->bounds.max.x == 330.0f);
-        CHECK(pin->bounds.centre().y == row.bounds.centre().y);
+        CHECK(pin->bounds == rect{math::vec2(10.0f, top), math::vec2(21.0f, top + 22.0f)});
         CHECK(frame.kit().record().text_of(*pin) == "Pin this value");
+        CHECK(pin->has(item_state_flags::INTERACTIVE));
         CHECK(pin->fill == colour_token::CLEAR);
-        CHECK(pin->text == colour_token::FAINT);
-        marks.pin = pin_state::PINNED;
-        (void) frame.frame(body);
-        CHECK(first_of(frame, widget_kind::PIN_TOGGLE)->fill == colour_token::PERSIST_SOFT);
-        CHECK(first_of(frame, widget_kind::PIN_TOGGLE)->text == colour_token::PERSIST);
+        CHECK(pin->text == colour_token::PERSIST);
+        const theme_colour persist = colour_of(frame, colour_token::PERSIST);
+        const rect icon = bounds_in(kit_test::window_draw_list(pinned), persist, pin->bounds);
+        CHECK_FALSE(icon.empty());
+        CHECK(icon.width() <= 11.0f);
+        CHECK(icon.height() <= 11.0f);
         marks.pin = pin_state::PARTIAL;
         (void) frame.frame(body);
         CHECK(first_of(frame, widget_kind::PIN_TOGGLE)->fill == colour_token::CLEAR);
         CHECK(first_of(frame, widget_kind::PIN_TOGGLE)->text == colour_token::PERSIST);
         marks.pin = pin_state::COVERED;
         (void) frame.frame(body);
-        CHECK(first_of(frame, widget_kind::PIN_TOGGLE)->fill == colour_token::PERSIST_SOFT);
+        CHECK(first_of(frame, widget_kind::PIN_TOGGLE)->fill == colour_token::CLEAR);
         CHECK(first_of(frame, widget_kind::PIN_TOGGLE)->text == colour_token::PERSIST);
+        CHECK_FALSE(first_of(frame, widget_kind::PIN_TOGGLE)->has(item_state_flags::INTERACTIVE));
 
         // pin_pressed reports the pin's press, never a covered one's.
         const math::vec2 pinAt = pin->bounds.centre();
         click(frame, pinAt, body);
         CHECK_FALSE(pinPressed);
-        marks.pin = pin_state::OFF;
+        // editor UX round 2, item 14: the press of a shown pin (PINNED: it unpins), as the right pin's was of OFF.
+        marks.pin = pin_state::PINNED;
         click(frame, pinAt, body);
         CHECK(pinPressed);
         frame.kit().set_metrics(nullptr);
@@ -1889,13 +1898,15 @@ TEST_SUITE("editor/kit/containers") {
         const record_item revealed = recorded(frame, "revealed");
         const record_item *check = first_of(frame, widget_kind::CHECKBOX);
         REQUIRE(check != nullptr);
-        CHECK(check->bounds.min.x == 106.0f);
+        // editor UX round 2, item 14: the values start at 111 (after the 11 px status column) and reach the row's end
+        // at 330 (no pin slot).
+        CHECK(check->bounds.min.x == 111.0f);
         CHECK(check->bounds.width() == 14.0f);
         CHECK(check->bounds.centre().y == revealed.bounds.centre().y);
         const record_item *note = with_text(frame, "changed by play");
         REQUIRE(note != nullptr);
-        CHECK(note->bounds.min.x == 106.0f + 14.0f + 6.0f);
-        CHECK(note->bounds.max.x == 304.0f);
+        CHECK(note->bounds.min.x == 111.0f + 14.0f + 6.0f);
+        CHECK(note->bounds.max.x == 330.0f);
         CHECK(note->role == type_role::CAPTION);
         CHECK(note->text == colour_token::FAINT);
 
@@ -1906,8 +1917,9 @@ TEST_SUITE("editor/kit/containers") {
         REQUIRE(rest != nullptr);
         const f32 top = adjacent.bounds.min.y;
         const f32 bottom = adjacent.bounds.max.y;
-        CHECK(count->bounds == rect{math::vec2(106.0f, top), math::vec2(166.0f, bottom)});
-        CHECK(rest->bounds == rect{math::vec2(172.0f, top), math::vec2(304.0f, bottom)});
+        // editor UX round 2, item 14: from 111 to the row's end at 330.
+        CHECK(count->bounds == rect{math::vec2(111.0f, top), math::vec2(171.0f, bottom)});
+        CHECK(rest->bounds == rect{math::vec2(177.0f, top), math::vec2(330.0f, bottom)});
         // The values' ids are scoped under their row: "count" is the row's own.
         CHECK(count->id != bareId);
 
@@ -1949,13 +1961,14 @@ TEST_SUITE("editor/kit/containers") {
         const record_item world = recorded(frame, "world");
         // Four lines of 22, 5 apart: 103 tall, the label and the marks on the first.
         CHECK(world.bounds.height() == 22.0f * 4.0f + 5.0f * 3.0f);
-        CHECK(values == rect{math::vec2(106.0f, world.bounds.min.y), math::vec2(304.0f, world.bounds.max.y)});
+        // editor UX round 2, item 14: the values from 111 to the row's end at 330 (no pin slot).
+        CHECK(values == rect{math::vec2(111.0f, world.bounds.min.y), math::vec2(330.0f, world.bounds.max.y)});
         for (u32 index = 0; index < 4; ++index) {
             CAPTURE(index);
             CHECK(lines[index].min.y == world.bounds.min.y + 27.0f * static_cast<f32>(index));
             CHECK(lines[index].height() == 22.0f);
-            CHECK(lines[index].min.x == 106.0f);
-            CHECK(lines[index].max.x == 304.0f);
+            CHECK(lines[index].min.x == 111.0f);
+            CHECK(lines[index].max.x == 330.0f);
         }
         // An index past the end is the last line.
         CHECK(lines[4] == lines[3]);
@@ -1999,9 +2012,10 @@ TEST_SUITE("editor/kit/containers") {
         CHECK(group.kind == widget_kind::PROPERTY_GROUP);
         CHECK(group.has(item_state_flags::INTERACTIVE));
         CHECK(frame.kit().record().text_of(group) == "fields 2 values");
-        // The chevron at the label slot's start, the label after it and GAP_ICON_TEXT.
+        // The chevron at the label slot's start, the label after it and GAP_ICON_TEXT (editor UX round 2, item 14:
+        // the label slot starts at 27, after the 11 px status column).
         const rect chevron = bounds_in(kit_test::window_draw_list(window), colour_of(frame, colour_token::MUTED),
-          rect{math::vec2(22.0f, group.bounds.min.y), math::vec2(32.0f, group.bounds.max.y)});
+          rect{math::vec2(27.0f, group.bounds.min.y), math::vec2(37.0f, group.bounds.max.y)});
         CHECK_FALSE(chevron.empty());
         // The rows inside: their own ids under the group's, their labels in 14 px per depth; the slots stay.
         const record_item *speed = with_text(frame, "speed");
@@ -2012,15 +2026,16 @@ TEST_SUITE("editor/kit/containers") {
         CHECK(speed->bounds.min.y == group.bounds.max.y + 5.0f);
         const record_item after = recorded(frame, "after");
         CHECK(frame.kit().record().text_of(after) == "after");
-        // Label text positions: depth 0 at 22, depth 1 at 36, depth 2 at 50 (the glyphs start there).
+        // Label text positions: depth 0 at 27, depth 1 at 41, depth 2 at 55 (the glyphs start there; editor UX round
+        // 2, item 14: 5 px further in than at 22, 36, 50, after the 11 px status column).
         const ImDrawList &drawList = kit_test::window_draw_list(window);
         const theme_colour muted = colour_of(frame, colour_token::MUTED);
-        CHECK(bounds_in(drawList, muted, after.bounds).min.x >= 21.0f);
-        CHECK(bounds_in(drawList, muted, after.bounds).min.x < 24.0f);
-        CHECK(bounds_in(drawList, muted, speed->bounds).min.x >= 35.0f);
-        CHECK(bounds_in(drawList, muted, speed->bounds).min.x < 38.0f);
-        CHECK(bounds_in(drawList, muted, deep->bounds).min.x >= 49.0f);
-        CHECK(bounds_in(drawList, muted, deep->bounds).min.x < 52.0f);
+        CHECK(bounds_in(drawList, muted, after.bounds).min.x >= 26.0f);
+        CHECK(bounds_in(drawList, muted, after.bounds).min.x < 29.0f);
+        CHECK(bounds_in(drawList, muted, speed->bounds).min.x >= 40.0f);
+        CHECK(bounds_in(drawList, muted, speed->bounds).min.x < 43.0f);
+        CHECK(bounds_in(drawList, muted, deep->bounds).min.x >= 54.0f);
+        CHECK(bounds_in(drawList, muted, deep->bounds).min.x < 57.0f);
 
         // A click on the group collapses it and its rows; the row after it moves up.
         const f32 afterOpen = after.bounds.min.y;
@@ -2360,19 +2375,23 @@ TEST_SUITE("editor/kit/containers") {
         CHECK(ids.size() > 10);
     }
 
-    TEST_CASE("property containers - pinColumn false gives the values the pin's slot and gap") {
+    TEST_CASE("property containers - no row keeps a pin slot: with pinColumn or without, the values reach the end") {
+        // editor UX round 2, item 14: the trailing pin slot is gone (was: pinColumn false gave the values its slot and
+        // gap). The values end at the row's end either way, and a pinnable row with nothing pinned shows no pin.
         kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
         rect values = {};
-        (void) frame.frame([&] {
-            property_grid grid("inspector", {.pinColumn = false});
-            property_section section(grid, "transform", {.title = "Transform"});
-            const property_row row(section, "position", {.label = "Position", .marks = {.pinnable = true}});
-            values = row.values();
-        });
-        CHECK(values.min.x == 106.0f);
-        CHECK(values.max.x == 330.0f);
-        // No pin slot, so no pin, pinnable or not.
-        CHECK(frame.kit().record().count(widget_kind::PIN_TOGGLE) == 0);
+        for (const bool pinColumn : {false, true}) {
+            CAPTURE(pinColumn);
+            (void) frame.frame([&] {
+                property_grid grid("inspector", {.pinColumn = pinColumn});
+                property_section section(grid, "transform", {.title = "Transform"});
+                const property_row row(section, "position", {.label = "Position", .marks = {.pinnable = true}});
+                values = row.values();
+            });
+            CHECK(values.min.x == 111.0f);
+            CHECK(values.max.x == 330.0f);
+            CHECK(frame.kit().record().count(widget_kind::PIN_TOGGLE) == 0);
+        }
     }
 
     TEST_CASE("property_grid - width gives it its own width, and 0, a negative or no finite width the line's") {
@@ -2399,8 +2418,9 @@ TEST_SUITE("editor/kit/containers") {
         CHECK(width == INSPECTOR);
         CHECK(header.min.x == 0.0f);
         CHECK(header.max.x == INSPECTOR);
-        CHECK(values.min.x == 106.0f);
-        CHECK(values.max.x == 304.0f);
+        // editor UX round 2, item 14: the inspector's values slot is 111 to 330 (no pin slot).
+        CHECK(values.min.x == 111.0f);
+        CHECK(values.max.x == 330.0f);
         // What follows the grid starts under it, at the window's left.
         CHECK(below.x == 0.0f);
         CHECK(below.y >= header.max.y);
@@ -2434,12 +2454,12 @@ TEST_SUITE("editor/kit/containers") {
         // arrange_property_row with it: the label slot widens, the values start after it and take what is left.
         frame.kit().apply_theme(kit_test::builtin("Midnight"), 1.0f);
         const rect row{math::vec2(10.0f, 40.0f), math::vec2(330.0f, 62.0f)};
-        const property_row_slots slots = arrange_property_row(row, true, frame.kit().tokens(), 140.0f);
-        CHECK(slots.label == rect{math::vec2(22.0f, 40.0f), math::vec2(162.0f, 62.0f)});
-        CHECK(slots.values == rect{math::vec2(168.0f, 40.0f), math::vec2(304.0f, 62.0f)});
-        CHECK(slots.pin == rect{math::vec2(310.0f, 40.0f), math::vec2(330.0f, 62.0f)});
-        CHECK(arrange_property_row(row, true, frame.kit().tokens(), 20.0f) ==
-              arrange_property_row(row, true, frame.kit().tokens()));
+        // editor UX round 2, item 14: the label after the 11 px status column, the values to the row's end (no pin).
+        const property_row_slots slots = arrange_property_row(row, frame.kit().tokens(), 140.0f);
+        CHECK(slots.label == rect{math::vec2(27.0f, 40.0f), math::vec2(167.0f, 62.0f)});
+        CHECK(slots.values == rect{math::vec2(173.0f, 40.0f), math::vec2(330.0f, 62.0f)});
+        CHECK(arrange_property_row(row, frame.kit().tokens(), 20.0f) ==
+              arrange_property_row(row, frame.kit().tokens()));
     }
 
     TEST_CASE("property_grid - labelWidth widens every row's and group's label slot, 0 keeps LABEL_WIDTH") {
@@ -3087,9 +3107,12 @@ TEST_SUITE("editor/kit/containers") {
                 return;
             }
             // A script with fields named "enabled" and "pin", keyed by member name as the header's example keys rows.
+            // editor UX round 2, item 14: a row's pin shows only while pinned, so the rows are pinned to keep their
+            // pins' ids in the check.
+            constexpr row_marks PINNED = {.pinnable = true, .pin = pin_state::PINNED};
             bool enabled = true;
             {
-                const property_row row(section, "enabled", {.label = "Enabled", .marks = {.pinnable = true}});
+                const property_row row(section, "enabled", {.label = "Enabled", .marks = PINNED});
                 (void) checkbox("value", {.checked = enabled, .marks = row.field_marks()});
             }
             {
@@ -3097,11 +3120,11 @@ TEST_SUITE("editor/kit/containers") {
                 std::string text = "keep";
                 (void) text_field("value", text);
             }
-            property_group_props material = {.label = "Material", .marks = {.pinnable = true}};
+            property_group_props material = {.label = "Material", .marks = PINNED};
             material.defaultOpen = true;
             const property_group group(section, "material", material);
             if (group.open()) {
-                const property_row row(section, "pin", {.label = "Pin", .marks = {.pinnable = true}});
+                const property_row row(section, "pin", {.label = "Pin", .marks = PINNED});
             }
         };
         (void) frame.frame(body);
@@ -3116,7 +3139,9 @@ TEST_SUITE("editor/kit/containers") {
             ids.insert(item.id);
             ++withId;
         }
-        CHECK(withId > 8);
+        // editor UX round 2, item 14: the header's pin and the three pinned rows' status pins are among them.
+        CHECK(frame.kit().record().count(widget_kind::PIN_TOGGLE) == 4);
+        CHECK(withId > 11);
         CHECK(ids.size() == withId);
         // The header's checkbox is named by its label in the record.
         const record_item *check = first_of(frame, widget_kind::CHECKBOX);
@@ -3139,8 +3164,10 @@ TEST_SUITE("editor/kit/containers") {
                 return;
             }
             {
+                // editor UX round 2, item 14: a pinned row, so its status column shows the pin (an OFF pin shows none).
                 const property_row row(section, "speed", {
-                  .label = "Speed", .hint = HINT, .marks = {.pinnable = true}, .pinLabel = "Pin this value",
+                  .label = "Speed", .hint = HINT, .marks = {.pinnable = true, .pin = pin_state::PINNED},
+                  .pinLabel = "Pin this value",
                 });
                 (void) number_field("value", speed);
             }
@@ -3398,48 +3425,51 @@ TEST_SUITE("editor/kit/containers") {
 
     TEST_CASE("property_row - a pin without a label is named after its row, its group or its section") {
         kit_test::kit_test_frame frame{};
+        // editor UX round 2, item 14: the rows and the group pinned, so their status columns show their pins (an OFF
+        // pin shows none: Alt + click pins); the section's header shows its OFF pin as before.
+        constexpr row_marks PINNED = {.pinnable = true, .pin = pin_state::PINNED};
         const std::function<void()> body = [&] {
             property_grid grid("inspector");
             property_section section(grid, "transform", {.title = "Transform", .marks = {.pinnable = true}});
             {
-                const property_row unnamed(section, "/position", {.label = "Position", .marks = {.pinnable = true}});
+                const property_row unnamed(section, "/position", {.label = "Position", .marks = PINNED});
             }
             {
                 const property_row named(section, "/scale", {
                   .label = "Scale",
-                  .marks = {.pinnable = true},
+                  .marks = PINNED,
                   .pinLabel = "Keep the scale",
                 });
             }
             {
-                const property_group group(section, "/material", {.label = "Material", .marks = {.pinnable = true}});
+                const property_group group(section, "/material", {.label = "Material", .marks = PINNED});
             }
             {
                 // A long label is cut at MAX_DEFAULT_PIN_NAME (127) bytes, "Persist " and 119 of the label's.
                 const std::string longLabel = std::string(200, 'a') + "\xC3\xA9";
-                const property_row longRow(section, "/long", {.label = longLabel, .marks = {.pinnable = true}});
+                const property_row longRow(section, "/long", {.label = longLabel, .marks = PINNED});
             }
             {
                 // Never inside a character: a two-byte one whose lead byte is the 127th goes whole...
                 const std::string label = std::string(118, 'a') + "\xC3\xA9" + std::string(20, 'b');
-                const property_row cutTwo(section, "/cut_two", {.label = label, .marks = {.pinnable = true}});
+                const property_row cutTwo(section, "/cut_two", {.label = label, .marks = PINNED});
             }
             {
                 // ... a three-byte one that starts two bytes before the cut, or one before it, too...
                 const std::string early = std::string(117, 'a') + "\xE2\x82\xAC" + std::string(20, 'b');
-                const property_row cutThree(section, "/cut_three", {.label = early, .marks = {.pinnable = true}});
+                const property_row cutThree(section, "/cut_three", {.label = early, .marks = PINNED});
             }
             {
                 const std::string late = std::string(118, 'a') + "\xE2\x82\xAC" + std::string(20, 'b');
-                const property_row cutLate(section, "/cut_late", {.label = late, .marks = {.pinnable = true}});
+                const property_row cutLate(section, "/cut_late", {.label = late, .marks = PINNED});
             }
             {
                 // ... while one that ends at the 127th byte is kept.
                 const std::string fits = std::string(117, 'a') + "\xC3\xA9" + std::string(20, 'b');
-                const property_row kept(section, "/kept", {.label = fits, .marks = {.pinnable = true}});
+                const property_row kept(section, "/kept", {.label = fits, .marks = PINNED});
             }
             {
-                const property_row blank(section, "/blank", {.marks = {.pinnable = true}});
+                const property_row blank(section, "/blank", {.marks = PINNED});
             }
         };
         (void) frame.frame(body);
@@ -3479,6 +3509,9 @@ TEST_SUITE("editor/kit/containers") {
         const fixed_text_metrics metrics;
         frame.kit().set_metrics(&metrics);
         pin_state pin = pin_state::PARTIAL;
+        // editor UX round 2, item 14: a row's pin takes its status column in place of its dot, so the row that shows
+        // its own dot is one with nothing pinned (was: changed, pinned, showing both).
+        pin_state rowPin = pin_state::OFF;
         bool pinPressed = false;
         const std::function<void()> body = [&] {
             property_grid grid("inspector");
@@ -3491,21 +3524,35 @@ TEST_SUITE("editor/kit/containers") {
             pinPressed = pinPressed || section.pin_pressed();
             if (section.open()) {
                 const property_row row(section, "position", {
-                  .label = "Position", .marks = {.changedByPlay = true, .pinnable = true, .pin = pin_state::PINNED},
+                  .label = "Position", .marks = {.changedByPlay = true, .pinnable = true, .pin = rowPin},
                 });
             }
         };
-        (void) frame.frame(body);
-        (void) frame.frame(body);
-        // Open: the row inside shows its own dot and lit pin; the header neither repeats the dot nor lights its pin.
-        const record_item *header = &recorded(frame, "transform");
-        usize dots = 0;
-        for (const record_item &item : frame.kit().record().items()) {
-            if (item.kind == widget_kind::DOT && item.bounds.min.y < header->bounds.max.y) {
-                ++dots;
+        const auto header_dots = [&frame](const record_item &header) {
+            usize count = 0;
+            for (const record_item &item : frame.kit().record().items()) {
+                if (item.kind == widget_kind::DOT && item.bounds.min.y < header.bounds.max.y) {
+                    ++count;
+                }
             }
-        }
-        CHECK(dots == 0);
+            return count;
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        // Open: the row inside shows its own dot; the header neither repeats the dot nor lights its pin.
+        const record_item *header = &recorded(frame, "transform");
+        CHECK(header_dots(*header) == 0);
+        CHECK(frame.kit().record().count(widget_kind::DOT) == 1);
+        // editor UX round 2, item 14: a pinned row's pin hides its dot, and a dot not drawn is not counted: the open
+        // header shows the change itself (the dot is counted only where it is drawn).
+        rowPin = pin_state::PINNED;
+        (void) frame.frame(body);
+        CHECK(header_dots(recorded(frame, "transform")) == 1);
+        CHECK(frame.kit().record().count(widget_kind::DOT) == 1);
+        rowPin = pin_state::OFF;
+        (void) frame.frame(body);
+        header = &recorded(frame, "transform");
+        CHECK(header_dots(*header) == 0);
         const record_item *headerPin = first_of(frame, widget_kind::PIN_TOGGLE);
         REQUIRE(headerPin != nullptr);
         CHECK(headerPin->bounds.max.y <= header->bounds.max.y);
@@ -3611,7 +3658,7 @@ TEST_SUITE("editor/kit/containers") {
         frame.kit().set_metrics(nullptr);
     }
 
-    TEST_CASE("property_reveal - every ink on the band reads: the label in text, the pin's outline muted, then back") {
+    TEST_CASE("property_reveal - every ink on the band reads: the label in text, the header pin's outline muted") {
         kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
         const fixed_text_metrics metrics;
         frame.kit().set_metrics(&metrics);
@@ -3640,22 +3687,22 @@ TEST_SUITE("editor/kit/containers") {
             FAIL("no pin on the row");
             return record_item{};
         };
+        // editor UX round 2, item 14: a row or group with nothing pinned shows no pin (no faint outline to light on
+        // the band); only the header's OFF pin does. The labels take text on the band as before.
+        CHECK(frame.kit().record().count(widget_kind::PIN_TOGGLE) == 1);
         CHECK(recorded(frame, "scale").text == colour_token::MUTED);
-        CHECK(pin_of("scale").text == colour_token::FAINT);
         reveal.request("transform", "scale");
         (void) frame.frame(body);
         CHECK(recorded(frame, "scale").text == colour_token::BODY_TEXT);
-        CHECK(pin_of("scale").text == colour_token::MUTED);
         // The others keep theirs.
         CHECK(recorded(frame, "/extra").text == colour_token::MUTED);
         CHECK(pin_of("transform").text == colour_token::FAINT);
-        // A lit group's label and pin, and a lit header's pin, the same way. The row drawn before the new target is
-        // met keeps the old highlight that frame; from the next the new one alone shows.
+        // A lit group's label, and a lit header's pin, the same way. The row drawn before the new target is met keeps
+        // the old highlight that frame; from the next the new one alone shows.
         reveal.request("transform", "/extra");
         (void) frame.frame(body);
         (void) frame.frame(body);
         CHECK(recorded(frame, "/extra").text == colour_token::BODY_TEXT);
-        CHECK(pin_of("/extra").text == colour_token::MUTED);
         CHECK(recorded(frame, "scale").text == colour_token::MUTED);
         reveal.request("transform");
         (void) frame.frame(body);
@@ -3779,7 +3826,7 @@ TEST_SUITE("editor/kit/containers") {
 // Phase 4b: a flush body's overlay scrollbar
 
 TEST_SUITE("editor/kit/containers") {
-    TEST_CASE("regression - phase4b images-1 a flush body scrolls under an overlay scrollbar, its rows keep 198 px") {
+    TEST_CASE("regression - phase4b images-1 a flush body scrolls under an overlay scrollbar, its rows keep 219 px") {
         // The inspector's content child took ImGui's 6 px scrollbar gutter, so its rows' values slot was 192 px and a
         // vector field's components too narrow for -1.25: a flush body's scrollbar lies over its right edge instead.
         kit_test::kit_test_frame frame{};
@@ -3827,12 +3874,13 @@ TEST_SUITE("editor/kit/containers") {
             return static_cast<ImGuiWindow *>(nullptr);
         };
         ImGuiWindow *content = content_of("###inspector");
-        // No gutter: the grid spans the panel, and a row's values slot is the mockup's 198 (3.16.3).
+        // No gutter: the grid spans the panel, and a row's values slot is the inspector's whole one (3.16.3; editor
+        // UX round 2, item 14: 219 px to the row's end, no pin slot, was the mockup's 198).
         CHECK((content->Flags & ImGuiWindowFlags_NoScrollbar) != 0);
         CHECK_FALSE(content->ScrollbarY);
         CHECK(content->ScrollMax.y > 0.0f);
         CHECK(gridWidth == doctest::Approx(340.0f));
-        CHECK(values.width() == doctest::Approx(198.0f));
+        CHECK(values.width() == doctest::Approx(219.0f));
         // The grab is painted over the body's right edge, inside the panel, in the scrollbar's colour, while the
         // pointer is over the body (at rest it is hidden, phase 5): its strip clear of the panel's edge by the hover
         // padding.
@@ -3988,23 +4036,536 @@ TEST_SUITE("editor/kit/containers") {
 
     TEST_CASE("property_label_room - the widest label slot that leaves the values 198 px, never under 78") {
         const token_set tokens = make_token_set(kit_test::builtin("Midnight"), 1.0f);
-        // The inspector, 340 with its pin column, has exactly the 78 px slot; without the pin column its 26 px go to
-        // the label.
-        CHECK(property_label_room(340.0f, true, tokens) == 78.0f);
-        CHECK(property_label_room(340.0f, false, tokens) == 104.0f);
-        CHECK(property_label_room(700.0f, false, tokens) == 464.0f);
+        // editor UX round 2, item 14: the rows keep their 11 px status column and no pin slot, so a 340 px grid of
+        // long labels gives them 320 - 11 - 6 - 6 - 198 = 99 (was 104 after the 6 px change slot; 78 with the pin).
+        CHECK(property_label_room(340.0f, tokens) == 99.0f);
+        CHECK(property_label_room(700.0f, tokens) == 459.0f);
         // Narrower, or a width that is no number: the kit's 78.
-        CHECK(property_label_room(300.0f, false, tokens) == 78.0f);
-        CHECK(property_label_room(0.0f, true, tokens) == 78.0f);
-        CHECK(property_label_room(std::numeric_limits<f32>::infinity(), false, tokens) == 78.0f);
-        CHECK(property_label_room(std::numeric_limits<f32>::quiet_NaN(), false, tokens) == 78.0f);
+        CHECK(property_label_room(300.0f, tokens) == 78.0f);
+        CHECK(property_label_room(0.0f, tokens) == 78.0f);
+        CHECK(property_label_room(std::numeric_limits<f32>::infinity(), tokens) == 78.0f);
+        CHECK(property_label_room(std::numeric_limits<f32>::quiet_NaN(), tokens) == 78.0f);
         // The room it gives leaves the row's values the 198 px.
         const rect row = rect::at(math::vec2(10.0f, 0.0f), math::vec2(320.0f, 22.0f));
-        CHECK(arrange_property_row(row, false, tokens, property_label_room(340.0f, false, tokens)).values.width() ==
+        CHECK(arrange_property_row(row, tokens, property_label_room(340.0f, tokens)).values.width() ==
           PROPERTY_VALUES_WIDTH);
-        // At 150 %, pixels at 100 %: the same 104 of a panel 1.5 times as wide.
+        // At 150 %, pixels at 100 %: the slot of a panel 1.5 times as wide leaves its values the 198 px at that scale.
         const token_set large = make_token_set(kit_test::builtin("Midnight"), 1.5f);
-        CHECK(property_label_room(510.0f, false, large) == 104.0f);
-        CHECK(property_label_room(450.0f, true, large) == 78.0f);
+        const f32 room = property_label_room(510.0f, large);
+        CHECK(room >= 98.0f);
+        CHECK(room <= 99.0f);
+        const rect wide = rect::at(math::vec2(15.0f, 0.0f), math::vec2(480.0f, 33.0f));
+        CHECK(arrange_property_row(wide, large, room).values.width() >= std::round(PROPERTY_VALUES_WIDTH * 1.5f));
+    }
+}
+
+/*---------------------------------------------------------------------------*/
+// Editor UX round 2, item 14: the status column, the pinned label, Alt + left click pins
+
+namespace {
+    /// <summary>
+    /// Alt down (its modifier and the left key, as a backend sends them) for a frame with the pointer over 'point',
+    /// a frame more, the left button down for a frame and up in the next, then Alt up for a frame.
+    /// </summary>
+    void alt_click(kit_test::kit_test_frame &frame, const math::vec2 &point, const std::function<void()> &body) {
+        frame.set_mouse(point, false);
+        kit_test::key(ImGuiMod_Alt, true);
+        kit_test::key(ImGuiKey_LeftAlt, true);
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        frame.set_mouse(point, true);
+        (void) frame.frame(body);
+        frame.set_mouse(point, false);
+        (void) frame.frame(body);
+        kit_test::key(ImGuiMod_Alt, false);
+        kit_test::key(ImGuiKey_LeftAlt, false);
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+    }
+
+    /// <summary>
+    /// The label slot 'slot' of a row by the row's first line.
+    /// </summary>
+    [[nodiscard]] rect label_band(const rect &slot, const record_item &row) {
+        return rect{math::vec2(slot.min.x, row.bounds.min.y), math::vec2(slot.max.x, row.bounds.min.y + 22.0f)};
+    }
+}
+
+TEST_SUITE("editor/kit/containers") {
+    TEST_CASE("property_row - the label starts at the same x with a pin, a dot or nothing (100 and 150 %)") {
+        const theme &midnight = kit_test::builtin("Midnight");
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        for (const f32 uiScale : {1.0f, 1.5f}) {
+            CAPTURE(uiScale);
+            kit_test::kit_test_frame frame(math::vec2(INSPECTOR * uiScale, 400.0f));
+            frame.kit().apply_theme(midnight, uiScale);
+            CONJURE_REQUIRE_OK(frame.kit().type().try_rebuild(midnight, uiScale, folders));
+            std::array<property_row_slots, 3> slots = {};
+            const std::function<void()> body = [&] {
+                property_grid grid("inspector");
+                property_section section(grid, "mover", {.title = "Mover"});
+                {
+                    const property_row row(section, "plain", {.label = "Speed"});
+                    slots[0] = row.slots();
+                }
+                {
+                    const property_row row(section, "changed", {.label = "Speed", .marks = {.changedByPlay = true}});
+                    slots[1] = row.slots();
+                }
+                {
+                    const row_marks marks = {.changedByPlay = true, .pinnable = true, .pin = pin_state::PINNED};
+                    const property_row row(section, "pinned", {.label = "Speed", .marks = marks});
+                    slots[2] = row.slots();
+                }
+            };
+            (void) frame.frame(body);
+            const ImGuiWindow *window = frame.frame(body);
+            const token_set &tokens = frame.kit().tokens();
+            // The slot: after the body's padding, the status column and GAP_ROW, on a whole pixel.
+            const f32 start =
+              tokens.px(metric::PAD_CONTROL) + tokens.px(metric::ICON_STATUS) + tokens.px(metric::GAP_ROW);
+            for (const property_row_slots &each : slots) {
+                CHECK(each.label.min.x == start);
+                CHECK(each.label.min.x == std::round(each.label.min.x));
+                CHECK(each.status.width() == tokens.px(metric::ICON_STATUS));
+            }
+            // The glyphs start at one x, muted or in persist.
+            const ImDrawList &drawList = kit_test::window_draw_list(window);
+            const theme_colour muted = colour_of(frame, colour_token::MUTED);
+            const theme_colour persist = colour_of(frame, colour_token::PERSIST);
+            const rect plain = bounds_in(drawList, muted, label_band(slots[0].label, recorded(frame, "plain")));
+            const rect changed = bounds_in(drawList, muted, label_band(slots[1].label, recorded(frame, "changed")));
+            const rect pinned = bounds_in(drawList, persist, label_band(slots[2].label, recorded(frame, "pinned")));
+            REQUIRE_FALSE(plain.empty());
+            CHECK(changed.min.x == plain.min.x);
+            CHECK(pinned.min.x == plain.min.x);
+            // The dot and the pin sit in the status column, left of the label.
+            const record_item *dot = first_of(frame, widget_kind::DOT);
+            const record_item *pin = first_of(frame, widget_kind::PIN_TOGGLE);
+            REQUIRE(dot != nullptr);
+            REQUIRE(pin != nullptr);
+            CHECK(dot->bounds.max.x <= slots[1].status.max.x);
+            CHECK(pin->bounds == rect{slots[2].status.min, math::vec2(slots[2].status.max.x, slots[2].status.min.y +
+              tokens.px(metric::ROW))});
+            CHECK(frame.kit().record().count(widget_kind::DOT) == 1);
+        }
+    }
+
+    TEST_CASE("property_row - a pinned row's label takes the persist colour, readable on a reveal band in six themes") {
+        constexpr std::array<std::string_view, 6> THEMES = {
+            "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
+        };
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        property_reveal reveal;
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector", {.reveal = &reveal});
+            property_section section(grid, "transform", {.title = "Transform"});
+            for (const auto &[key, state] : std::array<std::pair<std::string_view, pin_state>, 4>{{
+                   {"pinned", pin_state::PINNED},
+                   {"partial", pin_state::PARTIAL},
+                   {"covered", pin_state::COVERED},
+                   {"plain", pin_state::OFF},
+                 }}) {
+                const property_row row(section, key, {.label = "Position", .marks = {.pinnable = true, .pin = state}});
+            }
+            const property_group group(section, "/material", {
+              .label = "Material", .detail = "2 fields", .marks = {.pinnable = true, .pin = pin_state::PINNED},
+            });
+        };
+        // The bundled fonts, so the group's detail is drawn.
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        for (const std::string_view name : THEMES) {
+            CAPTURE(name);
+            frame.kit().apply_theme(kit_test::builtin(name));
+            CONJURE_REQUIRE_OK(frame.kit().type().try_rebuild(kit_test::builtin(name), 1.0f, folders));
+            reveal.cancel();
+            (void) frame.frame(body);
+            const ImGuiWindow *window = frame.frame(body);
+            // Every row whose status column shows a pin has its label in persist; the others keep muted.
+            CHECK(recorded(frame, "pinned").text == colour_token::PERSIST);
+            CHECK(recorded(frame, "partial").text == colour_token::PERSIST);
+            CHECK(recorded(frame, "covered").text == colour_token::PERSIST);
+            CHECK(recorded(frame, "plain").text == colour_token::MUTED);
+            CHECK(recorded(frame, "/material").text == colour_token::PERSIST);
+            const theme_colour persist = colour_of(frame, colour_token::PERSIST);
+            // Only the label: a pinned group's detail in its values (x 111 on) stays muted.
+            const record_item &group = recorded(frame, "/material");
+            const rect values{math::vec2(111.0f, group.bounds.min.y), group.bounds.max};
+            CHECK(vertices_in(kit_test::window_draw_list(window), colour_of(frame, colour_token::MUTED), values) > 0);
+            CHECK(vertices_in(kit_test::window_draw_list(window), persist, values) == 0);
+
+            // On a reveal's band: persist where it reads on persistSoft at MIN_TEXT_CONTRAST, text otherwise; the ink
+            // the record holds reads on the band either way.
+            const token_set &tokens = frame.kit().tokens();
+            const theme_colour band = tokens.colour(colour_token::PERSIST_SOFT);
+            const bool reads = theme_contrast_ratio(persist, band) >= MIN_TEXT_CONTRAST;
+            for (const std::string_view key : {std::string_view("pinned"), std::string_view("/material")}) {
+                CAPTURE(key);
+                reveal.request("transform", key);
+                (void) frame.frame(body);
+                (void) frame.frame(body);
+                const colour_token ink = recorded(frame, key).text;
+                CHECK(ink == (reads ? colour_token::PERSIST : colour_token::BODY_TEXT));
+                CHECK(theme_contrast_ratio(tokens.colour(ink), band) >= MIN_TEXT_CONTRAST);
+            }
+        }
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("property_row - the status pin is pressable and reports pin_pressed, a covered one is passive") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        pin_state state = pin_state::PINNED;
+        bool rowPressed = false;
+        bool groupPressed = false;
+        bool groupOpen = false;
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            property_section section(grid, "transform", {.title = "Transform"});
+            {
+                const property_row row(section, "position", {
+                  .label = "Position", .marks = {.pinnable = true, .pin = state}, .pinLabel = "Persist Position",
+                });
+                rowPressed = rowPressed || row.pin_pressed();
+                CHECK_FALSE(row.alt_pin_at().has_value());
+            }
+            const property_group group(section, "/material", {
+              .label = "Material", .marks = {.pinnable = true, .pin = state}, .pinLabel = "Persist Material",
+            });
+            groupPressed = groupPressed || group.pin_pressed();
+            groupOpen = group.open();
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        const auto pin_named = [&frame](std::string_view label) {
+            for (const record_item &item : frame.kit().record().items()) {
+                if (item.kind == widget_kind::PIN_TOGGLE && frame.kit().record().text_of(item) == label) {
+                    return item;
+                }
+            }
+            FAIL("no pin of that name");
+            return record_item{};
+        };
+        for (const pin_state pressable : {pin_state::PINNED, pin_state::PARTIAL}) {
+            CAPTURE(to_string(pressable));
+            state = pressable;
+            (void) frame.frame(body);
+            const record_item rowPin = pin_named("Persist Position");
+            const record_item groupPin = pin_named("Persist Material");
+            CHECK(rowPin.has(item_state_flags::INTERACTIVE));
+            // A click on the row's pin, and on the group's, which does not toggle the group.
+            rowPressed = false;
+            click(frame, rowPin.bounds.centre(), body);
+            CHECK(rowPressed);
+            groupPressed = false;
+            const bool wasOpen = groupOpen;
+            click(frame, groupPin.bounds.centre(), body);
+            CHECK(groupPressed);
+            CHECK(groupOpen == wasOpen);
+            // The keyboard's activation (Enter, Space) presses it too.
+            rowPressed = false;
+            ImGui::ActivateItemByID(rowPin.id);
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            CHECK(rowPressed);
+        }
+        // Covered: passive, never pressed by a click or an activation.
+        state = pin_state::COVERED;
+        (void) frame.frame(body);
+        const record_item covered = pin_named("Persist Position");
+        CHECK_FALSE(covered.has(item_state_flags::INTERACTIVE));
+        rowPressed = false;
+        click(frame, covered.bounds.centre(), body);
+        ImGui::ActivateItemByID(covered.id);
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        CHECK_FALSE(rowPressed);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("property_row - Alt+click on a pinnable row reports pin_pressed and alt_pin_at, "
+      "and its fields stay idle") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        constexpr std::array<std::string_view, 2> MODES = {"Walk", "Run"};
+        f64 speed = 4.0;
+        bool flag = false;
+        usize mode = 0;
+        std::array<f32, 3> position = {1.0f, 2.0f, 3.0f};
+        std::string texture = "crate";
+        u32 pins = 0;
+        std::optional<math::vec2> pinnedAt = std::nullopt;
+        bool started = false;
+        bool flagPressed = false;
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            property_section section(grid, "mover", {.title = "Mover"});
+            const auto count = [&](const property_row &row) {
+                pins += row.pin_pressed() ? 1u : 0u;
+                if (row.alt_pin_at().has_value()) {
+                    pinnedAt = row.alt_pin_at();
+                }
+            };
+            {
+                const property_row row(section, "speed", {.label = "Speed", .marks = {.pinnable = true}});
+                count(row);
+                started = number_field("value", speed).started || started;
+            }
+            {
+                const property_row row(section, "flag", {.label = "Flag", .marks = {.pinnable = true}});
+                count(row);
+                flagPressed = checkbox("value", {.checked = flag}) || flagPressed;
+            }
+            {
+                const property_row row(section, "mode", {.label = "Mode", .marks = {.pinnable = true}});
+                count(row);
+                started = enum_field("value", mode, {.names = MODES}).started || started;
+            }
+            {
+                const property_row row(section, "position", {.label = "Position", .marks = {.pinnable = true}});
+                count(row);
+                started = vector_field("value", position).started || started;
+            }
+            {
+                const property_row row(section, "texture", {.label = "Texture", .marks = {.pinnable = true}});
+                count(row);
+                const theme_colour preview{0xd6, 0xdb, 0xe3, 0xff};
+                const edit_result slot = asset_slot("value", texture, {.thumbnail = preview});
+                started = slot.started || slot.changed || started;
+            }
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        const auto expect_pinned_once = [&](const math::vec2 &at) {
+            pins = 0;
+            pinnedAt = std::nullopt;
+            started = false;
+            flagPressed = false;
+            alt_click(frame, at, body);
+            CHECK(pins == 1);
+            REQUIRE(pinnedAt.has_value());
+            // ImGui keeps the pointer on whole pixels.
+            CHECK(*pinnedAt == math::vec2(std::floor(at.x), std::floor(at.y)));
+            CHECK_FALSE(started);
+            CHECK_FALSE(flagPressed);
+            CHECK(ImGui::GetCurrentContext()->ActiveId == 0);
+            CHECK(ImGui::GetCurrentContext()->OpenPopupStack.Size == 0);
+        };
+        // On a number field, a checkbox, a dropdown, a vector's component, an asset slot's thumbnail and name, a label
+        // and the status column.
+        expect_pinned_once(first_of(frame, widget_kind::NUMBER_FIELD)->bounds.centre());
+        expect_pinned_once(first_of(frame, widget_kind::CHECKBOX)->bounds.centre());
+        expect_pinned_once(recorded(frame, "mode").bounds.centre() + math::vec2(80.0f, 0.0f));
+        expect_pinned_once(first_of(frame, widget_kind::VECTOR_FIELD)->bounds.centre());
+        const record_item *slot = first_of(frame, widget_kind::ASSET_SLOT);
+        REQUIRE(slot != nullptr);
+        expect_pinned_once(slot->bounds.min + math::vec2(11.0f, 11.0f));
+        expect_pinned_once(math::vec2(slot->bounds.max.x - 30.0f, slot->bounds.centre().y));
+        expect_pinned_once(math::vec2(40.0f, recorded(frame, "flag").bounds.centre().y));
+        expect_pinned_once(math::vec2(15.0f, recorded(frame, "speed").bounds.centre().y));
+        CHECK(speed == 4.0);
+        CHECK_FALSE(flag);
+        CHECK(mode == 0);
+        CHECK(position == std::array<f32, 3>{1.0f, 2.0f, 3.0f});
+        CHECK(texture == "crate");
+        // Without Alt the same click edits as ever: the checkbox presses, no pin.
+        pins = 0;
+        click(frame, first_of(frame, widget_kind::CHECKBOX)->bounds.centre(), body);
+        CHECK(flagPressed);
+        CHECK(pins == 0);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("property_row - Alt+click on a row that is not pinnable is an ordinary click") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        bool pinned = false;
+        bool altAt = false;
+        bool flagPressed = false;
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector", {.pinColumn = false});
+            property_section section(grid, "mover", {.title = "Mover"});
+            const property_row row(section, "flag", {.label = "Flag"});
+            pinned = pinned || row.pin_pressed();
+            altAt = altAt || row.alt_pin_at().has_value();
+            flagPressed = checkbox("value", {.checked = false}) || flagPressed;
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        alt_click(frame, first_of(frame, widget_kind::CHECKBOX)->bounds.centre(), body);
+        CHECK(flagPressed);
+        CHECK_FALSE(pinned);
+        CHECK_FALSE(altAt);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("property_group - Alt+click on a pinnable group row reports pin_pressed") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        bool pinnable = true;
+        u32 pins = 0;
+        std::optional<math::vec2> pinnedAt = std::nullopt;
+        bool open = false;
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            property_section section(grid, "sprite", {.title = "Sprite"});
+            const property_group group(section, "/material", {
+              .label = "Material", .detail = "2 fields", .marks = {.pinnable = pinnable},
+            });
+            pins += group.pin_pressed() ? 1u : 0u;
+            if (group.alt_pin_at().has_value()) {
+                pinnedAt = group.alt_pin_at();
+            }
+            open = group.open();
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        CHECK_FALSE(open);
+        const math::vec2 at = recorded(frame, "/material").bounds.centre();
+        alt_click(frame, at, body);
+        CHECK(pins == 1);
+        REQUIRE(pinnedAt.has_value());
+        CHECK(*pinnedAt == math::vec2(std::floor(at.x), std::floor(at.y)));
+        // The claim keeps the click from the group's own row: it stays closed.
+        CHECK_FALSE(open);
+        // Not pinnable: an ordinary click, which opens it.
+        pinnable = false;
+        pins = 0;
+        alt_click(frame, at, body);
+        CHECK(pins == 0);
+        CHECK(open);
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("property_row - an Alt+click leaves the menu bar unfocused after Alt is released") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        bool pinnable = true;
+        u32 pins = 0;
+        ImGuiWindow *host = nullptr;
+        const std::function<void()> body = [&] {
+            // A window with a menu bar (a button on its menu layer), and the rows in its body.
+            if (ImGui::BeginChild("host", ImVec2(INSPECTOR, 300.0f), ImGuiChildFlags_None, ImGuiWindowFlags_MenuBar)) {
+                host = ImGui::GetCurrentWindow();
+                if (ImGui::BeginMenuBar()) {
+                    (void) button("file", {.label = "File"});
+                    ImGui::EndMenuBar();
+                }
+                property_grid grid("inspector");
+                property_section section(grid, "mover", {.title = "Mover"});
+                const property_row row(section, "flag", {.label = "Flag", .marks = {.pinnable = pinnable}});
+                pins += row.pin_pressed() ? 1u : 0u;
+                (void) checkbox("value", {.checked = false});
+            }
+            ImGui::EndChild();
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        const math::vec2 label(40.0f, recorded(frame, "flag").bounds.centre().y);
+        // A click puts the keyboard in the host; an Alt tap alone then moves it to the menu layer, and back.
+        click(frame, first_of(frame, widget_kind::CHECKBOX)->bounds.centre(), body);
+        REQUIRE(ImGui::GetCurrentContext()->NavWindow == host);
+        press_key(frame, ImGuiKey_LeftAlt, body);
+        (void) frame.frame(body);
+        REQUIRE(ImGui::GetCurrentContext()->NavLayer == ImGuiNavLayer_Menu);
+        press_key(frame, ImGuiKey_LeftAlt, body);
+        (void) frame.frame(body);
+        REQUIRE(ImGui::GetCurrentContext()->NavLayer == ImGuiNavLayer_Main);
+        // Alt held around a click on a row: the keyboard stays in the body, pinnable or not.
+        for (const bool each : {true, false}) {
+            CAPTURE(each);
+            pinnable = each;
+            pins = 0;
+            alt_click(frame, label, body);
+            CHECK(pins == (each ? 1u : 0u));
+            CHECK(ImGui::GetCurrentContext()->NavLayer == ImGuiNavLayer_Main);
+            CHECK(ImGui::GetCurrentContext()->NavWindow == host);
+        }
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("property_row - Alt+click on the third line of a multi-line row pins it, "
+      "and no field reacts on the release") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        std::array<std::array<f32, 3>, 3> lines = {{{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}}};
+        bool flag = false;
+        u32 pins = 0;
+        bool started = false;
+        bool flagPressed = false;
+        std::string fresh = {};
+        u32 freshPins = 0;
+        rect third = {};
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            property_section section(grid, "transform", {.title = "Transform"});
+            {
+                // The three-line TRANSFORM row: a vector on each line, and a checkbox after the third.
+                const property_row row(section, "trs", {.label = "Transform", .marks = {.pinnable = true}, .lines = 3});
+                pins += row.pin_pressed() ? 1u : 0u;
+                for (u32 index = 0; index < 3; ++index) {
+                    const id_scope ids(index);
+                    rect area = row.line(index);
+                    area.max.x -= 30.0f;
+                    started = vector_field("value", lines[index], {}, area).started || started;
+                }
+                third = row.line(2);
+                const rect box =
+                  rect::at(math::vec2(third.max.x - 20.0f, third.min.y + 4.0f), math::vec2(14.0f, 14.0f));
+                flagPressed = checkbox("flag", {.checked = flag}, box) || flagPressed;
+            }
+            if (!fresh.empty()) {
+                // A row in its first frame: only its first line counts, as no rectangle of it was kept yet.
+                const property_row row(section, fresh, {.label = "Fresh", .marks = {.pinnable = true}, .lines = 3});
+                freshPins += row.pin_pressed() ? 1u : 0u;
+            }
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        // On the third line's vector, and on its checkbox: pinned, no edit, no toggle on the release.
+        for (const math::vec2 at : {third.centre() - math::vec2(40.0f, 0.0f), third.max - math::vec2(13.0f, 11.0f)}) {
+            CAPTURE(at.x);
+            pins = 0;
+            started = false;
+            flagPressed = false;
+            alt_click(frame, at, body);
+            CHECK(pins == 1);
+            CHECK_FALSE(started);
+            CHECK_FALSE(flagPressed);
+            CHECK(ImGui::GetCurrentContext()->ActiveId == 0);
+        }
+        CHECK(lines[2] == std::array<f32, 3>{1.0f, 1.0f, 1.0f});
+        CHECK_FALSE(flag);
+
+        // A row that first shows in the frame of the click: its first line is hit, its third is not yet.
+        const f32 below = recorded(frame, "trs").bounds.max.y + 5.0f;
+        const auto click_fresh = [&](std::string_view key, f32 y) {
+            fresh.clear();
+            freshPins = 0;
+            const math::vec2 at(150.0f, y);
+            frame.set_mouse(at, false);
+            kit_test::key(ImGuiMod_Alt, true);
+            (void) frame.frame(body);
+            fresh = key;
+            frame.set_mouse(at, true);
+            (void) frame.frame(body);
+            frame.set_mouse(at, false);
+            (void) frame.frame(body);
+            kit_test::key(ImGuiMod_Alt, false);
+            (void) frame.frame(body);
+            return freshPins;
+        };
+        CHECK(click_fresh("fresh_first", below + 11.0f) == 1);
+        CHECK(click_fresh("fresh_third", below + 22.0f * 2.0f + 5.0f * 2.0f + 11.0f) == 0);
+        frame.kit().set_metrics(nullptr);
     }
 }

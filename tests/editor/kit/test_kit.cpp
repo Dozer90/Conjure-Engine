@@ -29,7 +29,8 @@ TEST_SUITE("editor/kit/kit") {
         CHECK(view_px(VIEW_ROW_INSET, tokens) == 4.0f);
         CHECK(colours_of(core::log_level::WARN).message == colour_token::PLAY_TEXT);
         const rect inspectorRow{math::vec2(0.0f, 0.0f), math::vec2(320.0f, 22.0f)};
-        CHECK(arrange_property_row(inspectorRow, true, tokens).pin.width() == 20.0f);
+        // editor UX round 2, item 14: the leading status column (ICON_STATUS) replaces the trailing 20 px pin slot.
+        CHECK(arrange_property_row(inspectorRow, tokens).status.width() == 11.0f);
         // The pointer and keys (input.h, phase 3b): neutral answers without an ImGui context.
         CHECK(to_string(mouse_button::LEFT) == "left");
         CHECK(framebuffer_scale() == math::vec2(1.0f, 1.0f));

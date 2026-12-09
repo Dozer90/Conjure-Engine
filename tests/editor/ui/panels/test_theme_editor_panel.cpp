@@ -1991,7 +1991,8 @@ TEST_SUITE("editor/ui/panels/theme_editor_panel") {
         REQUIRE(row != nullptr);
         const kit::record_item *name = item_after(theme_editor_panel::NAME_KEY, kit::widget_kind::TEXT_FIELD);
         REQUIRE(name != nullptr);
-        const kit::property_row_slots slots = kit::arrange_property_row(row->bounds, false, tokens, slot);
+        // editor UX round 2, item 14: the rows' slots take no pin-column choice (no row keeps a pin slot).
+        const kit::property_row_slots slots = kit::arrange_property_row(row->bounds, tokens, slot);
         CHECK(name->bounds.min.x == doctest::Approx(slots.values.min.x));
         CHECK(slots.label.width() >= backdrop + indent);
         // At the inspector's 340 px the values keep their 198 px.

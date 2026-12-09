@@ -346,7 +346,9 @@ TEST_SUITE("editor/ui/panels/profiler_panel") {
                 REQUIRE(next < items.size());
                 const kit::record_item &value = items[next];
                 const f32 gap = tokens.px(kit::metric::GAP_ROW);
-                const f32 slot = value.bounds.min.x - gap - (row.bounds.min.x + tokens.px(kit::metric::DOT) + gap);
+                // editor UX round 2, item 14: the label follows the 11 px status column (ICON_STATUS), not the dot.
+                const f32 status = tokens.px(kit::metric::ICON_STATUS);
+                const f32 slot = value.bounds.min.x - gap - (row.bounds.min.x + status + gap);
                 CAPTURE(record().text_of(row));
                 CHECK(metrics.measure(kit::type_role::BODY, record().text_of(row)).x <= slot);
                 // The values keep 3.16.3's 198 px.

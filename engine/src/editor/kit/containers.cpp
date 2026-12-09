@@ -1904,10 +1904,10 @@ namespace conjure::editor::kit {
         }
 
         /// <summary>
-        /// The marks of a row (a property row, a group row, a section's header): the change dot in 'change' and the
-        /// pin in 'pin', each with its tooltip, keyed "change" and "pin" in the current id scope. A pin without a label
-        /// is named after what it pins, 'name' (pin_name); 'highlighted' while a reveal's band lies under it. True when
-        /// the pin was pressed.
+        /// The marks of a section's header: its trailing change dot in 'change' and its pin in 'pin', each with its
+        /// tooltip, keyed "change" and "pin" in the current id scope (rows and group rows show theirs in the status
+        /// column, submit_status). A pin without a label is named after what it pins, 'name' (pin_name); 'highlighted'
+        /// while a reveal's band lies under it. True when the pin was pressed.
         /// </summary>
         bool submit_marks(
           const row_marks &marks,
@@ -1935,6 +1935,183 @@ namespace conjure::editor::kit {
             const bool pressed = pin_toggle("pin", pin_props_of(marks.pin, label, highlighted), square);
             (void) tooltip(label);
             return pressed;
+        }
+
+        /// <summary>
+        /// What a row's status column showed: its pin was pressed; its change dot was drawn.
+        /// </summary>
+        struct status_shown {
+            bool pressed = false;
+            bool dot = false;
+        };
+
+        /// <summary>
+        /// The status column of a property row or a group row (3.16.5, editor UX round 2 item 14a) in 'status' (the
+        /// column by the row's first line), keyed "pin" in the current id scope: while marks.pin is not OFF the pin,
+        /// ICON_STATUS in persist (the filled persist.pin PINNED or COVERED, persist.pin.outline PARTIAL) on no fill,
+        /// a PIN_TOGGLE named and tipped by 'pinLabel' (or after 'name', pin_name) that a click or the keyboard presses
+        /// unless COVERED, where it is passive; otherwise the play dot (DOT, centred) when marks.changedByPlay, tipped
+        /// by 'changeLabel'; otherwise nothing.
+        /// </summary>
+        status_shown submit_status(
+          const row_marks &marks,
+          std::string_view pinLabel,
+          std::string_view changeLabel,
+          std::string_view name,
+          const rect &status,
+          const token_set &tokens
+        ) {
+            status_shown shown = {};
+            if (status.empty()) {
+                return shown;
+            }
+            if (marks.pin == pin_state::OFF) {
+                if (marks.changedByPlay) {
+                    const f32 size = tokens.px(metric::DOT);
+                    dot({colour_token::PLAY, metric::DOT}, centred_square(status, size));
+                    if (!changeLabel.empty()) {
+                        (void) tooltip(changeLabel);
+                    }
+                    shown.dot = true;
+                }
+                return shown;
+            }
+            std::array<char, MAX_DEFAULT_PIN_NAME> buffer = {};
+            const std::string_view label = pin_name(pinLabel, name, buffer);
+            const bool covered = marks.pin == pin_state::COVERED;
+            {
+                // A covered pin changes only through the wider pin that keeps its target: passive, as it never presses.
+                widget_scope scope("pin", status, detail::options_of(widget_kind::PIN_TOGGLE, covered));
+                shown.pressed = scope.pressed() && !covered;
+                scope.kit().record().append_text(scope.record_index(), label);
+                const colour_token ink = scope.disabled() ? colour_token::DISABLED_TEXT : colour_token::PERSIST;
+                scope.describe(colour_token::CLEAR, colour_token::CLEAR, ink, type_role::BODY);
+                if (scope.visible()) {
+                    const painter paint = scope.paint();
+                    const f32 size = tokens.px(metric::ICON_STATUS);
+                    const rect square = centred_square(status, size);
+                    const bool partial = marks.pin == pin_state::PARTIAL;
+                    const std::string_view icon = partial ? std::string_view("persist.pin.outline")
+                                                          : std::string_view("persist.pin");
+                    paint.icon(icon, square.min, size, ink);
+                    detail::focus_ring(paint, scope.look(), square, tokens.px(metric::RADIUS_FIELD));
+                }
+            }
+            (void) tooltip(label);
+            return shown;
+        }
+
+        /// <summary>
+        /// The ink of a row's or group row's label (3.16.12, editor UX round 2 item 14b): persist while its status
+        /// column shows a pin, muted otherwise; on a reveal's band ('lit') text, and a pinned label keeps persist there
+        /// only where persist reads on persistSoft at MIN_TEXT_CONTRAST; disabled text in a disabled scope.
+        /// </summary>
+        [[nodiscard]] colour_token row_label_ink(
+          const row_marks &marks,
+          bool lit,
+          bool disabled,
+          const token_set &tokens
+        ) noexcept {
+            if (disabled) {
+                return colour_token::DISABLED_TEXT;
+            }
+            if (marks.pin != pin_state::OFF) {
+                const f64 onBand = theme_contrast_ratio(
+                  tokens.colour(colour_token::PERSIST),
+                  tokens.colour(colour_token::PERSIST_SOFT)
+                );
+                return lit && onBand < MIN_TEXT_CONTRAST ? colour_token::BODY_TEXT : colour_token::PERSIST;
+            }
+            return lit ? colour_token::BODY_TEXT : colour_token::MUTED;
+        }
+
+        /// <summary>
+        /// The keys a row keeps its last rectangle under in the window's state storage, from its id: the frame it was
+        /// drawn in, then its corners; and the owner its Alt + click claims the left button as (never the id of the
+        /// row's own item, which a group presses with: a claim must keep the click from it too).
+        /// </summary>
+        struct row_rect_keys {
+            ImGuiID owner = 0;
+            ImGuiID frame = 0;
+            ImGuiID minX = 0;
+            ImGuiID minY = 0;
+            ImGuiID maxX = 0;
+            ImGuiID maxY = 0;
+        };
+
+        [[nodiscard]] row_rect_keys row_rect_keys_of(u32 id) noexcept {
+            return {
+              ImHashStr("#alt_pin", 0, id),
+              ImHashStr("#row_frame", 0, id),
+              ImHashStr("#row_min_x", 0, id),
+              ImHashStr("#row_min_y", 0, id),
+              ImHashStr("#row_max_x", 0, id),
+              ImHashStr("#row_max_y", 0, id),
+            };
+        }
+
+        /// <summary>
+        /// The Alt + left click of a row or group row (editor UX round 2 item 14d), in its constructor before anything
+        /// of the row is submitted. A 'pinnable' row's click is hit-tested against the row's rectangle of the frame
+        /// before (every value line; 'first', the row's first line, in a frame that follows none of the row's), and
+        /// this frame's 'bounds' are kept for the next; a row that is not pinnable keeps nothing (the window's storage
+        /// is never pruned) and is hit-tested against 'bounds'. Either is clipped to the window, with the window
+        /// hovered. A hit never lets the Alt release move the keyboard to the menu layer. A hit on a pinnable row
+        /// claims the left button for the row until it is released (and in the frame of the release, when the lock has
+        /// lapsed), so no value acts on the press, a drag or the release, and returns the click's point; otherwise
+        /// nullopt (an ordinary click).
+        /// </summary>
+        [[nodiscard]] std::optional<math::vec2> claim_alt_click(
+          u32 id,
+          const rect &bounds,
+          const rect &first,
+          bool pinnable
+        ) {
+            if (id == 0) {
+                return std::nullopt;
+            }
+            ImGuiContext &context = *ImGui::GetCurrentContext();
+            ImGuiStorage &storage = *ImGui::GetStateStorage();
+            const row_rect_keys keys = row_rect_keys_of(id);
+            rect hit = bounds;
+            if (pinnable) {
+                const int frame = ImGui::GetFrameCount();
+                hit = first;
+                if (storage.GetInt(keys.frame, -1) == frame - 1) {
+                    hit = rect{
+                      math::vec2(storage.GetFloat(keys.minX), storage.GetFloat(keys.minY)),
+                      math::vec2(storage.GetFloat(keys.maxX), storage.GetFloat(keys.maxY)),
+                    };
+                }
+                storage.SetInt(keys.frame, frame);
+                storage.SetFloat(keys.minX, bounds.min.x);
+                storage.SetFloat(keys.minY, bounds.min.y);
+                storage.SetFloat(keys.maxX, bounds.max.x);
+                storage.SetFloat(keys.maxY, bounds.max.y);
+            }
+
+            const bool disabled = (context.CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;
+            const bool clicked = !disabled && context.IO.KeyAlt &&
+              ImGui::IsMouseClicked(ImGuiMouseButton_Left, ImGuiInputFlags_None, keys.owner) &&
+              ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+              ImGui::IsMouseHoveringRect(ImVec2(hit.min.x, hit.min.y), ImVec2(hit.max.x, hit.max.y));
+            if (!clicked) {
+                // The release of a claimed click: ImGui lifts the lock in the frame the button comes up, so the row
+                // holds it for that frame too and no value sees the release.
+                if (pinnable && context.IO.MouseReleased[ImGuiMouseButton_Left] &&
+                    ImGui::GetKeyOwner(ImGuiKey_MouseLeft) == keys.owner) {
+                    ImGui::SetKeyOwner(ImGuiKey_MouseLeft, keys.owner, ImGuiInputFlags_LockThisFrame);
+                }
+                return std::nullopt;
+            }
+            // Alt pressed and released around a click on a row is no menu-bar toggle (ImGui's Alt tap).
+            context.NavWindowingToggleLayer = false;
+            if (!pinnable) {
+                return std::nullopt;
+            }
+            ImGui::SetKeyOwner(ImGuiKey_MouseLeft, keys.owner, ImGuiInputFlags_LockUntilRelease);
+            const ImVec2 at = context.IO.MouseClickedPos[ImGuiMouseButton_Left];
+            return math::vec2(at.x, at.y);
         }
     }
 
@@ -2028,47 +2205,33 @@ namespace conjure::editor::kit {
         return std::max(least, std::round(labelWidth * tokens.scale));
     }
 
-    f32 property_label_room(f32 gridWidth, bool pinColumn, const token_set &tokens) noexcept {
+    f32 property_label_room(f32 gridWidth, const token_set &tokens) noexcept {
         const f32 scale = tokens.scale > 0.0f ? tokens.scale : 1.0f;
         const f32 least = tokens.px(metric::LABEL_WIDTH) / scale;
         if (!std::isfinite(gridWidth)) {
             return least;
         }
         const f32 gap = tokens.px(metric::GAP_ROW);
-        f32 room = gridWidth - 2.0f * tokens.px(metric::PAD_CONTROL) - tokens.px(metric::DOT) - 2.0f * gap -
-          scaled_px(PROPERTY_VALUES_WIDTH, tokens);
-        if (pinColumn) {
-            room -= tokens.px(metric::PIN) + gap;
-        }
+        const f32 room = gridWidth - 2.0f * tokens.px(metric::PAD_CONTROL) - tokens.px(metric::ICON_STATUS) -
+          2.0f * gap - scaled_px(PROPERTY_VALUES_WIDTH, tokens);
         return std::max(least, std::floor(room / scale));
     }
 
-    property_row_slots arrange_property_row(
-      const rect &row,
-      bool pinColumn,
-      const token_set &tokens,
-      f32 labelWidth
-    ) noexcept {
+    property_row_slots arrange_property_row(const rect &row, const token_set &tokens, f32 labelWidth) noexcept {
+        // The status column on every row (ICON_STATUS, whole pixels at every scale), so the label never moves.
         row_layout layout(tokens.px(metric::GAP_ROW));
-        (void) layout.fixed(tokens.px(metric::DOT));
+        (void) layout.fixed(tokens.px(metric::ICON_STATUS));
         (void) layout.fixed(property_label_width(labelWidth, tokens));
         (void) layout.fill();
-        if (pinColumn) {
-            (void) layout.fixed(tokens.px(metric::PIN));
-        }
         const row_arrangement placed = layout.arrange(row.min.x, row.width());
         const auto box = [&placed, &row](usize index) noexcept {
             const slot_box slot = placed.box(index);
             return rect{math::vec2(slot.start, row.min.y), math::vec2(slot.end(), row.max.y)};
         };
         property_row_slots slots = {};
-        slots.change = box(0);
+        slots.status = box(0);
         slots.label = box(1);
         slots.values = box(2);
-        slots.pin = pinColumn ? box(3) : rect{
-          math::vec2(slots.values.max.x, row.min.y),
-          math::vec2(slots.values.max.x, row.max.y)
-        };
         return slots;
     }
 
@@ -2209,8 +2372,8 @@ namespace conjure::editor::kit {
             }
         }
 
-        // Where the trailing parts go, from the outside in: the pin (aligned with the rows' pin column), the change
-        // dot, the checkbox and the tag, each the header's height; the title ends before them.
+        // Where the trailing parts go, from the outside in: the pin (at the header's right edge), the change dot, the
+        // checkbox and the tag, each the header's height; the title ends before them.
         f32 trailing = right - padding;
         const auto take_trailing = [this, &trailing, gap](f32 width) {
             const f32 start = trailing - width;
@@ -2221,7 +2384,7 @@ namespace conjure::editor::kit {
         rect change = {};
         rect check = {};
         rect tag = {};
-        // The pin only while the rows keep their pin column: it lines up with theirs.
+        // The pin only while pins exist (play): the rows show theirs in their status columns, the header at its edge.
         if (marks.pinnable && grid.mPinColumn) {
             pin = take_trailing(tokens.px(metric::PIN));
         }
@@ -2411,7 +2574,7 @@ namespace conjure::editor::kit {
         u32 labelLines = 1;
         if (props.wrapLabel) {
             const rect bodyRow{math::vec2(section.mBodyLeft, 0.0f), math::vec2(section.mBodyRight, mLineHeight)};
-            const f32 slot = arrange_property_row(bodyRow, grid.mPinColumn, tokens, grid.mLabelWidth).label.width();
+            const f32 slot = arrange_property_row(bodyRow, tokens, grid.mLabelWidth).label.width();
             labelLines = std::max(1u, wrapped_label_lines(props.label, slot - indent, kit.metrics()));
         }
         const u32 lines = std::max({1u, props.lines, labelLines});
@@ -2420,7 +2583,7 @@ namespace conjure::editor::kit {
         area.min.x = section.mBodyLeft;
         mBounds = area;
         const rect first{area.min, math::vec2(area.max.x, area.min.y + mLineHeight)};
-        mSlots = arrange_property_row(first, grid.mPinColumn, tokens, grid.mLabelWidth);
+        mSlots = arrange_property_row(first, tokens, grid.mLabelWidth);
         mSlots.values.max.y = area.max.y;
         mSlots.label.min.x = std::min(mSlots.label.min.x + indent, mSlots.label.max.x);
         if (props.marks.persisted) {
@@ -2434,6 +2597,9 @@ namespace conjure::editor::kit {
         }
 
         const u32 id = widget_id(key);
+        // Alt + left click pins a pinnable row: claimed before anything of the row (status pin, values) sees it.
+        mAltPinAt = claim_alt_click(id, area, first, props.marks.pinnable);
+        mPinPressed = mAltPinAt.has_value();
         property_reveal *reveal = grid.mReveal;
         // A row draws its value whole (a vector's components, a matrix's cells), so a request for a part of it (a pin
         // of "position.x", "/position/0") is met by the row: a row's key never extends another row's.
@@ -2448,16 +2614,16 @@ namespace conjure::editor::kit {
         grid.paint_highlight(rect{area.min - math::vec2(across, down), area.max + math::vec2(across, down)}, id);
 
         // Every ink on a reveal's band reads on it (3.16.12): the label takes text there, as muted falls to 4.39:1 on
-        // persistSoft (Synthwave), and the pin's faint outline muted.
+        // persistSoft (Synthwave), unless a pinned label's persist reads there (row_label_ink).
         const bool lit = grid.lit(id);
 
-        // The row's own item, under its values and pin (they take the hover over it), for its tooltip and record.
+        // The row's own item, under its values and status pin (they take the hover over it), for its tooltip and
+        // record; a pinned row's label in persist (editor UX round 2, item 14b).
         {
             widget_options options = detail::options_of(widget_kind::PROPERTY_ROW, true);
             options.allowOverlap = true;
             widget_scope scope(key, area, options);
-            const colour_token rest = lit ? colour_token::BODY_TEXT : colour_token::MUTED;
-            const colour_token ink = scope.disabled() ? colour_token::DISABLED_TEXT : rest;
+            const colour_token ink = row_label_ink(props.marks, lit, scope.disabled(), tokens);
             scope.describe(colour_token::CLEAR, colour_token::CLEAR, ink, type_role::BODY);
             if (scope.visible() && labelLines > 1) {
                 // Each line of the wrapped label on a line of the row, the slot's width each.
@@ -2505,24 +2671,18 @@ namespace conjure::editor::kit {
         }
 
         push_key(key);
-        const rect change = rect{mSlots.change.min, math::vec2(mSlots.change.max.x, first.max.y)};
-        const rect pin = rect{mSlots.pin.min, math::vec2(mSlots.pin.max.x, first.max.y)};
+        // The status column by the first line (editor UX round 2, item 14a).
+        const rect status = rect{mSlots.status.min, math::vec2(mSlots.status.max.x, first.max.y)};
         {
             // The marks under a scope of their own in the row's, so a value keyed "pin" never shares the pin's id.
             const id_scope marks(MARKS_KEY);
-            mPinPressed = submit_marks(
-              props.marks,
-              props.pinLabel,
-              props.changeLabel,
-              props.label,
-              change,
-              pin,
-              tokens,
-              lit
-            );
-        }
-        if (props.marks.changedByPlay && !change.empty()) {
-            ++section.mChangeDots;
+            const status_shown shown =
+              submit_status(props.marks, props.pinLabel, props.changeLabel, props.label, status, tokens);
+            mPinPressed = mPinPressed || shown.pressed;
+            // Only a dot drawn counts: a pin in the column hides it, and the section then shows the change itself.
+            if (shown.dot) {
+                ++section.mChangeDots;
+            }
         }
         mCursor = mSlots.values.min.x;
         mPreviousHost = kit.host();
@@ -2577,10 +2737,13 @@ namespace conjure::editor::kit {
         const f32 indent = section.indent();
         rect area = section.take_line(tokens.px(metric::ROW));
         area.min.x = section.mBodyLeft;
-        property_row_slots slots = arrange_property_row(area, grid.mPinColumn, tokens, grid.mLabelWidth);
+        property_row_slots slots = arrange_property_row(area, tokens, grid.mLabelWidth);
         slots.label.min.x = std::min(slots.label.min.x + indent, slots.label.max.x);
 
         const u32 id = widget_id(key);
+        // Alt + left click pins a pinnable group: claimed before its own row (which would toggle it) sees it.
+        mAltPinAt = claim_alt_click(id, area, area, props.marks.pinnable);
+        mPinPressed = mAltPinAt.has_value();
         property_reveal *reveal = grid.mReveal;
         mOpen = stored_open(id, props.defaultOpen);
         if (section.mRevealHere && reveal->passes_through(key) && !mOpen) {
@@ -2595,7 +2758,7 @@ namespace conjure::editor::kit {
         const f32 across = scaled_px(REVEAL_BAND_ACROSS, tokens);
         const f32 down = scaled_px(REVEAL_BAND_DOWN, tokens);
         grid.paint_highlight(rect{area.min - math::vec2(across, down), area.max + math::vec2(across, down)}, id);
-        // On a reveal's band its inks read (as a row's): the label in text, the pin's outline muted.
+        // On a reveal's band its inks read (as a row's): the label in text, or in persist where that reads.
         const bool lit = grid.lit(id);
         // The label after the chevron and its gap.
         const f32 tiny = tokens.px(metric::ICON_TINY);
@@ -2613,17 +2776,19 @@ namespace conjure::editor::kit {
             const bool disabled = scope.disabled();
             const colour_token fill = disabled ? colour_token::CLEAR : header_fill(colour_token::CLEAR, scope.look());
             const colour_token rest = lit ? colour_token::BODY_TEXT : colour_token::MUTED;
-            const colour_token ink = disabled ? colour_token::DISABLED_TEXT : rest;
+            const colour_token chevron = disabled ? colour_token::DISABLED_TEXT : rest;
+            // A pinned group's label in persist (editor UX round 2, item 14b); chevron and detail keep the row's ink.
+            const colour_token ink = row_label_ink(props.marks, lit, disabled, tokens);
             scope.describe(fill, colour_token::CLEAR, ink, type_role::BODY);
             if (scope.visible()) {
                 const painter paint = scope.paint();
                 paint.fill(area, fill, tokens.px(metric::RADIUS_FIELD));
                 const icon_turn turn = mOpen ? icon_turn::NONE : icon_turn::QUARTER;
                 const math::vec2 corner(slots.label.min.x, centre_in(area.min.y, area.height(), tiny));
-                paint.icon("chevron.down", corner, tiny, ink, turn);
+                paint.icon("chevron.down", corner, tiny, chevron, turn);
                 paint.text_in(type_role::BODY, labelArea, ink, props.label);
                 if (!props.detail.empty()) {
-                    paint.text_in(type_role::BODY, slots.values, ink, props.detail);
+                    paint.text_in(type_role::BODY, slots.values, chevron, props.detail);
                 }
             }
         }
@@ -2637,19 +2802,13 @@ namespace conjure::editor::kit {
         {
             // The marks under a scope of their own in the group's, so a row inside keyed "pin" never shares its id.
             const id_scope marks(MARKS_KEY);
-            mPinPressed = submit_marks(
-              props.marks,
-              props.pinLabel,
-              props.changeLabel,
-              props.label,
-              slots.change,
-              slots.pin,
-              tokens,
-              lit
-            );
-        }
-        if (props.marks.changedByPlay && !slots.change.empty()) {
-            ++section.mChangeDots;
+            const status_shown shown =
+              submit_status(props.marks, props.pinLabel, props.changeLabel, props.label, slots.status, tokens);
+            mPinPressed = mPinPressed || shown.pressed;
+            // Only a dot drawn counts (a pin in the column hides it).
+            if (shown.dot) {
+                ++section.mChangeDots;
+            }
         }
         if (mOpen) {
             ++section.mDepth;

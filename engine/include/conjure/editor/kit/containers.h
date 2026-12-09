@@ -791,9 +791,9 @@ namespace conjure::editor::kit {
             /// 1 px line the chrome paints below the tab bar or header, as the window's first row. A flush body's
             /// scrollbar takes no gutter: it lies over the body's right edge, in the padding its containers keep, its
             /// grab painted over them, as a tree view's does (3.16.12), so the body keeps the panel's whole width while
-            /// it scrolls (a 340 px inspector's rows keep the mockup's 198 px values slot, scrolled or not). The
-            /// padding ImGui would add to unmigrated stock widgets stays for every other panel. Before begin(), as the
-            /// decoration (it asserts after, and is ignored).
+            /// it scrolls (a 340 px inspector's rows keep their whole 219 px values slot, scrolled or not: 3.16.3,
+            /// editor UX round 2 item 14). The padding ImGui would add to unmigrated stock widgets stays for every
+            /// other panel. Before begin(), as the decoration (it asserts after, and is ignored).
             /// </summary>
             void set_flush(bool flush) noexcept;
 
@@ -1005,11 +1005,11 @@ namespace conjure::editor::kit {
     //
     // The inspector's body (3.16.5): a property_grid holds property_sections (a component each: a 28 px header with a
     // chevron, an icon, the title and trailing marks, then a body of rows), and a section holds property_rows (a
-    // label and values: [change 6][label 78][values...][pin 20], gap 6) and property_groups (a nested struct or list
-    // that collapses its rows). Sections and groups keep their open state per id in the window's state storage, as
-    // ImGui's tree nodes do. Each container is a scope that cannot be copied or moved, and a section and a row are the
-    // kit's layout_host while they are open: a widget submitted in a section without a rectangle goes on the next line
-    // of its body, one submitted in a row into what is left of the row's values.
+    // status column, a label and values: [status 11][label 78][values...], gap 6) and property_groups (a nested
+    // struct or list that collapses its rows). Sections and groups keep their open state per id in the window's state
+    // storage, as ImGui's tree nodes do. Each container is a scope that cannot be copied or moved, and a section and a
+    // row are the kit's layout_host while they are open: a widget submitted in a section without a rectangle goes on
+    // the next line of its body, one submitted in a row into what is left of the row's values.
     //
     //   kit::property_grid grid("inspector", {.reveal = &mReveal, .pinColumn = playing});
     //   if (kit::property_section transform(grid, "transform", {.title = "Transform", .icon = "component.transform"});
@@ -1018,9 +1018,11 @@ namespace conjure::editor::kit {
     //       changed |= kit::vector_field("value", position, {.marks = row.field_marks()}).committed;
     //   }
     //
-    // A property_reveal sends the inspector to a section or a row (the Persist pill's pinned list, 3.16.11): the grid
-    // that meets the target opens its section (and the groups on the way), scrolls it into view and highlights it in
-    // the persist tone for a moment.
+    // A row's status column shows its pin while anything in it is pinned, otherwise its play change dot; an
+    // Alt + left click on a row that can be pinned pins it (pin_pressed()) and its values never see the click. A
+    // property_reveal sends the inspector to a section or a row (the Persist panel's list, 3.16.11): the grid that
+    // meets the target opens its section (and the groups on the way), scrolls it into view and highlights it in the
+    // persist tone for a moment.
 
     /// <summary>
     /// What a pin shows about what the play session keeps of its target (3.13; the inspector's pins): OFF nothing
@@ -1044,8 +1046,10 @@ namespace conjure::editor::kit {
     /// <summary>
     /// The marks a property row (or a section's header, or a group's row) shows during play, which replace the field
     /// hooks the stock inspector drew them with: the 6 px change dot in play when play changed the value, the
-    /// persisted mark on its values (field_mark_flags::PERSISTED through property_row::field_marks()), and its pin,
-    /// shown only where the target can be pinned.
+    /// persisted mark on its values (field_mark_flags::PERSISTED through property_row::field_marks()), and its pin. A
+    /// row or group row shows the pin in its status column while 'pin' is not OFF (in place of the dot) and is pinned
+    /// by an Alt + left click while 'pinnable'; a section's header shows its pin at its right edge while 'pinnable' in
+    /// a grid where pins exist (property_grid_props::pinColumn).
     /// </summary>
     struct row_marks {
         bool changedByPlay = false;
@@ -1079,8 +1083,8 @@ namespace conjure::editor::kit {
     [[nodiscard]] CONJURE_API f32 reveal_strength(f64 elapsed) noexcept;
 
     /// <summary>
-    /// A request to show a section or a row of a property grid, and the highlight that follows (the pinned list's
-    /// "go to the pin", 3.16.11). The owner of the grid keeps one and hands it to the grid every frame
+    /// A request to show a section or a row of a property grid, and the highlight that follows (the Persist
+    /// panel's "go to the pin", 3.16.11). The owner of the grid keeps one and hands it to the grid every frame
     /// (property_grid_props::reveal). A request names a section's key and, optionally, a row's key: the grid that
     /// meets the section opens it, opens each group on the way (a group whose key the row's key extends, as a path
     /// does: the group "/material" for the row "/material/colour", or "material" for "material.colour" or
@@ -1173,8 +1177,8 @@ namespace conjure::editor::kit {
         f32 width = 0.0f;                   // the grid's width in pixels; 0 (or not a finite size) takes the width
                                             // left on the line (an inspector's panel; the Widget gallery's sample
                                             // inspector is the mockup's 340 at the kit's scale)
-        bool pinColumn = true;              // the rows keep their pin slot (false while no pin can exist: editing),
-                                            // otherwise the values take its width and gap
+        bool pinColumn = true;              // pins exist (play): section headers show their pins (false while no
+                                            // pin can exist: editing); rows reserve no pin slot either way
         f32 labelWidth = 0.0f;              // the rows' label slot in pixels at 100 % (the kit's scale applies);
                                             // 0, under LABEL_WIDTH or not finite keeps LABEL_WIDTH (78): a grid of
                                             // long labels (Project settings) widens it to its widest
@@ -1183,14 +1187,13 @@ namespace conjure::editor::kit {
     };
 
     /// <summary>
-    /// The space where the slots of a property row land: the change dot, the label, the values and the pin (an empty
-    /// rectangle at the values' end without the pin column).
+    /// The space where the slots of a property row land: the status column (the row's pin or its change dot), the
+    /// label and the values.
     /// </summary>
     struct property_row_slots {
-        rect change = {};
+        rect status = {};
         rect label = {};
         rect values = {};
-        rect pin = {};
 
         [[nodiscard]] bool operator==(const property_row_slots &) const = default;
     };
@@ -1203,29 +1206,29 @@ namespace conjure::editor::kit {
     [[nodiscard]] CONJURE_API f32 property_label_width(f32 labelWidth, const token_set &tokens) noexcept;
 
     /// <summary>
-    /// A property row's values slot at 100 % in an inspector 340 px wide (3.16.3): room for a vector's three 48 px
-    /// fields, each after its 15 px tag (3.16.12).
+    /// The least values slot, at 100 %, that a grid of long labels keeps for its rows (property_label_room): room for a
+    /// vector's three fields, each after its 15 px tag (3.16.12). An inspector 340 px wide gives its rows' values 219.
     /// </summary>
     inline constexpr f32 PROPERTY_VALUES_WIDTH = 198.0f;
 
     /// <summary>
     /// The widest label slot, in pixels at 100 % as property_grid_props::labelWidth takes it, that a grid 'gridWidth'
     /// pixels wide gives its rows while their values keep PROPERTY_VALUES_WIDTH at the tokens' scale: the rows' width
-    /// (the grid's less PAD_CONTROL at each side) less the change dot, the values, the pin with 'pinColumn' and the
-    /// gaps between them, whole pixels; never under LABEL_WIDTH, and LABEL_WIDTH for a width that is not finite. A grid
-    /// of long labels takes the smaller of its widest label and this, so its values never shrink for them. Pure.
+    /// (the grid's less PAD_CONTROL at each side) less the status column, the values and the gaps between them, whole
+    /// pixels; never under LABEL_WIDTH, and LABEL_WIDTH for a width that is not finite. A grid of long labels takes
+    /// the smaller of its widest label and this, so its values never shrink for them. Pure.
     /// </summary>
-    [[nodiscard]] CONJURE_API f32 property_label_room(f32 gridWidth, bool pinColumn, const token_set &tokens) noexcept;
+    [[nodiscard]] CONJURE_API f32 property_label_room(f32 gridWidth, const token_set &tokens) noexcept;
 
     /// <summary>
-    /// The slots of a property row at 'row' (the body's width, 3.16.3): [change DOT][label][values, the rest][pin PIN],
-    /// GAP_ROW apart, the label property_label_width(labelWidth) wide (LABEL_WIDTH by default); without the pin column
-    /// the values take its width and gap. Every slot is the row's height (a dot or pin is centred in it by the row). At
-    /// 320 px (a 340 px inspector less its padding) the slots are 6 | 78 | 198 | 20. Pure.
+    /// The slots of a property row at 'row' (the body's width, 3.16.3): [status ICON_STATUS][label][values, the rest],
+    /// GAP_ROW apart, the label property_label_width(labelWidth) wide (LABEL_WIDTH by default). The status column is
+    /// on every row, in edit and in play, so a label starts at the same x whatever the column shows; no row keeps a
+    /// pin slot at its end. Every slot is the row's height (a dot or pin is centred in the status column by the row).
+    /// At 320 px (a 340 px inspector less its padding) the slots are 11 | 78 | 219 at x 10, 27 and 111. Pure.
     /// </summary>
     [[nodiscard]] CONJURE_API property_row_slots arrange_property_row(
       const rect &row,
-      bool pinColumn,
       const token_set &tokens,
       f32 labelWidth = 0.0f
     ) noexcept;
@@ -1283,7 +1286,7 @@ namespace conjure::editor::kit {
             }
 
             /// <summary>
-            /// True when the rows keep their pin slot.
+            /// True while pins exist (play, property_grid_props::pinColumn): section headers show their pins.
             /// </summary>
             [[nodiscard]] bool pin_column() const noexcept {
                 return mPinColumn;
@@ -1327,14 +1330,16 @@ namespace conjure::editor::kit {
     inline constexpr usize MAX_CHANGE_LABEL = 127;
 
     /// <summary>
-    /// A property section's header: the title and icon, and what its trailing edge shows from the outside in, each
-    /// only when given: the pin (marks.pinnable, in a grid with the pin column), the change dot (marks.changedByPlay),
-    /// a checkbox (the component's enabled state) and a MONO tag in accent ("Game"). The header repeats what its rows
+    /// A property section's header: the title and icon, and what its trailing edge shows from the outside in, each only
+    /// when given: the pin (marks.pinnable, in a grid where pins exist), the change dot (marks.changedByPlay), a
+    /// checkbox (the component's enabled state) and a MONO tag in accent ("Game"). The header repeats what its rows
     /// show only while they are hidden (3.16.12): the change dot shows on a collapsed section, and on an open one only
     /// when none of its rows or groups drew a change dot of their own (a section of no rows, a change of a value no row
-    /// shows), drawn as the section ends; its place is kept either way. A PARTIAL pin is drawn plain, as OFF, on an
-    /// open section (its press still pins the whole), where the rows' own pins show. The trailing parts are keyed under
-    /// a scope of their own, so no row of the section shares their ids whatever its key.
+    /// shows), drawn as the section ends; its place is kept either way (a row's dot counts only where the row drew it,
+    /// not where its pin took the status column). A PARTIAL pin is drawn plain, as OFF, on an open section (its press
+    /// still pins the whole), where the rows' own pins show. The pin sits at the header's right edge; rows reserve no
+    /// pin slot of their own. The trailing parts are keyed under a scope of their own, so no row of the section shares
+    /// their ids whatever its key.
     /// </summary>
     struct property_section_props {
         std::string_view title = {};
@@ -1487,8 +1492,8 @@ namespace conjure::editor::kit {
         std::string_view hint = {};             // the row's tooltip (a field's tooltip attribute), shown over its
                                                 // label and its values; empty: the label where its slot cuts it
                                                 // (cuts_text), otherwise none
-        row_marks marks = {};
-        std::string_view pinLabel = {};         // the pin's accessible name and tooltip
+        row_marks marks = {};                   // the status column's pin or change dot, the persisted mark
+        std::string_view pinLabel = {};         // the status pin's accessible name and tooltip
         std::string_view changeLabel = {};      // the change dot's tooltip
         u32 lines = 1;                          // value lines (a matrix's four), ROW each, GAP_SECTION_ROW apart
         bool readOnly = false;                  // the values take READ_ONLY (field_marks())
@@ -1500,16 +1505,30 @@ namespace conjure::editor::kit {
 
     /// <summary>
     /// One property of a section: its slots (arrange_property_row) on the body's next line, ROW tall per value line:
-    /// the change dot (DOT in play) when changed by play, the label in BODY muted (indented under the groups around it,
-    /// ellipsised, or wrapped onto lines of its own with wrapLabel, the row as tall as they need), the values (the
-    /// caller's widgets: given values() or line(), or placed by the row, which is the layout host while it lives, left
-    /// to right in what is left of the values, a widget of width 0 taking the rest), and the pin in the pin slot when
-    /// the target is pinnable. The ids of what is submitted inside are scoped under the row's key, so a row's own value
-    /// may be keyed "value". A pending reveal of this row, or of a part of its value (a key that extends the row's as a
-    /// path does: "/position/0" of the row "/position"; a row draws its value whole), scrolls it into view and starts
-    /// its highlight: a persistSoft band behind the row, fading, on which the label takes text and the pin's faint
-    /// outline muted, so both read there. Recorded as a PROPERTY_ROW (passive, hoverable for its tooltip) keyed by
-    /// 'key', its label as text. Cannot be copied or moved.
+    /// the status column, the label in BODY muted (indented under the groups around it, ellipsised, or wrapped onto
+    /// lines of its own with wrapLabel, the row as tall as they need), and the values (the caller's widgets: given
+    /// values() or line(), or placed by the row, which is the layout host while it lives, left to right in what is
+    /// left of the values, a widget of width 0 taking the rest). The status column shows, by the first line: while
+    /// marks.pin is not OFF, the pin (ICON_STATUS in persist: the filled persist.pin PINNED or COVERED, the outline
+    /// persist.pin.outline PARTIAL; recorded as a PIN_TOGGLE keyed "pin", named and tipped by pinLabel), which a click
+    /// or the keyboard presses (pin_pressed()) unless COVERED, where it is passive, and the label then takes persist;
+    /// otherwise the play change dot (DOT, centred) when marks.changedByPlay; otherwise nothing. The label starts at
+    /// the same x whatever the column shows.
+    ///
+    /// Alt + left click on a row whose marks.pinnable is set (play) pins it: the row claims the left button in its
+    /// constructor, before its values are submitted (ImGui's key ownership, held until the button is released), so its
+    /// values start no edit, drag or popup and do not act on the release; pin_pressed() reports it and alt_pin_at()
+    /// gives the click's point. The click lands anywhere on the row as it was the frame before (every value line;
+    /// the first line in a row's first frame). The Alt press and release around it do not move the keyboard to a menu
+    /// bar. Without marks.pinnable an Alt + left click is an ordinary click.
+    ///
+    /// The ids of what is submitted inside are scoped under the row's key, so a row's own value may be keyed "value".
+    /// A pending reveal of this row, or of a part of its value (a key that extends the row's as a path does:
+    /// "/position/0" of the row "/position"; a row draws its value whole), scrolls it into view and starts its
+    /// highlight: a persistSoft band behind the row, fading, on which the label takes text (a pinned row's label keeps
+    /// persist where persist reads on persistSoft at MIN_TEXT_CONTRAST, text otherwise), so it reads there. Recorded as
+    /// a PROPERTY_ROW (passive, hoverable for its tooltip) keyed by 'key', its label as text in the ink it was drawn
+    /// in. Cannot be copied or moved.
     /// </summary>
     class CONJURE_API property_row final : public layout_host {
         private:
@@ -1521,6 +1540,7 @@ namespace conjure::editor::kit {
             f32 mLineHeight = 0.0f;
             u32 mPlaced = 0;
             field_mark_flags mFieldMarks = field_mark_flags::NONE;
+            std::optional<math::vec2> mAltPinAt = std::nullopt;
             bool mPinPressed = false;
 
         public:
@@ -1571,10 +1591,19 @@ namespace conjure::editor::kit {
             }
 
             /// <summary>
-            /// True in the frame the row's pin was pressed (never while covered).
+            /// True in the frame the row's status pin was pressed (never while covered) or the row was Alt + clicked
+            /// while pinnable.
             /// </summary>
             [[nodiscard]] bool pin_pressed() const noexcept {
                 return mPinPressed;
+            }
+
+            /// <summary>
+            /// Where the Alt + left click that pinned the row landed this frame, in screen pixels (a vector's
+            /// component is found from it); nullopt in every other frame, and for a press of the status pin.
+            /// </summary>
+            [[nodiscard]] std::optional<math::vec2> alt_pin_at() const noexcept {
+                return mAltPinAt;
             }
 
             /// <summary>
@@ -1598,9 +1627,9 @@ namespace conjure::editor::kit {
         std::string_view detail = {};           // a summary in the values, BODY muted ("3 items"); empty: none
         std::string_view hint = {};             // the row's tooltip; empty: the label where its slot (after the
                                                 // chevron) cuts it, otherwise none
-        row_marks marks = {};                   // the change dot and the pin of the struct or list as a whole
-        std::string_view pinLabel = {};
-        std::string_view changeLabel = {};
+        row_marks marks = {};                   // the status column's pin or change dot of the whole
+        std::string_view pinLabel = {};         // the status pin's accessible name and tooltip
+        std::string_view changeLabel = {};      // the change dot's tooltip
         bool defaultOpen = false;
     };
 
@@ -1608,13 +1637,16 @@ namespace conjure::editor::kit {
     /// A nested struct, list or JSON object of a section: a row whose label slot holds a chevron (ICON_TINY, a quarter
     /// turn while collapsed) and the label after GAP_ICON_TEXT, and while open, the rows submitted after it (until it
     /// closes) one depth further in, their labels indented by the chevron and its gap so they line up with the group's
-    /// label. A click, Enter or Space toggles it, Left closes and Right opens it; its open state is kept per id. A
-    /// pending reveal of a row inside opens it. Its key scopes the ids of what is inside. Recorded as a PROPERTY_GROUP
-    /// (interactive) keyed by 'key', its label as text. Cannot be copied or moved.
+    /// label. Its status column shows the pin or the change dot as a property_row's does (the label in persist while
+    /// the pin shows), and an Alt + left click on it while marks.pinnable pins the whole (pin_pressed(), alt_pin_at())
+    /// without toggling it, as on a row. A click, Enter or Space toggles it, Left closes and Right opens it; its open
+    /// state is kept per id. A pending reveal of a row inside opens it. Its key scopes the ids of what is inside.
+    /// Recorded as a PROPERTY_GROUP (interactive) keyed by 'key', its label as text. Cannot be copied or moved.
     /// </summary>
     class CONJURE_API property_group final {
         private:
             property_section *mSection = nullptr;
+            std::optional<math::vec2> mAltPinAt = std::nullopt;
             bool mOpen = false;
             bool mPinPressed = false;
 
@@ -1643,10 +1675,19 @@ namespace conjure::editor::kit {
             }
 
             /// <summary>
-            /// True in the frame the group's pin was pressed (never while covered).
+            /// True in the frame the group's status pin was pressed (never while covered) or the group's row was
+            /// Alt + clicked while pinnable.
             /// </summary>
             [[nodiscard]] bool pin_pressed() const noexcept {
                 return mPinPressed;
+            }
+
+            /// <summary>
+            /// Where the Alt + left click that pinned the group landed this frame, in screen pixels; nullopt in every
+            /// other frame, and for a press of the status pin.
+            /// </summary>
+            [[nodiscard]] std::optional<math::vec2> alt_pin_at() const noexcept {
+                return mAltPinAt;
             }
     };
 

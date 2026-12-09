@@ -127,7 +127,7 @@ namespace conjure::editor::ui {
             /// The width of the grid's label slot, in pixels at 100 % as kit::property_grid_props::labelWidth takes it:
             /// the widest of its row labels, colour roles, fill groups (after their chevron) and a fill's rows
             /// (indented one depth), measured with the kit's text metrics. The grid takes at most what leaves the
-            /// values 3.16.3's 198 px (kit::property_label_room).
+            /// values 3.16.3's 198 px after the rows' status column (kit::property_label_room).
             /// </summary>
             [[nodiscard]] static f32 label_slot(const kit::kit_context &kit);
 
