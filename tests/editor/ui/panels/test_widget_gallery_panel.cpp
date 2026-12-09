@@ -39,10 +39,11 @@
 
 // widget_gallery_panel.h (docs/design/04b_editor_widget_kit.md 3.16.11, the owner checkpoints of phases 1 to 3): the
 // Widget gallery shows every kit widget in every derived state with the kit alone (zero canary vertices, zero stock
-// items, in all six themes at 100 and 150 %; its Disabled column's swatches dimmed with the rest), the data views, the
-// sample inspector with its overlays and picture, switches the theme through editor.theme.set, and its fields edit
-// its samples. Its sections are drawn from the widget catalogue (3.16.9): each shows the catalogued widgets it names,
-// every one in exactly one section but the frames it is drawn in, with their summaries in its title's tooltip.
+// items, in every built-in theme at 100 and 150 %; its Disabled column's swatches dimmed with the rest), the data
+// views, the sample inspector with its overlays and picture, switches the theme through editor.theme.set, and its
+// fields edit its samples. Its sections are drawn from the widget catalogue (3.16.9): each shows the catalogued widgets
+// it names, every one in exactly one section but the frames it is drawn in, with their summaries in its title's
+// tooltip.
 
 using namespace conjure;
 using namespace conjure::editor;

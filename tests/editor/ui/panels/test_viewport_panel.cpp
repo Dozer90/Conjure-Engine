@@ -71,8 +71,8 @@
 // over it (picking, camera input, the gizmo and its Q / W / E / R shortcuts), the overlays over the picture at the
 // mockup's places (with Info on: the stats card and the cursor chip with the 2D view's zoom), the Gizmos flag hiding
 // the gizmo and the camera's frame, the play outline drawn last, the drag that ends when the panel is hidden or the
-// gizmos are, a drag pinned during play that Stop keeps, and the sweep (no canary vertex and no stock item in six
-// themes at 100 and 150 %). The gizmo's tools (operation, space, snapping) are the workspace toolbar's:
+// gizmos are, a drag pinned during play that Stop keeps, and the sweep (no canary vertex and no stock item in every
+// built-in theme at 100 and 150 %). The gizmo's tools (operation, space, snapping) are the workspace toolbar's:
 // test_toolbar_panel.cpp. The overlays' geometry without a frame: test_scene_overlays.cpp.
 
 using namespace conjure;

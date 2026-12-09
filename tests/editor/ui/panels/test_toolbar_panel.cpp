@@ -1074,7 +1074,7 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         // Under the dropdown.
         CHECK(reset.bounds.min.y >= recorded(toolbar_panel::LAYOUT_KEY).bounds.max.y);
         {
-            // Open, it is the kit's alone: zero canary and zero stock items in six themes at 100 and 150 %.
+            // Open, it is the kit's alone: zero canary and zero stock items in every built-in theme at 100 and 150 %.
             kit_test::kit_probe_scope probe;
             for (const std::string_view name : theme_names()) {
                 editor.context().user_settings().activeTheme = std::string(name);

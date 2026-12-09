@@ -57,10 +57,10 @@
 
 // The default layout as a whole (docs/design/04b_editor_widget_kit.md 3.16.10 items 3 and 5): the Grid Sweeper scene
 // the mockup shows (Cell (19) selected, play paused, four pins) in the editor's 1600 x 867 client area, with every
-// panel migrated in phases 1 to 4a in front of its node in turn, swept for stock ink in six themes at 100 and 150 %
-// with the data the phase 4a gaps filled shown, and compared structurally with the references captured from the
-// owner-approved editor in tests/editor/data/kit_layout (editor UX round 2, section 0: no longer the hand-written ones
-// of 3.16.3).
+// panel migrated in phases 1 to 4a in front of its node in turn, swept for stock ink in every built-in theme at 100 and
+// 150 % with the data the phase 4a gaps filled shown, and compared structurally, in the six golden themes, with the
+// references captured from the owner-approved editor in tests/editor/data/kit_layout (editor UX round 2, section 0: no
+// longer the hand-written ones of 3.16.3).
 
 using namespace conjure;
 using namespace conjure::editor;

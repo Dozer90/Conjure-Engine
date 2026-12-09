@@ -783,12 +783,12 @@ TEST_SUITE("editor/kit/tokens") {
         // 3.16.12, the one state rule, for every family the kit draws: a plain control, a ghost and the warning and
         // error tones on each surface they sit on, the accent fill, a toggle that is on (and a selected row), the play
         // and persist tones. Under the pointer the fill moves towards its content's side and the ink's contrast falls,
-        // held it moves away and the contrast rises, each step visible and every content kept at its floor. In the
-        // five dark themes every family lightens hovered and darkens held. Only a fill at the pole away from its ink
-        // cannot move away: High contrast's black control and the black surfaces its ghosts sit on, whose held step
-        // lies between rest and hovered. Before, a pressed framed button lay between rest and hovered in four themes, a
-        // pressed ghost lightened past its hover (CONTROL_HOVERED), and the accent fill darkened under the pointer
-        // while a toggle that is on lightened.
+        // held it moves away and the contrast rises, each step visible and every content kept at its floor. In every
+        // dark theme (each built-in but High contrast) every family lightens hovered and darkens held. Only a fill at
+        // the pole away from its ink cannot move away: High contrast's black control and the black surfaces its ghosts
+        // sit on, whose held step lies between rest and hovered. Before, a pressed framed button lay between rest and
+        // hovered in four themes, a pressed ghost lightened past its hover (CONTROL_HOVERED), and the accent fill
+        // darkened under the pointer while a toggle that is on lightened.
         for (const std::string_view name : theme_names()) {
             CAPTURE(name);
             const theme &value = builtin(name);
@@ -1084,8 +1084,13 @@ TEST_SUITE("editor/kit/tokens") {
         // The v11 images: the accent fill, mixed towards black in sRGB, rested 18 to 36 in CIEDE2000 from the accent
         // and greyed it (Autumn's #7b471e read brown, Deep Ocean's #166269 a dull teal). It moves along the accent's
         // CIELAB lightness now, and its hover step is ACCENT_HOVERED_STEP, so it rests nearer: closer to the accent and
-        // more chromatic in each of the five dark built-ins, its hue within a few degrees.
-        for (const std::string_view name : {"Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave"}) {
+        // more chromatic in each dark built-in, its hue within a few degrees: the five the images showed and the nine
+        // added with their own accents (editor UX round 2, OWNER ADDENDUM: more built-in themes). High contrast is
+        // not one of them.
+        for (const std::string_view name : theme_names()) {
+            if (name == "High contrast") {
+                continue;
+            }
             CAPTURE(name);
             const theme_colours &roles = builtin(name).colours;
             const accent_fill_colours fill = derive_accent_fill(roles.accent, roles.accentText);

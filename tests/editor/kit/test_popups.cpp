@@ -37,7 +37,8 @@
 // popups.h (docs/design/04b_editor_widget_kit.md 3.16.5): the pure layout of menu and list rows; the menu bar, menus,
 // submenus and items on ImGui's popup stack, by pointer and keyboard; popup menus and context menus; the popup list of
 // rows; modal dialogs with Enter and Escape; the tooltip; and that every one of them is drawn by the kit alone (zero
-// canary vertices and zero stock items in six themes at 100 and 150 %) and allocates nothing in steady frames.
+// canary vertices and zero stock items in every built-in theme at 100 and 150 %) and allocates nothing in steady
+// frames.
 
 using namespace conjure;
 using namespace conjure::editor;

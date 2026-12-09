@@ -762,7 +762,7 @@ TEST_SUITE("editor/kit/controls") {
     }
 
     TEST_CASE("controls - every family moves towards its ink under the pointer and away pressed, as drawn") {
-        // 3.16.12, the one state rule, on the drawn widgets of every family in all six built-ins: the fill under the
+        // 3.16.12, the one state rule, on the drawn widgets of every family in every built-in: the fill under the
         // pointer lies on its ink's side of the fill at rest (the ink's contrast falls, staying at its floor) and the
         // pressed fill on the other side (the contrast rises), each visibly apart, so under the light text of the
         // dark themes every family lightens hovered and darkens pressed. A ghost's fill at rest is the panel under

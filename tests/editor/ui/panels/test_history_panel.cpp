@@ -375,7 +375,8 @@ TEST_SUITE("editor/ui/panels/history_panel") {
         REQUIRE(start != nullptr);
         CHECK_FALSE(start->has(kit::item_state_flags::DISABLED));
         CHECK(start->text == kit::colour_token::BODY_TEXT);
-        // Readable in all six themes: the applied entries' and the current entry's labels reach 4.5:1 on their fills.
+        // Readable in every built-in theme: the applied entries' and the current entry's labels reach 4.5:1 on their
+        // fills.
         for (const std::string_view name : theme_names()) {
             CAPTURE(name);
             editor.context().user_settings().activeTheme = std::string(name);

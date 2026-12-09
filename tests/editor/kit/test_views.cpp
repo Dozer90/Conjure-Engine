@@ -42,8 +42,8 @@
 // views.h (docs/design/04b_editor_widget_kit.md 3.16.5): the pure layout of tree rows, log lines, table columns and the
 // empty state; the tree view's rows, selection, keyboard, drag and drop, rename and budget; the list view's log lines
 // (follow, the cut message's tooltip) and history entries; the table view's header (sort, resize) and rows; the empty
-// state; and that every one is drawn by the kit alone (zero canary vertices and zero stock items in six themes at 100
-// and 150 %) and allocates nothing in steady frames.
+// state; and that every one is drawn by the kit alone (zero canary vertices and zero stock items in every built-in
+// theme at 100 and 150 %) and allocates nothing in steady frames.
 
 using namespace conjure;
 using namespace conjure::editor;
