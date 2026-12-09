@@ -71,6 +71,7 @@ TEST_SUITE("testing/test_environment") {
         CHECK(to_string(precondition::DOTNET_RUNTIME) == "DOTNET_RUNTIME");
         CHECK(to_string(precondition::DOWNLOADED_ASSETS) == "DOWNLOADED_ASSETS");
         CHECK(to_string(precondition::SOFTWARE_GPU_ADAPTER) == "SOFTWARE_GPU_ADAPTER");
+        CHECK(to_string(precondition::SOFTWARE_VULKAN_ADAPTER) == "SOFTWARE_VULKAN_ADAPTER");
         CHECK(to_string(precondition::LOOPBACK_TCP) == "LOOPBACK_TCP");
         CHECK(to_string(precondition::REAL_WINDOW) == "REAL_WINDOW");
         CHECK(to_string(precondition::AUDIO_DEVICE) == "AUDIO_DEVICE");

@@ -65,6 +65,9 @@ std::string_view conjure::testing::to_string(precondition value) noexcept {
         case precondition::AUDIO_DEVICE: {
             return "AUDIO_DEVICE";
         }
+        case precondition::SOFTWARE_VULKAN_ADAPTER: {
+            return "SOFTWARE_VULKAN_ADAPTER";
+        }
         case precondition::COUNT: {
             break;
         }
@@ -87,7 +90,8 @@ bool conjure::testing::precondition_holds(precondition value) noexcept {
         case precondition::DOTNET_RUNTIME:
         case precondition::SOFTWARE_GPU_ADAPTER:
         case precondition::LOOPBACK_TCP:
-        case precondition::AUDIO_DEVICE: {
+        case precondition::AUDIO_DEVICE:
+        case precondition::SOFTWARE_VULKAN_ADAPTER: {
             return probe_holds(value);
         }
         case precondition::COUNT: {

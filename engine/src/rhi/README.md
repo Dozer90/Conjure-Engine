@@ -145,7 +145,16 @@ cmake/ConjureShaders.cmake         conjure_add_shaders(); cmake/ConjureShaderInd
 - **Vulkan.** Instance, surface, physical device, device and `VkSwapchainKHR` over
   `nvrhi::vulkan::createDevice`, with every entry point loaded at runtime through
   `core::dynamic_library` (no link dependency on the loader; a machine without `vulkan-1` fails
-  `device::create` with `DEVICE_CREATION_FAILED`). Swapchain lifetime rules: `resize()` first
+  `device::create` with `DEVICE_CREATION_FAILED`). Vulkan 1.3 is the floor: NVRHI records every command
+  list with `vkCmdPipelineBarrier2` and `vkCmdBeginRendering` / `vkCmdEndRendering` and builds pipelines
+  with no render pass, and a driver returns those commands only to a 1.3 instance. So the instance asks for
+  1.3, only devices with `timelineSemaphore`, `dynamicRendering` and `synchronization2` are candidates, both
+  1.3 features are enabled, and creation fails with `DEVICE_CREATION_FAILED` naming a recording entry point
+  the dispatcher still holds null. `VK_KHR_swapchain` is enabled only for a device created with a window
+  (a headless instance has no `VK_KHR_surface`); `swapchain::create` on a headless Vulkan device is
+  `SWAPCHAIN_CREATION_FAILED`. The extension choice and the entry-point check are the header-only rules of
+  `backends/vulkan/vulkan_device_rules.h`, which `test_device.cpp` covers on every platform.
+  Swapchain lifetime rules: `resize()` first
   flushes a pending acquire (its semaphore wait is submitted empty so NVRHI never waits on a
   destroyed semaphore), queries the surface and returns `OUT_OF_DATE` for a zero extent (minimised
   window) without touching the old swapchain, then hands the old `VkSwapchainKHR` to
@@ -157,9 +166,10 @@ cmake/ConjureShaders.cmake         conjure_add_shaders(); cmake/ConjureShaderInd
   buffer, `swapchain::back_buffer_transfer_destination()` reports false (`vulkan_swapchain` records the
   answer at every create and resize, so read it again after a resize), and the renderer clears through a
   render pass (a WARN says so at creation). D3D12 back buffers always take transfers (the `true` default of
-  `swapchain_backend::back_buffer_transfer_destination`). The backend
-  is compile-checked only until it runs on lavapipe in CI: treat it as unverified. Compile-only on
-  the Windows CI runner, where `CONJURE_RHI_VULKAN` is off; see "Testing".
+  `swapchain_backend::back_buffer_transfer_destination`). Device creation and command recording run on
+  a CPU driver (lavapipe) in `conjure_rhi_tests` and the golden tests; the swapchain path is still
+  compile-checked only: treat it as unverified. Compile-only on the Windows CI runner, where
+  `CONJURE_RHI_VULKAN` is off; see "Testing".
 - **Shader library.** `conjure_add_shaders()` writes `<output>/index.json` (`version` 1, one
   `{ name, entry, stage, defines, dxil, spirv, sourceHash }` per permutation). `open` selects the
   blob column for the device's backend (DXIL on D3D12, SPIR-V on Vulkan; the null device takes DXIL
@@ -210,8 +220,12 @@ record from different threads at once (08_testing.md 8.1) and `null_stats()` may
 files the design names (`test_null_device.cpp`, `test_device_lost.cpp`, `test_null_swapchain.cpp`,
 `test_shader_library.cpp`). Every case runs on the null device; the `[gpu]` cases create a WARP
 D3D12 device (`precondition::SOFTWARE_GPU_ADAPTER`, probe installed by `rhi_test_support.cpp` in this
-executable) and skip with exit 77 where no software adapter exists. The renderer, engine and editor test
-executables install a D3D12-only probe of the same kind: `tests/renderer/renderer_test_support.cpp` (also
+executable) and skip with exit 77 where no software adapter exists. Where the Vulkan backend is compiled,
+`test_swapchain.cpp` also holds a `[gpu]` case that records barriers, a clear, a render pass with the
+fullscreen triangle and a read-back on a CPU Vulkan device (`precondition::SOFTWARE_VULKAN_ADAPTER`, probe
+installed by `rhi_test_support.cpp`; Mesa's lavapipe, which `VK_DRIVER_FILES` can select); it skips where the
+loader finds no CPU driver, and on Windows, where Vulkan is off, it is not compiled. The renderer, engine and
+editor test executables install a D3D12-only probe of the same kind: `tests/renderer/renderer_test_support.cpp` (also
 compiled into `conjure_editor_tests` when the renderer is built) and `tests/engine/engine_test_support.cpp`.
 `test_shader_library.cpp` reads the `index.json` that `conjure_shaders` built (`CONJURE_TEST_SHADER_DIR`),
 so the shader pipeline is proven on every CI platform; its `[gpu]` case opens the same index on the WARP device and checks
@@ -219,7 +233,7 @@ that the DXIL column is selected. The null device is an `nvrhi::IDevice` reachab
 `device::native_device()`, so `test_null_device.cpp`, `test_null_swapchain.cpp`,
 `test_device_lost.cpp` and `test_swapchain.cpp` include `<nvrhi/nvrhi.h>`: NVRHI is the API under
 test there, not an implementation detail (CONVENTIONS.md 6 forbids third-party headers in tests;
-this is the sanctioned exception for the rhi null-device tests and belongs in
+this is the sanctioned exception for the rhi null-device tests and the Vulkan recording case and belongs in
 `tools/style_exceptions.json` once a `third_party_in_tests` section exists there). The
 texture-format <-> NVRHI mapping is proven by `static_assert`s in `texture_format.cpp` instead.
 Review regressions are `TEST_CASE("regression - review F<n> ...")` cases next to the behaviour

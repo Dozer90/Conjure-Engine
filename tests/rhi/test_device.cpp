@@ -10,6 +10,8 @@
 #include "conjure/rhi/log_category.h"
 #include "conjure/rhi/rhi_error.h"
 
+#include "rhi/backends/vulkan/vulkan_device_rules.h"
+
 #include "conjure/core/error.h"
 #include "conjure/core/log.h"
 
@@ -17,11 +19,14 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <vector>
 
 using namespace conjure;
 using namespace conjure::rhi;
 using namespace conjure::testing;
 using namespace conjure::testing::rhi_support;
+using namespace conjure::rhi::vulkan_backend;
 
 TEST_SUITE("rhi/device") {
 
@@ -350,5 +355,56 @@ TEST_SUITE("rhi/device") {
         const core::result<std::unique_ptr<device>> created = device::create(desc);
         CONJURE_CHECK_ERROR(created, rhi_error::DEVICE_CREATION_FAILED);
         CHECK(created.get_error().message().find("index 1000") != std::string::npos);
+    }
+
+    TEST_CASE("regression - a headless Vulkan device enables no VK_KHR_swapchain and a windowed one requires it") {
+        // The swapchain extension requires VK_KHR_surface, which the instance enables for a window only.
+        const std::array<std::string_view, 3> everything = {
+            SWAPCHAIN_EXTENSION,
+            PORTABILITY_SUBSET_EXTENSION,
+            DEBUG_MARKER_EXTENSION,
+        };
+        const core::result<std::vector<std::string>> headless = select_device_extensions(everything, false, false);
+        CONJURE_REQUIRE_OK(headless);
+        CHECK(headless.value() == std::vector<std::string>{std::string(PORTABILITY_SUBSET_EXTENSION)});
+
+        const core::result<std::vector<std::string>> windowed = select_device_extensions(everything, true, true);
+        CONJURE_REQUIRE_OK(windowed);
+        const std::vector<std::string> expected = {
+            std::string(SWAPCHAIN_EXTENSION),
+            std::string(PORTABILITY_SUBSET_EXTENSION),
+            std::string(DEBUG_MARKER_EXTENSION),
+        };
+        CHECK(windowed.value() == expected);
+
+        const std::array<std::string_view, 1> noSwapchain = {DEBUG_MARKER_EXTENSION};
+        const core::result<std::vector<std::string>> headlessDebug = select_device_extensions(noSwapchain, false, true);
+        CONJURE_REQUIRE_OK(headlessDebug);
+        CHECK(headlessDebug.value() == std::vector<std::string>{std::string(DEBUG_MARKER_EXTENSION)});
+        const core::result<std::vector<std::string>> withoutDebug = select_device_extensions(noSwapchain, false, false);
+        CONJURE_REQUIRE_OK(withoutDebug);
+        CHECK(withoutDebug.value().empty());
+
+        const core::result<std::vector<std::string>> refused = select_device_extensions(noSwapchain, true, false);
+        CONJURE_CHECK_ERROR(refused, rhi_error::DEVICE_CREATION_FAILED);
+        CHECK(refused.get_error().message().find("VK_KHR_swapchain") != std::string::npos);
+    }
+
+    TEST_CASE("regression - the Vulkan recording entry-point check names the first entry point the driver withheld") {
+        // device_vulkan.cpp fails creation with this name instead of letting NVRHI call through a null slot.
+        const std::array<entry_point_presence, 3> complete = {{
+            {"vkCmdPipelineBarrier2", true},
+            {"vkCmdBeginRendering", true},
+            {"vkCmdEndRendering", true},
+        }};
+        CHECK(first_missing_entry_point(complete).empty());
+
+        const std::array<entry_point_presence, 3> withheld = {{
+            {"vkCmdPipelineBarrier2", true},
+            {"vkCmdBeginRendering", false},
+            {"vkCmdEndRendering", false},
+        }};
+        CHECK(first_missing_entry_point(withheld) == "vkCmdBeginRendering");
+        CHECK(first_missing_entry_point({}).empty());
     }
 }

@@ -1,6 +1,7 @@
 #include "rhi/backends/vulkan/device_vulkan.h"
 
 #include "rhi/backends/vulkan/swapchain_vulkan.h"
+#include "rhi/backends/vulkan/vulkan_device_rules.h"
 #include "rhi/message_callback.h"
 #include "rhi/msaa_sample_counts.h"
 
@@ -12,6 +13,7 @@
 #include "conjure/core/platform_detect.h"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <string_view>
 #include <utility>
@@ -21,13 +23,20 @@ using namespace conjure::rhi;
 using namespace conjure::rhi::vulkan_backend;
 
 namespace {
-    constexpr u32 REQUIRED_API_VERSION = VK_API_VERSION_1_2;
+    // The engine's Vulkan floor: NVRHI records every command list with the 1.3 core commands vkCmdPipelineBarrier2
+    // and vkCmdBeginRendering / vkCmdEndRendering and builds its graphics pipelines with no render pass. A driver
+    // returns 1.3 commands only to an instance that asked for 1.3, so this one value drives the loader check, the
+    // instance's apiVersion and the physical-device filter.
+    constexpr u32 REQUIRED_API_VERSION = VK_API_VERSION_1_3;
     constexpr const char *VALIDATION_LAYER = "VK_LAYER_KHRONOS_validation";
     constexpr const char *PORTABILITY_ENUMERATION_EXTENSION = "VK_KHR_portability_enumeration";
-    constexpr const char *PORTABILITY_SUBSET_EXTENSION = "VK_KHR_portability_subset";
     // VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR, spelled out because the portability
     // enumeration header is not part of the core Vulkan headers.
     constexpr VkInstanceCreateFlags PORTABILITY_ENUMERATION_FLAG = 0x00000001;
+
+    // vulkan_device_rules.h spells the device extensions without the Vulkan headers; the spellings must agree.
+    static_assert(SWAPCHAIN_EXTENSION == std::string_view(VK_KHR_SWAPCHAIN_EXTENSION_NAME));
+    static_assert(DEBUG_MARKER_EXTENSION == std::string_view(VK_EXT_DEBUG_MARKER_EXTENSION_NAME));
 
     // VkSampleCountFlagBits are the sample counts themselves, so the limits map onto msaaSampleCounts bit for bit.
     static_assert(static_cast<u32>(VK_SAMPLE_COUNT_1_BIT) == 1u);
@@ -224,7 +233,7 @@ core::result<void> vulkan_device_backend::create_instance(const device_desc &des
     if (vulkan.vkEnumerateInstanceVersion == nullptr) {
         return core::make_error(
           rhi_error::DEVICE_CREATION_FAILED,
-          "the Vulkan loader predates Vulkan 1.1; 1.2 is required"
+          "the Vulkan loader predates Vulkan 1.1; 1.3 is required"
         );
     }
     u32 loaderVersion = 0;
@@ -235,7 +244,7 @@ core::result<void> vulkan_device_backend::create_instance(const device_desc &des
     if (loaderVersion < REQUIRED_API_VERSION) {
         return core::make_error(
           rhi_error::DEVICE_CREATION_FAILED,
-          "the Vulkan loader supports {}.{} but 1.2 is required",
+          "the Vulkan loader supports {}.{} but 1.3 is required",
           VK_API_VERSION_MAJOR(loaderVersion),
           VK_API_VERSION_MINOR(loaderVersion)
         );
@@ -412,14 +421,21 @@ core::result<void> vulkan_device_backend::select_physical_device(const device_de
             continue;
         }
 
+        VkPhysicalDeviceVulkan13Features features13 = {};
+        features13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
         VkPhysicalDeviceVulkan12Features features12 = {};
         features12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+        features12.pNext = &features13;
         VkPhysicalDeviceFeatures2 features2 = {};
         features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
         features2.pNext = &features12;
         vulkan.vkGetPhysicalDeviceFeatures2(physical, &features2);
         if (features12.timelineSemaphore == VK_FALSE) {
             continue;   // NVRHI's queues are timeline semaphores
+        }
+        // NVRHI records with vkCmdPipelineBarrier2 and vkCmdBeginRendering and builds pipelines with no render pass.
+        if (features13.dynamicRendering == VK_FALSE || features13.synchronization2 == VK_FALSE) {
+            continue;
         }
 
         candidates.push_back(candidate{physical, device_type_rank(properties.deviceType), graphicsFamily});
@@ -488,23 +504,15 @@ core::result<void> vulkan_device_backend::create_device(const device_desc &desc)
     }
     availableExtensions.resize(extensionCount);
 
-    mDeviceExtensions.clear();
-    mSwapchainSupported = has_extension(availableExtensions, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
-    if (mSwapchainSupported) {
-        mDeviceExtensions.emplace_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
-    } else if (!desc.window.is_headless()) {
-        return core::make_error(
-          rhi_error::DEVICE_CREATION_FAILED,
-          "the Vulkan device lacks {}",
-          VK_KHR_SWAPCHAIN_EXTENSION_NAME
-        );
+    std::vector<std::string_view> availableNames = {};
+    availableNames.reserve(availableExtensions.size());
+    for (const VkExtensionProperties &extension : availableExtensions) {
+        availableNames.emplace_back(extension.extensionName);
     }
-    if (has_extension(availableExtensions, PORTABILITY_SUBSET_EXTENSION)) {
-        mDeviceExtensions.emplace_back(PORTABILITY_SUBSET_EXTENSION);   // mandatory on MoltenVK when present
-    }
-    if (desc.enableDebugLayer && has_extension(availableExtensions, VK_EXT_DEBUG_MARKER_EXTENSION_NAME)) {
-        mDeviceExtensions.emplace_back(VK_EXT_DEBUG_MARKER_EXTENSION_NAME);
-    }
+    // VK_KHR_swapchain only for a windowed device: create_instance enabled VK_KHR_surface for a window only.
+    const bool windowed = !desc.window.is_headless();
+    CONJURE_TRY_ASSIGN(mDeviceExtensions, select_device_extensions(availableNames, windowed, desc.enableDebugLayer));
+    mSwapchainSupported = windowed;
     mDeviceExtensionPointers.clear();
     for (const std::string &extension : mDeviceExtensions) {
         mDeviceExtensionPointers.push_back(extension.c_str());
@@ -527,6 +535,13 @@ core::result<void> vulkan_device_backend::create_device(const device_desc &desc)
     enabled12.descriptorBindingPartiallyBound = supported12.descriptorBindingPartiallyBound;
     enabled12.descriptorBindingVariableDescriptorCount = supported12.descriptorBindingVariableDescriptorCount;
     mBufferDeviceAddress = supported12.bufferDeviceAddress == VK_TRUE;
+
+    // select_physical_device kept only devices that offer both; NVRHI cannot record without them.
+    VkPhysicalDeviceVulkan13Features enabled13 = {};
+    enabled13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+    enabled13.dynamicRendering = VK_TRUE;
+    enabled13.synchronization2 = VK_TRUE;
+    enabled12.pNext = &enabled13;
 
     VkPhysicalDeviceFeatures2 enabled2 = {};
     enabled2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
@@ -567,6 +582,24 @@ core::result<void> vulkan_device_backend::create_device(const device_desc &desc)
         return creation_failure("vkCreateDevice", deviceResult);
     }
     mLoader.init_device(mDevice);
+
+    // A dispatcher slot NVRHI calls through but the driver left null would crash at the first barrier or render pass;
+    // fail here instead, so a caller (and a test precondition probe) sees a clean DEVICE_CREATION_FAILED.
+    const std::array<entry_point_presence, 3> recordingEntryPoints = {{
+        {"vkCmdPipelineBarrier2", vulkan.vkCmdPipelineBarrier2 != nullptr},
+        {"vkCmdBeginRendering", vulkan.vkCmdBeginRendering != nullptr},
+        {"vkCmdEndRendering", vulkan.vkCmdEndRendering != nullptr},
+    }};
+    const std::string_view missingEntryPoint = first_missing_entry_point(recordingEntryPoints);
+    if (!missingEntryPoint.empty()) {
+        vulkan.vkDestroyDevice(mDevice, nullptr);
+        mDevice = VK_NULL_HANDLE;
+        return core::make_error(
+          rhi_error::DEVICE_CREATION_FAILED,
+          "the Vulkan device lacks {}, which NVRHI records with",
+          missingEntryPoint
+        );
+    }
 
     vulkan.vkGetDeviceQueue(mDevice, mGraphicsFamily, 0, &mGraphicsQueue);
     if (mComputeFamily != NO_QUEUE_FAMILY) {

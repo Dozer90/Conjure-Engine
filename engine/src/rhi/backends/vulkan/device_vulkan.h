@@ -14,11 +14,13 @@
 #include <string>
 #include <vector>
 
-// The Vulkan backend (docs/design/02_renderer.md 9 step 3): instance (with the surface extension
+// The Vulkan backend (docs/design/02_renderer.md 9 step 3): a Vulkan 1.3 instance (with the surface extension
 // for the window kind, validation layers and debug utils when the debug layer is on), physical
-// device selection (discrete > integrated > virtual, CPU devices only when preferSoftwareAdapter),
-// one graphics queue plus optional dedicated compute and transfer queues, Vulkan 1.2 timeline
-// semaphores (NVRHI needs them) and nvrhi::vulkan::createDevice over the result.
+// device selection (discrete > integrated > virtual, CPU devices only when preferSoftwareAdapter;
+// a device must offer timelineSemaphore, dynamicRendering and synchronization2, which NVRHI records
+// with), one graphics queue plus optional dedicated compute and transfer queues, VK_KHR_swapchain for
+// a windowed device only, a check that the driver returned the 1.3 recording entry points, and
+// nvrhi::vulkan::createDevice over the result.
 
 namespace conjure::rhi {
     class message_callback;
@@ -82,6 +84,10 @@ namespace conjure::rhi::vulkan_backend {
             [[nodiscard]] u32 graphics_family() const noexcept {
                 return mGraphicsFamily;
             }
+            /// <summary>
+            /// True for a device created with a window: only it enables VK_KHR_swapchain (a headless instance has
+            /// no VK_KHR_surface).
+            /// </summary>
             [[nodiscard]] bool swapchain_supported() const noexcept {
                 return mSwapchainSupported;
             }

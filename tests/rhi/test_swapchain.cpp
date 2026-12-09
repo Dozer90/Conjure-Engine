@@ -5,7 +5,9 @@
 #include "rhi_test_support.h"
 
 #include "conjure/rhi/device.h"
+#include "conjure/rhi/backend.h"
 #include "conjure/rhi/rhi_error.h"
+#include "conjure/rhi/shader_library.h"
 #include "conjure/rhi/swapchain.h"
 #include "conjure/rhi/texture_format.h"
 
@@ -14,11 +16,23 @@
 #include <nvrhi/nvrhi.h>
 
 #include <array>
+#include <cstddef>
+#include <cstring>
+#include <filesystem>
 #include <memory>
 #include <string_view>
+#include <utility>
 
 // swapchain.h: description validation on the null device and the real present path on the WARP
 // D3D12 device ([gpu], docs/ARCHITECTURE.md 11 wave 2: "create and present a cleared swapchain").
+// Next to them, where the Vulkan backend is compiled, a CPU Vulkan device records the barriers and
+// the render pass a frame needs before any swapchain is involved: NVRHI is the API that case pins,
+// so it lives in this file, which records through NVRHI already. Its fullscreen triangle is the one
+// conjure_shaders built, read from CONJURE_TEST_SHADER_DIR (set by tests/rhi/CMakeLists.txt).
+
+#ifndef CONJURE_TEST_SHADER_DIR
+    #define CONJURE_TEST_SHADER_DIR ""
+#endif
 
 using namespace conjure;
 using namespace conjure::rhi;
@@ -432,4 +446,156 @@ TEST_SUITE("rhi/swapchain") {
         wayland.window = created.get();
         CONJURE_CHECK_ERROR(swapchain::create(*created, wayland, small_swapchain_desc()), rhi_error::INVALID_DESC);
     }
+
+#if CONJURE_RHI_VULKAN
+    // Registered only where the Vulkan backend is compiled; it skips (an allowed [gpu] skip on Linux) where the
+    // loader finds no CPU Vulkan driver.
+    TEST_CASE("regression - [gpu] a Vulkan software device records barriers and a render pass") {
+        // NVRHI records with the Vulkan 1.3 commands vkCmdPipelineBarrier2 and vkCmdBeginRendering /
+        // vkCmdEndRendering. A device created for Vulkan 1.2 left those dispatcher slots null on a conforming driver
+        // (lavapipe), so the first barrier called through a null pointer.
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_VULKAN_ADAPTER);
+        log_capture logs = {};
+        const std::filesystem::path shaderDirectory = std::filesystem::path(CONJURE_TEST_SHADER_DIR);
+        REQUIRE_FALSE(shaderDirectory.empty());
+        const std::unique_ptr<device> created = make_software_vulkan_device();
+        CHECK(created->backend() == graphics_backend::VULKAN);
+        CHECK(created->capabilities().softwareAdapter);
+        nvrhi::IDevice &native = *created->native_device();
+
+        core::result<std::unique_ptr<shader_library>> opened = shader_library::open(*created, shaderDirectory);
+        CONJURE_REQUIRE_OK(opened);
+        const std::unique_ptr<shader_library> library = std::move(opened).value();
+        const core::result<shader_blob> vertexBlob = library->get({"fullscreen_triangle", "vs_main", ""});
+        CONJURE_REQUIRE_OK(vertexBlob);
+        const core::result<shader_blob> pixelBlob = library->get({"fullscreen_triangle", "ps_main", ""});
+        CONJURE_REQUIRE_OK(pixelBlob);
+        nvrhi::ShaderDesc vertexDesc = {};
+        vertexDesc.shaderType = nvrhi::ShaderType::Vertex;
+        vertexDesc.entryName = "vs_main";
+        const nvrhi::ShaderHandle vertex = native.createShader(
+          vertexDesc,
+          vertexBlob.value().bytes.data(),
+          vertexBlob.value().bytes.size()
+        );
+        REQUIRE(vertex != nullptr);
+        nvrhi::ShaderDesc pixelDesc = {};
+        pixelDesc.shaderType = nvrhi::ShaderType::Pixel;
+        pixelDesc.entryName = "ps_main";
+        const nvrhi::ShaderHandle pixel = native.createShader(
+          pixelDesc,
+          pixelBlob.value().bytes.data(),
+          pixelBlob.value().bytes.size()
+        );
+        REQUIRE(pixel != nullptr);
+
+        // A buffer that a writeBuffer moves out of its initial state: the move is a vkCmdPipelineBarrier2.
+        nvrhi::BufferDesc bufferDesc = {};
+        bufferDesc.byteSize = 16;
+        bufferDesc.initialState = nvrhi::ResourceStates::ShaderResource;
+        bufferDesc.keepInitialState = true;
+        bufferDesc.debugName = "vulkan_regression_buffer";
+        const nvrhi::BufferHandle buffer = native.createBuffer(bufferDesc);
+        REQUIRE(buffer != nullptr);
+
+        constexpr u32 SIZE = 4;
+        nvrhi::TextureDesc targetDesc = {};
+        targetDesc.width = SIZE;
+        targetDesc.height = SIZE;
+        targetDesc.format = nvrhi::Format::RGBA8_UNORM;
+        targetDesc.isRenderTarget = true;
+        targetDesc.initialState = nvrhi::ResourceStates::RenderTarget;
+        targetDesc.keepInitialState = true;
+        targetDesc.debugName = "vulkan_regression_target";
+        const nvrhi::TextureHandle target = native.createTexture(targetDesc);
+        REQUIRE(target != nullptr);
+        nvrhi::FramebufferDesc framebufferDesc = {};
+        framebufferDesc.addColorAttachment(target);
+        const nvrhi::FramebufferHandle framebuffer = native.createFramebuffer(framebufferDesc);
+        REQUIRE(framebuffer != nullptr);
+        nvrhi::TextureDesc stagingDesc = targetDesc;
+        stagingDesc.isRenderTarget = false;
+        stagingDesc.initialState = nvrhi::ResourceStates::Unknown;
+        stagingDesc.keepInitialState = false;
+        stagingDesc.debugName = "vulkan_regression_read_back";
+        const nvrhi::StagingTextureHandle staging = native.createStagingTexture(
+          stagingDesc,
+          nvrhi::CpuAccessMode::Read
+        );
+        REQUIRE(staging != nullptr);
+
+        // The fullscreen triangle's pixel shader writes its push-constant colour (register b1, 16 bytes).
+        constexpr u32 COLOUR_BYTES = 4 * sizeof(f32);
+        nvrhi::BindingLayoutDesc layoutDesc = {};
+        layoutDesc.visibility = nvrhi::ShaderType::All;
+        layoutDesc.registerSpace = 0;
+        layoutDesc.registerSpaceIsDescriptorSet = true;
+        layoutDesc.addItem(nvrhi::BindingLayoutItem::PushConstants(1, COLOUR_BYTES));
+        const nvrhi::BindingLayoutHandle layout = native.createBindingLayout(layoutDesc);
+        REQUIRE(layout != nullptr);
+        nvrhi::BindingSetDesc setDesc = {};
+        setDesc.addItem(nvrhi::BindingSetItem::PushConstants(1, COLOUR_BYTES));
+        const nvrhi::BindingSetHandle bindings = native.createBindingSet(setDesc, layout);
+        REQUIRE(bindings != nullptr);
+        nvrhi::GraphicsPipelineDesc pipelineDesc = {};
+        pipelineDesc.VS = vertex;
+        pipelineDesc.PS = pixel;
+        pipelineDesc.primType = nvrhi::PrimitiveType::TriangleList;
+        pipelineDesc.renderState.rasterState.setCullNone();
+        pipelineDesc.renderState.depthStencilState.setDepthTestEnable(false).setDepthWriteEnable(false);
+        pipelineDesc.bindingLayouts.push_back(layout);
+        const nvrhi::GraphicsPipelineHandle pipeline = native.createGraphicsPipeline(
+          pipelineDesc,
+          framebuffer->getFramebufferInfo()
+        );
+        REQUIRE(pipeline != nullptr);
+
+        const nvrhi::CommandListHandle commands = native.createCommandList();
+        REQUIRE(commands != nullptr);
+        const std::array<u32, 4> words = {1u, 2u, 3u, 4u};
+        const std::array<f32, 4> green = {0.0f, 1.0f, 0.0f, 1.0f};
+        commands->open();
+        commands->writeBuffer(buffer, words.data(), sizeof(words));
+        commands->clearTextureFloat(target, nvrhi::AllSubresources, nvrhi::Color(1.0f, 0.0f, 0.0f, 1.0f));
+        nvrhi::GraphicsState state = {};
+        state.pipeline = pipeline;
+        state.framebuffer = framebuffer;
+        state.bindings.push_back(bindings);
+        state.viewport.addViewportAndScissorRect(nvrhi::Viewport(static_cast<f32>(SIZE), static_cast<f32>(SIZE)));
+        commands->setGraphicsState(state);   // vkCmdBeginRendering
+        commands->setPushConstants(green.data(), sizeof(green));
+        commands->draw(nvrhi::DrawArguments().setVertexCount(3));
+        // The copy's barrier ends the render pass first: vkCmdEndRendering.
+        commands->copyTexture(staging, nvrhi::TextureSlice(), target, nvrhi::TextureSlice());
+        commands->close();
+        native.executeCommandList(commands);
+        created->wait_idle();
+        CHECK_FALSE(created->is_lost());
+
+        usize rowPitch = 0;
+        const void *mapped = native.mapStagingTexture(
+          staging,
+          nvrhi::TextureSlice(),
+          nvrhi::CpuAccessMode::Read,
+          &rowPitch
+        );
+        REQUIRE(mapped != nullptr);
+        u32 greenPixels = 0;
+        for (u32 y = 0; y < SIZE; ++y) {
+            for (u32 x = 0; x < SIZE; ++x) {
+                std::array<u8, 4> texel = {};
+                std::memcpy(
+                  texel.data(),
+                  static_cast<const std::byte *>(mapped) + static_cast<usize>(y) * rowPitch + x * texel.size(),
+                  texel.size()
+                );
+                if (texel == std::array<u8, 4>{0u, 255u, 0u, 255u}) {
+                    ++greenPixels;
+                }
+            }
+        }
+        native.unmapStagingTexture(staging);
+        CHECK(greenPixels == SIZE * SIZE);
+    }
+#endif
 }

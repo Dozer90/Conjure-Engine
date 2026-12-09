@@ -151,7 +151,7 @@ core::result<void> vulkan_swapchain::initialise(const native_window &window) {
     if (!mBackend.swapchain_supported()) {
         return core::make_error(
           rhi_error::SWAPCHAIN_CREATION_FAILED,
-          "the Vulkan device lacks {}",
+          "the Vulkan device was created without a window, so it has no {}; create it with the window it presents to",
           VK_KHR_SWAPCHAIN_EXTENSION_NAME
         );
     }
