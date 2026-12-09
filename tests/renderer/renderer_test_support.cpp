@@ -70,9 +70,30 @@ namespace {
         return available;
     }
 
+    /// <summary>
+    /// Tries the CPU Vulkan device once per process (the same probe tests/rhi installs); false at once where the
+    /// Vulkan backend is not compiled.
+    /// </summary>
+    bool software_vulkan_available() noexcept {
+        static const bool available = []() noexcept {
+            if (!rhi::is_backend_compiled(rhi::graphics_backend::VULKAN)) {
+                return false;
+            }
+            // The probe may run outside any log_capture; keep the console quiet while it works.
+            const bool consoleWasEnabled = core::log::console_enabled();
+            core::log::set_console_enabled(false);
+            const core::result<std::unique_ptr<rhi::device>> probe =
+              rhi::device::create(software_vulkan_device_desc());
+            core::log::set_console_enabled(consoleWasEnabled);
+            return probe.has_value();
+        }();
+        return available;
+    }
+
     struct probe_installer {
         probe_installer() {
             set_precondition_probe(precondition::SOFTWARE_GPU_ADAPTER, &software_gpu_available);
+            set_precondition_probe(precondition::SOFTWARE_VULKAN_ADAPTER, &software_vulkan_available);
         }
     };
 
@@ -121,6 +142,14 @@ rhi::device_desc conjure::testing::renderer_support::software_device_desc() {
     rhi::device_desc desc = {};
     desc.backend = rhi::graphics_backend::D3D12;
     desc.preferSoftwareAdapter = true;
+    return desc;
+}
+
+rhi::device_desc conjure::testing::renderer_support::software_vulkan_device_desc(bool enableDebugLayer) {
+    rhi::device_desc desc = {};
+    desc.backend = rhi::graphics_backend::VULKAN;
+    desc.preferSoftwareAdapter = true;
+    desc.enableDebugLayer = enableDebugLayer;
     return desc;
 }
 
@@ -202,6 +231,10 @@ headless_renderer conjure::testing::renderer_support::make_headless_renderer(
 
 headless_renderer conjure::testing::renderer_support::make_raw_headless_renderer(core::jobs::job_system *jobs) {
     return renderer_on(make_raw_device(), jobs);
+}
+
+headless_renderer conjure::testing::renderer_support::make_software_vulkan_renderer() {
+    return renderer_on(device_from(software_vulkan_device_desc(true)), nullptr);
 }
 
 renderer::render_target_id conjure::testing::renderer_support::make_target(

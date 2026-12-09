@@ -28,6 +28,8 @@
 //   headless_renderer fixture = make_headless_renderer();          // validated null device, real shader index
 //   CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);       // [gpu] cases, WARP through software_device_desc()
 //   headless_renderer gpu = make_headless_renderer(true);           // the WARP device
+//   CONJURE_TEST_REQUIRE(precondition::SOFTWARE_VULKAN_ADAPTER);    // [gpu] cases on the CPU Vulkan driver
+//   headless_renderer vulkan = make_software_vulkan_renderer();     // lavapipe, under the validation layer
 //   headless_renderer gate = make_raw_headless_renderer();          // allocation gates: no validation layer
 //   const render_target_id target = make_target(*fixture, math::uvec2(64, 64), false);   // a target without depth
 //   open_written_shaders(device, directory, stages);                // a hand-written index: missing shaders
@@ -40,9 +42,10 @@
 // case holding a log_capture (sweep-2026-11-12 F171). The allocation gates use the raw device instead:
 // they measure the renderer, not the validation layer's own bookkeeping.
 //
-// renderer_test_support.cpp installs the SOFTWARE_GPU_ADAPTER probe (08_testing.md 3.2) from a
-// static initialiser, the same way tests/rhi does, so the [gpu] cases skip cleanly where no software
-// adapter exists.
+// renderer_test_support.cpp installs the SOFTWARE_GPU_ADAPTER and SOFTWARE_VULKAN_ADAPTER probes (08_testing.md
+// 3.2) from a static initialiser, the same way tests/rhi does, so the [gpu] cases skip cleanly where no software
+// adapter exists: SOFTWARE_GPU_ADAPTER is the WARP D3D12 device (Windows), SOFTWARE_VULKAN_ADAPTER the CPU Vulkan
+// driver the loader finds (lavapipe on the Linux CI machines; usually none on Windows).
 
 namespace conjure::testing::renderer_support {
 
@@ -70,6 +73,13 @@ namespace conjure::testing::renderer_support {
     /// Description of the software (WARP) D3D12 device the [gpu] cases use.
     /// </summary>
     [[nodiscard]] rhi::device_desc software_device_desc();
+
+    /// <summary>
+    /// Description of the CPU Vulkan device (lavapipe, or whichever CPU driver the loader finds) the Vulkan [gpu]
+    /// cases use, optionally under the Khronos validation layer, whose errors the device logs as ERROR (where the
+    /// layer is not installed the device logs a warning and runs without it).
+    /// </summary>
+    [[nodiscard]] rhi::device_desc software_vulkan_device_desc(bool enableDebugLayer = false);
 
     /// <summary>
     /// Creates a null device under NVRHI's validation layer, or the WARP device when 'software' is set,
@@ -158,6 +168,12 @@ namespace conjure::testing::renderer_support {
     /// A headless renderer on make_raw_device() or fails the case; for the allocation gates only.
     /// </summary>
     [[nodiscard]] headless_renderer make_raw_headless_renderer(core::jobs::job_system *jobs = nullptr);
+
+    /// <summary>
+    /// A headless renderer on the CPU Vulkan device under the validation layer (software_vulkan_device_desc(true))
+    /// or fails the case; call it after CONJURE_TEST_REQUIRE(precondition::SOFTWARE_VULKAN_ADAPTER).
+    /// </summary>
+    [[nodiscard]] headless_renderer make_software_vulkan_renderer();
 
     /// <summary>
     /// Creates an off-screen target of 'size' on 'instance' or fails the case. 'withDepth' keeps the scene

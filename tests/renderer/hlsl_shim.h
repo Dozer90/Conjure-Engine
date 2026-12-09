@@ -116,8 +116,9 @@ namespace conjure::testing::hlsl {
     };
 
     /// <summary>
-    /// Four rows as HLSL indexes them (m[row][column]). A shader compiled with -Zpr reads a matrix's memory row by
-    /// row, so row i is the i-th four floats in memory: for a glm matrix, its column i.
+    /// Four rows as HLSL indexes them (m[row][column]). The engine's shaders read a matrix's memory row by row
+    /// (common.hlsli's pack_matrix pragma, -Zpr for dxc), so row i is the i-th four floats in memory: for a glm
+    /// matrix, its column i.
     /// </summary>
     struct float4x4 {
         float4 rows[4] = {};

@@ -8,12 +8,28 @@
 #ifndef CONJURE_COMMON_HLSLI
 #define CONJURE_COMMON_HLSLI
 
-// Push constants are declared as `CONJURE_PUSH_CONSTANTS cbuffer draw_constants : register(b1, space0)`:
-// a plain constant buffer on D3D12 (root constants through NVRHI), a push-constant block on Vulkan.
+// Every matrix in a constant or structured buffer is read row by row: HLSL row i is the i-th four floats of
+// the memory, so the column-major glm matrices the CPU uploads arrive transposed and transform as
+// mul(vector, matrix) (gpu_types.hlsli). The pragma states it in the source because only dxc has a
+// command-line switch for it (-Zpr, which the DXIL build also passes); glslang has none and would otherwise
+// read every matrix with HLSL's column-major default, the transpose of what D3D12 sees. It must come before
+// the first matrix declaration, which is why every shader reaches its matrices through this header. Every shader
+// build defines CONJURE_D3D12 or CONJURE_VULKAN (conjure_add_shaders); the native C++ build of the reference tests
+// (tests/renderer/hlsl_shim.h, through gtao.hlsli) defines neither, holds no matrix and would warn about an unknown
+// pragma.
+#if defined(CONJURE_D3D12) || defined(CONJURE_VULKAN)
+    #pragma pack_matrix(row_major)
+#endif
+
+// Push constants are declared as `CONJURE_PUSH_CONSTANTS(draw_constants, b1) { ... };`: a constant buffer in
+// register <slot> of space 0 on D3D12 (root constants through NVRHI), a push-constant block on Vulkan. The
+// Vulkan block carries no register: a push-constant block has no descriptor binding, and glslang's
+// --hlsl-iomap would decorate it with one (Binding <slot>), which SPIR-V for Vulkan does not allow on a
+// push-constant variable (VUID-StandaloneSpirv-DescriptorSet-06491).
 #if defined(CONJURE_VULKAN)
-    #define CONJURE_PUSH_CONSTANTS [[vk::push_constant]]
+    #define CONJURE_PUSH_CONSTANTS(name, slot) [[vk::push_constant]] cbuffer name
 #else
-    #define CONJURE_PUSH_CONSTANTS
+    #define CONJURE_PUSH_CONSTANTS(name, slot) cbuffer name : register(slot, space0)
 #endif
 
 // NVRHI's Vulkan backend flips Y through a negative viewport height, so clip-space code is shared.

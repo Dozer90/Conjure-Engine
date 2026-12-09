@@ -17,7 +17,7 @@
 #define CONJURE_IMGUI_CONSTANTS_SIZE 32
 #define CONJURE_IMGUI_FLAG_ENCODE_SRGB 1
 
-CONJURE_PUSH_CONSTANTS cbuffer imgui_constants : register(b1, space0) {
+CONJURE_PUSH_CONSTANTS(imgui_constants, b1) {
     float2 gDisplayPosition;
     float2 gDisplaySize;
     uint gImGuiFlags;

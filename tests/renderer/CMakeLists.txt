@@ -4,10 +4,11 @@
 # pipeline and resource caches, the warning latches, the display encoding, the null-device frame and the
 # failure paths), the GTAO estimator and the shadow lookups compiled natively (test_gtao_reference.cpp,
 # test_shadow_lookup_reference.cpp). Everything runs on the null device; the [gpu] cases create a WARP D3D12
-# device and skip (exit 77) when precondition::SOFTWARE_GPU_ADAPTER does not hold. The shader index
-# conjure_shaders produces is read through CONJURE_TEST_SHADER_DIR; the HLSL sources (gpu_types.hlsli, imgui.hlsl,
-# tonemap.hlsli, colour.hlsli, gtao.hlsli, shadow_lookup.hlsli) through CONJURE_TEST_SHADER_SOURCE_DIR,
-# CONJURE_TEST_TONEMAP_HLSLI, CONJURE_TEST_COLOUR_HLSLI, CONJURE_TEST_GTAO_HLSLI and
+# device and skip (exit 77) when precondition::SOFTWARE_GPU_ADAPTER does not hold, and the [gpu] cases of the
+# Vulkan shaders create the CPU Vulkan device (lavapipe) and skip when precondition::SOFTWARE_VULKAN_ADAPTER does
+# not. The shader index conjure_shaders produces is read through CONJURE_TEST_SHADER_DIR; the HLSL sources
+# (gpu_types.hlsli, imgui.hlsl, tonemap.hlsli, colour.hlsli, gtao.hlsli, shadow_lookup.hlsli) through
+# CONJURE_TEST_SHADER_SOURCE_DIR, CONJURE_TEST_TONEMAP_HLSLI, CONJURE_TEST_COLOUR_HLSLI, CONJURE_TEST_GTAO_HLSLI and
 # CONJURE_TEST_SHADOW_LOOKUP_HLSLI. Private renderer headers (engine/src/renderer) are reachable because the topic
 # tests exercise the internals directly.
 

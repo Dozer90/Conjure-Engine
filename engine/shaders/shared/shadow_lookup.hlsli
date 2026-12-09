@@ -10,8 +10,8 @@
 // The includer defines, before including this file,
 //     float4x4 shadow_tile_clip_from_world(uint tileIndex)
 // returning the reverse-Z clip-from-world matrix of a shadow tile (gpu_shadow_tile::clipFromWorld). The matrices are
-// glm's memory read transposed (-Zpr, gpu_types.hlsli): a position transforms as mul(float4(p, 1), m), and the glm
-// row r is float4(m[0][r], m[1][r], m[2][r], m[3][r]).
+// glm's memory read transposed (row by row, common.hlsli and gpu_types.hlsli): a position transforms as
+// mul(float4(p, 1), m), and the glm row r is float4(m[0][r], m[1][r], m[2][r], m[3][r]).
 //
 // A point light's six tiles are consecutive in the face order +X, -X, +Y, -Y, +Z, -Z (renderer
 // shadows/local_light_projection.h CUBE_FACE_FORWARD), each a 90 degree perspective whose frustum is exactly the

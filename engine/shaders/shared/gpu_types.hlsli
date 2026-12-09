@@ -2,8 +2,9 @@
 // mirrors each struct and static_asserts its size; tests/renderer/test_gpu_types.cpp reads the #defines
 // below and compares them with the C++ constants, so the two files must change together.
 //
-// Matrices come from glm untouched (column-major memory). The shaders are compiled with -Zpr, which
-// makes HLSL read that memory as the transposed matrix, so every transform here is written as
+// Matrices come from glm untouched (column-major memory). Every shader reads a buffer matrix row by row
+// (common.hlsli's pack_matrix pragma, which the DXIL build's -Zpr repeats), so HLSL sees that memory as the
+// transposed matrix on D3D12 and Vulkan alike, and every transform here is written as
 // mul(vector, matrix): v * glm^T equals glm * v. Instance matrices are stored as explicit rows and
 // reconstructed with dot products so no convention is involved there.
 
@@ -111,7 +112,7 @@ cbuffer view_constants : register(b0, space0) {
     gpu_view_constants gView;
 };
 
-CONJURE_PUSH_CONSTANTS cbuffer draw_constants : register(b1, space0) {
+CONJURE_PUSH_CONSTANTS(draw_constants, b1) {
     uint gDrawFirstInstance;
     uint gDrawFlags;
     float gDrawParam0;

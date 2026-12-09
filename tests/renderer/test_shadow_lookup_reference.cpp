@@ -182,7 +182,7 @@ shader::float4x4 conjure::testing::hlsl::shadow_tile_clip_from_world(uint tileIn
     const math::mat4 &matrix = sActiveTiles->tile(tileIndex);
     float4x4 result = {};
     for (int row = 0; row < 4; ++row) {
-        // -Zpr: HLSL row i is the i-th four floats of the glm memory, glm's column i.
+        // Row-major layout (common.hlsli): HLSL row i is the i-th four floats of the glm memory, glm's column i.
         const math::vec4 &column = matrix[row];
         result.rows[row] = float4(column.x, column.y, column.z, column.w);
     }

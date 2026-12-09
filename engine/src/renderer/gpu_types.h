@@ -12,7 +12,8 @@
 // C++ mirrors of engine/shaders/shared/gpu_types.hlsli (docs/design/02_renderer.md 2.5). Every struct
 // is static_asserted against the byte size the HLSL header #defines, and tests/renderer/test_gpu_types.cpp
 // re-reads the HLSL defines to prove both files agree. Matrices are glm column-major and uploaded
-// verbatim; the shaders use mul(vector, matrix) under -Zpr (see the HLSL header).
+// verbatim; the shaders read them row by row (common.hlsli's pack_matrix pragma, -Zpr for dxc) and use
+// mul(vector, matrix) (see the HLSL header).
 
 namespace conjure::renderer::gpu {
 

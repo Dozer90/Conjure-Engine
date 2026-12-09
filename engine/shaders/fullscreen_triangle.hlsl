@@ -5,7 +5,7 @@
 
 #include "common.hlsli"
 
-CONJURE_PUSH_CONSTANTS cbuffer draw_constants : register(b1, space0) {
+CONJURE_PUSH_CONSTANTS(draw_constants, b1) {
     float4 gColour;
 };
 

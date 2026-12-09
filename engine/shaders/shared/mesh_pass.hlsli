@@ -8,11 +8,19 @@
 
 #include "gpu_types.hlsli"
 
+// The texture slots of the two shadow maps are named once because forward_pbr.hlsl declares a second view of each
+// on the same binding for the glslang build (its shadow_cascade_depth / shadow_atlas_depth); moving a map moves
+// that alias with it. CONJURE_REGISTER pastes a register letter onto a slot number given through a macro.
+#define CONJURE_SHADOW_CASCADES_SLOT 3
+#define CONJURE_SHADOW_ATLAS_SLOT 4
+#define CONJURE_REGISTER(kind, slot) CONJURE_REGISTER_PASTE(kind, slot)
+#define CONJURE_REGISTER_PASTE(kind, slot) kind##slot
+
 StructuredBuffer<gpu_instance> gInstances : register(t0, space0);
 StructuredBuffer<gpu_light> gLights : register(t1, space0);
 StructuredBuffer<gpu_shadow_tile> gShadowTiles : register(t2, space0);
-Texture2DArray<float> gShadowCascades : register(t3, space0);
-Texture2D<float> gShadowAtlas : register(t4, space0);
+Texture2DArray<float> gShadowCascades : register(CONJURE_REGISTER(t, CONJURE_SHADOW_CASCADES_SLOT), space0);
+Texture2D<float> gShadowAtlas : register(CONJURE_REGISTER(t, CONJURE_SHADOW_ATLAS_SLOT), space0);
 StructuredBuffer<uint> gTileLists : register(t5, space0);
 Texture2D<float> gAmbientOcclusion : register(t6, space0);
 TextureCube gPrefiltered : register(t7, space0);

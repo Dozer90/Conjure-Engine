@@ -38,7 +38,7 @@ namespace conjure::testing {
         REAL_WINDOW,            // CONJURE_TEST_WINDOW=1 set by a developer; never in CI
         AUDIO_DEVICE,           // the miniaudio backend lists a playback device; probe installed by the audio tests
         SOFTWARE_VULKAN_ADAPTER, // rhi can create a VULKAN device with preferSoftwareAdapter (a CPU driver such as
-                                 // lavapipe); probe installed by the rhi test executable
+                                 // lavapipe); probe installed by the rhi, renderer and editor test executables
         COUNT
     };
 

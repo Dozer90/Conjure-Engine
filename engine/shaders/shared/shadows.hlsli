@@ -18,7 +18,15 @@
 // edge, the half-texel inset inside an atlas tile) is shadow_lookup.hlsli. The includer defines, before including
 // this file,
 //     gpu_shadow_tile shadow_tile_at(uint tileIndex)
-// returning a shadow tile record (forward_pbr.hlsl reads gShadowTiles).
+// returning a shadow tile record (forward_pbr.hlsl reads gShadowTiles), and the four reads of the shadow maps:
+//     float shadow_cascade_compare(float3 location, float depth)   comparison tap of the cascade array
+//     float shadow_cascade_depth(float3 location)                  stored depth of the cascade array, point sampled
+//     float shadow_atlas_compare(float2 location, float depth)     comparison tap of the local-light atlas
+//     float shadow_atlas_depth(float2 location)                    stored depth of the atlas, point sampled
+// The maps and their samplers are reached through these hooks rather than passed in as parameters: glslang
+// stores a texture or sampler parameter into a function-local variable, which Vulkan SPIR-V does not allow
+// (VUID-StandaloneSpirv-OpTypeImage-06924) and which only the SPIR-V optimizer's legalisation, absent from the
+// fetched glslang, would remove.
 
 #ifndef CONJURE_SHADOWS_HLSLI
 #define CONJURE_SHADOWS_HLSLI
@@ -46,12 +54,12 @@ static const float2 CONJURE_POISSON_DISK[16] = {
 #define CONJURE_PCSS_BLOCKER_EPSILON 1e-4
 
 // One comparison tap as a lit factor (1 = lit): the Less comparison answers 1 when shadowed.
-float shadow_tap_array(Texture2DArray<float> cascades, SamplerComparisonState comparison, float3 location, float depth) {
-    return 1.0 - cascades.SampleCmpLevelZero(comparison, location, depth);
+float shadow_tap_array(float3 location, float depth) {
+    return 1.0 - shadow_cascade_compare(location, depth);
 }
 
-float shadow_tap(Texture2D<float> atlas, SamplerComparisonState comparison, float2 location, float depth) {
-    return 1.0 - atlas.SampleCmpLevelZero(comparison, location, depth);
+float shadow_tap(float2 location, float depth) {
+    return 1.0 - shadow_atlas_compare(location, depth);
 }
 
 float2 rotate_tap(float2 tap, float angle) {
@@ -68,8 +76,8 @@ float3 shadow_project(float4x4 clipFromWorld, float3 worldPosition, float3 world
 }
 
 // World extent of an orthographic light volume along its depth axis: the z row of the reverse-Z
-// clip matrix scales by 1 / (far - near). HLSL reads the glm memory transposed (-Zpr), so the glm
-// row is the column [i][2].
+// clip matrix scales by 1 / (far - near). HLSL reads the glm memory transposed (row by row, common.hlsli), so
+// the glm row is the column [i][2].
 float orthographic_depth_range(float4x4 clipFromWorld) {
     return 1.0 / max(length(float3(clipFromWorld[0][2], clipFromWorld[1][2], clipFromWorld[2][2])), 1e-6);
 }
@@ -78,9 +86,6 @@ float orthographic_depth_range(float4x4 clipFromWorld) {
 // texelWorld is the world size of one cascade texel, depthRangeWorld the volume's depth extent and
 // sourceRadius the sun's angular radius (PCSS only).
 float sample_cascade_filtered(
-  Texture2DArray<float> cascades,
-  SamplerComparisonState comparison,
-  SamplerState pointSampler,
   float cascade,
   float3 lightSpace,
   float2 pixel,
@@ -92,7 +97,7 @@ float sample_cascade_filtered(
   uint filterMode
 ) {
     if (filterMode == CONJURE_SHADOW_FILTER_HARD) {
-        return shadow_tap_array(cascades, comparison, float3(lightSpace.xy, cascade), lightSpace.z);
+        return shadow_tap_array(float3(lightSpace.xy, cascade), lightSpace.z);
     }
     float angle = interleaved_gradient_noise(pixel) * 2.0 * CONJURE_PI;
     float radiusTexels = pcfRadiusTexels;
@@ -106,7 +111,7 @@ float sample_cascade_filtered(
         [unroll]
         for (int search = 0; search < 16; ++search) {
             float2 offset = rotate_tap(CONJURE_POISSON_DISK[search], angle) * searchTexels * texelSize;
-            float stored = cascades.SampleLevel(pointSampler, float3(lightSpace.xy + offset, cascade), 0.0);
+            float stored = shadow_cascade_depth(float3(lightSpace.xy + offset, cascade));
             if (stored > lightSpace.z + CONJURE_PCSS_BLOCKER_EPSILON) {
                 blockerSum += stored;
                 blockerCount += 1.0;
@@ -124,7 +129,7 @@ float sample_cascade_filtered(
     [unroll]
     for (int tap = 0; tap < 16; ++tap) {
         float2 offset = rotate_tap(CONJURE_POISSON_DISK[tap], angle) * radius;
-        sum += shadow_tap_array(cascades, comparison, float3(lightSpace.xy + offset, cascade), lightSpace.z);
+        sum += shadow_tap_array(float3(lightSpace.xy + offset, cascade), lightSpace.z);
     }
     return sum / 16.0;
 }
@@ -144,9 +149,6 @@ float2 local_tap_atlas_uv(shadow_lookup tap, shadow_receiver centre, gpu_shadow_
 // distance from the light; a point light's six faces share them. A spot's taps stay on its tile
 // (cube false); a point light's taps past a face's edge read the neighbouring face (local_shadow_tap).
 float sample_local_filtered(
-  Texture2D<float> atlas,
-  SamplerComparisonState comparison,
-  SamplerState pointSampler,
   bool cube,
   uint firstTile,
   float3 lightPosition,
@@ -160,7 +162,7 @@ float sample_local_filtered(
     float texelSize = centreTile.params.x;
     float2 tileTexel = float2(texelSize, texelSize);
     if (filterMode == CONJURE_SHADOW_FILTER_HARD) {
-        return shadow_tap(atlas, comparison, atlas_uv(centreTile.atlasRect, centre.uv, texelSize), centre.depth);
+        return shadow_tap(atlas_uv(centreTile.atlasRect, centre.uv, texelSize), centre.depth);
     }
 
     float angle = interleaved_gradient_noise(pixel) * 2.0 * CONJURE_PI;
@@ -179,7 +181,7 @@ float sample_local_filtered(
         for (int search = 0; search < 16; ++search) {
             float2 offset = rotate_tap(CONJURE_POISSON_DISK[search], angle) * searchTexels * tileTexel;
             shadow_lookup searchTap = local_shadow_tap(cube, firstTile, lightPosition, centre, offset);
-            float stored = atlas.SampleLevel(pointSampler, local_tap_atlas_uv(searchTap, centre, centreTile), 0.0);
+            float stored = shadow_atlas_depth(local_tap_atlas_uv(searchTap, centre, centreTile));
             if (stored > searchTap.depth + CONJURE_PCSS_BLOCKER_EPSILON) {
                 blockerSum += local_shadow_blocker_depth(stored, searchTap, centre, nearPlane, farPlane);
                 blockerCount += 1.0;
@@ -199,7 +201,7 @@ float sample_local_filtered(
     for (int tap = 0; tap < 16; ++tap) {
         float2 offset = rotate_tap(CONJURE_POISSON_DISK[tap], angle) * radiusTexels * tileTexel;
         shadow_lookup filterTap = local_shadow_tap(cube, firstTile, lightPosition, centre, offset);
-        sum += shadow_tap(atlas, comparison, local_tap_atlas_uv(filterTap, centre, centreTile), filterTap.depth);
+        sum += shadow_tap(local_tap_atlas_uv(filterTap, centre, centreTile), filterTap.depth);
     }
     return sum / 16.0;
 }

@@ -10,10 +10,45 @@
 #include "mesh_pass.hlsli"
 #include "brdf.hlsli"
 
-// The shadow tile records shadows.hlsli reads.
+// The shadow tile records and the shadow-map reads shadows.hlsli calls.
 gpu_shadow_tile shadow_tile_at(uint tileIndex) {
     return gShadowTiles[tileIndex];
 }
+
+float shadow_cascade_compare(float3 location, float depth) {
+    return gShadowCascades.SampleCmpLevelZero(gShadowSampler, location, depth);
+}
+
+float shadow_atlas_compare(float2 location, float depth) {
+    return gShadowAtlas.SampleCmpLevelZero(gShadowSampler, location, depth);
+}
+
+// The PCSS blocker search reads the stored depths plainly besides the comparison taps. glslang turns one texture read
+// both ways into two declarations of its binding and asks for the legalisation pass the fetched glslang lacks, so its
+// build (CONJURE_GLSLANG, defined only on glslang's command line in conjure_add_shaders) has the plain reads name a
+// second declaration of the same binding themselves (descriptor aliasing, which Vulkan allows): the binding of a
+// texture register in set 0 is its slot under the texture shift of 0 (conjure_add_shaders), and the slots come from
+// mesh_pass.hlsli. D3D12 and dxc -spirv, which legalises on its own, read the one texture both ways.
+#if defined(CONJURE_GLSLANG)
+[[vk::binding(CONJURE_SHADOW_CASCADES_SLOT, 0)]] Texture2DArray<float> gShadowCascadeDepths;
+[[vk::binding(CONJURE_SHADOW_ATLAS_SLOT, 0)]] Texture2D<float> gShadowAtlasDepths;
+
+float shadow_cascade_depth(float3 location) {
+    return gShadowCascadeDepths.SampleLevel(gPointClampSampler, location, 0.0);
+}
+
+float shadow_atlas_depth(float2 location) {
+    return gShadowAtlasDepths.SampleLevel(gPointClampSampler, location, 0.0);
+}
+#else
+float shadow_cascade_depth(float3 location) {
+    return gShadowCascades.SampleLevel(gPointClampSampler, location, 0.0);
+}
+
+float shadow_atlas_depth(float2 location) {
+    return gShadowAtlas.SampleLevel(gPointClampSampler, location, 0.0);
+}
+#endif
 
 #include "shadows.hlsli"
 
@@ -94,16 +129,16 @@ float directional_shadow(float3 worldPosition, float3 normal, float viewDepth, f
         return 1.0;
     }
     float sourceRadius = gView.shadowParams2.x;
-    float shadow = sample_cascade_filtered(gShadowCascades, gShadowSampler, gPointClampSampler, float(cascade), lightSpace, pixel,
-      texelSize, texelWorld, orthographic_depth_range(clipFromWorld), sourceRadius, gView.shadowParams.y, filterMode);
+    float shadow = sample_cascade_filtered(float(cascade), lightSpace, pixel, texelSize, texelWorld,
+      orthographic_depth_range(clipFromWorld), sourceRadius, gView.shadowParams.y, filterMode);
     uint cascadeCount = max(gView.flags.y, 1);
     if (blend > 0.0 && cascade + 1 < cascadeCount) {
         float4x4 nextClip = gView.cascadeClipFromWorld[cascade + 1];
         float nextTexelWorld = 2.0 / max(length(float3(nextClip[0][0], nextClip[1][0], nextClip[2][0])), 1e-5) * texelSize;
         float3 nextSpace = shadow_project(nextClip, worldPosition, normal, nextTexelWorld, gView.shadowParams.z);
         if (inside_unit_square(nextSpace.xy)) {
-            float next = sample_cascade_filtered(gShadowCascades, gShadowSampler, gPointClampSampler, float(cascade + 1), nextSpace,
-              pixel, texelSize, nextTexelWorld, orthographic_depth_range(nextClip), sourceRadius, gView.shadowParams.y, filterMode);
+            float next = sample_cascade_filtered(float(cascade + 1), nextSpace, pixel, texelSize, nextTexelWorld,
+              orthographic_depth_range(nextClip), sourceRadius, gView.shadowParams.y, filterMode);
             shadow = lerp(shadow, next, blend);
         }
     }
@@ -137,9 +172,6 @@ float local_shadow(float3 worldPosition, float3 normal, float2 pixel, gpu_light 
     // The tile's projection reaches the light's range (local_light_projection.cpp local_light_clip_from_world).
     float farPlane = max(light.positionRange.w, 2.0 * CONJURE_LOCAL_SHADOW_NEAR_PLANE);
     return sample_local_filtered(
-      gShadowAtlas,
-      gShadowSampler,
-      gPointClampSampler,
       cube,
       firstTile,
       lightPosition,

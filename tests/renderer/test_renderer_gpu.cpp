@@ -39,8 +39,9 @@
 #include <vector>
 
 // [gpu] cases (docs/design/02_renderer.md 10): the frame on the WARP D3D12 device with analytic
-// expectations read back from an off-screen target. Skipped (exit 77) where no software adapter
-// exists. Most cases disable post-processing, or set a manual exposure without bloom or a tonemap curve, so
+// expectations read back from an off-screen target; the cases that name the software Vulkan adapter draw on the CPU
+// Vulkan driver (lavapipe) under the validation layer instead. Skipped (exit 77) where that software adapter does not
+// exist. Most cases disable post-processing, or set a manual exposure without bloom or a tonemap curve, so
 // the read-back is the linear shading (times that exposure) encoded as sRGB; the ambient-occlusion debug view
 // reads back the AO term the same way. The anti-aliasing cases compare a frame with MSAA or FXAA against the same
 // frame without, over unlit shapes whose edges cross the pixel grid at a slant; the shading anti-aliasing cases
@@ -734,6 +735,20 @@ namespace {
         // clip_from_world_of's aspect is the square target's.
         result.clipFromWorld = clip_from_world_of(view);
         return result;
+    }
+
+    /// <summary>
+    /// Says so with MESSAGE when the software Vulkan device of a case runs without the Khronos validation layer, or
+    /// without the debug-utils route its messages take to the log: the device then logged one of its two warnings
+    /// into 'logs', and the case's check that no ERROR was logged shows nothing about SPIR-V the layer would refuse.
+    /// The image checks of the case and the SPIR-V scans of test_shader_asset.cpp still stand.
+    /// </summary>
+    void note_missing_validation(const log_capture &logs) {
+        if (logs.contains(core::log_level::WARN, "VK_LAYER_KHRONOS_validation is not installed") ||
+            logs.contains(core::log_level::WARN, "API messages will not be routed")) {
+            MESSAGE("the Vulkan validation layer does not report on this machine: the no-ERROR check of this case "
+                    "exercises nothing, only its image checks do");
+        }
     }
 }
 
@@ -3126,6 +3141,136 @@ TEST_SUITE("renderer/gpu") {
             }
             CAPTURE(differentPixels);
             CHECK(differentPixels == 0);   // about 80 on WARP with either pass interpolating at the pixel centre
+        }
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    // Code sweep W5-VULKAN-MESHES: every perspective frame on lavapipe was black. glslang, unlike dxc, has no -Zpr, so
+    // the SPIR-V read every matrix of a buffer transposed and threw each projected vertex out of the clip volume; only
+    // orthographic frames without translation survived. The two cases below fail without common.hlsli's row-major
+    // pragma (and, under the validation layer, without its register-free push-constant block and shadows.hlsli's
+    // hook reads, whose SPIR-V the layer refuses).
+    TEST_CASE("regression - code sweep W5-VULKAN-MESHES [gpu] two lit spheres in perspective on the software Vulkan "
+              "adapter show in their own colours where they project") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_VULKAN_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_software_vulkan_renderer();
+        note_missing_validation(logs);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        const mesh_asset sphereMesh = mesh_asset::uv_sphere(1.0f, 32, 64);
+        const gpu_mesh_id sphere = fixture->upload_mesh(test_asset_id(1), sphereMesh);
+        const gpu_material_id white = fixture->upload_material(test_asset_id(2), white_rough());
+        material_asset redAsset = white_rough();
+        redAsset.desc().baseColourFactor = math::vec4(1.0f, 0.05f, 0.05f, 1.0f);
+        const gpu_material_id red = fixture->upload_material(test_asset_id(3), redAsset);
+
+        // Two materials make two draws, so the second reads its instance through a non-zero gDrawFirstInstance in the
+        // push constants: were they lost, it would draw the first sphere again in red and leave its own place empty.
+        render_scene scene = {};
+        render_view view = look_at_view(math::vec3(0.0f, 0.0f, 6.0f), math::vec3(0.0f), target, 0.8f);
+        view.flags = view_flags::NO_POST_PROCESS;
+        scene.views.push_back(view);
+        const math::vec3 whiteCentre(-1.3f, 0.0f, 0.0f);
+        const math::vec3 redCentre(1.3f, 0.0f, 0.0f);
+        scene.meshes.push_back(instance_at(sphere, white, whiteCentre, sphereMesh.bounds()));
+        scene.meshes.push_back(instance_at(sphere, red, redCentre, sphereMesh.bounds()));
+        light sun = {};
+        sun.type = light_type::DIRECTIONAL;
+        sun.direction = math::vec3(0.0f, 0.0f, -1.0f);   // from the camera toward the spheres
+        sun.intensity = math::HALF_PI;                    // Lambert: albedo / pi * E = 0.5 facing the camera
+        scene.lights.push_back(sun);
+        scene.shadows.enabled = false;
+        scene.ssao.enabled = false;
+
+        const core::image image = render_and_read(*fixture, scene, target);
+        REQUIRE(image.width() == TARGET_SIZE.x);
+        REQUIRE(image.height() == TARGET_SIZE.y);
+        const math::mat4 clipFromWorld = clip_from_world_of(view);
+        const core::rgba8 whiteFront = pixel_at(image, clipFromWorld, whiteCentre + math::vec3(0.0f, 0.0f, 1.0f));
+        const core::rgba8 redFront = pixel_at(image, clipFromWorld, redCentre + math::vec3(0.0f, 0.0f, 1.0f));
+        const core::rgba8 between = pixel_at(image, clipFromWorld, math::vec3(0.0f));
+        const core::rgba8 corner = image.pixel(2, 2);
+        CAPTURE(static_cast<i32>(whiteFront.r));
+        CAPTURE(static_cast<i32>(redFront.r));
+        CAPTURE(static_cast<i32>(redFront.g));
+
+        // The white sphere: Lambert plus the fallback ambient (0.5 + 0.25), grey.
+        CHECK(linear_luminance(whiteFront) == doctest::Approx(0.75f).epsilon(0.25));
+        CHECK(std::abs(static_cast<i32>(whiteFront.r) - static_cast<i32>(whiteFront.b)) <= 2);
+        // The red sphere in its own place and colour.
+        CHECK(redFront.r > 150);
+        CHECK(static_cast<i32>(redFront.r) > 2 * static_cast<i32>(redFront.g));
+        CHECK(std::abs(static_cast<i32>(redFront.g) - static_cast<i32>(redFront.b)) <= 2);
+        // The gap between them and the corner show the black background.
+        const std::array<std::pair<std::string_view, core::rgba8>, 2> backgrounds = {{
+          {"between the spheres", between},
+          {"corner", corner},
+        }};
+        for (const std::pair<std::string_view, core::rgba8> &sample : backgrounds) {
+            CAPTURE(sample.first);
+            CHECK(sample.second.r == 0);
+            CHECK(sample.second.g == 0);
+            CHECK(sample.second.b == 0);
+            CHECK(sample.second.a == 255);
+        }
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("regression - code sweep W5-VULKAN-MESHES [gpu] a cube's shadow darkens the floor under the sun's "
+              "cascades and a spot's and a point light's atlas tiles on the software Vulkan adapter") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_VULKAN_ADAPTER);
+        log_capture logs = {};
+        headless_renderer fixture = make_software_vulkan_renderer();
+        note_missing_validation(logs);
+        const render_target_id target = make_target(*fixture, TARGET_SIZE);
+        const mesh_asset floorMesh = floor_mesh();
+        const mesh_asset cubeMesh = mesh_asset::unit_cube();
+        const gpu_mesh_id floor = fixture->upload_mesh(test_asset_id(1), floorMesh);
+        const gpu_mesh_id cube = fixture->upload_mesh(test_asset_id(2), cubeMesh);
+        const gpu_material_id material = fixture->upload_material(test_asset_id(3), white_rough());
+
+        render_scene scene = {};
+        render_view view = look_at_view(math::vec3(0.0f, 6.0f, 6.0f), math::vec3(0.0f), target, 0.8f);
+        view.flags = view_flags::NO_POST_PROCESS;
+        scene.views.push_back(view);
+        scene.meshes.push_back(instance_at(floor, material, math::vec3(0.0f), floorMesh.bounds()));
+        scene.meshes.push_back(instance_at(cube, material, math::vec3(0.0f, 1.5f, 0.0f), cubeMesh.bounds()));
+        scene.ssao.enabled = false;
+        scene.shadows.distance = 50.0f;
+        const math::mat4 clipFromWorld = clip_from_world_of(view);
+
+        // The sun reads the cascades through gView.cascadeClipFromWorld, the spot and the point light their atlas
+        // tiles through the matrices of the gShadowTiles structured buffer: both kinds of buffer matrix.
+        light sun = {};
+        sun.type = light_type::DIRECTIONAL;
+        sun.direction = math::vec3(0.0f, -1.0f, 0.0f);
+        sun.intensity = math::PI;
+        light spot = {};
+        spot.type = light_type::SPOT;
+        spot.position = math::vec3(0.0f, 5.0f, 0.0f);
+        spot.direction = math::vec3(0.0f, -1.0f, 0.0f);
+        spot.range = 12.0f;
+        spot.innerConeRadians = 0.8f;
+        spot.outerConeRadians = 0.9f;
+        spot.intensity = 25.0f * math::PI;   // about 1 on the floor straight below, 0.5 at (3, 0, 0), before the window
+        light point = spot;
+        point.type = light_type::POINT;
+        for (light shadowing : {sun, spot, point}) {
+            for (const shadow_filter filter : {shadow_filter::HARD, shadow_filter::PCF, shadow_filter::PCSS}) {
+                CAPTURE(static_cast<int>(shadowing.type));
+                CAPTURE(static_cast<int>(filter));
+                shadowing.castsShadows = true;
+                shadowing.filter = filter;
+                scene.lights = {shadowing};
+                const core::image image = render_and_read(*fixture, scene, target);
+                const f32 under = linear_luminance(pixel_at(image, clipFromWorld, math::vec3(0.0f)));
+                const f32 open = linear_luminance(pixel_at(image, clipFromWorld, math::vec3(3.0f, 0.0f, 0.0f)));
+                CAPTURE(under);
+                CAPTURE(open);
+                CHECK(open > 0.4f);              // the light on a white floor plus the ambient
+                CHECK(under < open * 0.6f);      // only the ambient remains in the shadow
+                CHECK(under > 0.05f);            // and keeps it from being black
+            }
         }
         CHECK(logs.count(core::log_level::ERR) == 0);
     }

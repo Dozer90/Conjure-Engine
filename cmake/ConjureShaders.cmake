@@ -20,11 +20,20 @@
 #                               (dxc 1.8 and 1.9 treat -MF / -MD as dependency-only modes and compile nothing)
 #   SPIR-V (CONJURE_RHI_VULKAN) glslang -D -S <vert|frag|comp> -e <entry> -V --target-env vulkan1.2 --hlsl-iomap
 #                               --auto-map-locations with NVRHI's default binding shifts (t:0 s:128 b:256 u:384,
-#                               SSBO 0) -DCONJURE_VULKAN=1 -D<defines> -I<dirs> --depfile <out>.d -o <out>.spv
+#                               SSBO 0) -DCONJURE_VULKAN=1 -DCONJURE_GLSLANG=1 -D<defines> -I<dirs> --depfile <out>.d
+#                               -o <out>.spv
 #                               (-g in Debug); or dxc -spirv with the equivalent -fvk-*-shift options when
 #                               CONJURE_SPIRV_COMPILER=dxc. glslang gets no optimisation flag in any configuration:
 #                               the fetched glslang is built without its optimizer, so -Os would fail, and the
 #                               driver optimises SPIR-V when it builds pipelines anyway
+#
+# glslang has no counterpart of dxc's -Zpr, so the sources state their row-major matrix layout themselves
+# (#pragma pack_matrix in engine/shaders/shared/common.hlsli) and both blob sets read every buffer matrix alike.
+# Without the optimizer glslang also cannot legalise HLSL: a texture or sampler passed to a function becomes a
+# store into a function-local variable, which Vulkan refuses, so the shaders reach their resources directly
+# (engine/shaders/shared/shadows.hlsli). tests/renderer/test_shader_asset.cpp scans the SPIR-V for both. The
+# glslang command alone defines CONJURE_GLSLANG, for the one read the sources still have to shape for it
+# (forward_pbr.hlsl's aliased shadow-map bindings); dxc -spirv legalises by itself and compiles what D3D12 does.
 #
 # The function writes <OUTPUT_DIR>/index.json at build time (so sourceHash follows the sources)
 # with one entry { name, entry, stage, defines, dxil, spirv, sourceHash } per permutation; blob
@@ -404,7 +413,7 @@ function(conjure_add_shaders)
                             --hlsl-iomap --auto-map-locations
                             --shift-texture-binding 0 --shift-sampler-binding 128
                             --shift-ubo-binding 256 --shift-uav-binding 384 --shift-ssbo-binding 0
-                            -DCONJURE_VULKAN=1 ${defineArguments}
+                            -DCONJURE_VULKAN=1 -DCONJURE_GLSLANG=1 ${defineArguments}
                             ${includeArgumentsGlslang}
                             "${glslangConfigFlags}"
                             ${depfileArguments}

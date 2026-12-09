@@ -7,7 +7,7 @@
 #include "common.hlsli"
 #include "fullscreen.hlsli"
 
-CONJURE_PUSH_CONSTANTS cbuffer clear_constants : register(b1, space0) {
+CONJURE_PUSH_CONSTANTS(clear_constants, b1) {
     float4 gColour;
 };
 
