@@ -31,6 +31,7 @@
 #include <array>
 #include <filesystem>
 #include <format>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -775,6 +776,13 @@ TEST_SUITE("editor/ui/panels/theme_editor_panel") {
         draw();
         CHECK(ImGui::FindWindowByName("###theme_editor") != nullptr);
         CHECK(panel.selected() == "Midnight");
+        // editor UX round 2, OWNER ADDENDUM (more built-in themes): with 15 built-ins the Broken file's row, the last,
+        // lies past the list's LIST_ROWS, so the wheel scrolls the list to its end to show it (was: every row shown).
+        const kit::record_item *list = layer.kit().record().find(theme_editor_panel::LIST_KEY);
+        REQUIRE(list != nullptr);
+        scope.set_mouse(list->bounds.centre(), false);
+        ImGui::GetIO().AddMouseWheelEvent(0.0f, -100.0f);
+        draw();
         CHECK(vertices_of_window(WINDOW, midnightError) > swatches);
         // Every editor section, with a gradient fill of each kind in the chrome.
         CONJURE_REQUIRE_OK(panel.duplicate(editor.context(), "Deep Ocean"));
@@ -1341,21 +1349,47 @@ TEST_SUITE("editor/ui/panels/theme_editor_panel") {
         panel.set_open(true);
         frames(editor, panel, scope, 2);
         const std::span<const theme_entry> entries = editor.context().themes().entries();
-        std::vector<kit::record_item> rows = {};
-        for (const kit::record_item &each : record().items()) {
-            if (each.kind == kit::widget_kind::TREE_ROW) {
-                rows.push_back(each);
+        const auto tree_rows = [&]() {
+            std::vector<kit::record_item> rows = {};
+            for (const kit::record_item &each : record().items()) {
+                if (each.kind == kit::widget_kind::TREE_ROW) {
+                    rows.push_back(each);
+                }
             }
-        }
-        REQUIRE(rows.size() == entries.size());
+            return rows;
+        };
+        // The row whose text starts with the name 'name' (a whole word of it); nullopt when none is drawn.
+        const auto row_named = [&](std::string_view name) -> std::optional<kit::record_item> {
+            for (const kit::record_item &each : tree_rows()) {
+                const std::string_view text = record().text_of(each);
+                if (text.starts_with(name) && (text.size() == name.size() || text[name.size()] == ' ')) {
+                    return each;
+                }
+            }
+            return std::nullopt;
+        };
+        // editor UX round 2, OWNER ADDENDUM (more built-in themes): 15 built-ins and the broken file are more rows than
+        // the list's LIST_ROWS, so the list scrolls and draws only the rows in view (was: every row drawn at once).
+        REQUIRE(entries.size() > theme_editor_panel::LIST_ROWS + 1);
+        CHECK(tree_rows().size() >= theme_editor_panel::LIST_ROWS);
+        CHECK(tree_rows().size() < entries.size());
+        // Each entry in turn, selected (the list scrolls it into view): its row, the one selected, reads its name and
+        // marks. The active built-in reads so; the broken file cannot be applied, in the error tone.
         for (usize index = 0; index < entries.size(); ++index) {
             CAPTURE(index);
-            const std::string_view text = record().text_of(rows[index]);
+            panel.select(editor.context(), entries[index].name, entries[index].fileName);
+            frames(editor, panel, scope, 2);
+            std::vector<kit::record_item> selected = {};
+            for (const kit::record_item &each : tree_rows()) {
+                if (each.fill == kit::colour_token::ACCENT_SOFT) {
+                    selected.push_back(each);
+                }
+            }
+            REQUIRE(selected.size() == 1);
+            const std::string_view text = record().text_of(selected.front());
             CHECK(text.starts_with(entries[index].name));
-            // The active built-in reads so; the broken file cannot be applied, in the error tone.
             if (entries[index].name == "Midnight") {
                 CHECK(text.find("built-in, active") != std::string_view::npos);
-                CHECK(rows[index].fill == kit::colour_token::ACCENT_SOFT);
             } else if (entries[index].builtIn) {
                 CHECK(text.find("built-in") != std::string_view::npos);
             }
@@ -1363,23 +1397,18 @@ TEST_SUITE("editor/ui/panels/theme_editor_panel") {
                 CHECK(text.find("cannot be applied") != std::string_view::npos);
             }
         }
-        // A press on a row selects its entry.
-        usize autumn = entries.size();
-        for (usize index = 0; index < entries.size(); ++index) {
-            autumn = entries[index].name == "Autumn" ? index : autumn;
-        }
-        REQUIRE(autumn < entries.size());
-        press(editor, panel, scope, rows[autumn].id);
+        // A press on a row selects its entry: back at the list's top, Autumn's row.
+        panel.select(editor.context(), "Midnight");
+        frames(editor, panel, scope, 2);
+        const std::optional<kit::record_item> autumn = row_named("Autumn");
+        REQUIRE(autumn.has_value());
+        CHECK(autumn->fill != kit::colour_token::ACCENT_SOFT);
+        press(editor, panel, scope, autumn->id);
         CHECK(panel.selected() == "Autumn");
         frames(editor, panel, scope, 2);
-        std::vector<kit::record_item> after = {};
-        for (const kit::record_item &each : record().items()) {
-            if (each.kind == kit::widget_kind::TREE_ROW) {
-                after.push_back(each);
-            }
-        }
-        REQUIRE(after.size() == entries.size());
-        CHECK(after[autumn].fill == kit::colour_token::ACCENT_SOFT);
+        const std::optional<kit::record_item> after = row_named("Autumn");
+        REQUIRE(after.has_value());
+        CHECK(after->fill == kit::colour_token::ACCENT_SOFT);
     }
 
     TEST_CASE("theme_editor_panel - every token row edits the working copy: fills, fonts and metrics") {
