@@ -1402,6 +1402,61 @@ TEST_SUITE("editor/kit/fields") {
         CHECK(kit_test::count_vertices(kit_test::window_draw_list(empty), preview) == 0);
     }
 
+    TEST_CASE("asset_slot - the display at rest, the value itself edited, the value shown without a display") {
+        // editor UX round 2, item 13: an asset reference shows the asset's name and edits its guid, as a reference
+        // field shows its display and edits its value.
+        kit_test::kit_test_frame frame;
+        std::string guid = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        std::string_view display = "crate.png";
+        u32 nameId = 0;
+        const rect bounds = rect::at(math::vec2(106.0f, 80.0f), math::vec2(198.0f, 22.0f));
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                {
+                    const id_scope ids("texture");
+                    nameId = field_id("name");
+                }
+                (void) asset_slot("texture", guid, {.display = display, .placeholder = "None"}, bounds);
+            });
+        };
+        const auto shown = [&]() {
+            const record_item *field = frame.kit().record().find_id(nameId);
+            REQUIRE(field != nullptr);
+            return std::string(frame.kit().record().text_of(*field));
+        };
+        draw();
+        CHECK(shown() == "crate.png");
+        // An edit starts from the value, the guid, never the name shown; Escape ends it, the name shown again.
+        enter_on(nameId);
+        draw();
+        draw();
+        CHECK(frame.kit().edits().buffer() == guid);
+        tap(ImGuiKey_Escape, draw);
+        draw();
+        CHECK(shown() == "crate.png");
+        CHECK(guid == "0f8fad5b-d9cb-469f-a165-70867728950e");
+        // A started edit commits what is typed over the guid.
+        enter_on(nameId);
+        draw();
+        draw();
+        tap(ImGuiKey_Backspace, draw);
+        kit_test::type_text("abc");
+        draw();
+        tap(ImGuiKey_Enter, draw);
+        CHECK(guid == "abc");
+        // Without a display the value shows; without either the placeholder.
+        display = {};
+        draw();
+        CHECK(shown() == "abc");
+        guid.clear();
+        draw();
+        bool placeholder = false;
+        for (const record_item &item : frame.kit().record().items()) {
+            placeholder = placeholder || frame.kit().record().text_of(item) == "None";
+        }
+        CHECK(placeholder);
+    }
+
     TEST_CASE("colour_swatch and asset_slot - disabled, the value dims towards panel in every theme, recognisable") {
         // The rest of a disabled column dims (3.16.4), so the swatches do too (3.16.12): the value moved
         // DISABLED_SWATCH_MIX towards panel, inside the disabled edge, still telling one colour from another.

@@ -600,10 +600,13 @@ namespace conjure::editor::kit {
     /// An asset slot (the Texture row): a 22 px thumbnail, GAP_ROW, then a text field with the asset's name (BODY).
     /// The thumbnail shows 'thumbnail' (data: the asset's preview colour until thumbnails exist) or, without one, a
     /// sunken square; disabled, the thumbnail dims as a disabled colour swatch does. In a slot narrower than that the
-    /// thumbnail takes the slot's width and the field none.
+    /// thumbnail takes the slot's width and the field none. The field shows 'display' (the asset's name where the
+    /// value is its guid) at rest, or the value itself when 'display' is empty, as a reference field does: an edit
+    /// edits the value, never the display.
     /// </summary>
     struct asset_slot_props {
         std::optional<theme_colour> thumbnail = std::nullopt;
+        std::string_view display = {};
         std::string_view placeholder = {};
         field_mark_flags marks = field_mark_flags::NONE;
         f32 width = 0.0f;                       // at the cursor: 0 takes the width left on the line
