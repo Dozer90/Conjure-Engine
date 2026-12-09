@@ -37,9 +37,10 @@ core/user_paths*       the per-user state folder: user_paths.{h,cpp} + user_path
                        user_paths_posix.cpp (with the socket pair, the only platform-specific files)
 kit/                   the widget kit: tokens, layout, record, paint, widget, input, controls, fields, containers,
                        popups, views (tree, list, table, grid, view_frame), colour_picker, gradient_stops,
-                       catalogue, kit_context, stock_style, icon_svg and icons, edit_session, widget_look and
-                       shaded_line (private), typography (private), imgui_test_hooks and item_probe (the hooks
-                       archive), builtin_icon_data.h (implemented by the generated builtin_icon_data.cpp)
+                       catalogue, kit_context, stock_style, icon_svg and icons, icon_fill (private: the hole
+                       mesher), edit_session, widget_look and shaded_line (private), typography (private),
+                       imgui_test_hooks and item_probe (the hooks archive), builtin_icon_data.h (implemented by the
+                       generated builtin_icon_data.cpp)
 kit/text/              the typography's font files and their checks (font_loader), opentype_font, the GSUB replay
                        (glyph_substitution), code_ligatures, ligature_atlas, shaped_run_cache, baked_characters,
                        byte_reader
@@ -56,7 +57,8 @@ ui/                    editor_layer, editor_workspace (+ editor_workspace_layout
                        scene_picture and scene_overlays (the Scene and Game pictures), module_compat (COMPAT for
                        legacy module panels), display_text.h
 ui/panels/             one file per panel; toolbar_panel is the fixed strip under the menu bar, not a dock panel;
-                       persist_panel lists the pins of a play session; theme_editor_panel is the Theme editor;
+                       persist_panel lists the pins of a play session (the toolbar has no Persist pill);
+                       theme_editor_panel is the Theme editor;
                        widget_gallery_panel the kit's Widget gallery
 ```
 
@@ -260,31 +262,36 @@ place of OnCreate. The UI pins through `play_controller` directly as client 0. H
 
 ## Themes
 
-Themes (04_editor.md D18, 3.15) are data: `core/theme.cpp` parses, validates (with the private
-`core/theme_colour_math`) and serialises a `.conjure-theme.json`; the five optional roles of the kit are derived when a
-file lacks them (`derive_theme_roles`). `core/theme_library.cpp` lists the built-ins and `<user config>/themes` and
-resolves the active theme; `editor_context` owns it across `rebind`, watches the folder every
-`THEME_WATCH_INTERVAL_TICKS` ticks and, in `sync_themes()`, emits `theme.changed` and calls
-`editor_ui_host::request_theme_refresh()`. `core/commands/commands_theme.cpp` holds `editor.theme.*` and
-`editor.preferences.*` (UI state, never `MUTATES`). In the UI, `editor_layer` owns a `theme_applier`
-(`ui/theme_applier.cpp`): `apply_style` before the workspace draws (through `kit_context::apply_theme`, and the
-back-buffer clear), `load_fonts` at `on_frame_end`. The UI scale is `ui::editor_ui_scale_for(uiScale, monitor OS
-scale, rasterizer density)`, read again every frame (Windows raises no event when a window changes monitor).
-Handbook: `user-interface.md`, "Themes in the UI".
+Themes (04_editor.md D18, 3.15) are data: `core/theme.cpp` parses, validates (with the private `core/theme_colour_math`)
+and serialises a `.conjure-theme.json`; the five optional roles of the kit are derived when a file lacks them
+(`derive_theme_roles`). `core/theme_library.cpp` lists the built-ins and `<user config>/themes` and resolves the active
+theme; `editor_context` owns it across `rebind`, watches the folder every `THEME_WATCH_INTERVAL_TICKS` ticks and, in
+`sync_themes()`, emits `theme.changed` and calls `editor_ui_host::request_theme_refresh()`.
+`core/commands/commands_theme.cpp` holds `editor.theme.*` and `editor.preferences.*` (UI state, never `MUTATES`). The 15
+built-ins are Midnight (first, the default) and the five other original themes, then nine simple dark variations of
+Midnight with their own accent (Emerald to Graphite); each is a file in `core/themes/`. The pixel goldens and structural
+references cover only the six originals (`kit_test::GOLDEN_THEMES`); every per-theme kit and panel sweep runs all 15. In
+the UI, `editor_layer` owns a `theme_applier` (`ui/theme_applier.cpp`): `apply_style` before the workspace draws
+(through `kit_context::apply_theme`, and the back-buffer clear), `load_fonts` at `on_frame_end`. The UI scale is
+`ui::editor_ui_scale_for(uiScale, monitor OS scale, rasterizer density)`, read again every frame (Windows raises no
+event when a window changes monitor). Handbook: `user-interface.md`, "Themes in the UI".
 
 ## The widget kit
 
-`kit/` is the library every panel and module panel draws with (04b; 04_editor.md D28). It depends on `editor_core`
-for the theme and privately on ImGui, never on `editor_context`, and is whole-archived into `conjure_shared` like
-every engine library. `editor_layer` owns its `kit_context`, attaches it to the theme applier and makes it current
-while the workspace draws (`begin_frame` / `end_frame`: the frame record and the canary count). ImGui is built with
+`kit/` is the library every panel and module panel draws with (04b; 04_editor.md D28). It depends on `editor_core` for
+the theme and privately on ImGui, never on `editor_context`, and is whole-archived into `conjure_shared` like every
+engine library. `editor_layer` owns its `kit_context`, attaches it to the theme applier and makes it current while the
+workspace draws (`begin_frame` / `end_frame`: the frame record and the canary count). ImGui is built with
 `IMGUI_ENABLE_TEST_ENGINE`, so the four test-engine hooks live in `conjure_editor_kit_hooks`, which the ImGui target
-links as an interface dependency; every link that holds ImGui resolves them, the engine and renderer tests included,
-and they forward to the probe a test installs (`kit/item_probe.h`). `kit/text/ligature_atlas.cpp` compiles stb's
-rect packer and TrueType rasteriser as ImGui does and silences GCC's `-Wold-style-cast` around that block (stb's C
-casts are reported at this file's macro definitions). The kit's tests are `tests/editor/kit/` (goldens labelled
-`kit_visual`, the conformance suite `kit_conformance`). Handbook: `docs/handbook/editor/widget-kit.md` ("Typography",
-"Icons").
+links as an interface dependency; every link that holds ImGui resolves them, the engine and renderer tests included, and
+they forward to the probe a test installs (`kit/item_probe.h`). `kit/text/ligature_atlas.cpp` compiles stb's rect packer
+and TrueType rasteriser as ImGui does and silences GCC's `-Wold-style-cast` around that block (stb's C casts are
+reported at this file's macro definitions). Icons honour `fill-rule` (`icon_fill_rule`, NONZERO or EVENODD, inherited as
+SVG inherits it): an element with one ring, or with several rings and no hole, is drawn through ImGui's concave fill as
+before; rings with holes are bridged and ear-clipped by the private `kit/icon_fill`, under one work budget per icon mesh
+(`ICON_FILL_WORK_BUDGET`), and crossing rings fall back to the per-subpath union. The kit's tests are
+`tests/editor/kit/` (goldens labelled `kit_visual`, the conformance suite `kit_conformance`). Handbook:
+`docs/handbook/editor/widget-kit.md` ("Typography", "Icons").
 
 ## The workspace and the Scene and Game pictures
 
@@ -299,8 +306,34 @@ panel in framebuffer pixels (frozen while the left button is down), the view que
 its colour texture registered with the renderer's `imgui_renderer`. The Scene panel queues the editor camera in
 `update()` every frame it is open, so it stays the renderer's first view; its view sets
 `renderer::view_flags::KEEP_COVERAGE_ALPHA`, so the theme's backdrop and the Grid show where nothing drew, and the
-overlays stack in the options strip's order (Grid under the scene, bounds under the colliders). Handbook:
-`user-interface.md`, "The shell" and "The Scene and Game pictures".
+overlays stack in the options strip's order (Grid under the scene, bounds under the colliders); the play outline is
+drawn last, over every overlay.
+
+The shell after editor UX round 2 (2026-12-09):
+- Title area (the kit menu bar, `editor_workspace_menus.cpp`): the project name, "/", the scene file name and, only
+  while that scene has unsaved changes, a 7 px dot in the play tone with the tooltip "Unsaved changes"
+  (`TITLE_UNSAVED_KEY`). It is the editor's one unsaved-changes indicator.
+- Toolbar (`toolbar_panel`): Select (no handles, Q), Move, Rotate, Scale (the universal gizmo stays in code, not on the
+  toolbar); the local/global space toggle (18 px icons); Snap; then Play/Pause (one toggle, lit in the play tone while
+  paused), Stop and Step (Step pauses first when playing), all laid out in `draw_play_controls`. No state text, no
+  undo/redo buttons, no Persist pill.
+- Status bar (`status_bar`): the AI port segment leads, with its dot, only while a TCP or stdio transport is open;
+  the configuration/backend/GPU and fps segments trail. There is no state, scene or pins text.
+- Scene view (`viewport_panel`): the options strip is icon controls; Info (the stats card) is off by default
+  (`debug_draw_flags::info`, memory only, `view.debug_draw {info}`); the camera frame label is the camera's name; no
+  play banner.
+- Inspector (`inspector_panel`, `property_drawer`): a header row with the entity pin (play only) and the ⋮ settings
+  menu, whose Advanced toggle (per session, off at every launch) shows the guid and entity metadata; the Entity section
+  sits above the components and edits Layer as a row; property rows lead with a status column; Alt+click pins a whole
+  property or one vector component; outside Advanced an asset slot shows the asset's name at rest and its guid while
+  edited (in Advanced, the guid).
+- Hierarchy: play rows show a pin and a changed dot in fixed columns at the right; the dot hides once every change of
+  the entity is pinned (`persist_covers`, the per-member places of `play_edit_log`).
+- Persist panel (`persist_panel`): replaces the pill. A pin that adds an entry (`play_controller::pins_added`) brings
+  it to the front, opening it if closed; a row click selects the entity and reveals the field; its tab keeps the
+  count badge.
+
+Handbook: `user-interface.md`, "The shell" and "The Scene and Game pictures".
 
 ## Modules
 
