@@ -26,12 +26,13 @@
 
 // The workspace (docs/design/04_editor.md 3.14, D12, D17): what the editor window shows.
 //
-//   menu bar     File, Edit, Assets, Entity, Play, Window, Help
-//   toolbar      a fixed strip drawn with the widget kit (toolbar_panel): tools, pivot, snap, play controls,
+//   menu bar     File, Edit, Assets, Entity, Play, Window, Help, then the title area: the project's name, "/", the
+//                scene's file name and, while the scene has unsaved changes, the play-tone dot (TITLE_UNSAVED_KEY)
+//   toolbar      a fixed strip drawn with the widget kit (toolbar_panel): tools, space, snap, play controls,
 //                persist, layout (undo and redo are the Edit menu's and Ctrl+Z / Ctrl+Y)
 //   dockspace    the panels, docked; a pass-through central node
-//   status bar   a fixed strip drawn with the widget kit (status_bar): AI state, scene, pins, AI port and clients,
-//                build and GPU, fps
+//   status bar   a fixed strip drawn with the widget kit (status_bar): the AI port and clients (only while a
+//                transport is open), build and GPU, fps
 //
 // While no project is open the start screen (start_screen) takes the dockspace's place and no panel is drawn.
 //
@@ -120,6 +121,18 @@ namespace conjure::editor::ui {
             /// for a path with or without its assets:// scheme.
             /// </summary>
             static constexpr std::string_view SAVE_AS_HINT = "A path under assets://, saved as a .scene.json file.";
+
+            /// <summary>
+            /// The frame record keys of the menu bar's title area (04_editor.md 3.15, the board's title row): the
+            /// project's name (muted), the "/" between (faint), the scene's file name (strong) and the unsaved-changes
+            /// dot, a 7 px circle in the play tone after the name, drawn only while the open scene has unsaved changes
+            /// (editor_context::scene_dirty), with no text beside it; hovered, it shows TITLE_UNSAVED_TIP.
+            /// </summary>
+            static constexpr std::string_view TITLE_PROJECT_KEY = "title.project";
+            static constexpr std::string_view TITLE_DIVIDER_KEY = "title.divider";
+            static constexpr std::string_view TITLE_SCENE_KEY = "title.scene";
+            static constexpr std::string_view TITLE_UNSAVED_KEY = "title.unsaved";
+            static constexpr std::string_view TITLE_UNSAVED_TIP = "Unsaved changes";
 
         private:
             struct panel_instance {

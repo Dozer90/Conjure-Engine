@@ -11,22 +11,17 @@
 
 // The status bar (docs/design/04_editor.md 3.14, drawn with the widget kit: 04b_editor_widget_kit.md 3.16.3, 3.16.11):
 // a fixed bar along the bottom of the editor window, not a dock node. It is the mockup's status strip (24 px on the
-// theme's status fill, no separators): the leading segments from the left, the trailing ones from the right, 16 px
+// theme's status fill, no separators): the leading segment from the left, the trailing ones from the right, 16 px
 // apart.
 //
-//   AI state   scene, unsaved changes (statusDim)   pin icon + pins          ...   dot + AI port, clients   build,
-//   backend and GPU   fps and ms (monospace)
+//   dot + AI port, clients   ...   build, backend and GPU   fps and ms (monospace)
 //
-// The AI state is the mockup's "Ready": "Ready" while the AI port listens and no agent is connected, "Connected" while
-// at least one is (protocol_server::agent_count: TCP and stdio clients once authenticated, never the in-process AI
-// session panel; a TCP client always presents a token in its session.hello, a stdio one only when --ai-token or
-// --ai-inspect-token set one, and counts at once otherwise). The play state is not repeated here: the toolbar's lit
-// play controls show it. The AI port segment adds the agents to the port ("AI port 47820, 1 client") and leads with
-// the fixed "online" green dot; a stdio agent without the TCP server shows as "AI stdio, 1 client". While the port is
-// off and no agent is connected neither AI segment exists (the owner: "If that was not active, it would not appear";
-// 3.16.12).
-// The pins segment exists only while playing or paused (pins belong to a play session, 3.13) with something pinned:
-// with nothing pinned it would repeat the toolbar's lit Persist pill.
+// The bar shows no state text (editor UX round 2, item 17): no "Ready" or "Connected", no scene name or unsaved
+// changes (the menu bar's title area marks unsaved changes with its dot), no pins (the Persist panel lists them). The
+// AI port segment leads, with the fixed "online" green dot, only while an AI transport is open: the TCP port listens
+// ("AI port 47820") or a stdio agent is connected without it ("AI stdio"), with the agents after it ("AI port 47820,
+// 1 client"; protocol_server::agent_count: TCP and stdio clients once authenticated, never the in-process AI session
+// panel). While no transport is open nothing leads (the owner: "If that was not active, it would not appear"; 3.16.12).
 //
 // The texts are rebuilt into the same strings every frame, so after the first frames drawing it allocates nothing.
 // The bar draws with the kit alone (the kit-only rule of tools/check_style.py), inside a stock_canary_scope, and needs
@@ -38,12 +33,7 @@ namespace conjure::editor::ui {
     /// One segment of the status bar, in drawing order.
     /// </summary>
     enum class status_segment : u8 {
-        AI_STATE = 0,       // "Connected" with an agent, "Ready" while the AI port listens without one; "" (no
-                            // segment) while there is neither
-        SCENE,              // "scenes/main.scene.json", then ", unsaved changes" while it has some; "No scene"
-        PERSIST,            // "3 changes persist on Stop" while playing or paused with pins ("1 change persists ...");
-                            // "" while editing or with nothing pinned
-        AI_PORT,            // "AI port 47820", then ", 1 client" or ", 3 clients" with agents; "AI stdio, 1 client" for
+        AI_PORT = 0,        // "AI port 47820", then ", 1 client" or ", 3 clients" with agents; "AI stdio, 1 client" for
                             // a stdio agent without the TCP server; "" (no segment) with neither
         BUILD,              // "Debug · D3D12 · <GPU adapter>", or "Debug · no GPU"
         FPS,                // "60 fps · 16.7 ms" over the last 60 frames, "-- fps" before the first frame was measured
@@ -114,8 +104,8 @@ namespace conjure::editor::ui {
             }
 
             /// <summary>
-            /// True when the last refresh() found the AI protocol reachable by an agent, so the AI port segment exists,
-            /// led by its online dot: the TCP port listens, or an agent (a stdio one) is connected.
+            /// True when the last refresh() found an AI transport open, so the AI port segment leads the bar with its
+            /// online dot: the TCP port listens, or an agent (a stdio one) is connected.
             /// </summary>
             [[nodiscard]] bool online() const noexcept {
                 return mListening || mAgents > 0;

@@ -3,11 +3,9 @@
 #include "editor/ui/ui_common.h"
 
 #include "conjure/editor/kit/kit.h"
-#include "conjure/editor/play_controller.h"
 #include "conjure/editor/protocol/protocol_server.h"
 
 #include "conjure/core/platform_detect.h"
-#include "conjure/core/string_utils.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/frame_stats.h"
 
@@ -20,7 +18,6 @@
 namespace conjure::editor::ui {
 
     namespace {
-        constexpr std::string_view ASSETS_SCHEME = "assets://";
         constexpr std::string_view SEPARATOR = " \xc2\xb7 ";      // a middle dot between the parts of one segment
 
         [[nodiscard]] std::string &slot(
@@ -41,48 +38,8 @@ namespace conjure::editor::ui {
         mListening = server != nullptr && server->bound_port() != 0;
         mAgents = server != nullptr ? server->agent_count() : 0;
 
-        // The mockup's "Ready": the AI port's state, left out while nothing can reach the editor.
-        std::string &state = slot(mSegments, status_segment::AI_STATE);
-        if (mAgents > 0) {
-            state.assign("Connected");
-        } else if (mListening) {
-            state.assign("Ready");
-        } else {
-            state.clear();
-        }
-
-        std::string &scene = slot(mSegments, status_segment::SCENE);
-        scene.clear();
-        if (!context.has_scene()) {
-            scene.assign("No scene");
-        } else if (!context.scene_path().empty()) {
-            std::string_view path = context.scene_path();
-            if (core::str::starts_with(path, ASSETS_SCHEME)) {
-                path.remove_prefix(ASSETS_SCHEME.size());
-            }
-            scene.assign(path);
-        } else {
-            const std::string_view name = context.scene().name();
-            scene.assign(name.empty() ? std::string_view("Untitled") : name);
-        }
-        if (context.has_scene() && context.scene_dirty()) {
-            scene.append(", unsaved changes");
-        }
-
-        // Pins belong to a play session: the segment exists while playing or paused, and only while something is
-        // pinned. With nothing pinned it would only repeat the toolbar's lit "Persist 0" (the minimal-chrome rule,
-        // 3.16.12; the real-window run).
-        std::string &persist = slot(mSegments, status_segment::PERSIST);
-        persist.clear();
-        const usize pins = context.play().is_editing() ? 0 : context.play().persisted().size();
-        if (pins == 1) {
-            persist.assign("1 change persists on Stop");
-        } else if (pins > 1) {
-            std::format_to(std::back_inserter(persist), "{} changes persist on Stop", pins);
-        }
-
-        // While no agent can reach the editor there is no AI segment at all (the owner: "If that was not active, it
-        // would not appear"), so the port segment is left empty then, as the AI state is.
+        // While no transport is open there is no AI segment at all (the owner: "If that was not active, it would not
+        // appear"), so the port segment is left empty then. No state, scene or pins text (editor UX round 2, item 17).
         std::string &port = slot(mSegments, status_segment::AI_PORT);
         port.clear();
         if (mListening) {
@@ -138,16 +95,10 @@ namespace conjure::editor::ui {
             return;
         }
         kit::status_strip strip(STRIP_KEY);
-        if (const std::string_view state = segment(status_segment::AI_STATE); !state.empty()) {
-            strip.segment({.text = state});
-        }
-        strip.segment({.text = segment(status_segment::SCENE), .colour = kit::colour_token::STATUS_DIM});
-        if (const std::string_view pins = segment(status_segment::PERSIST); !pins.empty()) {
-            strip.segment({.text = pins, .icon = "persist.pin"});
-        }
-        // The AI port segment exists only while an agent can reach the editor, so it always leads with the online dot.
+        // The AI port segment exists only while a transport is open, and then leads with the online dot; nothing leads
+        // otherwise (editor UX round 2, item 17).
         if (online()) {
-            strip.segment({.text = segment(status_segment::AI_PORT), .dot = true, .trailing = true});
+            strip.segment({.text = segment(status_segment::AI_PORT), .dot = true});
         }
         strip.segment({.text = segment(status_segment::BUILD), .trailing = true});
         strip.segment({.text = segment(status_segment::FPS), .role = kit::type_role::MONO_SMALL, .trailing = true});

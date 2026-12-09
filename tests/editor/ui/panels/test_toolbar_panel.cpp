@@ -13,6 +13,7 @@
 #include "conjure/core/string_id.h"
 #include "conjure/core/uuid.h"
 #include "conjure/editor/editor_ui_host.h"
+#include "conjure/editor/event_broadcaster.h"
 #include "conjure/editor/kit/kit.h"
 #include "conjure/editor/persist_list.h"
 #include "conjure/editor/play_controller.h"
@@ -33,6 +34,7 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <format>
 #include <initializer_list>
 #include <optional>
 #include <span>
@@ -41,11 +43,11 @@
 #include <utility>
 #include <vector>
 
-// toolbar_panel.h: the fixed strip under the menu bar, drawn with the widget kit (04b 3.16.3 E3 to E9): the tools,
-// Pivot and Snap with its step (Snap drawing the edge they share), the centred play cluster (play group, Persist) and
-// Layout; every behaviour, the composition after the owner's rulings of 2026-11-18 (no step count, no Undo and Redo,
-// no state text), the Persist pill's pinned list (04b 3.16.11, phase 2) and the enforcement sweep (zero canary, zero
-// stock items).
+// toolbar_panel.h: the fixed strip under the menu bar, drawn with the widget kit (04b 3.16.3 E3 to E9): the tools, the
+// space toggle and Snap with its step (Snap drawing the edge they share), the centred play cluster (play group,
+// Persist) and Layout; every behaviour, the composition after the owner's rulings of 2026-11-18 (no step count, no Undo
+// and Redo, no state text), the Persist pill's pinned list (04b 3.16.11, phase 2) and the enforcement sweep (zero
+// canary, zero stock items).
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -267,6 +269,31 @@ namespace {
     }
 
     /// <summary>
+    /// Subscribes the test client to command.executed (off by default) and forgets the events so far, so executed()
+    /// lists the commands sent from here on.
+    /// </summary>
+    void watch_commands(editor_test::headless_editor &editor) {
+        editor.context().events().set_subscriptions(
+          editor.client_id(),
+          default_subscriptions() | event_bit(editor_event::COMMAND_EXECUTED)
+        );
+        editor.clear_events();
+    }
+
+    /// <summary>
+    /// The commands executed since watch_commands() or the last clear_events(), in order, by name.
+    /// </summary>
+    [[nodiscard]] std::vector<std::string> executed(const editor_test::headless_editor &editor) {
+        std::vector<std::string> commands = {};
+        for (const protocol_event &event : editor.events()) {
+            if (event.name == "command.executed") {
+                commands.emplace_back(event.data.root()["cmd"].as_string());
+            }
+        }
+        return commands;
+    }
+
+    /// <summary>
     /// The UI host editor.layout.reset reaches: it counts the requests.
     /// </summary>
     class counting_host final : public editor_ui_host {
@@ -316,10 +343,10 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
             }
             draw_strip(editor, toolbar, &gizmo, scope);
             // The strip draws in full: every remaining control is in the record.
+            // editor UX round 2, items 2 and 4: SPACE_KEY replaces Pivot, and Pause is the Play toggle (no PAUSE_KEY).
             for (const std::string_view key : {
-              toolbar_panel::TOOL_KEYS[0], toolbar_panel::PIVOT_KEY, toolbar_panel::SNAP_KEY, toolbar_panel::PLAY_KEY,
-              toolbar_panel::PAUSE_KEY, toolbar_panel::STEP_KEY, toolbar_panel::STOP_KEY, toolbar_panel::PERSIST_KEY,
-              toolbar_panel::LAYOUT_KEY,
+              toolbar_panel::TOOL_KEYS[0], toolbar_panel::SPACE_KEY, toolbar_panel::SNAP_KEY, toolbar_panel::PLAY_KEY,
+              toolbar_panel::STEP_KEY, toolbar_panel::STOP_KEY, toolbar_panel::PERSIST_KEY, toolbar_panel::LAYOUT_KEY,
             }) {
                 CAPTURE(key);
                 CHECK(record().find(key) != nullptr);
@@ -404,29 +431,36 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         const f32 top = strip.min.y;
 
         // Left to right, each a gap of 10 after the one before (a group counts as one item with its 2 px padding).
-        const kit::rect move = recorded(toolbar_panel::TOOL_KEYS[0]).bounds;
-        const kit::rect all = recorded(toolbar_panel::TOOL_KEYS[3]).bounds;
-        const kit::rect pivot = recorded(toolbar_panel::PIVOT_KEY).bounds;
+        const kit::rect select = recorded(toolbar_panel::TOOL_KEYS[0]).bounds;
+        const kit::rect scale = recorded(toolbar_panel::TOOL_KEYS[3]).bounds;
+        const kit::rect space = recorded(toolbar_panel::SPACE_KEY).bounds;
         const kit::rect snap = recorded(toolbar_panel::SNAP_KEY).bounds;
         const kit::rect step = recorded(field_key(toolbar_panel::SNAP_STEP_KEY)).bounds;
         const kit::rect play = recorded(toolbar_panel::PLAY_KEY).bounds;
         const kit::rect stop = recorded(toolbar_panel::STOP_KEY).bounds;
+        const kit::rect stepOnce = recorded(toolbar_panel::STEP_KEY).bounds;
         const kit::rect persist = recorded(toolbar_panel::PERSIST_KEY).bounds;
         const kit::rect layout = recorded(toolbar_panel::LAYOUT_KEY).bounds;
-        CHECK(move.min.x == doctest::Approx(10.0f + 2.0f));
-        CHECK(move.size() == math::vec2(28.0f, 26.0f));
-        CHECK(move.min.y == doctest::Approx(top + 7.0f));
-        CHECK(pivot.min.x == doctest::Approx(all.max.x + 2.0f + 10.0f));
-        CHECK(pivot.height() == doctest::Approx(26.0f));
-        CHECK(snap.min.x == doctest::Approx(pivot.max.x + 10.0f));
+        CHECK(select.min.x == doctest::Approx(10.0f + 2.0f));
+        CHECK(select.size() == math::vec2(28.0f, 26.0f));
+        CHECK(select.min.y == doctest::Approx(top + 7.0f));
+        // editor UX round 2, items 1 and 2: the space toggle is a 28 x 26 icon button in its own group after the
+        // tools (Scale is the last tool now that All is gone), so its 2 px track padding is on both sides.
+        CHECK(space.min.x == doctest::Approx(scale.max.x + 2.0f + 10.0f + 2.0f));
+        CHECK(space.size() == math::vec2(28.0f, 26.0f));
+        // editor UX round 2, items 2 and 3: Snap follows the space group's track.
+        CHECK(snap.min.x == doctest::Approx(space.max.x + 2.0f + 10.0f));
         // Snap and its step are one control: the field overlaps the button by its 1 px edge.
         CHECK(step.min.x == doctest::Approx(snap.max.x - 1.0f));
         CHECK(step.height() == doctest::Approx(26.0f));
         CHECK(step.min.y == doctest::Approx(snap.min.y));
-        // The play group: four 34 x 26 buttons on a 146 x 30 track, then the Persist pill straight after it.
+        // editor UX round 2, item 4: the play group is Play/Pause, Stop, Step: three 34 x 26 buttons on a 110 x 30
+        // track, Step last, then the Persist pill straight after it.
         CHECK(play.size() == math::vec2(34.0f, 26.0f));
-        CHECK(stop.max.x - play.min.x + 4.0f == doctest::Approx(146.0f));
-        CHECK(persist.min.x == doctest::Approx(stop.max.x + 2.0f + 10.0f));
+        CHECK(stop.min.x > play.max.x);
+        CHECK(stepOnce.min.x > stop.max.x);
+        CHECK(stepOnce.max.x - play.min.x + 4.0f == doctest::Approx(110.0f));
+        CHECK(persist.min.x == doctest::Approx(stepOnce.max.x + 2.0f + 10.0f));
         CHECK(persist.height() == doctest::Approx(26.0f));
         // Layout, the last control, ends at the padding.
         CHECK(layout.max.x == doctest::Approx(1600.0f - 10.0f));
@@ -464,17 +498,23 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
                     CHECK(tool.text == (index == on ? kit::colour_token::ACCENT_TEXT : kit::colour_token::BODY_TEXT));
                 }
             };
-            check_on(0);
+            // editor UX round 2, item 1: the tools are Select, Move, Rotate, Scale; Move (index 1) is the default.
+            check_on(1);
             CHECK(editor_test::count_vertices(strip_window(), roles.accentSoft) >= 4);
             gizmo.set_operation(gizmo_operation::SCALE);
             draw_strip(editor, toolbar, &gizmo, scope);
-            check_on(2);
-            gizmo.set_operation(gizmo_operation::UNIVERSAL);
-            draw_strip(editor, toolbar, &gizmo, scope);
             check_on(3);
-            // All has no glyph in the mockup: it shows its label.
-            CHECK(record().text_of(recorded(toolbar_panel::TOOL_KEYS[3])) == "All");
-            CHECK(record().text_of(recorded(toolbar_panel::TOOL_KEYS[0])) == "Move (W)");
+            gizmo.set_operation(gizmo_operation::SELECT);
+            draw_strip(editor, toolbar, &gizmo, scope);
+            check_on(0);
+            // editor UX round 2, item 1: no text in the tool group: every tool is an icon, 28 x 26 (a drawn label
+            // would widen it), and the texts recorded are the accessible names.
+            for (usize index = 0; index < toolbar_panel::TOOL_KEYS.size(); ++index) {
+                CAPTURE(index);
+                CHECK(recorded(toolbar_panel::TOOL_KEYS[index]).bounds.size() == math::vec2(28.0f, 26.0f));
+            }
+            CHECK(record().text_of(recorded(toolbar_panel::TOOL_KEYS[0])) == "Select (Q)");
+            CHECK(record().text_of(recorded(toolbar_panel::TOOL_KEYS[1])) == "Move (W)");
         }
     }
 
@@ -489,10 +529,11 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         draw_strip(editor, toolbar, &gizmo, scope);
         draw_strip(editor, toolbar, &gizmo, scope);
         CHECK(editor.context().play().state() == play_state::EDITING);
-        // Editing: Play is live in the play colour, the others faint.
+        // editor UX round 2, item 4: Play/Pause is one toggle (no Pause button) and Step is live in Play mode.
+        // Editing: Play is live in the play colour, Stop and Step faint.
         CHECK_FALSE(recorded(toolbar_panel::PLAY_KEY).has(kit::item_state_flags::DISABLED));
+        CHECK(recorded(toolbar_panel::PLAY_KEY).kind == kit::widget_kind::TOGGLE);
         CHECK(recorded(toolbar_panel::PLAY_KEY).text == kit::colour_token::PLAY);
-        CHECK(recorded(toolbar_panel::PAUSE_KEY).has(kit::item_state_flags::DISABLED));
         CHECK(recorded(toolbar_panel::STEP_KEY).has(kit::item_state_flags::DISABLED));
         CHECK(recorded(toolbar_panel::STOP_KEY).has(kit::item_state_flags::DISABLED));
         const kit::rect playEditing = recorded(toolbar_panel::PLAY_KEY).bounds;
@@ -500,18 +541,18 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         (void) editor.ok("play.start");
         draw_strip(editor, toolbar, &gizmo, scope);
         CHECK(editor.context().play().state() == play_state::PLAYING);
-        // Playing: Pause and Stop are live, Pause off; Play and Step have nothing to do.
-        CHECK(recorded(toolbar_panel::PLAY_KEY).has(kit::item_state_flags::DISABLED));
-        CHECK_FALSE(recorded(toolbar_panel::PAUSE_KEY).has(kit::item_state_flags::DISABLED));
-        CHECK(recorded(toolbar_panel::PAUSE_KEY).fill == kit::colour_token::CLEAR);
-        CHECK(recorded(toolbar_panel::STEP_KEY).has(kit::item_state_flags::DISABLED));
+        // Playing: the toggle shows Pause, off, in the body text; Stop and Step are live.
+        CHECK_FALSE(recorded(toolbar_panel::PLAY_KEY).has(kit::item_state_flags::DISABLED));
+        CHECK(recorded(toolbar_panel::PLAY_KEY).fill == kit::colour_token::CLEAR);
+        CHECK(recorded(toolbar_panel::PLAY_KEY).text == kit::colour_token::BODY_TEXT);
+        CHECK_FALSE(recorded(toolbar_panel::STEP_KEY).has(kit::item_state_flags::DISABLED));
         CHECK_FALSE(recorded(toolbar_panel::STOP_KEY).has(kit::item_state_flags::DISABLED));
         CHECK(recorded(toolbar_panel::PLAY_KEY).bounds.min.x == doctest::Approx(playEditing.min.x));
         (void) editor.ok("play.pause");
         draw_strip(editor, toolbar, &gizmo, scope);
         CHECK(editor.context().play().state() == play_state::PAUSED);
-        // Paused: Pause is lit (playSoft), and Play (resume), Step and Stop are live.
-        CHECK(recorded(toolbar_panel::PAUSE_KEY).fill == kit::colour_token::PLAY_SOFT);
+        // Paused: the toggle is lit (playSoft), and Step and Stop are live.
+        CHECK(recorded(toolbar_panel::PLAY_KEY).fill == kit::colour_token::PLAY_SOFT);
         CHECK_FALSE(recorded(toolbar_panel::PLAY_KEY).has(kit::item_state_flags::DISABLED));
         CHECK_FALSE(recorded(toolbar_panel::STEP_KEY).has(kit::item_state_flags::DISABLED));
         CHECK_FALSE(recorded(toolbar_panel::STOP_KEY).has(kit::item_state_flags::DISABLED));
@@ -529,30 +570,32 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         imgui_frame_scope scope{};
         editor_test::ui_kit uiKit;
         draw_strip(editor, toolbar, nullptr, scope);
+        // editor UX round 2, items 2 and 4: SPACE_KEY replaces Pivot; no PAUSE_KEY.
         for (const std::string_view key : {
-          toolbar_panel::TOOL_KEYS[0], toolbar_panel::TOOL_KEYS[1], toolbar_panel::PIVOT_KEY, toolbar_panel::SNAP_KEY,
-          toolbar_panel::PLAY_KEY, toolbar_panel::PAUSE_KEY, toolbar_panel::STEP_KEY, toolbar_panel::STOP_KEY,
-          toolbar_panel::PERSIST_KEY,
+          toolbar_panel::TOOL_KEYS[0], toolbar_panel::TOOL_KEYS[1], toolbar_panel::SPACE_KEY, toolbar_panel::SNAP_KEY,
+          toolbar_panel::PLAY_KEY, toolbar_panel::STEP_KEY, toolbar_panel::STOP_KEY, toolbar_panel::PERSIST_KEY,
         }) {
             CAPTURE(key);
             CHECK(recorded(key).has(kit::item_state_flags::DISABLED));
         }
         CHECK_FALSE(recorded(toolbar_panel::LAYOUT_KEY).has(kit::item_state_flags::DISABLED));
-        // The gizmo's defaults: Move on (a disabled toggle keeps its on state as the control fill), Rotate off.
-        CHECK(recorded(toolbar_panel::TOOL_KEYS[0]).fill == kit::colour_token::CONTROL);
-        CHECK(recorded(toolbar_panel::TOOL_KEYS[1]).fill == kit::colour_token::CLEAR);
+        // The gizmo's defaults: Move on (a disabled toggle keeps its on state as the control fill), Select off
+        // (editor UX round 2, item 1: Move is TOOL_KEYS[1] now that Select leads).
+        CHECK(recorded(toolbar_panel::TOOL_KEYS[1]).fill == kit::colour_token::CONTROL);
+        CHECK(recorded(toolbar_panel::TOOL_KEYS[0]).fill == kit::colour_token::CLEAR);
         // Activating a disabled control does nothing and breaks nothing: the defaults keep Move.
-        click(editor, toolbar, nullptr, scope, toolbar_panel::TOOL_KEYS[1]);
-        CHECK(recorded(toolbar_panel::TOOL_KEYS[0]).fill == kit::colour_token::CONTROL);
-        CHECK(recorded(toolbar_panel::TOOL_KEYS[1]).fill == kit::colour_token::CLEAR);
-        click(editor, toolbar, nullptr, scope, toolbar_panel::PIVOT_KEY);
-        CHECK(record().text_of(recorded(toolbar_panel::PIVOT_KEY)) == "Pivot World");
+        click(editor, toolbar, nullptr, scope, toolbar_panel::TOOL_KEYS[0]);
+        CHECK(recorded(toolbar_panel::TOOL_KEYS[1]).fill == kit::colour_token::CONTROL);
+        CHECK(recorded(toolbar_panel::TOOL_KEYS[0]).fill == kit::colour_token::CLEAR);
+        // editor UX round 2, item 2: the space toggle keeps the globe and its accessible name, "Global space".
+        click(editor, toolbar, nullptr, scope, toolbar_panel::SPACE_KEY);
+        CHECK(record().text_of(recorded(toolbar_panel::SPACE_KEY)) == "Global space");
         click(editor, toolbar, nullptr, scope, toolbar_panel::PLAY_KEY);
         CHECK_FALSE(editor.context().has_scene());
         CHECK(editor.context().play().state() == play_state::EDITING);
     }
 
-    TEST_CASE("toolbar_panel - the tools, Pivot and Snap drive the Scene panel's gizmo") {
+    TEST_CASE("toolbar_panel - the tools, the space toggle and Snap drive the Scene panel's gizmo") {
         editor_test::headless_editor editor = {};
         toolbar_panel toolbar = {};
         gizmo_controller gizmo = {};
@@ -560,26 +603,30 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         editor_test::ui_kit uiKit;
         draw_strip(editor, toolbar, &gizmo, scope);
         CHECK(gizmo.operation() == gizmo_operation::TRANSLATE);
+        // editor UX round 2, item 1: Select, Move, Rotate, Scale (All is gone).
         const std::array<std::pair<usize, gizmo_operation>, 4> tools = {
-            std::pair{usize{1}, gizmo_operation::ROTATE},
-            std::pair{usize{2}, gizmo_operation::SCALE},
-            std::pair{usize{3}, gizmo_operation::UNIVERSAL},
-            std::pair{usize{0}, gizmo_operation::TRANSLATE},
+            std::pair{usize{2}, gizmo_operation::ROTATE},
+            std::pair{usize{3}, gizmo_operation::SCALE},
+            std::pair{usize{0}, gizmo_operation::SELECT},
+            std::pair{usize{1}, gizmo_operation::TRANSLATE},
         };
         for (const auto &[index, operation] : tools) {
             CAPTURE(index);
             click(editor, toolbar, &gizmo, scope, toolbar_panel::TOOL_KEYS[index]);
             CHECK(gizmo.operation() == operation);
         }
-        // Pivot shows the space and switches it.
+        // The space toggle shows the space and switches it (editor UX round 2, item 2: its accessible name, not
+        // "Pivot World" / "Pivot Local").
         CHECK(gizmo.space() == gizmo_space::WORLD);
-        CHECK(record().text_of(recorded(toolbar_panel::PIVOT_KEY)) == "Pivot World");
-        click(editor, toolbar, &gizmo, scope, toolbar_panel::PIVOT_KEY);
+        CHECK(record().text_of(recorded(toolbar_panel::SPACE_KEY)) == "Global space");
+        click(editor, toolbar, &gizmo, scope, toolbar_panel::SPACE_KEY);
         CHECK(gizmo.space() == gizmo_space::LOCAL);
-        CHECK(record().text_of(recorded(toolbar_panel::PIVOT_KEY)) == "Pivot Local");
-        click(editor, toolbar, &gizmo, scope, toolbar_panel::PIVOT_KEY);
+        CHECK(record().text_of(recorded(toolbar_panel::SPACE_KEY)) == "Local space");
+        click(editor, toolbar, &gizmo, scope, toolbar_panel::SPACE_KEY);
         CHECK(gizmo.space() == gizmo_space::WORLD);
-        // Snap turns snapping on (the accent look) and off; its step field is disabled while it is off.
+        // Snap turns snapping on (the accent look) and off; its step field is disabled while it is off. editor UX
+        // round 2, item 3: Snap is the magnet icon alone, named "Snap" for accessibility.
+        CHECK(record().text_of(recorded(toolbar_panel::SNAP_KEY)) == "Snap");
         CHECK_FALSE(gizmo.snap_enabled());
         CHECK(recorded(field_key(toolbar_panel::SNAP_STEP_KEY)).has(kit::item_state_flags::DISABLED));
         CHECK(recorded(toolbar_panel::SNAP_KEY).fill == kit::colour_token::CONTROL);
@@ -649,7 +696,8 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
     }
 
     TEST_CASE("toolbar_panel - the snap step field edits the step of the gizmo's current tool") {
-        // One field, for the operation the gizmo shows; universal snaps with the translate step.
+        // One field, for the operation the gizmo shows; universal snaps with the translate step, and so does Select
+        // (editor UX round 2, item 1).
         editor_test::headless_editor editor = {};
         toolbar_panel toolbar = {};
         gizmo_controller gizmo = {};
@@ -658,6 +706,7 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         draw_strip(editor, toolbar, &gizmo, scope);
         for (const gizmo_operation operation : {
           gizmo_operation::TRANSLATE, gizmo_operation::ROTATE, gizmo_operation::SCALE, gizmo_operation::UNIVERSAL,
+          gizmo_operation::SELECT,
         }) {
             CAPTURE(to_string(operation));
             gizmo.set_operation(operation);
@@ -681,23 +730,28 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         CHECK(gizmo.snap_rotate_degrees() == doctest::Approx(180.0f));
     }
 
-    TEST_CASE("toolbar_panel - Play, Pause, Step and Stop send the play commands, Play also resumes") {
+    TEST_CASE("toolbar_panel - Play/Pause, Step and Stop send the play commands, the toggle also resumes") {
+        // editor UX round 2, item 4: Play and Pause are one toggle (PLAY_KEY); Step works from playing too.
         editor_test::headless_editor editor = {};
         toolbar_panel toolbar = {};
         gizmo_controller gizmo = {};
         imgui_frame_scope scope{};
         editor_test::ui_kit uiKit;
+        // The strip's first frame hides what follows its first spacer (04b 3.16.5): the second shows it (editor UX
+        // round 2, item 4: the Play colour check below now comes before the first click, so it needs that frame).
         draw_strip(editor, toolbar, &gizmo, scope);
+        draw_strip(editor, toolbar, &gizmo, scope);
+        // The Play icon is in the play colour (the mockup's); editor UX round 2, item 4: checked in Edit mode, before
+        // the click, since the one toggle shows Pause while playing.
+        CHECK(recorded(toolbar_panel::PLAY_KEY).text == kit::colour_token::PLAY);
         click(editor, toolbar, &gizmo, scope, toolbar_panel::PLAY_KEY);
         CHECK(editor.context().play().state() == play_state::PLAYING);
-        // Pause is a toggle in the play tone, on while paused; the same control resumes.
-        CHECK(recorded(toolbar_panel::PAUSE_KEY).fill == kit::colour_token::CLEAR);
-        click(editor, toolbar, &gizmo, scope, toolbar_panel::PAUSE_KEY);
+        // The toggle is in the play tone, on while paused; the same control pauses and resumes.
+        CHECK(recorded(toolbar_panel::PLAY_KEY).fill == kit::colour_token::CLEAR);
+        click(editor, toolbar, &gizmo, scope, toolbar_panel::PLAY_KEY);
         CHECK(editor.context().play().state() == play_state::PAUSED);
-        CHECK(recorded(toolbar_panel::PAUSE_KEY).fill == kit::colour_token::PLAY_SOFT);
-        CHECK(recorded(toolbar_panel::PAUSE_KEY).text == kit::colour_token::PLAY_TEXT);
-        // The Play icon is in the play colour (the mockup's).
-        CHECK(recorded(toolbar_panel::PLAY_KEY).text == kit::colour_token::PLAY);
+        CHECK(recorded(toolbar_panel::PLAY_KEY).fill == kit::colour_token::PLAY_SOFT);
+        CHECK(recorded(toolbar_panel::PLAY_KEY).text == kit::colour_token::PLAY_TEXT);
         // Paused, the game advances only by what Step asks for: one fixed update per click (play.step without a
         // count; the field that set more is gone), and the pump runs nothing else while paused.
         u64 before = editor.context().engine().time().fixedStepIndex;
@@ -712,20 +766,245 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         click(editor, toolbar, &gizmo, scope, toolbar_panel::STEP_KEY);
         editor.pump(2);
         CHECK(editor.context().engine().time().fixedStepIndex == before + 2);
-        click(editor, toolbar, &gizmo, scope, toolbar_panel::PAUSE_KEY);
-        CHECK(editor.context().play().state() == play_state::PLAYING);
-        click(editor, toolbar, &gizmo, scope, toolbar_panel::PAUSE_KEY);
-        CHECK(editor.context().play().state() == play_state::PAUSED);
-        // Play resumes a paused game.
+        // The lit toggle resumes a paused game, and pauses it again.
         click(editor, toolbar, &gizmo, scope, toolbar_panel::PLAY_KEY);
         CHECK(editor.context().play().state() == play_state::PLAYING);
-        // Playing, there is nothing for Play or Step to do.
-        CHECK(recorded(toolbar_panel::PLAY_KEY).has(kit::item_state_flags::DISABLED));
-        CHECK(recorded(toolbar_panel::STEP_KEY).has(kit::item_state_flags::DISABLED));
+        click(editor, toolbar, &gizmo, scope, toolbar_panel::PLAY_KEY);
+        CHECK(editor.context().play().state() == play_state::PAUSED);
+        click(editor, toolbar, &gizmo, scope, toolbar_panel::PLAY_KEY);
+        CHECK(editor.context().play().state() == play_state::PLAYING);
+        // Playing, the toggle is live (it pauses) and so is Step.
+        CHECK_FALSE(recorded(toolbar_panel::PLAY_KEY).has(kit::item_state_flags::DISABLED));
+        CHECK_FALSE(recorded(toolbar_panel::STEP_KEY).has(kit::item_state_flags::DISABLED));
         click(editor, toolbar, &gizmo, scope, toolbar_panel::STOP_KEY);
         CHECK(editor.context().play().state() == play_state::EDITING);
         CHECK(recorded(toolbar_panel::STOP_KEY).has(kit::item_state_flags::DISABLED));
-        CHECK(recorded(toolbar_panel::PAUSE_KEY).has(kit::item_state_flags::DISABLED));
+        CHECK(recorded(toolbar_panel::STEP_KEY).has(kit::item_state_flags::DISABLED));
+    }
+
+    TEST_CASE("toolbar_panel - Play/Pause is one toggle: Play in Edit mode, Pause while playing, lit while paused, "
+      "each firing its command") {
+        // editor UX round 2, item 4.
+        editor_test::headless_editor editor = {};
+        toolbar_panel toolbar = {};
+        gizmo_controller gizmo = {};
+        imgui_frame_scope scope(math::vec2(1600.0f, 720.0f));
+        editor_test::ui_kit uiKit;
+        draw_strip(editor, toolbar, &gizmo, scope);
+        draw_strip(editor, toolbar, &gizmo, scope);
+        const auto hover_tip = [&](std::string_view tip) {
+            scope.set_mouse(recorded(toolbar_panel::PLAY_KEY).bounds.centre(), false);
+            for (i32 frame = 0; frame < 41; ++frame) {
+                draw_strip(editor, toolbar, &gizmo, scope);
+            }
+            CHECK(find_text(kit::widget_kind::LABEL, tip) != nullptr);
+            scope.set_mouse(math::vec2(800.0f, 400.0f), false);
+            draw_strip(editor, toolbar, &gizmo, scope);
+        };
+        struct expected_state {
+            play_state state = play_state::EDITING;
+            std::string_view text = {};
+            std::string_view tip = {};
+            kit::colour_token fill = kit::colour_token::CLEAR;
+            kit::colour_token ink = kit::colour_token::CLEAR;
+            std::string_view command = {};
+            play_state next = play_state::EDITING;
+        };
+        const std::array<expected_state, 3> states = {{
+            {play_state::EDITING, "Play (F5)", "Play the scene (F5)", kit::colour_token::CLEAR,
+             kit::colour_token::PLAY, "play.start", play_state::PLAYING},
+            {play_state::PLAYING, "Pause", "Pause the game", kit::colour_token::CLEAR, kit::colour_token::BODY_TEXT,
+             "play.pause", play_state::PAUSED},
+            {play_state::PAUSED, "Pause", "Resume the game (F5)", kit::colour_token::PLAY_SOFT,
+             kit::colour_token::PLAY_TEXT, "play.resume", play_state::PLAYING},
+        }};
+        for (const expected_state &expected : states) {
+            CAPTURE(to_string(expected.state));
+            REQUIRE(editor.context().play().state() == expected.state);
+            const kit::record_item &toggle = recorded(toolbar_panel::PLAY_KEY);
+            CHECK(toggle.kind == kit::widget_kind::TOGGLE);
+            CHECK_FALSE(toggle.has(kit::item_state_flags::DISABLED));
+            CHECK(record().text_of(toggle) == expected.text);
+            CHECK(toggle.fill == expected.fill);
+            CHECK(toggle.text == expected.ink);
+            hover_tip(expected.tip);
+            watch_commands(editor);
+            click(editor, toolbar, &gizmo, scope, toolbar_panel::PLAY_KEY);
+            CHECK(executed(editor) == std::vector<std::string>{std::string(expected.command)});
+            CHECK(editor.context().play().state() == expected.next);
+        }
+        // Without a scene there is nothing to play: "toolbar_panel - draws without a scene and without a Scene
+        // panel" checks the toggle is disabled then.
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("toolbar_panel - Step is disabled in Edit mode and steps once from playing or paused") {
+        // editor UX round 2, item 4: Step works in Play mode; while playing it pauses, then steps once.
+        editor_test::headless_editor editor = {};
+        toolbar_panel toolbar = {};
+        gizmo_controller gizmo = {};
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_strip(editor, toolbar, &gizmo, scope);
+        CHECK(recorded(toolbar_panel::STEP_KEY).has(kit::item_state_flags::DISABLED));
+        watch_commands(editor);
+        click(editor, toolbar, &gizmo, scope, toolbar_panel::STEP_KEY);
+        CHECK(executed(editor).empty());
+        CHECK(editor.context().play().state() == play_state::EDITING);
+
+        (void) editor.ok("play.start");
+        draw_strip(editor, toolbar, &gizmo, scope);
+        CHECK_FALSE(recorded(toolbar_panel::STEP_KEY).has(kit::item_state_flags::DISABLED));
+        // From playing: pause, then one fixed update.
+        editor.pump(2);
+        u64 before = editor.context().engine().time().fixedStepIndex;
+        editor.clear_events();
+        click(editor, toolbar, &gizmo, scope, toolbar_panel::STEP_KEY);
+        // Two commands, two command.executed events (DESIGN 9, item 11).
+        CHECK(executed(editor) == std::vector<std::string>{"play.pause", "play.step"});
+        CHECK(editor.context().play().state() == play_state::PAUSED);
+        CHECK(editor.context().play().has_pending_step());
+        editor.pump(2);
+        CHECK_FALSE(editor.context().play().has_pending_step());
+        CHECK(editor.context().engine().time().fixedStepIndex == before + 1);
+        // From paused: one fixed update, no second pause.
+        before = editor.context().engine().time().fixedStepIndex;
+        editor.clear_events();
+        click(editor, toolbar, &gizmo, scope, toolbar_panel::STEP_KEY);
+        CHECK(executed(editor) == std::vector<std::string>{"play.step"});
+        editor.pump(2);
+        CHECK(editor.context().engine().time().fixedStepIndex == before + 1);
+        CHECK(editor.context().play().state() == play_state::PAUSED);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("toolbar_panel - no All tool in edit, playing or paused (item 1)") {
+        // editor UX round 2, item 1: All left the toolbar. Its old key, "tool.all", is never recorded, and the tool
+        // group holds exactly the four tools, in every play state.
+        editor_test::headless_editor editor = {};
+        toolbar_panel toolbar = {};
+        gizmo_controller gizmo = {};
+        imgui_frame_scope scope(math::vec2(1600.0f, 720.0f));
+        editor_test::ui_kit uiKit;
+        for (const char *command : {"", "play.start", "play.pause"}) {
+            CAPTURE(command);
+            if (std::string_view(command).size() > 0) {
+                (void) editor.ok(command);
+            }
+            draw_strip(editor, toolbar, &gizmo, scope);
+            draw_strip(editor, toolbar, &gizmo, scope);
+            CHECK(record().find("tool.all") == nullptr);
+            CHECK(find_text(kit::widget_kind::TOGGLE, "All") == nullptr);
+            usize tools = 0;
+            for (const kit::record_item &item : record().items()) {
+                if (record().key_of(item).starts_with("tool.")) {
+                    ++tools;
+                    const auto found = std::find(
+                      toolbar_panel::TOOL_KEYS.begin(), toolbar_panel::TOOL_KEYS.end(), record().key_of(item)
+                    );
+                    CHECK(found != toolbar_panel::TOOL_KEYS.end());
+                }
+            }
+            CHECK(tools == 4);
+            for (const std::string_view key : toolbar_panel::TOOL_KEYS) {
+                CAPTURE(key);
+                CHECK(recorded(key).kind == kit::widget_kind::TOGGLE);
+            }
+        }
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("toolbar_panel - the space toggle shows the globe in global space and the cube in local space, its "
+      "tooltip naming the mode") {
+        // editor UX round 2, item 2: an icon button, never lit, alone in its group; its icon is the space.
+        editor_test::headless_editor editor = {};
+        toolbar_panel toolbar = {};
+        gizmo_controller gizmo = {};
+        imgui_frame_scope scope(math::vec2(1600.0f, 720.0f));
+        editor_test::ui_kit uiKit;
+        draw_strip(editor, toolbar, &gizmo, scope);
+        draw_strip(editor, toolbar, &gizmo, scope);
+        const auto hover_tip = [&](std::string_view tip) {
+            scope.set_mouse(recorded(toolbar_panel::SPACE_KEY).bounds.centre(), false);
+            for (i32 frame = 0; frame < 41; ++frame) {
+                draw_strip(editor, toolbar, &gizmo, scope);
+            }
+            CHECK(find_text(kit::widget_kind::LABEL, tip) != nullptr);
+            scope.set_mouse(math::vec2(800.0f, 400.0f), false);
+            draw_strip(editor, toolbar, &gizmo, scope);
+        };
+        for (const gizmo_space space : {gizmo_space::WORLD, gizmo_space::LOCAL}) {
+            const bool world = space == gizmo_space::WORLD;
+            CAPTURE(world);
+            gizmo.set_space(space);
+            // The globe or the cube: with that icon unregistered, the strip asks for it by name (one WARN naming
+            // it) and never for the other space's.
+            const std::string_view icon = world ? "space.global" : "space.local";
+            const std::string_view other = world ? "space.local" : "space.global";
+            REQUIRE(uiKit.kit().icons().remove(icon));
+            {
+                const testing::log_capture logs;
+                draw_strip(editor, toolbar, &gizmo, scope);
+                CHECK(logs.contains(core::log_level::WARN, std::format("the icon '{}' is not registered", icon)));
+                CHECK_FALSE(logs.contains(other));
+            }
+            const kit::record_item &toggle = recorded(toolbar_panel::SPACE_KEY);
+            CHECK(toggle.kind == kit::widget_kind::ICON_BUTTON);
+            CHECK(toggle.bounds.size() == math::vec2(28.0f, 26.0f));
+            // Never lit: neither space is an "on" state.
+            CHECK(toggle.fill == kit::colour_token::CLEAR);
+            CHECK(record().text_of(toggle) == (world ? "Global space" : "Local space"));
+            hover_tip(
+              world ? "Global space: the gizmo follows the world axes (click for local)"
+                    : "Local space: the gizmo follows the entity's axes (click for global)"
+            );
+        }
+    }
+
+    TEST_CASE("toolbar_panel - Snap is an icon with its step field, lit while on, tooltip Snap on/off") {
+        // editor UX round 2, item 3: the magnet icon alone (no label), joined to the step field; the accent while
+        // snapping is on.
+        editor_test::headless_editor editor = {};
+        toolbar_panel toolbar = {};
+        gizmo_controller gizmo = {};
+        imgui_frame_scope scope(math::vec2(1600.0f, 720.0f));
+        editor_test::ui_kit uiKit;
+        draw_strip(editor, toolbar, &gizmo, scope);
+        draw_strip(editor, toolbar, &gizmo, scope);
+        const auto hover_tip = [&](std::string_view tip) {
+            scope.set_mouse(recorded(toolbar_panel::SNAP_KEY).bounds.centre(), false);
+            for (i32 frame = 0; frame < 41; ++frame) {
+                draw_strip(editor, toolbar, &gizmo, scope);
+            }
+            CHECK(find_text(kit::widget_kind::LABEL, tip) != nullptr);
+            scope.set_mouse(math::vec2(800.0f, 400.0f), false);
+            draw_strip(editor, toolbar, &gizmo, scope);
+        };
+        const kit::token_set &tokens = uiKit.kit().tokens();
+        // Icon-only: as wide as the magnet (16) with the button's padding on both sides, no label.
+        const kit::button_props iconOnly = {
+          .icon = "snap.magnet", .name = "Snap", .iconSize = kit::metric::ICON_LARGE,
+        };
+        const f32 width = kit::measure(iconOnly, uiKit.kit().metrics(), tokens).x;
+        // The magnet, not the grid: with it unregistered the strip asks for it by name.
+        REQUIRE(uiKit.kit().icons().remove("snap.magnet"));
+        {
+            const testing::log_capture logs;
+            draw_strip(editor, toolbar, &gizmo, scope);
+            CHECK(logs.contains(core::log_level::WARN, "the icon 'snap.magnet' is not registered"));
+        }
+        for (const bool on : {false, true}) {
+            CAPTURE(on);
+            gizmo.set_snap(on, gizmo.snap_translate(), gizmo.snap_rotate_degrees(), gizmo.snap_scale());
+            draw_strip(editor, toolbar, &gizmo, scope);
+            const kit::record_item &snap = recorded(toolbar_panel::SNAP_KEY);
+            CHECK(snap.kind == kit::widget_kind::BUTTON);
+            CHECK(record().text_of(snap) == "Snap");
+            CHECK(snap.bounds.width() == doctest::Approx(width));
+            CHECK(snap.fill == (on ? kit::colour_token::ACCENT_SOFT : kit::colour_token::CONTROL));
+            CHECK(recorded(field_key(toolbar_panel::SNAP_STEP_KEY)).has(kit::item_state_flags::DISABLED) == !on);
+            hover_tip(on ? "Snap on" : "Snap off");
+        }
     }
 
     TEST_CASE("toolbar_panel - the Persist pill counts the pins, enabled while playing or paused, selection or not") {
@@ -1297,12 +1576,13 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         scope.set_mouse(math::vec2(800.0f, 400.0f), false);
         draw_strip(editor, toolbar, &gizmo, scope);
         CHECK(find_text(kit::widget_kind::LABEL, STOP_TIP) == nullptr);
-        // Step's tooltip says what one click does now that no field sets a count.
+        // Step's tooltip says what one click does now that no field sets a count (editor UX round 2, item 4: the
+        // board's name, for playing and paused alike).
         scope.set_mouse(recorded(toolbar_panel::STEP_KEY).bounds.centre(), false);
         for (i32 frame = 0; frame < 41; ++frame) {
             draw_strip(editor, toolbar, &gizmo, scope);
         }
-        CHECK(find_text(kit::widget_kind::LABEL, "Advance the paused game by one fixed update") != nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, "Step one fixed update") != nullptr);
     }
 
     TEST_CASE("toolbar_panel - steady frames allocate nothing") {

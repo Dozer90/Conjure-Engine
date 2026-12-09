@@ -19,6 +19,7 @@
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/command_registry.h"
 #include "conjure/editor/editor_command.h"
+#include "conjure/editor/event_broadcaster.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/paint.h"
 #include "conjure/editor/kit/popups.h"
@@ -751,6 +752,31 @@ namespace {
     }
 
     /// <summary>
+    /// Subscribes the test client to command.executed (off by default) and forgets the events so far, so executed()
+    /// lists the commands sent from here on.
+    /// </summary>
+    void watch_commands(editor_test::headless_editor &editor) {
+        editor.context().events().set_subscriptions(
+          editor.client_id(),
+          default_subscriptions() | event_bit(editor_event::COMMAND_EXECUTED)
+        );
+        editor.clear_events();
+    }
+
+    /// <summary>
+    /// The commands executed since watch_commands() or the last clear_events(), in order, by name.
+    /// </summary>
+    [[nodiscard]] std::vector<std::string> executed(const editor_test::headless_editor &editor) {
+        std::vector<std::string> commands = {};
+        for (const protocol_event &event : editor.events()) {
+            if (event.name == "command.executed") {
+                commands.emplace_back(event.data.root()["cmd"].as_string());
+            }
+        }
+        return commands;
+    }
+
+    /// <summary>
     /// True when a label of the last frame holds 'text' (a dialog's paragraph is one label of its whole text).
     /// </summary>
     [[nodiscard]] bool label_contains(std::string_view text) {
@@ -938,11 +964,11 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(ImGui::FindWindowByName(toolbar_panel::WINDOW_NAME) != nullptr);
         CHECK(ImGui::FindWindowByName(status_bar::WINDOW_NAME) != nullptr);
         CHECK(ImGui::FindWindowByName(start_screen::WINDOW_NAME) == nullptr);
-        // The workspace refreshed the status bar (the scene segment is filled). The test editor runs no protocol
-        // server and has no agent, so no AI segment appears at all (3.16.12), not even "AI off".
-        CHECK_FALSE(workspace.status().segment(status_segment::SCENE).empty());
+        // The workspace refreshed the status bar (editor UX round 2, item 17: the build segment is filled; the scene
+        // and AI state segments are gone). The test editor runs no protocol server and has no agent, so no AI segment
+        // appears at all (3.16.12), not even "AI off".
+        CHECK_FALSE(workspace.status().segment(status_segment::BUILD).empty());
         CHECK(workspace.status().segment(status_segment::AI_PORT).empty());
-        CHECK(workspace.status().segment(status_segment::AI_STATE).empty());
         // Drawing outside a frame is a no-op.
         workspace.draw(editor.context());
         CHECK(workspace.frames_drawn() == 3);
@@ -1098,7 +1124,80 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(plugin_panel_hidden(workspace));
     }
 
-    TEST_CASE("editor_workspace - the toolbar's tool, pivot and snap controls drive the Scene panel's gizmo") {
+    TEST_CASE("editor_workspace - the title area's unsaved dot shows only while the open scene has unsaved changes") {
+        // The owner's decision of 2026-12-09 ("Title bar dot please"): with the status bar's scene text gone (item 17),
+        // the menu bar's title area marks unsaved changes with a 7 px dot in the play tone after the scene's name,
+        // with no text beside it.
+        const auto dot = []() {
+            return kit::current()->record().find(editor_workspace::TITLE_UNSAVED_KEY);
+        };
+        const auto drawn_text = [](std::string_view key) {
+            const kit::record_item *item = kit::current()->record().find(key);
+            return item != nullptr ? std::string(kit::current()->record().text_of(*item)) : std::string("<none>");
+        };
+        {
+            // No scene: the project's name alone, no dot.
+            editor_test::headless_editor_options options = {};
+            options.withScene = false;
+            editor_test::headless_editor editor(options);
+            editor_workspace workspace = {};
+            workspace.create_default_panels(editor.context());
+            imgui_frame_scope scope{};
+            editor_test::ui_kit uiKit;
+            draw_frame(editor, workspace, scope);
+            draw_frame(editor, workspace, scope);
+            CHECK(drawn_text(editor_workspace::TITLE_PROJECT_KEY) == editor.context().project()->description().name);
+            CHECK(kit::current()->record().find(editor_workspace::TITLE_SCENE_KEY) == nullptr);
+            CHECK(dot() == nullptr);
+        }
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        REQUIRE_FALSE(editor.context().scene_dirty());
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        imgui_frame_scope scope(math::vec2(1600.0f, 900.0f));
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        // A saved scene: the project, "/" and the scene's file name, no dot.
+        CHECK(drawn_text(editor_workspace::TITLE_PROJECT_KEY) == editor.context().project()->description().name);
+        CHECK(drawn_text(editor_workspace::TITLE_DIVIDER_KEY) == "/");
+        CHECK(drawn_text(editor_workspace::TITLE_SCENE_KEY) == "test.scene.json");
+        CHECK(kit::current()->record().find(editor_workspace::TITLE_SCENE_KEY)->text == kit::colour_token::STRONG);
+        CHECK(kit::current()->record().find(editor_workspace::TITLE_PROJECT_KEY)->text == kit::colour_token::MUTED);
+        CHECK(dot() == nullptr);
+        // An edit marks the scene dirty: the dot appears, 7 x 7 in the play tone, GAP_ROW (6) after the name and
+        // centred on its line, in the menu bar's band, with no text of its own.
+        (void) editor.create_entity("Edited");
+        REQUIRE(editor.context().scene_dirty());
+        draw_frame(editor, workspace, scope);
+        REQUIRE(dot() != nullptr);
+        const kit::record_item &unsaved = *dot();
+        const kit::rect name = kit::current()->record().find(editor_workspace::TITLE_SCENE_KEY)->bounds;
+        CHECK(unsaved.kind == kit::widget_kind::DOT);
+        CHECK(unsaved.fill == kit::colour_token::PLAY);
+        CHECK(unsaved.bounds.size() == math::vec2(7.0f, 7.0f));
+        CHECK(unsaved.bounds.min.x == doctest::Approx(name.max.x + 6.0f));
+        CHECK(std::abs(unsaved.bounds.centre().y - name.centre().y) <= 1.0f);
+        CHECK(unsaved.bounds.max.y <= uiKit.kit().tokens().px(kit::metric::MENU_BAR));
+        CHECK(kit::current()->record().text_of(unsaved).empty());
+        // Hovered, it names what it marks.
+        scope.set_mouse(unsaved.bounds.centre(), false);
+        bool tip = false;
+        for (i32 frame = 0; frame < 41 && !tip; ++frame) {
+            draw_frame(editor, workspace, scope);
+            tip = label_contains(editor_workspace::TITLE_UNSAVED_TIP);
+        }
+        CHECK(tip);
+        scope.set_mouse(math::vec2(-FLT_MAX, -FLT_MAX), false);
+        // Saved again: the dot goes.
+        (void) editor.ok("scene.save");
+        REQUIRE_FALSE(editor.context().scene_dirty());
+        draw_frame(editor, workspace, scope);
+        CHECK(dot() == nullptr);
+    }
+
+    TEST_CASE("editor_workspace - the toolbar's tool, space and snap controls drive the Scene panel's gizmo") {
         editor_test::headless_editor editor = {};
         editor_workspace workspace = {};
         workspace.create_default_panels(editor.context());
@@ -1113,8 +1212,9 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK_FALSE(scene->gizmo().snap_enabled());
         // Each control clicked the way keyboard navigation does: activated now, pressed in the next frame. The
         // toolbar draws with the kit: its controls are found in the kit's frame record by their keys.
+        // editor UX round 2, items 1 and 2: Rotate is TOOL_KEYS[2] (Select leads the tools), SPACE_KEY replaces Pivot.
         for (const std::string_view key : {
-          toolbar_panel::TOOL_KEYS[1], toolbar_panel::PIVOT_KEY, toolbar_panel::SNAP_KEY,
+          toolbar_panel::TOOL_KEYS[2], toolbar_panel::SPACE_KEY, toolbar_panel::SNAP_KEY,
         }) {
             const kit::record_item *control = uiKit.kit().record().find(key);
             REQUIRE(control != nullptr);
@@ -2485,6 +2585,31 @@ TEST_SUITE("editor/ui/editor_workspace") {
         (void) editor.ok("play.step", core::json::object({{"fixedSteps", 5}}));
         editor.pump(2);
         CHECK(editor.context().engine().time().fixedStepIndex == before + 5);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("editor_workspace - the Play menu's Step steps once from playing") {
+        // editor UX round 2, item 4: Play > Step is enabled in Play mode, as the toolbar's Step; from playing it
+        // pauses the game, then steps it by one fixed update (play.pause, then play.step).
+        editor_test::headless_editor editor = {};
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        CHECK_FALSE(menu_item_enabled(editor, workspace, scope, "Play", "Step"));
+        (void) editor.ok("play.start");
+        draw_frame(editor, workspace, scope);
+        CHECK(menu_item_enabled(editor, workspace, scope, "Play", "Step"));
+        editor.pump(2);
+        const u64 before = editor.context().engine().time().fixedStepIndex;
+        watch_commands(editor);
+        click_menu(editor, workspace, scope, "Play", "Step");
+        CHECK(executed(editor) == std::vector<std::string>{"play.pause", "play.step"});
+        CHECK(editor.context().play().state() == play_state::PAUSED);
+        editor.pump(2);
+        CHECK(editor.context().engine().time().fixedStepIndex == before + 1);
+        CHECK(menu_item_enabled(editor, workspace, scope, "Play", "Step"));
         (void) editor.ok("play.stop");
     }
 
@@ -5637,8 +5762,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(panel_window("hierarchy") == nullptr);
         CHECK(panel_window("viewport") == nullptr);
         CHECK(workspace.default_layouts_built() == 0);
-        // The status bar still reports.
-        CHECK(workspace.status().segment(status_segment::SCENE) == "No scene");
+        // The status bar still reports (editor UX round 2, item 17: its build segment; the scene segment is gone).
+        CHECK_FALSE(workspace.status().segment(status_segment::BUILD).empty());
     }
 
     TEST_CASE("editor_workspace - without a project the trust question is asked over the start screen") {

@@ -22,7 +22,6 @@
 #include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/persist_panel.h"
-#include "conjure/editor/ui/status_bar.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scripting/native_api.h"
@@ -171,10 +170,12 @@ namespace {
         );
     }
 
-    [[nodiscard]] std::string pin_count(editor_test::headless_editor &editor) {
-        status_bar bar = {};
-        bar.refresh(editor.context());
-        return std::string(bar.segment(status_segment::PERSIST));
+    /// <summary>
+    /// How many pins the play session holds, read from the persist list (editor UX round 2, item 17: the status bar's
+    /// pins segment that counted them is gone).
+    /// </summary>
+    [[nodiscard]] usize pin_count(editor_test::headless_editor &editor) {
+        return editor.context().play().persisted().size();
     }
 
     [[nodiscard]] bool contains(const std::string &text, std::string_view part) {
@@ -624,7 +625,8 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
         (void) editor.ok("play.stop");
     }
 
-    TEST_CASE("persist_panel - Unpin removes its pin, Unpin all the rest, and the status bar counts the same list") {
+    TEST_CASE("persist_panel - Unpin removes its pin, Unpin all the rest, and the persist list counts the same pins") {
+        // editor UX round 2, item 17: renamed from "..., and the status bar counts the same list": no pins segment.
         editor_test::headless_editor editor = {};
         const std::string first = editor.create_entity("First");
         const std::string second = editor.create_entity("Second");
@@ -636,24 +638,25 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
         editor_test::ui_kit uiKit;
         draw_panel(editor, panel, scope);
         CHECK(panel.rows_drawn() == 0);
-        // Nothing pinned: the status bar shows no pins segment (it would repeat the toolbar's lit "Persist 0").
-        CHECK(pin_count(editor).empty());
+        // Nothing pinned (editor UX round 2, item 17: counted from the persist list, not a status bar segment).
+        CHECK(pin_count(editor) == 0);
 
-        // A pin made as the inspector makes one (play_controller from the UI client) shows here and in the status bar:
-        // one list.
+        // A pin made as the inspector makes one (play_controller from the UI client) shows here and in the persist
+        // list: one list.
         persist_request entityPin = {};
         entityPin.entity = editor.scene().find_guid(*core::uuid::parse(first));
         REQUIRE(editor.context().play().pin(entityPin).has_value());
         REQUIRE(pins(editor).size() == 1);
         draw_panel(editor, panel, scope);
         CHECK(panel.rows_drawn() == 1);
-        CHECK(pin_count(editor) == "1 change persists on Stop");
+        // editor UX round 2, item 17: a count from the persist list, not the removed status bar text.
+        CHECK(pin_count(editor) == 1);
 
         pin(editor, args({{"entity", second}, {"path", "transform.position"}}));
         pin(editor, args({{"entity", third}, {"component", "transform"}}));
         draw_panel(editor, panel, scope);
         CHECK(panel.rows_drawn() == 3);
-        CHECK(pin_count(editor) == "3 changes persist on Stop");
+        CHECK(pin_count(editor) == 3); // editor UX round 2, item 17: the count, not the status bar text.
         const u64 revision = editor.context().revision();
 
         // The row of the field pin (the second).
@@ -664,7 +667,7 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
         CHECK(pins(editor)[0].scope == persist_scope::ENTITY);
         CHECK(pins(editor)[1].scope == persist_scope::COMPONENT);
         CHECK(panel.rows_drawn() == 2);
-        CHECK(pin_count(editor) == "2 changes persist on Stop");
+        CHECK(pin_count(editor) == 2); // editor UX round 2, item 17: the count, not the status bar text.
         // The row of the component pin, now the second.
         REQUIRE(unpin_ids().size() == 2);
         activate(editor, panel, scope, unpin_ids()[1]);
@@ -679,7 +682,7 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
         activate(editor, panel, scope, all->id);
         CHECK(pins(editor).empty());
         CHECK(panel.rows_drawn() == 0);
-        CHECK(pin_count(editor).empty());
+        CHECK(pin_count(editor) == 0); // editor UX round 2, item 17: the count, not the status bar text.
         // Unpinning is UI state, never a scene edit.
         CHECK(editor.context().revision() == revision);
         CHECK(editor.saw_event("persist.changed"));

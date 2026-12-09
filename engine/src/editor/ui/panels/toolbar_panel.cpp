@@ -34,8 +34,7 @@ namespace conjure::editor::ui {
         constexpr std::string_view SNAP_STEP_SAMPLE = "00.00";
 
         /// <summary>
-        /// One tool of the segmented group: its icon (none for All, which has no glyph in the mockup and shows its
-        /// label), its accessible name and its tooltip.
+        /// One tool of the segmented group: its icon, its accessible name and its tooltip.
         /// </summary>
         struct tool_entry {
             std::string_view icon = {};
@@ -44,8 +43,15 @@ namespace conjure::editor::ui {
             gizmo_operation operation = gizmo_operation::TRANSLATE;
         };
 
-        // W, E and R belong to the Scene panel (they act while it is focused or under the cursor).
+        // Q, W, E and R belong to the Scene panel (they act while it is focused or under the cursor). All, the
+        // universal gizmo, left the toolbar (editor UX round 2, item 1): UNIVERSAL stays reachable from code alone.
         constexpr std::array<tool_entry, 4> TOOLS = {
+            tool_entry{
+              "tool.select",
+              "Select (Q)",
+              "Select: pick entities in the Scene view, no handles (Q in the Scene panel)",
+              gizmo_operation::SELECT,
+            },
             tool_entry{
               "tool.move", "Move (W)", "Move the selection (W in the Scene panel)", gizmo_operation::TRANSLATE,
             },
@@ -53,12 +59,11 @@ namespace conjure::editor::ui {
               "tool.rotate", "Rotate (E)", "Rotate the selection (E in the Scene panel)", gizmo_operation::ROTATE,
             },
             tool_entry{"tool.scale", "Scale (R)", "Scale the selection (R in the Scene panel)", gizmo_operation::SCALE},
-            tool_entry{{}, "All", "Move, rotate and scale with one gizmo", gizmo_operation::UNIVERSAL},
         };
 
         /// <summary>
-        /// The snap step field's range and drag speed for one gizmo operation (universal snaps with the translate
-        /// step).
+        /// The snap step field's range and drag speed for one gizmo operation (Select and universal snap with the
+        /// translate step).
         /// </summary>
         struct snap_range {
             f32 minimum = 0.01f;
@@ -74,6 +79,7 @@ namespace conjure::editor::ui {
                     return {0.01f, 10.0f, 0.01};
                 case gizmo_operation::TRANSLATE:
                 case gizmo_operation::UNIVERSAL:
+                case gizmo_operation::SELECT:
                 default:
                     return {0.01f, 100.0f, 0.05};
             }
@@ -111,18 +117,41 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// The Snap toggle with the step field joined to its right (one control, as the mockup's "Snap 0.5"): the
-        /// button turns snapping on and off, the field edits the step of the gizmo's current tool and is disabled
-        /// while snapping is off.
+        /// The space toggle (editor UX round 2, item 2): one icon button alone in its group, never lit (neither space
+        /// is an "on" state): the globe in global space, the cube in local space; a click switches to the other.
+        /// </summary>
+        void draw_space(kit::toolbar_strip &strip, gizmo_controller &gizmo) {
+            const kit::toolbar_group group(strip, kit::group_look::SEGMENTED);
+            const bool world = gizmo.space() == gizmo_space::WORLD;
+            const kit::icon_button_props props = {
+              .icon = world ? "space.global" : "space.local",
+              .label = world ? "Global space" : "Local space",
+              .size = kit::icon_button_size::REGULAR,
+              .iconSize = kit::metric::ICON_XLARGE,
+            };
+            if (kit::icon_button(toolbar_panel::SPACE_KEY, props)) {
+                gizmo.set_space(world ? gizmo_space::LOCAL : gizmo_space::WORLD);
+            }
+            (void) kit::tooltip(
+              world ? "Global space: the gizmo follows the world axes (click for local)"
+                    : "Local space: the gizmo follows the entity's axes (click for global)"
+            );
+        }
+
+        /// <summary>
+        /// The Snap toggle, the magnet icon (editor UX round 2, item 3), with the step field joined to its right (one
+        /// control, as the mockup's "Snap 0.5"): the button turns snapping on and off and is lit while it is on, the
+        /// field edits the step of the gizmo's current tool and is disabled while snapping is off.
         /// </summary>
         void draw_snap(kit::toolbar_strip &strip, gizmo_controller &gizmo) {
             const kit::kit_context &kit = kit::require_kit();
             const kit::token_set &tokens = kit.tokens();
             const bool snap = gizmo.snap_enabled();
             const kit::button_props toggle = {
-              .label = "Snap",
-              .icon = "snap.grid",
+              .icon = "snap.magnet",
+              .name = "Snap",
               .emphasis = snap ? kit::tone::ACCENT : kit::tone::NONE,
+              .iconSize = kit::metric::ICON_LARGE,
               .corners = kit::corner_flags::LEFT,
             };
             f32 translate = gizmo.snap_translate();
@@ -142,7 +171,7 @@ namespace conjure::editor::ui {
             if (kit::button(toolbar_panel::SNAP_KEY, toggle, buttonArea)) {
                 enabled = !snap;
             }
-            (void) kit::tooltip("Snap the gizmo to steps; the field after it is the current tool's step");
+            (void) kit::tooltip(snap ? "Snap on" : "Snap off");
             const f32 before = step;
             {
                 const kit::disabled_scope off(!snap);
@@ -184,20 +213,13 @@ namespace conjure::editor::ui {
             return;
         }
         kit::toolbar_strip strip(STRIP_KEY, kit::strip_size::MAIN);
-        // The Scene panel owns the gizmo; without that panel the tools, Pivot and Snap show the defaults, disabled
-        // (a member: a gizmo made per frame would allocate its drag list in a Debug build).
+        // The Scene panel owns the gizmo; without that panel the tools, the space toggle and Snap show the defaults,
+        // disabled (a member: a gizmo made per frame would allocate its drag list in a Debug build).
         gizmo_controller &target = gizmo != nullptr ? *gizmo : mDefaults;
         {
             const kit::disabled_scope noGizmo(gizmo == nullptr);
             draw_tools(target, strip);
-            const bool world = target.space() == gizmo_space::WORLD;
-            if (kit::button(PIVOT_KEY, {.label = "Pivot", .detail = world ? "World" : "Local"})) {
-                target.set_space(world ? gizmo_space::LOCAL : gizmo_space::WORLD);
-            }
-            (void) kit::tooltip(
-              world ? "Move, rotate and scale along the world axes; click for the entity's own axes"
-                    : "Move, rotate and scale along the entity's own axes; click for the world axes"
-            );
+            draw_space(strip, target);
             draw_snap(strip, target);
         }
         (void) strip.spacer();
@@ -236,7 +258,6 @@ namespace conjure::editor::ui {
               .icon = entry.icon,
               .label = entry.name,
               .on = gizmo.operation() == entry.operation,
-              .showLabel = entry.icon.empty(),
             };
             if (kit::toggle(TOOL_KEYS[index], props)) {
                 gizmo.set_operation(entry.operation);
@@ -249,57 +270,31 @@ namespace conjure::editor::ui {
         const play_state state = context.play().state();
         const bool editing = state == play_state::EDITING;
         const bool paused = state == play_state::PAUSED;
-        // The lit controls show the play state (Play in the play colour, Pause on while paused, faint what has nothing
-        // to do): no text beside the group repeats it.
+        // The lit controls show the play state (Play in the play colour, Pause lit while paused, faint what has nothing
+        // to do): no text beside the group repeats it. Play/Pause, Stop, Step (editor UX round 2, item 4).
         const kit::toolbar_group play(strip, kit::group_look::SEGMENTED);
         {
-            // Play starts the scene, and resumes a paused game (the mockup draws it live while paused), as F5, the
-            // workspace's shortcut, and the Play menu's Play do.
-            const kit::disabled_scope off(!(editing && context.has_scene()) && !paused);
-            const kit::icon_button_props props = {
-              .icon = "play.play",
-              .label = "Play (F5)",
-              .size = kit::icon_button_size::PLAY,
-              .iconSize = kit::metric::ICON,
-              .iconColour = kit::colour_token::PLAY,
-            };
-            if (kit::icon_button(PLAY_KEY, props)) {
-                const std::string_view command = editing ? "play.start" : "play.resume";
-                support::fire_command(context, command, core::json::document::object());
-            }
-            (void) kit::tooltip(paused ? "Resume the game (F5)" : "Play the scene (F5)");
-        }
-        {
-            // One toggle that pauses while playing and resumes while paused: on while paused.
-            const kit::disabled_scope off(editing);
+            // One toggle: Play in Edit mode (as F5 and the Play menu's Play), Pause while playing, lit while paused,
+            // when it resumes the game.
+            const kit::disabled_scope off(editing && !context.has_scene());
             const kit::toggle_props props = {
-              .icon = "play.pause",
-              .label = "Pause",
+              .icon = editing ? "play.play" : "play.pause",
+              .label = editing ? "Play (F5)" : "Pause",
               .size = kit::icon_button_size::PLAY,
               .iconSize = kit::metric::ICON,
+              .iconColour = editing ? kit::colour_token::PLAY : kit::colour_token::BODY_TEXT,
               .emphasis = kit::tone::PLAY,
               .on = paused,
             };
-            if (kit::toggle(PAUSE_KEY, props)) {
-                const std::string_view command = paused ? "play.resume" : "play.pause";
+            if (kit::toggle(PLAY_KEY, props)) {
+                const std::string_view command = editing ? "play.start" : paused ? "play.resume" : "play.pause";
                 support::fire_command(context, command, core::json::document::object());
             }
-            (void) kit::tooltip(paused ? "Resume the game" : "Pause the game");
-        }
-        {
-            // One fixed update per click, as the Play menu's Step: play.step without a count. Agents and tests that
-            // need more send play.step {fixedSteps} themselves.
-            const kit::disabled_scope off(!paused);
-            const kit::icon_button_props props = {
-              .icon = "play.step",
-              .label = "Step",
-              .size = kit::icon_button_size::PLAY,
-              .iconSize = kit::metric::ICON,
-            };
-            if (kit::icon_button(STEP_KEY, props)) {
-                support::fire_command(context, "play.step", core::json::document::object());
-            }
-            (void) kit::tooltip("Advance the paused game by one fixed update");
+            (void) kit::tooltip(
+              editing  ? "Play the scene (F5)"
+              : paused ? "Resume the game (F5)"
+                       : "Pause the game"
+            );
         }
         {
             const kit::disabled_scope off(editing);
@@ -313,6 +308,26 @@ namespace conjure::editor::ui {
                 support::fire_command(context, "play.stop", core::json::document::object());
             }
             (void) kit::tooltip("Stop and return to the edited scene; pinned values are kept (Shift+F5)");
+        }
+        {
+            // One fixed update per click in Play mode, as the Play menu's Step: a running game is paused first (pause
+            // is synchronous, so the step finds it paused). play.step without a count; agents and tests that need
+            // more send play.step {fixedSteps} themselves.
+            const kit::disabled_scope off(editing);
+            const kit::icon_button_props props = {
+              .icon = "play.step",
+              .label = "Step",
+              .size = kit::icon_button_size::PLAY,
+              .iconSize = kit::metric::ICON,
+            };
+            if (kit::icon_button(STEP_KEY, props)) {
+                const bool ready =
+                  paused || support::run_status(context, "play.pause", core::json::document::object()).has_value();
+                if (ready) {
+                    support::fire_command(context, "play.step", core::json::document::object());
+                }
+            }
+            (void) kit::tooltip("Step one fixed update");
         }
     }
 

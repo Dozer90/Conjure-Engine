@@ -20,7 +20,7 @@
 // fixed bar under the main menu bar, not a dock node and not a panel, so it cannot be closed, undocked or lost. It is
 // the mockup's toolbar strip (40 px, the theme's toolbar fill, a line2 edge below), left to right:
 //
-//   [Move Rotate Scale All] [Pivot World|Local] [Snap|step]  <spacer>  [Play Pause Step Stop] [Persist n]  <spacer>
+//   [Select Move Rotate Scale] [space] [Snap|step]  <spacer>  [Play/Pause Stop Step] [Persist n]  <spacer>
 //   [Layout Default]
 //
 // The two spacers are equal, so the play group and the Persist pill are centred between Snap and Layout (the kit's one
@@ -28,12 +28,15 @@
 // control earns its space (the owner's rulings of 2026-11-18): the lit play controls show the play state without a
 // text beside them, Undo and Redo live in the Edit menu and on Ctrl+Z and Ctrl+Y, and Step has no count field.
 //
-// - The tools, Pivot and Snap drive the gizmo of the Scene panel, which the workspace passes in (they are disabled
-//   while that panel does not exist). Pivot switches between world and local axes; Snap turns snapping on and off and
-//   the field joined to it edits the step of the gizmo's current tool (universal snaps with the translate step).
-// - Play starts the scene and resumes a paused game, as F5 does; Pause pauses and resumes; Step advances a paused
-//   game by one fixed update (play.step without a count; agents and tests still send play.step {fixedSteps} for
-//   more); Stop ends play.
+// - The tools, the space toggle and Snap drive the gizmo of the Scene panel, which the workspace passes in (they are
+//   disabled while that panel does not exist). Select picks without handles (gizmo_operation::SELECT); Move, Rotate
+//   and Scale show their gizmo. The space toggle is one icon, the globe in global space and the cube in local space,
+//   which switches between the world and the entity's axes. Snap is the magnet icon, lit while snapping is on, and the
+//   field joined to it edits the step of the gizmo's current tool (Select snaps with the translate step).
+// - Play/Pause is one toggle: Play in Edit mode starts the scene, as F5 does; while playing it shows Pause and pauses
+//   the game; while paused it is lit and resumes it. Stop ends play. Step, enabled in Play mode, advances the game by
+//   one fixed update: a paused game at once, a running one after pausing it (play.pause, then play.step without a
+//   count; agents and tests still send play.step {fixedSteps} for more).
 // - The Persist pill shows how many values the play session has pinned (play_controller::persisted()) and, pressed,
 //   opens the pinned list under it (04b 3.16.11, "The Persist pill's pinned list"): one row per pin in pin order,
 //   "Entity > Component > Field" in the names the inspector shows ("Cell > Transform > Position", a script's field
@@ -72,18 +75,18 @@ namespace conjure::editor::ui {
             static constexpr const char *WINDOW_NAME = "##conjure_toolbar";
 
             /// <summary>
-            /// The kit keys of the strip and its controls, as the frame record lists them. The tools are indexed by
-            /// gizmo_operation; the snap step field is recorded under its hidden label ("##snap.step", 04b 3.16.4).
+            /// The kit keys of the strip and its controls, as the frame record lists them. The tools are in the
+            /// toolbar's order (Select, Move, Rotate, Scale); the snap step field is recorded under its hidden label
+            /// ("##snap.step", 04b 3.16.4).
             /// </summary>
             static constexpr std::string_view STRIP_KEY = "toolbar";
             static constexpr std::array<std::string_view, 4> TOOL_KEYS = {
-                "tool.move", "tool.rotate", "tool.scale", "tool.all",
+                "tool.select", "tool.move", "tool.rotate", "tool.scale",
             };
-            static constexpr std::string_view PIVOT_KEY = "pivot";
+            static constexpr std::string_view SPACE_KEY = "space";
             static constexpr std::string_view SNAP_KEY = "snap";
             static constexpr std::string_view SNAP_STEP_KEY = "snap.step";
             static constexpr std::string_view PLAY_KEY = "play.play";
-            static constexpr std::string_view PAUSE_KEY = "play.pause";
             static constexpr std::string_view STEP_KEY = "play.step";
             static constexpr std::string_view STOP_KEY = "play.stop";
             static constexpr std::string_view PERSIST_KEY = "persist";
