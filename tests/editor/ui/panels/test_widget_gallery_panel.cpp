@@ -10,6 +10,7 @@
 #include "conjure/core/types.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/kit/catalogue.h"
+#include "conjure/editor/kit/controls.h"
 #include "conjure/editor/kit/fields.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/record.h"
@@ -25,6 +26,7 @@
 #include <algorithm>
 #include <array>
 #include <cfloat>
+#include <cmath>
 #include <format>
 #include <limits>
 #include <set>
@@ -249,7 +251,8 @@ namespace {
         {"separator", kit::widget_kind::SEPARATOR, "", "Separators"},
         {"progress", kit::widget_kind::PROGRESS, "", "Progress"},
         {"toolbar_strip", kit::widget_kind::CONTAINER, "toolbar"},
-        {"toolbar_group", kit::widget_kind::ICON_BUTTON, "play", "", drawn_as::JOINED},
+        // editor UX round 2, item 4: the toolbar's play group leads with the Play/Pause toggle.
+        {"toolbar_group", kit::widget_kind::TOGGLE, "play", "", drawn_as::JOINED},
         {"status_strip", kit::widget_kind::CONTAINER, "status"},
         {"tree_view", kit::widget_kind::CONTAINER, "tree"},
         {"table_view", kit::widget_kind::CONTAINER, "pins"},
@@ -429,8 +432,10 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
                 pivots.push_back(&item);
             }
         }
-        // Five state cells plus the toolbar sample.
-        REQUIRE(pivots.size() == 6);
+        // The five state cells alone.
+        // editor UX round 2, item 2: the toolbar specimen's Pivot button became the space toggle (an icon button), so
+        // only the Buttons section's Framed row reads "Pivot Local".
+        REQUIRE(pivots.size() == 5);
         CHECK(pivots[0]->fill == kit::colour_token::CONTROL);
         CHECK(pivots[1]->fill == kit::colour_token::CONTROL_HOVERED);
         CHECK(pivots[2]->fill == kit::colour_token::CONTROL_HELD);
@@ -495,40 +500,203 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
 
     TEST_CASE("widget_gallery_panel - the toolbar and status strip previews follow the editor's bars") {
         // The owner's rulings of 2026-11-18: no state text beside the lit play group, no Undo, Redo or separator
-        // before Layout; the status strip leads with the AI state and counts the clients at the port.
+        // before Layout. Editor UX round 2: the transform tools are Select, Move, Rotate and Scale (item 1), the space
+        // is an icon button in its own group (item 2), Snap is an icon button joined to its step (item 3), the play
+        // group is the Play/Pause toggle, Stop and Step (item 4), no Persist pill (item 5); the status strip leads
+        // with the AI port and its dot, with no AI state, scene or pins text (item 17).
         gallery_bench bench;
         bench.draw();
         bench.draw();
         const kit::frame_record &record = bench.kit.record();
         const kit::record_item *strip = record.find("toolbar");
-        const kit::record_item *stop = record.find("stop");
-        const kit::record_item *persist = record.find("persist");
+        const kit::record_item *space = find_key(record, kit::widget_kind::ICON_BUTTON, "space");
+        const kit::record_item *snap = find_key(record, kit::widget_kind::BUTTON, "snap");
+        const kit::record_item *snapStep = record.find("##snap_step");
+        const kit::record_item *play = find_key(record, kit::widget_kind::TOGGLE, "play");
+        const kit::record_item *stop = find_key(record, kit::widget_kind::ICON_BUTTON, "stop");
+        const kit::record_item *stepButton = find_key(record, kit::widget_kind::ICON_BUTTON, "step");
         const kit::record_item *layout = record.find("layout");
         REQUIRE(strip != nullptr);
+        REQUIRE(space != nullptr);
+        REQUIRE(snap != nullptr);
+        REQUIRE(snapStep != nullptr);
+        REQUIRE(play != nullptr);
         REQUIRE(stop != nullptr);
-        REQUIRE(persist != nullptr);
+        REQUIRE(stepButton != nullptr);
         REQUIRE(layout != nullptr);
         CHECK(record.find("undo") == nullptr);
         CHECK(record.find("redo") == nullptr);
         CHECK(find_text(record, kit::widget_kind::LABEL, "Playing") == nullptr);
         CHECK(find_text(record, kit::widget_kind::LABEL, "Playing, paused") == nullptr);
+        usize labels = 0;
         for (const kit::record_item &item : record.items()) {
             if (item.kind == kit::widget_kind::SEPARATOR) {
                 CHECK_FALSE(strip->bounds.contains(item.bounds.centre()));
             }
+            labels += item.kind == kit::widget_kind::LABEL && strip->bounds.contains(item.bounds.centre()) ? 1u : 0u;
         }
-        // The Persist pill right after the play group's track, then the spacer, then Layout at the end.
-        CHECK(persist->bounds.min.x == doctest::Approx(stop->bounds.max.x + 2.0f + 10.0f));
-        CHECK(layout->bounds.min.x > persist->bounds.max.x + 10.0f);
+        CHECK(labels == 0);
+
+        // Item 1: four tool toggles in the strip, Move on; no Rect tool there (its icon stays in the icon grid).
+        constexpr std::array<std::string_view, 4> TOOLS = {"tool.select", "tool.move", "tool.rotate", "tool.scale"};
+        const kit::record_item *last = nullptr;
+        for (const std::string_view key : TOOLS) {
+            CAPTURE(key);
+            const kit::record_item *tool = find_key(record, kit::widget_kind::TOGGLE, key);
+            REQUIRE(tool != nullptr);
+            CHECK(strip->bounds.contains(tool->bounds.centre()));
+            CHECK((tool->fill == kit::colour_token::ACCENT_SOFT) == (key == "tool.move"));
+            if (last != nullptr) {
+                CHECK(tool->bounds.min.x > last->bounds.max.x);
+            }
+            last = tool;
+        }
+        CHECK(find_key(record, kit::widget_kind::TOGGLE, "tool.rect") == nullptr);
+        CHECK(find_key(record, kit::widget_kind::ICON_BUTTON, "tool.rect") != nullptr);
+        // Item 2: the space toggle after the tools, in its own group, named by its space; no Pivot button.
+        CHECK(record.find("pivot") == nullptr);
+        CHECK(record.text_of(*space) == "Global space");
+        CHECK(space->bounds.min.x > last->bounds.max.x);
+        CHECK(space->fill != kit::colour_token::ACCENT_SOFT);
+        // Item 3: Snap after the space toggle, named and no wider than its icon's square, lit while on, its step field
+        // joined to it by one shared edge.
+        CHECK(record.text_of(*snap) == "Snap");
+        CHECK(snap->bounds.min.x > space->bounds.max.x);
+        CHECK(snap->bounds.width() == doctest::Approx(10.0f + 16.0f + 10.0f));      // its icon and padding, no label
+        CHECK(snap->fill == kit::colour_token::ACCENT_SOFT);
+        CHECK(snapStep->bounds.min.x == doctest::Approx(snap->bounds.max.x - 1.0f));
+        CHECK(record.text_of(*snapStep) == "0.5");
+        // Item 4: Play/Pause (shown paused: lit), then Stop, then Step, joined; no separate Pause toggle.
+        CHECK(find_key(record, kit::widget_kind::TOGGLE, "pause") == nullptr);
+        CHECK(play->fill == kit::colour_token::PLAY_SOFT);
+        CHECK(stop->bounds.min.x > play->bounds.max.x);
+        CHECK(stepButton->bounds.min.x > stop->bounds.max.x);
+        // Item 5: no Persist pill; the play group is the only cluster between the two spacers, centred, and Layout
+        // ends the strip.
+        CHECK(record.find("persist") == nullptr);
+        const f32 before = play->bounds.min.x - snapStep->bounds.max.x;
+        const f32 after = layout->bounds.min.x - stepButton->bounds.max.x;
+        CHECK(std::abs(before - after) <= 1.0f);
         CHECK(layout->bounds.max.x == doctest::Approx(strip->bounds.max.x - 10.0f));
 
+        // Item 17: the AI port leads, at the strip's padding, with its dot; the build and the frame rate trail.
         const kit::record_item *status = record.find("status");
-        const kit::record_item *connected = find_text(record, kit::widget_kind::LABEL, "Connected");
+        const kit::record_item *port = find_text(record, kit::widget_kind::LABEL, "AI port 47820, 1 client");
+        const kit::record_item *build = find_start(record, kit::widget_kind::LABEL, "Development");
         REQUIRE(status != nullptr);
-        REQUIRE(connected != nullptr);
-        CHECK(connected->bounds.min.x == doctest::Approx(status->bounds.min.x + 10.0f));
-        CHECK(status->bounds.contains(connected->bounds.centre()));
-        CHECK(find_text(record, kit::widget_kind::LABEL, "AI port 47820, 1 client") != nullptr);
+        REQUIRE(port != nullptr);
+        REQUIRE(build != nullptr);
+        CHECK(status->bounds.contains(port->bounds.centre()));
+        CHECK(port->bounds.max.x < status->bounds.centre().x);
+        CHECK(build->bounds.min.x > status->bounds.centre().x);
+        // The online dot between the strip's padding and the port's text, and nowhere after it.
+        const theme_colour online = bench.kit.tokens().colour(kit::colour_token::ONLINE);
+        const kit::rect lead{
+          math::vec2(status->bounds.min.x + 10.0f - 0.5f, status->bounds.min.y),
+          math::vec2(port->bounds.min.x, status->bounds.max.y),
+        };
+        CHECK(port->bounds.min.x > status->bounds.min.x + 10.0f);
+        CHECK(vertices_in(lead, online) > 0);
+        const kit::rect rest{math::vec2(port->bounds.min.x, status->bounds.min.y), status->bounds.max};
+        CHECK(vertices_in(rest, online) == 0);
+        for (const std::string_view gone : {"Connected", "Ready", "grid_sweeper.scene, unsaved changes"}) {
+            CAPTURE(gone);
+            CHECK(find_text(record, kit::widget_kind::LABEL, gone) == nullptr);
+        }
+        CHECK(find_start(record, kit::widget_kind::LABEL, "4 changes persist") == nullptr);
+
+        // Item 2: a click on the space toggle switches it to the local space, its name following.
+        ImGui::ActivateItemByID(space->id);
+        bench.draw();
+        bench.draw();
+        const kit::record_item *local = find_key(record, kit::widget_kind::ICON_BUTTON, "space");
+        REQUIRE(local != nullptr);
+        CHECK(record.text_of(*local) == "Local space");
+        // Item 3: a click on Snap turns snapping off: the button unlit, its step field disabled.
+        const kit::record_item *snapOn = find_key(record, kit::widget_kind::BUTTON, "snap");
+        REQUIRE(snapOn != nullptr);
+        ImGui::ActivateItemByID(snapOn->id);
+        bench.draw();
+        bench.draw();
+        const kit::record_item *snapOff = find_key(record, kit::widget_kind::BUTTON, "snap");
+        const kit::record_item *stepOff = record.find("##snap_step");
+        REQUIRE(snapOff != nullptr);
+        REQUIRE(stepOff != nullptr);
+        CHECK(snapOff->fill != kit::colour_token::ACCENT_SOFT);
+        CHECK(stepOff->has(kit::item_state_flags::DISABLED));
+    }
+
+    TEST_CASE("widget_gallery_panel - the view-options strip shows the Scene view's icon controls, no text") {
+        // Editor UX round 2, item 7: 2D and Orthographic toggles, the Shading button with its chevron, then Grid,
+        // Bounds, Physics, Gizmos and Info toggles, a separator and Focus, all at the SMALL size, named in tooltips.
+        gallery_bench bench;
+        bench.draw();
+        bench.draw();
+        const kit::frame_record &record = bench.kit.record();
+        const kit::record_item *strip = record.find("view_options");
+        REQUIRE(strip != nullptr);
+        const auto in_strip = [&](kit::widget_kind kind, std::string_view key) {
+            for (const kit::record_item &item : record.items()) {
+                if (item.kind == kind && record.key_of(item) == key && strip->bounds.contains(item.bounds.centre())) {
+                    return &item;
+                }
+            }
+            return static_cast<const kit::record_item *>(nullptr);
+        };
+        constexpr std::array<std::pair<std::string_view, std::string_view>, 7> TOGGLES = {{
+            {"2d", "2D"}, {"orthographic", "Orthographic"}, {"grid", "Grid"}, {"bounds", "Bounds"},
+            {"physics", "Physics"}, {"gizmos", "Gizmos"}, {"info", "Info"},
+        }};
+        f32 previous = strip->bounds.min.x;
+        for (const auto &[key, name] : TOGGLES) {
+            CAPTURE(key);
+            const kit::record_item *toggle = in_strip(kit::widget_kind::TOGGLE, key);
+            REQUIRE(toggle != nullptr);
+            CHECK(record.text_of(*toggle) == name);
+            CHECK(toggle->bounds.height() == doctest::Approx(24.0f));
+            CHECK(toggle->bounds.min.x > previous);
+            previous = toggle->bounds.max.x;
+            CHECK((toggle->fill == kit::colour_token::ACCENT_SOFT) == (key == "grid" || key == "gizmos"));
+            if (key == "orthographic") {
+                const kit::record_item *shaded = in_strip(kit::widget_kind::BUTTON, "shaded");
+                REQUIRE(shaded != nullptr);
+                CHECK(record.text_of(*shaded) == "Shading: Lit");
+                CHECK(shaded->bounds.min.x > toggle->bounds.max.x);
+                // Item 7: the Shading button has its dropdown chevron, the room beside its icon.
+                const kit::kit_context &kit = bench.kit;
+                kit::button_props button = {
+                  .icon = "view.shading",
+                  .name = "Shading: Lit",
+                  .height = kit::control_height::SMALL,
+                  .dropdown = true,
+                };
+                CHECK(shaded->bounds.width() == doctest::Approx(kit::measure(button, kit.metrics(), kit.tokens()).x));
+                button.dropdown = false;
+                CHECK(shaded->bounds.width() > kit::measure(button, kit.metrics(), kit.tokens()).x);
+                previous = shaded->bounds.max.x;
+            }
+        }
+        const kit::record_item *focus = in_strip(kit::widget_kind::ICON_BUTTON, "focus");
+        REQUIRE(focus != nullptr);
+        CHECK(record.text_of(*focus) == "Focus (F)");
+        CHECK(focus->bounds.min.x > previous);
+        // Item 7: a separator between Info and Focus.
+        bool separated = false;
+        for (const kit::record_item &item : record.items()) {
+            separated = separated || (item.kind == kit::widget_kind::SEPARATOR &&
+                                      strip->bounds.contains(item.bounds.centre()) &&
+                                      item.bounds.min.x >= previous && item.bounds.max.x <= focus->bounds.min.x);
+        }
+        CHECK(separated);
+        // No checkbox and no text in the strip.
+        for (const kit::record_item &item : record.items()) {
+            if (!strip->bounds.contains(item.bounds.centre())) {
+                continue;
+            }
+            CAPTURE(record.key_of(item));
+            CHECK(item.kind != kit::widget_kind::CHECKBOX);
+            CHECK(item.kind != kit::widget_kind::LABEL);
+        }
     }
 
     TEST_CASE("widget_gallery_panel - zero canary vertices and zero stock items in all six themes, at 100 and 150 % "
@@ -660,7 +828,9 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
         sweep();
         close();
         press(2, "empty_open");
-        constexpr std::string_view EMPTY = "No pins: pin a field with its pin in the Inspector.";
+        // editor UX round 2, item 14: a field is pinned with Alt+click, so the empty list names it (an unpinned row
+        // shows no pin).
+        constexpr std::string_view EMPTY = "No pins: Alt+click a field in the Inspector to pin it.";
         CHECK(find_text(record, kit::widget_kind::LABEL, EMPTY) != nullptr);
         sweep();
         close();
@@ -800,7 +970,7 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
         const kit::frame_record &record = bench.kit.record();
         const kit::record_item *tree = find_key(record, kit::widget_kind::CONTAINER, "tree");
         REQUIRE(tree != nullptr);
-        // The tree: the mockup's hierarchy at the column's 262 px, depths, badges, a count, change dots, a dimmed row.
+        // The tree: the mockup's hierarchy at the column's 262 px, depths, pins, a count, change dots, a dimmed row.
         CHECK(tree->bounds.width() == doctest::Approx(262.0f));
         const kit::record_item *root = find_start(record, kit::widget_kind::TREE_ROW, "grid_sweeper");
         const kit::record_item *camera = find_start(record, kit::widget_kind::TREE_ROW, "Camera");
@@ -815,10 +985,26 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
         REQUIRE(dimmed != nullptr);
         REQUIRE(cellOne != nullptr);
         CHECK(root->role == kit::type_role::HEADING);
-        CHECK(record.text_of(*camera) == "Camera entity");
+        // editor UX round 2, item 15: pinned rows show the pin in its own column, no "entity" or "2 pinned" badge,
+        // so a row reads as its name (and its child count) alone.
+        CHECK(record.text_of(*camera) == "Camera");
         CHECK(record.text_of(*board) == "Board 64");
-        CHECK(record.text_of(*selected) == "Cell (19) 2 pinned");
+        CHECK(record.text_of(*selected) == "Cell (19)");
         CHECK(selected->fill == kit::colour_token::ACCENT_SOFT);
+        for (const kit::record_item *row : every_item(record, kit::widget_kind::TREE_ROW)) {
+            CHECK(record.text_of(*row).find("pinned") == std::string_view::npos);
+        }
+        // The pin in the persist colour on the pinned row (Camera; Cell (19)'s is in the selected ink), none on a
+        // row that is not pinned (Cell (1), Board).
+        const theme_colour persist = bench.kit.tokens().colour(kit::colour_token::PERSIST);
+        CHECK(vertices_in(camera->bounds, persist) > 0);
+        CHECK(vertices_in(cellOne->bounds, persist) == 0);
+        CHECK(vertices_in(board->bounds, persist) == 0);
+        // Item 15b: the change dot on a row with a change no pin covers (Cell (1)), none on Camera, whose every change
+        // is pinned.
+        const theme_colour play = bench.kit.tokens().colour(kit::colour_token::PLAY);
+        CHECK(vertices_in(cellOne->bounds, play) > 0);
+        CHECK(vertices_in(camera->bounds, play) == 0);
         CHECK(dimmed->text == kit::colour_token::DIMMED_TEXT);
         // Cell (20) is being renamed: a text field over its row holds the name, and no row draws it.
         const kit::record_item *rename = find_text(record, kit::widget_kind::TEXT_FIELD, "Cell (20)");
@@ -906,6 +1092,9 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
         bench.draw();
         CHECK(row_named("Camera").fill == kit::colour_token::ACCENT_SOFT);
         CHECK(row_named("Cell (19)").fill != kit::colour_token::ACCENT_SOFT);
+        // editor UX round 2, item 15: unselected, Cell (19)'s pin shows in the persist colour.
+        const theme_colour persist = bench.kit.tokens().colour(kit::colour_token::PERSIST);
+        CHECK(vertices_in(row_named("Cell (19)").bounds, persist) > 0);
         // A click on Board's chevron collapses it: its cells go, the rename and the drop line with them.
         const kit::rect board = row_named("Board").bounds;
         click_at(bench, math::vec2(board.min.x + 4.0f + 6.0f + 16.0f + 5.0f, board.centre().y));
@@ -1000,6 +1189,7 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
         usize covered = 0;
         usize partial = 0;
         usize off = 0;
+        usize rowsOff = 0;
         for (const kit::record_item *pin : every_item(record, kit::widget_kind::PIN_TOGGLE)) {
             if (!column.contains(pin->bounds.centre())) {
                 continue;
@@ -1008,12 +1198,16 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
             pinned += name == "Persist Position" || name == "Persist Colour" || name == "Persist Target" ? 1u : 0u;
             covered += name == "Persisted with its entity" ? 1u : 0u;
             partial += name == "Persist the whole transform" || name == "Persist the whole material" ? 1u : 0u;
-            off += name == "Persist Rotation" || name == "Persist Texture" || name == "Persist Order" ? 1u : 0u;
+            off += name == "Persist the whole sprite" ? 1u : 0u;
+            rowsOff += name == "Persist Rotation" || name == "Persist Texture" || name == "Persist Order" ? 1u : 0u;
         }
         CHECK(pinned == 3);
         CHECK(covered == 2);
         CHECK(partial == 2);
-        CHECK(off == 3);
+        // editor UX round 2, item 14: rows have no trailing pin slot; an unpinned row shows nothing in its status
+        // column (Alt+click pins it), and the off pin shows on a section header alone.
+        CHECK(off == 1);
+        CHECK(rowsOff == 0);
         // Every field kind of the inspector lies in the grid's column.
         for (const kit::widget_kind kind : {
           kit::widget_kind::VECTOR_FIELD, kit::widget_kind::NUMBER_FIELD, kit::widget_kind::COLOUR_SWATCH,
@@ -1027,19 +1221,25 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
             }
             CHECK(inside > 0);
         }
-        // The change dots in play beside the rows play changed (Position, Scale, Colour), none beside Rotation.
+        // The status column leading each row (11 px): the change dot in play beside a row play changed and nothing
+        // pinned (Scale), the pin in persist beside a pinned one (Position, Colour), nothing beside Rotation.
+        // editor UX round 2, item 14: a pinned row's status column shows its pin, not the change dot.
         const theme_colour play = bench.kit.tokens().colour(kit::colour_token::PLAY);
-        for (const std::string_view key : {"position", "scale", "colour"}) {
-            CAPTURE(key);
+        const theme_colour persist = bench.kit.tokens().colour(kit::colour_token::PERSIST);
+        const auto status_of = [&](std::string_view key) {
             const kit::record_item *row = find_key(record, kit::widget_kind::PROPERTY_ROW, key);
             REQUIRE(row != nullptr);
-            const kit::rect slot{row->bounds.min, math::vec2(row->bounds.min.x + 8.0f, row->bounds.max.y)};
-            CHECK(vertices_in(slot, play) > 0);
+            return kit::rect{row->bounds.min, math::vec2(row->bounds.min.x + 12.0f, row->bounds.max.y)};
+        };
+        CHECK(vertices_in(status_of("scale"), play) > 0);
+        CHECK(vertices_in(status_of("scale"), persist) == 0);
+        for (const std::string_view key : {"position", "colour"}) {
+            CAPTURE(key);
+            CHECK(vertices_in(status_of(key), persist) > 0);
+            CHECK(vertices_in(status_of(key), play) == 0);
         }
-        const kit::record_item *rotation = find_key(record, kit::widget_kind::PROPERTY_ROW, "rotation");
-        REQUIRE(rotation != nullptr);
-        const kit::rect still{rotation->bounds.min, math::vec2(rotation->bounds.min.x + 8.0f, rotation->bounds.max.y)};
-        CHECK(vertices_in(still, play) == 0);
+        CHECK(vertices_in(status_of("rotation"), play) == 0);
+        CHECK(vertices_in(status_of("rotation"), persist) == 0);
 
         // The collapsed section opens on a click of its header.
         click_at(bench, behaviour->bounds.centre());
@@ -1083,7 +1283,10 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
         CHECK_FALSE(lit());
     }
 
-    TEST_CASE("widget_gallery_panel - the picture with the Scene view's overlay cards, the play and prefab banners") {
+    TEST_CASE("widget_gallery_panel - the picture with the Scene view's overlay cards and no play banner, the prefab "
+      "banner") {
+        // editor UX round 2, item 11: the Scene view draws no play banner, so the picture shows none (this case
+        // showed it before); the prefab banner stays as the banner's specimen.
         gallery_bench bench;
         bench.draw();
         bench.draw();
@@ -1097,26 +1300,30 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
         REQUIRE(transform != nullptr);
         CHECK(scene->bounds.min.x == doctest::Approx(transform->bounds.max.x + 16.0f));
         CHECK(scene->bounds.min.y == doctest::Approx(transform->bounds.min.y - 1.0f));
-        // The stats card at the top left, the cursor chip at the bottom left, the play banner at the bottom right.
+        // The stats card at the top left, the cursor chip at the bottom left; no play banner (item 11).
         const kit::record_item *stats = find_key(record, kit::widget_kind::OVERLAY, "stats");
         const kit::record_item *cursor = find_key(record, kit::widget_kind::OVERLAY, "cursor");
-        const kit::record_item *play = find_key(record, kit::widget_kind::OVERLAY, "play");
         const kit::record_item *prefab = find_key(record, kit::widget_kind::OVERLAY, "prefab");
         REQUIRE(stats != nullptr);
         REQUIRE(cursor != nullptr);
-        REQUIRE(play != nullptr);
         REQUIRE(prefab != nullptr);
         CHECK(stats->bounds.min == scene->bounds.min + math::vec2(12.0f, 12.0f));
         CHECK(cursor->bounds.min.x == scene->bounds.min.x + 12.0f);
         CHECK(cursor->bounds.max.y == scene->bounds.max.y - 10.0f);
-        CHECK(play->bounds.max.x == doctest::Approx(scene->bounds.max.x - 12.0f));
-        CHECK(play->bounds.max.y == doctest::Approx(scene->bounds.max.y - 10.0f));
         CHECK(stats->fill == kit::colour_token::OVERLAY);
-        CHECK(play->fill == kit::colour_token::PLAY_SOFT);
         CHECK(prefab->fill == kit::colour_token::PREFAB_SOFT);
         CHECK(prefab->bounds.min.y > scene->bounds.max.y);
         CHECK(find_text(record, kit::widget_kind::LABEL, "entities 67") != nullptr);
-        CHECK(find_text(record, kit::widget_kind::LABEL, "4 persisted") != nullptr);
+        // editor UX round 2, item 11: no overlay in the play tone and no banner text over the picture.
+        CHECK(find_key(record, kit::widget_kind::OVERLAY, "play") == nullptr);
+        for (const kit::record_item &item : record.items()) {
+            if (item.kind == kit::widget_kind::OVERLAY && scene->bounds.contains(item.bounds.centre())) {
+                CAPTURE(record.key_of(item));
+                CHECK(item.fill != kit::colour_token::PLAY_SOFT);
+            }
+        }
+        CHECK(find_text(record, kit::widget_kind::LABEL, "4 persisted") == nullptr);
+        CHECK(find_start(record, kit::widget_kind::LABEL, "Play mode") == nullptr);
         // The cursor chip as the 2D Scene view's: the point, then its zoom in muted inside the chip (3.16.12, 4b), a
         // space before its unit, as every number's (the v11 images).
         const kit::record_item *point = find_text(record, kit::widget_kind::LABEL, "cursor -1.25, 0.75");
@@ -1153,9 +1360,33 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
         draw_frame(editor, layer, scope);
         CHECK(editor.context().themes().active().name == "Midnight");
 
-        // Autumn is the second item of the theme row's segmented control.
-        const ImGuiID autumn = editor_ui_test::item_id("Widget gallery###widget_gallery", {"theme"}, "1");
-        ImGui::ActivateItemByID(autumn);
+        // editor UX round 2, owner addendum (about fifteen built-in themes, more than a segmented row holds): the theme
+        // row is a dropdown whose menu has a row per built-in theme, the shown one checked; a row sets it.
+        const kit::frame_record &record = layer.kit().record();
+        const auto open_menu = [&] {
+            const ImGuiID opener = editor_ui_test::item_id("Widget gallery###widget_gallery", {}, "theme");
+            REQUIRE(record.find_id(opener) != nullptr);
+            ImGui::ActivateItemByID(opener);
+            // The press opens the menu, which sizes itself hidden for a frame.
+            draw_frame(editor, layer, scope);
+            draw_frame(editor, layer, scope);
+            draw_frame(editor, layer, scope);
+        };
+        open_menu();
+        const std::span<const theme> themes = builtin_themes();
+        REQUIRE(themes.size() > 1);
+        usize rows = 0;
+        for (const kit::record_item &item : record.items()) {
+            rows += item.kind == kit::widget_kind::MENU_ITEM ? 1u : 0u;
+        }
+        CHECK(rows == themes.size());
+        for (const theme &each : themes) {
+            CAPTURE(each.name);
+            CHECK(find_text(record, kit::widget_kind::MENU_ITEM, each.name) != nullptr);
+        }
+        const kit::record_item *autumn = find_text(record, kit::widget_kind::MENU_ITEM, "Autumn");
+        REQUIRE(autumn != nullptr);
+        ImGui::ActivateItemByID(autumn->id);
         draw_frame(editor, layer, scope);
         draw_frame(editor, layer, scope);
         CHECK(editor.context().themes().active().name == "Autumn");
@@ -1163,9 +1394,7 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
         draw_frame(editor, layer, scope);
         REQUIRE(layer.kit().applied_theme().has_value());
         CHECK(layer.kit().applied_theme()->name == "Autumn");
-        const kit::record_item *selected = layer.kit().record().find_id(autumn);
-        REQUIRE(selected != nullptr);
-        CHECK(selected->fill == kit::colour_token::ACCENT_SOFT);
+        CHECK(ImGui::GetCurrentContext()->OpenPopupStack.Size == 0);
 
         // An unknown theme is refused, and the gallery says why.
         CONJURE_CHECK_ERROR(panel->show_theme(editor.context(), "No such theme"), protocol_error_code::INVALID_ARGS);
@@ -1334,8 +1563,9 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
                 }
                 if (drawn->how == drawn_as::JOINED) {
                     // A toolbar group joins its controls GAP_SEGMENT apart on its track; a strip spaces them out.
-                    const kit::record_item *first = find_key(record, kit::widget_kind::ICON_BUTTON, "play");
-                    const kit::record_item *second = find_key(record, kit::widget_kind::TOGGLE, "pause");
+                    // editor UX round 2, item 4: the play group is the Play/Pause toggle, then Stop and Step.
+                    const kit::record_item *first = find_key(record, kit::widget_kind::TOGGLE, "play");
+                    const kit::record_item *second = find_key(record, kit::widget_kind::ICON_BUTTON, "stop");
                     REQUIRE(first != nullptr);
                     REQUIRE(second != nullptr);
                     CHECK(in_section(*first));

@@ -19,29 +19,33 @@
 // panel, opened from the Window menu, that shows every widget of the kit in every state the kit derives, in the
 // current theme, so the owner can approve the states the mockup does not draw (3.16.12).
 //
-// - A theme row switches the active theme between the six built-ins (editor.theme.set, as the Theme editor's Set
-//   active does), so each theme is one click away.
+// - A theme row's dropdown switches the active theme to any built-in (editor.theme.set, as the Theme editor's Set
+//   active does), so each theme is two clicks away.
 // - Each section is a table: a row per widget or variant, a column per state: rest, hovered, held, focused (the 1 px
 //   focus ring) and disabled. The rest column holds live widgets to try; the hovered, held and focused columns show
 //   the state by preview (kit::state_preview_scope), the disabled column inside a kit::disabled_scope. Each section
 //   is an id scope of its own, so rows of two sections may share a key and no two widgets share an ImGui id.
 // - The variants cover the on and off looks, the PERSIST and PLAY tones, the field marks (persisted, invalid, read
 //   only), the built-in icons (check.tick, the kit's one glyph the mockup does not draw, among them) and the first
-//   containers: a toolbar strip of each size with its groups and spacers, and the status strip.
+//   containers: a toolbar strip of each size with its groups and spacers, and the status strip. The composite
+//   specimens follow the editor (editor UX round 2): the toolbar's Select, Move, Rotate and Scale, its space toggle,
+//   the icon-only Snap joined to its step and the Play/Pause toggle, Stop and Step; the Scene view's icon options
+//   strip; the status strip led by the AI port.
 // - The menus and popups (phase 2) open from buttons of their section: a popup menu whose rows show every state a
 //   menu row has (rest, hovered, held, focused, disabled, checked, with an icon, in the error tone, a separator and a
 //   submenu), the popup list with a value row and a note row, the popup list without rows, a modal dialog, a context
 //   menu (a panel tab's rows) that a right click on its button opens, and an enum field whose list has a name disabled
 //   (8x greyed, as the Project settings MSAA row shows on a GPU without 8x). A row shows in a popup at the popup's
 //   width, which a table cell cannot give it.
-// - The data views (phase 3): the mockup's hierarchy as a tree (depths, badges, a count, change dots, a dimmed row, the
-//   selected row, a row being renamed and a drop line, tree_view::preview_drop), the Persist table sorted by its
-//   Entity column, the console's log lines in every level, the undo history and an empty state.
+// - The data views (phase 3): the mockup's hierarchy as a tree in play (depths, a count, pins and change dots in
+//   their own columns, a dimmed row, the selected row, a row being renamed and a drop line, tree_view::preview_drop),
+//   the Persist table sorted by its Entity column, the console's log lines in every level, the undo history and an
+//   empty state.
 // - The sample inspector (phase 3): a property grid at the mockup's 340 px with an open and a collapsed section, every
-//   field the inspector draws, the row marks in their combinations (the change dot, persisted values, the four pin
-//   states), a read-only and a mixed row, a group, notes, and a button that reveals the Colour row (opened, scrolled
-//   to and lit as the pinned list's "go to the pin"); beside it a picture with the Scene view's overlay cards and the
-//   play banner, and the prefab banner.
+//   field the inspector draws, the row marks in their combinations (the status column's change dot or pin, persisted
+//   values, the four pin states), a read-only and a mixed row, a group, notes, and a button that reveals the Colour
+//   row (opened, scrolled to and lit as a Persist panel row's "go to the pin"); beside it a picture in play with the
+//   Scene view's overlay cards (no play banner), and the prefab banner.
 // - The phase 4 widgets: a grid of asset tiles (a type icon where no thumbnail exists), a rect field's X Y W H tags, a
 //   code field with its ligatures, progress bars (a fraction, indeterminate), the Profiler's sparkline, the colour
 //   picker open in place (an 8-bit colour with its before chip, and an HDR colour past white) and the gradient stop
@@ -126,9 +130,11 @@ namespace conjure::editor::ui {
             i64 mOrder = 3;
             i64 mAdjacent = 2;
             f32 mFieldOfView = 60.0f;
+            f32 mSnapStep = 0.5f;                               // the toolbar specimen's snap step
             i32 mCount = 2;
             u32 mTreeClosed = 0;                                // the sample tree's collapsed nodes, a bit each
-            usize mTool = 1;                                    // Move, as in the mockup
+            usize mTool = 1;                                    // Move, as in the mockup (the Segmented sample)
+            usize mToolbarTool = 1;                             // the toolbar specimen's tool: Move, the default
             usize mView = 0;
             usize mSpace = 0;                                   // the enum fields' choice
             usize mChoice = 2;                                  // the enum field with a disabled name: 4x
@@ -139,6 +145,8 @@ namespace conjure::editor::ui {
             bool mGrid = true;
             bool mPinned = true;
             bool mPaused = true;
+            bool mGlobalSpace = true;                           // the toolbar specimen's space toggle
+            bool mSnap = true;                                  // its Snap, on
             bool mSpriteEnabled = true;
             bool mMine = false;
             bool mFlip = false;
@@ -201,6 +209,13 @@ namespace conjure::editor::ui {
             void draw_passive();
             void draw_icons();
             void draw_strips();
+
+            /// <summary>
+            /// The toolbar specimen's Snap: the icon-only button with its step field joined to its right, as the
+            /// editor's.
+            /// </summary>
+            void draw_snap(kit::toolbar_strip &strip);
+
             void draw_popups();
             void draw_views();
             void draw_tree();

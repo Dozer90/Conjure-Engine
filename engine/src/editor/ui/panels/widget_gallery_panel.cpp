@@ -230,6 +230,8 @@ namespace conjure::editor::ui {
             kit::toggle_props props = {};
         };
 
+        // The tools of the Segmented sample; the toolbar specimen shows the first TOOLBAR_TOOLS, as the editor's
+        // transform group: Select, Move, Rotate, Scale (editor UX round 2, item 1; tool.rect is not the editor's).
         constexpr std::array<std::string_view, 5> TOOL_ICONS = {
             "tool.select", "tool.move", "tool.rotate", "tool.scale", "tool.rect",
         };
@@ -237,6 +239,16 @@ namespace conjure::editor::ui {
         constexpr std::array<std::string_view, 5> TOOL_NAMES = {
             "Select (Q)", "Move (W)", "Rotate (E)", "Scale (R)", "Rect (T)",
         };
+
+        constexpr usize TOOLBAR_TOOLS = 4;
+        static_assert(TOOLBAR_TOOLS <= TOOL_ICONS.size());
+
+        // The widest text the toolbar specimen's snap step usually shows, so the field keeps one width (the editor's).
+        constexpr std::string_view SNAP_STEP_SAMPLE = "00.00";
+
+        constexpr f64 MIN_SNAP_STEP = 0.001;    // the editor's least step: ImGuizmo silently skips steps near zero
+
+        constexpr std::string_view THEME_MENU = "theme_menu";   // the theme row's menu of built-in themes
 
         constexpr std::array<std::string_view, 5> MARK_COLUMNS = {
             "Persisted", "Invalid", "Read only", "Mixed", "All four",
@@ -266,8 +278,7 @@ namespace conjure::editor::ui {
             {"menu_focused", "Focused", kit::item_state_flags::FOCUSED},
         }};
 
-        // The sample popup list, as the Persist pill's pinned list shows a pin and one on an entity destroyed in play
-        // (3.16.11).
+        // The sample popup list: a value row and a note row, a pin and one on an entity destroyed in play (3.16.11).
         constexpr std::array<kit::list_row, 2> PIN_ROWS = {{
             {.text = "Player > Transform > position", .detail = "(1.00, 2.00, 0.00)"},
             {
@@ -278,7 +289,8 @@ namespace conjure::editor::ui {
             },
         }};
 
-        constexpr std::string_view EMPTY_PINS = "No pins: pin a field with its pin in the Inspector.";
+        // Editor UX round 2, item 14: a field is pinned with Alt+click (an unpinned row shows no pin).
+        constexpr std::string_view EMPTY_PINS = "No pins: Alt+click a field in the Inspector to pin it.";
 
         // The sample popups open at their opener's id stack level, in its cell, and go under it (the opener is the
         // item submitted last).
@@ -313,16 +325,11 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// A Persist pill in a cell that opens the pinned list: PIN_ROWS, or no rows and the list's one line.
+        /// A button in a cell that opens a popup list: PIN_ROWS, or no rows and the list's one line.
         /// </summary>
         void sample_list(const kit::rect &cell, bool empty) {
             const std::string_view key = empty ? "empty" : "pins";
-            const kit::button_props opener = {
-              .label = empty ? "Persist 0" : "Persist 2",
-              .icon = "persist.pin",
-              .emphasis = kit::tone::PERSIST,
-              .iconSize = kit::metric::PIN_ICON,
-            };
+            const kit::button_props opener = {.label = empty ? "Empty list" : "List"};
             if (kit::button(empty ? "empty_open" : "pins_open", opener, at_left(cell, measured(opener)))) {
                 kit::open_popup(key);
             }
@@ -386,29 +393,32 @@ namespace conjure::editor::ui {
         constexpr f32 COLUMN_GAP = 16.0f;
 
         /// <summary>
-        /// A node of the sample hierarchy (the mockup's, 3.16.3), in pre-order, and what its row shows.
+        /// A node of the sample hierarchy (the mockup's, 3.16.3), in pre-order, and what its row shows. The tree is in
+        /// play, as the Hierarchy draws it then: a pin and the change dot in columns of their own, kept on every row
+        /// (kit::tree_row::markers), no pin text (editor UX round 2, item 15). The pinned rows are the sample Persist
+        /// table's entities: Camera and GameState with every change pinned (no dot), Cell (19) with a change no pin
+        /// covers too (the dot); Cell (1) changed and not pinned.
         /// </summary>
         struct tree_sample {
             std::string_view name = {};
             std::string_view icon = {};
-            std::string_view badge = {};
-            std::string_view badgeIcon = {};
             std::string_view count = {};
             u16 depth = 0;
             bool hasChildren = false;
             bool heading = false;
             bool dimmed = false;
             bool changed = false;
+            bool pinned = false;
         };
 
         constexpr std::array<tree_sample, 10> TREE_SAMPLES = {{
             {.name = "grid_sweeper", .icon = "entity.scene", .hasChildren = true, .heading = true},
-            {.name = "Camera", .icon = "entity.camera", .badge = "entity", .badgeIcon = "persist.pin", .depth = 1},
-            {.name = "GameState", .icon = "entity.script", .depth = 1, .changed = true},
+            {.name = "Camera", .icon = "entity.camera", .depth = 1, .pinned = true},
+            {.name = "GameState", .icon = "entity.script", .depth = 1, .pinned = true},
             {.name = "Board", .icon = "entity.group", .count = "64", .depth = 1, .hasChildren = true},
             {.name = "Cell", .icon = "entity.prefab", .depth = 2},
             {.name = "Cell (1)", .icon = "entity.prefab", .depth = 2, .changed = true},
-            {.name = "Cell (19)", .icon = "entity.prefab", .badge = "2 pinned", .depth = 2, .changed = true},
+            {.name = "Cell (19)", .icon = "entity.prefab", .depth = 2, .changed = true, .pinned = true},
             {.name = "Cell (20)", .icon = "entity.prefab", .depth = 2},
             {.name = "Cell (21)", .icon = "entity.prefab", .depth = 2, .dimmed = true},
             {.name = "Lights", .icon = "entity.group", .depth = 1, .dimmed = true},
@@ -637,25 +647,24 @@ namespace conjure::editor::ui {
     }
 
     void widget_gallery_panel::draw_theme_row(editor_context &context) {
+        // A dropdown and its menu of every built-in theme: the owner's round 2 addendum adds about fifteen, more than
+        // a segmented row holds across the panel.
         const std::span<const theme> themes = builtin_themes();
-        std::array<kit::segment_item, 8> items = {};
-        const usize count = std::min(themes.size(), items.size());
-        usize selected = items.size();
         const std::optional<theme> &shown = kit::require_kit().applied_theme();
-        for (usize index = 0; index < count; ++index) {
-            items[index].label = themes[index].name;
-            if (shown.has_value() && shown->name == themes[index].name) {
-                selected = index;
-            }
-        }
+        const std::string_view shownName = shown.has_value() ? std::string_view(shown->name) : std::string_view("None");
         kit::toolbar_strip row("themes", kit::strip_size::SUB);
         kit::label({"Theme", kit::type_role::BODY, kit::colour_token::MUTED});
-        kit::segmented_props props = {};
-        props.items = std::span<const kit::segment_item>(items.data(), count);
-        props.selected = selected;
-        const std::optional<usize> chosen = kit::segmented("theme", props);
-        if (chosen.has_value()) {
-            (void) show_theme(context, themes[*chosen].name);
+        const kit::dropdown_props opener = {.label = shownName, .open = kit::is_popup_open(THEME_MENU)};
+        if (kit::dropdown("theme", opener)) {
+            kit::open_popup(THEME_MENU);
+        }
+        if (const kit::popup_menu menu(THEME_MENU); menu.open()) {
+            for (const theme &each : themes) {
+                const bool checked = shown.has_value() && shown->name == each.name;
+                if (kit::menu_item(each.name, {.label = each.name, .checked = checked})) {
+                    (void) show_theme(context, each.name);
+                }
+            }
         }
         if (!mMessage.empty()) {
             kit::label({mMessage, kit::type_role::CAPTION, kit::colour_token::ERR});
@@ -997,58 +1006,57 @@ namespace conjure::editor::ui {
     }
 
     void widget_gallery_panel::draw_strips() {
-        using kit::colour_token;
         using kit::control_height;
         constexpr std::array<std::string_view, 4> NO_COLUMNS = {"", "", "", ""};
         const gallery_section section(section_of("strips"), hint_of("strips"), NO_COLUMNS);
 
-        // The toolbar (MAIN): its centred cluster sits between the two spacers.
+        // The toolbar (MAIN), as the editor's (editor UX round 2, items 1 to 6): the transform tools, the space toggle
+        // in a group of its own, Snap joined to its step, then the play group centred between the two spacers (no
+        // state text beside it, no Persist pill, no Undo and Redo, 04b 3.16.12), and Layout at the end.
         {
             kit::toolbar_strip strip("toolbar", kit::strip_size::MAIN);
             {
                 kit::toolbar_group toolGroup(strip, kit::group_look::SEGMENTED);
-                for (usize index = 0; index < TOOL_ICONS.size(); ++index) {
+                for (usize index = 0; index < TOOLBAR_TOOLS; ++index) {
                     const kit::toggle_props props = {
                       .icon = TOOL_ICONS[index],
                       .label = TOOL_NAMES[index],
-                      .on = index == mTool,
+                      .on = index == mToolbarTool,
                     };
                     if (kit::toggle(TOOL_ICONS[index], props)) {
-                        mTool = index;
+                        mToolbarTool = index;
                     }
                 }
             }
-            (void) kit::button("pivot", {.label = "Pivot", .detail = "Local"});
-            (void) kit::button("snap", {.label = "Snap", .icon = "snap.grid", .detail = "0.5", .monoDetail = true});
+            {
+                // Never lit: neither space is an "on" state; the icon names the space.
+                kit::toolbar_group spaceGroup(strip, kit::group_look::SEGMENTED);
+                const kit::icon_button_props space = {
+                  .icon = mGlobalSpace ? "space.global" : "space.local",
+                  .label = mGlobalSpace ? "Global space" : "Local space",
+                  .iconSize = kit::metric::ICON_XLARGE,
+                };
+                if (kit::icon_button("space", space)) {
+                    mGlobalSpace = !mGlobalSpace;
+                }
+            }
+            draw_snap(strip);
             (void) strip.spacer();
             {
+                // Play/Pause is one toggle: shown paused (lit in the play tone), a click plays on (the pause icon,
+                // off); then Stop and Step.
                 kit::toolbar_group playGroup(strip, kit::group_look::SEGMENTED);
-                const kit::icon_button_props play = {
-                  .icon = "play.play",
-                  .label = "Play (F5)",
-                  .size = kit::icon_button_size::PLAY,
-                  .iconSize = kit::metric::ICON,
-                  .iconColour = colour_token::PLAY,
-                };
-                (void) kit::icon_button("play", play);
-                const kit::toggle_props pause = {
+                const kit::toggle_props play = {
                   .icon = "play.pause",
-                  .label = "Pause",
+                  .label = mPaused ? "Resume the game (F5)" : "Pause the game",
                   .size = kit::icon_button_size::PLAY,
                   .iconSize = kit::metric::ICON,
                   .emphasis = kit::tone::PLAY,
                   .on = mPaused,
                 };
-                if (kit::toggle("pause", pause)) {
+                if (kit::toggle("play", play)) {
                     mPaused = !mPaused;
                 }
-                const kit::icon_button_props step = {
-                  .icon = "play.step",
-                  .label = "Step one fixed update",
-                  .size = kit::icon_button_size::PLAY,
-                  .iconSize = kit::metric::ICON,
-                };
-                (void) kit::icon_button("step", step);
                 const kit::icon_button_props stop = {
                   .icon = "play.stop",
                   .label = "Stop (Shift+F5)",
@@ -1056,33 +1064,58 @@ namespace conjure::editor::ui {
                   .iconSize = kit::metric::ICON,
                 };
                 (void) kit::icon_button("stop", stop);
+                const kit::icon_button_props step = {
+                  .icon = "play.step",
+                  .label = "Step one fixed update",
+                  .size = kit::icon_button_size::PLAY,
+                  .iconSize = kit::metric::ICON,
+                };
+                (void) kit::icon_button("step", step);
             }
-            // As the editor's toolbar (04b 3.16.12): no state text beside the lit play group, no Undo and Redo.
-            (void) kit::button("persist", {
-              .label = "Persist 4",
-              .icon = "persist.pin",
-              .emphasis = kit::tone::PERSIST,
-              .iconSize = kit::metric::PIN_ICON,
-            });
             (void) strip.spacer();
             (void) kit::button("layout", {.label = "Layout", .detail = "Default", .dropdown = true});
         }
 
-        // The view-options strip (SUB).
+        // The view-options strip (SUB), as the Scene view's (editor UX round 2, item 7): icon toggles and buttons,
+        // their names in tooltips, no text in the strip.
         {
+            using kit::icon_button_size;
+            using kit::metric;
             kit::toolbar_strip strip("view_options", kit::strip_size::SUB);
-            (void) kit::button("2d", {.label = "2D", .height = control_height::SMALL});
-            (void) kit::button("orthographic", {.label = "Orthographic", .height = control_height::SMALL});
-            (void) kit::button("shaded", {.label = "Shaded", .height = control_height::SMALL, .dropdown = true});
+            const auto view_toggle = [](std::string_view key, std::string_view icon, std::string_view name, bool on) {
+                const kit::toggle_props props = {
+                  .icon = icon,
+                  .label = name,
+                  .size = icon_button_size::SMALL,
+                  .iconSize = metric::ICON,
+                  .on = on,
+                };
+                return kit::toggle(key, props);
+            };
+            (void) view_toggle("2d", "view.2d", "2D", false);
+            (void) view_toggle("orthographic", "view.orthographic", "Orthographic", false);
+            (void) kit::button("shaded", {
+              .icon = "view.shading",
+              .name = "Shading: Lit",
+              .height = control_height::SMALL,
+              .dropdown = true,
+            });
             (void) strip.spacer();
-            if (kit::checkbox("grid", {"Grid", mGrid})) {
+            if (view_toggle("grid", "view.grid", "Grid", mGrid)) {
                 mGrid = !mGrid;
             }
-            (void) kit::checkbox("bounds", {"Bounds", false});
-            (void) kit::checkbox("physics", {"Physics", false});
-            (void) kit::checkbox("gizmos", {"Gizmos", true});
+            (void) view_toggle("bounds", "view.bounds", "Bounds", false);
+            (void) view_toggle("physics", "view.physics", "Physics", false);
+            (void) view_toggle("gizmos", "view.gizmos", "Gizmos", true);
+            (void) view_toggle("info", "view.info", "Info", false);
             strip.separator();
-            (void) kit::button("focus", {.label = "Focus", .shortcut = "F", .height = control_height::SMALL});
+            const kit::icon_button_props focus = {
+              .icon = "view.focus",
+              .label = "Focus (F)",
+              .size = icon_button_size::SMALL,
+              .iconSize = metric::ICON,
+            };
+            (void) kit::icon_button("focus", focus);
         }
 
         // A panel's tool row (TOOL): the filter fills the spacer.
@@ -1103,16 +1136,55 @@ namespace conjure::editor::ui {
             (void) kit::button("clear", {.label = "Clear", .height = control_height::TINY});
         }
 
-        // The status strip, as the editor's with an agent connected: the AI state leads, the port counts the clients.
+        // The status strip, as the editor's with an agent connected (editor UX round 2, item 17): the AI port leads
+        // with its dot and counts the clients; the build and the frame rate trail. No AI state, scene or pins text.
         {
             kit::status_strip status("status");
-            status.segment({.text = "Connected"});
-            status.segment({.text = "grid_sweeper.scene, unsaved changes", .colour = colour_token::STATUS_DIM});
-            status.segment({.text = "4 changes persist on Stop", .icon = "persist.pin"});
-            status.segment({.text = "AI port 47820, 1 client", .dot = true, .trailing = true});
+            status.segment({.text = "AI port 47820, 1 client", .dot = true});
             status.segment({.text = "Development \xc2\xb7 D3D12", .trailing = true});
             status.segment({.text = "60 fps \xc2\xb7 1.2 ms", .role = kit::type_role::MONO_SMALL, .trailing = true});
         }
+    }
+
+    void widget_gallery_panel::draw_snap(kit::toolbar_strip &strip) {
+        // As the editor's (editor UX round 2, item 3): an icon-only Snap, lit in the accent while on, with the step
+        // field joined to its right; the field overlaps the button by its edge, which stays the button's, and is
+        // disabled while snapping is off.
+        const kit::kit_context &kit = kit::require_kit();
+        const kit::token_set &tokens = kit.tokens();
+        const kit::button_props toggle = {
+          .icon = "snap.magnet",
+          .name = "Snap",
+          .emphasis = mSnap ? kit::tone::ACCENT : kit::tone::NONE,
+          .iconSize = kit::metric::ICON_LARGE,
+          .corners = kit::corner_flags::LEFT,
+        };
+        const math::vec2 button = kit::measure(toggle, kit.metrics(), tokens);
+        // The wider of the sample and the step as the field shows it (a 32-bit float's shortest text), so a dragged
+        // step widens the field as the editor's does.
+        std::array<char, 32> buffer = {};
+        const std::string_view stepText = kit::format_number(static_cast<f64>(mSnapStep), -1, true, buffer);
+        const f32 pad = tokens.px(kit::metric::PAD_FIELD) * 2.0f;
+        const f32 field = std::max(
+          kit.metrics().measure(kit::type_role::MONO, SNAP_STEP_SAMPLE).x,
+          kit.metrics().measure(kit::type_role::MONO, stepText).x
+        ) + pad;
+        const f32 line = tokens.px(kit::metric::LINE_WIDTH);
+        const kit::rect whole = strip.place(math::vec2(button.x + field - line, button.y));
+        const kit::rect buttonArea{whole.min, math::vec2(whole.min.x + button.x, whole.max.y)};
+        const kit::rect fieldArea{math::vec2(buttonArea.max.x - line, whole.min.y), whole.max};
+        const bool snap = mSnap;
+        if (kit::button("snap", toggle, buttonArea)) {
+            mSnap = !mSnap;
+        }
+        const kit::disabled_scope off(!snap);
+        const kit::number_field_props props = {
+          .minimum = MIN_SNAP_STEP,
+          .height = kit::field_height::REGULAR,
+          .corners = kit::corner_flags::RIGHT,
+          .joinedLeft = true,
+        };
+        (void) kit::number_field("snap_step", mSnapStep, props, fieldArea);
     }
 
     void widget_gallery_panel::draw_popups() {
@@ -1217,8 +1289,6 @@ namespace conjure::editor::ui {
                 tree.row(index, {
                   .name = sample.name,
                   .icon = sample.icon,
-                  .badge = sample.badge,
-                  .badgeIcon = sample.badgeIcon,
                   .count = sample.count,
                   .parent = parents[index],
                   .depth = sample.depth,
@@ -1228,6 +1298,8 @@ namespace conjure::editor::ui {
                   .heading = sample.heading,
                   .dimmed = sample.dimmed,
                   .changed = sample.changed,
+                  .pinned = sample.pinned,
+                  .markers = true,
                 });
             }
         }
@@ -1433,7 +1505,7 @@ namespace conjure::editor::ui {
             if (kit::button("reveal", reveal, button)) {
                 mReveal.request("sprite", "colour");
             }
-            (void) kit::tooltip("Opens Sprite, scrolls to its Colour row and lights it, as a pinned list's row does");
+            (void) kit::tooltip("Opens Sprite, scrolls to its Colour row and lights it, as a Persist panel row does");
             // The prefab banner at its own width under the button (in the inspector it spans the entity block).
             const kit::rect below = kit::rect::at(math::vec2(picture.min.x, button.max.y + gap), size);
             kit::banner prefab("prefab", {
@@ -1690,20 +1762,6 @@ namespace conjure::editor::ui {
             cursor.span({.text = "cursor -1.25, 0.75"});
             cursor.span({.text = "zoom 100 %", .colour = kit::colour_token::MUTED});
         }
-        kit::banner play("play", {
-          .emphasis = kit::tone::PLAY,
-          .anchor = kit::overlay_anchor{area, overlay_corner::BOTTOM_RIGHT, math::vec2(12.0f, 10.0f)},
-        });
-        play.span({
-          .text = "Play mode: changes are discarded on Stop, except",
-          .role = kit::type_role::CAPTION,
-          .colour = kit::colour_token::PLAY_TEXT,
-        });
-        play.span({
-          .text = "4 persisted",
-          .icon = "persist.pin",
-          .role = kit::type_role::CAPTION,
-          .colour = kit::colour_token::PERSIST,
-        });
+        // No play banner over the picture: play shows by the picture's border alone (editor UX round 2, item 11).
     }
 }
