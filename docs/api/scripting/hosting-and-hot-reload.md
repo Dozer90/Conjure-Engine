@@ -162,7 +162,7 @@ builds and loads.
 | `unique_ptr<script_host> create_script_host(script_backend)` | a host |
 | `bool is_runtime_available()`, `host_capabilities query_host_capabilities()` | probes |
 | `result<host_mode> detect_host_mode(const path &)`, `result<void> validate_managed_directory(const path &)` | directory checks |
-| `result<void> script_host::initialize(const script_host_config &, conjure_native_api &)`, `void shutdown()`, `const conjure_managed_api &managed_api() const`, `script_host_status status() const`, `script_backend backend() const` | the interface |
+| `result<void> script_host::initialise(const script_host_config &, conjure_native_api &)`, `void shutdown()`, `const conjure_managed_api &managed_api() const`, `script_host_status status() const`, `script_backend backend() const` | the interface |
 | `host_mode dotnet_script_host::mode() const`, `const path &managed_directory() const`, `static bool is_runtime_started()` | the CLR host |
 | `void null_script_host::add_fake_class(script_class_info)`, `set_create_hook(...)`, `set_destroy_hook(...)`, `set_phase_hook(...)`, `set_collision_hook(...)`, `const null_host_recorder &recorder() const`, `void set_recording(bool)`, `static null_script_host *active()` | the fake |
 | `hot_reload_controller(script_runtime &, path)`, `void request(bool immediate = false)`, `void tick(f64 nowSeconds)`, `reload_state state() const` | reloads |

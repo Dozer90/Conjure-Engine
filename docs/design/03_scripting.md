@@ -303,7 +303,7 @@ a correct framework-dependent or self-contained layout; `script_host_config.mana
     `AppDomain.CurrentDomain.UnhandledException` to log through native. Non-zero `rc` -> `ABI_MISMATCH`
     (message carries both hashes). Native then validates `managedApi` the same way.
 11. `script_host::status() == READY`. Steps 1-9 run once per process (`hostfxr_runtime`); step 10 runs for
-    every `dotnet_script_host::initialize`, and managed `Initialize` is idempotent (re-validates, refills).
+    every `dotnet_script_host::initialise`, and managed `Initialize` is idempotent (re-validates, refills).
 
 Shutdown: `managed.shutdown()` destroys instances (`OnDestroy`), unloads the game ALC and clears tables. The
 CLR stays resident until process exit by design.
@@ -356,6 +356,20 @@ class -> `ENTRY_CLASS_MISSING`, JSON kept, warning once per class.
 directly, D10/3.2); their scripts are created in the `flush_pending` of the current phase, so `OnCreate` runs
 the same frame and `OnStart` before the next update phase.
 
+Entity names: `entity_create`'s name, `entity_get_name` and `entity_find_by_name` go through
+`script_runtime::set_entity_name` / `entity_name` / `find_entity_by_name`. While an installed `entity_name_source`
+(`set_entity_name_source`) answers `keeps_names_of(world)` for the attached world, those calls go to it and the
+runtime's own table is neither read nor written. The bindings install one over the active scene's `scene::name`
+component when they fill the table with the entity group available (`15_bindings.md` 2.3), so the scene is the one
+source of truth: a name a scene file authored is found before any script named the entity, a name `entity_create`
+gives is interned into the scene (`core::string_id`), a lookup hashes the queried text without interning it, and
+`find` answers the first entity `scene::find_by_name` lists, which is world order (archetype by archetype, then
+chunk rows), neither creation nor hierarchy order. Without an installed source, or once it stops keeping the
+world's names (no active scene or bindings context, for example after the bindings shut down), the runtime answers
+from its own table, so `Entity.Create(name)` / `Entity.Find(name)` work with ecs alone: there `find` returns any
+live match, in no particular order, and a name lives until its entity is destroyed by any path or the world is
+detached.
+
 ### 3.4 Destroying scripts and entities
 
 - `Entity.Destroy()` from C#: `entity_destroy` checks for a `script_component` with live slots. If present it
@@ -366,8 +380,18 @@ the same frame and `OnStart` before the next update phase.
   observer (fires before the data is destroyed, R5/R29) calls `script_runtime::on_component_removed(entity, component)`, which detaches the set and queues its
   slots; the next `flush_pending` runs `OnDestroy` with `Entity.IsAlive == false`. Documented: `OnDestroy`
   releases script-owned resources; it must not assume components exist.
-- Scene unload / `exit_play()` / `shutdown()`: `destroy_all(callOnDestroy = true)` runs before the world is
-  torn down, so bulk paths see alive entities. `remove_script(entity, id)` destroys one entry the same way.
+- Scene unload: `scene_manager::on_before_unload` fires while the unloading roots are alive, and the engine's
+  `scripting_subsystem` asks `scene_manager::unload_leaves_nothing_alive(id, roots, unloading)`. When it answers
+  false (an additive unload, or any unload that leaves other entities alive) only the unloading subtrees' instances
+  go, through `destroy_entities(unloading, callOnDestroy = true)`; the instances, pending creates and recorded
+  activity changes of every other entity are untouched. When it answers true (`unload_all`'s final
+  `SCENE_ID_AUTHORED` pass, or subtrees that make up the whole world) `destroy_all(callOnDestroy = true)` runs.
+  Entities that belong to no scene record, an unsaved editor scene's authored entities and the roots scripts spawn
+  at run time (`Entity.Create`, `Prefab.Instantiate` without a parent), therefore keep their instances through the
+  last record's unload, until `unload_all`'s final pass; an entity spawned under a scene's root goes with that scene.
+- `exit_play()` (`set_mode(EDIT)`) and `shutdown()`: `destroy_all(callOnDestroy = true)`. Every bulk path runs
+  before the entities are torn down, so it sees alive entities. `remove_script(entity, id)` destroys one entry the
+  same way.
 
 ### 3.5 Collision dispatch
 
@@ -393,6 +417,18 @@ Edit mode: `set_field(id, fieldHash, json)` rewrites the JSON only. Play mode: `
 the live instance for display. Entity fields hold `uint64_t` ids; `remap_entity_fields(entity, remapFn)`
 rewrites them during scene load / prefab instantiation using the class schema (LIST of ENTITY included) and
 re-applies when live.
+
+Marked entity fields (`script_entry::entityFields`, `add_script`'s `entityFields` argument) keep references right
+while the class's metadata is not loaded (the null host, a class missing from the assembly). A saved script entry
+(the `{"scripts":[...]}` form `serialize_entity_scripts` and the serializer's `writeJson` write) carries them as
+`"entityFields"`: the sorted names of the top-level fields that hold packed entity ids, written only when there is
+at least one. `remap_entity_fields`, the serializer's `remapEntities` and the archive paths rewrite such a field
+through `remap_marked_entity_fields_json` when the class schema does not describe it: a number is one packed id, an
+array is remapped element by element (an element that is not a number becomes the null entity), any other value is
+left alone; a field the loaded class describes follows its schema instead. On read (`deserialize_entity_scripts`,
+`readJson`) a missing key marks nothing, an empty array marks nothing and is not written back, repeats are dropped
+and the names sorted; `null`, any other non-array, or an array holding a non-string or an empty name is
+`INVALID_ARGUMENT`, and the set is left untouched.
 
 ### 3.7 Field discovery (managed reflection, per assembly load)
 
@@ -537,7 +573,7 @@ false` and the export dialog greys the option out.
 | `script_fields.h` | `field_blob_writer`, `field_blob_reader`, `json_to_blob`, `blob_to_json`, `remap_entity_fields_json` |
 | `script_class_registry.h` | `script_field_info`, `script_class_info`, `class script_class_registry` |
 | `script_component.h` | `script_component`, `script_entry`, `script_set`, `script_entry_id`, `class script_store`, `register_script_component(ecs::component_registry &)` |
-| `script_runtime.h` | `class script_runtime`, `script_runtime_config`, `script_mode`, `collision_event` |
+| `script_runtime.h` | `class script_runtime`, `script_runtime_config`, `script_mode`, `collision_event`, `entity_name_source` (3.3) |
 | `script_system.h` | `register_script_systems(ecs::scheduler &, script_runtime &)` (the six EXCLUSIVE systems of 3.2) |
 | `hot_reload.h` | `class hot_reload_controller`, `enum class reload_state : uint8_t` |
 | `managed_build.h` | `class managed_build_runner`, `build_diagnostic`, `build_report` |
@@ -575,7 +611,7 @@ namespace conjure::scripting {
 
         public:
             /// <summary>Starts (or attaches to) the runtime and performs the ABI handshake. Main thread only.</summary>
-            [[nodiscard]] virtual core::result<void> initialize(
+            [[nodiscard]] virtual core::result<void> initialise(
               const script_host_config &config,
               conjure_native_api &nativeApi
             ) = 0;
@@ -595,6 +631,22 @@ namespace conjure::scripting {
         script_host_config host = {};
         std::filesystem::path game_assembly_path = {};     // optional at initialise time
         script_mode initial_mode = script_mode::EDIT;
+    };
+
+    /// <summary>
+    /// Where the core entity_* names live when the engine keeps them elsewhere (3.3): the bindings install one over
+    /// the active scene's scene::name.
+    /// </summary>
+    class entity_name_source {
+        public:
+            virtual ~entity_name_source();
+
+        public:
+            // false: the runtime's own table answers
+            [[nodiscard]] virtual bool keeps_names_of(const ecs::world &world) const noexcept = 0;
+            [[nodiscard]] virtual std::string_view name_of(ecs::entity entity) const noexcept = 0;
+            [[nodiscard]] virtual ecs::entity find(std::string_view name) = 0;
+            virtual void assign(ecs::entity entity, std::string_view name) = 0;
     };
 
     class script_runtime {
@@ -621,9 +673,11 @@ namespace conjure::scripting {
 
         public:
             /// <summary>
-            /// Bindings must have filled native_api() before this call. Failure leaves the runtime DISABLED.
+            /// Bindings must have filled native_api() before this call. Fills the core entries, then runs
+            /// on_core_entries_filled over the complete table, before validation, the handshake and the game assembly
+            /// load. A host or validation failure leaves the runtime DISABLED.
             /// </summary>
-            [[nodiscard]] core::result<void> initialize(const script_runtime_config &config);
+            [[nodiscard]] core::result<void> initialise(const script_runtime_config &config);
             void shutdown();
             void attach_world(ecs::world *world);
 
@@ -636,6 +690,8 @@ namespace conjure::scripting {
             void flush_pending();
             void dispatch_collision_events(std::span<const collision_event> events);
             void destroy_all(bool callOnDestroy);
+            /// <summary>destroy_all for the listed entities only (an unload leaving others alive, 3.4).</summary>
+            void destroy_entities(std::span<const ecs::entity> entities, bool callOnDestroy);
 
             [[nodiscard]] script_entry_id add_script(ecs::entity entity, uint64_t classHash, core::json::value fields);
             void remove_script(ecs::entity entity, script_entry_id id);
@@ -655,6 +711,10 @@ namespace conjure::scripting {
             /// <summary>Called by the REMOVED observer on script_component; defers OnDestroy to the next flush.</summary>
             void on_component_removed(ecs::entity entity, const script_component &component);
 
+            /// <summary>The names of the core entity_* entries (3.3); nullptr uninstalls.</summary>
+            void set_entity_name_source(entity_name_source *source) noexcept;
+            [[nodiscard]] entity_name_source *name_source() const noexcept;
+
             [[nodiscard]] conjure_native_api &native_api() noexcept;
             [[nodiscard]] conjure_frame_block &frame_block() noexcept;
             [[nodiscard]] const script_class_registry &classes() const noexcept;
@@ -668,6 +728,8 @@ namespace conjure::scripting {
             [[nodiscard]] ecs::command_buffer &deferred_commands() noexcept;
 
             core::delegate<void()> on_reloaded;
+            /// <summary>Once per initialise(), never on a load or reload: the counting wrap (15 3.1).</summary>
+            core::delegate<void(conjure_native_api &table)> on_core_entries_filled;
     };
 
     [[nodiscard]] core::result<std::size_t> json_to_blob(
@@ -772,7 +834,8 @@ per frame. Vectors and quaternions are `System.Numerics`.
 - **Ownership.** `engine::application` owns one `script_runtime` (asserted single live instance per process).
   `script_runtime` owns the host, registry, store, frame block and pending queues; `attach_world` is a
   non-owning pointer and the owner must `destroy_all` before destroying the world (the engine's
-  `scripting_subsystem` does so from the `scene_manager::on_before_unload` event, so `scene` never calls into
+  `scripting_subsystem` destroys the unloading entities' instances from the `scene_manager::on_before_unload` event,
+  through `destroy_entities` or, when `unload_leaves_nothing_alive`, `destroy_all` (3.4), so `scene` never calls into
   scripting, R29). The `hostfxr_runtime` singleton owns the `core::dynamic_library` handle and lives until process
   exit. Managed instances are owned by `InstanceTable` and referenced from native only by slot (D9).
   `conjure_chunk_view` memory is owned by the ECS and valid only inside a query scope. No raw owning
@@ -787,7 +850,7 @@ per frame. Vectors and quaternions are `System.Numerics`.
 
 | Failure | Behaviour |
 |---|---|
-| .NET runtime not installed / hostfxr missing | `initialize` fails with `RUNTIME_NOT_FOUND`; `script_runtime` stays `DISABLED`; entries keep JSON with slot -1; editor shows a "Scripting unavailable" banner and uses the null host; exported runtime shows message box and exits 3. |
+| .NET runtime not installed / hostfxr missing | `initialise` fails with `RUNTIME_NOT_FOUND`; `script_runtime` stays `DISABLED`; entries keep JSON with slot -1; editor shows a "Scripting unavailable" banner and uses the null host; exported runtime shows message box and exits 3. |
 | ABI size/version/hash mismatch (stale `Conjure.Managed.dll`) | `ABI_MISMATCH` logged with both hashes; runtime `DISABLED`. |
 | Game assembly missing or fails to load | `ASSEMBLY_LOAD_FAILED`; previous assembly (if any) keeps running; scenes load; inspector shows "class not loaded". |
 | Class in scene not in assembly | `ENTRY_CLASS_MISSING`, warning once per class, JSON preserved; restored when the class returns. |
@@ -843,14 +906,19 @@ Needs:
 - **scene**: `local_transform` layout stable and mirrored; scripts travel inside scene/prefab JSON as the
   `script_component` serializer's own output (R29), so scene makes no scripting call; `entity_remap` reaches the
   serializer's `remapEntities` hook on prefab instantiation and scene load; prefab/scene entry points for the
-  `prefab_*` / `scene_*` bindings; `scene_manager::on_before_unload` event so `destroy_all` runs first.
+  `prefab_*` / `scene_*` bindings; the `scene_manager::on_before_unload` event and
+  `scene_manager::unload_leaves_nothing_alive`, so the unloading entities' instances go while they are alive
+  (`destroy_entities`, or `destroy_all` when nothing survives, 3.4).
 - **platform**: `platform::input::snapshot()` (`input_state`) copyable into `conjure_input_block`.
   **physics**: `physics_world::contact_events()` span (R6); body/raycast functions. **audio**: play/stop/source
   parameters. **assets**: `file_watcher`, `asset_ref` uuid.
 - **engine** (wave 4): owns `script_runtime`, writes `frame_block`, registers systems, sequences
   `flush_pending`, `set_mode` on play/stop, loads `project.json`, runs the export steps of 3.11.
-- **bindings** (wave 4): fills every non-core `conjure_native_api` entry before `initialize()` by adding
-  lines to `native_api.inl` and regenerating; adds `[NativeComponent]` mirrors beyond transform.
+- **bindings** (wave 4): fills every non-core `conjure_native_api` entry before `initialise()` by adding
+  lines to `native_api.inl` and regenerating; adds `[NativeComponent]` mirrors beyond transform. It binds
+  `on_core_entries_filled` to its counting wrap, which `initialise()` runs once after the core fill and before
+  validation, the handshake and the game assembly load (never on a load or reload; `15_bindings.md` 3.1), and
+  installs the active scene's `entity_name_source` (3.3).
 - **editor** (area D): inspector from `script_class_registry` + `set_field`; commands `script.compile`,
   `script.reload`, `script.gc`, `script.attach`, `component.remove`, `component.set` on `script.fields.*`
   (names follow the area D catalogue, R15); console shows managed exceptions, fault badges and build
@@ -950,6 +1018,11 @@ Offers: `script_runtime`, `register_script_systems`, `script_class_registry` sch
   `10k_transform_set_via_facade`, `10k_transform_set_via_span`, `reload_10k_instances` (< 250 ms).
 - `tests/integration/test_scripting_scene.cpp`: `scene_json_with_scripts_roundtrips`,
   `prefab_instantiate_remaps_entity_fields`, `scene_unload_calls_on_destroy_alive`.
+- Per-scene teardown and names (3.3, 3.4): `test_script_runtime.cpp` "destroy_entities destroys the listed entities'
+  instances and leaves the others" and "an installed name source keeps the names while it keeps the attached
+  world's"; `tests/engine/test_scripting_subsystem.cpp` "an additive unload destroys only that scene's scripts" (the
+  other scene's instances keep ticking, the last record's unload destroys every instance, an entity of no scene
+  record keeps its instance until `unload_all`, one spawned under the last scene's root goes with it).
 - `managed/Conjure.Managed.Tests` (xunit): `FieldBlobRoundTrip`, `ClassDiscoveryFieldRules`,
   `OverrideDetectionCallbackMask`, `InstanceTableSlotReuse`, `PhaseListSwapRemove`,
   `NameHashMatchesNativeVectors`, `GameAlcResolvesConjureManagedToSdkAssembly`, `GameAlcUnloadsWhenUnreferenced`,

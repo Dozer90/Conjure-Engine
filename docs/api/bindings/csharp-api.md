@@ -105,6 +105,11 @@ public sealed class Spinner : ScriptBehaviour
 
 `Entity` is an 8-byte handle (`Id`, `IsNull`, `IsAlive`, `Name`). `Entity.Create(name)` makes a scene entity with
 a transform and a guid; `Destroy()` queues it for the end of the phase (`OnDestroy` sees the entity alive).
+Names are the scene's: `Name` reads and writes the active scene's name of the entity, so `Entity.Find(name)` finds
+an entity the scene file named before any script touched it. When several entities carry the name, `Find` returns
+the first in world order (the order the scene's entities sit in the world), which is neither creation order nor the
+hierarchy or the scene file's order; give entities you look up a unique name. Without an active scene, `Find`
+returns any one of the live entities a script named.
 `Transform` reads and writes `LocalTransform` and the world pose: `Position`, `Rotation`, `Scale` and `Local`
 (one call each way), `World` and `WorldMatrix`, `Forward`, `Right`, `Up`, `Translate`, `Rotate`, `LookAt`,
 `Interpolated` (the physics-interpolated pose the renderer draws). The hierarchy half: `Parent`,
@@ -185,7 +190,8 @@ drift also logs a native ERROR, so drift stays loud.
 `Input` reads the frame's snapshot: `IsKeyDown` (held), `IsKeyPressed` (this frame), `IsKeyReleased`,
 `MousePosition`, `MouseDelta`, `ScrollDelta`, `IsMouseButtonDown`, the gamepad buttons and axes; the bindings
 half adds `CursorMode`, `GamepadName(index)`, `Clipboard` and `Input.Inject.*` (keys, buttons, mouse moves and
-gamepad events a script or a test feeds into the next frame).
+gamepad events a script or a test feeds into the next frame). `Clipboard` reads `""` when the clipboard is empty or
+the system refused the read, on every platform; without a window it throws `NotSupportedException`.
 
 ## Rendering settings
 
@@ -264,8 +270,8 @@ IsLoaded }`; it is read-only, loading is the editor's and the project's business
 
 > [!NOTE]
 > `Diagnostics.Draw.Line`, `Box` and `Sphere` validate their arguments and are counted, but draw nothing in an
-> application yet: the engine does not publish its `renderer::debug_draw` to the bindings
-> ((e)). A hand-built `binding_context` with `debugDraw` set does
+> application yet: the engine does not publish its `renderer::debug_draw` to the bindings. A hand-built
+> `binding_context` with `debugDraw` set does
 > draw. `Diagnostics.Draw.Text` draws nothing in any configuration (no world-space text renderer in v1).
 
 ## Data-oriented scopes

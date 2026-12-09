@@ -95,6 +95,12 @@ are authoritative and the JSON is a snapshot refreshed on demand. `set_mode(PLAY
 attached world in one batch (`OnCreate` for each), `set_mode(EDIT)` destroys them with `OnDestroy` and clears
 `STARTED` and `FAULTED`, so the next play runs `OnStart` again.
 
+Unloading a scene destroys only that scene's scripts. The engine calls `destroy_entities(entities, true)` for the
+unloading entities just before the scene goes: an active instance gets `OnDisable`, then every one gets `OnDestroy`
+with its entity still alive, and the scripts of every other entity keep running untouched. Only when the unload
+leaves nothing alive does it call `destroy_all(true)` instead. Entities that belong to no loaded scene (an unsaved
+scene's, or ones a script created at the top level) keep their scripts until every scene is unloaded together.
+
 `run_phase(phase, deltaTime)` writes the frame block, makes one managed call for the phase
 (`FIXED_UPDATE`, `UPDATE` or `LATE_UPDATE`), force-closes any query scope a script left open (WARN), flushes the
 deferred structural requests and runs `flush_pending()` while the phase is still current. `flush_pending`
@@ -118,10 +124,14 @@ scripts may change the world directly.
 `request_entity_destroy(entity)` (what `Entity.Destroy()` does) destroys an entity with live scripts at the next
 flush, after `OnDestroy` ran with the entity alive; one without scripts is destroyed now, or through
 `deferred_commands()` while the world is locked. `set_entity_name`, `entity_name` and `find_entity_by_name` are
-the small name table the core `entity_*` entries use so `Entity.Create(name)` and `Entity.Find(name)` work with
-the ECS alone (the scene's `name` component is kept in step by the bindings). A name lives as long as its entity:
-removing the entity's scripts keeps it, and every destroy path (native, `Entity.Destroy()`, command buffers, scene
-unload) forgets it through an observer of the attached world.
+what the core `entity_*` entries call for `Entity.Create(name)`, `Entity.Name` and `Entity.Find(name)`. An
+`entity_name_source` installed with `set_entity_name_source` answers them while its `keeps_names_of(world)` is true
+for the attached world; the bindings install one over the active scene's `name` component, so a name a scene file
+authored is found, and `find_entity_by_name` returns the first match in world order (the order the entities sit in
+the world, neither creation nor hierarchy order). Without a source the runtime's own small table answers, so the two
+calls work with the ECS alone; `find_entity_by_name` then returns any live match. A name in that table lives as long
+as its entity: removing the entity's scripts keeps it, and every destroy path (native, `Entity.Destroy()`, command
+buffers, scene unload) forgets it through an observer of the attached world.
 
 `remove_script(entity, id)` removes one entry and runs its `OnDestroy`; an id that does not belong to that
 entity's script set is ignored.
@@ -137,6 +147,13 @@ and `blob_to_json(class, blob)` the conversions, `is_value_compatible` the type 
 (`INVALID_ARGUMENT` on a mismatch). `remap_entity_fields_json` rewrites `ENTITY` fields (and lists of them)
 through a map, which is how archives and prefabs keep script references pointing at the copied entities.
 
+When a class's description is not loaded (the null host, a class missing from the assembly), `add_script`'s
+`entityFields` argument marks which top-level fields hold entity ids. The entry saves them as `"entityFields"`, the
+sorted field names, written only when there is at least one, and `remap_marked_entity_fields_json` rewrites each one
+the class does not describe: a number as one entity, an array element by element (an element that is not a number
+becomes the null entity). On read an empty array marks nothing; `null`, any other non-array, or a name that is not a
+string or is empty fails with `INVALID_ARGUMENT` and leaves the marks as they were.
+
 ## The class registry
 
 `script_class_registry` holds `script_class_info {hash, fullName, callbackMask, fields}` for every class the
@@ -146,9 +163,12 @@ game untouched; `commit_staging()` without an open staging asserts and keeps the
 managed side registers outside a load is ignored with a WARN. `runtime.classes()` is the committed table;
 `script_name_hash(fullName)` is the key.
 
-`initialize(config)` with a `gameAssemblyPath` that does not load returns `ASSEMBLY_LOAD_FAILED` but leaves the
+`initialise(config)` with a `gameAssemblyPath` that does not load returns `ASSEMBLY_LOAD_FAILED` but leaves the
 runtime `READY` without an assembly (scenes still load, entries keep their JSON); call `load_game_assembly` again
 once the build exists. Only a failure to start the host or to validate the tables leaves it `DISABLED`.
+`initialise` fills the core entries of the native table and then calls `on_core_entries_filled` with the whole
+table, before it validates the table, before the handshake and before the game assembly loads; the bindings use it
+to count those calls. It runs once per `initialise`, never on a load or a hot reload.
 
 ## DOD query scopes
 
@@ -167,12 +187,13 @@ buffer the bindings route structural requests into while the world is locked. A 
 | Signature (short) | Purpose |
 |---|---|
 | `result<component_id> register_script_component(ecs::component_registry &)` | the component type (returns the existing id on re-registration) |
-| `script_runtime(unique_ptr<script_host>)`, `result<void> initialize(const script_runtime_config &)`, `void shutdown()` | lifetime |
+| `script_runtime(unique_ptr<script_host>)`, `result<void> initialise(const script_runtime_config &)`, `void shutdown()`, `delegate<void(conjure_native_api &)> on_core_entries_filled` | lifetime |
 | `void attach_world(ecs::world *)`, `void attach_registry(ecs::component_registry *)` | binding |
 | `result<void> load_game_assembly(const path &)`, `reload_game_assembly(const path &)` | assemblies |
 | `void set_mode(script_mode)`, `script_mode mode() const` | play and edit |
-| `void run_phase(script_phase, f32 deltaTime)`, `void flush_pending()`, `void dispatch_collision_events(span<const collision_event>)`, `void destroy_all(bool callOnDestroy)` | the frame |
-| `script_entry_id add_script(entity, u64 classHash, const json::value &fields)`, `void remove_script(entity, script_entry_id)` | scripts |
+| `void run_phase(script_phase, f32 deltaTime)`, `void flush_pending()`, `void dispatch_collision_events(span<const collision_event>)`, `void destroy_all(bool callOnDestroy)`, `void destroy_entities(span<const entity>, bool callOnDestroy)` | the frame |
+| `script_entry_id add_script(entity, u64 classHash, const json::value &fields, span<const string> entityFields = {})`, `void remove_script(entity, script_entry_id)` | scripts |
+| `void set_entity_name(entity, string_view)`, `string_view entity_name(entity) const`, `entity find_entity_by_name(string_view) const`, `void set_entity_name_source(entity_name_source *)` | names |
 | `result<void> set_field(script_entry_id, u64 fieldHash, const json::value &)`, `result<json::document> collect_entry_fields(script_entry_id)` | fields |
 | `result<json::document> serialize_entity_scripts(entity)`, `result<void> deserialize_entity_scripts(entity, const json::value &)`, `void remap_entity_fields(entity, const function<entity(entity)> &)` | JSON |
 | `vector<script_entry_id> scripts_of(entity) const`, `const script_entry *entry(script_entry_id) const`, `script_entry_id entry_of_slot(i32) const` | lookups |

@@ -9,7 +9,7 @@ sources in `engine/src/bindings/`, tests in `tests/bindings/`, managed files und
 The *mechanism* of the native/managed boundary (tables, handshake, frame block, `[UnmanagedCallersOnly]` entries,
 guard, hot reload, DOD scope) is `03_scripting.md` and is not repeated. This document owns the *content*: every
 non-core entry of `conjure_native_api`, its C# mirror, the `[NativeComponent]` mirrors beyond `LocalTransform`,
-call counters, marshalling rules and the subsystem that installs it all before `script_runtime::initialize`.
+call counters, marshalling rules and the subsystem that installs it all before `script_runtime::initialise`.
 
 ---
 
@@ -22,10 +22,10 @@ call counters, marshalling rules and the subsystem that installs it all before `
 | B3 | **Table is complete after `startup` in every configuration.** A compiled-out or disabled subsystem (`CONJURE_WITH_PHYSICS=OFF`, `rendering.enabled == false`, null audio) gets *stub* entries that return `-NOT_SUPPORTED` and set the last-error message naming the entry. No slot is ever left null for managed to stub (03 2.1 keeps that fallback for safety only). | `test_native_table_complete` holds on every CI job; C# always receives a status it can map, and the counter still increments so `feature_test` exclusions are about reachability, not configuration. |
 | B4 | **Status convention for every bindings-owned `int32_t` entry: `>= 0` success (0, a count, a bool, a needed length), `< 0` failure = `-static_cast<int32_t>(bindings_error)`.** `uint64_t`-returning entries return `0` (`NULL_ENTITY`) on failure. Every failure writes the main-thread last-error buffer read by `diagnostics_last_error`. | One return value per call (no out-status parameter), no allocation, and the message is available only when the caller asks. Core-owned entries keep 03's semantics. |
 | B5 | **Marshalling is blittable or (pointer, length).** Math types memcpy (core guarantees `math::quat` is stored x,y,z,w: glm 1.0.1 default, no define, `static_assert` on `offsetof`; recorded as R58), entity = `uint64_t`, uuid = `conjure_uuid {high, low}`, strings in = UTF-8 pointer + byte length (never NUL-terminated), strings out = caller buffer + capacity, return needed length. No `BSTR`, no `IntPtr` to managed memory held past the call. | D15 of 03; nothing allocates on the hot path; truncation is impossible to miss because the return value says so. |
-| B6 | **Call counters are template thunks, not edits to implementations.** When `!CONJURE_DISTRIBUTION`, `startup` replaces every filled slot (core-owned ones included) with `counting_thunk<Id, Ret(Args...)>::invoke`, a unique forwarding function per entry that increments `sCounters[Id]` and calls the original. In Distribution the raw pointers are installed and `call_counters()` is an empty span. | Scripting's `native_api_core.cpp` needs no bindings dependency (acyclic graph) and no `CONJURE_BINDING_ENTER` macro; the `.inl` already carries `ret` and `args`, which form a function type the template can decompose. |
+| B6 | **Call counters are template thunks, not edits to implementations.** When `!CONJURE_DISTRIBUTION`, `startup` replaces every filled slot (core-owned ones included, through `script_runtime::on_core_entries_filled` inside `initialise`, 3.1) with `counting_thunk<Id, Ret(Args...)>::invoke`, a unique forwarding function per entry that increments `sCounters[Id]` and calls the original. In Distribution the raw pointers are installed and `call_counters()` is an empty span. | Scripting's `native_api_core.cpp` needs no bindings dependency (acyclic graph) and no `CONJURE_BINDING_ENTER` macro; the `.inl` already carries `ret` and `args`, which form a function type the template can decompose. |
 | B7 | **R5 routing lives in one helper.** `structural_guard` checks `world.is_locked()`; when locked, structural requests (`prefab_*` instantiate, `entity_create_many/set_enabled/set_tag/set_layer`, `transform_set_parent*`, component add/remove performed by bindings) are recorded into `script_runtime::deferred_commands()` and flushed at `query_end`; non-structural writes (`transform_set_local`, velocities) go straight to the column. Entries that cannot be expressed as commands return `-STRUCTURE_LOCKED` instead of silently doing nothing: `entity_duplicate`, because capturing the subtree is itself refused on a locked world (`entity_archive::capture`); scripts duplicate outside the scope (sweep F165). | The ECS refuses structural calls while locked (01 D6); scripts should not need to know which API is structural, except for the few that are impossible to defer. |
 | B8 | **Audio playback is data, not a side channel.** `audio_play/stop/pause/resume` write the `playbackRequest` field of `audio::audio_source` (`12_audio.md` 2.6, R50); `engine.audio_sync` (SYNC) consumes the request, talks to the mixer and writes `isPlaying` back. One-shots with no entity go to `audio_engine::play(clip, play_params{ retain = false })` directly. | Bindings cannot reach the engine's private `audio_subsystem` and must not own an entity -> voice map of its own; the component already is that map (R7). Latency: request in UPDATE, mixer command in SYNC of the same frame. |
-| B9 | **Asset residency from scripts is owned by the subsystem.** `asset_load` stores the returned `asset_handle` in `script_residency` keyed by uuid; `asset_release` erases it; `scene_manager::on_before_unload` and `script_runtime` PLAY -> EDIT clear it. `asset_ref_get` never loads; `AssetRef<T>.Get`-style payload access does not exist in C# (payloads are native). | Scripts get Unity-like `Load()`/`IsLoaded`, and the engine keeps the invariant "residency is owned by handles" (05 D-section). |
+| B9 | **Asset residency from scripts is owned by the subsystem.** `asset_load` stores the returned `asset_handle` in `script_residency` keyed by uuid; `asset_release` erases it; `scene_manager::on_before_unload` clears it only when the unload leaves no entity alive (`scene_manager::unload_leaves_nothing_alive`), and the subsystem's `shutdown` clears it. A hold records no scene, so an additive unload keeps every hold (3.7). The PLAY -> EDIT clear this row once named is not implemented: the editor's play stop restores the scene snapshot without an unload. `asset_ref_get` never loads; `AssetRef<T>.Get`-style payload access does not exist in C# (payloads are native). | Scripts get Unity-like `Load()`/`IsLoaded`, and the engine keeps the invariant "residency is owned by handles" (05 D-section). |
 | B10 | **`[NativeComponent]` mirrors are verified by `core::reflect::type_info::layout_hash()`** (`10_core.md` 2.11: FNV-1a 64 over `(name, kind, offset, size)` per field in order). C# computes the same hash with field names derived by lower-casing the first letter of the C# field (`LinearVelocity` -> `linearVelocity`, R31) and kinds derived from the C# field type. The informal "(offset, size) + total size" of 03 3.9 is superseded by this single definition. | One hash definition, owned by core, already implemented there. |
 | B11 | **C# exceptions carry the status and the native message.** `NativeCheck.ThrowIfFailed(status)` reads `diagnostics_last_error` and throws `ConjureNativeException` or a subclass (`EntityNotAliveException`, `AssetNotLoadedException`, `NotSupportedException`, `InvalidOperationException` for `WRONG_THREAD`/`NOT_IN_PHASE`/`STRUCTURE_LOCKED`). Predicates (`IsAlive`, `IsPlaying`, `HasComponent`) never throw for dead entities; they return false. | Unity-like ergonomics; the D11 guard turns unhandled exceptions into logged faults, never crashes. |
 | B12 | **`Conjure.Modules.Registry` is read-only and index-based.** Four entries (`count`, `find`, `info`, `name`) over `modules::module_registry`; no load/unload from scripts. | Loading modules is an editor command with undo semantics (R14); scripts only need "is feature X present". |
@@ -120,7 +120,7 @@ CONJURE_NATIVE_FN(transform, set_parent_ex,        int32_t,  (uint64_t entity, u
 CONJURE_NATIVE_FN(transform, get_interpolated,     int32_t,  (uint64_t entity, conjure_transform *out))          // physics-written; COMPONENT_MISSING otherwise
 
 // entity_* beyond core (hierarchy, tag, layer, guid, enabled: need scene::scene)
-CONJURE_NATIVE_FN(entity,    set_name,             int32_t,  (uint64_t entity, const char *utf8, int32_t length))
+CONJURE_NATIVE_FN(entity,    set_name,             int32_t,  (uint64_t entity, const char *utf8, int32_t length))   // scene::name (interned); see the names paragraph below
 CONJURE_NATIVE_FN(entity,    get_parent,           uint64_t, (uint64_t entity))
 CONJURE_NATIVE_FN(entity,    get_root,             uint64_t, (uint64_t entity))
 CONJURE_NATIVE_FN(entity,    get_children,         int32_t,  (uint64_t entity, uint64_t *out, int32_t capacity))  // count
@@ -206,7 +206,7 @@ CONJURE_NATIVE_FN(input,     inject_mouse_button,  int32_t,  (uint8_t button, ui
 CONJURE_NATIVE_FN(input,     inject_mouse_move,    int32_t,  (float x, float y))
 CONJURE_NATIVE_FN(input,     inject_gamepad_button,int32_t,  (int32_t index, uint8_t button, uint8_t action))
 CONJURE_NATIVE_FN(input,     inject_gamepad_axis,  int32_t,  (int32_t index, uint8_t axis, float value))
-CONJURE_NATIVE_FN(input,     clipboard_get,        int32_t,  (char *utf8, int32_t capacity))
+CONJURE_NATIVE_FN(input,     clipboard_get,        int32_t,  (char *utf8, int32_t capacity))                  // "" (0 bytes) for an empty or refused clipboard
 CONJURE_NATIVE_FN(input,     clipboard_set,        int32_t,  (const char *utf8, int32_t length))
 
 // asset_*  (assets::asset_manager; typeId = assets::asset_type_id of the type name)
@@ -241,6 +241,21 @@ CONJURE_NATIVE_FN(modules,   name,                 int32_t,  (int32_t index, cha
 106 entries. The four `transform_*` lines already present in 03 2.1 are the first four above (same signatures;
 `transform_set_parent` keeps world position, Unity's default). Appending only; a signature change bumps
 `CONJURE_NATIVE_API_VERSION` (03 D3).
+
+Entity names have one source of truth, the active scene's `scene::name` component. `fill_native_table` installs the
+entity group's scene name source on the runtime (`script_runtime::set_entity_name_source`, 03 3.3) while that group
+is available, and none otherwise. The core `entity_create` name, `entity_get_name` and `entity_find_by_name` then
+read and write the scene's names, like `entity_set_name` here: a name a scene file authored is found before any
+script named the entity, and a name `entity_create` or `entity_set_name` gives is interned into the scene. A lookup
+hashes the queried text without interning it, and `entity_find_by_name` answers the first entity
+`scene::find_by_name` lists, which is world order (archetype by archetype, then chunk rows), neither creation nor
+hierarchy order. The source reads the active context on every call: without an active scene or bindings context
+(after the bindings shut down, or a table filled without the entity group) the core entries fall back to the
+runtime's own name table, where `entity_find_by_name` returns any live match.
+
+`input_clipboard_get` reads an empty clipboard as success with `""` (0 bytes) on every backend. `platform::window`
+reports an empty clipboard and a read the system refused with the same `CLIPBOARD_UNAVAILABLE`, so the refused read
+also answers `""`; any other clipboard error fails, and without a window the entry is `-NOT_SUPPORTED`.
 
 ### 2.4 ABI records added to `native_api.h` (section `// bindings records (R26)`)
 
@@ -367,7 +382,7 @@ function's index is its `.inl` line order, identical to the C# `NativeFunction` 
 
 ## 3. Algorithms and flow
 
-### 3.1 Startup: filling the table (step 16, before `script_runtime::initialize` at step 17; R27)
+### 3.1 Startup: filling the table (step 16, before `script_runtime::initialise` at step 17; R27)
 
 ```
 application::initialise
@@ -385,14 +400,29 @@ application::initialise
                slot = implementation
         4. #if !CONJURE_DISTRIBUTION: wrap_with_counters(api): for every entry with a non-null slot
              counting_thunk<Id, Fn>::sTarget = slot; slot = &counting_thunk<Id, Fn>::invoke
-        5. validate: every slot non-null, else fail(TABLE_INCOMPLETE, names) -> startup error (unwinds 06 3.4)
-        6. subscribe scene_manager::on_before_unload -> script_residency.clear(); store subscription
-  17  scripting_subsystem::post_startup -> script_runtime::initialize (handshake: size, version, hash) -> load assembly
+             (the core slots are still null here, so they are skipped; see 7)
+        5. validate: every bindings-owned slot non-null, else fail(TABLE_INCOMPLETE, names) -> startup error
+           (unwinds 06 3.4); the core slots are scripting's business at step 17
+        6. subscribe scene_manager::on_before_unload -> script_residency.clear() when
+           scene_manager::unload_leaves_nothing_alive(id, roots) answers true (3.7); store subscription
+        7. context.scripting->on_core_entries_filled = wrap_with_counters
+  17  scripting_subsystem::post_startup -> script_runtime::initialise:
+        fill_core_native_entries -> on_core_entries_filled (counting thunks on the core slots, query_end hook)
+        -> validate_native_api -> handshake (size, version, hash) -> load game assembly (its script_register_class,
+        script_register_field and component_register_managed calls go through the thunks and are counted)
 ```
 
 `fill_native_table` is a free function so a test can fill a stack `conjure_native_api` from a hand-built
 `binding_context` with no `application`. `wrap_with_counters` is idempotent (a slot already pointing at a thunk is
 skipped) so a second `startup` in tests does not double-count.
+
+The core slots are wrapped inside `script_runtime::initialise`, once per call: `on_core_entries_filled` runs after
+the core fill and before validation, the handshake and the game assembly load, so every call the load makes is
+counted. A load or a hot reload refills nothing and does not run the hook, so nothing is wrapped twice; a runtime
+initialised again after `shutdown()` runs it again. There is no re-wrap in `post_startup`. `begin_frame` re-wraps
+only as a fallback, when `is_scope_hook_installed(api)` answers false because something refilled the core slots
+outside `initialise` (`fill_core_native_entries` called on the live table by a tool or a test). `shutdown` unbinds
+the hook.
 
 ### 3.2 One call end to end
 
@@ -470,9 +500,11 @@ one relaxed `u32` increment, blittable args forwarded by value, inlined target c
 Read: C++ `bindings::call_count(native_function_id::transform_set_local)` or the span; C#
 `Diagnostics.CallCount(NativeFunction.TransformSetLocal)`. On frame 600 the `feature_test` `FeatureChecklist` script
 reports the informational `feature_test.call_counts`, whose detail names every entry not called so far; it fails
-nothing and never reads the exclusions. The gate is planned as `tests/downloaded/test_feature_test_scene.cpp` (not
-written yet, see 10); it will read the native span and apply `tests/binding_exclusions.json`. `reset_call_counters()`
-is called by `headless_engine` fixtures between cases. Overflow at 2^32 is irrelevant (10k calls/frame = 119 h).
+nothing and never reads the exclusions. The gate is `tests/downloaded/test_feature_test_scene.cpp` (10): it reads
+the native span after its 600-frame run and applies `tests/binding_exclusions.json`. The core slots get their thunks
+inside `script_runtime::initialise` (3.1 step 7), so the handshake and the game assembly load are counted too.
+`reset_call_counters()` is called by `headless_engine` fixtures between cases. Overflow at 2^32 is irrelevant (10k
+calls/frame = 119 h).
 
 ### 3.6 Regenerating `NativeApi.g.cs` and checking it
 
@@ -496,8 +528,19 @@ and `CONJURE_NATIVE_API_HASH` on count, order, names, groups, signatures and has
 `assets.load(id, priority)` goes into `script_residency` (repeat calls are no-ops); `asset_release` erases it (slots
 are never freed, 05). `asset_ref_get` never loads. `Prefab.Instantiate` on an unloaded prefab -> `ASSET_NOT_LOADED`;
 the recommended pattern is a serialised `AssetRef<PrefabAsset>` field (resident because scene load gates on
-`asset_load_batch::is_complete()`) or `Load()` in `OnCreate`. `script_residency` is cleared on `on_before_unload` and
-when the runtime leaves PLAY; `scene_manager`'s `asset_manager::collect()` then frees what nothing else holds.
+`asset_load_batch::is_complete()`) or `Load()` in `OnCreate`.
+
+A hold cannot be tied to a scene: `asset_load` takes no entity, and holds are keyed by uuid and shared (a second
+`asset_load` of a held uuid, from any scene's script, is a no-op). The `on_before_unload` subscription therefore
+clears `script_residency` only when `scene_manager::unload_leaves_nothing_alive` answers true: `unload_all`'s final
+`SCENE_ID_AUTHORED` pass (fired when any entity is left once the records unloaded; a non-additive load runs
+`unload_all` first), or an unload whose subtrees are every entity of the world. An unload that leaves other
+entities alive (another scene's, an unsaved scene's authored ones, roots scripts spawned) keeps every hold, because
+the scripts on those entities may still use it. The subsystem's `shutdown` also clears it. The editor's play stop
+restores the scene snapshot without an unload, so it clears nothing. A game that streams levels additively
+therefore keeps an unloaded level's script-requested assets resident until one of those points, unless its scripts
+call `Release()`. Per-scene holds are backlog ticket #241. `scene_manager`'s `asset_manager::collect()` frees what
+nothing else holds after each unload.
 
 ### 3.8 Audio commands through component fields (B8)
 
@@ -574,8 +617,8 @@ namespace conjure::bindings {
         public:
             [[nodiscard]] std::string_view name() const noexcept override;           // "bindings"
             [[nodiscard]] core::result<void> startup(engine::engine_context &context) override;   // 3.1
-            void begin_frame(engine::engine_context &context) override;              // clears per-frame log bits, last error
-            void shutdown(engine::engine_context &context) override;                 // residency.clear(); safe after failed startup
+            void begin_frame(engine::engine_context &context) override;              // clears per-frame log bits, last error; re-wraps after a core refill outside initialise (3.1)
+            void shutdown(engine::engine_context &context) override;                 // unbinds on_core_entries_filled; residency.clear(); safe after failed startup
             [[nodiscard]] const binding_context &context() const noexcept;
             [[nodiscard]] script_residency &residency() noexcept;
     };
@@ -686,6 +729,8 @@ and are skipped without the SDK, which CI treats as a failure where the SDK is i
 **Needs from `scripting` (03):** the `.inl` section and record block reserved for bindings (03 2.1, R54);
 `script_runtime::deferred_commands() -> ecs::command_buffer &` (the buffer `query_end` flushes, R5) and
 `script_runtime::current_phase()` (both in 03 4 now, R54; the entries do not check the phase, 3.2);
+`script_runtime::on_core_entries_filled` (the core slots' counting wrap, 3.1) and `set_entity_name_source` with
+`entity_name_source` (the scene's names for the core `entity_*` entries, 2.3);
 `generate_native_api.py` extended with `--status` (`--out-manifest` exists since wave 3); `[NativeComponent]` and `ComponentType<T>` hashing per B10 (03 3.9, R61); `NameHash`; `null_script_host`.
 
 **Needs from `core` (10):** the x,y,z,w quaternion storage guarantee in `core/math` (B5, R58; otherwise mirrors need an explicit
@@ -705,7 +750,7 @@ returning the root and `prefab::instantiate_many`; the `prefab_instance { asset_
 (24 bytes; the carrying entity is the instance root); `scene_manager::request_load(asset_id, mode)` /
 `request_unload(scene_id)` / `is_loaded` / `is_load_pending(asset_id)` / `loaded_scenes()` (`loaded_scene_info::path`
 is the string the `scene_*` entries return; path arguments resolve through `asset_manager::find(path)`),
-`on_before_unload`.
+`on_before_unload` with `unload_leaves_nothing_alive` (3.7), `scene::find_by_name` (world order, 2.3).
 
 **Needs from `physics` (`14_physics.md` 4.2, R49):** entity-keyed `physics_world` API: `set_linear/angular_velocity`
 (reads come from the `rigid_body` mirror), `add_force(_at)`, `add_impulse(_at)`, `add_torque`, `add_angular_impulse`
@@ -726,15 +771,16 @@ consumes requests and writes `isPlaying`; `audio_engine::play(clipRef, play_para
 
 **Needs from `platform` (`11_platform.md`, R56, R57):** `input::inject(event)` on both backends,
 `window::set_cursor_mode/current_cursor_mode`, `window::clipboard_text/set_clipboard_text` and `window::gamepad_name(index)`
-(all implemented in memory by `null_backend`; `CLIPBOARD_UNAVAILABLE` from glfw maps to `-NOT_FOUND` with the
-message); `button_action` and `cursor_mode` values are passed through unchanged. **From `modules` (07):** the
+(all implemented in memory by `null_backend`; `CLIPBOARD_UNAVAILABLE`, an empty clipboard or a refused read, makes
+`input_clipboard_get` answer `""`, 2.3); `button_action` and `cursor_mode` values are passed through unchanged.
+**From `modules` (07):** the
 `module_registry` getters of 4.6; the scripting consumer applies `native_binding_desc` at step 15 (B3 decides precedence at 16).
 
 **Needs from `engine` (06):** `engine_subsystem`, `engine_context` including `const frame_stats *stats` (06 2.5, R51),
 `check_registry::report`, `debug_overlay_layer::draw_text` (non-Distribution); `editor/main.cpp` and `runtime/main.cpp`
 call `application.add_subsystem(std::make_unique<scripting_bindings_subsystem>())` before `initialise()` (06 3.4 step 16).
 
-**Offers:** a complete `conjure_native_api` to `scripting` before `initialize`; `call_counters()` to `08_testing` 7.2
+**Offers:** a complete `conjure_native_api` to `scripting` before `initialise`; `call_counters()` to `08_testing` 7.2
 and `samples/feature_test`; `Conjure.Diagnostics.Check` to every sample script; the facades of 2.5 to game code and
 `Conjure.Templates/Game/Player.cs`; `fill_native_table` + `binding_context` to other modules' tests;
 `docs/generated/native_api_manifest.json` to the tests that hold the table to the generated C# (3.6, 10). The manifest
@@ -782,21 +828,21 @@ One file per public header plus the topic files of `08_testing.md` 5.2 (`test_bi
 |---|---|
 | `test_bindings_error.cpp` | `status_is_negative_code`, `fail_sets_message_without_allocating`, `message_truncates_at_511_bytes`, `core_error_mapping_table` (every row of 2.2), `clear_resets_state`, `every_enumerator_has_a_name` |
 | `test_marshal.cpp` | `entity_roundtrip_u64`, `null_entity_is_zero`, `uuid_high_low_roundtrip`, `quat_storage_is_xyzw`, `transform_memcpy_equals_by_name_conversion`, `mat4_column_major_bytes`, `read_utf8_rejects_null_with_length`, `write_utf8_returns_needed_and_truncates`, `write_entities_count_protocol` |
-| `test_call_counters.cpp` | `count_matches_inl_line_count`, `descriptor_order_is_inl_order`, `thunk_increments_and_forwards_return`, `thunk_forwards_every_argument_kind`, `wrap_is_idempotent`, `reset_zeroes_all`, `function_name_matches_descriptor`, `distribution_span_is_empty`; two offline cases over `tests/binding_exclusions.json`, which need no downloaded assets and no scene run: "binding_exclusions.json names existing entries, each once, with a one-line reason" (the committed file: `schema` 1, an `exclusions` array, every `function` names a native entry and appears once, every `reason` is non-empty and on one line) and "the exclusion rules refuse a stale name, a repeat and a missing or multi-line reason" (inline documents: a schema other than 1, no array, a stale name, a repeat, a missing, empty or multi-line reason, each refused with its own message) |
+| `test_call_counters.cpp` | `count_matches_inl_line_count`, `descriptor_order_is_inl_order`, `thunk_increments_and_forwards_return`, `thunk_forwards_every_argument_kind`, `wrap_is_idempotent`, `reset_zeroes_all`, `function_name_matches_descriptor`, `distribution_span_is_empty`; one offline case over `tests/binding_exclusions.json`, which needs no downloaded assets and no scene run: "binding_exclusions.json names existing entries, each once, with a one-line reason" (the committed file, read through `testing::load_binding_exclusions`: `schema` 1, an `exclusions` array, every `function` names a native entry and appears once, every `reason` is non-empty and on one line). The rules themselves are `tests/support/tests/engine/test_binding_exclusions.cpp` (inline documents: a schema other than 1, no array, a stale name, a repeat, a missing, empty or multi-line reason, each refused with its own message; a missing or broken file) |
 | `test_native_api_entries.cpp` | `test_native_table_complete` (null context: every slot non-null, every stub returns `-NOT_SUPPORTED` naming the entry; full headless context: no stub for a compiled-in group), `owned_groups_are_exactly_the_documented_ten`, `core_slots_untouched_by_fill`, `test_generated_manifest_matches` (count, order, names, groups, signatures, hash against `docs/generated/native_api_manifest.json`), `override_of_filled_owned_slot_warns`, `plugin_fill_kept_for_compiled_out_group` |
-| `test_bindings_subsystem.cpp` | `startup_before_scripting_post_startup`, `startup_without_scripting_is_noop`, `table_incomplete_fails_startup_and_unwinds`, `unload_event_clears_residency`, `shutdown_safe_after_failed_startup`, `begin_frame_clears_rate_limit_bits` |
+| `test_bindings_subsystem.cpp` | `startup_before_scripting_post_startup`, `startup_without_scripting_is_noop`, `table_incomplete_fails_startup_and_unwinds`, "a scene unload clears the residency" (one additive scene holds the world's only entities, so its unload leaves nothing alive), "an additive unload keeps the residency of the others" (the holds outlive an additive unload and end with the last scene's; an entity of no scene record keeps them past the last record's unload until `unload_all`; an entity spawned under the last scene's root dies with it and ends them; `unload_all` ends them), "the game assembly load at startup is counted" (the hook wraps before the load, a hot reload counts each call once, a runtime initialised again is wrapped before its load, `shutdown` unbinds the hook), "a core refill outside initialise gets the hook and the counters back at begin_frame", `shutdown_safe_after_failed_startup`, `begin_frame_clears_rate_limit_bits` |
 | `test_transform_bindings.cpp` | `get_set_local_roundtrip`, `set_local_stamps_change_detection`, `world_matrix_composes_parent_chain_depth_8`, `set_world_computes_local_against_parent`, `set_parent_keeps_world_by_default`, `set_parent_ex_index_and_no_keep`, `interpolated_missing_is_component_missing`, `dead_entity_status_and_single_debug_log`, `10k_set_local_allocation_free` |
-| `test_entity_bindings.cpp` | `set_name_find_roundtrip`, `parent_root_children_protocol_with_small_buffer`, `enabled_toggles_disabled_tag`, `tag_hash_equals_fnv1a64`, `layer_set_get_find`, `guid_get_find`, `find_by_tag_counts_without_buffer`, `duplicate_copies_subtree_and_scripts_deep`, `create_many_parents_all` |
+| `test_entity_bindings.cpp` | "Entity.Find and Name answer a scene's authored names" (2.3), `set_name_find_roundtrip`, `parent_root_children_protocol_with_small_buffer`, `enabled_toggles_disabled_tag`, `tag_hash_equals_fnv1a64`, `layer_set_get_find`, `guid_get_find`, `find_by_tag_counts_without_buffer`, `duplicate_copies_subtree_and_scripts_deep`, `create_many_parents_all` |
 | `test_prefab_scene_bindings.cpp` | `request_load_applies_at_frame_begin_not_immediately`, `additive_keeps_existing_entities`, `is_load_pending_until_batch_complete`, `unknown_path_scene_not_found`, `loaded_paths_and_roots_protocol`, `prefab_instantiate_requires_loaded`, `instantiate_with_local_and_parent`, `instantiate_many_roots_distinct`, `source_of_and_is_instance_root`, `payload_not_archive_is_prefab_invalid` |
 | `test_span_scope_routing.cpp` | `structural_requests_inside_scope_land_in_deferred_commands` (prefab, create_many, set_parent, set_enabled: `command_count` grows, world unchanged; duplicate is refused with `STRUCTURE_LOCKED` and records nothing), `span_over_1000_transforms_stays_valid_until_query_end` (column pointer identity before/after the requests, 08 5.2), `query_end_flushes_in_request_order`, `non_structural_writes_apply_immediately_inside_scope`, `instantiate_inside_scope_returns_alive_id`, `dead_at_flush_is_skipped`, `phase_end_force_close_flushes` |
 | `test_physics_bindings.cpp` | `raycast_hits_ground_within_1mm`, `raycast_all_sorted_by_distance`, `ignore_entity_and_layer_mask`, `shape_cast_sphere_box_capsule`, `overlap_counts`, `velocity_set_get_after_step`, `force_modes_change_velocity_as_expected`, `move_kinematic_applied_in_push_transforms`, `teleport_resets_velocity`, `sleep_wake`, `gravity_roundtrip`, `layer_index_name_collide_from_project_json`, `character_move_and_grounded`, `no_body_is_component_missing`, a command the kind of body cannot take is `INVALID_ARGUMENT` and changes nothing (14 P18), `compiled_out_physics_all_not_supported` |
 | `test_audio_bindings.cpp` | `play_sets_request_and_sync_starts_voice` (`null_backend_stats`), `stop_pause_resume_states`, `is_playing_reflects_previous_sync`, `play_on_playing_restarts`, `one_shot_requires_loaded_clip`, `group_and_master_gain_roundtrip`, `clip_duration_from_payload`, `no_source_is_component_missing` |
-| `test_input_bindings.cpp` | `inject_key_visible_next_frame_block` (pressed one frame, then held), `inject_mouse_and_gamepad`, `cursor_mode_roundtrip_on_null_window`, `cursor_mode_bad_value_is_invalid_argument`, `gamepad_name_protocol` (connected slot named, disconnected slot empty), `clipboard_roundtrip_on_null_window` (R57) |
+| `test_input_bindings.cpp` | `inject_key_visible_next_frame_block` (pressed one frame, then held), `inject_mouse_and_gamepad`, `cursor_mode_roundtrip_on_null_window`, `cursor_mode_bad_value_is_invalid_argument`, `gamepad_name_protocol` (connected slot named, disconnected slot empty), `clipboard_roundtrip_on_null_window` (R57), "an empty clipboard reads as zero bytes, not NOT_FOUND", "without a window the clipboard read fails NOT_SUPPORTED" |
 | `test_asset_bindings.cpp` | `ref_get_state_version_without_loading`, `load_holds_handle_release_drops_it`, `load_twice_is_noop`, `type_mismatch_rejected`, `find_and_path_of_roundtrip`, `load_blocking_warns_once_per_frame`, `ref_bind_returns_stable_slot`, `type_id_matches_make_asset_type_id`, `unload_event_releases_everything` |
 | `test_diagnostics_bindings.cpp` | `check_reports_into_registry_with_frame`, `last_error_code_and_message_protocol`, `draw_without_renderer_is_silent_success`, `draw_with_null_device_appends_expected_vertex_counts`, `frame_stats_block_matches_latest_sample`, `call_count_entry_matches_span` |
 | `test_modules_bindings.cpp` | `count_and_load_order`, `find_known_unknown`, `info_record_fields`, `name_protocol`, `manifest_only_static_modules_listed` (R18) |
 | `test_bindings_managed.cpp` `[dotnet]` | `facade_calls_increment_counters`, `exception_type_per_status`, `dead_entity_predicates_false_setters_throw`, `assetref_find_load_isloaded`, `mirror_hashes_match_native` (every row of 2.6 resolves to a non-zero id), `setcomponent_with_assetref_binds_slot`, `modules_registry_lists_sample_plugin`, `input_inject_seen_next_frame` |
-| `tests/downloaded/test_feature_test_scene.cpp` (08 6.1; planned, not written yet: it waits for engine fixes and for sample authoring still missing) | planned: after 600 headless frames every `native_function_id` not listed in `tests/binding_exclusions.json` has `call_count > 0`, and every listed one has `call_count == 0` (an excluded entry that is called fails: it is reachable, so its exclusion is removed); `checks().all_passed()`. The file's own rules are checked today by `test_call_counters.cpp`'s offline cases |
+| `tests/downloaded/test_feature_test_scene.cpp` (08 6.1; `[downloaded][scripting]`) | "feature_test_scene - 600 frames: every component type present, every binding called, every check passed": after 600 headless frames with the real CLR, every `native_function_id` not listed in `tests/binding_exclusions.json` has `call_count > 0`, and every listed one has `call_count == 0` (an excluded entry that is called fails: it is reachable, so its exclusion is removed; Distribution keeps no counters and skips this part); no ERROR logged; `checks().all_passed()` with at least 120 checks. It reads the file through the shared `testing::binding_exclusions` helper, so a broken rule fails it too |
 | `Conjure.Managed.Tests/Bindings/` | `BindingRecordSizesMatchDocumented`, `Utf8MarshalRoundTripAndRetry`, `NativeCheckMapsEveryStatus`, `LayoutHashMatchesNativeVectors`, `FieldNameMappingPascalToCamel`, `SpanCannotEscapeQueryScope` (CS8352 compile fixture), `AssetIdCanonicalString`, `NativeFunctionEnumMatchesManifest` |
 | `tests/benchmarks/bench_bindings.cpp` | `10k_transform_set_via_facade` (< 1.5 ms, two calls each), `10k_transform_set_via_span` (< 0.1 ms), `1k_raycasts` (< 1 ms), `counter_thunk_overhead` (< 2 ns/call against the unwrapped pointer) |
 
@@ -807,7 +853,9 @@ brackets, as each script's summary names them):
   input, cursor mode), `ChainWiggle` (`entity_get_children`, `entity_get_parent`, `entity_get_root`,
   `transform_set_parent_ex`, the interpolated pose), `Spinner` (`Transform.Rotate`);
 - entities: `CameraToggle` (`entity_find_by_name`, `entity_is_enabled`, `entity_set_enabled`), `QueryApi` (the
-  finders by name, tag, layer and guid, the tag, name and layer accessors, a `ComponentQuery` over `Tag`), `Churner`
+  finders by name, tag, layer and guid, the tag, name and layer getters, a `ComponentQuery` over `Tag`, then
+  `entity_set_tag`, `entity_set_name` and `entity_set_layer` on its own entity, each found under the new value and
+  restored), `EventSender` + `EventReceiver` (a game's own custom events through the sample's `EventBus`), `Churner`
   (`entity_create`, `entity_create_many`, `entity_spawn`), `LifecycleProbe` (`entity_create_many`, `script_add`,
   `script_get_slots`, `entity_set_enabled`, `entity_destroy` and the callback order);
 - components: `ComponentApi` (every mirror of 2.6 and the sample's own `ParticleMotion` through
@@ -833,8 +881,11 @@ brackets, as each script's summary names them):
   not called so far).
 
 `HotReloadProbe` and `MustNotRun` report checks of their own; `FeatureCheck`, `FeatureScript`, `FieldZooMode`,
-`ParticleMotion` and `PluginCounter` are support types. There is no `EventBus` script: the managed API has no
-custom-events API to exercise.
+`ParticleMotion` and `PluginCounter` are support types. The managed API has no custom-events API, so `EventBus` is
+a support type too: the sample's own static typed bus (`EventBus<TEvent>`: `Subscribe`, `Unsubscribe`, `Send`),
+which shows how a game builds one; `EventSender` sends one event on frame 5 and checks it reached one handler
+(`EventBus.send`), and `EventReceiver` checks on the next frame that it arrived once, from the sender, with its text
+(`EventBus.receive`). The bus is plain managed code and calls no native entry.
 
 Four entries are not reached by a clean `feature_test` run, and `tests/binding_exclusions.json` lists them (authored,
 not downloaded; `08_testing.md` 7.2 agrees, R62). Each reason, abridged here, names the test that covers the entry
@@ -853,7 +904,7 @@ instead:
 ```
 
 - `script_mark_faulted` (a scripting core entry): only a script that faults three times in a row reaches it, and
-  every fault logs an ERROR, which a clean run never logs (the planned scene gate requires zero ERROR, 08 6.1).
+  every fault logs an ERROR, which a clean run never logs (the scene gate requires zero ERROR, 08 6.1).
   Covered by `tests/scripting/test_script_exceptions.cpp`,
   "a throwing update is disabled after three faults" (`[dotnet]`).
 - `transform_set_parent` (#236): no managed API calls it; `Transform.SetParent` calls `transform_set_parent_ex`.
@@ -868,15 +919,19 @@ project `Game.csproj` (the template's copy) does not set `AllowUnsafeBlocks`. Ti
 API for each, with tests, and removing the entry together with its exclusion.
 
 Rules: `schema` is 1; `function` names an entry of the manifest, once; `reason` is mandatory and on one line, and
-names the covering test (and the ticket, when the gap is open work). The two offline cases of
-`test_call_counters.cpp` (table above) hold the file to these rules, so a stale or malformed entry fails on every leg
-that builds the bindings tests. An excluded entry that is called fails: the entry is reachable, so its exclusion is
-removed. The planned scene gate will enforce this (table above); until it exists, review keeps the rule. An entry a
-run reaches is therefore never listed: `asset_path_of` (`FieldZoo` reads `AssetRef<T>.Path` in the staged, uncooked
-project) and `diagnostics_call_count` (`FeatureChecklist`, frame 2) are not excluded. The list is reviewed in the PR
-that adds an entry. Today only the offline cases read the file; the planned C++ scene gate will be the only test that
-applies the exclusions to counters (parsed with `core::json`). The C# `FeatureChecklist` reports the uncalled entries
-unconditionally and never reads the file.
+names the covering test (and the ticket, when the gap is open work). One shared helper keeps the rules:
+`conjure/testing/binding_exclusions.h` in `tests/support/engine` (`read_binding_exclusions`,
+`load_binding_exclusions`, parsed with `core::json`; its own cases are
+`tests/support/tests/engine/test_binding_exclusions.cpp`). The offline case of `test_call_counters.cpp` (table
+above) holds the committed file to them, so a stale or malformed entry fails on every leg that builds the bindings
+tests. An excluded entry that is called fails: the entry is reachable, so its exclusion is removed. The scene gate
+`tests/downloaded/test_feature_test_scene.cpp` enforces this: it reads the file through the same helper (each broken
+rule fails it, and the entry that breaks one is left out) and, outside Distribution, requires `call_count == 0` for
+every listed entry after its 600-frame run, with a message to remove the exclusion. An entry a run reaches is
+therefore never listed: `asset_path_of` (`FieldZoo` reads `AssetRef<T>.Path` in the staged, uncooked project) and
+`diagnostics_call_count` (`FeatureChecklist`, frame 2) are not excluded. The list is reviewed in the PR that adds an
+entry. The scene gate is the only test that applies the exclusions to counters. The C# `FeatureChecklist` reports
+the uncalled entries unconditionally and never reads the file.
 
 ---
 

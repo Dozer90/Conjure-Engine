@@ -24,9 +24,9 @@ R36, R39, R54, R61, R64.
 | `dotnet_script_host.h` | `dotnet_script_host` (the real CLR) |
 | `null_script_host.h` | `null_script_host`, `null_host_recorder` (fake classes, slots and a call log for tests and headless tools) |
 | `script_class_registry.h` | `script_field_info`, `script_class_info`, `script_class_registry` (staged then committed tables), `script_name_hash()` |
-| `script_fields.h` | the field blob: `field_blob_writer`, `field_blob_reader`, `field_blob_field`, `write_field_value` / `read_field_value`, `is_value_compatible`, `json_to_blob` / `blob_to_json`, `remap_entity_fields_json` |
+| `script_fields.h` | the field blob: `field_blob_writer`, `field_blob_reader`, `field_blob_field`, `write_field_value` / `read_field_value`, `is_value_compatible`, `json_to_blob` / `blob_to_json`, `remap_entity_fields_json`, `remap_marked_entity_fields_json`, `entity_from_json` |
 | `script_component.h` | `script_component` (4 bytes), `script_entry`, `script_entry_flags`, `script_entry_id`, `script_set`, `script_store`, `script_component_ops()`, `script_component_serializer()`, `register_script_component()` |
-| `script_runtime.h` | `script_runtime`, `script_runtime_config`, `script_runtime_stats`, `script_mode`, `collision_event` |
+| `script_runtime.h` | `script_runtime`, `script_runtime_config`, `script_runtime_stats`, `script_mode`, `collision_event`, `entity_name_source`, `managed_memory_delta` |
 | `script_system.h` | `SYSTEM_*` names, `register_script_systems()` |
 | `hot_reload.h` | `reload_state`, `hot_reload_controller` |
 | `managed_build.h` | `build_diagnostic`, `build_report`, `build_request`, `managed_build_runner` |
@@ -74,7 +74,7 @@ world world(registry);
 script_runtime runtime(create_script_host(script_backend::DOTNET));
 script_runtime_config config = {};
 config.host.managedDirectory = executable_directory() / "managed";
-CONJURE_TRY(runtime.initialize(config));
+CONJURE_TRY(runtime.initialise(config));
 runtime.attach_registry(&registry);
 runtime.attach_world(&world);
 CONJURE_TRY(runtime.load_game_assembly(project / "bin" / "Game.dll"));
@@ -94,6 +94,21 @@ if (!id.is_valid()) {
 `run_phase`) creates it, so the entry has a slot from the next phase on. Fields travel as the blob of
 `script_fields.h` both ways: `set_field` applies one, `collect_entry_fields` refreshes the JSON the entry
 keeps, which is also what `serialize_entity_scripts` writes.
+
+`initialise` fills the core entries of the table and then runs `on_core_entries_filled` over the complete table,
+before it validates the table, before the host's handshake and before any game assembly loads; the bindings bind it
+to their counting wrap, so every call the load makes goes through it. It runs once per `initialise` (again on a
+runtime initialised again after `shutdown()`), never on a load or a hot reload, which refill nothing. A core slot the
+hook leaves null fails the validation that follows.
+
+The core `entity_*` names (`entity_create`'s name, `entity_get_name`, `entity_find_by_name`) go through
+`set_entity_name` / `entity_name` / `find_entity_by_name`. While an `entity_name_source` installed with
+`set_entity_name_source` answers `keeps_names_of(world)` for the attached world, those calls go to it and the
+runtime's own table is neither read nor written. The bindings install one over the active scene's `scene::name`, so
+this module needs no scene code and the scene stays the one source of truth (`Entity.Find` returns the first match
+in world order there). Without a source, or once it stops keeping the world's names, the runtime's own table
+answers: `find_entity_by_name` returns any live match, in no particular order, and a name lives until its entity is
+destroyed by any path or the world is detached.
 
 ## Threading
 
@@ -118,13 +133,24 @@ Declare the runtime after the world (the test fixtures do) and `shutdown()` it b
 `component_type_desc {ops = script_component_ops(), serializer = script_component_serializer(), reflection =
 nullptr}`: the copy hook deep-copies the set, destruct frees it, `writeJson` / `readJson` carry the
 `{"scripts":[...]}` form and `remapEntities` rewrites `ENTITY` fields through the class schema (the ECS
-consults it for types without reflection). Every ECS path (`component_to_json`, `write_archive_json` /
-`read_archive_json`, archives, scene files, prefabs, snapshots) therefore carries scripts without the scene
-module knowing scripting exists (R29); `tests/scripting/test_script_component.cpp` and
+consults it for types without reflection) and the marked entity fields below. Every ECS path
+(`component_to_json`, `write_archive_json` / `read_archive_json`, archives, scene files, prefabs, snapshots)
+therefore carries scripts without the scene module knowing scripting exists (R29); `tests/scripting/test_script_component.cpp` and
 `tests/integration/test_scripting_scene.cpp` assert the round trips. All hooks resolve the runtime through
 `script_runtime::active()`. Without a live runtime, the copy hook drops the set (WARN), destruct and
 `remapEntities` do nothing, and `readJson` as well as a `writeJson` of a component that has a set fail with `INVALID_STATE`, so a
 save never silently writes an empty script list.
+
+A saved script entry may carry `"entityFields"`, the key of `script_entry::entityFields` (`add_script`'s
+`entityFields` argument): the sorted names of the top-level fields that hold packed entity ids, written only when
+there is at least one. It keeps those references right while the class's metadata is not loaded (the null host, a
+class missing from the assembly): `remap_marked_entity_fields_json` rewrites each marked field the class schema does
+not describe, a number as one packed id and an array element by element (an element that is not a number becomes
+the null entity), and leaves any other value alone; a field the loaded class describes follows its schema instead.
+On read a missing key marks nothing, an empty array marks nothing and is not written back, repeats are dropped and
+the names sorted; `null`, any other non-array, or an array holding a non-string or an empty name is
+`INVALID_ARGUMENT` and leaves the set untouched (`test_script_component.cpp`, "the serializer keeps entityFields
+sorted and once and refuses a malformed list").
 
 ## Re-entrancy and sessions
 
@@ -139,6 +165,13 @@ phase, so `ComponentQuery.Begin` there is `NOT_IN_PHASE`. Collision callbacks ru
 `set_mode(EDIT)` / `destroy_all` end a play session: `STARTED` and `FAULTED` are cleared so the next
 `PLAY` runs `OnStart` again (the started flag is for hot reload only, D8); a reload clears `FAULTED` and
 first drains the pending destroys so no detached slot keeps the retired load context alive.
+`destroy_entities(entities, callOnDestroy)` is `destroy_all` for the listed entities only: their live instances go in
+one managed call (OnDisable for an active one, then OnDestroy, the entities still alive), their pending creates and
+recorded activity changes are dropped, and every other entity's instances are untouched. The engine's scripting
+subsystem calls it from `scene_manager::on_before_unload` for the unloading subtrees, and `destroy_all(true)` only
+when `scene_manager::unload_leaves_nothing_alive` answers true (`unload_all`'s final pass, or subtrees that are the
+whole world), so an additive unload leaves every other scene's scripts running, and entities of no scene record (an
+unsaved editor scene's authored ones, roots scripts spawned) keep theirs until `unload_all`'s final pass.
 `attach_world(other)` destroys the live instances of the old world without `OnDestroy` (WARN when any
 exist) and adopts the sets the new world's entities already carry; `set_mode(PLAY)` and reload create
 instances for the attached world's entities only.

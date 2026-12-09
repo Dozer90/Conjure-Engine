@@ -83,15 +83,27 @@ queue), `native_api_fill.cpp` (filling, wrapping, the active context, the stubs,
 ### Filling the table
 
 `scripting_bindings_subsystem::startup` (startup step 16, after the engine's own adapters and before the
-scripting subsystem's `post_startup` runs `initialize` + `load_game_assembly`) builds a `binding_context`
+scripting subsystem's `post_startup` runs `initialise` + `load_game_assembly`) builds a `binding_context`
 with `binding_context::from(engine_context)` and calls `fill_native_table(api, context)`: every bindings-owned
 slot receives its `entries::*` function when the group's service is present and compiled, otherwise
 `stubs::stub_thunk<Id, Ret(Args...)>::invoke`, which answers `NOT_SUPPORTED` with the entry name in the
-last-error buffer. `post_startup` calls `wrap_with_counters` after the runtime refilled the core slots;
-`begin_frame` re-wraps when `is_scope_hook_installed(api)` turned false (a runtime re-initialised after
-`shutdown()`) and applies pending fix-ups. `wrap_with_counters` is idempotent in every configuration: a slot
-already holding its thunk is skipped and the `query_end` interposer is peeled off and re-installed. The runtime
-(`runtime/src/main.cpp`) and the editor (`editor_application::start_engine`) add the subsystem unconditionally.
+last-error buffer. It then wraps the filled slots and binds `script_runtime::on_core_entries_filled` to
+`wrap_with_counters`: the core slots are still null at step 16, and `script_runtime::initialise` runs the hook once
+per call, after the core fill and before the table validation, the handshake and the game assembly load, so the
+load's `script_register_class`, `script_register_field` and `component_register_managed` calls are counted. A load
+or a hot reload refills nothing and does not run the hook; there is no re-wrap in `post_startup`. `begin_frame`
+re-wraps only as a fallback, when `is_scope_hook_installed(api)` turned false because a core refill bypassed the
+hook (`fill_core_native_entries` called on the live table by a tool or a test), and applies pending fix-ups;
+`shutdown` unbinds the hook. `wrap_with_counters` is idempotent in every configuration: a slot already holding its
+thunk is skipped and the `query_end` interposer is peeled off and re-installed. The runtime (`runtime/src/main.cpp`)
+and the editor (`editor_application::start_engine`) add the subsystem unconditionally.
+
+`fill_native_table` also installs the entity group's scene name source on the runtime
+(`script_runtime::set_entity_name_source`) while that group is available: the core `entity_create` name,
+`entity_get_name` and `entity_find_by_name` then read and write the active scene's `scene::name`, so a name a scene
+file authored is found before any script named the entity, and `entity_find_by_name` answers the first match in
+world order (archetype by archetype, then chunk rows). Without an active scene or bindings context the core entries
+fall back to the runtime's own name table.
 
 ### The status protocol
 
@@ -102,7 +114,9 @@ codes to exceptions. Predicates never throw on dead entities. Hierarchy refusals
 `HIERARCHY_CYCLE`, `HIERARCHY_TOO_DEEP`, `INVALID_SIBLING_INDEX`) map to `INVALID_ARGUMENT`; getters have no side
 effects (`entity_get_guid` reports `COMPONENT_MISSING` instead of generating). Array entries follow the count protocol
 (capacity 0 = count query); the physics queries fill a scratch the physics world writes into (exact up to 1024 results).
-Lookups by name hash the script's string without interning; only `entity_set_name` and `entity_set_tag` intern. The
+Lookups by name hash the script's string without interning; only `entity_set_name`, `entity_set_tag` and the name
+`entity_create` gives intern. `input_clipboard_get` reads an empty clipboard, or a read the system refused (the
+window reports both as `CLIPBOARD_UNAVAILABLE`), as success with `""` (0 bytes). The
 read-only asset entries never bind a slot (`find_slot` + `type_of`); only `asset_ref_bind` and the loads create slots,
 and only after every check passed (the type check before `bind_slot`, the `script_residency` check before
 `asset_manager::load`), since slots are never freed. `asset_state_of` answers `UNLOADED` for an unknown uuid where its
@@ -135,8 +149,9 @@ re-entrancy is unchanged (a nested apply is refused, observers queue into the em
 
 ### Call counters
 
-Outside Distribution every slot (core entries included) is `counting_thunk<Id, Ret(Args...)>::invoke`,
-incrementing `call_counters()[Id]` and forwarding. `native_function_id` has one enumerator per `.inl` line,
+Outside Distribution every slot (core entries included, wrapped inside `script_runtime::initialise` through
+`on_core_entries_filled`) is `counting_thunk<Id, Ret(Args...)>::invoke`, incrementing `call_counters()[Id]` and
+forwarding. `native_function_id` has one enumerator per `.inl` line,
 `native_entry_descriptors()` the table in order, `is_bindings_owned(id)` the ownership split, `reset_call_counters`
 clears between cases. `Diagnostics.CallCount(NativeFunction.X)` reads the same span from C#. In Distribution only the
 `query_end` interposer the fix-ups need is installed.
@@ -152,13 +167,15 @@ it instead. It holds four:
 - `asset_state_of` and `asset_type_of`: managed code reads asset state and type through `asset_ref_get`; covered by
   `tests/bindings/test_asset_bindings.cpp`.
 
-Two offline cases of `test_call_counters.cpp` hold the file to its rules (every name resolves, none repeats, every
-reason is one non-empty line). An excluded entry that a run calls is reachable, so its exclusion must go; that is
-why `asset_path_of` and `diagnostics_call_count`, which `FieldZoo` and `FeatureChecklist` call, are not listed. No
-test reads the counters of a whole sample run yet: a coverage gate over a 600-frame run is planned, which will
-require every counter outside the list to be positive and every listed one to stay at zero. Meanwhile
-`FeatureChecklist` reports the informational `feature_test.call_counts`, whose detail names every entry not called
-by frame 600, and fails nothing.
+The shared test helper `conjure/testing/binding_exclusions.h` (`tests/support/engine`) holds the file's rules
+(every name resolves, none repeats, every reason is one non-empty line), with its own cases in
+`tests/support/tests/engine/test_binding_exclusions.cpp`; the offline case of `test_call_counters.cpp` applies it to
+the committed file. An excluded entry that a run calls is reachable, so its exclusion must go; that is why
+`asset_path_of` and `diagnostics_call_count`, which `FieldZoo` and `FeatureChecklist` call, are not listed. The
+scene gate `tests/downloaded/test_feature_test_scene.cpp` enforces this: after a 600-frame run of the staged sample
+with the real CLR it reads the file through the same helper and, outside Distribution, requires every counter
+outside the list to be positive and every listed one to stay at zero. `FeatureChecklist` itself only reports the
+informational `feature_test.call_counts`, whose detail names every entry not called by frame 600, and fails nothing.
 
 ### The managed side
 
@@ -207,7 +224,10 @@ scripting systems, so a correct host never hits it. The thread is the only check
 (sweep). The counters are plain `u32`. The table is owned by
 `script_runtime`; the bindings only write its slots. `binding_context` pointers are non-owning views valid from
 `initialise()` to `shutdown()`; `script_residency` owns the asset handles scripts request through `asset_load`
-(`asset_release` drops one, `on_before_unload` drops all).
+(`asset_release` drops one). A hold records no scene, so `on_before_unload` drops them all only when
+`scene_manager::unload_leaves_nothing_alive` answers true (`unload_all`'s final pass, or an unload whose subtrees are
+the whole world): an additive unload that leaves other entities alive keeps every hold, and a game that streams
+levels additively keeps an unloaded level's script-requested assets resident until then or until `shutdown`.
 <!-- doc-content:threading:end -->
 
 ## Extension Points
@@ -230,6 +250,8 @@ header plus `test_native_api_entries.cpp` (the table is complete in every contex
 fails without the downloaded assets), `test_span_scope_routing.cpp`, `test_*_bindings.cpp` per group and
 `test_bindings_managed.cpp`, whose `[dotnet]` cases drive `BindingProbes.cs` through the real runtime inside a
 headless `engine::application` (skipped through `precondition::DOTNET_RUNTIME` without the SDK; CI installs it).
+The coverage of the whole table is the downloaded scene gate `tests/downloaded/test_feature_test_scene.cpp`
+(see Call counters above).
 `bindings_test_support.h` provides `bare_fixture` (world, scene manager, asset manager over a memory source, the
 null window, check registry, a null-host runtime and optional physics and audio behind one filled table) and
 `headless_config()` / `make_app()`.

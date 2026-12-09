@@ -49,9 +49,11 @@ Types, fields, and state are described in the reference sections below.
 Its `startup` (step 16) builds a `binding_context` from the `engine_context` (world, components, scenes, physics,
 audio, assets, input, window, checks, stats) and fills every bindings-owned slot of the runtime's table
 (`debugDraw` stays null: the engine does not publish its `renderer::debug_draw` yet, so `Diagnostics.Draw.*` is a
-silent success; (e)); `post_startup` wraps the table in counting
-thunks (outside Distribution); `begin_frame` re-wraps after a runtime that was re-initialised and applies the
-deferred scene fix-ups; `shutdown` releases the assets scripts asked for (`script_residency`). Without the
+silent success), wraps the filled slots in counting thunks (outside Distribution) and asks the scripting runtime to
+wrap its own 20 core entries the moment `script_runtime::initialise` fills them, before the table is validated and
+before the game assembly loads, so every call the load makes is counted. `begin_frame` re-wraps only if something
+refilled the core entries behind the runtime's back, and applies the deferred scene fix-ups; `shutdown` stops the
+wrapping and releases the assets scripts asked for (`script_residency`). Without the
 subsystem the bindings-owned slots stay null. The scripting handshake checks only scripting's core entries, and
 the managed side counts the unfilled ones (`NativeBridge.MissingEntryCount`, logged at DEBUG), so the game
 assembly loads and each facade over a missing entry throws `NotSupportedException` when called. That is why
@@ -81,7 +83,7 @@ missing group answers `NOT_SUPPORTED` naming the entry. `wrap_with_counters(api)
 `query_end` interposer the deferred scene fix-ups need; `is_scope_hook_installed(api)` tells whether it did.
 
 > [!IMPORTANT]
-> Fill the table before `script_runtime::initialize`: the subsystem's startup refuses a table with a null
+> Fill the table before `script_runtime::initialise`: the subsystem's startup refuses a table with a null
 > bindings-owned slot (`TABLE_INCOMPLETE`), the handshake validates size, version, hash and the core entries, and
 > the managed side caches the pointers. Re-filling later only takes effect after a runtime re-initialisation.
 
@@ -109,7 +111,8 @@ bindings groups from scripting's 20 core entries. `Diagnostics.CallCount` reads 
 
 The counters show which entries the feature-test sample's scripts reach. A few entries no clean run can reach are
 listed, each with a one-line reason, in `tests/binding_exclusions.json`; the bindings tests check that every name in
-it is a real entry. An entry a run does call must not be listed there.
+it is a real entry. An entry a run does call must not be listed there: the feature-test scene test runs the sample
+for 600 frames and fails if any entry outside the list was never called, or if a listed one was.
 
 ```cpp
 bindings::reset_call_counters();

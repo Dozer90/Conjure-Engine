@@ -88,7 +88,7 @@ public sealed class Bouncer : ScriptBehaviour
 | facade | a C# wrapper struct or static class over native entries (`Transform`, `Rigidbody`, `Physics`) |
 | DOD scope | a `ComponentQuery` between `Begin` and `Dispose`: the world is locked, spans are live, structural requests are deferred |
 | stub | the entry installed for a compiled-out or disabled group: answers `NOT_SUPPORTED` and names the entry |
-| call counter | one `u32` per entry, incremented outside Distribution; tests read them to see which entries a run exercised |
+| call counter | one `u32` per entry, incremented outside Distribution; tests read them to see which entries a run exercised, and the feature-test scene test fails when an entry it should reach stays at zero |
 
 ## See also
 

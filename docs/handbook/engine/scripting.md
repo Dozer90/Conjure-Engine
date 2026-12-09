@@ -87,8 +87,11 @@ registration, faults, entities, components, queries), and one `.cpp` per public 
 ### The two tables and the handshake
 
 `conjure_native_api` is filled by the engine (the core entries by `fill_core_native_entries` inside
-`script_runtime::initialize`, the thirteen bindings groups by the `scripting_bindings_subsystem` before it);
-`conjure_managed_api` is filled by `Conjure.Bootstrap.Initialize`. Both carry size, version and layout hash;
+`script_runtime::initialise`, the thirteen bindings groups by the `scripting_bindings_subsystem` before it);
+`conjure_managed_api` is filled by `Conjure.Bootstrap.Initialize`. Right after the core fill, `initialise` runs
+`script_runtime::on_core_entries_filled` over the complete table, before it validates the table, before the
+handshake and before any game assembly loads; the bindings bind it to their counting wrap. It runs once per
+`initialise`, never on a load or a hot reload, which refill nothing. Both carry size, version and layout hash;
 `validate_native_api` / `validate_managed_api` and the managed side compare them, so any drift is
 `ABI_MISMATCH` at start-up. The entry list is the X-macro table `native_api.inl` (`CONJURE_NATIVE_FN(group,
 name, ret, (args))`, 20 core entries then the `// --- bindings ---` marker); `tools/generate_native_api.py`
@@ -115,12 +118,33 @@ managed call. `OnCreate` / `OnDestroy` run inside the phase whose flush created 
 callbacks run as `FIXED_UPDATE`. `set_mode(EDIT)` / `destroy_all` end a play session: `STARTED` and `FAULTED` are
 cleared so the next `PLAY` runs `OnStart` again (the started flag is for hot reload only).
 
+A scene unload destroys only its own scripts. The engine's scripting subsystem listens to
+`scene_manager::on_before_unload` and calls `destroy_entities` for the unloading subtrees (OnDisable for an active
+instance, then OnDestroy, the entities still alive; every other entity's instances, pending creates and recorded
+activity changes are untouched). It calls `destroy_all(true)` only when `scene_manager::unload_leaves_nothing_alive`
+answers true: `unload_all`'s final pass over the remaining entities, or subtrees that are the whole world. Entities
+that belong to no scene record, an unsaved editor scene's authored ones and the roots scripts spawn at run time,
+therefore keep their instances through the last record's unload, until `unload_all`'s final pass. Leaving play
+(`set_mode(EDIT)`) and `shutdown()` still run `destroy_all(true)`.
+
+The core `entity_*` names go through `set_entity_name`, `entity_name` and `find_entity_by_name`. While an installed
+`entity_name_source` keeps the attached world's names, those calls go to it and the runtime's own table is not
+used; the bindings install one over the active scene's `scene::name`, so this module needs no scene code. Without
+one, the runtime's own table answers, which lets `Entity.Create(name)` and `Entity.Find(name)` work with the ECS
+alone.
+
 ### The component registration
 
 `register_script_component` registers `script_component` through `component_registry::register_described` with
 `component_type_desc {ops = script_component_ops(), serializer = script_component_serializer(), reflection =
 nullptr}`: the copy hook deep-copies the set, destruct frees it, `writeJson` / `readJson` carry
 `{"scripts":[{"class","hash","fields"}]}` and `remapEntities` rewrites `ENTITY` fields through the class schema.
+An entry may also carry `"entityFields"`, the sorted names of the top-level fields that hold packed entity ids
+(`script_entry::entityFields`): `remap_marked_entity_fields_json` rewrites each one the class schema does not
+describe (a number as one id, an array element by element), so references survive save, load, prefabs and
+duplicates while the class's metadata is not loaded. On read, an empty array marks nothing and is not written back;
+`null`, any other non-array, or an array holding a non-string or an empty name is `INVALID_ARGUMENT` and leaves the
+set untouched.
 The ECS consults the hooks for every archive, scene file, prefab, snapshot and `component_to_json` path, which
 is how scripts cross the scene module without a dependency (`tests/integration/test_scripting_scene.cpp`).
 All hooks resolve the runtime through `script_runtime::active()`. Without a live runtime, the copy hook drops

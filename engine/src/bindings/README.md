@@ -1,10 +1,10 @@
 # bindings
 
-The managed-facing surface of the engine: the 106 bindings-owned entries of the native scripting table
-(transform, entity hierarchy, scene, prefab, physics, audio, input, asset, diagnostics and modules groups of
-`native_api.inl`), the counting thunks that wrap every slot outside Distribution, the marshalling rules
-between the C ABI records and the engine's types, the status and last-error protocol, and the engine
-subsystem that fills the table before `script_runtime::initialize` runs the handshake. The C# facades and
+The managed-facing surface of the engine: the 116 bindings-owned entries of the native scripting table
+(transform, entity hierarchy, scene, prefab, physics, audio, input, asset, diagnostics, modules, camera, render
+and rendering groups of `native_api.inl`), the counting thunks that wrap every slot outside Distribution, the
+marshalling rules between the C ABI records and the engine's types, the status and last-error protocol, and the
+engine subsystem that fills the table before `script_runtime::initialise` runs the handshake. The C# facades and
 the `[NativeComponent]` mirrors in `managed/Conjure.Managed` are the other half of the module. Static
 library `conjure::bindings`, namespace `conjure::bindings`, public dependencies `conjure::core`,
 `conjure::ecs`, `conjure::assets`, `conjure::scene`, `conjure::scripting` and `conjure::engine`; `physics`,
@@ -77,9 +77,16 @@ bindings::wrap_with_counters(api);     // counting thunks outside Distribution; 
 `wrap_with_counters` is idempotent in every configuration: a slot already holding its thunk is skipped and
 the `query_end` hook it installs is peeled off and re-installed over whatever it covered, so wrapping an
 initialised table twice (a second startup, a fixture, a tool) never chains the hook behind itself.
-`is_scope_hook_installed(api)` tells whether the hook is in place; the subsystem's `begin_frame` checks it
-and re-wraps after `script_runtime::initialize` refilled the core slots (a runtime re-initialised after
-`shutdown()`).
+
+The core slots are still null when the subsystem's `startup` (step 16) wraps the table: `script_runtime::initialise`
+fills them at step 17. `startup` therefore binds `script_runtime::on_core_entries_filled` to `wrap_with_counters`,
+and `initialise` runs it once per call, after the core fill and before the table validation, the handshake and the
+game assembly load, so the load's `script_register_class`, `script_register_field` and `component_register_managed`
+calls are counted. A load or a hot reload refills nothing and does not run the hook; a runtime initialised again
+after `shutdown()` runs it again; `shutdown` unbinds it. There is no re-wrap in `post_startup`.
+`is_scope_hook_installed(api)` tells whether the hook is in place; the subsystem's `begin_frame` checks it and
+re-wraps only as a fallback, for a core refill that bypassed the hook (`fill_core_native_entries` called on the
+live table by a tool or a test).
 
 Every entry follows the status convention of `15_bindings.md` B4: an `int32_t` result `>= 0` is a success
 (0, a count, a bool or a needed length) and `< 0` is `-bindings_error`; `uint64_t` entries return 0 on
@@ -97,9 +104,23 @@ Getters have no side effects: `entity_get_guid` reports `COMPONENT_MISSING` for 
 Array entries follow the count protocol of 2.1 (`capacity == 0` is a count query, the full count comes back).
 The physics queries (`raycast_all`, `overlap_sphere`, `overlap_box`) fill a scratch the physics world writes
 into: a count query is exact up to 1024 results and a larger capacity grows the scratch to that capacity, so
-a caller's buffer is always filled completely. Lookups by name (`entity_find_by_tag`, `modules_find`,
-`physics_layer_index`) hash the script's string without interning it; only `entity_set_name` and
-`entity_set_tag` intern, where tools must see the text.
+a caller's buffer is always filled completely. Lookups by name (`entity_find_by_name`, `entity_find_by_tag`,
+`modules_find`, `physics_layer_index`) hash the script's string without interning it; only `entity_set_name`,
+`entity_set_tag` and the name `entity_create` gives intern, where tools must see the text.
+
+Entity names live in one place, the active scene's `scene::name` component. `fill_native_table` installs the
+scene name source of `entries_entity.cpp` (`detail::scene_name_source()`) on the runtime with
+`script_runtime::set_entity_name_source` while the entity group is available, and none otherwise, so the core
+`entity_create` name, `entity_get_name` and `entity_find_by_name` read and write the scene's names like
+`entity_set_name` does: a name a scene file authored is found before any script named the entity.
+`entity_find_by_name` answers the first entity `scene::find_by_name` lists, which is world order (archetype by
+archetype, then chunk rows), neither creation nor hierarchy order. The source reads the active context on every
+call, so without an active scene or bindings context (after `shutdown`) the core entries fall back to the runtime's
+own name table, where any live match is returned.
+
+`input_clipboard_get` reads an empty clipboard as success with `""` (0 bytes) on every backend: `platform::window`
+reports an empty clipboard and a read the system refused with the same `CLIPBOARD_UNAVAILABLE`, so the refused read
+also answers `""`. Any other clipboard error fails, and without a window the entry is `NOT_SUPPORTED`.
 
 The ray and shape casts refuse a non-finite or negative `max_distance` with `INVALID_ARGUMENT` (it scales the unit
 direction, so an infinity would produce NaN components; zero is a valid miss). An unknown layer index is `NOT_FOUND` in
@@ -154,17 +175,22 @@ entry returns `NOT_IN_PHASE`, which stays a reserved code of `bindings_error.inl
 F166). The table is owned by `script_runtime`; the bindings only write its slots. The
 `binding_context` pointers are non-owning views of the engine services, valid from
 `application::initialise()` to `shutdown()`. `script_residency` owns the asset handles scripts request
-through `asset_load`; `asset_release` drops one, `scene_manager::on_before_unload` drops all.
+through `asset_load`; `asset_release` drops one. A hold cannot be tied to a scene (`asset_load` takes no entity, and
+holds are keyed by uuid and shared), so `scene_manager::on_before_unload` drops them all only when
+`scene_manager::unload_leaves_nothing_alive` answers true: `unload_all`'s final pass, or an unload whose subtrees are
+every entity of the world. An unload that leaves other entities alive keeps every hold, so a game that streams
+levels additively keeps an unloaded level's script-requested assets resident until then, or until the subsystem's
+`shutdown` drops them. The editor's play stop restores the scene snapshot without an unload and drops nothing.
 
 ## Call counters
 
-Outside Distribution every slot (core entries included, after the scripting subsystem's `post_startup`
-re-wrap) is a `counting_thunk<Id, Ret(Args...)>::invoke` that increments `call_counters()[Id]` and forwards
-to the real function or the stub. `Diagnostics.CallCount(NativeFunction.X)` reads the same span from C#;
-`reset_call_counters()` clears it between test cases. In Distribution `wrap_with_counters` installs only
-the `query_end` interposer the fixups need.
+Outside Distribution every slot (core entries included, wrapped through `script_runtime::on_core_entries_filled`
+inside `initialise`, before the game assembly loads) is a `counting_thunk<Id, Ret(Args...)>::invoke` that
+increments `call_counters()[Id]` and forwards to the real function or the stub.
+`Diagnostics.CallCount(NativeFunction.X)` reads the same span from C#; `reset_call_counters()` clears it between
+test cases. In Distribution `wrap_with_counters` installs only the `query_end` interposer the fixups need.
 
-## Coverage: `tests/binding_exclusions.json` and the planned scene gate
+## Coverage: `tests/binding_exclusions.json` and the scene gate
 
 The counters let a test check that the `samples/feature_test` scripts reach every native entry (`15_bindings.md` 10).
 `tests/binding_exclusions.json` (`{"schema": 1, "exclusions": [{"function", "reason"}]}`) lists the entries a clean
@@ -181,20 +207,24 @@ run cannot reach, each with a one-line reason that names the test covering it in
 
 Ticket #236 decides, for each of the last three, between a managed API with tests and removing the entry with its
 exclusion. The rule that keeps the list honest: an excluded entry that is called is reachable, so its exclusion is
-removed (the planned scene gate below will fail on it). That is why `asset_path_of` (`FieldZoo` reads
-`AssetRef<T>.Path`) and `diagnostics_call_count` (`FeatureChecklist`) are not listed.
+removed, and the scene gate below fails on it. That is why `asset_path_of` (`FieldZoo` reads `AssetRef<T>.Path`)
+and `diagnostics_call_count` (`FeatureChecklist`) are not listed.
 
-- **Offline case.** Two `bindings.call_counters` cases in `tests/bindings/test_call_counters.cpp` read the file
-  (`CONJURE_BINDINGS_TEST_EXCLUSIONS_FILE`, set in `tests/bindings/CMakeLists.txt`) and refuse a schema other than 1,
-  a missing `exclusions` array, a `function` that `find_function` does not know, a name listed twice and a reason that
-  is empty or spans lines; the second case runs the same checks over inline documents. They need no downloaded assets,
+- **The rules, in one place.** `conjure/testing/binding_exclusions.h` in `tests/support/engine`
+  (`read_binding_exclusions`, `load_binding_exclusions`) refuses a schema other than 1, a missing `exclusions` array,
+  a `function` that `find_function` does not know, a name listed twice and a reason that is empty or spans lines,
+  reporting every broken rule and returning the entries that keep them. Its own cases are
+  `tests/support/tests/engine/test_binding_exclusions.cpp`, which run the checks over inline documents.
+- **Offline case.** The `bindings/call_counters` case "binding_exclusions.json names existing entries, each once,
+  with a one-line reason" in `tests/bindings/test_call_counters.cpp` reads the committed file through the helper
+  (`CONJURE_BINDINGS_TEST_EXCLUSIONS_FILE`, set in `tests/bindings/CMakeLists.txt`). It needs no downloaded assets,
   so a stale or malformed entry fails on every leg that builds the bindings tests.
-- **Scene gate (not written yet).** It is planned as `tests/downloaded/test_feature_test_scene.cpp` and
-  waits for engine fixes and for sample authoring still missing. It will run the staged sample for 600 headless
-  frames, then require `call_count > 0` for every entry the file does not list and `call_count == 0` for every entry
-  it does, which is where the rule above becomes a test; until then review keeps it. Today the C# `FeatureChecklist`
-  only reports the informational `feature_test.call_counts` on frame 600, naming every entry not called so far, and
-  fails nothing; it never reads the exclusions.
+- **Scene gate.** `tests/downloaded/test_feature_test_scene.cpp` runs the staged sample for 600 headless frames
+  with the real CLR, reads the file through the same helper (each broken rule fails the case), then, outside
+  Distribution, requires `call_count > 0` for every entry the file does not list and `call_count == 0` for every
+  entry it does: the rule above is a test. The C# `FeatureChecklist` only reports the informational
+  `feature_test.call_counts` on frame 600, naming every entry not called so far, and fails nothing; it never reads
+  the exclusions.
 
 ## How to test
 
