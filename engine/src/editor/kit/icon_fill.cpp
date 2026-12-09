@@ -200,7 +200,7 @@ namespace conjure::editor::kit {
         // Step 2: the crossing check
 
         enum class crossing : u8 {
-            NONE = 0,
+            CLEAR = 0,              // no two edges cross (not NONE, which names the file's "no index")
             FOUND,
             OVER_BUDGET
         };
@@ -241,7 +241,7 @@ namespace conjure::editor::kit {
                     }
                 }
             }
-            return crossing::NONE;
+            return crossing::CLEAR;
         }
 
         /*-------------------------------------------------------------------*/
