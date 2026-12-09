@@ -10,6 +10,7 @@
 #include "renderer/render_target_impl.h"
 #include "renderer/renderer_impl.h"
 #include "renderer/shadows/cascade_builder.h"
+#include "renderer/shadows/local_light_projection.h"
 
 #include "rhi/texture_format_mapping.h"
 #include "conjure/core/assert.h"
@@ -43,7 +44,6 @@ namespace {
     constexpr u32 PARALLEL_FILL_THRESHOLD = 2048;
     constexpr u32 PARALLEL_FILL_GRAIN = 1024;
     constexpr f32 SPOT_FOV_MARGIN_RADIANS = 0.05f;
-    constexpr f32 LOCAL_SHADOW_NEAR_PLANE = gpu::LOCAL_SHADOW_NEAR_PLANE;
 
     // An invalid near plane is clamped into this range; the upper bound keeps near + the default depth
     // range representable, so the far plane derived from it always lies beyond the near plane.
@@ -61,18 +61,6 @@ namespace {
     [[nodiscard]] const anti_aliasing_settings &effective_anti_aliasing(const renderer_state &state) noexcept {
         return state.hasAntiAliasingOverride ? state.antiAliasingOverride : state.frameSettings.settings.antiAliasing;
     }
-
-    /// <summary>
-    /// Face directions and up vectors of the six point-light shadow projections (+X, -X, +Y, -Y, +Z, -Z).
-    /// </summary>
-    constexpr std::array<math::vec3, 6> CUBE_FACE_FORWARD = {
-      math::vec3(1.0f, 0.0f, 0.0f),  math::vec3(-1.0f, 0.0f, 0.0f), math::vec3(0.0f, 1.0f, 0.0f),
-      math::vec3(0.0f, -1.0f, 0.0f), math::vec3(0.0f, 0.0f, 1.0f),  math::vec3(0.0f, 0.0f, -1.0f),
-    };
-    constexpr std::array<math::vec3, 6> CUBE_FACE_UP = {
-      math::vec3(0.0f, 1.0f, 0.0f), math::vec3(0.0f, 1.0f, 0.0f), math::vec3(0.0f, 0.0f, -1.0f),
-      math::vec3(0.0f, 0.0f, 1.0f), math::vec3(0.0f, 1.0f, 0.0f), math::vec3(0.0f, 1.0f, 0.0f),
-    };
 
     [[nodiscard]] u32 shadow_filter_bits(shadow_filter filter, shadow_filter fallback) noexcept {
         const shadow_filter resolved = filter == shadow_filter::DEFAULT ? fallback : filter;
@@ -818,22 +806,6 @@ namespace {
             }
             *opaqueBatchCount = opaque;
         }
-    }
-
-    [[nodiscard]] math::mat4 local_light_clip_from_world(const light &value, u32 face, f32 fovRadians) noexcept {
-        camera projection = {};
-        projection.projection = projection_type::PERSPECTIVE;
-        projection.verticalFovRadians = fovRadians;
-        projection.nearPlane = LOCAL_SHADOW_NEAR_PLANE;
-        projection.farPlane = std::max(value.range, LOCAL_SHADOW_NEAR_PLANE * 2.0f);
-        math::vec3 forward = math::safe_normalize(value.direction, math::vec3(0.0f, -1.0f, 0.0f));
-        math::vec3 up = math::absolute(forward.y) < 0.99f ? math::vec3(0.0f, 1.0f, 0.0f) : math::vec3(1.0f, 0.0f, 0.0f);
-        if (value.type == light_type::POINT) {
-            forward = CUBE_FACE_FORWARD[face];
-            up = CUBE_FACE_UP[face];
-        }
-        const math::mat4 viewFromWorld = math::look_at(value.position, value.position + forward, up);
-        return clip_from_view(projection, 1.0f) * viewFromWorld;
     }
 
     /// <summary>

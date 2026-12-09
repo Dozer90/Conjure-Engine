@@ -9,6 +9,12 @@
 
 #include "mesh_pass.hlsli"
 #include "brdf.hlsli"
+
+// The shadow tile records shadows.hlsli reads.
+gpu_shadow_tile shadow_tile_at(uint tileIndex) {
+    return gShadowTiles[tileIndex];
+}
+
 #include "shadows.hlsli"
 
 struct forward_output {
@@ -104,39 +110,46 @@ float directional_shadow(float3 worldPosition, float3 normal, float viewDepth, f
     return shadow;
 }
 
-uint point_light_face(float3 lightToSurface) {
-    float3 a = abs(lightToSurface);
-    if (a.x >= a.y && a.x >= a.z) {
-        return lightToSurface.x > 0.0 ? 0 : 1;
-    }
-    if (a.y >= a.z) {
-        return lightToSurface.y > 0.0 ? 2 : 3;
-    }
-    return lightToSurface.z > 0.0 ? 4 : 5;
-}
-
+// A local light's shadow: the receiver's tile (a point light's cube face picked from the normal-offset point
+// it projects, shadow_lookup.hlsli) and the light's filter around it.
 float local_shadow(float3 worldPosition, float3 normal, float2 pixel, gpu_light light) {
-    uint tileIndex = asuint(light.params.z);
-    if (tileIndex == CONJURE_INVALID_INDEX) {
+    uint firstTile = asuint(light.params.z);
+    if (firstTile == CONJURE_INVALID_INDEX) {
         return 1.0;
     }
-    uint type = asuint(light.params.y);
-    if (type == CONJURE_LIGHT_POINT) {
-        tileIndex += point_light_face(worldPosition - light.positionRange.xyz);
-    }
-    gpu_shadow_tile tile = gShadowTiles[tileIndex];
-    float distance = max(length(worldPosition - light.positionRange.xyz), 1e-3);
+    bool cube = asuint(light.params.y) == CONJURE_LIGHT_POINT;
+    float3 lightPosition = light.positionRange.xyz;
     // Perspective tiles: the world size of a texel grows linearly with distance (90 degree point
     // faces, spot cone for spots); the tile stores the per-unit-distance texel size in params.w.
-    float texelWorld = tile.params.w * distance;
-    float3 lightSpace = shadow_project(tile.clipFromWorld, worldPosition, normal, texelWorld, gView.shadowParams.z);
-    if (!inside_unit_square(lightSpace.xy) || lightSpace.z <= 0.0) {
+    float texelPerDistance = gShadowTiles[firstTile].params.w;
+    shadow_receiver centre = local_shadow_receiver(
+      cube,
+      firstTile,
+      lightPosition,
+      worldPosition,
+      normal,
+      texelPerDistance,
+      gView.shadowParams.z
+    );
+    if (!inside_unit_square(centre.uv) || centre.depth <= 0.0) {
         return 1.0;
     }
-    // The tile's projection reaches the light's range (renderer.cpp local_light_clip_from_world).
+    // The tile's projection reaches the light's range (local_light_projection.cpp local_light_clip_from_world).
     float farPlane = max(light.positionRange.w, 2.0 * CONJURE_LOCAL_SHADOW_NEAR_PLANE);
-    return sample_atlas_filtered(gShadowAtlas, gShadowSampler, gPointClampSampler, tile, lightSpace, pixel, farPlane,
-      gView.shadowParams.y, asuint(light.params.w));
+    return sample_local_filtered(
+      gShadowAtlas,
+      gShadowSampler,
+      gPointClampSampler,
+      cube,
+      firstTile,
+      lightPosition,
+      centre,
+      gShadowTiles[centre.tile],
+      pixel,
+      farPlane,
+      gView.shadowParams.y,
+      asuint(light.params.w)
+    );
 }
 
 float3 shade_light(surface_params surface, float3 worldPosition, float3 normal, float3 view, gpu_light light, float shadow) {

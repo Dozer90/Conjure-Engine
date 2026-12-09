@@ -2,12 +2,14 @@
 # docs/design/02_renderer.md 10 names (culling, draw lists, cascades, the atlas allocator, the render
 # graph, the transient pool, the GPU type mirror, the tonemap reference, exposure maths, the
 # pipeline and resource caches, the warning latches, the display encoding, the null-device frame and the
-# failure paths). Everything runs on the null device; the [gpu] cases create a WARP D3D12 device and skip
-# (exit 77) when precondition::SOFTWARE_GPU_ADAPTER does not hold. The shader index conjure_shaders produces is
-# read through CONJURE_TEST_SHADER_DIR; the HLSL sources (gpu_types.hlsli, imgui.hlsl, tonemap.hlsli,
-# colour.hlsli) through CONJURE_TEST_SHADER_SOURCE_DIR, CONJURE_TEST_TONEMAP_HLSLI and
-# CONJURE_TEST_COLOUR_HLSLI. Private renderer headers
-# (engine/src/renderer) are reachable because the topic tests exercise the internals directly.
+# failure paths), the GTAO estimator and the shadow lookups compiled natively (test_gtao_reference.cpp,
+# test_shadow_lookup_reference.cpp). Everything runs on the null device; the [gpu] cases create a WARP D3D12
+# device and skip (exit 77) when precondition::SOFTWARE_GPU_ADAPTER does not hold. The shader index
+# conjure_shaders produces is read through CONJURE_TEST_SHADER_DIR; the HLSL sources (gpu_types.hlsli, imgui.hlsl,
+# tonemap.hlsli, colour.hlsli, gtao.hlsli, shadow_lookup.hlsli) through CONJURE_TEST_SHADER_SOURCE_DIR,
+# CONJURE_TEST_TONEMAP_HLSLI, CONJURE_TEST_COLOUR_HLSLI, CONJURE_TEST_GTAO_HLSLI and
+# CONJURE_TEST_SHADOW_LOOKUP_HLSLI. Private renderer headers (engine/src/renderer) are reachable because the topic
+# tests exercise the internals directly.
 
 if(NOT TARGET conjure::renderer)
     return()
@@ -17,6 +19,7 @@ set(CONJURE_RENDERER_TEST_SOURCES
     gltf_test_builder.cpp
     gltf_test_builder.h
     hlsl_shim.h
+    hlsl_shim_glm.h
     renderer_imgui_frame_support.cpp
     renderer_imgui_frame_support.h
     renderer_test_support.cpp
@@ -35,6 +38,7 @@ set(CONJURE_RENDERER_TEST_SOURCES
     test_gpu_ids.cpp
     test_gpu_resource_cache.cpp
     test_gpu_types.cpp
+    test_gtao_reference.cpp
     test_imgui_renderer.cpp
     test_jpeg_xl.cpp
     test_light.cpp
@@ -55,6 +59,7 @@ set(CONJURE_RENDERER_TEST_SOURCES
     test_renderer_null_frame.cpp
     test_shader_asset.cpp
     test_shadow_atlas_allocator.cpp
+    test_shadow_lookup_reference.cpp
     test_sprite_batch.cpp
     test_texture_asset.cpp
     test_tonemap_reference.cpp
@@ -84,6 +89,8 @@ target_compile_definitions(conjure_renderer_tests PRIVATE
     CONJURE_TEST_SHADER_SOURCE_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}/engine/shaders>"
     CONJURE_TEST_TONEMAP_HLSLI="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}/engine/shaders/shared/tonemap.hlsli>"
     CONJURE_TEST_COLOUR_HLSLI="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}/engine/shaders/shared/colour.hlsli>"
+    CONJURE_TEST_GTAO_HLSLI="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}/engine/shaders/shared/gtao.hlsli>"
+    CONJURE_TEST_SHADOW_LOOKUP_HLSLI="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}/engine/shaders/shared/shadow_lookup.hlsli>"
 )
 target_include_directories(conjure_renderer_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/src")
 

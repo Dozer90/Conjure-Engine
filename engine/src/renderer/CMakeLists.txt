@@ -128,6 +128,8 @@ set(CONJURE_RENDERER_SOURCES
     passes/tonemap_pass.cpp
     shadows/cascade_builder.cpp
     shadows/cascade_builder.h
+    shadows/local_light_projection.cpp
+    shadows/local_light_projection.h
     shadows/shadow_atlas_allocator.cpp
     shadows/shadow_atlas_allocator.h
 )

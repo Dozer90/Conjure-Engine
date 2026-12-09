@@ -683,6 +683,58 @@ namespace {
         }
         return count;
     }
+
+    constexpr math::uvec2 EYE_HEIGHT_AO_SIZE = math::uvec2(256, 256);
+    constexpr f32 EYE_HEIGHT_WALL_Z = -1.5f;
+
+    /// <summary>
+    /// The AO view of the ssao_only golden scene's geometry read back on WARP, with the floor's projection onto it.
+    /// </summary>
+    struct eye_height_ao {
+        core::image image = {};
+        math::mat4 clipFromWorld = math::mat4(1.0f);
+        bool gtaoExecuted = false;
+    };
+
+    /// <summary>
+    /// Renders the ambient-occlusion debug view of an eye 1.6 m over the floor (40 x 40 m, centred on the origin) at
+    /// z = 3.5, pitched 10 degrees down, onto an EYE_HEIGHT_AO_SIZE target: SSAO radius 1 m, thickness 0.5, the given
+    /// intensity, no shadows; with 'wall', a 3 m wall across the floor faces the eye at z = EYE_HEIGHT_WALL_Z.
+    /// </summary>
+    [[nodiscard]] eye_height_ao render_eye_height_ao(f32 intensity, bool wall) {
+        headless_renderer fixture = make_headless_renderer(true);
+        const render_target_id target = make_target(*fixture, EYE_HEIGHT_AO_SIZE);
+        const mesh_asset floorMesh = floor_mesh();
+        const mesh_asset cubeMesh = mesh_asset::unit_cube();
+        const gpu_mesh_id floor = fixture->upload_mesh(test_asset_id(1), floorMesh);
+        const gpu_mesh_id cube = fixture->upload_mesh(test_asset_id(2), cubeMesh);
+        const gpu_material_id material = fixture->upload_material(test_asset_id(3), white_rough());
+
+        constexpr f32 PITCH = math::PI / 18.0f;
+        const math::vec3 eye(0.0f, 1.6f, 3.5f);
+        const math::vec3 forward(0.0f, -std::sin(PITCH), -std::cos(PITCH));
+        render_scene scene = {};
+        render_view view = look_at_view(eye, eye + forward, target, 1.0f);
+        view.debugMode = view_debug_mode::AMBIENT_OCCLUSION;
+        scene.views.push_back(view);
+        scene.meshes.push_back(instance_at(floor, material, math::vec3(0.0f), floorMesh.bounds()));
+        const math::vec3 wallMinimum(-3.0f, 0.0f, EYE_HEIGHT_WALL_Z - 0.2f);
+        const math::vec3 wallMaximum(3.0f, 3.0f, EYE_HEIGHT_WALL_Z);
+        if (wall) {
+            scene.meshes.push_back(box_between(cube, material, wallMinimum, wallMaximum));
+        }
+        scene.shadows.enabled = false;
+        scene.ssao.radius = 1.0f;
+        scene.ssao.thickness = 0.5f;
+        scene.ssao.intensity = intensity;
+
+        eye_height_ao result = {};
+        result.image = render_and_read(*fixture, scene, target);
+        result.gtaoExecuted = fixture->stats().executed("ssao_gtao");
+        // clip_from_world_of's aspect is the square target's.
+        result.clipFromWorld = clip_from_world_of(view);
+        return result;
+    }
 }
 
 TEST_SUITE("renderer/gpu") {
@@ -1151,8 +1203,9 @@ TEST_SUITE("renderer/gpu") {
         // a 10 m radius the search reaches 128 pixels, 0.5 m of floor in this view, while the falloff ends at
         // 20 m. Walls 0.28 to 0.38 m from the floor patch at the centre lie beyond the 0.25 m the vertical
         // search reached. One pair of walls stands across x and one across z, each read against the bare
-        // floor through the ambient-occlusion debug view. Measured on WARP: 0.505 along both; with the step
-        // measured in the width, 0.547 along x and 0 along z.
+        // floor through the ambient-occlusion debug view. Measured on WARP: 0.549 along x and 0.547 along z (0.505
+        // along both before the horizons of a slice were read on their own sides); with the step measured in the
+        // width, 0.547 along x and 0 along z.
         log_capture logs = {};
         headless_renderer fixture = make_headless_renderer(true);
         constexpr math::uvec2 WIDE = math::uvec2(1024, 512);
@@ -1784,6 +1837,291 @@ TEST_SUITE("renderer/gpu") {
         CHECK(empty.r == 255);
         CHECK(empty.g == 255);
         CHECK(empty.b == 255);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("regression - code sweep W5-GTAO-FIX [gpu] the AO view of a floor seen from eye height is white in the "
+              "open, dark at a wall's foot and even out to the screen's edges") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        // The view of the ssao_only golden scene: an eye 1.6 m over the floor pitched 10 degrees down at a wall 5 m
+        // away. The GTAO pass read the two horizons of each slice on the wrong sides, so open floor seen at this
+        // angle read grey (0.55 linear) at every distance from the wall, the floor at the wall's foot no darker,
+        // and the screen's edges, where one side of the search leaves the screen, brighter than the middle.
+        log_capture logs = {};
+        const eye_height_ao rendered = render_eye_height_ao(1.0f, true);
+        const core::image &image = rendered.image;
+        const math::mat4 &clipFromWorld = rendered.clipFromWorld;
+        constexpr math::uvec2 SIZE = EYE_HEIGHT_AO_SIZE;
+        CHECK(rendered.gtaoExecuted);
+
+        // The read-back is the AO term as grey.
+        const f32 open = floor_luminance(image, clipFromWorld, math::vec2(-0.3f, 0.6f), math::vec2(0.3f, 1.0f));
+        const f32 farOpen = floor_luminance(image, clipFromWorld, math::vec2(-0.3f, -0.4f), math::vec2(0.3f, -0.2f));
+        const f32 crease = floor_luminance(
+          image,
+          clipFromWorld,
+          math::vec2(-0.5f, EYE_HEIGHT_WALL_Z + 0.02f),
+          math::vec2(0.5f, EYE_HEIGHT_WALL_Z + 0.05f)
+        );
+        CAPTURE(open);
+        CAPTURE(farOpen);
+        CAPTURE(crease);
+        CHECK(open > 0.97f);
+        CHECK(farOpen > 0.95f);
+        CHECK(crease < open - 0.1f);
+
+        // The floor's row through z = 0.8 m: eight columns at each edge of the target against eight at the centre.
+        const math::uvec2 middle = project_to_pixel(clipFromWorld, math::vec3(0.0f, 0.0f, 0.8f), SIZE);
+        REQUIRE(middle.y != std::numeric_limits<u32>::max());
+        const auto columnsLuminance = [&](u32 firstColumn) {
+            f32 sum = 0.0f;
+            for (u32 x = firstColumn; x < firstColumn + 8; ++x) {
+                sum += linear_luminance(image.pixel(x, middle.y));
+            }
+            return sum / 8.0f;
+        };
+        const f32 left = columnsLuminance(0);
+        const f32 centre = columnsLuminance(SIZE.x / 2 - 4);
+        const f32 right = columnsLuminance(SIZE.x - 8);
+        CAPTURE(left);
+        CAPTURE(centre);
+        CAPTURE(right);
+        CHECK(std::fabs(left - centre) < 0.03f);
+        CHECK(std::fabs(right - centre) < 0.03f);
+
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("regression - code sweep W5-GTAO-FIX [gpu] open floor receding from eye height reads white in every row "
+              "and at the screen's edges") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        // The eye-height view without the wall: the floor recedes to its far edge 23 m away, so neighbouring AO
+        // rows lie at very different depths. The blur's four taps must still cover every rotation of the GTAO
+        // pattern alike, each rotation scattering by up to about 20 %: weighing a tap against the centre texel's
+        // own depth, instead of the depth the centre's plane has at the tap, left stripes of a few percent across
+        // the distant floor, and repeating the border texel at the screen's edges left those pixels off.
+        log_capture logs = {};
+        const eye_height_ao rendered = render_eye_height_ao(1.0f, false);
+        const core::image &image = rendered.image;
+        constexpr math::uvec2 SIZE = EYE_HEIGHT_AO_SIZE;
+        CHECK(rendered.gtaoExecuted);
+
+        // The floor from z = -12 m, 15.5 m away and 8 m before its far edge, down to the bottom of the screen. The
+        // open floor reads 1 (white): each row, and the screen's left, right and bottom edges, where the blur's
+        // window meets the texture's border, within a fifth of an 8-bit level of it.
+        const math::uvec2 distant = project_to_pixel(rendered.clipFromWorld, math::vec3(0.0f, 0.0f, -12.0f), SIZE);
+        REQUIRE(distant.y != std::numeric_limits<u32>::max());
+        const u32 rowCount = SIZE.y - distant.y;
+        const auto rowMean = [&](u32 y) {
+            f32 sum = 0.0f;
+            for (u32 x = 0; x < SIZE.x; ++x) {
+                sum += linear_luminance(image.pixel(x, y));
+            }
+            return sum / static_cast<f32>(SIZE.x);
+        };
+        const auto columnMean = [&](u32 x) {
+            f32 sum = 0.0f;
+            for (u32 y = distant.y; y < SIZE.y; ++y) {
+                sum += linear_luminance(image.pixel(x, y));
+            }
+            return sum / static_cast<f32>(rowCount);
+        };
+        f32 darkestRow = 1.0f;
+        f32 largestStep = 0.0f;
+        for (u32 y = distant.y; y < SIZE.y; ++y) {
+            darkestRow = std::min(darkestRow, rowMean(y));
+            if (y + 1 < SIZE.y) {
+                largestStep = std::max(largestStep, std::fabs(rowMean(y + 1) - rowMean(y)));
+            }
+        }
+        const f32 firstColumn = columnMean(0);
+        const f32 lastColumn = columnMean(SIZE.x - 1);
+        const f32 bottomRow = rowMean(SIZE.y - 1);
+        CAPTURE(distant.y);
+        CAPTURE(darkestRow);
+        CAPTURE(largestStep);
+        CAPTURE(firstColumn);
+        CAPTURE(lastColumn);
+        CAPTURE(bottomRow);
+        CHECK(darkestRow > 0.99f);
+        CHECK(largestStep < 0.01f);
+        CHECK(firstColumn > 0.998f);
+        CHECK(lastColumn > 0.998f);
+        CHECK(bottomRow > 0.998f);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("regression - code sweep W5-GTAO-FIX [gpu] intensity 0 turns the AO term off, the wall's foot included") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        // The vertical blur applies pow(ao, intensity) to the clamped mean; intensity 0 writes 1 without pow, whose
+        // pow(0, 0) is undefined on the GPU.
+        log_capture logs = {};
+        const eye_height_ao rendered = render_eye_height_ao(0.0f, true);
+        CHECK(rendered.gtaoExecuted);
+        u32 darker = 0;
+        u8 darkest = 255;
+        for (u32 y = 0; y < EYE_HEIGHT_AO_SIZE.y; ++y) {
+            for (u32 x = 0; x < EYE_HEIGHT_AO_SIZE.x; ++x) {
+                const core::rgba8 pixel = rendered.image.pixel(x, y);
+                darkest = std::min(darkest, pixel.r);
+                darker += pixel.r != 255 || pixel.g != 255 || pixel.b != 255 ? 1u : 0u;
+            }
+        }
+        CAPTURE(darkest);
+        CHECK(darker == 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("regression - code sweep W5-POINT-SHADOW-SEAM [gpu] a point light's soft shadow on the floor is "
+              "continuous across the cube's -Y/+X and -Y/-Z edges") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        // The point light of the shadows_spot_point_soft golden scene, 2.5 m over the floor at (-2.5, 1.5): its -Y
+        // face meets +X along the floor line x = 0 and -Z along z = -1. A plate 1.25 m up, halfway to the light,
+        // shadows the -Y side of one edge and a little past it, so the receivers on both sides of the edge filter
+        // the same shadow. The lookup picked the face from the surface point but projected the point pushed along
+        // the normal, a lit band on the -Y side of the edge; it clamped a filter tap that crossed the edge to the
+        // edge texel of the receiver's face, so the two sides filtered different texels; and it read up to half a
+        // texel into the neighbouring atlas tile at a tile's border. A camera 1 m over the edge looks straight down
+        // at it, the image is averaged along the edge into a profile across it, and the profile must have no step
+        // anywhere from where the receivers change face to the cube's edge.
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer(true);
+        constexpr u32 ACROSS_PIXELS = 256;
+        constexpr u32 ALONG_PIXELS = 768;
+        constexpr f32 PIXEL_SIZE = 0.6f / static_cast<f32>(ACROSS_PIXELS);   // 2.3 mm of floor
+        const mesh_asset floorMesh = floor_mesh();
+        const gpu_mesh_id floor = fixture->upload_mesh(test_asset_id(1), floorMesh);
+        const gpu_mesh_id cube = fixture->upload_mesh(test_asset_id(2), mesh_asset::unit_cube());
+        const gpu_material_id material = fixture->upload_material(test_asset_id(3), white_rough());
+
+        light lamp = {};
+        lamp.type = light_type::POINT;
+        lamp.position = math::vec3(-2.5f, 2.5f, 1.5f);
+        lamp.range = 12.0f;
+        lamp.intensity = 25.0f;
+        lamp.castsShadows = true;
+        lamp.sourceRadius = 0.1f;
+        lamp.shadowResolution = 1024;
+
+        struct edge_case {
+            const char *name = "";
+            bool alongZ = false;   // the cube's edge on the floor runs along z (x = 0) or along x (z = -1)
+            math::vec3 centre = math::vec3(0.0f);
+        };
+        const std::array<edge_case, 2> edges = {{
+          {"-Y/+X at x = 0", true, math::vec3(0.0f, 0.0f, 1.0f)},
+          {"-Y/-Z at z = -1", false, math::vec3(-2.0f, 0.0f, -1.0f)},
+        }};
+        struct filter_case {
+            shadow_filter filter = shadow_filter::HARD;
+            f32 edgeOutside = 0.0f;   // how far past the cube's edge the plate's shadow reaches, metres
+            bool penumbra = false;    // whether the profile around the cube's edge lies in the shadow's penumbra
+        };
+        // The normal offset (1.5 texels, about 4 cm here) moves where a receiver changes face, and every shadow
+        // edge, about 4 cm onto the -Y side. Beside that, PCF and PCSS put the cube's edge into the penumbra of a
+        // shadow reaching 3 cm past it, and HARD into the umbra of one reaching 15 cm past it.
+        const std::array<filter_case, 3> filters = {{
+          {shadow_filter::HARD, 0.15f, false},
+          {shadow_filter::PCF, 0.03f, true},
+          {shadow_filter::PCSS, 0.03f, true},
+        }};
+        for (const filter_case &filter : filters) {
+            for (const edge_case &edge : edges) {
+                const std::string name = std::string(to_string(filter.filter)) + " across " + edge.name;
+                SUBCASE(name.c_str()) {
+                    // The floor the plate shadows, reaching edgeOutside past the cube's edge; a point 1.25 m up
+                    // projects from the light onto the floor at twice its offset from the light's foot.
+                    math::vec2 shadowMinimum = math::vec2(-3.5f, -0.5f);
+                    math::vec2 shadowMaximum = math::vec2(filter.edgeOutside, 2.5f);
+                    if (!edge.alongZ) {
+                        shadowMinimum = math::vec2(-3.5f, -1.0f - filter.edgeOutside);
+                        shadowMaximum = math::vec2(-0.5f, 1.0f);
+                    }
+                    const math::vec2 lightFoot = math::vec2(lamp.position.x, lamp.position.z);
+                    const math::vec2 plateMinimum = 0.5f * (shadowMinimum + lightFoot);
+                    const math::vec2 plateMaximum = 0.5f * (shadowMaximum + lightFoot);
+                    render_scene scene = {};
+                    scene.meshes.push_back(instance_at(floor, material, math::vec3(0.0f), floorMesh.bounds()));
+                    scene.meshes.push_back(box_between(
+                      cube,
+                      material,
+                      math::vec3(plateMinimum.x, 1.2f, plateMinimum.y),
+                      math::vec3(plateMaximum.x, 1.25f, plateMaximum.y)
+                    ));
+                    lamp.filter = filter.filter;
+                    scene.lights.push_back(lamp);
+                    scene.ssao.enabled = false;
+
+                    // Straight down from 1 m, under the plate, with -Z up on screen: 0.6 m across the edge and
+                    // 1.8 m along it.
+                    const math::uvec2 size = edge.alongZ ? math::uvec2(ACROSS_PIXELS, ALONG_PIXELS)
+                                                         : math::uvec2(ALONG_PIXELS, ACROSS_PIXELS);
+                    const render_target_id target = make_target(*fixture, size);
+                    const f32 halfHeight = 0.5f * PIXEL_SIZE * static_cast<f32>(size.y);
+                    const math::vec3 eye = edge.centre + math::vec3(0.0f, 1.0f, 0.0f);
+                    render_view view = look_at_view(eye, edge.centre, target, 2.0f * std::atan(halfHeight));
+                    view.viewFromWorld = math::look_at(eye, edge.centre, math::vec3(0.0f, 0.0f, -1.0f));
+                    view.flags = view_flags::NO_POST_PROCESS;
+                    scene.views.push_back(view);
+                    const core::image image = render_and_read(*fixture, scene, target);
+
+                    // The cube's edge is the boundary between the two middle columns (rows) of the image. The
+                    // profile across it runs from the -Y side (smaller x; larger z, lower on screen) to the other
+                    // face's, each entry the mean along the edge without eight pixels at each end.
+                    std::array<f32, ACROSS_PIXELS> profile = {};
+                    for (u32 index = 0; index < ACROSS_PIXELS; ++index) {
+                        f32 sum = 0.0f;
+                        u32 count = 0;
+                        for (u32 along = 8; along + 8 < ALONG_PIXELS; ++along) {
+                            const u32 across = edge.alongZ ? index : ACROSS_PIXELS - 1 - index;
+                            const core::rgba8 pixel = edge.alongZ ? image.pixel(across, along)
+                                                                  : image.pixel(along, across);
+                            sum += linear_luminance(pixel);
+                            ++count;
+                        }
+                        profile[index] = sum / static_cast<f32>(count);
+                    }
+                    // A step in the profile: its change from one entry to the next against the mean of the mean
+                    // changes over the four entries on each side, which a smooth profile matches to second order.
+                    // Checked from 32 entries (7.5 cm) on the -Y side, past where the receivers change face, to 4
+                    // past the cube's edge.
+                    constexpr u32 SEAM = ACROSS_PIXELS / 2;   // the first entry past the cube's edge
+                    constexpr u32 NEIGHBOURS = 4;
+                    const auto change = [&](u32 index) {
+                        return profile[index] - profile[index - 1];
+                    };
+                    f32 largestStep = 0.0f;
+                    u32 largestStepIndex = 0;
+                    for (u32 index = SEAM - 32; index <= SEAM + 4; ++index) {
+                        f32 changeBefore = 0.0f;
+                        f32 changeAfter = 0.0f;
+                        for (u32 offset = 1; offset <= NEIGHBOURS; ++offset) {
+                            changeBefore += change(index - offset) / static_cast<f32>(NEIGHBOURS);
+                            changeAfter += change(index + offset) / static_cast<f32>(NEIGHBOURS);
+                        }
+                        const f32 step = std::fabs(change(index) - 0.5f * (changeBefore + changeAfter));
+                        if (step > largestStep) {
+                            largestStep = step;
+                            largestStepIndex = index;
+                        }
+                    }
+                    const f32 atEdge = profile[SEAM - 1];
+                    const f32 lit = profile.back();
+                    CAPTURE(profile.front());
+                    CAPTURE(atEdge);
+                    CAPTURE(lit);
+                    CAPTURE(largestStepIndex);
+                    CAPTURE(largestStep);
+                    // The shadow reaches past the cube's edge, its penumbra around it for PCF and PCSS.
+                    CHECK(atEdge < lit - 0.1f);
+                    if (filter.penumbra) {
+                        CHECK(profile.front() < atEdge - 0.05f);
+                    }
+                    // About two 8-bit levels at mid grey.
+                    CHECK(largestStep < 0.01f);
+                }
+            }
+        }
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 

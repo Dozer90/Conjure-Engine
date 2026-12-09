@@ -21,10 +21,12 @@ conjure_add_shaders(
         "${CMAKE_CURRENT_SOURCE_DIR}/shared/common.hlsli"
         "${CMAKE_CURRENT_SOURCE_DIR}/shared/fullscreen.hlsli"
         "${CMAKE_CURRENT_SOURCE_DIR}/shared/gpu_types.hlsli"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shared/gtao.hlsli"
         "${CMAKE_CURRENT_SOURCE_DIR}/shared/light_cull.hlsli"
         "${CMAKE_CURRENT_SOURCE_DIR}/shared/mesh_pass.hlsli"
         "${CMAKE_CURRENT_SOURCE_DIR}/shared/noise.hlsli"
         "${CMAKE_CURRENT_SOURCE_DIR}/shared/octahedral.hlsli"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shared/shadow_lookup.hlsli"
         "${CMAKE_CURRENT_SOURCE_DIR}/shared/shadows.hlsli"
         "${CMAKE_CURRENT_SOURCE_DIR}/shared/tonemap.hlsli"
     SHADERS

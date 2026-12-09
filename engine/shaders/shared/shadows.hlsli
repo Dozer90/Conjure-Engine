@@ -13,12 +13,25 @@
 //   atlas tiles (perspective lights of source radius R): penumbra = (dReceiver - dBlocker) * R /
 //     dBlocker with the reverse-Z depths linearised from the tile's near plane and the light's range.
 // Both search and filter radii are clamped to CONJURE_PCSS_MAX_RADIUS_TEXELS.
+//
+// Where a local light is read (the receiver's tile, a point light's cube face, filter taps that cross a face's
+// edge, the half-texel inset inside an atlas tile) is shadow_lookup.hlsli. The includer defines, before including
+// this file,
+//     gpu_shadow_tile shadow_tile_at(uint tileIndex)
+// returning a shadow tile record (forward_pbr.hlsl reads gShadowTiles).
 
 #ifndef CONJURE_SHADOWS_HLSLI
 #define CONJURE_SHADOWS_HLSLI
 
 #include "gpu_types.hlsli"
 #include "noise.hlsli"
+
+// The hook shadow_lookup.hlsli reads tile matrices through.
+float4x4 shadow_tile_clip_from_world(uint tileIndex) {
+    return shadow_tile_at(tileIndex).clipFromWorld;
+}
+
+#include "shadow_lookup.hlsli"
 
 static const float2 CONJURE_POISSON_DISK[16] = {
     float2(-0.94201624, -0.39906216), float2(0.94558609, -0.76890725), float2(-0.09418410, -0.92938870),
@@ -50,20 +63,8 @@ float2 rotate_tap(float2 tap, float angle) {
 // Light-space position (uv in [0, 1], reverse-Z depth) of a receiver pushed toward the light along
 // its normal by normalOffsetTexels texels of texelWorldSize each.
 float3 shadow_project(float4x4 clipFromWorld, float3 worldPosition, float3 worldNormal, float texelWorldSize, float normalOffsetTexels) {
-    float3 offsetPosition = worldPosition + worldNormal * (texelWorldSize * normalOffsetTexels);
-    float4 clip = mul(float4(offsetPosition, 1.0), clipFromWorld);
-    float3 ndc = clip.xyz / max(clip.w, 1e-6);
-    float2 uv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-    return float3(uv, ndc.z);
-}
-
-bool inside_unit_square(float2 uv) {
-    return uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0;
-}
-
-// Distance from a perspective light of a reverse-Z depth (near maps to 1, far to 0).
-float linearise_local_depth(float reverseZ, float nearPlane, float farPlane) {
-    return nearPlane * farPlane / max(reverseZ * (farPlane - nearPlane) + nearPlane, 1e-6);
+    float3 offsetPosition = shadow_offset_position(worldPosition, worldNormal, texelWorldSize, normalOffsetTexels);
+    return shadow_project_position(clipFromWorld, offsetPosition);
 }
 
 // World extent of an orthographic light volume along its depth axis: the z row of the reverse-Z
@@ -128,40 +129,47 @@ float sample_cascade_filtered(
     return sum / 16.0;
 }
 
-// Atlas tiles: tile uv is remapped into the tile rectangle and clamped so a tile never reads its
-// neighbour.
-float2 atlas_uv(float4 rect, float2 tileUv) {
-    float2 size = rect.zw - rect.xy;
-    return rect.xy + clamp(tileUv, 0.0, 1.0) * size;
+// Atlas uv of a tap: in the receiver's tile, or in the tile a point light's tap crossed into.
+float2 local_tap_atlas_uv(shadow_lookup tap, shadow_receiver centre, gpu_shadow_tile centreTile) {
+    if (tap.tile == centre.tile) {
+        return atlas_uv(centreTile.atlasRect, tap.uv, centreTile.params.x);
+    }
+    gpu_shadow_tile tapTile = shadow_tile_at(tap.tile);
+    return atlas_uv(tapTile.atlasRect, tap.uv, tapTile.params.x);
 }
 
 // Local-light tiles (perspective, near plane CONJURE_LOCAL_SHADOW_NEAR_PLANE, far plane = the
-// light's range). tile.params: x texel size in tile uv, y source radius in world units, w world
-// texel size per unit distance from the light.
-float sample_atlas_filtered(
+// light's range) around the receiver 'centre' (local_shadow_receiver), whose record is 'centreTile'.
+// tile.params: x texel size in tile uv, y source radius in world units, w world texel size per unit
+// distance from the light; a point light's six faces share them. A spot's taps stay on its tile
+// (cube false); a point light's taps past a face's edge read the neighbouring face (local_shadow_tap).
+float sample_local_filtered(
   Texture2D<float> atlas,
   SamplerComparisonState comparison,
   SamplerState pointSampler,
-  gpu_shadow_tile tile,
-  float3 lightSpace,
+  bool cube,
+  uint firstTile,
+  float3 lightPosition,
+  shadow_receiver centre,
+  gpu_shadow_tile centreTile,
   float2 pixel,
   float farPlane,
   float pcfRadiusTexels,
   uint filterMode
 ) {
-    float texelSize = tile.params.x;
+    float texelSize = centreTile.params.x;
     float2 tileTexel = float2(texelSize, texelSize);
     if (filterMode == CONJURE_SHADOW_FILTER_HARD) {
-        return shadow_tap(atlas, comparison, atlas_uv(tile.atlasRect, lightSpace.xy), lightSpace.z);
+        return shadow_tap(atlas, comparison, atlas_uv(centreTile.atlasRect, centre.uv, texelSize), centre.depth);
     }
 
     float angle = interleaved_gradient_noise(pixel) * 2.0 * CONJURE_PI;
     float radiusTexels = pcfRadiusTexels;
     if (filterMode == CONJURE_SHADOW_FILTER_PCSS) {
         float nearPlane = CONJURE_LOCAL_SHADOW_NEAR_PLANE;
-        float receiverDistance = linearise_local_depth(lightSpace.z, nearPlane, farPlane);
-        float sourceRadius = tile.params.y;
-        float texelPerDistance = max(tile.params.w, 1e-6);
+        float receiverDistance = linearise_local_depth(centre.depth, nearPlane, farPlane);
+        float sourceRadius = centreTile.params.y;
+        float texelPerDistance = max(centreTile.params.w, 1e-6);
         // The light disc seen from the receiver spans sourceRadius / receiverDistance radians; a
         // texel spans texelPerDistance radians.
         float searchTexels = clamp(sourceRadius / (receiverDistance * texelPerDistance), 1.0, CONJURE_PCSS_MAX_RADIUS_TEXELS);
@@ -170,9 +178,10 @@ float sample_atlas_filtered(
         [unroll]
         for (int search = 0; search < 16; ++search) {
             float2 offset = rotate_tap(CONJURE_POISSON_DISK[search], angle) * searchTexels * tileTexel;
-            float stored = atlas.SampleLevel(pointSampler, atlas_uv(tile.atlasRect, lightSpace.xy + offset), 0.0);
-            if (stored > lightSpace.z + CONJURE_PCSS_BLOCKER_EPSILON) {
-                blockerSum += stored;
+            shadow_lookup searchTap = local_shadow_tap(cube, firstTile, lightPosition, centre, offset);
+            float stored = atlas.SampleLevel(pointSampler, local_tap_atlas_uv(searchTap, centre, centreTile), 0.0);
+            if (stored > searchTap.depth + CONJURE_PCSS_BLOCKER_EPSILON) {
+                blockerSum += local_shadow_blocker_depth(stored, searchTap, centre, nearPlane, farPlane);
                 blockerCount += 1.0;
             }
         }
@@ -189,7 +198,8 @@ float sample_atlas_filtered(
     [unroll]
     for (int tap = 0; tap < 16; ++tap) {
         float2 offset = rotate_tap(CONJURE_POISSON_DISK[tap], angle) * radiusTexels * tileTexel;
-        sum += shadow_tap(atlas, comparison, atlas_uv(tile.atlasRect, lightSpace.xy + offset), lightSpace.z);
+        shadow_lookup filterTap = local_shadow_tap(cube, firstTile, lightPosition, centre, offset);
+        sum += shadow_tap(atlas, comparison, local_tap_atlas_uv(filterTap, centre, centreTile), filterTap.depth);
     }
     return sum / 16.0;
 }

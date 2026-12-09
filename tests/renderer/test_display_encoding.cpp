@@ -26,36 +26,14 @@
     #error "CONJURE_TEST_COLOUR_HLSLI must name engine/shaders/shared/colour.hlsli"
 #endif
 
-// The shader is written with unsuffixed literals, which are doubles in C++: the narrowing to float is the
-// point of the shim, so the conversion warnings are silenced for the include only.
-#if defined(_MSC_VER)
-    #pragma warning(push)
-    #pragma warning(disable : 4244 4305)
-#elif defined(__clang__)
-    #pragma clang diagnostic push
-    #pragma clang diagnostic ignored "-Wconversion"
-    #pragma clang diagnostic ignored "-Wdouble-promotion"
-    #pragma clang diagnostic ignored "-Wimplicit-float-conversion"
-    #pragma clang diagnostic ignored "-Wmissing-prototypes"
-#elif defined(__GNUC__)
-    #pragma GCC diagnostic push
-    #pragma GCC diagnostic ignored "-Wconversion"
-    #pragma GCC diagnostic ignored "-Wdouble-promotion"
-    #pragma GCC diagnostic ignored "-Wfloat-conversion"
-#endif
+CONJURE_HLSL_SOURCE_BEGIN
 
 // A namespace of its own, so these functions can never collide with another shader file the tests compile.
 namespace conjure::testing::hlsl::colour_shader {
 #include CONJURE_TEST_COLOUR_HLSLI
 }
 
-#if defined(_MSC_VER)
-    #pragma warning(pop)
-#elif defined(__clang__)
-    #pragma clang diagnostic pop
-#elif defined(__GNUC__)
-    #pragma GCC diagnostic pop
-#endif
+CONJURE_HLSL_SOURCE_END
 
 using namespace conjure;
 

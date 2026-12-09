@@ -12,11 +12,20 @@ namespace {
         return math::uvec2(std::max<u32>(size.x / 2, 1), std::max<u32>(size.y / 2, 1));
     }
 
-    [[nodiscard]] graph_texture_desc ao_desc(const math::uvec2 &size, const char *name) noexcept {
+    /// <summary>
+    /// A half-resolution AO texture. The GTAO output and the horizontal blur hold the unclamped visibility
+    /// ('format' R16_FLOAT: an unoccluded surface seen at an angle exceeds 1 in some rotations, and clamping
+    /// before the blur's mean would grey it); the vertical blur writes the clamped R8_UNORM term.
+    /// </summary>
+    [[nodiscard]] graph_texture_desc ao_desc(
+      const math::uvec2 &size,
+      rhi::texture_format format,
+      const char *name
+    ) noexcept {
         graph_texture_desc desc = {};
         desc.width = size.x;
         desc.height = size.y;
-        desc.format = rhi::texture_format::R8_UNORM;
+        desc.format = format;
         desc.isUnorderedAccess = true;
         desc.debugName = name;
         return desc;
@@ -51,7 +60,6 @@ namespace {
         desc.addItem(nvrhi::BindingSetItem::Texture_SRV(0, texture0));
         desc.addItem(nvrhi::BindingSetItem::Texture_SRV(1, texture1));
         desc.addItem(nvrhi::BindingSetItem::Texture_UAV(0, output));
-        desc.addItem(nvrhi::BindingSetItem::Sampler(0, shared.pointClampSampler));
         if (depthOutput != nullptr) {
             desc.addItem(nvrhi::BindingSetItem::Texture_UAV(1, depthOutput));
         }
@@ -88,7 +96,7 @@ const char *ssao_gtao_pass::name() const noexcept {
 
 void ssao_gtao_pass::setup(pass_builder &builder) {
     const math::uvec2 half = half_size(mShared.view->targetSize);
-    mShared.graph.aoHalf = builder.create_texture(ao_desc(half, "ao_half"));
+    mShared.graph.aoHalf = builder.create_texture(ao_desc(half, rhi::texture_format::R16_FLOAT, "ao_half"));
     mShared.graph.aoDepthHalf = builder.create_texture(ao_depth_desc(half));
     builder.read(mShared.graph.depth);
     builder.read(mShared.graph.viewNormals);
@@ -126,12 +134,14 @@ const char *ssao_blur_pass::name() const noexcept {
 void ssao_blur_pass::setup(pass_builder &builder) {
     const math::uvec2 half = half_size(mShared.view->targetSize);
     if (mVertical) {
-        mShared.graph.aoBlurred = builder.create_texture(ao_desc(half, "ao_blurred"));
+        mShared.graph.aoBlurred = builder.create_texture(ao_desc(half, rhi::texture_format::R8_UNORM, "ao_blurred"));
         builder.read(mShared.graph.aoBlurredH);
         builder.read(mShared.graph.depth);
         builder.write(mShared.graph.aoBlurred);
     } else {
-        mShared.graph.aoBlurredH = builder.create_texture(ao_desc(half, "ao_blurred_h"));
+        mShared.graph.aoBlurredH = builder.create_texture(
+          ao_desc(half, rhi::texture_format::R16_FLOAT, "ao_blurred_h")
+        );
         builder.read(mShared.graph.aoHalf);
         builder.read(mShared.graph.depth);
         builder.write(mShared.graph.aoBlurredH);

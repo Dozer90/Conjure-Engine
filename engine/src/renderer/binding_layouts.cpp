@@ -131,7 +131,6 @@ core::result<binding_layouts> binding_layouts::create(nvrhi::IDevice &device) {
     ssao.addItem(nvrhi::BindingLayoutItem::Texture_SRV(0));
     ssao.addItem(nvrhi::BindingLayoutItem::Texture_SRV(1));
     ssao.addItem(nvrhi::BindingLayoutItem::Texture_UAV(0));
-    ssao.addItem(nvrhi::BindingLayoutItem::Sampler(0));
     CONJURE_TRY_ASSIGN(layouts.ssao, make_layout(device, ssao, "ssao"));
 
     // The GTAO pass also writes the half-resolution view depth the forward shader's bilateral
