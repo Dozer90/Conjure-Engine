@@ -11,6 +11,7 @@
 #include "conjure/renderer/limits.h"
 #include "conjure/renderer/mesh_asset.h"
 #include "conjure/renderer/renderer_error.h"
+#include "conjure/renderer/texture_asset.h"
 
 #include "conjure/assets/asset_importer.h"
 #include "conjure/assets/asset_loader.h"
@@ -36,8 +37,8 @@
 
 // environment_asset.h (docs/design/02_renderer.md R13, 3.6, R34): cubemap storage, equirect
 // decoding and sampling, the deterministic CPU bake (SH9 + GGX prefilter), the .cenv blob, the
-// importer and the loader. The .hdr files are written in-test (flat RGBE, no binary assets), the JPEG XL
-// equirects through the renderer's encoder.
+// importer and the loader. The .hdr files are written in-test (flat and run-length RGBE, no binary assets), the
+// JPEG XL equirects through the renderer's encoder.
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -50,32 +51,147 @@ namespace ibl = conjure::renderer::detail;
 
 namespace {
 
+    using rgbe_pixel = std::array<u8, 4>;
+
+    // The bias of a Radiance exponent byte plus the mantissa's 8 fraction bits: radiance = mantissa x 2^(e - 136).
+    constexpr int RGBE_EXPONENT_BIAS = 128 + 8;
+
+    // Radiance's float2rgbe. tests/golden/golden_test_support.cpp has the same encoder as rgbe() and a literal-only
+    // run-length writer in sky_hdr(): a fix to one belongs in the other until they share a test-support header.
+
     /// <summary>
-    /// A Radiance .hdr with flat (non run-length) RGBE scanlines; width below 8 keeps stb on the
-    /// flat path. Row 0 is the top (zenith).
+    /// The RGBE bytes of a radiance: the largest channel sets the shared exponent, black is all zero.
     /// </summary>
-    [[nodiscard]] std::vector<std::byte> encode_hdr(u32 width, u32 height, std::span<const math::vec3> rgb) {
-        std::string header = "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n";
-        header += "-Y " + std::to_string(height) + " +X " + std::to_string(width) + "\n";
+    [[nodiscard]] rgbe_pixel to_rgbe(const math::vec3 &pixel) {
+        const f32 largest = std::max(pixel.x, std::max(pixel.y, pixel.z));
+        if (largest < 1.0e-32f) {
+            return {0, 0, 0, 0};
+        }
+        int exponent = 0;
+        static_cast<void>(std::frexp(largest, &exponent));
+        const f32 scale = 256.0f / std::ldexp(1.0f, exponent);
+        return {
+          static_cast<u8>(pixel.x * scale),
+          static_cast<u8>(pixel.y * scale),
+          static_cast<u8>(pixel.z * scale),
+          static_cast<u8>(exponent + 128)
+        };
+    }
+
+    /// <summary>
+    /// The radiance an RGBE pixel stands for, exact in a float.
+    /// </summary>
+    [[nodiscard]] math::vec3 from_rgbe(const rgbe_pixel &pixel) {
+        if (pixel[3] == 0) {
+            return math::vec3(0.0f);
+        }
+        const f32 scale = std::ldexp(1.0f, static_cast<int>(pixel[3]) - RGBE_EXPONENT_BIAS);
+        return math::vec3(
+          static_cast<f32>(pixel[0]) * scale,
+          static_cast<f32>(pixel[1]) * scale,
+          static_cast<f32>(pixel[2]) * scale
+        );
+    }
+
+    /// <summary>
+    /// The RGB floats a decoder must give for these pixels, in order.
+    /// </summary>
+    [[nodiscard]] std::vector<f32> expected_rgb(std::span<const rgbe_pixel> pixels) {
+        std::vector<f32> rgb = {};
+        for (const rgbe_pixel &pixel : pixels) {
+            const math::vec3 radiance = from_rgbe(pixel);
+            rgb.insert(rgb.end(), {radiance.x, radiance.y, radiance.z});
+        }
+        return rgb;
+    }
+
+    [[nodiscard]] std::string radiance_header(u32 width, u32 height) {
+        return "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y " + std::to_string(height) + " +X " + std::to_string(width) +
+          "\n";
+    }
+
+    /// <summary>
+    /// A Radiance file: the header text, then the scanline bytes as given.
+    /// </summary>
+    [[nodiscard]] std::vector<std::byte> radiance_file(std::string_view header, std::span<const u8> scanlines) {
         std::vector<std::byte> bytes = {};
         for (const char character : header) {
             bytes.push_back(static_cast<std::byte>(character));
         }
-        for (const math::vec3 &pixel : rgb) {
-            const f32 largest = std::max(pixel.x, std::max(pixel.y, pixel.z));
-            if (largest < 1.0e-32f) {
-                bytes.insert(bytes.end(), 4, std::byte{0});
-                continue;
-            }
-            int exponent = 0;
-            static_cast<void>(std::frexp(largest, &exponent));
-            const f32 scale = 256.0f / std::ldexp(1.0f, exponent);
-            bytes.push_back(static_cast<std::byte>(static_cast<u8>(pixel.x * scale)));
-            bytes.push_back(static_cast<std::byte>(static_cast<u8>(pixel.y * scale)));
-            bytes.push_back(static_cast<std::byte>(static_cast<u8>(pixel.z * scale)));
-            bytes.push_back(static_cast<std::byte>(static_cast<u8>(exponent + 128)));
+        for (const u8 value : scanlines) {
+            bytes.push_back(static_cast<std::byte>(value));
         }
         return bytes;
+    }
+
+    void append_flat_scanline(std::vector<u8> &out, std::span<const rgbe_pixel> pixels) {
+        for (const rgbe_pixel &pixel : pixels) {
+            out.insert(out.end(), pixel.begin(), pixel.end());
+        }
+    }
+
+    /// <summary>
+    /// One scanline in new-style run-length form: the marker 2, 2 and the width, then each channel as runs of 3 to
+    /// 127 equal bytes and literal chunks of up to 128 other bytes.
+    /// </summary>
+    void append_run_length_scanline(std::vector<u8> &out, std::span<const rgbe_pixel> pixels) {
+        const usize width = pixels.size();
+        out.insert(out.end(), {2, 2, static_cast<u8>(width >> 8u), static_cast<u8>(width & 0xFFu)});
+        for (usize channel = 0; channel < 4; ++channel) {
+            const auto value = [&](usize x) { return pixels[x][channel]; };
+            const auto run_at = [&](usize x) {
+                usize length = 1;
+                while (x + length < width && length < 127 && value(x + length) == value(x)) {
+                    ++length;
+                }
+                return length;
+            };
+            usize x = 0;
+            while (x < width) {
+                const usize run = run_at(x);
+                if (run >= 3) {
+                    out.push_back(static_cast<u8>(128 + run));
+                    out.push_back(value(x));
+                    x += run;
+                    continue;
+                }
+                const usize start = x;
+                while (x < width && x - start < 128 && run_at(x) < 3) {
+                    ++x;
+                }
+                out.push_back(static_cast<u8>(x - start));
+                for (usize index = start; index < x; ++index) {
+                    out.push_back(value(index));
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Pixels whose every row and column differ: mantissas 128 + x and 128 + y, so a row decoded from the wrong
+    /// bytes, or not at all, shows.
+    /// </summary>
+    [[nodiscard]] std::vector<rgbe_pixel> distinct_pixels(u32 width, u32 height) {
+        std::vector<rgbe_pixel> pixels = {};
+        for (u32 y = 0; y < height; ++y) {
+            for (u32 x = 0; x < width; ++x) {
+                pixels.push_back({static_cast<u8>(128 + x), static_cast<u8>(128 + y), 200, 130});
+            }
+        }
+        return pixels;
+    }
+
+    /// <summary>
+    /// A Radiance .hdr with flat (non run-length) RGBE scanlines; width below 8 keeps every reader on the
+    /// flat path. Row 0 is the top (zenith).
+    /// </summary>
+    [[nodiscard]] std::vector<std::byte> encode_hdr(u32 width, u32 height, std::span<const math::vec3> rgb) {
+        std::vector<u8> scanlines = {};
+        for (const math::vec3 &pixel : rgb) {
+            const rgbe_pixel encoded = to_rgbe(pixel);
+            scanlines.insert(scanlines.end(), encoded.begin(), encoded.end());
+        }
+        return radiance_file(radiance_header(width, height), scanlines);
     }
 
     [[nodiscard]] std::vector<std::byte> two_row_hdr() {
@@ -117,6 +233,31 @@ namespace {
         options.prefilteredSize = 8;
         options.sampleCount = 8;
         return options;
+    }
+
+    /// <summary>
+    /// Imports 'bytes' as assets://sky/'name' with small_options() through 'importer'.
+    /// </summary>
+    [[nodiscard]] core::result<assets::import_output> cook_environment(
+      const environment_importer &importer,
+      std::string_view name,
+      std::span<const std::byte> bytes
+    ) {
+        core::vfs::memory_file_system fileSystem = {};
+        assets::sub_asset_table subAssets = {};
+        const core::json::document settings = small_options().to_document();
+        assets::import_context context(
+          fileSystem,
+          std::string("assets://sky/") + std::string(name),
+          std::string("assets/sky/") + std::string(name),
+          bytes,
+          settings.root(),
+          "windows",
+          renderer_support::test_asset_id(15),
+          subAssets,
+          {}
+        );
+        return importer.import(context);
     }
 
     [[nodiscard]] std::vector<std::byte> bytes_of(std::string_view text) {
@@ -418,10 +559,10 @@ TEST_SUITE("renderer/environment_asset") {
 
         CONJURE_CHECK_ERROR(environment_asset::parse_blob({}), renderer_error::INVALID_ASSET);
         std::vector<std::byte> badMagic = blob;
-        badMagic[0] = std::byte{'x'};
+        badMagic.at(0) = std::byte{'x'};
         CONJURE_CHECK_ERROR(environment_asset::parse_blob(badMagic), renderer_error::INVALID_ASSET);
         std::vector<std::byte> badVersion = blob;
-        badVersion[4] = std::byte{2};
+        badVersion.at(4) = std::byte{2};
         CONJURE_CHECK_ERROR(environment_asset::parse_blob(badVersion), renderer_error::INVALID_ASSET);
         for (const usize length : {usize{4}, usize{10}, usize{60}, blob.size() / 2, blob.size() - 1}) {
             CAPTURE(length);
@@ -625,7 +766,8 @@ TEST_SUITE("renderer/environment_asset") {
         CONJURE_REQUIRE_OK(beyondBaked);
         CHECK(std::isfinite(beyondBaked.value().irradiance()[0].x));
         CHECK(beyondBaked.value() == baked.value());
-        CHECK(ENVIRONMENT_IMPORTER_VERSION == 3);       // the sanitised samples change such a source's bake
+        // 3: the sanitised samples change such a source's bake; 4: the engine's own Radiance reader.
+        CHECK(ENVIRONMENT_IMPORTER_VERSION == 4);
     }
 
     TEST_CASE("environment_importer - decodes and bakes the .hdr with the settings, inline or on jobs") {
@@ -728,30 +870,9 @@ TEST_SUITE("renderer/environment_asset") {
         CHECK(fromJxl.value().height == fromHdr.value().height);
         CHECK(fromJxl.value().rgb == fromHdr.value().rgb);
 
-        core::vfs::memory_file_system fileSystem = {};
-        assets::sub_asset_table subAssets = {};
-        const core::json::document settings = small_options().to_document();
-        const auto cook = [&](
-          const environment_importer &which,
-          std::string_view name,
-          std::span<const std::byte> bytes
-        ) {
-            assets::import_context context(
-              fileSystem,
-              std::string("assets://sky/") + std::string(name),
-              std::string("assets/sky/") + std::string(name),
-              bytes,
-              settings.root(),
-              "windows",
-              renderer_support::test_asset_id(15),
-              subAssets,
-              {}
-            );
-            return which.import(context);
-        };
         const environment_importer importer(nullptr);
-        core::result<assets::import_output> cookedHdr = cook(importer, "dawn.hdr", hdr);
-        core::result<assets::import_output> cookedJxl = cook(importer, "dawn.jxl", jxl);
+        core::result<assets::import_output> cookedHdr = cook_environment(importer, "dawn.hdr", hdr);
+        core::result<assets::import_output> cookedJxl = cook_environment(importer, "dawn.jxl", jxl);
         CONJURE_REQUIRE_OK(cookedHdr);
         CONJURE_REQUIRE_OK(cookedJxl);
         REQUIRE(cookedJxl.value().assets.size() == 1);
@@ -764,14 +885,313 @@ TEST_SUITE("renderer/environment_asset") {
         desc.workerCount = environment().jobThreadCount;
         CONJURE_REQUIRE_OK(jobs.start(desc));
         const environment_importer parallelImporter(&jobs);
-        core::result<assets::import_output> parallel = cook(parallelImporter, "dawn.jxl", jxl);
+        core::result<assets::import_output> parallel = cook_environment(parallelImporter, "dawn.jxl", jxl);
         jobs.stop();
         CONJURE_REQUIRE_OK(parallel);
         CHECK(parallel.value().assets[0].payload == cookedHdr.value().assets[0].payload);
 
         // A truncated JPEG XL fails the import.
         const std::span<const std::byte> truncated = std::span<const std::byte>(jxl).first(jxl.size() / 2);
-        CONJURE_CHECK_ERROR(cook(importer, "cut.jxl", truncated), assets::assets_error::IMPORT_FAILED);
+        CONJURE_CHECK_ERROR(cook_environment(importer, "cut.jxl", truncated), assets::assets_error::IMPORT_FAILED);
+    }
+
+    TEST_CASE("regression - code sweep W5-ENV-BAKE-NONDETERMINISM a flat .hdr decodes every row at any width") {
+        // stb_image built by GCC 15 at -O2 decoded only the first row of a flat file, narrow (below 8 pixels) or wide
+        // (flat scanlines at a run-length width); the other rows were whatever memory the allocator handed out.
+        const std::array<std::array<u32, 2>, 6> sizes = {{{1, 5}, {4, 2}, {7, 4}, {8, 3}, {16, 4}, {9, 1}}};
+        for (const std::array<u32, 2> &size : sizes) {
+            CAPTURE(size[0]);
+            CAPTURE(size[1]);
+            const std::vector<rgbe_pixel> pixels = distinct_pixels(size[0], size[1]);
+            std::vector<u8> scanlines = {};
+            append_flat_scanline(scanlines, pixels);
+            core::result<equirect_image> decoded =
+              equirect_image::decode_hdr(radiance_file(radiance_header(size[0], size[1]), scanlines));
+            CONJURE_REQUIRE_OK(decoded);
+            CHECK(decoded.value().width == size[0]);
+            CHECK(decoded.value().height == size[1]);
+            CHECK(decoded.value().rgb == expected_rgb(pixels));
+        }
+    }
+
+    TEST_CASE("regression - code sweep W5-ENV-BAKE-NONDETERMINISM a .hdr cooked twice is its pixels' bake both times") {
+        // Two cooks of one flat .hdr in one process differed once a JPEG XL decode had moved the heap: the rows
+        // stb_image left unwritten held whatever an earlier allocation had left there. The pixels are this case's own,
+        // so no earlier decode can have left them behind; every cook must be the bake of exactly these pixels.
+        constexpr u32 WIDTH = 6;
+        constexpr u32 HEIGHT = 3;
+        std::vector<rgbe_pixel> rgbe = {};
+        for (u32 y = 0; y < HEIGHT; ++y) {
+            for (u32 x = 0; x < WIDTH; ++x) {
+                rgbe.push_back({
+                  static_cast<u8>(150 + 7 * x),
+                  static_cast<u8>(140 + 11 * y),
+                  static_cast<u8>(128 + x + y),
+                  static_cast<u8>(129 + y)
+                });
+            }
+        }
+        std::vector<u8> scanlines = {};
+        append_flat_scanline(scanlines, rgbe);
+        const std::vector<std::byte> hdr = radiance_file(radiance_header(WIDTH, HEIGHT), scanlines);
+        equirect_image pixels = {};
+        pixels.width = WIDTH;
+        pixels.height = HEIGHT;
+        pixels.rgb = expected_rgb(rgbe);
+        core::result<environment_asset> expected = bake_environment(pixels, small_options(), nullptr);
+        CONJURE_REQUIRE_OK(expected);
+        expected.value().set_name("noon");
+        const std::vector<std::byte> expectedBlob = expected.value().write_blob();
+
+        const environment_importer importer(nullptr);
+        core::result<assets::import_output> first = cook_environment(importer, "noon.hdr", hdr);
+        CONJURE_REQUIRE_OK(equirect_image::decode_hdr(two_row_jpeg_xl()));
+        core::result<assets::import_output> second = cook_environment(importer, "noon.hdr", hdr);
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc desc = {};
+        desc.workerCount = environment().jobThreadCount;
+        CONJURE_REQUIRE_OK(jobs.start(desc));
+        const environment_importer parallelImporter(&jobs);
+        core::result<assets::import_output> parallel = cook_environment(parallelImporter, "noon.hdr", hdr);
+        jobs.stop();
+        CONJURE_REQUIRE_OK(first);
+        CONJURE_REQUIRE_OK(second);
+        CONJURE_REQUIRE_OK(parallel);
+        REQUIRE(first.value().assets.size() == 1);
+        REQUIRE(second.value().assets.size() == 1);
+        REQUIRE(parallel.value().assets.size() == 1);
+        CHECK(second.value().assets[0].payload == first.value().assets[0].payload);
+        CHECK(first.value().assets[0].payload == expectedBlob);
+        CHECK(parallel.value().assets[0].payload == expectedBlob);
+    }
+
+    TEST_CASE("equirect_image - decode_hdr reads run-length scanlines and mixes them with flat ones per scanline") {
+        // Row 0 is one value per channel (runs), row 1 all different (literal chunks), row 2 a run then literals.
+        constexpr u32 WIDTH = 16;
+        std::vector<rgbe_pixel> pixels(WIDTH * 3, rgbe_pixel{200, 150, 130, 129});
+        for (u32 x = 0; x < WIDTH; ++x) {
+            pixels[WIDTH + x] = {static_cast<u8>(128 + x), static_cast<u8>(255 - x), static_cast<u8>(140 + x), 131};
+            if (x >= 5) {
+                pixels[2 * WIDTH + x] = {static_cast<u8>(160 + x), 128, static_cast<u8>(200 - x), 127};
+            }
+        }
+        const std::span<const rgbe_pixel> all = pixels;
+        std::vector<u8> runLength = {};
+        std::vector<u8> mixed = {};
+        for (u32 y = 0; y < 3; ++y) {
+            const std::span<const rgbe_pixel> row = all.subspan(y * WIDTH, WIDTH);
+            append_run_length_scanline(runLength, row);
+            if (y == 1) {
+                append_flat_scanline(mixed, row);
+            } else {
+                append_run_length_scanline(mixed, row);
+            }
+        }
+        // The encoder used both chunk kinds: one run for row 0's red channel, one literal chunk for row 1's.
+        REQUIRE(runLength.at(4) == 128 + WIDTH);
+        REQUIRE(runLength.at(16) == WIDTH);
+
+        const std::vector<f32> expected = expected_rgb(pixels);
+        const std::array<std::vector<u8>, 2> files = {runLength, mixed};
+        for (usize file = 0; file < files.size(); ++file) {
+            CAPTURE(file);
+            core::result<equirect_image> decoded =
+              equirect_image::decode_hdr(radiance_file(radiance_header(WIDTH, 3), files[file]));
+            CONJURE_REQUIRE_OK(decoded);
+            CHECK(decoded.value().width == WIDTH);
+            CHECK(decoded.value().height == 3);
+            CHECK(decoded.value().rgb == expected);
+        }
+    }
+
+    TEST_CASE("equirect_image - decode_hdr reads #?RGBE, skips other header lines and ignores bytes after the image") {
+        // Black (exponent 0, whatever the mantissas), the darkest RGBE value (a denormal), a bright one and the
+        // brightest, all exact in a float; decode_hdr then holds the brightest to MAX_ENVIRONMENT_RADIANCE.
+        const std::vector<rgbe_pixel> pixels = {
+          rgbe_pixel{0, 0, 0, 0},
+          rgbe_pixel{1, 2, 3, 1},
+          rgbe_pixel{9, 99, 7, 0},
+          rgbe_pixel{255, 254, 253, 236},
+          rgbe_pixel{255, 255, 255, 255},
+          rgbe_pixel{128, 128, 128, 129},
+        };
+        std::vector<u8> scanlines = {};
+        append_flat_scanline(scanlines, pixels);
+        scanlines.insert(scanlines.end(), {0xDE, 0xAD, 0xBE, 0xEF, 0x0A});
+        const std::string header =
+          "#?RGBE\n# made by hand\nEXPOSURE=2.0\nFORMAT=32-bit_rle_rgbe\nGAMMA=1.0\n\n-Y 2 +X 3\n";
+        core::result<equirect_image> decoded = equirect_image::decode_hdr(radiance_file(header, scanlines));
+        CONJURE_REQUIRE_OK(decoded);
+        std::vector<f32> expected = expected_rgb(pixels);
+        for (f32 &value : expected) {
+            value = std::min(value, MAX_ENVIRONMENT_RADIANCE);
+        }
+        REQUIRE(decoded.value().rgb.size() == 18);
+        CHECK(decoded.value().rgb == expected);
+        CHECK(decoded.value().rgb[3] == std::ldexp(1.0f, -135));
+        CHECK(decoded.value().rgb[6] == 0.0f);
+        CHECK(decoded.value().rgb[9] == std::ldexp(255.0f, 100));
+        CHECK(decoded.value().rgb[12] == MAX_ENVIRONMENT_RADIANCE);
+        CHECK(decoded.value().rgb[15] == 1.0f);
+
+        // The numbers of the resolution line are read as stb_image's strtol reads them: white space and one '+'
+        // before the digits, after the space that ends "-Y " and "+X ". Spaces after the height and any text after
+        // the width are accepted too.
+        const std::array<std::string_view, 4> resolutionLines = {
+          "-Y  2   +X  3 x\n",
+          "-Y \v2 +X \f\r 3\n",
+          "-Y +2 +X +3\n",
+          "-Y \t +2 +X 003\n",
+        };
+        for (const std::string_view resolution : resolutionLines) {
+            CAPTURE(resolution);
+            const std::string spacedHeader = "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n" + std::string(resolution);
+            core::result<equirect_image> spaced = equirect_image::decode_hdr(radiance_file(spacedHeader, scanlines));
+            CONJURE_REQUIRE_OK(spaced);
+            CHECK(spaced.value().width == 3);
+            CHECK(spaced.value().height == 2);
+            CHECK(spaced.value().rgb == decoded.value().rgb);
+        }
+    }
+
+    TEST_CASE("equirect_image - decode_hdr refuses a malformed Radiance header and an image above the size limit") {
+        const std::vector<u8> pixel = {200, 200, 200, 130};
+        // As in stb_image, "-Y " and "+X " end in a space and only spaces may separate the height from "+X ".
+        const std::array<std::string_view, 12> malformed = {
+          "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y\t1 +X 1\n",
+          "#?RADIANCE\n\n-Y 1 +X 1\n",
+          "#?RADIANCE\nFORMAT=32-bit_rle_xyze\n\n-Y 1 +X 1\n",
+          "#?RADIANCE\n\nFORMAT=32-bit_rle_rgbe\n-Y 1 +X 1\n",
+          "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n+Y 1 +X 1\n",
+          "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 -X 1\n",
+          "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1\n",
+          "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y +X 1\n",
+          "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 0 +X 1\n",
+          "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 0\n",
+          "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1\t+X 1\n",
+          "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n",
+        };
+        for (const std::string_view header : malformed) {
+            CAPTURE(header);
+            CONJURE_CHECK_ERROR(
+              equirect_image::decode_hdr(radiance_file(header, pixel)),
+              renderer_error::DECODE_FAILED
+            );
+        }
+        // The size limit is checked on the header alone, before the pixels are read or allocated.
+        const u32 limit = texture_asset::MAX_DIMENSION;
+        const std::array<std::array<u32, 2>, 3> oversized = {{{limit + 1, 1}, {1, limit + 1}, {0xFFFFFFFFu, 2}}};
+        for (const std::array<u32, 2> &size : oversized) {
+            CAPTURE(size[0]);
+            CAPTURE(size[1]);
+            CONJURE_CHECK_ERROR(
+              equirect_image::decode_hdr(radiance_file(radiance_header(size[0], size[1]), pixel)),
+              core::error_code::INVALID_ARGUMENT
+            );
+        }
+        // A number too large for 32 bits is a size above the limit too, not a malformed line.
+        const std::array<std::string_view, 2> overflowing = {
+          "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 99999999999 +X 1\n",
+          "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 18446744073709551617\n",
+        };
+        for (const std::string_view header : overflowing) {
+            CAPTURE(header);
+            CONJURE_CHECK_ERROR(
+              equirect_image::decode_hdr(radiance_file(header, pixel)),
+              core::error_code::INVALID_ARGUMENT
+            );
+        }
+        // At the limit the header is fine, and data far too short for it is refused as truncated.
+        CONJURE_CHECK_ERROR(
+          equirect_image::decode_hdr(radiance_file(radiance_header(limit, limit), pixel)),
+          renderer_error::DECODE_FAILED
+        );
+    }
+
+    TEST_CASE("equirect_image - decode_hdr refuses truncated and corrupt Radiance scanlines") {
+        constexpr u32 WIDTH = 8;
+        const std::vector<rgbe_pixel> pixels = distinct_pixels(WIDTH, 2);
+        std::vector<u8> flat = {};
+        append_flat_scanline(flat, pixels);
+        std::vector<u8> runLength = {};
+        append_run_length_scanline(runLength, std::span<const rgbe_pixel>(pixels).first(WIDTH));
+        append_run_length_scanline(runLength, std::span<const rgbe_pixel>(pixels).last(WIDTH));
+        const std::string header = radiance_header(WIDTH, 2);
+        CONJURE_REQUIRE_OK(equirect_image::decode_hdr(radiance_file(header, flat)));
+        CONJURE_REQUIRE_OK(equirect_image::decode_hdr(radiance_file(header, runLength)));
+
+        // Every proper prefix of the scanline data ends early.
+        for (const std::vector<u8> *scanlines : {&flat, &runLength}) {
+            for (usize length = 0; length < scanlines->size(); ++length) {
+                CAPTURE(scanlines == &flat);
+                CAPTURE(length);
+                CONJURE_CHECK_ERROR(
+                  equirect_image::decode_hdr(radiance_file(header, std::span<const u8>(*scanlines).first(length))),
+                  renderer_error::DECODE_FAILED
+                );
+            }
+        }
+
+        // A marker naming another width, a chunk of 0, a run and a literal chunk longer than the pixels left.
+        const std::array<std::vector<u8>, 4> corrupt = {{
+          {2, 2, 0, WIDTH - 1, 136, 1, 136, 1, 136, 1, 136, 1},
+          {2, 2, 0, WIDTH, 0, 1, 136, 1, 136, 1, 136, 1, 136, 1},
+          {2, 2, 0, WIDTH, 137, 1, 136, 1, 136, 1, 136, 1},
+          {2, 2, 0, WIDTH, 9, 1, 2, 3, 4, 5, 6, 7, 8, 9, 136, 1, 136, 1, 136, 1},
+        }};
+        for (usize index = 0; index < corrupt.size(); ++index) {
+            CAPTURE(index);
+            std::vector<u8> scanlines = corrupt[index];
+            scanlines.insert(scanlines.end(), runLength.begin(), runLength.end());
+            CONJURE_CHECK_ERROR(
+              equirect_image::decode_hdr(radiance_file(header, scanlines)),
+              renderer_error::DECODE_FAILED
+            );
+        }
+    }
+
+    // A texture case beside the reader's cases, since this file holds the Radiance writers; it belongs in
+    // test_texture_asset.cpp once the writers live in a shared test-support header.
+    TEST_CASE("texture_asset - decode reduces a Radiance file the way stb_image reduces HDR, whatever its name") {
+        // texture_asset::decode reaches the reader by the file's signature, whatever its name, and ignores the colour
+        // space as it does for every format but JPEG XL. stb_image's reduction: each channel to the power 1/2.2,
+        // times 255, plus 0.5, clamped; alpha opaque. 0.5 gives 186.58 there.
+        const std::vector<rgbe_pixel> pixels = {
+          rgbe_pixel{128, 64, 0, 129},
+          rgbe_pixel{128, 0, 0, 131},
+          rgbe_pixel{0, 0, 0, 0},
+          rgbe_pixel{128, 128, 128, 129},
+        };
+        std::vector<u8> scanlines = {};
+        append_flat_scanline(scanlines, pixels);
+        const std::vector<std::byte> file = radiance_file(radiance_header(2, 2), scanlines);
+        const std::array<u8, 16> expected = {255, 186, 0, 255, 255, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255};
+        const std::array<texture_colour_space, 2> colourSpaces = {
+          texture_colour_space::SRGB,
+          texture_colour_space::LINEAR,
+        };
+        for (const texture_colour_space colourSpace : colourSpaces) {
+            CAPTURE(static_cast<int>(colourSpace));
+            core::result<texture_asset> decoded = texture_asset::decode(file, colourSpace, false);
+            CONJURE_REQUIRE_OK(decoded);
+            CHECK(decoded.value().width() == 2);
+            CHECK(decoded.value().height() == 2);
+            REQUIRE(decoded.value().mips().size() == 1);
+            const std::vector<std::byte> &mip = decoded.value().mips()[0].pixels;
+            REQUIRE(mip.size() == expected.size());
+            for (usize index = 0; index < expected.size(); ++index) {
+                CAPTURE(index);
+                CHECK(static_cast<u8>(mip[index]) == expected[index]);
+            }
+        }
+        // Its failures are the reader's, named for decode_rgba8, the decoder behind texture_asset::decode.
+        const core::result<texture_asset> truncated = texture_asset::decode(
+          std::span<const std::byte>(file).first(file.size() - 1),
+          texture_colour_space::SRGB,
+          false
+        );
+        CONJURE_CHECK_ERROR(truncated, renderer_error::DECODE_FAILED);
+        CHECK(truncated.get_error().message().starts_with("decode_rgba8: Radiance .hdr:"));
     }
 
     TEST_CASE("environment_loader - loads a blob and falls back to the uniform grey environment") {

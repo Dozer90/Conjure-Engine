@@ -34,8 +34,10 @@ namespace conjure::renderer {
     inline constexpr std::string_view ENVIRONMENT_ASSET_TYPE_NAME = "conjure.renderer.environment";
     inline constexpr std::string_view ENVIRONMENT_IMPORTER_ID = "conjure.renderer.environment";
     // 2: the cubemaps clamped to the half range. 3: the samples made finite and non-negative before the bake (NaN
-    // and negative as 0, above MAX_ENVIRONMENT_RADIANCE as that), which changes the bake of such a source.
-    inline constexpr u32 ENVIRONMENT_IMPORTER_VERSION = 3;
+    // and negative as 0, above MAX_ENVIRONMENT_RADIANCE as that), which changes the bake of such a source. 4: a
+    // Radiance file read by the engine's own reader; stb_image built by GCC 15 at -O2 and above lost every row of an
+    // uncompressed file after the first, so bakes cached by such a build are redone.
+    inline constexpr u32 ENVIRONMENT_IMPORTER_VERSION = 4;
     inline constexpr u32 ENVIRONMENT_BLOB_VERSION = 1;
     inline constexpr std::array<std::string_view, 1> ENVIRONMENT_EXTENSIONS = {".hdr"};
 
@@ -106,7 +108,7 @@ namespace conjure::renderer {
         std::vector<f32> rgb = {};                      // 3 floats per pixel, rows top to bottom
 
         /// <summary>
-        /// Decodes a Radiance .hdr file (stb_image) or a JPEG XL file (libjxl), recognised by its signature.
+        /// Decodes a Radiance .hdr file (the engine's reader) or a JPEG XL file (libjxl), recognised by its signature.
         /// A JPEG XL file of any sample type, float included, is converted from its colour encoding (Display P3,
         /// an ICC profile, ...) to linear light with sRGB primaries, keeping values above 1, its premultiplied
         /// alpha divided out, and its first frame is used; 'jobs' (optional) decodes it on the workers. PQ and
