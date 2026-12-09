@@ -175,7 +175,8 @@ cmake/ConjureShaders.cmake         conjure_add_shaders(); cmake/ConjureShaderInd
 - **Shader build.** `conjure_add_shaders(TARGET OUTPUT_DIR [SOURCE_DIR] [INCLUDE_DIRS] [DEPENDENCIES] SHADERS ...)`
   expands each `source;entry;stage;defines` entry into its permutations and runs `dxc` (DXIL, `-T xx_6_5 -HV 2018 -Zpr -WX`,
   `-Zi -Qembed_debug` outside Distribution, `-O3` in it) and `glslang` (SPIR-V, `vulkan1.2`, the NVRHI
-  binding shifts t:0 s:128 b:256 u:384, SSBO 0; `-g` in Debug, `-Os` otherwise) or `dxc -spirv` when
+  binding shifts t:0 s:128 b:256 u:384, SSBO 0; `-g` in Debug and no optimisation flag in any configuration,
+  because the fetched glslang is built without its optimizer) or `dxc -spirv` when
   `CONJURE_SPIRV_COMPILER=dxc`. Depfiles drive include tracking under Ninja and Makefile generators
   (glslang's `--depfile` compiles and writes deps in one run; dxc 1.8 treats `-MF` as a dependency-only
   mode, so the DXIL step runs dxc twice); other generators (the `windows-vs` preset) rebuild on the

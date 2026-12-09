@@ -21,8 +21,10 @@
 #   SPIR-V (CONJURE_RHI_VULKAN) glslang -D -S <vert|frag|comp> -e <entry> -V --target-env vulkan1.2 --hlsl-iomap
 #                               --auto-map-locations with NVRHI's default binding shifts (t:0 s:128 b:256 u:384,
 #                               SSBO 0) -DCONJURE_VULKAN=1 -D<defines> -I<dirs> --depfile <out>.d -o <out>.spv
-#                               (-g in Debug, -Os otherwise); or dxc -spirv with the equivalent -fvk-*-shift
-#                               options when CONJURE_SPIRV_COMPILER=dxc
+#                               (-g in Debug); or dxc -spirv with the equivalent -fvk-*-shift options when
+#                               CONJURE_SPIRV_COMPILER=dxc. glslang gets no optimisation flag in any configuration:
+#                               the fetched glslang is built without its optimizer, so -Os would fail, and the
+#                               driver optimises SPIR-V when it builds pipelines anyway
 #
 # The function writes <OUTPUT_DIR>/index.json at build time (so sourceHash follows the sources)
 # with one entry { name, entry, stage, defines, dxil, spirv, sourceHash } per permutation; blob
@@ -232,7 +234,7 @@ function(conjure_add_shaders)
         "$<$<NOT:$<CONFIG:Distribution>>:-Zi>"
         "$<$<NOT:$<CONFIG:Distribution>>:-Qembed_debug>"
     )
-    set(glslangConfigFlags "$<IF:$<CONFIG:Debug>,-g,-Os>")
+    set(glslangConfigFlags "$<$<CONFIG:Debug>:-g>")
 
     file(MAKE_DIRECTORY "${ARG_OUTPUT_DIR}")
     file(RELATIVE_PATH outputRelative "${PROJECT_BINARY_DIR}" "${ARG_OUTPUT_DIR}")
