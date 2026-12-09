@@ -246,8 +246,11 @@ windowed editor whose `--project` cannot be opened starts on the start screen in
 `falls_back_to_start_screen`), 3 bad arguments (a bad editor flag, an
 option neither the editor nor the engine knows, which `make_engine_desc` refuses as `BAD_ARGUMENTS` before the
 merge loads the project, a flag that makes the merged configuration `INVALID_CONFIG` while the project alone
-validates, or an `--exec` file that is missing or does not parse), 4 a lost graphics device; a response stream that fails mid-run (`--out` on a full disk) also ends
-`--exec` with 2. When `editor_options::stdout_carries_protocol()` (`--ai-stdio`, `--exec`
+validates, or an `--exec` file that is missing or does not parse), 4 a lost graphics device (only from the frame
+loop of `run()`, in a window or a headless server, which reads the engine's own quit through
+`engine::application::is_quit_requested()`; `--exec` and `--export` exit with what their requests reported, since
+the runner's quit check reads only the editor's own quit); a response stream that fails mid-run (`--out` on a full
+disk) also ends `--exec` with 2. When `editor_options::stdout_carries_protocol()` (`--ai-stdio`, `--exec`
 without `--out`, `--export`), main replaces the console log sink with one that writes every line to standard
 error, so standard output holds protocol lines only. `--export <dir>` sends `project.export {directory}`, plus
 `distributionDirectory` when `--distribution <dir>` names the folder `conjure_runtime`, `conjure_shared`,

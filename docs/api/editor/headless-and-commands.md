@@ -116,7 +116,8 @@ while such a restart is pending; `make_engine_desc(options, projectPath)` shows 
 configuration. A headless `--ai-stdio` session without a TCP server ends `run()` with 0 once standard input
 ends. A session that loops frames returns the engine's own exit code when the engine quits by itself:
 `engine::exit_code::DEVICE_LOST` (4) after the graphics device was lost, which needs a real device (a window, or
-`--offscreen` with `--software-adapter`).
+`--offscreen` with `--software-adapter`). `--exec` and `--export` never return it: they return what their requests
+reported.
 
 ```cpp
 editor::editor_options options = {};
@@ -528,7 +529,12 @@ roots, so a root's name alone is a one-segment path. A segment that matches seve
 generates and indexes a guid where missing; `path_of` and `to_json` go the other way. A guid a request pins
 (`entity.create`'s `guid`, `entity.create_many`'s and `prefab.instantiate`'s `guids`) is the one the entity keeps;
 for a prefab instance the pinned root guid also decides the guids of its other entities
-([Prefabs](ai-protocol.md#prefabs)).
+([Prefabs](ai-protocol.md#prefabs)). A value that holds entity ids can name the entities by guid instead:
+`script.attach`, `component.set` and `component.add` take `entityRefs`, an array of `{pointer, guid}` whose pointers
+are relative to the value they write (`fields` for `script.attach`, `value` for the other two), and look the guids up
+each time they run, so a redo lands on the entities that exist then. `script.attach` also marks the fields it names
+as entity references, which each saved script entry lists under `"entityFields"`
+([Attaching scripts](ai-protocol.md#attaching-scripts)).
 
 `reflection_path::parse("transform.position.x")` splits a component (an alias, a unique registered-name suffix or
 the full name) from field segments and array indices; `resolve(typeInfo)` yields a `field_ref` (offset, field,

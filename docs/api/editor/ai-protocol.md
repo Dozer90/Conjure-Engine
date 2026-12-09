@@ -41,6 +41,7 @@ Usage and complete examples are described in the reference sections below.
 | Discover commands, components, assets | `editor.schema`, `reflection.components`, `reflection.type`, `reflection.asset_types`, `editor.state` |
 | Address an entity | by guid string or by hierarchy path `"Board/Cell_3"`, matched by name from the scene roots: a root's name alone is a one-segment path. A segment that matches several siblings answers `INVALID_ARGS` with their guids in `details.candidates` |
 | Address a field | `transform.position.x`, `script.scripts[0].fields.mine`, `camera.cameraData.projection` |
+| Attach a script whose fields point at other entities | `script.attach {entity, className, fields, entityRefs}`, naming each entity by guid (see [Attaching scripts](#attaching-scripts)) |
 | Connect from a C++ test without sockets | `loopback_transport` added through `protocol_server::add_transport`, `loopback_client` on the other end |
 | Keep an agent or CI run away from the user's own settings | `--user-config <dir>`: the folder of `editor_settings.json` (the theme, the recent projects, the UI scale, code ligatures) and of the user themes, in place of `%APPDATA%/Conjure` on Windows, `$XDG_CONFIG_HOME/conjure` (`~/.config/conjure`) on Linux or `~/Library/Application Support/Conjure` on macOS |
 | Keep a value tuned while the game plays | `play.persist {entity, component?, path?}` while playing or paused; `play.stop` writes it back as one undo entry (see [Keeping values from play](#keeping-values-from-play)) |
@@ -243,12 +244,12 @@ It answers `{guids, prefab, revision}`: the root guid of each instance and the p
 root guids: one uuid per instance, none in use and none listed twice (`INVALID_ARGS` otherwise).
 
 A pinned root also fixes the guids of the rest of its instance, nested instances included. Each other entity gets a
-guid derived from three things: the root guid, the prefab entry it was made from (the guid its `prefab_link` names)
-and its place among the entities made from that entry. So a command file that pins its roots gives the same guids
-throughout every instance, run after run, and destroying an instance and instantiating it again with the same root
-guid gives the same guids. When a derived guid is already taken (an entity kept it after leaving an earlier
-instance), the next guid of a fixed chain is used instead, so the request does not fail on it. Without `guids`
-every guid is fresh.
+guid (a version-8 uuid) derived from three things: the root guid, the prefab entry it was made from (the guid its
+`prefab_link` names) and its place among the entities made from that entry. So a command file that pins its roots
+gives the same guids throughout every instance, run after run, and destroying an instance and instantiating it
+again with the same root guid gives the same guids. When a derived guid is already taken (an entity kept it after
+leaving an earlier instance), the next guid of a fixed chain is used instead, so the request does not fail on it.
+Without `guids` every guid is fresh and random.
 
 `prefab.revert {entity}` (`mutates`, `requires_project`, `requires_scene`, `async`, `sync_in_batch`) replaces a
 prefab instance (any entity of it names it) with a fresh one from its asset at the same place, keeping the root's
@@ -258,6 +259,30 @@ answers `{guid, entities, overrides, revision}`, `overrides` counting what it dr
 back as it was. It answers once the prefab is loaded (at once when it is resident or inside `editor.batch`) and
 reverts the instance as it is then, with `STALE_STATE` when the scene or the play state changed or the entity left
 the instance.
+
+### Attaching scripts
+
+`script.attach {entity, className, fields?, entityRefs?}` attaches a script class to an entity, with optional
+starting values for its fields, and answers `{guid, className, entryIndex, scripts}`. Undo puts the entity's
+scripts back as they were.
+
+A field that holds another entity stores that entity's id, a number that differs from run to run. Name the entity
+by guid instead, with `entityRefs`: an array of `{pointer, guid}`.
+
+- `pointer` is `/<field>`, or `/<field>/<index>` for one element of an array field. It is relative to `fields` and
+  must name a value `fields` already holds (any placeholder, such as `0`).
+- `guid` is the entity's guid, or `null` for no entity.
+- When a pointer names an element of an array field, every element of that array needs an entry of its own.
+
+The command looks the guids up each time it runs, so a redo lands on the entities that exist then. The fields it
+names are saved and loaded as entity references, even while the script class is not loaded: each saved script
+entry lists them under `"entityFields"`. A pointer that names nothing in `fields`, an element of a field that is
+not an array, an element left out or a malformed guid answers `INVALID_ARGS`, and a guid no entity carries
+answers `ENTITY_NOT_FOUND`. Nothing is attached then.
+
+```
+-> {"id":31,"cmd":"script.attach","args":{"entity":"FieldZoo","className":"Game.FieldZoo","fields":{"Link":0,"Links":[0,0]},"entityRefs":[{"pointer":"/Link","guid":"5b0f7a52-3c1e-4d7a-9f20-6a8e1c2d3b4f"},{"pointer":"/Links/0","guid":"5b0f7a52-3c1e-4d7a-9f20-6a8e1c2d3b4f"},{"pointer":"/Links/1","guid":null}]}}
+```
 
 ### Play mode
 
@@ -474,9 +499,9 @@ starts on the start screen, which says why
 ([The startup order](headless-and-commands.md#the-startup-order)); 3 bad
 arguments (an option neither the editor nor the engine knows, a bad flag value, a flag that makes
 the configuration invalid) or a command file that is missing or does not parse, 4 the graphics device was lost (only
-on a real device that runs frames: a window, or a headless session started with `--offscreen` and
-`--software-adapter`; an `--exec` run that loses the device while a request steps frames stops there and reports
-4, because a non-zero quit code wins over the request count).
+in a session that loops frames on a real device: a window, or a headless server started with `--offscreen` and
+`--software-adapter`). `--exec` and `--export` never return 4: they exit with what their requests reported, even
+when the device is lost while a request steps frames.
 `exec_summary { executed, succeeded, failed, firstFailedIndex, exitCode }` summarises (`record(ok, index)` counts
 one answer, the runner and `editor.exec_file` both use it);
 `parse_command_file(text)` and `run_requests(application, requests, out, keepGoing)` are the in-process halves

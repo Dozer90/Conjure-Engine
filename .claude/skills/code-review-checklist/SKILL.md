@@ -86,6 +86,8 @@ touching. Every item must hold. Fix, do not waive.
       `conjure_editor_tests --conjure-update-golden`, then the editor-ai-control skill's generated regions and
       `commands.md` with `python tools/generate_agent_skills.py` (CTest `agents.skills_up_to_date`), in the same
       commit as the dump, and the handbook header pages with `python tools/docs.py regenerate`.
+- [ ] After editing `AGENTS.md` or a skill under `.claude/skills/`, `python -I tools/generate_agent_skills.py --check`
+      passes (CTest `agents.skills_up_to_date`): the paths, sections, D rows, presets and CI jobs they cite exist.
 - [ ] Commit subject `module: imperative summary`; body explains why when non-obvious.
 
 ## Cross-wave gates

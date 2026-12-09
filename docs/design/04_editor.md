@@ -505,9 +505,13 @@ malformed file ends the process with exit code 3 after the arguments and the pro
 window, a device or the asset scan exists. For each request: dispatch, pump `engine::application::run_frame()`
 until the response exists (async), write the response as one NDJSON line to `--out` or stdout; events
 are written to the same stream (they carry `event`, not `id`). Stop at the first `ok:false` unless
-`--keep-going`. Exit codes: 0 all ok, 1 a command failed, 2 startup/project failure, 3 bad arguments, 4 the
-graphics device was lost while a request stepped frames on a real device (`--offscreen --software-adapter`; a
-non-zero quit code wins over the request count).
+`--keep-going`. Exit codes: 0 all ok, 1 a command failed, 2 startup/project failure, 3 bad arguments. A run
+never exits with 4 (`DEVICE_LOST`), even when the device is lost while a request steps frames on a real device
+(`--offscreen --software-adapter`): the run exits with what its requests reported. The non-zero quit code that
+wins over the request count is the editor's own (`editor.quit`'s `exitCode`, or a failed project restart, read
+through `editor_application::is_quit_requested()` and `exit_code()`), never the engine's. Only the frame loop of
+a window or of a headless server reads the engine's quit (`engine::application::is_quit_requested()`), so only
+those sessions return 4 (`editor/src/main.cpp`).
 
 When the engine could not load the project's startup scene (the file is gone, does not import or does not load),
 the editor starts over an empty world as in every other mode, and the runner writes `warning {code:
@@ -1626,7 +1630,7 @@ other command. Required args in **bold**. Every mutating result includes `revisi
 | `script.read` / `script.write` / `script.list` | P (write M P D) | `{path}` / `{path, source}` (inside `<project>/scripts/`) -> `{path, bytes, created}` / -> `{scripts:[{className, path, fields}]}` (`script.write` writes a missing `Game.csproj` and replaces the script as `script.create` does: in one step, the new `Game.csproj` removed again when the script write fails) |
 | `script.compile` | P A | `{}` -> `{succeeded, diagnostics:[{file, line, column, severity, code, message}], durationMs}` (`scripting::managed_build_runner`; `ConjureManagedDir` is `application::managed_directory()`, the absolute SDK directory the script host uses) |
 | `script.reload` / `script.gc` | P / P | `{assembly?}` (`hot_reload_controller::request(immediate = true)`, applied before the next frame's first script phase; a relative `assembly` is relative to the project root, D24) / `{}` -> `{zombies}` (`collect_garbage`); names per R15 |
-| `script.attach` | M S | `{entity, className, fields?}` (sugar for `component.add script`) |
+| `script.attach` | M S | `{entity, className, fields?, entityRefs?}` -> `{guid, className, entryIndex, scripts}` (sugar for `component.add script`; `entityRefs` `[{pointer, guid\|null}]`: each pointer, relative to `fields` as `component.set`'s, is `/<field>` or `/<field>/<index>` (a decimal index without leading zeros; JSON pointer escapes undone in the field name) and must name a value `fields` holds; it is replaced by the packed id of the entity carrying the guid when the command runs, the null entity for a null guid, and the top-level field it names joins the entry's marked entity fields, which every saved script entry carries as `"entityFields"`, so the scene writer and reader treat those numbers as entity references even while the class's metadata is not loaded (the null script host). Every element of an array field a pointer marks needs an entry of its own, so no number is taken for an entity id unasked. `INVALID_ARGS` for another pointer, a pointer `fields` does not hold, an element of a field that is not an array, an element left unnamed and a guid string that is malformed or all zeros; `ENTITY_NOT_FOUND` for a guid no entity carries; nothing is attached then. The guids are resolved on every run, so the redo, which replays the request, lands on the entities that exist then, as `component.set`'s do) |
 | `play.start` / `play.stop` / `play.pause` / `play.resume` | | -> `{state, frame, simulationFrame, simulationTime, fixedStepIndex}` (the play session's clocks, 3.7); `play.stop` adds `fileChanges`, the `ON_DISK` commands of the ended session, now one undo entry (D21), and `{applied, skipped:[{entity, component, path, reason, message}], undoLabel}` for the pins (3.13) |
 | `play.step` | A | `{fixedSteps?}` -> same as `play.state` |
 | `play.state` | | -> `{state, frame, simulationFrame, simulationTime, fixedStepIndex}` (the play session's clocks, 3.7) |
@@ -1882,7 +1886,9 @@ libraries; `tools/check_distribution_symbols.py` fails CI if the Distribution `c
   the same on each run` (six literal version-8 guids of a nested instance, the same after destroy and instantiate,
   other guids for another root, and a derived guid in use moving only that member along its chain).
 - `test_commands_script.cpp`: `create_from_template_writes_file`, `write_outside_scripts_rejected`,
-  `compile_failed_payload_shape` (fake host), `attach_is_component_add`.
+  `compile_failed_payload_shape` (fake host), `attach_is_component_add`, and as built the two `script.attach`
+  `entityRefs` cases (the marked fields survive a save and an open under the null host and a redo resolves the
+  guid again; refused pointers, an unnamed element and a bad or unknown guid attach nothing).
 - `test_play_controller.cpp`: `file_edits_during_play_one_undo_entry_at_stop` (D21),
   `start_snapshots_and_freezes`, `edits_during_play_discarded_with_warning`,
   `stop_restores_10k_entities_exactly`, `selection_remapped_by_guid`, `step_runs_exactly_n_fixed_updates`,

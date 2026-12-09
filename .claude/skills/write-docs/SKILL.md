@@ -31,6 +31,12 @@ Targets must exist, remain within the documentation, and lead directly to a cano
 Retain old section anchors in the destination content. Redirects stay out of navigation and search; regeneration
 must preserve their metadata and fallback links. Update authored links to canonical locations.
 
+AGENTS.md and the code-lane skills cite design-note, `docs/ARCHITECTURE.md` and `docs/CONVENTIONS.md` sections,
+D rows, repository paths, presets, and CI jobs; CTest `agents.skills_up_to_date` checks every citation (the reference
+rules of `tools/generate_agent_skills.py`). Renumbering a cited section, removing a D row, moving a cited file,
+turning a cited page into a redirect stub, or renaming a preset or CI job turns it red, so run
+`python -I tools/generate_agent_skills.py --check` before every docs push and make the citing text follow.
+
 - Links are relative and every target must exist (`mkdocs build --strict` and `check_docs.py` both fail otherwise).
 - The wiki never links into `docs/design/`, `AGENTS.md` or `engine/`; it links to the handbook page instead.
 - Every public header a wiki page covers is named by include path in a code span, e.g. `conjure/core/result.h`.

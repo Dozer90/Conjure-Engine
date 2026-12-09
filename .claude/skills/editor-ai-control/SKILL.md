@@ -39,7 +39,7 @@ build/<preset>/bin/conjure_editor --project <dir> --trust-project --headless --e
 | `--ai-stdio` | requests on stdin, responses and events on stdout, logs on stderr (not with `--exec`) |
 | `--ai-token <t>` | use `<t>` instead of the generated full-control token; stdio clients must then present a token too. Visible in the process list: only where no other user shares the machine. An empty value is refused |
 | `--ai-inspect-token <t>` | use `<t>` instead of the generated inspect-only token (section 1.1); stdio clients must then present a token too. Must differ from `--ai-token` |
-| `--exec <file>` | run a JSON array or NDJSON of requests, then exit: 0 all ok, 1 a request failed, 2 the project or engine failed to start (also: the project is not trusted, section 1.2), 3 bad arguments or a file that is missing or does not parse (checked before the engine starts, so it fails at once), 4 the graphics device was lost |
+| `--exec <file>` | run a JSON array or NDJSON of requests, then exit: 0 all ok, 1 a request failed, 2 the project or engine failed to start (also: the project is not trusted, section 1.2), 3 bad arguments or a file that is missing or does not parse (checked before the engine starts, so it fails at once). Never 4: a run that loses the graphics device exits with what its requests reported |
 | `--out <file>` | write the `--exec` responses and events to a file (default stdout); needs `--exec` |
 | `--keep-going` | continue `--exec` after a failed request |
 | `--timeout-seconds <s>` | asynchronous replies time out after `s` seconds (default 120) |
@@ -238,7 +238,8 @@ mode below), `read_only` (the command changes nothing, so an inspect-only sessio
   (`before`); a running script's `started` and `created` flags are left out of both. Events
   `persist.changed {entries}` and `persist.applied {applied, skipped, undoLabel}`.
 - **Determinism for files**: pass `guid` / `guids` / `uuid` to `entity.create`, `entity.create_many`,
-  `prefab.instantiate` and `prefab.create` so a command file replays identically.
+  `prefab.instantiate` and `prefab.create` so a command file replays identically. A pinned `prefab.instantiate`
+  root guid also fixes every member guid, nested instances included.
 - **Screenshots**: `view.screenshot {"path":"shots/a.png","width":1280,"height":720,"camera":"game"}` writes a
   PNG (the default, which golden images and review tools read). A path ending in `.jxl`, or `"format":"jxl"` with a
   path whose extension names no format, writes a lossless JPEG XL instead: the same pixels, usually a third to a
@@ -289,7 +290,8 @@ mode below), `read_only` (the command changes nothing, so an inspect-only sessio
   `asset.reimport` to use another registered one, such as `"conjure.physics.collision_mesh_importer"` for
   collision geometry kept in its own glTF file; the settings then become that importer's defaults.
 - **Scripts** live in `<project>/scripts/`; `script.create` writes a template and `Game.csproj`,
-  `script.attach` adds the class to an entity (fields in `script.scripts[i].fields`), `script.compile`
+  `script.attach` adds the class to an entity (fields in `script.scripts[i].fields`; its `entityRefs`
+  `[{pointer, guid}]` set entity fields by guid, one entry per element of an array field), `script.compile`
   runs `dotnet build` (`NOT_AVAILABLE` without a .NET SDK, `COMPILE_FAILED` with diagnostics).
 - Never name entities, assets or scripts after copyrighted games or characters; the sample game is
   the original Grid Sweeper of `docs/design/17_demo_games.md`.
