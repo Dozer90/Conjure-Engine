@@ -121,6 +121,7 @@ system the scheduler runs.
 | `unload(sceneId)` | fires `on_before_unload(id, roots)` with the roots still alive, destroys them in reverse order, drops the handles and runs `asset_manager::collect()` |
 | `unload_all()` | every scene in reverse load order, then the remaining authored entities; when any entity is left, `on_before_unload` fires once more with `SCENE_ID_AUTHORED` and the remaining roots before they are cleared; a scene a handler loads meanwhile is cleared and unloaded with the rest |
 | `is_loaded(id)`, `find_loaded(assetId)`, `loaded_scenes()`, `info(id)`, `is_load_pending(assetId)` | queries; `loaded_scene_info` lists the current roots on every call |
+| `unload_leaves_nothing_alive(id, roots, unloading)` | for an `on_before_unload` handler: clears `unloading`, fills it with the subtrees of `roots` and returns true when they are every entity of the world; always true for `SCENE_ID_AUTHORED`, the last pass of `unload_all` |
 
 `load_mode::REPLACE` first checks that the new file would load (so a bad file leaves the current content in
 place), unloads everything, and takes the file's name and settings; `ADDITIVE` keeps what is there and regenerates
@@ -130,7 +131,9 @@ colliding guids with one WARN. Ids retired by an unload or a REPLACE are never r
 > [!WARNING]
 > `on_before_unload` is where modules that own per-entity state outside the ECS (scripting's managed instances)
 > clean up. Subscribe before the first load; the event fires on the main thread inside `unload` and `unload_all`
-> (a REPLACE load runs `unload_all`).
+> (a REPLACE load runs `unload_all`). Clean up only the unloading subtrees unless `unload_leaves_nothing_alive`
+> says nothing survives: the scripts of entities outside them, other scenes' and those spawned at run time, keep
+> running.
 
 ## Prefabs
 
@@ -302,6 +305,7 @@ bool unchanged_since_play(
 | `result<scene_id> scene_manager::load(const asset_id &, load_mode = REPLACE)`, `load_file(vfs::file_system &, string_view, load_mode = REPLACE)` | synchronous loads |
 | `load_request_id scene_manager::request_load(const asset_id &, load_mode = ADDITIVE)`, `void request_unload(scene_id)`, `void apply_pending_loads()` | deferred |
 | `result<void> scene_manager::unload(scene_id)`, `void unload_all()` | unloads |
+| `bool scene_manager::unload_leaves_nothing_alive(scene_id, span<const entity> roots, vector<entity> &unloading) const` | whether an unload leaves no entity alive |
 | `core::event<scene_id, span<const entity>> &on_before_unload()`, `event<scene_id> &on_loaded()`, `event<load_request_id, const error &> &on_load_failed()` | events |
 | `result<prefab_document> prefab::build_document(const scene &, entity root, string_view name)` | capture |
 | `result<entity> prefab::instantiate(scene &, const prefab_asset &, const instantiate_options & = {})` | one instance |

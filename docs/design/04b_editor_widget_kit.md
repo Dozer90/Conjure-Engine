@@ -2037,8 +2037,9 @@ out as a data gap.
     a frustum and is not drawn;
   - a frame the projection turns is labelled above the corner of the rectangle around it, a long name cut with an
     ellipsis; a camera whose planes or height make no box (far at or before near) draws no frame;
-  - the selection outline takes the bounds a click picks with (the picker's: no engine system writes `local_bounds`),
-    at most 256 outlined and 1024 selected entities looked at a frame;
+  - the selection outline takes the bounds a click picks with (`pick_bounds`: `scene::world_bounds` of the
+    `local_bounds` that `engine.render_bounds` writes from the mesh asset, else the mesh's or sprite quad's own
+    bounds, else a fixed box), at most 256 outlined and 1024 selected entities looked at a frame;
   - the overlays claim the picture in order (play banner, disc, stats, cursor); one that does not fit or meets an
     earlier one is left out that frame, so the panel never scrolls and the wheel stays the camera's;
   - the corner status line (mode, play state, camera, tool) gave way to the mockup's chips: the mode is the 2D button,

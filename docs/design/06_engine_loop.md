@@ -62,9 +62,10 @@ document owns the list; R1). Each module that depends on `ecs` (scene, physics, 
 `register_systems(ecs::scheduler &, ...)` declaring phase, `system_flags`, read/write sets and ordering labels for
 its own systems, because the module author knows its component access best; for the `ecs`-free modules
 (renderer, audio) the engine's subsystem adapter registers their component types and owns their systems
-(`engine.render_sync`, `engine.render_extract`, `engine.audio_sync`, `engine.audio_finish_one_shots`; R7). The
-engine calls each registration in a fixed order from `application.cpp` and calls `scheduler::finalise()` once
-(and again after a module load). Structural changes are flushed at every phase boundary.
+(`engine.render_bounds`, `engine.render_sync`, `engine.render_extract`, `engine.audio_sync`,
+`engine.audio_finish_one_shots`; R7). The engine calls each registration in a fixed order from `application.cpp`
+and calls `scheduler::finalise()` once (and again after a module load). Structural changes are flushed at every
+phase boundary.
 
 ### D5. The ECS world is mutated only on the main thread outside parallel systems.
 
@@ -241,7 +242,7 @@ no distribution directory) copies no notices and warns about none, since it plac
 A game maker who assembles the folder by hand has to copy the file too.
 
 Held by: `tests/engine/test_export.cpp` (the copy byte for byte, the warning, the failure on a folder in the
-output), `tests/runtime/test_runtime_boot.cpp` and `tests/integration/test_export_roundtrip.cpp` (the file next to
+output), `tests/runtime/test_runtime_boot.cpp` and `tests/downloaded/test_export_roundtrip.cpp` (the file next to
 the built runtime names what the build links and travels with a real export), and the CTest entries `notices.*`
 registered by `conjure_add_third_party_notices_tests()`: configure probes for what a tree with and without the
 editor writes and for everything the module refuses (`cmake/ConjureNoticesProbe.cmake`), a probe that
@@ -687,7 +688,8 @@ step_frame():
   8  run_phase(TRANSFORM)                         always: scene.apply_hierarchy_changes (EXCLUSIVE repair of raw
                                                   parent edits, 13_scene.md 3.7, R46) then scene.propagate_transforms:
                                                   world_transform + render_world_transform
-  9  run_phase(SYNC)                              always: audio/renderer component mirrors
+  9  run_phase(SYNC)                              always: audio/renderer component mirrors, engine.render_bounds
+                                                  (local_bounds from the mesh assets, with or without a renderer)
  10  if renderer:
        scene = renderer.begin_extract()           clears and returns the write render_scene (R8)
        layers.on_imgui()                          editor panels, gizmos; imgui_layer ends with ImGui::Render()
@@ -768,7 +770,7 @@ the present inside `render_frame` is the back-pressure.
 | 14 | `scripting_subsystem`: constructs `script_runtime` and registers `script_component`; no `initialize` yet because the bindings fill the native table at step 16 (R27) | never fails |
 | 15 | `modules_subsystem`: `module_manager` + consumers (`ecs`, `assets`, `scripting`, and `editor` when the executable registered one), services (`engine_context`, `application`, `ecs::world`, `assets::asset_database`, `scene::scene_manager`), manifest-only static modules for the built-in libraries, `discover` + `add_manifest` + `load_all` (R18/R19); a `modules.required` failure is fatal, others warn; entries reach `application::add_subsystem` through the `application` service during this step only | `MODULE_LOAD_FAILED` |
 | 16 | user-added subsystems (e.g. `bindings::scripting_bindings_subsystem` added by the executables, which fills the non-core `conjure_native_api` entries) in push order | their error |
-| 17 | every subsystem `post_startup` in order: `assets_subsystem` runs `scan()` + `import_stale()` (R33); `scripting_subsystem` calls `script_runtime::initialize` (handshake; missing runtime is an error when `scripting.required`, else `WARN` + null context pointer) then `load_game_assembly` | `SCRIPT_RUNTIME_NOT_FOUND`, `SCRIPT_ASSEMBLY_LOAD_FAILED` |
+| 17 | every subsystem `post_startup` in order: `assets_subsystem` runs `scan()` + `import_stale()` (R33); `scripting_subsystem` calls `script_runtime::initialise` (handshake; missing runtime is an error when `scripting.required`, else `WARN` + null context pointer) then `load_game_assembly` | `SCRIPT_RUNTIME_NOT_FOUND`, `SCRIPT_ASSEMBLY_LOAD_FAILED` |
 | 18 | every subsystem `register_systems(scheduler)` in order; `scheduler.finalise()` validates access sets and labels (R2) | `SCHEDULER_CONFLICT` |
 | 19 | layers `on_attach` in stack order | `LAYER_ATTACH_FAILED` |
 | 20 | startup scene (`startupSceneOverride` or project `startupScene`) via synchronous `scene_manager::load`; fatal in runtime builds, `WARN` when `config.editor`; either way the failure is kept in `application::startup_scene_failure()` until the next `initialise()` (`04_editor.md` D22) | `STARTUP_SCENE_FAILED` |
@@ -781,8 +783,10 @@ null otherwise.
 Idempotent; called by the destructor if the owner forgot. Each step is guarded by "was started".
 
 1. `jobs.wait_idle()` (shutdown is the one place a global wait is correct), then `device.wait_for_idle()`.
-2. `scene_manager.unload_all()`: fires `on_before_unload` (the scripting subsystem runs `destroy_all(true)` so
-   `OnDestroy` sees live entities, R29), destroys every entity and flushes commands so component destructors
+2. `scene_manager.unload_all()`: fires `on_before_unload` for each loaded scene and, while any entity is left, once
+   more with `SCENE_ID_AUTHORED` (the scripting subsystem destroys the unloading entities' script instances there,
+   every instance once `scene_manager::unload_leaves_nothing_alive` says nothing survives, so `OnDestroy` sees live
+   entities, R29, `13_scene.md` 3.11), destroys every entity and flushes commands so component destructors
    release physics bodies, audio sources and GPU handles while their owners are alive, then `asset_manager.collect()`.
 3. Layers `on_detach` in reverse; pending pushes discarded.
 4. Subsystems `shutdown` in reverse of startup (16 .. 6): user subsystems, modules unload, scripting (unload ALC),
@@ -819,8 +823,14 @@ The exported folder runs standalone (`conjure_runtime --project <dir>`); on Wind
 C++ Redistributable when the distribution directory held the runtime DLLs of step 5, and with a warning in the
 report when it did not (D14). It carries the licence notices of the engine binaries in it when the distribution
 directory held `THIRD_PARTY_NOTICES.txt`, as the bin folder of every build does, and the report warns when it did
-not (D15). `tests/integration/test_export_roundtrip.cpp` exports `tests/assets/projects/minimal` and boots the
-result headless for 60 frames through `application`.
+not (D15). `tests/downloaded/test_export_roundtrip.cpp` (label `downloaded`, its case tagged `[slow]`) stages
+`samples/feature_test` with its downloaded assets (no `Game.dll`, no sample plugin), exports it through
+`export_pipeline` with `sub_scene` in `alwaysInclude`, checks that both roots (the startup scene and `sub_scene`,
+which only a script names) are in the cooked manifest, runs the exported `conjure_runtime` headless as a process for
+60 frames (exit 0), and loads the exported folder into the same component counts as the development project. The CI
+`windows-msvc-dev` export smoke exports the same sample with `conjure_editor --export` and boots the result with
+`--headless --scripting` for 120 frames, so the exported `Game.dll` runs on the CLR; the editor's export names no
+`alwaysInclude`, so `sub_scene` is not cooked there and only the two exit codes gate the step.
 
 ---
 
@@ -1063,16 +1073,18 @@ step 3 calls `input::skip_next_mouse_delta()` so the first cursor report after t
 `scene.apply_pending_loads` (FRAME_BEGIN), `scene.apply_hierarchy_changes` (TRANSFORM, EXCLUSIVE, before
 propagation; R46), `scene.propagate_transforms` (TRANSFORM; the single owner of transform propagation, R3) and
 `scene.destroy_pending` (FRAME_END) - the four systems of `13_scene.md` 4.7; `scene_manager(world &, asset_manager &)` with
-synchronous `load` for startup, deferred `request_load/unload`, the `on_before_unload` event (R29) and the
-post-load asset_ref bind pass (R25).
+synchronous `load` for startup, deferred `request_load/unload`, the `on_before_unload` event with
+`unload_leaves_nothing_alive` (R29) and the post-load asset_ref bind pass (R25).
 
 **Needs from `renderer` (wave 3, area B):** `renderer::create(renderer_desc)`, the renderer-owned
 `render_scene_pair` with `begin_extract() -> render_scene &` / `end_extract()`, `render_frame() -> result<void>`
 (job-parallel preparation, one command list, present), `resize_swapchain`, `on_device_lost`,
 `set_imgui_draw_data`, `register_asset_types`, `upload_*` / `release_*` / `find_*`, tolerance of the `null`
-device (R8). The renderer does not depend on `ecs`: `renderer_subsystem` registers the renderer components and
-owns `engine.render_sync` (SYNC, `RUNS_WHILE_PAUSED`) and `engine.render_extract` (EXTRACT, `RUNS_WHILE_PAUSED`)
-and drives GPU uploads from asset events (R7/R10).
+device (R8). The renderer does not depend on `ecs`: `renderer_subsystem` registers the renderer components, owns
+`engine.render_bounds` (SYNC, `MAIN_THREAD | RUNS_WHILE_PAUSED`; added with or without a renderer: it keeps
+`local_bounds` equal to the loaded mesh asset's bounds, `13_scene.md` 8) and, only when a renderer exists,
+`engine.render_sync` (SYNC, `MAIN_THREAD | RUNS_WHILE_PAUSED`) and `engine.render_extract` (EXTRACT,
+`MAIN_THREAD | RUNS_WHILE_PAUSED`), and drives GPU uploads from asset events (R7/R10).
 
 **Needs from `physics` (wave 3, `14_physics.md`):** `physics_settings::from_json` + `validate()` (R53),
 `physics_world(settings, jobs &)` with a `JPH::JobSystem` adapter over `core::jobs`, `attach(world)`;
@@ -1085,8 +1097,8 @@ reads `frame_info.fixedDeltaTime`.
 **Needs from `audio` (wave 2, no `ecs` dependency):** `audio_engine(settings)` with logical source/listener
 state on the `null` backend and `audio::register_asset_types`; the engine's `audio_subsystem` registers the audio
 component types and owns `engine.audio_sync` (SYNC, `RUNS_WHILE_PAUSED`) and `engine.audio_finish_one_shots`
-(FRAME_END) (R7). **Needs from `scripting` (wave 3, area C):** `script_runtime::initialize(config) -> result`,
-`load_game_assembly(path) -> result`, `set_mode`, `destroy_all`, `hot_reload_controller`,
+(FRAME_END) (R7). **Needs from `scripting` (wave 3, area C):** `script_runtime::initialise(config) -> result`,
+`load_game_assembly(path) -> result`, `set_mode`, `destroy_all`, `destroy_entities`, `hot_reload_controller`,
 `register_script_systems(scheduler, script_runtime &)` registering the `EXCLUSIVE` systems `scripting.frame_begin`,
 `scripting.collision_dispatch` + `scripting.fixed_update` (FIXED_UPDATE), `scripting.update`,
 `scripting.late_update`, `scripting.frame_end` (R27); `script_error::RUNTIME_NOT_FOUND` (mapped to

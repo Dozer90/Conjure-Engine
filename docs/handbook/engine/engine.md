@@ -150,8 +150,8 @@ deferred to `layer_stack::apply_pending` like any other.
 | `scene_subsystem` | `scene_manager`, the layer table from `project.json` | registers the four scene systems, loads the startup scene, `time.interpolatePhysics` -> `transform_system::set_interpolation_enabled` |
 | `audio_subsystem` | `audio_engine` (`engine::audio_config` mapped field by field onto `audio::audio_settings`, `NULL_DEVICE` -> null backend) | registers the audio components and `engine.audio_sync` (SYNC) / `engine.audio_finish_one_shots` (FRAME_END); owns the component voices through an `entity -> voice_id` record and releases each when it ends, is replaced by a `PLAY` or loses its component (a `REMOVED` observer on `audio_source`), and resets a component whose handle names a voice its entity does not own |
 | `physics_subsystem` | `physics_world` from `physics::physics_settings::from_json(project.physics, extensions.physics_layers)`; `engine::physics_config` supplies `enabled`, and `gravity` / `maxBodies` when the section does not name them | attaches the world, registers the physics systems and asset types, forwards `RELOADED`, and after a scene unload (`on_before_unload`) runs `collect_shapes()` at the next `end_frame` |
-| `renderer_subsystem` | `renderer`, `debug_draw` | registers the renderer components and `engine.render_sync` / `engine.render_extract`, drives `upload_*` / `release_*` from asset events, converts `model_asset` to prefabs; submits camera views only for a runtime with a swapchain (`presents_cameras`) and gives the editor's renderer a back-buffer clear (`default_back_buffer_clear`) |
-| `scripting_subsystem` | `script_runtime` over the .NET host or the null host, `hot_reload_controller` | `initialize` + `load_game_assembly` in `post_startup` (after the bindings filled the table), the six scripting systems, `destroy_all` on `on_before_unload` |
+| `renderer_subsystem` | `renderer`, `debug_draw` | registers the renderer components; adds `engine.render_bounds` (SYNC, main thread, runs while paused) with or without a renderer, so the null device and rendering disabled have it too: it adds or rewrites `local_bounds` from the loaded mesh asset's bounds, removes them while the mesh is null, unloaded or has no valid bounds, and once the mesh renderer goes removes only the bounds it wrote itself (another writer's stay); adds `engine.render_sync` / `engine.render_extract` only when a renderer exists; drives `upload_*` / `release_*` from asset events, converts `model_asset` to prefabs; submits camera views only for a runtime with a swapchain (`presents_cameras`) and gives the editor's renderer a back-buffer clear (`default_back_buffer_clear`) |
+| `scripting_subsystem` | `script_runtime` over the .NET host or the null host, `hot_reload_controller` | `initialize` + `load_game_assembly` in `post_startup` (after the bindings filled the table), the six scripting systems; on `on_before_unload` destroys the script instances of the unloading subtrees (`destroy_entities`), and every instance (`destroy_all`) only when `scene_manager::unload_leaves_nothing_alive` says no entity survives |
 | `modules_subsystem` | `module_manager` with the three consumers, the manifest-only static modules, the project's manifests and search paths | `apply_pending` per frame; `allowSharedLibraries` for a windowed host or a headless host with a project; an `EDITOR` host with a project shadow-copies binaries into `<project>/.conjure/module_cache`; the folder is shared and numbered from 1, so on Windows only one editor per project can load a native game module (a second editor's copy over the locked binary is `BINARY_COPY_FAILED`) |
 
 The renderer and audio component types are registered whenever the libraries are compiled, even with rendering
@@ -221,8 +221,10 @@ also `nethost.dll` and the Visual C++ runtime DLLs, both below), and `project.js
 (`std::filesystem::copy_file`, so a folder where a file belongs is an error), keeping the files copied before the one
 that failed. The output may not be the project directory itself (step 6 would replace the source `project.json`) nor
 lie inside the assets root (the next scan would import it): both are `BAD_ARGUMENTS`. The editor's `--export` and
-`project.export` call it; `tests/integration/test_export_roundtrip.cpp` and `tests/runtime/test_runtime_boot.cpp`
-prove the round trip.
+`project.export` call it; `tests/runtime/test_runtime_boot.cpp` and `tests/downloaded/test_export_roundtrip.cpp`
+prove the round trip. The second (label `downloaded`, tagged `[slow]`) exports the staged `samples/feature_test`,
+checks that both roots (the startup scene and `sub_scene`) were cooked and boots the exported runtime headless for
+60 frames; the CI Development export smoke exports and boots `feature_test` with `--scripting`.
 
 Step 5 also ships the Visual C++ runtime: `copy_msvc_runtime_libraries` in `export_pipeline.cpp` copies every
 `vcruntime140*.dll` and `msvcp140*.dll` that lies directly in the distribution directory (regular files only, no
@@ -304,14 +306,14 @@ render thread exists in v1.
 
 <!-- doc-content:testing:start -->
 `tests/engine/` (`conjure_engine_tests`, label `engine`) mirrors the public headers one to one and adds the
-topic files of 06 10 (`test_startup_order`, `test_phase_order`, `test_frame_pacer`, `test_main_thread_queue`,
+topic files of the engine loop (`test_startup_order`, `test_phase_order`, `test_frame_pacer`, `test_main_thread_queue`,
 `test_application_headless`, `test_render_transform`, `test_render_failure`) plus one file per adapter with
 behaviour of its own and the module consumers. `engine_test_support.h` provides `headless_config()` /
 `inline_config()`, probe subsystems and layers that record their calls, `write_project` and the phase probes.
-The cross-module scenarios (600 headless frames, the physics stack, determinism at 0 / 2 / 8 workers, the export
-round trip, physics interpolation, project boot, render failure) live in `tests/integration/` over
-`conjure::testing::headless_engine`; `tests/benchmarks/bench_full_frame_10k.cpp` holds the 10,000-entity frame
-scenarios.
+The cross-module scenarios (600 headless frames, the physics stack, determinism at 0 / 2 / 8 workers, physics
+interpolation, project boot, render failure) live in `tests/integration/` over `conjure::testing::headless_engine`;
+the export round trip needs the downloaded assets of `samples/feature_test`, so it lives in `tests/downloaded/`;
+`tests/benchmarks/bench_full_frame_10k.cpp` holds the 10,000-entity frame scenarios.
 
 ```
 python tools/build.py --build-dir build/mod_engine --target conjure_engine_tests --test -R engine

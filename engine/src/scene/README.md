@@ -173,19 +173,30 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   record's `asset_load_batch`; `load_file` parses from a `vfs::file_system` and loads the referenced assets
   as a batch; `request_load` queues a handle that `apply_pending_loads` (FRAME_BEGIN) applies once
   LOADED, in request order, dropping FAILED ones with ERROR and `on_load_failed`. `unload` emits
-  `on_before_unload` with the roots still alive (scripting runs `destroy_all` there, R29), destroys them in
-  reverse, drops the handles and runs `collect()`. Handlers may load and unload scenes, so neither
-  `unload` nor `apply_document` holds a record pointer across an event: both look the record up again by
-  id, and a load whose scene a handler unloaded returns `SCENE_NOT_LOADED` without touching the newer
-  scene that took over its record slot. `unload_all` unloads every record in reverse load order and, when
-  any entity is left (authored content, raw entities), fires `on_before_unload` once more with
-  `SCENE_ID_AUTHORED` and the remaining roots before `scene::clear()`; a scene a handler loaded meanwhile
-  is cleared and retired with the rest. REPLACE first runs everything `instantiate_archive` would reject
-  (`detail::check_loadable`: validation, empty entries, shape, layer range, duplicate guids) so a bad
+  `on_before_unload` with the roots still alive (scripting destroys the unloading subtrees' script instances
+  there, R29), destroys them in reverse, drops the handles and runs `collect()`. Handlers may load and unload
+  scenes, so neither `unload` nor `apply_document` holds a record pointer across an event: both look the
+  record up again by id, and a load whose scene a handler unloaded returns `SCENE_NOT_LOADED` without
+  touching the newer scene that took over its record slot. `unload_all` unloads every record in reverse load
+  order and, when any entity is left (authored content, raw entities), fires `on_before_unload` once more
+  with `SCENE_ID_AUTHORED` and the remaining roots before `scene::clear()`; a scene a handler loaded
+  meanwhile is cleared and retired with the rest. REPLACE first runs everything `instantiate_archive` would
+  reject (`detail::check_loadable`: validation, empty entries, shape, layer range, duplicate guids) so a bad
   file leaves the current content in place, then unloads everything (`scene::clear()` last), takes the
   file's settings and name and keeps guids; ADDITIVE regenerates colliding guids with one WARN. `info()`
   and `loaded_scenes()` gather a record's roots from the scene on every call (a `restore()` or a reparent
   changes them), so `loaded_scene_info::roots` is never stale.
+- **`unload_leaves_nothing_alive(id, roots, unloading)`** is the query an `on_before_unload` handler asks:
+  it clears `unloading`, returns true for `SCENE_ID_AUTHORED` (`unload_all`'s final pass, which `clear()`
+  follows) and otherwise collects the subtrees of `roots` into `unloading` (`hierarchy::collect_subtree`,
+  depth first) and returns true when they number at least the world's `entity_count()`. It counts the
+  world, not the loaded records, so entities that belong to no record (an unsaved editor scene's authored
+  entities, roots scripts spawn at run time) keep it false. The engine's `scripting_subsystem` destroys the
+  instances in `unloading` (`script_runtime::destroy_entities`) and every instance (`destroy_all`) only when
+  it is true, so `unload_all`'s per-scene passes destroy that scene's instances alone unless its subtrees are
+  the whole world; `scripting_bindings_subsystem` clears the script asset residency on the same query.
+  `test_scene_manager.cpp` holds it (`unload_leaves_nothing_alive counts the whole world, not the loaded
+  records`).
 
 ## Deviations from `13_scene.md` worth knowing
 

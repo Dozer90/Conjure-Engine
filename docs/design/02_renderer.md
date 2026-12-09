@@ -938,8 +938,9 @@ none, R20).
 `components.h` holds plain structs registered with `core::reflect` through
 `register_components()`; the renderer does not depend on `ecs`. The engine's `renderer_subsystem` registers them
 as ECS components (the `CONJURE_COMPONENT` name specialisations live in `renderer_subsystem.cpp`) and owns the
-`engine.render_sync` (SYNC) and `engine.render_extract` (EXTRACT) systems (R7). `mesh_renderer_component`
-(`asset_ref<mesh_asset> mesh`, `std::array<asset_ref<material_asset>, MAX_MATERIAL_SLOTS>
+`engine.render_bounds` (SYNC; with or without a renderer, it keeps `scene::local_bounds` equal to the loaded mesh
+asset's bounds), `engine.render_sync` (SYNC) and `engine.render_extract` (EXTRACT) systems (R7).
+`mesh_renderer_component` (`asset_ref<mesh_asset> mesh`, `std::array<asset_ref<material_asset>, MAX_MATERIAL_SLOTS>
 materials`, `layerMask = 1`, `castsShadows = true`, `receivesShadows = true`); `sprite_component`
 (`asset_ref<texture_asset> texture`, `uvRect`, `colour`, `size`, `space`, `layer`, `order`, same
 defaults as `sprite`); `camera_component` (`camera cameraData`, `layerMask = 0xFFFFFFFFu`,
@@ -1077,9 +1078,13 @@ clamped and logged, so a bad scene never aborts a frame.
 - `scene` (wave 3): `render_world_transform` per entity for extraction (`06_engine_loop.md` 3.2); prefab
   instantiation from `model_asset`.
 - `engine` (wave 4): owns device/swapchain/shader_library/renderer; registers the renderer component types into
-  the ECS (R7); owns `engine.render_sync` (SYNC) and `engine.render_extract` (EXTRACT: queries
-  `(render_world_transform, mesh_renderer_component)` etc., `allocate_meshes`, job-parallel fill,
-  `camera_component` -> `render_view` with aspect from the target, `light_component` -> `light`,
+  the ECS (R7); owns `engine.render_bounds` (SYNC, `MAIN_THREAD | RUNS_WHILE_PAUSED`, added with or without a
+  renderer: adds or rewrites `scene::local_bounds` from the loaded mesh asset's bounds, removes it while the mesh
+  reference is null, not loaded or without valid bounds, and once the mesh renderer goes removes only the bounds it
+  wrote) and, only when a renderer exists, `engine.render_sync` (SYNC) and `engine.render_extract` (EXTRACT,
+  `MAIN_THREAD`: queries `(render_world_transform, mesh_renderer_component)` etc., an instance's world bounds from
+  its `local_bounds`, else the mesh asset's, else a unit box, `camera_component` -> `render_view` with aspect from
+  the target, `light_component` -> `light`,
   `environment_component` -> `environment_settings`, debug draw `append_to`); runs
   `begin_extract -> EXTRACT -> end_extract -> render_frame -> stats`, resize, and the device-loss shutdown (R8).
 - `editor`: viewport `render_target` + synchronous `read_back` for `view.screenshot` (R12),

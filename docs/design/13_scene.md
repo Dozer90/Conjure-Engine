@@ -70,7 +70,7 @@ All components are named `conjure.scene.<name>` through `CONJURE_COMPONENT` and 
 | `guid` | `core::uuid value;` | - | yes (string) | Editor identity; indexed by `guid_index`. |
 | `disabled` | (tag) | - | yes (`{}`) | Self state. |
 | `inactive` | (tag) | TRANSIENT, EDITOR_HIDDEN | no | On every descendant of a `disabled` entity; consumers filter `without<disabled>().without<inactive>()`. |
-| `local_bounds` | `math::aabb box;` | TRANSIENT | no | Written by engine subsystems (mesh/collider bounds); `scene::world_bounds` transforms it. |
+| `local_bounds` | `math::aabb box;` | TRANSIENT | no | Model space. The engine's `engine.render_bounds` (8) keeps it equal to the loaded mesh asset's bounds on every `mesh_renderer_component` entity and removes it while the mesh has none; other writers (a script's `component_add`, an editor command) may put it on any entity. `scene::world_bounds` transforms it. |
 | `prefab_instance` | `assets::asset_ref<prefab_asset> prefab;` | - | yes (uuid) | On the instance root. Bound by the bind pass; declared as a dependency by the importer. |
 | `prefab_link` | `core::uuid assetGuid;` | - | yes | On every entity instantiated from a prefab; maps to the asset entry's `guid`. |
 
@@ -421,14 +421,32 @@ apply_document(doc, mode, batch):
     report = instantiate_archive(scene, doc.archive, 1, {owner = record.id, guids}, roots)
     order roots per doc.roots (2.3 rules); record.roots = roots; on_loaded.emit(record.id)
 unload(sceneId):
-    on_before_unload.emit(sceneId, record.roots)                  // scripting runs destroy_all(true) (R29)
+    on_before_unload.emit(sceneId, record.roots)                  // scripting: these subtrees' instances (R29)
     for root in record.roots (reverse): scene.destroy_now(root)   // cascades through observers (3.6)
     release record (batch handles drop); assets.collect()
+unload_all():
+    for each record in reverse load order: unload(record.id)
+    if world.entity_count() > 0: on_before_unload.emit(SCENE_ID_AUTHORED, scene.roots)   // every instance goes
+    scene.clear(); retire any record a handler loaded meanwhile (then assets.collect())
+unload_leaves_nothing_alive(sceneId, roots, unloading)  [const; asked by on_before_unload handlers]
+    unloading.clear(); if sceneId == SCENE_ID_AUTHORED: return true
+    for root in roots: tree.collect_subtree(root, unloading)      // depth first
+    return unloading.size() >= world.entity_count()
 ```
 
 Additive loads never touch `settings` (one DEBUG log when they differ). A root reparented under another
 scene's root changes owner implicitly (`root_entry::owner` exists only while the entity is a root). `unload_all`
 unloads in reverse load order then `scene.clear()`s remaining authored entities (shutdown step 2, REPLACE loads).
+
+Script teardown follows one rule (R29). The engine's `scripting_subsystem` handles `on_before_unload` while every
+root is still alive: when `unload_leaves_nothing_alive` is true it runs `destroy_all(true)`, otherwise
+`destroy_entities(unloading, true)`, so an additive unload destroys only the script instances of the unloading
+subtrees and the scripts of every other entity keep running. The query counts the whole world, not the loaded
+records: entities that belong to no record (an unsaved editor scene's authored entities, the roots scripts spawn at
+run time) keep it false, so they keep their scripts through the last record's unload. `unload_all`'s per-scene
+passes therefore destroy that scene's instances (every instance only when its subtrees are the whole world), and its
+final `SCENE_ID_AUTHORED` pass destroys the rest. The bindings' `scripting_bindings_subsystem` ends the script asset
+residency on the same query: a hold names no scene, so only an unload that leaves nothing alive clears the holds.
 
 ### 3.12 Prefabs (`prefab.h`, namespace `conjure::scene::prefab`)
 
@@ -787,6 +805,9 @@ namespace conjure::scene {
             void apply_pending_loads();                                   // body of scene.apply_pending_loads
             [[nodiscard]] bool is_loaded(scene_id id) const noexcept;    // also find_loaded(asset_id), loaded_scenes(), pending_count()
             [[nodiscard]] bool is_load_pending(const assets::asset_id &id) const noexcept;   // requested, not yet applied (scene_is_load_pending, R55)
+            [[nodiscard]] bool unload_leaves_nothing_alive(scene_id id, std::span<const ecs::entity> roots, std::vector<ecs::entity> &unloading) const;
+                                                                          // for on_before_unload handlers: clears 'unloading', fills it with the roots'
+                                                                          // subtrees; true for SCENE_ID_AUTHORED or when they are every entity (3.11)
             [[nodiscard]] core::event<scene_id, std::span<const ecs::entity>> &on_before_unload() noexcept;
             [[nodiscard]] core::event<scene_id> &on_loaded() noexcept;
             [[nodiscard]] core::event<load_request_id, const core::error &> &on_load_failed() noexcept;
@@ -903,10 +924,15 @@ dependencies; `asset_type_registry::register_type`, `importer_registry::register
 and `register_asset_types` at startup step 10 (before `scan()` at 17, R33), `register_systems` (step 18),
 synchronous `load` at step 20, `unload_all` at shutdown step 2, `set_interpolation_enabled(config.
 interpolatePhysics)`, `layer_table` from `project.json`, `propagation_stats` for `frame_stats`. The
-`renderer_subsystem` sets `local_bounds` from mesh bounds, reads `render_world_transform` during EXTRACT and
-implements `model_asset -> prefab` over `prefab_builder` (3.13). `physics` reads `local_transform`/`parent` on
-push (its own ancestor walk, `14_physics.md` 3.3), adds and removes `interpolated_transform` through the deferred
-buffer (R47) and writes `interpolated_transform` + `local_transform` on pull; scene never adds that component.
+`renderer_subsystem` owns `engine.render_bounds` (SYNC, `MAIN_THREAD | RUNS_WHILE_PAUSED`), added with or without a
+renderer (the bounds come from the mesh asset, not the GPU: the null device and rendering disabled have it, a build
+without the renderer has none): it adds or rewrites `local_bounds` from the loaded mesh asset's bounds on every
+`mesh_renderer_component` entity, removes it while the mesh reference is null, not loaded or without valid bounds,
+and once the mesh renderer goes removes only the bounds it wrote itself (other writers' stay). The subsystem also
+reads `render_world_transform` during EXTRACT and implements `model_asset -> prefab` over `prefab_builder` (3.13).
+`physics` reads `local_transform`/`parent` on push (its own ancestor walk, `14_physics.md` 3.3), adds and removes
+`interpolated_transform` through the deferred buffer (R47) and writes `interpolated_transform` + `local_transform`
+on pull; scene never adds that component.
 
 **Offers to `scripting` (03_scripting.md 8) and `bindings`:** stable 40-byte `local_transform` (layout hash
 checked by the C# mirror); `set_parent`, `parent_of`, `children_of`, `find_path`, `find_by_*`, `set_enabled`,
@@ -915,8 +941,9 @@ checked by the C# mirror); `set_parent`, `parent_of`, `children_of`, `find_path`
 in `instantiate_options`), `scene_manager::request_load/unload/is_loaded/is_load_pending/loaded_scenes` for the
 `prefab_*` / `scene_*` entries (paths resolve to asset ids through `asset_manager::find`, `loaded_scene_info::path`
 the other way); the `prefab_instance { asset_ref<prefab_asset> prefab }` layout (24 bytes) is what the C#
-`PrefabInstance` mirror carries; `on_before_unload` so `destroy_all(true)` runs before entities die (R29);
-`entity_remap` reaches `script_component` through the ECS.
+`PrefabInstance` mirror carries; `on_before_unload` with `unload_leaves_nothing_alive`, so scripting destroys the
+unloading subtrees' script instances (every instance when nothing survives) and the bindings end the script asset
+holds before entities die (R29, 3.11); `entity_remap` reaches `script_component` through the ECS.
 
 **Offers to `editor` (04_editor.md 4.4, 8):** `find_guid` + `find_path` for `entity` arguments;
 `structure_version()` (`scene.info`); `set_parent(keepWorld, index)`; `create_entities` (`entity.create_many`);
@@ -975,7 +1002,7 @@ One file per public header plus the topic files required by `08_testing.md` 5.2 
 - `test_scene_serialisation.cpp`: `save load save byte identical` (programmatic 500-entity scene with every scene component, nested hierarchy, asset refs, an unknown component), `roundtrip.scene.json fixture byte identical`, `regression - code sweep F606 a scene file in component id order saves in name order`, `load into additive scene keeps existing entities`, `empty scene round trip`.
 - `test_scene_snapshot.cpp`: `capture restore preserves guids names hierarchy transforms`, `restore after mutation reverts`, `10k capture plus restore under 50 ms` (Development only; `[perf]` label, skipped in Debug), `restore failure leaves empty scene`, `roots owners preserved`, `the guid index finds every entry of a capture`, `a hand-built snapshot answers by guid once index_guids ran`, `a hand-built snapshot resolves outside references and parents in any order`, `has_component reports what each entity held at capture`, `component_json of an unchanged component equals its live JSON` (a reflected entity field and a serializer-owned form with a `remapEntities` hook), `component_json refuses what the snapshot does not hold`; `test_scene_serializer.cpp` adds `save_entity writes the entity without its children` and `save_entity leaves the references of a serializer-owned form to the caller`.
 - `test_prefab.cpp`: `build_document single root`, `multiple roots rejected`, `mark_instance adds links`, `instantiate regenerates guids keeps links`, `instantiate_many 100 lands under parent in order`, `root transform and name overrides`, `nested prefab baked and inner marker preserved`, `diff reports modified added removed`, `revert restores asset state keeps root guid`, `revert to an asset with a layer of 32 or more keeps the instance`, `apply writes links as guids`, `refresh_instances reverts only unmodified`, `unpack removes markers stops at nested`, `prefab_builder builds hierarchy and components by name`, `importer extracts asset_ref dependencies and canonicalises`, `loader parses on worker`.
-- `test_scene_manager.cpp`: `load replace sets settings and roots`, `additive load keeps existing entities`, `additive guid conflict regenerates with one WARN`, `request_load applies at apply_pending_loads when complete`, `requests apply in order`, `failed asset drops request and fires on_load_failed`, `unload destroys only that scene`, `on_before_unload fires before entities die with roots span` (handler asserts every root alive and records order: before_unload, then destroyed observer, then collect), `unload_all reverse order then clear`, `load_file from memory vfs`, `collect called after unload` (memory source stats), `reparented root changes owner`.
+- `test_scene_manager.cpp`: `load replace sets settings and roots`, `additive load keeps existing entities`, `additive guid conflict regenerates with one WARN`, `request_load applies at apply_pending_loads when complete`, `requests apply in order`, `failed asset drops request and fires on_load_failed`, `unload destroys only that scene`, `on_before_unload fires before entities die with roots span` (handler asserts every root alive and records order: before_unload, then destroyed observer, then collect), `unload_all reverse order then clear`, `unload_leaves_nothing_alive counts the whole world, not the loaded records`, `load_file from memory vfs`, `collect called after unload` (memory source stats), `reparented root changes owner`.
 - `test_register.cpp`: `register_systems adds four systems in expected phases and flags`, `scheduler finalise succeeds`, `destroy_pending runs after scripting.frame_end when present`, `register_asset_types registers two types and two importers`.
 - `tests/benchmarks/bench_scene.cpp` (not ctest): `propagate_10k_flat`, `propagate_10k_depth8`, `set_parent_subtree_1k`, `instantiate_prefab_100`, `snapshot_capture_restore_10k`, `destroy_cascade_10k`. Targets: propagation 10k both matrices < 0.3 ms on 8 workers, snapshot capture + restore < 50 ms.
 
@@ -993,5 +1020,4 @@ Integration (`08_testing.md` 6.1, wave 4): `test_hierarchy_propagation.cpp`, `te
 - Streaming or distance-based scene loading; scene-level LOD; multiple worlds per process.
 - Hierarchy depth beyond 31; shear-preserving transforms under non-uniform parent scale.
 - Entity-granular change detection in the ECS (scene lives with chunk granularity plus the stamp).
-- Per-scene `destroy_all` for scripting on additive unload (the roots span is passed so scripting can refine).
 - Static subtrees with baked world matrices; `changed<world_transform>` consumers in the renderer.

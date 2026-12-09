@@ -77,6 +77,20 @@ PAUSED runs UPDATE / LATE_UPDATE through `run_phase_filtered(RUNS_WHILE_PAUSED)`
 `cancel_fixed_steps()` drops one the next frame has not consumed (the editor's `play.stop`). EXTRACT runs only when
 a renderer exists.
 
+`renderer_subsystem::register_systems` adds `engine.render_bounds` (SYNC, `MAIN_THREAD | RUNS_WHILE_PAUSED`) before
+it looks at the renderer, so a headless run on the null device or with rendering disabled has it too (the bounds come
+from the mesh asset, not the GPU); `engine.render_sync` and `engine.render_extract` follow only when a renderer
+exists, and a build without `CONJURE_WITH_RENDERER` has none of the three. Every entity whose
+`mesh_renderer_component` references a loaded mesh with valid bounds gets `scene::local_bounds` equal to them (model
+space): added through the system's command buffer, rewritten in place when the reference or a hot reload changed
+them. A null reference, a mesh not loaded yet (or any more), or one without valid bounds removes the component,
+whoever wrote it. The system remembers the entities whose bounds it wrote (`mesh_bounds_state`, swept of dead entries
+once it doubles past its size after the last sweep), so once the mesh renderer goes it removes only its own bounds;
+those another writer (a script's `component_add`, an editor command) put on an entity without a mesh renderer stay.
+Disabled and inactive entities are kept up to date; a steady state changes nothing, stamps no column and allocates
+nothing beyond the growth of that set.
+`test_renderer_subsystem.cpp` runs the cases on the null device and with rendering disabled.
+
 A startup scene whose source no longer imports (`asset_record_status::IMPORT_FAILED`, the cache keeps the old
 blob) is `STARTUP_SCENE_FAILED` for the runtime; the editor loads the cached copy. When the startup scene does not
 load, the `STARTUP_SCENE_FAILED` error is kept in `application::startup_scene_failure()` until the next

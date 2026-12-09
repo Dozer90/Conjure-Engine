@@ -89,7 +89,7 @@ any other component; the scene keeps the ones that describe structure consistent
 | `name { string_id value }`, `tag { string_id value }`, `layer { u8 index }` | identity and grouping; `layer` (0..31) groups entities for `find_by_layer`, scripts and the editor and does not change what a camera draws | you (through the setters) |
 | `guid { uuid value }` | the stable editor identity, indexed by the scene | the scene (`create_entity`, `ensure_guid`, `set_guid`) |
 | `disabled`, `inactive` | the entity is switched off / an ancestor is | `set_enabled` |
-| `local_bounds { aabb box }` | local-space bounds; `scene.world_bounds(e)` transforms them, transient | engine subsystems |
+| `local_bounds { aabb box }` | local-space bounds; `scene.world_bounds(e)` transforms them, transient | the engine, on every entity with a mesh renderer: the loaded mesh's bounds, removed while there is no loaded mesh with valid bounds; you may add it to any other entity, and the engine leaves yours alone there |
 | `prefab_instance`, `prefab_link` | prefab markers, see [Scene files, prefabs and snapshots](scene-files-and-prefabs.md) | the prefab functions |
 
 `scene_component_ids::resolve(registry)` gives you every id at once (`parent`, `localTransform`, `depth[d]`,

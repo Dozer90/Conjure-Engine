@@ -88,7 +88,7 @@ The rules that keep this acyclic:
 
 | Rule | Consequence |
 |---|---|
-| `renderer` and `audio` never include `ecs` | the engine's subsystem adapters register their component types and own `engine.render_sync`, `engine.render_extract`, `engine.audio_sync` |
+| `renderer` and `audio` never include `ecs` | the engine's subsystem adapters register their component types and own `engine.render_bounds`, `engine.render_sync`, `engine.render_extract`, `engine.audio_sync` |
 | `scripting` never includes `scene` | `script_component` carries its own serializer so scene files round-trip scripts without a scene -> scripting edge |
 | `scene` never includes renderer, physics or scripting | `physics` reads scene's `parent` / `local_transform` columns and adds `interpolated_transform` itself |
 | no module below `engine` includes `engine` | modules reach engine services only through `modules::module_context` |
@@ -133,7 +133,7 @@ step_frame()
   UPDATE          scripting.update | gameplay and plugin systems
   LATE_UPDATE     scripting.late_update | camera follow
   TRANSFORM       scene.apply_hierarchy_changes (EXCLUSIVE) -> scene.propagate_transforms (one pass)
-  SYNC            engine.render_sync, engine.audio_sync
+  SYNC            engine.render_bounds (local_bounds from mesh assets), engine.render_sync, engine.audio_sync
   EXTRACT         engine.render_extract into the renderer's render_scene ; renderer.render_frame
   FRAME_END       scripting.frame_end, scene.destroy_pending, audio one-shots, stats
 ```
