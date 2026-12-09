@@ -5,7 +5,6 @@
 #include "conjure/editor/editor_module_consumer.h"
 #include "conjure/editor/kit/controls.h"
 #include "conjure/editor/kit/fields.h"
-#include "conjure/editor/kit/input.h"
 #include "conjure/editor/kit/kit_context.h"
 
 #include "conjure/core/math.h"
@@ -395,78 +394,26 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// The key under which an asset slot's row remembers, for the next frame, whether the slot's text field had the
-        /// keyboard navigation focus.
-        /// </summary>
-        constexpr std::string_view ASSET_FOCUSED_KEY = "value.focused";
-
-        /// <summary>
-        /// True in a frame an asset slot at 'bounds' may start an edit (editor UX round 2, item 13): a left click on
-        /// it, or Enter, Space or F2 while its own text field held the navigation focus at the end of the last frame
-        /// and its window has the focus (an activation of the focused field). A Tab only moves the focus to the field
-        /// and starts no edit. An edit starts from the text the slot is given in that frame, so it is given the guid
-        /// then, never the asset's name; once editing, the text field keeps its own text. kit::asset_slot_props has no
-        /// display text, as kit::reference_field_props has (reported to ux2.integration, which would make this guess
-        /// unnecessary).
-        /// </summary>
-        [[nodiscard]] bool asset_edit_may_start(const kit::rect &bounds) {
-            if (kit::mouse_clicked(kit::mouse_button::LEFT)) {
-                const std::optional<math::vec2> pointer = kit::mouse_position();
-                if (pointer.has_value() && pointer->x >= bounds.min.x && pointer->x < bounds.max.x &&
-                    pointer->y >= bounds.min.y && pointer->y < bounds.max.y) {
-                    return true;
-                }
-            }
-            if (!kit::window_focused() || !kit::stored_bool(ASSET_FOCUSED_KEY)) {
-                return false;
-            }
-            for (const platform::key key : {
-                   platform::key::ENTER, platform::key::KP_ENTER, platform::key::SPACE, platform::key::F2,
-                 }) {
-                if (kit::key_pressed(key)) {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        /// <summary>
-        /// Remembers for the next frame's asset_edit_may_start whether the asset slot just drawn under VALUE_KEY had
-        /// the navigation focus: its text field's frame record item says FOCUSED.
-        /// </summary>
-        void remember_asset_focus() {
-            u32 fieldId = 0;
-            {
-                const kit::id_scope slot(VALUE_KEY);
-                fieldId = kit::field_id("name");
-            }
-            const kit::record_item *field = kit::require_kit().record().find_id(fieldId);
-            kit::store_bool(ASSET_FOCUSED_KEY, field != nullptr && field->has(kit::item_state_flags::FOCUSED));
-        }
-
-        /// <summary>
         /// An asset reference: an asset slot of its guid, which shows the asset's name instead at rest when the caller
         /// names assets (property_draw_context::assetName) and knows this one (editor UX round 2, item 13: internal
-        /// ids follow the guid, shown in Advanced); an edit starts from the guid and writes the guid typed. A text that
-        /// is no guid is marked invalid and shown as it is.
+        /// ids follow the guid, shown in Advanced; the slot's display); an edit starts from the guid and writes the
+        /// guid typed. A text that is no guid is marked invalid and shown as it is.
         /// </summary>
         bool draw_asset(const property_draw_context &context, core::json::document &value) {
             const std::string stored = std::string(value.root().as_string(""));
             std::string current = stored;
             const std::optional<kit::rect> bounds = line_of(context, 0);
             const bool named = !stored.empty() && context.assetName != nullptr && *context.assetName &&
-              bounds.has_value() && core::uuid::parse(stored).has_value();
-            if (named && !asset_edit_may_start(*bounds)) {
-                std::optional<std::string> name = (*context.assetName)(stored);
-                if (name.has_value() && !name->empty()) {
-                    current = std::move(*name);
-                }
+              core::uuid::parse(stored).has_value();
+            std::optional<std::string> name = std::nullopt;
+            if (named) {
+                name = (*context.assetName)(stored);
             }
             kit::asset_slot_props props = {};
+            props.display = name.has_value() ? std::string_view(*name) : std::string_view();
             props.placeholder = NO_REFERENCE;
             props.marks = context.marks | guid_marks(stored);
             const bool committed = kit::asset_slot(VALUE_KEY, current, props, bounds).committed;
-            remember_asset_focus();
             if (!committed) {
                 return false;
             }

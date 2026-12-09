@@ -1601,9 +1601,8 @@ TEST_SUITE("editor/ui/property_drawer") {
 
     TEST_CASE("property_drawer_registry - a named asset slot reached by Tab starts its edit from the guid on Enter or "
       "Space, and Space typed in another field leaves it showing the name") {
-        // editor UX round 2, item 13: kit::asset_slot_props has no display text, so the drawer gives the slot its guid
-        // in the frames an edit may start; a key the slot does not take must not switch it to the guid, and a Tab
-        // only moves the keyboard to it.
+        // editor UX round 2, item 13: the slot shows the asset's name as its display and edits the guid; a key the
+        // slot does not take never shows the guid, and a Tab only moves the keyboard to it.
         const std::string guid = "0f8fad5b-d9cb-469f-a165-70867728950e";
         core::json::document title = text_value("Crate");
         core::json::document value = text_value(guid);
