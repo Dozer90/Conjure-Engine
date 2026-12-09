@@ -33,6 +33,7 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <string>
 #include <string_view>
@@ -49,9 +50,14 @@ using namespace conjure::editor;
 using namespace conjure::editor::kit;
 
 namespace {
-    constexpr std::array<std::string_view, 6> THEMES = {
-        "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
-    };
+    /// <summary>
+    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
+    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
+    /// </summary>
+    [[nodiscard]] auto theme_names() {
+        return conjure::editor::builtin_themes() |
+          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
+    }
     constexpr std::array<f32, 2> SCALES = {1.0f, 1.5f};
 
     // A display wide enough for the mockup's Persist table (946 px, the bottom dock's left half).
@@ -3161,7 +3167,7 @@ TEST_SUITE("editor/kit/views") {
     /*=======================================================================*/
     // Enforcement
 
-    TEST_CASE("views - zero canary vertices and zero stock items in all six themes at 100 and 150 % "
+    TEST_CASE("views - zero canary vertices and zero stock items in every built-in theme at 100 and 150 % "
       "[kit_conformance]") {
         kit_test::kit_test_frame frame;
         frame.kit().set_canary_enabled(true);
@@ -3210,7 +3216,7 @@ TEST_SUITE("editor/kit/views") {
         tree.renameStart = true;
         frame.set_mouse(centre_of(frame, widget_kind::TREE_ROW, "Board"), false);
         frames(frame, body, 2);
-        for (const std::string_view name : THEMES) {
+        for (const std::string_view name : theme_names()) {
             for (const f32 scale : SCALES) {
                 CAPTURE(name);
                 CAPTURE(scale);
@@ -3282,7 +3288,7 @@ TEST_SUITE("editor/kit/views") {
             const testing::soft_raster raster = kit_test::rasterise_last_frame(frame);
             return pixel_of(raster, math::vec2(150.0f, above ? border - 1.0f : border));
         };
-        for (const std::string_view name : THEMES) {
+        for (const std::string_view name : theme_names()) {
             CAPTURE(name);
             frame.kit().apply_theme(kit_test::builtin(name));
             previewing = false;
@@ -3394,7 +3400,7 @@ TEST_SUITE("editor/kit/views") {
             }
             return colours;
         };
-        for (const std::string_view name : THEMES) {
+        for (const std::string_view name : theme_names()) {
             CAPTURE(name);
             frame.kit().apply_theme(kit_test::builtin(name));
             frame.set_mouse(math::vec2(600.0f, 500.0f), false);

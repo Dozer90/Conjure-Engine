@@ -36,6 +36,7 @@
 #include <array>
 #include <initializer_list>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -69,9 +70,14 @@ using namespace conjure::editor;
 using namespace conjure::editor::ui;
 
 namespace {
-    constexpr std::array<std::string_view, 6> THEMES = {
-        "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
-    };
+    /// <summary>
+    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
+    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
+    /// </summary>
+    [[nodiscard]] auto theme_names() {
+        return conjure::editor::builtin_themes() |
+          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
+    }
 
     /// <summary>
     /// One kit frame of the panel in a window pinned at the origin, 946 x 400 (the bottom dock's left half).
@@ -635,7 +641,7 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
         // The bundled fonts: the names' glyphs are drawn in their inks.
         testing::temp_directory fonts = {};
         uiKit.load_fonts(fonts.path());
-        for (const std::string_view theme : THEMES) {
+        for (const std::string_view theme : theme_names()) {
             CAPTURE(theme);
             editor.context().user_settings().activeTheme = std::string(theme);
             editor.context().sync_themes();
@@ -1291,7 +1297,7 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
         CHECK(shown);
     }
 
-    TEST_CASE("persist_panel - zero canary vertices and zero stock items in all six themes at 100 and 150 % "
+    TEST_CASE("persist_panel - zero canary vertices and zero stock items in every built-in theme at 100 and 150 % "
       "[kit_conformance]") {
         editor_test::headless_editor editor = {};
         const std::string thing = editor.create_entity("Thing");
@@ -1315,7 +1321,7 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
                 // covers the value pin) selected and lost's row hovered.
                 editor.context().selection().set(std::vector<core::uuid>{guid_of(thing)});
             }
-            for (const std::string_view name : THEMES) {
+            for (const std::string_view name : theme_names()) {
                 editor.context().user_settings().activeTheme = std::string(name);
                 editor.context().sync_themes();
                 REQUIRE(editor.context().themes().active().name == name);

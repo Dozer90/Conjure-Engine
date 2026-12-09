@@ -40,6 +40,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -636,8 +637,14 @@ namespace {
     constexpr std::string_view TAB_MENU_ITEMS[] = {"close", "close_others", "undock", "reset_layout"};
     constexpr std::string_view TAB_MENU_LABELS[] = {"Close", "Close others", "Undock", "Reset layout"};
 
-    // The six built-in themes.
-    constexpr std::string_view THEMES[] = {"Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast"};
+    /// <summary>
+    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
+    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
+    /// </summary>
+    [[nodiscard]] auto theme_names() {
+        return conjure::editor::builtin_themes() |
+          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
+    }
 
     /// <summary>
     /// The window of the popup open; nullptr unless exactly one is open.
@@ -2154,8 +2161,8 @@ TEST_SUITE("editor/ui/editor_panel") {
         CHECK(bench.panel("viewport").is_open());
     }
 
-    TEST_CASE("editor_panel - the dock chrome draws no ImGui ink and no stock item in six themes, at 100 and 150 % "
-      "[kit_conformance]") {
+    TEST_CASE("editor_panel - the dock chrome draws no ImGui ink and no stock item in every built-in theme, at 100 and "
+      "150 % [kit_conformance]") {
         for (const f32 scale : {1.0f, 1.5f}) {
             CAPTURE(scale);
             chrome_bench bench(scale);
@@ -2185,7 +2192,7 @@ TEST_SUITE("editor/ui/editor_panel") {
             REQUIRE(narrow->TabBar != nullptr);
             CHECK(narrow->TabBar->WidthAllTabsIdeal > narrow->TabBar->BarRect.GetWidth());
             REQUIRE(bench.window(DECORATED).DockNode == bench.window("persist").DockNode);
-            for (const std::string_view name : THEMES) {
+            for (const std::string_view name : theme_names()) {
                 CAPTURE(name);
                 bench.editor().context().themes().request(name);
                 bench.frames(2);
@@ -2209,13 +2216,13 @@ TEST_SUITE("editor/ui/editor_panel") {
         }
     }
 
-    TEST_CASE("editor_panel - the tab menu draws no ImGui ink and no stock item in all six themes, at 100 and 150 % "
-      "[kit_conformance]") {
+    TEST_CASE("editor_panel - the tab menu draws no ImGui ink and no stock item in every built-in theme, at 100 and "
+      "150 % [kit_conformance]") {
         for (const f32 scale : {1.0f, 1.5f}) {
             chrome_bench bench(scale);
             ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
             bench.frames(3);
-            for (const std::string_view name : THEMES) {
+            for (const std::string_view name : theme_names()) {
                 CAPTURE(name);
                 CAPTURE(scale);
                 bench.editor().context().themes().request(name);

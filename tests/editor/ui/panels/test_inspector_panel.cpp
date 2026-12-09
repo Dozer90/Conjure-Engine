@@ -40,6 +40,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -82,6 +83,15 @@ using namespace conjure::editor;
 using namespace conjure::editor::ui;
 
 namespace {
+    /// <summary>
+    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
+    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
+    /// </summary>
+    [[nodiscard]] auto theme_names() {
+        return conjure::editor::builtin_themes() |
+          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
+    }
+
     constexpr std::string_view TRANSFORM = "conjure.scene.local_transform";
     constexpr std::string_view NAME = "conjure.scene.name";
     constexpr std::string_view SPRITE = "conjure.renderer.sprite";
@@ -2751,8 +2761,8 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
     /*-----------------------------------------------------------------------*/
     // Enforcement (04b 3.16.7)
 
-    TEST_CASE("inspector_panel - zero canary and zero stock items in six themes at 100 and 150 %, during play "
-      "[kit_conformance]") {
+    TEST_CASE("inspector_panel - zero canary and zero stock items in every built-in theme at 100 and 150 %, during "
+      "play [kit_conformance]") {
         editor_test::headless_editor editor = {};
         register_mixer(editor);
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
@@ -2776,9 +2786,6 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         imgui_frame_scope scope(math::vec2(1200.0f, 2400.0f));
         editor_test::ui_kit uiKit;
         kit_test::kit_probe_scope probe;
-        constexpr std::array<std::string_view, 6> THEMES = {
-            "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
-        };
         constexpr ImVec2 SWEEP_PANEL = ImVec2(510.0f, 2200.0f);
         // editor UX round 2, item 12: the sweep also opens the settings menu and turns Advanced on, so the menu, the
         // Entity section's Guid row and the entity's own components are drawn too.
@@ -2786,7 +2793,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         activate(editor, panel, scope, record().find(inspector_panel::SETTINGS_KEY)->id);
         click_menu_item(editor, panel, scope, inspector_panel::ADVANCED_ITEM);
         REQUIRE(panel.advanced());
-        for (const std::string_view theme : THEMES) {
+        for (const std::string_view theme : theme_names()) {
             for (const f32 uiScale : {1.0f, 1.5f}) {
                 CAPTURE(theme);
                 CAPTURE(uiScale);

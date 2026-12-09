@@ -29,6 +29,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <ranges>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -88,9 +89,19 @@ namespace {
     constexpr item_state_flags HOVERED = item_state_flags::HOVERED;
     constexpr item_state_flags HELD = item_state_flags::HOVERED | item_state_flags::HELD;
 
+    // The six original built-ins, in order: the tables of per-theme figures below are theirs.
     constexpr std::array<std::string_view, 6> BUILT_INS = {
         "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
     };
+
+    /// <summary>
+    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
+    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
+    /// </summary>
+    [[nodiscard]] auto theme_names() {
+        return conjure::editor::builtin_themes() |
+          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
+    }
 
     [[nodiscard]] ImU32 packed(const theme_colour &colour) noexcept {
         return IM_COL32(colour.r, colour.g, colour.b, colour.a);
@@ -527,7 +538,7 @@ TEST_SUITE("editor/kit/controls") {
             .look = button_look::PRIMARY,
             .dropdown = true,
         };
-        for (const std::string_view name : BUILT_INS) {
+        for (const std::string_view name : theme_names()) {
             CAPTURE(name);
             const theme &value = kit_test::builtin(name);
             // The built-ins share their fonts, so the one atlas serves them all.
@@ -694,7 +705,7 @@ TEST_SUITE("editor/kit/controls") {
         const theme &first = kit_test::builtin(BUILT_INS[0]);
         frame.kit().apply_theme(first);
         CONJURE_REQUIRE_OK(frame.kit().type().try_rebuild(first, 1.0f, folders));
-        for (const std::string_view name : BUILT_INS) {
+        for (const std::string_view name : theme_names()) {
             CAPTURE(name);
             const theme &value = kit_test::builtin(name);
             REQUIRE(value.fonts == first.fonts);
@@ -828,7 +839,7 @@ TEST_SUITE("editor/kit/controls") {
         }};
         constexpr std::array<item_state_flags, 3> LOOKS = {item_state_flags::NONE, HOVERED, HELD};
         kit_test::kit_test_frame frame;
-        for (const std::string_view name : BUILT_INS) {
+        for (const std::string_view name : theme_names()) {
             CAPTURE(name);
             frame.kit().apply_theme(kit_test::builtin(name));
             const token_set &tokens = frame.kit().tokens();
@@ -914,7 +925,7 @@ TEST_SUITE("editor/kit/controls") {
         const theme &first = kit_test::builtin(BUILT_INS[0]);
         frame.kit().apply_theme(first);
         CONJURE_REQUIRE_OK(frame.kit().type().try_rebuild(first, 1.0f, folders));
-        for (const std::string_view name : BUILT_INS) {
+        for (const std::string_view name : theme_names()) {
             CAPTURE(name);
             const theme &value = kit_test::builtin(name);
             REQUIRE(value.fonts == first.fonts);
@@ -1587,7 +1598,7 @@ TEST_SUITE("editor/kit/controls") {
         // ring), with no accent anywhere.
         const rect bounds = rect::at(math::vec2(100.0f, 100.0f), math::vec2(120.0f, 26.0f));
         const button_props closedPill = {.label = "Persist", .detail = "4", .emphasis = tone::PERSIST};
-        for (const std::string_view theme : BUILT_INS) {
+        for (const std::string_view theme : theme_names()) {
             CAPTURE(theme);
             frame.kit().apply_theme(kit_test::builtin(theme));
             const theme_colour persist = colour_of(frame, colour_token::PERSIST);
@@ -1728,7 +1739,7 @@ TEST_SUITE("editor/kit/controls") {
         kit_test::kit_test_frame frame;
         const rect bounds = rect::at(math::vec2(100.0f, 100.0f), math::vec2(180.0f, 22.0f));
         const rect chevronArea{math::vec2(bounds.max.x - 6.0f - 10.0f - 1.0f, bounds.min.y), bounds.max};
-        for (const std::string_view name : BUILT_INS) {
+        for (const std::string_view name : theme_names()) {
             CAPTURE(name);
             frame.kit().apply_theme(kit_test::builtin(name));
             const token_set &tokens = frame.kit().tokens();
@@ -1810,7 +1821,7 @@ TEST_SUITE("editor/kit/controls") {
             {item_state_flags::NONE, true, colour_token::GHOST_HOVERED, colour_token::MUTED},
             {item_state_flags::HELD, false, colour_token::SUNKEN_HELD, colour_token::MUTED},
         }};
-        for (const std::string_view name : BUILT_INS) {
+        for (const std::string_view name : theme_names()) {
             CAPTURE(name);
             frame.kit().apply_theme(kit_test::builtin(name));
             const token_set &tokens = frame.kit().tokens();
@@ -2028,7 +2039,7 @@ TEST_SUITE("editor/kit/controls") {
 
     TEST_CASE("pin_toggle - the persist icon reads on a partial pin's steps and a covered one's fill in every theme") {
         kit_test::kit_test_frame frame;
-        for (const std::string_view name : BUILT_INS) {
+        for (const std::string_view name : theme_names()) {
             CAPTURE(name);
             frame.kit().apply_theme(kit_test::builtin(name));
             const token_set &tokens = frame.kit().tokens();
@@ -2413,7 +2424,7 @@ TEST_SUITE("editor/kit/controls") {
           .height = control_height::LARGE,
           .iconSize = metric::ICON_SMALL,
         };
-        for (const std::string_view name : BUILT_INS) {
+        for (const std::string_view name : theme_names()) {
             CAPTURE(name);
             frame.kit().apply_theme(kit_test::builtin(name));
             (void) frame.frame([&] {
@@ -2449,7 +2460,7 @@ TEST_SUITE("editor/kit/controls") {
         CHECK(recorded(frame, "lit_on").text == colour_token::PERSIST);
         CHECK(recorded(frame, "lit_partial").text == colour_token::PERSIST);
         // Muted reads on the band (persistSoft) as an icon in every built-in, where faint falls to 2.4:1.
-        for (const std::string_view name : BUILT_INS) {
+        for (const std::string_view name : theme_names()) {
             CAPTURE(name);
             const token_set tokens = make_token_set(kit_test::builtin(name));
             const theme_colour band = tokens.colour(colour_token::PERSIST_SOFT);

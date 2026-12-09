@@ -36,6 +36,7 @@
 #include <array>
 #include <cmath>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -48,6 +49,15 @@ using namespace conjure::editor;
 using namespace conjure::editor::ui;
 
 namespace {
+    /// <summary>
+    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
+    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
+    /// </summary>
+    [[nodiscard]] auto theme_names() {
+        return conjure::editor::builtin_themes() |
+          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
+    }
+
     /// <summary>
     /// One frame of the panel in a window pinned at the top left of the display, 'size' large; 'other' also draws
     /// a window over the rest of the display, so the cursor can be over a window that is not the panel's.
@@ -642,16 +652,13 @@ TEST_SUITE("editor/ui/panels/game_panel") {
         CHECK((window->Flags & ImGuiWindowFlags_NoScrollWithMouse) != 0);
     }
 
-    TEST_CASE("game_panel - zero canary vertices and zero stock items in all six themes at 100 and 150 % "
+    TEST_CASE("game_panel - zero canary vertices and zero stock items in every built-in theme at 100 and 150 % "
       "[kit_conformance]") {
         editor_test::headless_editor editor = {};
         game_panel panel = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
         editor_test::ui_kit uiKit;
         draw_pinned(editor.context(), panel, scope);
-        constexpr std::array<std::string_view, 6> themes = {
-            "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
-        };
         kit_test::kit_probe_scope probe;
         // Editing without a camera (the empty state), then paused (the play border).
         for (const bool paused : {false, true}) {
@@ -659,7 +666,7 @@ TEST_SUITE("editor/ui/panels/game_panel") {
                 (void) editor.ok("play.start");
                 (void) editor.ok("play.pause");
             }
-            for (const std::string_view name : themes) {
+            for (const std::string_view name : theme_names()) {
                 editor.context().user_settings().activeTheme = std::string(name);
                 editor.context().sync_themes();
                 REQUIRE(editor.context().themes().active().name == name);

@@ -29,6 +29,7 @@
 #include <cmath>
 #include <format>
 #include <limits>
+#include <ranges>
 #include <set>
 #include <span>
 #include <string>
@@ -48,9 +49,14 @@ using namespace conjure::editor;
 using namespace conjure::editor::ui;
 
 namespace {
-    constexpr std::array<std::string_view, 6> THEMES = {
-        "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
-    };
+    /// <summary>
+    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
+    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
+    /// </summary>
+    [[nodiscard]] auto theme_names() {
+        return conjure::editor::builtin_themes() |
+          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
+    }
 
     // Tall and wide enough for the whole gallery at 150 %, so the sweeps draw every section.
     constexpr ImVec2 GALLERY_SIZE = ImVec2(1800.0f, 8400.0f);
@@ -450,14 +456,15 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
         }
     }
 
-    TEST_CASE("widget_gallery_panel - the Disabled column's colour swatch and asset thumbnail dim in all six themes") {
+    TEST_CASE("widget_gallery_panel - the Disabled column's colour swatch and asset thumbnail dim in "
+      "every built-in theme") {
         // The owner checkpoint showed them at full strength beside the dimmed rest of the column (3.16.12): now the
         // sample is moved DISABLED_SWATCH_MIX towards panel, inside the disabled edge.
         constexpr theme_colour COLOUR = {0xff, 0xe2, 0xb8, 0xff};         // the gallery's colour sample
         constexpr theme_colour THUMBNAIL = {0xd6, 0xdb, 0xe3, 0xff};      // its asset slot's preview
         gallery_bench bench;
         bench.draw();
-        for (const std::string_view name : THEMES) {
+        for (const std::string_view name : theme_names()) {
             CAPTURE(name);
             bench.kit.apply_theme(kit_test::builtin(name));
             bench.draw();
@@ -699,13 +706,13 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
         }
     }
 
-    TEST_CASE("widget_gallery_panel - zero canary vertices and zero stock items in all six themes, at 100 and 150 % "
-      "[kit_conformance]") {
+    TEST_CASE("widget_gallery_panel - zero canary vertices and zero stock items in every built-in theme, at 100 and "
+      "150 % [kit_conformance]") {
         gallery_bench bench;
         bench.draw();
         kit_test::kit_probe_scope probe;
         for (const f32 scale : {1.0f, 1.5f}) {
-            for (const std::string_view name : THEMES) {
+            for (const std::string_view name : theme_names()) {
                 CAPTURE(name);
                 CAPTURE(scale);
                 bench.kit.apply_theme(kit_test::builtin(name), scale);
@@ -751,7 +758,7 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
         const auto sweep = [&] {
             kit_test::kit_probe_scope probe;
             for (const f32 scale : {1.0f, 1.5f}) {
-                for (const std::string_view name : THEMES) {
+                for (const std::string_view name : theme_names()) {
                     CAPTURE(name);
                     CAPTURE(scale);
                     bench.kit.apply_theme(kit_test::builtin(name), scale);

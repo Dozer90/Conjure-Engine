@@ -28,6 +28,7 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -42,9 +43,14 @@ using namespace conjure::editor;
 using namespace conjure::editor::kit;
 
 namespace {
-    constexpr std::array<std::string_view, 6> THEMES = {
-        "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
-    };
+    /// <summary>
+    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
+    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
+    /// </summary>
+    [[nodiscard]] auto theme_names() {
+        return conjure::editor::builtin_themes() |
+          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
+    }
 
     constexpr std::array<f32, 2> SCALES = {1.0f, 1.5f};
 
@@ -559,8 +565,8 @@ TEST_SUITE("editor/kit/colour_picker") {
         CHECK(frame.kit().record().find("two") == nullptr);
     }
 
-    TEST_CASE("colour_picker - steady frames allocate nothing, no stock item or canary, six themes at 100 and 150 % "
-      "[kit_conformance]") {
+    TEST_CASE("colour_picker - steady frames allocate nothing, no stock item or canary, every built-in theme at 100 "
+      "and 150 % [kit_conformance]") {
         kit_test::kit_test_frame frame(math::vec2(800.0f, 700.0f));
         frame.kit().set_canary_enabled(true);
         theme_colour value = {0x4c, 0x8d, 0xff, 0xc0};
@@ -580,7 +586,7 @@ TEST_SUITE("editor/kit/colour_picker") {
               rect::at(math::vec2(10.0f, 420.0f), math::vec2(340.0f, 61.0f)));
         };
         kit_test::kit_probe_scope probe;
-        for (const std::string_view name : THEMES) {
+        for (const std::string_view name : theme_names()) {
             for (const f32 scale : SCALES) {
                 CAPTURE(name);
                 CAPTURE(scale);
@@ -603,8 +609,8 @@ TEST_SUITE("editor/kit/colour_picker") {
         CONJURE_CHECK_NO_ALLOCATIONS((void) frame.frame(body));
     }
 
-    TEST_CASE("colour_swatch - its picker popup, open: no stock item or canary in six themes at 100 and 150 % "
-      "[kit_conformance]") {
+    TEST_CASE("colour_swatch - its picker popup, open: no stock item or canary in every built-in theme at 100 and 150 "
+      "% [kit_conformance]") {
         // 3.16.7 item 5 for the popup the swatch opens (the inspector's colours, the Theme editor's, a gradient
         // stop's).
         kit_test::kit_test_frame frame(math::vec2(800.0f, 700.0f));
@@ -621,7 +627,7 @@ TEST_SUITE("editor/kit/colour_picker") {
         (void) frame.frame(body);
         REQUIRE(frame.kit().record().count(widget_kind::COLOUR_PICKER) == 1);
         kit_test::kit_probe_scope probe;
-        for (const std::string_view name : THEMES) {
+        for (const std::string_view name : theme_names()) {
             for (const f32 scale : SCALES) {
                 CAPTURE(name);
                 CAPTURE(scale);
@@ -1523,7 +1529,7 @@ TEST_SUITE("editor/kit/colour_picker") {
         // its accent edge on an accent fill. A handle's edge is muted now; the selected one's is the accent, OVERLINE
         // thick, with a line of panel between it and the stop's colour.
         kit_test::kit_test_frame frame;
-        for (const std::string_view name : THEMES) {
+        for (const std::string_view name : theme_names()) {
             CAPTURE(name);
             frame.kit().apply_theme(kit_test::builtin(name), 1.0f);
             const token_set &tokens = frame.kit().tokens();

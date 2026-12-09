@@ -23,6 +23,7 @@
 #include <array>
 #include <filesystem>
 #include <memory>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -45,9 +46,14 @@ namespace {
         return options;
     }
 
-    constexpr std::array<std::string_view, 6> THEMES = {
-        "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
-    };
+    /// <summary>
+    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
+    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
+    /// </summary>
+    [[nodiscard]] auto theme_names() {
+        return conjure::editor::builtin_themes() |
+          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
+    }
 
     /// <summary>
     /// One frame of the dialog in a kit frame of the test's ui_kit, as the workspace draws it.
@@ -344,7 +350,7 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK(exported(0, 0) == "exported 0 assets, 0 bytes to out");
     }
 
-    TEST_CASE("export_dialog - zero canary vertices and zero stock items in all six themes at 100 and 150 % "
+    TEST_CASE("export_dialog - zero canary vertices and zero stock items in every built-in theme at 100 and 150 % "
       "[kit_conformance]") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");
@@ -355,7 +361,7 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         editor_test::ui_kit uiKit;
         draw_dialog(editor, dialog, scope);
         kit_test::kit_probe_scope probe;
-        for (const std::string_view name : THEMES) {
+        for (const std::string_view name : theme_names()) {
             editor.context().user_settings().activeTheme = std::string(name);
             editor.context().sync_themes();
             REQUIRE(editor.context().themes().active().name == name);

@@ -32,6 +32,7 @@
 #include <filesystem>
 #include <format>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -47,9 +48,14 @@ using namespace conjure::editor;
 using namespace conjure::editor::ui;
 
 namespace {
-    constexpr std::array<std::string_view, 6> THEMES = {
-        "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
-    };
+    /// <summary>
+    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
+    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
+    /// </summary>
+    [[nodiscard]] auto theme_names() {
+        return conjure::editor::builtin_themes() |
+          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
+    }
 
     [[nodiscard]] const theme &builtin(std::string_view name) {
         const theme *found = find_builtin_theme(name);
@@ -1517,7 +1523,7 @@ TEST_SUITE("editor/ui/panels/theme_editor_panel") {
         CHECK(panel.message().starts_with("Imported Typed Ocean"));
     }
 
-    TEST_CASE("theme_editor_panel - zero canary vertices and zero stock items in all six themes at 100 and 150 % "
+    TEST_CASE("theme_editor_panel - zero canary vertices and zero stock items in every built-in theme at 100 and 150 % "
       "[kit_conformance]") {
         editor_test::headless_editor editor = {};
         {
@@ -1533,7 +1539,7 @@ TEST_SUITE("editor/ui/panels/theme_editor_panel") {
         frames(editor, panel, scope, 2);
         kit_test::kit_probe_scope probe;
         const auto swept = [&]() {
-            for (const std::string_view name : THEMES) {
+            for (const std::string_view name : theme_names()) {
                 editor.context().user_settings().activeTheme = std::string(name);
                 editor.context().sync_themes();
                 REQUIRE(editor.context().themes().active().name == name);

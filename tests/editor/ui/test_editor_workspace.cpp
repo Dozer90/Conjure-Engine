@@ -74,6 +74,7 @@
 #include <initializer_list>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -89,9 +90,14 @@ using namespace conjure::editor;
 using namespace conjure::editor::ui;
 
 namespace {
-    constexpr std::array<std::string_view, 6> THEMES = {
-        "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
-    };
+    /// <summary>
+    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
+    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
+    /// </summary>
+    [[nodiscard]] auto theme_names() {
+        return conjure::editor::builtin_themes() |
+          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
+    }
 
     /// <summary>
     /// Counts the items ImGui registers in the main menu bar and in popup windows by whether the canary was pushed on
@@ -4303,8 +4309,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         (void) editor.ok("play.stop");
     }
 
-    TEST_CASE("editor_workspace - every menu and a submenu: zero canary and stock items in six themes, 100 and 150 % "
-      "[kit_conformance]") {
+    TEST_CASE("editor_workspace - every menu and a submenu: zero canary and stock items in every built-in theme, 100 "
+      "and 150 % [kit_conformance]") {
         editor_test::headless_editor editor = {};
         // Assets and Entity open with their script and prefab items enabled: an entity selected, and (with the
         // scripting module) the scripts/Game.csproj Compile scripts needs.
@@ -4342,7 +4348,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
             CHECK(coverage.covered > 0);
             CHECK(coverage.uncovered == 0);
         };
-        for (const std::string_view name : THEMES) {
+        for (const std::string_view name : theme_names()) {
             editor.context().user_settings().activeTheme = std::string(name);
             editor.context().sync_themes();
             for (const f32 scale : {1.0f, 1.5f}) {
@@ -4370,8 +4376,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         }
     }
 
-    TEST_CASE("editor_workspace - every dialog: zero canary and zero stock items in six themes at 100 and 150 % "
-      "[kit_conformance]") {
+    TEST_CASE("editor_workspace - every dialog: zero canary and zero stock items in every built-in theme at 100 and "
+      "150 % [kit_conformance]") {
         std::vector<std::array<const char *, 3>> dialogs = {
             {"File", "Open project...", "open_project"},
             {"File", "New project...", "new_project"},
@@ -4418,7 +4424,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
             CHECK(coverage.covered > 0);
             CHECK(coverage.uncovered == 0);
         };
-        for (const std::string_view name : THEMES) {
+        for (const std::string_view name : theme_names()) {
             editor.context().user_settings().activeTheme = std::string(name);
             editor.context().sync_themes();
             for (const f32 scale : {1.0f, 1.5f}) {

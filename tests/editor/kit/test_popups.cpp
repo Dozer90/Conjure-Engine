@@ -29,6 +29,7 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -44,9 +45,14 @@ using namespace conjure::editor::kit;
 
 namespace {
     constexpr std::string_view HINT = "Undo (Ctrl+Z)";
-    constexpr std::array<std::string_view, 6> THEMES = {
-        "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
-    };
+    /// <summary>
+    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
+    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
+    /// </summary>
+    [[nodiscard]] auto theme_names() {
+        return conjure::editor::builtin_themes() |
+          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
+    }
     constexpr std::array<f32, 2> SCALES = {1.0f, 1.5f};
     constexpr const char *MENU_WINDOW = "###Menu_00";
     constexpr const char *SUBMENU_WINDOW = "###Menu_01";
@@ -1212,7 +1218,7 @@ TEST_SUITE("editor/kit/popups") {
             menus.draw();
             dialog.draw();
         };
-        for (const std::string_view name : THEMES) {
+        for (const std::string_view name : theme_names()) {
             CAPTURE(name);
             frame.kit().apply_theme(kit_test::builtin(name));
             const token_set &tokens = frame.kit().tokens();
@@ -2220,8 +2226,8 @@ TEST_SUITE("editor/kit/popups") {
     /*=======================================================================*/
     // The kit's alone, and allocation-free
 
-    TEST_CASE("popups - zero canary vertices and zero stock items in every popup, in all six themes at 100 and 150 % "
-      "[kit_conformance]") {
+    TEST_CASE("popups - zero canary vertices and zero stock items in every popup, in every built-in theme at 100 and "
+      "150 % [kit_conformance]") {
         kit_test::kit_test_frame frame;
         frame.kit().set_canary_enabled(true);
         main_menu menus;
@@ -2258,7 +2264,7 @@ TEST_SUITE("editor/kit/popups") {
           std::string_view scene,
           const std::function<void()> &settle
         ) {
-            for (const std::string_view name : THEMES) {
+            for (const std::string_view name : theme_names()) {
                 for (const f32 scale : SCALES) {
                     CAPTURE(scene);
                     CAPTURE(name);
@@ -3108,7 +3114,7 @@ TEST_SUITE("editor/kit/popups") {
         const std::function<void()> body = [&] {
             show_tooltip(HINT);
         };
-        for (const std::string_view name : THEMES) {
+        for (const std::string_view name : theme_names()) {
             CAPTURE(name);
             frame.kit().apply_theme(kit_test::builtin(name));
             const token_set &tokens = frame.kit().tokens();

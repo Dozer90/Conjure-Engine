@@ -39,6 +39,7 @@
 
 #include <array>
 #include <filesystem>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -63,9 +64,14 @@ using editor_test::rendering_on_disk;
 #endif
 
 namespace {
-    constexpr std::array<std::string_view, 6> THEMES = {
-        "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
-    };
+    /// <summary>
+    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
+    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
+    /// </summary>
+    [[nodiscard]] auto theme_names() {
+        return conjure::editor::builtin_themes() |
+          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
+    }
 
     /// <summary>
     /// update() and one kit frame of the panel in a window pinned at the origin, 700 x 4000, so every row shows.
@@ -1130,8 +1136,8 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK(content->Pos.x - content->ParentWindow->InnerRect.Min.x == doctest::Approx(0.0f));
     }
 
-    TEST_CASE("project_settings_panel - zero canary vertices and zero stock items in all six themes at 100 and 150 % "
-      "[kit_conformance]") {
+    TEST_CASE("project_settings_panel - zero canary vertices and zero stock items in every built-in theme at 100 and "
+      "150 % [kit_conformance]") {
         editor_test::headless_editor editor = {};
         project_settings_panel panel = {};
         imgui_frame_scope scope(math::vec2(800.0f, 4000.0f));
@@ -1143,7 +1149,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         frames(editor, panel, scope, 2);
         REQUIRE(record().count(kit::widget_kind::LIST_ROW) == 4);
         kit_test::kit_probe_scope probe;
-        for (const std::string_view name : THEMES) {
+        for (const std::string_view name : theme_names()) {
             editor.context().user_settings().activeTheme = std::string(name);
             editor.context().sync_themes();
             REQUIRE(editor.context().themes().active().name == name);

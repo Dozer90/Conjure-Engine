@@ -557,8 +557,8 @@ namespace {
 TEST_SUITE("editor/ui/default_layout") {
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
-    TEST_CASE("default_layout - the migrated panels in six themes at 100 and 150 %: no canary ink, no stock item "
-      "[kit_conformance]") {
+    TEST_CASE("default_layout - the migrated panels in every built-in theme at 100 and 150 %: no canary ink, no stock "
+      "item [kit_conformance]") {
         // 3.16.7 item 5 for the whole default layout: the hierarchy with pins, changes and a dimmed row, the inspector
         // with several components and a prefab instance, the Scene view playing and paused, Persist with pins (one
         // skipped at Stop) and its last stop's report, the console with a line of every level, the pinned list's
@@ -650,7 +650,9 @@ TEST_SUITE("editor/ui/default_layout") {
                 session.frames(2);
             }
         };
-        for (const theme_file &entry : THEMES) {
+        // editor UX round 2, OWNER ADDENDUM (more built-in themes): the sweep runs every built-in theme, the nine
+        // added ones too (was the six of THEMES, which name the structural references).
+        for (const theme &entry : builtin_themes()) {
             for (const f32 scale : {1.0f, 1.5f}) {
                 CAPTURE(entry.name);
                 CAPTURE(scale);
@@ -713,7 +715,7 @@ TEST_SUITE("editor/ui/default_layout") {
         // Editing after Stop: the Persist panel's report of the last stop, with the pin Stop skipped (its entity was
         // destroyed in play), in every theme at both scales.
         (void) editor.ok("play.stop");
-        for (const theme_file &entry : THEMES) {
+        for (const theme &entry : builtin_themes()) {
             for (const f32 scale : {1.0f, 1.5f}) {
                 CAPTURE(entry.name);
                 CAPTURE(scale);
@@ -909,7 +911,8 @@ TEST_SUITE("editor/ui/default_layout") {
         set_up(editor, workspace, session);
         REQUIRE(workspace.show_panel(theme_editor_panel::REGISTRY_NAME));
         session.frames(4);
-        for (const theme_file &file : THEMES) {
+        // editor UX round 2, OWNER ADDENDUM (more built-in themes): every built-in theme, the nine added ones too.
+        for (const theme &file : builtin_themes()) {
             CAPTURE(file.name);
             session.show(file.name, 1.0f);
             session.frames(2);

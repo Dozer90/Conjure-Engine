@@ -34,6 +34,7 @@
 #include <filesystem>
 #include <functional>
 #include <limits>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -51,6 +52,15 @@ using namespace conjure::editor;
 using namespace conjure::editor::kit;
 
 namespace {
+    /// <summary>
+    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
+    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
+    /// </summary>
+    [[nodiscard]] auto theme_names() {
+        return conjure::editor::builtin_themes() |
+          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
+    }
+
     /// <summary>
     /// The edit_results of a field summed over frames.
     /// </summary>
@@ -1395,9 +1405,6 @@ TEST_SUITE("editor/kit/fields") {
     TEST_CASE("colour_swatch and asset_slot - disabled, the value dims towards panel in every theme, recognisable") {
         // The rest of a disabled column dims (3.16.4), so the swatches do too (3.16.12): the value moved
         // DISABLED_SWATCH_MIX towards panel, inside the disabled edge, still telling one colour from another.
-        constexpr std::array<std::string_view, 6> THEMES = {
-            "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
-        };
         // A saturated red, the gallery's light peach and the asset slot sample's grey.
         constexpr std::array<theme_colour, 3> VALUES = {{
             {0xe0, 0x4a, 0x3c, 0xff}, {0xff, 0xe2, 0xb8, 0xff}, {0xd6, 0xdb, 0xe3, 0xff},
@@ -1407,7 +1414,7 @@ TEST_SUITE("editor/kit/fields") {
         const rect thumbnailBounds = rect::at(slotBounds.min, math::vec2(22.0f, 22.0f));
         kit_test::kit_test_frame frame;
         std::string asset = "cell_open";
-        for (const std::string_view name : THEMES) {
+        for (const std::string_view name : theme_names()) {
             frame.kit().apply_theme(kit_test::builtin(name));
             const theme_colour panel = colour_of(frame, colour_token::PANEL);
             for (const theme_colour &sample : VALUES) {
@@ -3242,14 +3249,11 @@ TEST_SUITE("editor/kit/fields") {
         frame.kit().set_metrics(nullptr);
     }
 
-    TEST_CASE("fields - phase 3's fields: zero canary vertices and stock items in six themes at 100 and 150 % "
-      "[kit_conformance]") {
+    TEST_CASE("fields - phase 3's fields: zero canary vertices and stock items in every built-in theme at 100 and 150 "
+      "% [kit_conformance]") {
         kit_test::kit_test_frame frame(math::vec2(800.0f, 600.0f));
         frame.kit().set_canary_enabled(true);
         constexpr std::array<std::string_view, 3> SPACES = {"Local", "World", "Screen"};
-        constexpr std::array<std::string_view, 6> THEMES = {
-            "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
-        };
         usize space = 1;
         std::array<f32, 3> euler = {0.0f, 90.0f, -45.0f};
         std::array<f32, 4> tint = {1.0f, 0.5f, 0.25f, 1.0f};
@@ -3275,7 +3279,7 @@ TEST_SUITE("editor/kit/fields") {
         (void) frame.frame(body);
         kit_test::kit_probe_scope probe;
         for (const f32 scale : {1.0f, 1.5f}) {
-            for (const std::string_view name : THEMES) {
+            for (const std::string_view name : theme_names()) {
                 CAPTURE(name);
                 CAPTURE(scale);
                 frame.kit().apply_theme(kit_test::builtin(name), scale);
