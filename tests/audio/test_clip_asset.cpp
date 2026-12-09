@@ -329,11 +329,11 @@ TEST_SUITE("audio/clip_asset") {
         const std::vector<byte> &blob = cooked.value();
 
         std::vector<byte> badMagic = blob;
-        badMagic[0] = byte{'X'};
+        badMagic.at(0) = byte{'X'};
         CONJURE_CHECK_ERROR(load_clip_blob(badMagic), audio_error::INVALID_CLIP);
 
         std::vector<byte> badVersion = blob;
-        badVersion[4] = byte{9};
+        badVersion.at(4) = byte{9};
         CONJURE_CHECK_ERROR(load_clip_blob(badVersion), audio_error::INVALID_CLIP);
 
         std::vector<byte> badSize = blob;
@@ -341,11 +341,11 @@ TEST_SUITE("audio/clip_asset") {
         CONJURE_CHECK_ERROR(load_clip_blob(badSize), audio_error::INVALID_CLIP);
 
         std::vector<byte> badChannels = blob;
-        badChannels[9] = byte{6};
+        badChannels.at(9) = byte{6};
         CONJURE_CHECK_ERROR(load_clip_blob(badChannels), audio_error::INVALID_CLIP);
 
         std::vector<byte> badStorage = blob;
-        badStorage[8] = byte{5};
+        badStorage.at(8) = byte{5};
         CONJURE_CHECK_ERROR(load_clip_blob(badStorage), audio_error::INVALID_CLIP);
 
         std::vector<byte> tooShort(blob.begin(), blob.begin() + 10);
@@ -558,8 +558,7 @@ TEST_SUITE("audio/clip_asset") {
         fixture.source->add(wrap_blob(id, blob.value()), "assets://tone.wav");
         const assets::asset_ref<audio_clip> ref = fixture.manager->bind<audio_clip>(id);
         CONJURE_REQUIRE_OK(fixture.manager->load_blocking(id));
-        REQUIRE(ref.get() != nullptr);
-        const std::shared_ptr<const pcm_buffer> held = ref.get()->pcm;
+        const std::shared_ptr<const pcm_buffer> held = CONJURE_REQUIRE_NOT_NULL(ref.get()).pcm;
         const u32 firstVersion = ref.version();
 
         const core::result<std::vector<byte>> replacement = cook_clip(tone_wav(0.2), clip_import_settings{});
@@ -572,10 +571,9 @@ TEST_SUITE("audio/clip_asset") {
             fixture.manager->update();
             fixture.manager->end_frame();
         }
-        REQUIRE(ref.get() != nullptr);
         CHECK(ref.version() > firstVersion);
-        CHECK(ref.get()->info.frameCount == 9600);
-        CHECK(ref.get()->pcm.get() != held.get());
+        CHECK(CONJURE_REQUIRE_NOT_NULL(ref.get()).info.frameCount == 9600);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(ref.get()).pcm.get() != held.get());
         CHECK(held->frame_count() == 4800);
         CHECK(held.use_count() == 1);
     }

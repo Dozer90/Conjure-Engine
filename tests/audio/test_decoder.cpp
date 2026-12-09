@@ -274,14 +274,14 @@ TEST_SUITE("audio/decoder") {
             }
             // Half the attempts wear a valid magic so the decoder itself has to reject the body.
             if (attempt % 2 == 0) {
-                garbage[0] = byte{'R'};
-                garbage[1] = byte{'I'};
-                garbage[2] = byte{'F'};
-                garbage[3] = byte{'F'};
-                garbage[8] = byte{'W'};
-                garbage[9] = byte{'A'};
-                garbage[10] = byte{'V'};
-                garbage[11] = byte{'E'};
+                garbage.at(0) = byte{'R'};
+                garbage.at(1) = byte{'I'};
+                garbage.at(2) = byte{'F'};
+                garbage.at(3) = byte{'F'};
+                garbage.at(8) = byte{'W'};
+                garbage.at(9) = byte{'A'};
+                garbage.at(10) = byte{'V'};
+                garbage.at(11) = byte{'E'};
             }
             const core::result<clip_info> probed = probe(garbage);
             CHECK_FALSE(probed.has_value());
@@ -395,10 +395,10 @@ TEST_SUITE("audio/decoder") {
         // dr_wav derives the frame count from this field alone, so a forged header used to make
         // decode_to_pcm() reserve hundreds of megabytes (or throw) for 32 bytes of samples.
         std::vector<byte> forged = wav;
-        forged[40] = byte{0xF0};
-        forged[41] = byte{0xFF};
-        forged[42] = byte{0xFF};
-        forged[43] = byte{0x0F};
+        forged.at(40) = byte{0xF0};
+        forged.at(41) = byte{0xFF};
+        forged.at(42) = byte{0xFF};
+        forged.at(43) = byte{0x0F};
         CONJURE_CHECK_ERROR(probe(forged), audio_error::DECODE_FAILED);
         testing::allocation_scope scope = {};
         CONJURE_CHECK_ERROR(decode_to_pcm(forged, decode_options{}), audio_error::DECODE_FAILED);
@@ -410,8 +410,8 @@ TEST_SUITE("audio/decoder") {
 
         // A declared size the bytes could hold is tolerated: what exists is decoded.
         std::vector<byte> padded = wav;
-        padded[40] = byte{150};
-        padded[41] = byte{0};
+        padded.at(40) = byte{150};
+        padded.at(41) = byte{0};
         const core::result<clip_info> info = probe(padded);
         CONJURE_REQUIRE_OK(info);
         CHECK(info.value().frameCount == 75);
@@ -480,10 +480,10 @@ TEST_SUITE("audio/decoder") {
         const usize tagOffset = static_cast<usize>(tag - forged.begin());
         REQUIRE(forged.size() > tagOffset + 12);
         REQUIRE((static_cast<u8>(forged[tagOffset + 7]) & 1u) != 0);
-        forged[tagOffset + 8] = byte{0x0F};   // 0x0FFFFFF0 MPEG frames: about 3.5 days of audio in 4 KB
-        forged[tagOffset + 9] = byte{0xFF};
-        forged[tagOffset + 10] = byte{0xFF};
-        forged[tagOffset + 11] = byte{0xF0};
+        forged.at(tagOffset + 8) = byte{0x0F};   // 0x0FFFFFF0 MPEG frames: about 3.5 days of audio in 4 KB
+        forged.at(tagOffset + 9) = byte{0xFF};
+        forged.at(tagOffset + 10) = byte{0xFF};
+        forged.at(tagOffset + 11) = byte{0xF0};
 
         CONJURE_CHECK_ERROR(probe(forged), audio_error::DECODE_FAILED);
         CONJURE_CHECK_ERROR(decode_to_pcm(forged, decode_options{}), audio_error::DECODE_FAILED);

@@ -132,10 +132,13 @@ namespace conjure::editor {
             descriptor.flags |= command_flags::NOT_IN_BATCH;
         }
 
-        entry added = {};
-        added.descriptor = std::move(descriptor);
-        added.argsSchema = std::move(argsSchema).value();
-        added.resultSchema = std::move(resultSchema).value();
+        // Built whole with designated initialisers: a value-initialised entry assigned member by member left GCC 15
+        // -O2 reporting -Wmaybe-uninitialized on the moved std::function handler (code sweep W5-LINUX-DEV-BUILD-2).
+        entry added = {
+          .descriptor = std::move(descriptor),
+          .argsSchema = std::move(argsSchema).value(),
+          .resultSchema = std::move(resultSchema).value(),
+        };
         const auto position = std::lower_bound(
           mEntries.begin(),
           mEntries.end(),

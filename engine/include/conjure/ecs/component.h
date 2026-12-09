@@ -441,7 +441,10 @@ namespace conjure::ecs {
             return {};
         } else {
             // The object is built in storage aligned for the type (a std::vector only guarantees the
-            // default new alignment, too weak for alignas(32/64) types) and copied out afterwards.
+            // default new alignment, too weak for alignas(32/64) types). Its bytes are read and copied
+            // out while it is alive: after destroy_at the storage holds no value, and an optimiser that
+            // removes stores to dead objects (GCC's lifetime DSE at -O2) may have dropped the constructor's
+            // writes, so a copy taken afterwards could read garbage (code sweep W5-LINUX-DEV-BUILD).
             alignas(ComponentType) std::byte storage[sizeof(ComponentType)] = {};
             ComponentType *object = ::new (static_cast<void *>(storage)) ComponentType();
             bool allZero = true;
@@ -451,12 +454,12 @@ namespace conjure::ecs {
                     break;
                 }
             }
-            std::destroy_at(object);
-            if (allZero) {
-                return {};
+            std::vector<std::byte> bytes = {};
+            if (!allZero) {
+                bytes.resize(sizeof(ComponentType));
+                std::memcpy(bytes.data(), storage, sizeof(ComponentType));
             }
-            std::vector<std::byte> bytes(sizeof(ComponentType));
-            std::memcpy(bytes.data(), storage, sizeof(ComponentType));
+            std::destroy_at(object);
             return bytes;
         }
     }

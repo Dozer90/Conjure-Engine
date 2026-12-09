@@ -310,10 +310,11 @@ struct asset_manager::state {
             if (current != asset_state::LOADING && current != asset_state::RELOADING) {
                 continue;   // the slot left the pipeline while the job ran: its result is stale
             }
-            load_stage_result stage = {};
-            stage.header = completion.header;
-            stage.dependencies = std::move(completion.dependencies);
-            stage.output = std::move(completion.output);
+            load_stage_result stage = {
+              .header = completion.header,
+              .dependencies = std::move(completion.dependencies),
+              .output = std::move(completion.output),
+            };
             accept_stage(slot, data, std::move(stage));
         }
         drained.clear();

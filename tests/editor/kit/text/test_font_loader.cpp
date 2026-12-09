@@ -265,10 +265,10 @@ TEST_SUITE("editor/kit/text/font_loader") {
         }
         SUBCASE("a collection") {
             std::vector<std::byte> collection = font;
-            collection[0] = std::byte{'t'};
-            collection[1] = std::byte{'t'};
-            collection[2] = std::byte{'c'};
-            collection[3] = std::byte{'f'};
+            collection.at(0) = std::byte{'t'};
+            collection.at(1) = std::byte{'t'};
+            collection.at(2) = std::byte{'c'};
+            collection.at(3) = std::byte{'f'};
             CONJURE_CHECK_ERROR(check_font_data(collection), core::error_code::INVALID_ARGUMENT);
         }
         SUBCASE("cut short") {

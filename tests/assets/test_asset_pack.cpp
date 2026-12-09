@@ -153,15 +153,16 @@ TEST_SUITE("assets/asset_pack") {
         CONJURE_REQUIRE_OK(reader.open_bytes(good));
 
         std::vector<std::byte> badMagic = good;
-        badMagic[1] = std::byte{'x'};
+        badMagic.at(1) = std::byte{'x'};
         CONJURE_CHECK_ERROR(pack_reader().open_bytes(badMagic), assets_error::PACK_CORRUPT);
 
         std::vector<std::byte> badVersion = good;
-        badVersion[4] = std::byte{9};
+        badVersion.at(4) = std::byte{9};
         CONJURE_CHECK_ERROR(pack_reader().open_bytes(badVersion), assets_error::PACK_CORRUPT);
 
         std::vector<std::byte> flipped = good;
-        flipped.back() = static_cast<std::byte>(static_cast<u8>(flipped.back()) ^ 0x80);
+        std::byte &last = flipped.at(flipped.size() - 1);
+        last = static_cast<std::byte>(static_cast<u8>(last) ^ 0x80);
         CONJURE_CHECK_ERROR(pack_reader().open_bytes(flipped), assets_error::PACK_CORRUPT);
 
         std::vector<std::byte> truncated = good;

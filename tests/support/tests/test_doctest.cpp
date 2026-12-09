@@ -1,10 +1,14 @@
 #include "conjure/testing/doctest.h"
 
+#include "support_child_runner.h"
+
 #include "conjure/core/error.h"
+#include "conjure/core/process.h"
 #include "conjure/core/result.h"
 
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 using namespace conjure;
 using namespace conjure::core;
@@ -88,6 +92,64 @@ TEST_SUITE("testing/doctest") {
         CONJURE_CHECK_ERROR(parse_positive(-4, evaluations), error_code::INVALID_ARGUMENT);
 
         CHECK(evaluations == 1);
+    }
+
+    TEST_CASE("CONJURE_REQUIRE_NOT_NULL - yields the pointee and evaluates the expression once") {
+        int value = 7;
+        int evaluations = 0;
+        const auto pointTo = [&value, &evaluations]() -> int * {
+            ++evaluations;
+            return &value;
+        };
+
+        int &reached = CONJURE_REQUIRE_NOT_NULL(pointTo());
+        CHECK(evaluations == 1);
+        CHECK(&reached == &value);
+        reached = 9;
+        CHECK(value == 9);
+
+        // The constness of the pointee is kept: a pointer to const yields a reference to const.
+        const int *readOnly = &value;
+        static_assert(std::is_same_v<decltype(CONJURE_REQUIRE_NOT_NULL(readOnly)), const int &>);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(readOnly) == 9);
+    }
+
+    TEST_CASE("CONJURE_REQUIRE_NOT_NULL - a null pointer fails at the caller's file and ends the case") {
+        const process_result run = run_support_child(
+          {"-tc=support_child - CONJURE_REQUIRE_NOT_NULL with a null pointer ends the case", "--conjure-isolated"}
+        );
+
+        CHECK(run.exitCode != 0);
+        CHECK(run.exitCode != SKIP_EXIT_CODE);
+        CHECK(output_contains(run.standardOutput, "REQUIRE_NOT_NULL( missing ) is null"));
+        CHECK_FALSE(output_contains(run.standardOutput, "reached after the null pointer"));
+
+        // The failure is logged at the call's line in support_child.cpp, which the child prints before the call. The
+        // case's own start line is in the same file, so the file name alone would prove nothing. doctest writes the
+        // location as file(line): under MSVC and as file:line: elsewhere (its gnu_file_line default).
+        constexpr std::string_view CALL_LINE_PREFIX = "null call line ";
+        const usize prefixAt = run.standardOutput.find(CALL_LINE_PREFIX);
+        REQUIRE(prefixAt != std::string::npos);
+        const usize numberAt = prefixAt + CALL_LINE_PREFIX.size();
+        const std::string callLine =
+          run.standardOutput.substr(numberAt, run.standardOutput.find_first_not_of("0123456789", numberAt) - numberAt);
+        REQUIRE_FALSE(callLine.empty());
+        CAPTURE(callLine);
+        const bool atCaller = output_contains(run.standardOutput, "support_child.cpp(" + callLine + ")")
+                              || output_contains(run.standardOutput, "support_child.cpp:" + callLine + ":");
+        CHECK(atCaller);
+        CHECK_FALSE(output_contains(run.standardOutput, "doctest.h("));
+        CHECK_FALSE(output_contains(run.standardOutput, "doctest.h:"));
+
+        // Ended as a failed REQUIRE ends a case: no unexpected exception reported, and exactly one assertion, the
+        // failed one, on the summary's assertions line (every count there is one digit wide).
+        CHECK_FALSE(output_contains(run.standardOutput, "THREW exception"));
+        const usize assertionsAt = run.standardOutput.find("[doctest] assertions:");
+        REQUIRE(assertionsAt != std::string::npos);
+        const std::string assertionsLine =
+          run.standardOutput.substr(assertionsAt, run.standardOutput.find('\n', assertionsAt) - assertionsAt);
+        CAPTURE(assertionsLine);
+        CHECK(output_contains(assertionsLine, "assertions: 1 | 0 passed | 1 failed |"));
     }
 
     TEST_CASE("CONJURE_TEST_DEPRECATED_BEGIN - a deprecated call between the markers builds as a warning-free call") {

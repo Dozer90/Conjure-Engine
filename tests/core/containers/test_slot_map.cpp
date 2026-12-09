@@ -140,27 +140,23 @@ TEST_SUITE("core/slot_map") {
         REQUIRE(second.is_valid());
         CHECK(first != second);
         CHECK(map.size() == 2);
-        REQUIRE(map.find(first) != nullptr);
-        REQUIRE(map.find(second) != nullptr);
-        CHECK(*map.find(first) == "one");
-        CHECK(*map.find(second) == "two");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(map.find(first)) == "one");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(map.find(second)) == "two");
         CHECK(map.contains(first));
         CHECK(map.contains(second));
 
         const slot_map<std::string> &constMap = map;
-        REQUIRE(constMap.find(first) != nullptr);
-        CHECK(*constMap.find(first) == "one");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(constMap.find(first)) == "one");
 
-        *map.find(first) = "uno";
-        CHECK(*constMap.find(first) == "uno");
+        CONJURE_REQUIRE_NOT_NULL(map.find(first)) = "uno";
+        CHECK(CONJURE_REQUIRE_NOT_NULL(constMap.find(first)) == "uno");
     }
 
     TEST_CASE("slot_map - emplace constructs the element in place") {
         slot_map<std::pair<int, std::string>> map = {};
         const slot_key key = map.emplace(7, "seven");
-        REQUIRE(map.find(key) != nullptr);
-        CHECK(map.find(key)->first == 7);
-        CHECK(map.find(key)->second == "seven");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(map.find(key)).first == 7);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(map.find(key)).second == "seven");
     }
 
     TEST_CASE("slot_map - generation 0 is never issued and indices start at 0") {
@@ -189,8 +185,7 @@ TEST_SUITE("core/slot_map") {
             CHECK(reused.index == key.index);
             CHECK(reused.generation == key.generation + 1);
             CHECK(map.find(key) == nullptr);
-            REQUIRE(map.find(reused) != nullptr);
-            CHECK(*map.find(reused) == 43);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(map.find(reused)) == 43);
             CHECK(map.free_slot_count() == 0);
             CHECK(map.slot_count() == 1);
         }
@@ -228,8 +223,7 @@ TEST_SUITE("core/slot_map") {
         // The last element moved into the hole; its key must still resolve.
         CHECK(map.entries()[1].value() == 5);
         CHECK(map.entries()[1].key() == keys[5]);
-        REQUIRE(map.find(keys[5]) != nullptr);
-        CHECK(*map.find(keys[5]) == 5);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(map.find(keys[5])) == 5);
         CHECK(map.key_at(1) == keys[5]);
 
         for (int value = 0; value < 6; ++value) {
@@ -237,8 +231,7 @@ TEST_SUITE("core/slot_map") {
             if (value == 1) {
                 CHECK(map.find(keys[static_cast<usize>(value)]) == nullptr);
             } else {
-                REQUIRE(map.find(keys[static_cast<usize>(value)]) != nullptr);
-                CHECK(*map.find(keys[static_cast<usize>(value)]) == value);
+                CHECK(CONJURE_REQUIRE_NOT_NULL(map.find(keys[static_cast<usize>(value)])) == value);
             }
         }
 
@@ -269,7 +262,7 @@ TEST_SUITE("core/slot_map") {
         }
         CHECK(seenKeys == std::vector<slot_key>{a, b, c});
         CHECK(seenValues == std::vector<int>{10, 20, 30});
-        CHECK(*map.find(a) == 11);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(map.find(a)) == 11);
 
         int sum = 0;
         const slot_map<int> &constMap = map;
@@ -321,7 +314,7 @@ TEST_SUITE("core/slot_map") {
         CHECK(key == second);
         CHECK(&value == map.find(second));
         value = 20;
-        CHECK(*map.find(second) == 20);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(map.find(second)) == 20);
 
         // Equal iterators dereference to the same object, and *it is unaffected by ++it.
         auto a = map.begin();
@@ -339,16 +332,14 @@ TEST_SUITE("core/slot_map") {
         const swapped_key key = map.insert(5);
         CHECK(key.index == 0);
         CHECK(key.generation == 1);
-        REQUIRE(map.find(key) != nullptr);
-        CHECK(*map.find(key) == 5);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(map.find(key)) == 5);
 
         REQUIRE(map.erase(key));
         const swapped_key reused = map.insert(6);
         CHECK(reused.index == 0);
         CHECK(reused.generation == 2);
         CHECK(map.find(key) == nullptr);
-        REQUIRE(map.find(reused) != nullptr);
-        CHECK(*map.find(reused) == 6);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(map.find(reused)) == 6);
         CHECK(map.key_at(0) == reused);
     }
 
@@ -381,7 +372,7 @@ TEST_SUITE("core/slot_map") {
                 snapshot.push_back(key);
             }
             for (const slot_key key : snapshot) {
-                if (*map.find(key) < 5) {
+                if (CONJURE_REQUIRE_NOT_NULL(map.find(key)) < 5) {
                     CHECK(map.erase(key));
                 }
             }
@@ -444,7 +435,7 @@ TEST_SUITE("core/slot_map") {
         const slot_key reusedB = map.insert(5);
         CHECK(reusedB.index == b.index);
         CHECK(map.find(a) == nullptr);
-        CHECK(*map.find(reusedA) == 4);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(map.find(reusedA)) == 4);
         CHECK(map.slot_count() == 3);
 
         map.clear();
@@ -458,7 +449,7 @@ TEST_SUITE("core/slot_map") {
         map.reserve(100);
         CHECK(map.capacity() >= 100);
         CHECK(map.size() == 1);
-        CHECK(*map.find(key) == 1);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(map.find(key)) == 1);
     }
 
     TEST_CASE("slot_map - generation wrap retires the slot") {
@@ -556,21 +547,27 @@ TEST_SUITE("core/slot_map") {
         slot_map<std::string> copy = map;
         CHECK(copy.size() == 2);
         CHECK(copy.find(a) == nullptr);
-        CHECK(*copy.find(b) == "b");
-        CHECK(*copy.find(c) == "c");
-        *copy.find(b) = "changed";
-        CHECK(*map.find(b) == "b");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(copy.find(b)) == "b");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(copy.find(c)) == "c");
+        CONJURE_REQUIRE_NOT_NULL(copy.find(b)) = "changed";
+        CHECK(CONJURE_REQUIRE_NOT_NULL(map.find(b)) == "b");
 
         slot_map<std::string> moved = std::move(map);
         CHECK(moved.size() == 2);
-        CHECK(*moved.find(b) == "b");
-        CHECK(*moved.find(c) == "c");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(moved.find(b)) == "b");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(moved.find(c)) == "c");
 
+        // Copy-assigned over more elements of its own than the copy holds: all of them are replaced.
         slot_map<std::string> assigned = {};
+        for (const char *stale : {"x", "y", "z"}) {
+            static_cast<void>(assigned.insert(stale));
+        }
         assigned = copy;
-        CHECK(*assigned.find(b) == "changed");
+        CHECK(assigned.size() == 2);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(assigned.find(b)) == "changed");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(assigned.find(c)) == "c");
         assigned = std::move(moved);
-        CHECK(*assigned.find(b) == "b");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(assigned.find(b)) == "b");
     }
 
     TEST_CASE("regression - sweep-2026-11-12 F000: a moved-from slot_map is empty and reusable") {
@@ -583,8 +580,7 @@ TEST_SUITE("core/slot_map") {
 
         SUBCASE("move construction") {
             slot_map<std::string> constructed = std::move(source);
-            REQUIRE(constructed.find(second) != nullptr);
-            CHECK(*constructed.find(second) == "second");
+            CHECK(CONJURE_REQUIRE_NOT_NULL(constructed.find(second)) == "second");
             CHECK(constructed.free_slot_count() == 1);
         }
 
@@ -592,8 +588,7 @@ TEST_SUITE("core/slot_map") {
             slot_map<std::string> target = {};
             static_cast<void>(target.insert("replaced"));
             target = std::move(source);
-            REQUIRE(target.find(second) != nullptr);
-            CHECK(*target.find(second) == "second");
+            CHECK(CONJURE_REQUIRE_NOT_NULL(target.find(second)) == "second");
             CHECK(target.size() == 1);
             CHECK(target.free_slot_count() == 1);
         }
@@ -608,8 +603,7 @@ TEST_SUITE("core/slot_map") {
         const slot_key again = source.insert("again");
         CHECK(again.index == 0);
         CHECK(again.generation == 1);
-        REQUIRE(source.find(again) != nullptr);
-        CHECK(*source.find(again) == "again");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(source.find(again)) == "again");
         CHECK(source.size() == 1);
         CHECK(source.slot_count() == 1);
     }
@@ -658,8 +652,7 @@ TEST_SUITE("core/slot_map") {
                     REQUIRE(found->second == value);
                 }
                 for (const slot_key key : live) {
-                    REQUIRE(map.find(key) != nullptr);
-                    REQUIRE(*map.find(key) == oracle.at(key.to_u64()));
+                    REQUIRE(CONJURE_REQUIRE_NOT_NULL(map.find(key)) == oracle.at(key.to_u64()));
                 }
             }
         }

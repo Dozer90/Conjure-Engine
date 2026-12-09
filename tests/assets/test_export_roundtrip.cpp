@@ -49,7 +49,7 @@ TEST_SUITE("assets/export_roundtrip") {
             // Editor-side payloads for comparison.
             core::result<asset_handle> editorRoom = editor.manager->load_blocking(room);
             CONJURE_REQUIRE_OK(editorRoom);
-            const std::string editorContent = editorRoom.value().get<test_asset>()->content;
+            const std::string editorContent = CONJURE_REQUIRE_NOT_NULL(editorRoom.value().get<test_asset>()).content;
 
             // The runtime sees only the pack on a fresh file system.
             core::vfs::memory_file_system runtimeFiles = {};
@@ -84,8 +84,8 @@ TEST_SUITE("assets/export_roundtrip") {
                 asset_handle chairHandle = runtime.load(chair);
                 runtime.flush();
                 REQUIRE(roomHandle.state() == asset_state::LOADED);
-                CHECK(roomHandle.get<test_asset>()->content == editorContent);
-                CHECK(chairHandle.get<test_asset>()->content == "Chair:room");
+                CHECK(CONJURE_REQUIRE_NOT_NULL(roomHandle.get<test_asset>()).content == editorContent);
+                CHECK(CONJURE_REQUIRE_NOT_NULL(chairHandle.get<test_asset>()).content == "Chair:room");
                 CHECK(runtime.state_of(table) == asset_state::LOADED);
                 CHECK(runtime.state_of(wood) == asset_state::LOADED);
                 REQUIRE(order.size() == 4);

@@ -97,9 +97,8 @@ TEST_SUITE("assets/asset_manager_load") {
 
             fixture.manager().flush();
             CHECK(handle.state() == asset_state::LOADED);
-            REQUIRE(ref.get() != nullptr);
-            CHECK(ref.get()->content == "one");
-            CHECK(ref.get()->finaliseCount == 1);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(ref.get()).content == "one");
+            CHECK(CONJURE_REQUIRE_NOT_NULL(ref.get()).finaliseCount == 1);
             CHECK(ref.version() == 1);
             CHECK(fixture.manager().stats().loaded == 1);
             CHECK(fixture.manager().stats().pending == 0);
@@ -238,7 +237,7 @@ TEST_SUITE("assets/asset_manager_load") {
         CONJURE_REQUIRE_OK(root);
         CHECK(root.value().state() == asset_state::LOADED);
         CHECK(fixture.manager().state_of(test_id(1)) == asset_state::LOADED);
-        CHECK(root.value().get<test_asset>()->content == "root");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(root.value().get<test_asset>()).content == "root");
         CHECK(fixture.manager().stats().pending == 0);
 
         // Already LOADED: returns immediately.
@@ -281,7 +280,7 @@ TEST_SUITE("assets/asset_manager_load") {
           fixture.manager().load_blocking(test_id(1), blocking_load_warning::EXPECTED);
         CONJURE_REQUIRE_OK(expected);
         CHECK(expected.value().state() == asset_state::LOADED);
-        CHECK(expected.value().get<test_asset>()->content == "a");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(expected.value().get<test_asset>()).content == "a");
         CHECK(logs.count(core::log_level::WARN) == 0);
         // The expected load did not use up the frame's WARN: the next default one still reports itself.
         CONJURE_REQUIRE_OK(fixture.manager().load_blocking(test_id(2)));
@@ -475,8 +474,8 @@ TEST_SUITE("assets/asset_manager_load") {
         fixture.add(test_id(2), "wrong type");
         asset_handle mismatch = fixture.manager().load(test_id(2));
         fixture.manager().flush();
-        CHECK(fixture.manager().last_error(test_id(1))->is(assets_error::NO_LOADER));
-        CHECK(fixture.manager().last_error(test_id(2))->is(assets_error::TYPE_MISMATCH));
+        CHECK(CONJURE_REQUIRE_NOT_NULL(fixture.manager().last_error(test_id(1))).is(assets_error::NO_LOADER));
+        CHECK(CONJURE_REQUIRE_NOT_NULL(fixture.manager().last_error(test_id(2))).is(assets_error::TYPE_MISMATCH));
 
         fixture.add(test_id(3), "cpu fails");
         controls().failLoadCpu = true;
@@ -484,7 +483,7 @@ TEST_SUITE("assets/asset_manager_load") {
         fixture.manager().flush();
         controls().failLoadCpu = false;
         CHECK(cpu.state() == asset_state::FAILED);
-        CHECK(fixture.manager().last_error(test_id(3))->is(assets_error::LOAD_FAILED));
+        CHECK(CONJURE_REQUIRE_NOT_NULL(fixture.manager().last_error(test_id(3))).is(assets_error::LOAD_FAILED));
 
         fixture.add(test_id(4), "finalise fails");
         controls().failFinalise = true;
@@ -492,7 +491,7 @@ TEST_SUITE("assets/asset_manager_load") {
         fixture.manager().flush();
         controls().failFinalise = false;
         CHECK(finalise.state() == asset_state::FAILED);
-        CHECK(fixture.manager().last_error(test_id(4))->is(assets_error::FINALISE_FAILED));
+        CHECK(CONJURE_REQUIRE_NOT_NULL(fixture.manager().last_error(test_id(4))).is(assets_error::FINALISE_FAILED));
         CHECK(fixture.manager().stats().failed == 4);
         CHECK(logs.count(core::log_level::ERR) == 0);   // only NOT_FOUND is an ERROR; these WARN
     }
@@ -517,7 +516,7 @@ TEST_SUITE("assets/asset_manager_load") {
             CHECK(order[0] == test_id(1));
             CHECK(order[1] == test_id(2));
             CHECK(order[2] == test_id(3));
-            CHECK(model.get<test_asset>()->dependencies.size() == 2);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(model.get<test_asset>()).dependencies.size() == 2);
 
             // Dependencies are held by the root: collect releases the whole tree once the root goes.
             CHECK(fixture.manager().collect() == 0);
@@ -604,9 +603,9 @@ TEST_SUITE("assets/asset_manager_load") {
             CHECK(events.count(asset_event_kind::RELOADED) == 2);
             CHECK(a.state() == asset_state::LOADED);
             CHECK(b.state() == asset_state::LOADED);
-            CHECK(a.get<test_asset>()->content == "a2");
-            CHECK(b.get<test_asset>()->content == "b2");
-            CHECK(a.get<test_asset>()->dependencies == std::vector<asset_id>{test_id(2)});
+            CHECK(CONJURE_REQUIRE_NOT_NULL(a.get<test_asset>()).content == "a2");
+            CHECK(CONJURE_REQUIRE_NOT_NULL(b.get<test_asset>()).content == "b2");
+            CHECK(CONJURE_REQUIRE_NOT_NULL(a.get<test_asset>()).dependencies == std::vector<asset_id>{test_id(2)});
             CHECK(fixture.manager().stats().jobsInFlight == 0);
             CHECK(fixture.manager().stats().pending == 0);
             CHECK(logs.count(core::log_level::WARN) == 0);
@@ -641,8 +640,8 @@ TEST_SUITE("assets/asset_manager_load") {
         fixture.manager().flush();
         CHECK(events.count(asset_event_kind::RELOAD_FAILED) == 2);
         CHECK(a.state() == asset_state::LOADED);   // failed reloads keep the old payloads
-        CHECK(a.get<test_asset>()->content == "a");
-        CHECK(b.get<test_asset>()->content == "b");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(a.get<test_asset>()).content == "a");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(b.get<test_asset>()).content == "b");
         REQUIRE(fixture.manager().last_error(test_id(1)) != nullptr);
         CHECK(fixture.manager().last_error(test_id(1))->is(assets_error::CYCLIC_DEPENDENCY));
         CHECK(fixture.manager().stats().jobsInFlight == 0);
@@ -730,7 +729,7 @@ TEST_SUITE("assets/asset_manager_load") {
         fixture.manager().flush();
         fixture.manager().end_frame();
         CHECK(handle.get<counted_asset>() != first);
-        CHECK(handle.get<counted_asset>()->content == "v2");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(handle.get<counted_asset>()).content == "v2");
         CHECK(handle.version() == 2);
         CHECK(fixture.manager().stats().retired == 1);
         CHECK(first->content == "v1");   // still alive: valid until the end of the next frame
@@ -766,7 +765,7 @@ TEST_SUITE("assets/asset_manager_load") {
         fixture.manager().flush();
         CHECK(ref.state() == asset_state::LOADED);
         CHECK(ref.get() != old);
-        CHECK(ref.get()->content == "v2");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(ref.get()).content == "v2");
         CHECK(ref.version() == 2);
         CHECK(events.count(asset_event_kind::RELOADED) == 1);
 
@@ -775,7 +774,7 @@ TEST_SUITE("assets/asset_manager_load") {
         fixture.manager().flush();
         controls().failLoadCpu = false;
         CHECK(ref.state() == asset_state::LOADED);
-        CHECK(ref.get()->content == "v2");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(ref.get()).content == "v2");
         CHECK(ref.version() == 2);
         CHECK(events.count(asset_event_kind::RELOAD_FAILED) == 1);
         REQUIRE(fixture.manager().last_error(test_id(1)) != nullptr);
@@ -802,7 +801,7 @@ TEST_SUITE("assets/asset_manager_load") {
         fixture.manager().flush();
         controls().failFinalise = false;
         CHECK(handle.state() == asset_state::LOADED);
-        CHECK(handle.get<test_asset>()->content == "v1");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(handle.get<test_asset>()).content == "v1");
         CHECK(fixture.manager().stats().bytesResident == bytesBefore);
         REQUIRE(fixture.manager().last_error(test_id(1)) != nullptr);
         CHECK(fixture.manager().last_error(test_id(1))->is(assets_error::FINALISE_FAILED));
@@ -810,7 +809,7 @@ TEST_SUITE("assets/asset_manager_load") {
         // A reload that succeeds commits the new size.
         fixture.manager().reload(test_id(1));
         fixture.manager().flush();
-        CHECK(handle.get<test_asset>()->content == std::string(64, 'x'));
+        CHECK(CONJURE_REQUIRE_NOT_NULL(handle.get<test_asset>()).content == std::string(64, 'x'));
         CHECK(fixture.manager().stats().bytesResident == 64);
     }
 
@@ -851,7 +850,7 @@ TEST_SUITE("assets/asset_manager_load") {
         fixture.manager().flush();
         CHECK(batch.is_complete());
         CHECK(batch.loaded_count() == 1);
-        CHECK(batch.handles()[0].get<test_asset>()->content == "v2");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(batch.handles()[0].get<test_asset>()).content == "v2");
     }
 
     TEST_CASE("events - fire once each on the main thread in order, after finalisation") {
@@ -882,7 +881,7 @@ TEST_SUITE("assets/asset_manager_load") {
         CHECK(fixture.manager().stats().pending == 0);
         CHECK(fixture.manager().stats().loaded == 64);
         CHECK(fixture.manager().stats().jobsInFlight == 0);
-        CHECK(top.get<test_asset>()->content == "n64");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(top.get<test_asset>()).content == "n64");
     }
 
     TEST_CASE("shutdown - with in-flight jobs waits, discards completions and resets queued slots [parallel]") {
@@ -965,8 +964,7 @@ TEST_SUITE("assets/asset_manager_load") {
         asset_handle again = fixture.manager().load(test_id(1));
         fixture.manager().flush();
         CHECK(again.state() == asset_state::LOADED);
-        REQUIRE(again.get<test_asset>() != nullptr);
-        CHECK(again.get<test_asset>()->content == "dependent");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(again.get<test_asset>()).content == "dependent");
         CHECK(events.count(asset_event_kind::FAILED) == 0);
         CHECK(logs.count(core::log_level::ERR) == 0);
         CHECK(logs.count(core::log_level::WARN) == 0);

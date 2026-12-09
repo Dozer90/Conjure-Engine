@@ -327,9 +327,11 @@ TEST_SUITE("core/flat_map") {
         CHECK(moved.size() == 2);
         CHECK(moved.at(2) == "b");
 
-        flat_map<int, std::string> assigned = {};
+        // Copy-assigned over an element of its own, which the copy replaces.
+        flat_map<int, std::string> assigned = {{9, "stale"}};
         assigned = copy;
         CHECK(assigned == copy);
+        CHECK_FALSE(assigned.contains(9));
         assigned = std::move(moved);
         CHECK(assigned.at(1) == "a");
     }

@@ -51,7 +51,7 @@ namespace {
     constexpr math::vec4 Z_NORMAL_TANGENT = math::vec4(1.0f, 0.0f, 0.0f, 1.0f);
 
     [[nodiscard]] std::vector<std::byte> corrupt(std::vector<std::byte> blob, usize offset, std::byte value) {
-        blob[offset] = value;
+        blob.at(offset) = value;
         return blob;
     }
 

@@ -57,8 +57,10 @@ bench_statistics conjure::bench::compute_statistics(std::span<const f64> samples
     }
     std::vector<f64> sorted(samples.begin(), samples.end());
     std::sort(sorted.begin(), sorted.end());
-    statistics.minMilliseconds = sorted.front();
-    statistics.maxMilliseconds = sorted.back();
+    // The extremes through percentile(), which bounds its index: sorted.front() / back() on a vector GCC cannot
+    // prove non-empty fail -Wnull-dereference in an optimised build (code sweep W5-LINUX-DEV-BUILD).
+    statistics.minMilliseconds = percentile(sorted, 0.0);
+    statistics.maxMilliseconds = percentile(sorted, 1.0);
     statistics.p50Milliseconds = percentile(sorted, 0.50);
     statistics.p95Milliseconds = percentile(sorted, 0.95);
     statistics.p99Milliseconds = percentile(sorted, 0.99);

@@ -143,16 +143,17 @@ TEST_SUITE("assets/cooked_blob") {
         CONJURE_REQUIRE_OK(parse_cooked_blob(good));
 
         std::vector<std::byte> badMagic = good;
-        badMagic[0] = std::byte{'X'};
+        badMagic.at(0) = std::byte{'X'};
         CONJURE_CHECK_ERROR(parse_cooked_blob(badMagic), assets_error::CACHE_CORRUPT);
         CONJURE_CHECK_ERROR(parse_cooked_blob_header(badMagic), assets_error::CACHE_CORRUPT);
 
         std::vector<std::byte> badVersion = good;
-        badVersion[4] = std::byte{9};
+        badVersion.at(4) = std::byte{9};
         CONJURE_CHECK_ERROR(parse_cooked_blob(badVersion), assets_error::CACHE_CORRUPT);
 
         std::vector<std::byte> flipped = good;
-        flipped.back() = static_cast<std::byte>(static_cast<u8>(flipped.back()) ^ 0xFF);
+        std::byte &last = flipped.at(flipped.size() - 1);
+        last = static_cast<std::byte>(static_cast<u8>(last) ^ 0xFF);
         CONJURE_CHECK_ERROR(parse_cooked_blob(flipped), assets_error::CACHE_CORRUPT);
 
         std::vector<std::byte> truncated = good;
@@ -194,7 +195,7 @@ TEST_SUITE("assets/cooked_blob") {
 
         // The same validation as the span overload.
         std::vector<std::byte> flipped = write_cooked_blob(blob);
-        flipped.back() ^= std::byte{0x01};
+        flipped.at(flipped.size() - 1) ^= std::byte{0x01};
         CONJURE_CHECK_ERROR(parse_cooked_blob(std::move(flipped)), assets_error::CACHE_CORRUPT);
         std::vector<std::byte> truncated = write_cooked_blob(blob);
         truncated.resize(40);

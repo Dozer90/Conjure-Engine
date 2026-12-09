@@ -329,8 +329,7 @@ TEST_SUITE("scene/scene_serializer") {
         // Binding never loads; a later load publishes through the bound slot.
         const core::result<assets::asset_handle> loaded = other.assets.load_blocking(blobId);
         CONJURE_REQUIRE_OK(loaded);
-        REQUIRE(bound->asset.get() != nullptr);
-        CHECK(bound->asset.get()->bytes.size() == 5);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(bound->asset.get()).bytes.size() == 5);
         const test_asset_holder *stillUnbound = other.world.get<test_asset_holder>(other.active().find_path("unbound"));
         REQUIRE(stillUnbound != nullptr);
         CHECK_FALSE(stillUnbound->asset.is_bound());

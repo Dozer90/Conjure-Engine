@@ -346,10 +346,10 @@ TEST_SUITE("renderer/texture_asset") {
         const std::vector<std::byte> blob = source.write_blob();
         CONJURE_CHECK_ERROR(texture_asset::parse_blob({}), renderer_error::INVALID_ASSET);
         std::vector<std::byte> badMagic = blob;
-        badMagic[1] = std::byte{'?'};
+        badMagic.at(1) = std::byte{'?'};
         CONJURE_CHECK_ERROR(texture_asset::parse_blob(badMagic), renderer_error::INVALID_ASSET);
         std::vector<std::byte> badVersion = blob;
-        badVersion[4] = std::byte{9};
+        badVersion.at(4) = std::byte{9};
         CONJURE_CHECK_ERROR(texture_asset::parse_blob(badVersion), renderer_error::INVALID_ASSET);
         for (const usize length : {usize{4}, usize{12}, usize{20}, blob.size() / 2, blob.size() - 1}) {
             CAPTURE(length);
@@ -407,7 +407,7 @@ TEST_SUITE("renderer/texture_asset") {
         REQUIRE(linear.format() == rhi::texture_format::RGBA8_UNORM);
         std::vector<std::byte> mismatched = linear.write_blob();
         CONJURE_REQUIRE_OK(texture_asset::parse_blob(mismatched));
-        mismatched[CTEX_COLOUR_SPACE_OFFSET] = static_cast<std::byte>(texture_colour_space::SRGB);
+        mismatched.at(CTEX_COLOUR_SPACE_OFFSET) = static_cast<std::byte>(texture_colour_space::SRGB);
         CONJURE_CHECK_ERROR(texture_asset::parse_blob(mismatched), renderer_error::INVALID_ASSET);
     }
 

@@ -6,6 +6,7 @@
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/types.h"
 
+#include <atomic>
 #include <thread>
 #include <vector>
 
@@ -26,8 +27,14 @@ namespace {
     // on first use) and grown only by the code of the thread under test.
     thread_local std::vector<int> sGrownByThread = {};
 
+    // Where make_and_drop_vector() last put its elements. Publishing the address makes the allocation observable:
+    // an optimiser may remove a new/delete pair whose memory never escapes (allowed since C++14), and GCC at -O2
+    // removed this one, so the counts it is the reference for were zero in an optimised build.
+    std::atomic<const int *> sLastVectorData = nullptr;
+
     usize make_and_drop_vector() {
         const std::vector<int> values(64);
+        sLastVectorData.store(values.data(), std::memory_order_relaxed);
         return values.size();
     }
 

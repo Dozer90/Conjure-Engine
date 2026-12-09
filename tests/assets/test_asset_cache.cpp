@@ -104,7 +104,8 @@ TEST_SUITE("assets/asset_cache") {
         core::result<std::vector<std::byte>> bytes = fileSystem.read_file(path);
         CONJURE_REQUIRE_OK(bytes);
         std::vector<std::byte> flipped = bytes.value();
-        flipped.back() = static_cast<std::byte>(static_cast<u8>(flipped.back()) ^ 0x01);
+        std::byte &last = flipped.at(flipped.size() - 1);
+        last = static_cast<std::byte>(static_cast<u8>(last) ^ 0x01);
         CONJURE_REQUIRE_OK(fileSystem.write_file(path, flipped));
         CONJURE_CHECK_ERROR(cache.read(test_id(1)), assets_error::CACHE_CORRUPT);
         CONJURE_CHECK_OK(cache.read_header(test_id(1)));

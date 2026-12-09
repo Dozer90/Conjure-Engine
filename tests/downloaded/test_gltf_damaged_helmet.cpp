@@ -104,12 +104,9 @@ TEST_SUITE("downloaded/gltf_damaged_helmet") {
         options.projectDirectory = &project.value();
         headless_engine engine(options);
         REQUIRE(engine.renderer_enabled());
-        REQUIRE(engine.context().assetDatabase != nullptr);
-        REQUIRE(engine.context().assets != nullptr);
-        REQUIRE(engine.context().renderer != nullptr);
-        const assets::asset_database &database = *engine.context().assetDatabase;
-        assets::asset_manager &manager = *engine.context().assets;
-        renderer::renderer &instance = *engine.context().renderer;
+        const assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(engine.context().assetDatabase);
+        assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(engine.context().assets);
+        renderer::renderer &instance = CONJURE_REQUIRE_NOT_NULL(engine.context().renderer);
 
         // The startup scan imported the model with the glTF importer: the model is the primary, its mesh, material
         // and five textures are sub-assets, and there are no more of them than the file has.
@@ -146,16 +143,15 @@ TEST_SUITE("downloaded/gltf_damaged_helmet") {
         const rhi::null_device_stats before = engine.rhi_stats();
         core::result<assets::asset_handle> loaded = manager.load_blocking(*modelId);
         CONJURE_REQUIRE_OK(loaded);
-        const renderer::model_asset *model = loaded.value().get<renderer::model_asset>();
-        REQUIRE(model != nullptr);
+        const renderer::model_asset &model = CONJURE_REQUIRE_NOT_NULL(loaded.value().get<renderer::model_asset>());
 
         // The node tree and the slots: the one node draws the one mesh with the one material in slot 0.
-        REQUIRE(model->nodes().size() == 1);
-        REQUIRE(model->meshes().size() == 1);
-        REQUIRE(model->materials().size() == 1);
-        CHECK(model->meshes()[0] == *meshId);
-        CHECK(model->materials()[0] == *materialId);
-        const renderer::model_node &node = model->nodes()[0];
+        REQUIRE(model.nodes().size() == 1);
+        REQUIRE(model.meshes().size() == 1);
+        REQUIRE(model.materials().size() == 1);
+        CHECK(model.meshes()[0] == *meshId);
+        CHECK(model.materials()[0] == *materialId);
+        const renderer::model_node &node = model.nodes()[0];
         CHECK(node.name == "node_damagedHelmet_-6514");
         CHECK(node.parent == renderer::INVALID_INDEX);
         CHECK(node.mesh == 0);
@@ -166,20 +162,20 @@ TEST_SUITE("downloaded/gltf_damaged_helmet") {
         }
 
         const assets::asset_ref<renderer::mesh_asset> mesh = manager.bind<renderer::mesh_asset>(*meshId);
-        REQUIRE(mesh.get() != nullptr);
-        CHECK(mesh.get()->name() == "mesh_helmet_LP_13930damagedHelmet");
-        CHECK(mesh.get()->vertex_count() == HELMET_VERTICES);
-        CHECK(mesh.get()->index_count() == HELMET_INDICES);
-        CHECK(mesh.get()->submeshes().size() == 1);
+        const renderer::mesh_asset &meshAsset = CONJURE_REQUIRE_NOT_NULL(mesh.get());
+        CHECK(meshAsset.name() == "mesh_helmet_LP_13930damagedHelmet");
+        CHECK(meshAsset.vertex_count() == HELMET_VERTICES);
+        CHECK(meshAsset.index_count() == HELMET_INDICES);
+        CHECK(meshAsset.submeshes().size() == 1);
 
         const assets::asset_ref<renderer::material_asset> material =
           manager.bind<renderer::material_asset>(*materialId);
-        REQUIRE(material.get() != nullptr);
-        const renderer::material_desc &desc = material.get()->desc();
-        CHECK(material.get()->name() == "Material_MR");
+        const renderer::material_asset &materialAsset = CONJURE_REQUIRE_NOT_NULL(material.get());
+        const renderer::material_desc &desc = materialAsset.desc();
+        CHECK(materialAsset.name() == "Material_MR");
         CONJURE_CHECK_APPROX(desc.emissiveFactor, math::vec3(1.0f));
         CHECK(desc.alphaMode == renderer::alpha_mode::SOLID);
-        CHECK(material.get()->texture_flags() == (1u << renderer::MATERIAL_TEXTURE_SLOTS) - 1u);
+        CHECK(materialAsset.texture_flags() == (1u << renderer::MATERIAL_TEXTURE_SLOTS) - 1u);
 
         // Every texture slot names its glTF texture's sub-asset, which is resident with the file's size, a full mip
         // chain and the colour space of its use.
@@ -195,13 +191,13 @@ TEST_SUITE("downloaded/gltf_damaged_helmet") {
             const assets::asset_ref<renderer::texture_asset> texture =
               manager.bind<renderer::texture_asset>(textureId);
             CHECK(texture.state() == assets::asset_state::LOADED);
-            REQUIRE(texture.get() != nullptr);
-            CHECK(texture.get()->width() == HELMET_TEXTURE_EDGE);
-            CHECK(texture.get()->height() == HELMET_TEXTURE_EDGE);
-            CHECK(texture.get()->mip_count() == renderer::mip_count_for(HELMET_TEXTURE_EDGE, HELMET_TEXTURE_EDGE));
-            CHECK(texture.get()->colour_space() == expected.colourSpace);
-            expectedTextureWrites += texture.get()->mip_count();
-            textureBytes += texture.get()->gpu_byte_size();
+            const renderer::texture_asset &textureAsset = CONJURE_REQUIRE_NOT_NULL(texture.get());
+            CHECK(textureAsset.width() == HELMET_TEXTURE_EDGE);
+            CHECK(textureAsset.height() == HELMET_TEXTURE_EDGE);
+            CHECK(textureAsset.mip_count() == renderer::mip_count_for(HELMET_TEXTURE_EDGE, HELMET_TEXTURE_EDGE));
+            CHECK(textureAsset.colour_space() == expected.colourSpace);
+            expectedTextureWrites += textureAsset.mip_count();
+            textureBytes += textureAsset.gpu_byte_size();
         }
 
         // The LOADED events reach the renderer subsystem on the next frame, which queues the uploads, and each

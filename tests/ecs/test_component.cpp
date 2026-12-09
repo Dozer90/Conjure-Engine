@@ -16,6 +16,57 @@ using namespace conjure;
 using namespace conjure::ecs;
 using namespace ecs_test;
 
+namespace {
+    // Trivially copyable shapes with member initialisers and no padding, sized like the components whose default
+    // bytes GCC's lifetime dead-store elimination dropped in an optimised build (code sweep W5-LINUX-DEV-BUILD).
+    // The regression case can fail against the old destroy-then-copy order only in an optimised GCC build
+    // (linux-gcc-dev, linux-gcc-dist), which CI does not build today; elsewhere it passes either way and checks
+    // that the bytes are correct.
+    struct three_bytes {
+        u8 red = 1;
+        u8 green = 2;
+        u8 blue = 3;
+    };
+
+    struct one_word {
+        u32 value = 0xA5C3'0F81u;
+    };
+
+    struct two_words {
+        u64 value = 0x0123'4567'89AB'CDEFull;
+    };
+
+    struct twelve_bytes {
+        f32 x = 1.0f;
+        f32 y = -2.0f;
+        f32 z = 3.5f;
+    };
+
+    struct seventy_two_bytes {
+        std::array<u64, 9> values = {1, 2, 3, 4, 5, 6, 7, 8, 9};
+    };
+
+    /// <summary>
+    /// Checks that default_component_bytes() of the type equals the object representation of a default
+    /// constructed object.
+    /// </summary>
+    template <typename ComponentType>
+    void check_default_bytes_match_object() {
+        static_assert(std::is_trivially_copyable_v<ComponentType>);
+        static_assert(!std::is_trivially_default_constructible_v<ComponentType>);
+        const ComponentType object = {};
+        std::array<std::byte, sizeof(ComponentType)> expected = {};
+        std::memcpy(expected.data(), &object, sizeof(ComponentType));
+
+        const std::vector<std::byte> bytes = default_component_bytes<ComponentType>();
+        REQUIRE(bytes.size() == sizeof(ComponentType));
+        for (usize index = 0; index < bytes.size(); ++index) {
+            CAPTURE(index);
+            CHECK(bytes[index] == expected[index]);
+        }
+    }
+}
+
 TEST_SUITE("ecs/component") {
 
     TEST_CASE("component_id - default is invalid and comparable") {
@@ -144,6 +195,27 @@ TEST_SUITE("ecs/component") {
         CHECK(decoded[4] == 0.0f);
         CHECK(decoded[15] == 0.0f);
         CHECK(default_component_bytes<wide_component>().empty());
+    }
+
+    TEST_CASE("regression - code sweep W5-LINUX-DEV-BUILD default bytes are copied while the object is alive") {
+        SUBCASE("three bytes") {
+            check_default_bytes_match_object<three_bytes>();
+        }
+        SUBCASE("one word") {
+            check_default_bytes_match_object<one_word>();
+        }
+        SUBCASE("two words") {
+            check_default_bytes_match_object<two_words>();
+        }
+        SUBCASE("twelve bytes") {
+            check_default_bytes_match_object<twelve_bytes>();
+        }
+        SUBCASE("seventy-two bytes") {
+            check_default_bytes_match_object<seventy_two_bytes>();
+        }
+        SUBCASE("the fixture's health component") {
+            check_default_bytes_match_object<health>();
+        }
     }
 
     TEST_CASE("component_type_cache - one atomic slot per type") {

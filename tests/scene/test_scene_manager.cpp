@@ -139,8 +139,7 @@ TEST_SUITE("scene/scene_manager") {
         const test_asset_holder *holder = fixture.base.world.get<test_asset_holder>(fixture.scene().roots()[0].entity);
         REQUIRE(holder != nullptr);
         CHECK(holder->asset.is_bound());
-        REQUIRE(holder->asset.get() != nullptr);
-        CHECK(holder->asset.get()->bytes.size() == 4);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(holder->asset.get()).bytes.size() == 4);
 
         // A second REPLACE unloads the first.
         const core::result<scene::scene_id> replaced = manager.load(fixture.sceneB, scene::load_mode::REPLACE);

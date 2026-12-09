@@ -126,10 +126,9 @@ TEST_SUITE("modules/module_resolver") {
         const resolution_result resolved = fixture.resolve();
         CHECK(fixture.names(resolved.order) == std::vector<std::string>{"tolerates_ghost"});
         REQUIRE(resolved.failures.size() == 1);
-        const resolution_failure *failure = fixture.failure_of(resolved, "needs_ghost");
-        REQUIRE(failure != nullptr);
-        CHECK(failure->error.is(module_error::DEPENDENCY_MISSING));
-        CHECK(failure->error.message().find("'ghost'") != std::string::npos);
+        const resolution_failure &failure = CONJURE_REQUIRE_NOT_NULL(fixture.failure_of(resolved, "needs_ghost"));
+        CHECK(failure.error.is(module_error::DEPENDENCY_MISSING));
+        CHECK(failure.error.message().find("'ghost'") != std::string::npos);
     }
 
     TEST_CASE("resolve_load_order - a dependency outside the version range is DEPENDENCY_VERSION") {
@@ -139,11 +138,10 @@ TEST_SUITE("modules/module_resolver") {
 
         const resolution_result resolved = fixture.resolve();
         CHECK(fixture.names(resolved.order) == std::vector<std::string>{"lib"});
-        const resolution_failure *failure = fixture.failure_of(resolved, "app");
-        REQUIRE(failure != nullptr);
-        CHECK(failure->error.is(module_error::DEPENDENCY_VERSION));
-        CHECK(failure->error.message().find("1.5.0") != std::string::npos);
-        CHECK(failure->error.message().find(">=2.0.0 <3.0.0") != std::string::npos);
+        const resolution_failure &failure = CONJURE_REQUIRE_NOT_NULL(fixture.failure_of(resolved, "app"));
+        CHECK(failure.error.is(module_error::DEPENDENCY_VERSION));
+        CHECK(failure.error.message().find("1.5.0") != std::string::npos);
+        CHECK(failure.error.message().find(">=2.0.0 <3.0.0") != std::string::npos);
     }
 
     TEST_CASE("resolve_load_order - two and three node cycles are DEPENDENCY_CYCLE with the cycle in the message") {
@@ -200,13 +198,14 @@ TEST_SUITE("modules/module_resolver") {
         const resolution_result resolved = fixture.resolve(host_engine_version(), module_feature_flags::NONE);
         CHECK(fixture.names(resolved.order) == std::vector<std::string>{"optional_user"});
         REQUIRE(resolved.failures.size() == 3);
-        CHECK(fixture.failure_of(resolved, "root")->error.is(module_error::FEATURE_UNAVAILABLE));
-        const resolution_failure *leaf = fixture.failure_of(resolved, "leaf");
-        REQUIRE(leaf != nullptr);
-        CHECK(leaf->error.is(module_error::DEPENDENCY_FAILED));
-        CHECK(leaf->error.message().find("'middle'") != std::string::npos);
-        CHECK(leaf->error.message().find("renderer") != std::string::npos);
-        CHECK(fixture.failure_of(resolved, "middle")->error.is(module_error::DEPENDENCY_FAILED));
+        const resolution_failure &root = CONJURE_REQUIRE_NOT_NULL(fixture.failure_of(resolved, "root"));
+        CHECK(root.error.is(module_error::FEATURE_UNAVAILABLE));
+        const resolution_failure &leaf = CONJURE_REQUIRE_NOT_NULL(fixture.failure_of(resolved, "leaf"));
+        CHECK(leaf.error.is(module_error::DEPENDENCY_FAILED));
+        CHECK(leaf.error.message().find("'middle'") != std::string::npos);
+        CHECK(leaf.error.message().find("renderer") != std::string::npos);
+        const resolution_failure &middle = CONJURE_REQUIRE_NOT_NULL(fixture.failure_of(resolved, "middle"));
+        CHECK(middle.error.is(module_error::DEPENDENCY_FAILED));
     }
 
     TEST_CASE("resolve_load_order - the game module is forced last and a second one is rejected") {
@@ -250,7 +249,8 @@ TEST_SUITE("modules/module_resolver") {
         const resolution_result resolved = fixture.resolve();
         CHECK(fixture.names(resolved.order) == std::vector<std::string>{"user"});
         REQUIRE(resolved.failures.size() == 1);
-        CHECK(fixture.failure_of(resolved, "picky")->error.is(module_error::DEPENDENCY_VERSION));
+        const resolution_failure &picky = CONJURE_REQUIRE_NOT_NULL(fixture.failure_of(resolved, "picky"));
+        CHECK(picky.error.is(module_error::DEPENDENCY_VERSION));
     }
 
     TEST_CASE("resolve_load_order - a SKIPPED dependency counts as missing") {
@@ -280,15 +280,13 @@ TEST_SUITE("modules/module_resolver") {
         const resolution_result partial = fixture.resolve(host_engine_version(), module_feature_flags::PHYSICS);
         CHECK(fixture.names(partial.order) == std::vector<std::string>{"fits"});
         REQUIRE(partial.failures.size() == 2);
-        const resolution_failure *oldEngine = fixture.failure_of(partial, "old_engine");
-        REQUIRE(oldEngine != nullptr);
-        CHECK(oldEngine->error.is(module_error::ENGINE_VERSION_MISMATCH));
-        CHECK(oldEngine->error.message().find(">=99.0.0") != std::string::npos);
-        const resolution_failure *physics = fixture.failure_of(partial, "needs_physics");
-        REQUIRE(physics != nullptr);
-        CHECK(physics->error.is(module_error::FEATURE_UNAVAILABLE));
-        CHECK(physics->error.message().find("feature(s) audio ") != std::string::npos);
-        CHECK(physics->error.message().find("physics, audio") == std::string::npos);
+        const resolution_failure &oldEngine = CONJURE_REQUIRE_NOT_NULL(fixture.failure_of(partial, "old_engine"));
+        CHECK(oldEngine.error.is(module_error::ENGINE_VERSION_MISMATCH));
+        CHECK(oldEngine.error.message().find(">=99.0.0") != std::string::npos);
+        const resolution_failure &physics = CONJURE_REQUIRE_NOT_NULL(fixture.failure_of(partial, "needs_physics"));
+        CHECK(physics.error.is(module_error::FEATURE_UNAVAILABLE));
+        CHECK(physics.error.message().find("feature(s) audio ") != std::string::npos);
+        CHECK(physics.error.message().find("physics, audio") == std::string::npos);
 
         const resolution_result all = fixture.resolve(
           semantic_version{99, 0, 0}, module_feature_flags::PHYSICS | module_feature_flags::AUDIO);

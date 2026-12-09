@@ -195,6 +195,24 @@ TEST_SUITE("testing/support_child") {
         CHECK(calls == (CONJURE_ASSERTS_ENABLED ? 1 : 0));
     }
 
+    /*-----------------------------------------------------------------------*/
+    // Pointer helper
+
+    TEST_CASE("support_child - CONJURE_REQUIRE_NOT_NULL with a null pointer ends the case") {
+        // The null is read through a volatile so the optimiser cannot prove it: a constant null would make the rest of
+        // the case provably unreachable after the inlined helper (MSVC C4702, an error under /WX in Development).
+        const int *volatile nullSource = nullptr;
+        const int *missing = nullSource;
+        // Prints the line of the CONJURE_REQUIRE_NOT_NULL call two lines down; the parent expects the failure reported
+        // there, which proves it is logged at the caller's location and not inside the helper.
+        std::printf("null call line %d\n", __LINE__ + 2);
+        std::fflush(stdout);
+        const int &value = CONJURE_REQUIRE_NOT_NULL(missing);
+        std::puts("reached after the null pointer");
+        std::fflush(stdout);
+        CHECK(value == 0);
+    }
+
     TEST_CASE("support_child - passes") {
         CHECK(true);
     }

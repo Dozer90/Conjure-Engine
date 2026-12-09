@@ -69,6 +69,26 @@ namespace conjure::testing {
     concept declares_own_make_error = std::is_enum_v<EnumType> && requires(EnumType code) {
         make_error(code, std::string_view{});
     };
+
+    /// <summary>
+    /// The object 'pointer' points at, for a case that goes on to use a nullable result (a find(), an
+    /// asset's get()). A null pointer fails the case at 'file' and 'line' with the expression's text and
+    /// ends it as a failed REQUIRE does. The end is a call the compiler knows never returns, so an
+    /// optimising build (GCC's -Wnull-dereference) sees the dereference on the non-null path only, which
+    /// a REQUIRE(pointer != nullptr) before the use cannot show it. Call it inside a test case, through
+    /// CONJURE_REQUIRE_NOT_NULL, which supplies the text and the caller's location. It also ends the case
+    /// from inside a CHECK(...) expression, because DOCTEST_CONFIG_SUPER_FAST_ASSERTS (defined above)
+    /// leaves doctest's assertions without a try/catch; never use it inside CHECK_NOTHROW or
+    /// CHECK_THROWS*, which catch the exception that ends the case and report it as their own result.
+    /// </summary>
+    template <typename ValueType>
+    [[nodiscard]] ValueType &require_not_null(ValueType *pointer, const char *expression, const char *file, int line) {
+        if (pointer == nullptr) {
+            ADD_FAIL_CHECK_AT(file, line, "REQUIRE_NOT_NULL( " << doctest::String(expression) << " ) is null");
+            doctest::detail::throwException();
+        }
+        return *pointer;
+    }
 }
 
 // Result helpers. CONJURE_REQUIRE_OK stops the case; CONJURE_CHECK_OK continues;
@@ -101,6 +121,14 @@ namespace conjure::testing {
             << ::conjure::testing::describe_error(CONJURE_UNIQUE_NAME(conjureResult_))                      \
         );                                                                                                  \
     } while (false)
+
+// Pointer helper. CONJURE_REQUIRE_NOT_NULL(expression) evaluates the expression exactly once, stops the case when
+// it is null and otherwise yields a reference to what it points at:
+//
+//   const test_asset &asset = CONJURE_REQUIRE_NOT_NULL(handle.get<test_asset>());
+//   CHECK(asset.dependencies.size() == 2);
+#define CONJURE_REQUIRE_NOT_NULL(expression)                                                                \
+    ::conjure::testing::require_not_null((expression), #expression, __FILE__, __LINE__)
 
 // Precondition guard; the first statement of a case that needs something from the machine
 // (docs/design/08_testing.md 3.2). Returns from the case in a direct run, exits 77 under CTest.

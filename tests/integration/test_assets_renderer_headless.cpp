@@ -114,28 +114,26 @@ namespace {
         for (const assets::asset_id &materialId : model.materials()) {
             const assets::asset_ref<renderer::material_asset> material =
               manager.bind<renderer::material_asset>(materialId);
-            REQUIRE(material.get() != nullptr);
-            for (const assets::asset_ref<renderer::texture_asset> &texture : material.get()->desc().textures) {
+            const renderer::material_asset &materialAsset = CONJURE_REQUIRE_NOT_NULL(material.get());
+            for (const assets::asset_ref<renderer::texture_asset> &texture : materialAsset.desc().textures) {
                 if (texture.id().is_null() || instance.find_texture(texture.id()).is_valid()) {
                     continue;
                 }
                 const assets::asset_ref<renderer::texture_asset> bound =
                   manager.bind<renderer::texture_asset>(texture.id());
-                REQUIRE(bound.get() != nullptr);
-                CHECK(instance.upload_texture(texture.id(), *bound.get()).is_valid());
+                CHECK(instance.upload_texture(texture.id(), CONJURE_REQUIRE_NOT_NULL(bound.get())).is_valid());
                 ++result.textures;
             }
         }
         for (const assets::asset_id &meshId : model.meshes()) {
             const assets::asset_ref<renderer::mesh_asset> mesh = manager.bind<renderer::mesh_asset>(meshId);
-            REQUIRE(mesh.get() != nullptr);
-            CHECK(instance.upload_mesh(meshId, *mesh.get()).is_valid());
+            CHECK(instance.upload_mesh(meshId, CONJURE_REQUIRE_NOT_NULL(mesh.get())).is_valid());
             ++result.meshes;
         }
         for (const assets::asset_id &materialId : model.materials()) {
             const assets::asset_ref<renderer::material_asset> material =
               manager.bind<renderer::material_asset>(materialId);
-            CHECK(instance.upload_material(materialId, *material.get()).is_valid());
+            CHECK(instance.upload_material(materialId, CONJURE_REQUIRE_NOT_NULL(material.get())).is_valid());
             ++result.materials;
         }
 
@@ -156,7 +154,8 @@ namespace {
             }
             const math::transform world = model.world_transform(index);
             meshInstance.worldFromLocal = world.to_matrix();
-            meshInstance.worldBounds = mesh.get()->bounds().transformed(meshInstance.worldFromLocal);
+            meshInstance.worldBounds =
+              CONJURE_REQUIRE_NOT_NULL(mesh.get()).bounds().transformed(meshInstance.worldFromLocal);
             meshInstance.entityId = index;
             result.instances.push_back(meshInstance);
         }
@@ -199,31 +198,30 @@ TEST_SUITE("integration/assets_renderer_headless") {
         core::result<assets::asset_handle> loaded = pipeline.manager->load_blocking(modelId);
         CONJURE_REQUIRE_OK(loaded);
         CHECK(loaded.value().state() == assets::asset_state::LOADED);
-        const renderer::model_asset *model = loaded.value().get<renderer::model_asset>();
-        REQUIRE(model != nullptr);
-        REQUIRE(model->nodes().size() == 2);
-        REQUIRE(model->meshes().size() == 1);
-        REQUIRE(model->materials().size() == 1);
-        CHECK(model->nodes()[0].name == "root");
-        CHECK(model->nodes()[1].name == "cube");
-        CHECK(model->nodes()[1].mesh == 0);
-        CHECK(model->nodes()[1].materials[0] == 0);
+        const renderer::model_asset &model = CONJURE_REQUIRE_NOT_NULL(loaded.value().get<renderer::model_asset>());
+        REQUIRE(model.nodes().size() == 2);
+        REQUIRE(model.meshes().size() == 1);
+        REQUIRE(model.materials().size() == 1);
+        CHECK(model.nodes()[0].name == "root");
+        CHECK(model.nodes()[1].name == "cube");
+        CHECK(model.nodes()[1].mesh == 0);
+        CHECK(model.nodes()[1].materials[0] == 0);
         const assets::asset_ref<renderer::mesh_asset> mesh =
-          pipeline.manager->bind<renderer::mesh_asset>(model->meshes()[0]);
-        REQUIRE(mesh.get() != nullptr);
-        CHECK(mesh.get()->vertex_count() == 24);
-        CHECK(mesh.get()->index_count() == 36);
+          pipeline.manager->bind<renderer::mesh_asset>(model.meshes()[0]);
+        const renderer::mesh_asset &meshAsset = CONJURE_REQUIRE_NOT_NULL(mesh.get());
+        CHECK(meshAsset.vertex_count() == 24);
+        CHECK(meshAsset.index_count() == 36);
         const assets::asset_ref<renderer::material_asset> material =
-          pipeline.manager->bind<renderer::material_asset>(model->materials()[0]);
-        REQUIRE(material.get() != nullptr);
+          pipeline.manager->bind<renderer::material_asset>(model.materials()[0]);
+        const renderer::material_asset &materialAsset = CONJURE_REQUIRE_NOT_NULL(material.get());
         // The material payload names its texture by uuid; the dependency itself is resident (loaded
         // first), which is what the renderer's upload resolves by id.
-        const assets::asset_id textureId = material.get()->desc().textures[0].id();
+        const assets::asset_id textureId = materialAsset.desc().textures[0].id();
         CHECK_FALSE(textureId.is_null());
         const assets::asset_ref<renderer::texture_asset> texture =
           pipeline.manager->bind<renderer::texture_asset>(textureId);
         CHECK(texture.state() == assets::asset_state::LOADED);
-        REQUIRE(texture.get() != nullptr);
+        const renderer::texture_asset &textureAsset = CONJURE_REQUIRE_NOT_NULL(texture.get());
 
         // Load order: the model names mesh and material, the material names the texture, so the four
         // LOADED events arrive leaves first (texture before material) and the model last.
@@ -237,8 +235,8 @@ TEST_SUITE("integration/assets_renderer_headless") {
             CAPTURE(index);
             CHECK(events[index].kind == assets::asset_event_kind::LOADED);
             textureEvent = events[index].id == textureId ? index : textureEvent;
-            materialEvent = events[index].id == model->materials()[0] ? index : materialEvent;
-            meshEvent = events[index].id == model->meshes()[0] ? index : meshEvent;
+            materialEvent = events[index].id == model.materials()[0] ? index : materialEvent;
+            meshEvent = events[index].id == model.meshes()[0] ? index : meshEvent;
         }
         REQUIRE(textureEvent.has_value());
         REQUIRE(materialEvent.has_value());
@@ -249,7 +247,7 @@ TEST_SUITE("integration/assets_renderer_headless") {
 
         // Into the renderer and through one frame.
         headless_renderer fixture = make_headless_renderer();
-        const uploaded_model uploaded = upload_model(*pipeline.manager, *fixture.instance, *model);
+        const uploaded_model uploaded = upload_model(*pipeline.manager, *fixture.instance, model);
         CHECK(uploaded.textures == 1);
         CHECK(uploaded.meshes == 1);
         CHECK(uploaded.materials == 1);
@@ -347,7 +345,7 @@ TEST_SUITE("integration/assets_renderer_headless") {
         CHECK(deviceStats->buffersCreated == 3 + 1 + 1);
         CHECK(deviceStats->texturesCreated == 1 + stats.transientTexturesCreated);
         CHECK(deviceStats->bufferWrites == 3 + 1 + 3);
-        CHECK(deviceStats->textureWrites == texture.get()->mip_count());
+        CHECK(deviceStats->textureWrites == textureAsset.mip_count());
         CHECK(deviceStats->presents == 0);                 // headless: no swapchain
         CHECK(deviceStats->swapchainsCreated == 0);
         CHECK(deviceStats->markersBegun == deviceStats->markersEnded);
