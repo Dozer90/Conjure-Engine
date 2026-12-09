@@ -97,8 +97,13 @@ From the end of `docs/ARCHITECTURE.md` section 11:
 - [ ] A public header change in a lower wave is a change to that module with its own tests; higher waves never
       patch around it.
 - [ ] Every new component type, binding, editor command or feature lands in the same change as its `feature_test`
-      entity, call site, command fixture (`tests/editor/data/commands/<name>.json`) or `Conjure.Diagnostics.Check`
-      (`docs/design/08_testing.md` 7.4 item 6).
+      entity (a request in `samples/feature_test/commands/build_feature_test.json`, with the scene its replay
+      writes committed), its script call under `samples/feature_test/scripts` (or an entry with a one-line reason in
+      `tests/binding_exclusions.json` for a binding no script can reach), its command fixture
+      (`tests/editor/data/commands/<name>.json`) or its `Conjure.Diagnostics.Check`
+      (`docs/design/08_testing.md` 7.4 item 6); `tests/downloaded/test_feature_test_scene.cpp` and
+      `tests/downloaded/test_feature_test_replay.cpp` pass (`python tools/download_test_assets.py` once, then
+      `ctest --test-dir <build> -L downloaded --no-tests=error`; a skipped case is not a pass).
 - [ ] `tests/integration/test_determinism.cpp` stays green at 0, 2 and 8 job workers for every system added.
 - [ ] A `[NativeComponent]` mirror changes in the same change as the native struct it mirrors; the layout-hash
       test is the gate.

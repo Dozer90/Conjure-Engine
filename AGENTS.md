@@ -70,7 +70,7 @@ engine/include/conjure/<module>/   public headers           engine/src/<module>/
 editor/                            conjure_editor           runtime/               conjure_runtime
 managed/                           C# SDK + templates       tests/<module>/        doctest tests
 samples/                           sample projects          tools/                 build.py, scripts
-                                   (feature_test: wave 5)
+samples/feature_test/              the everything scene, replayed from commands/build_feature_test.json
 third_party/                       pinned dependencies      cmake/                 build helpers
 docs/                              design + conventions     .claude/skills/        agent skills
 ```

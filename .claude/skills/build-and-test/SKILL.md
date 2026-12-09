@@ -129,9 +129,10 @@ only when no one else is building.
 self-hosted runners, which share one PC:
 
 - the Windows runner (`self-hosted, Windows, X64`): the legs `windows-msvc-debug` and `windows-msvc-dev` (the
-  Development leg also runs the export smoke: a copy of `samples/feature_test` with the assets its
-  `downloaded_assets.json` lists, exported by a headless editor and booted by the runtime with
-  `--headless --scripting --frames 120`; the step fails on either exit code) and the `style-and-headers` job;
+  Development leg also runs the export smoke: a copy of `samples/feature_test` with the downloaded assets its
+  `samples/feature_test/downloaded_assets.json` lists staged into it, exported by `conjure_editor --headless
+  --trust-project --export` and booted by `conjure_runtime --headless --scripting --frames 120`, so the exported
+  `Game.dll` runs on the CLR; the step fails on either exit code) and the `style-and-headers` job;
 - the Linux runner (`self-hosted, Linux, X64`, Ubuntu in WSL): the legs `linux-gcc-debug` and `linux-clang-sanitize`
   (Clang Debug with ASan + UBSan, sanitizer failures fatal; scripting is off through the leg's
   `-DCONJURE_WITH_SCRIPTING=OFF` configure argument, not through the preset);

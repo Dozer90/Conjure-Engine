@@ -5,8 +5,9 @@ description: "Add an ECS component type to Conjure (a built-in module, an engine
 
 # Add a component
 
-A component is plain data that an entity carries. One struct needs four things: a reflection description
-(fields, defaults, attributes), an ECS name, a registration call in the right place for its module, and tests.
+A component is plain data that an entity carries. One struct needs five things: a reflection description
+(fields, defaults, attributes), an ECS name, a registration call in the right place for its module, an entity in
+the `feature_test` sample that carries it (engine and sample-plugin types), and tests.
 Scripts and the editor pick the type up from those; a C# mirror is extra work only when scripts need the type.
 
 ## Steps
@@ -100,7 +101,28 @@ Scripts and the editor pick the type up from those; a C# mirror is extra work on
    resolves to a non-zero id` in `tests/bindings/test_bindings_managed.cpp` covers it. The mirror lands in
    the same change as the native struct, and every later change to either one changes both.
 
-7. **Tests**, in `tests/<module>/test_components.cpp` (audio and renderer registration:
+7. **feature_test** (`docs/design/08_testing.md` 7.4 item 6, D8a). For a type the engine or the in-repo sample
+   plugin (`tests/integration/fixtures/sample_plugin`) registers, which the feature_test run sees (a third-party
+   plugin's type has no feature_test entity), add an entity carrying the type to
+   `samples/feature_test` through `samples/feature_test/commands/build_feature_test.json`, never by editing a scene
+   file: an `entity.create` request whose `components` map names the type with the values the scene should hold,
+   or the type added to an existing entity's map. A new entity's guid is the version-5 uuid the rules in
+   `samples/feature_test/README.md` ("Extending the command file") give, so the replay writes the same bytes each
+   time. A TRANSIENT type is never saved into a scene, so it is carried instead by an entity the running sample
+   gives it (a system or a script) and alive at frame 600; an EDITOR_HIDDEN type is exempt. Then regenerate the
+   committed scene by replaying the command file: fetch the downloaded assets once (`python
+   tools/download_test_assets.py`) and run the downloaded tests (`ctest --test-dir <build> -L downloaded
+   --no-tests=error`, which the test presets leave out). `tests/downloaded/test_feature_test_replay.cpp` writes
+   each `compare` file (`samples/feature_test/commands/generated.json`) that differs from the committed one below
+   `<build>/test_output/conjure_downloaded_tests/feature_test_replay/` for review; review each one, copy it over
+   `samples/feature_test/<path>` and run the case again. A changed `pinned` file (a scene `.meta`) is an engine
+   finding: never copy it from a replay. Keep `test_feature_test_scene` and
+   `test_feature_test_replay` green (`tests/downloaded/test_feature_test_scene.cpp` fails while a registered type
+   that is not EDITOR_HIDDEN is carried by no alive entity after 600 frames). A native binding entry the change
+   adds that no feature_test script can reach goes in `tests/binding_exclusions.json` with a one-line reason
+   (D8b); every other one gets a call in a script under `samples/feature_test/scripts`.
+
+8. **Tests**, in `tests/<module>/test_components.cpp` (audio and renderer registration:
    `tests/engine/test_audio_subsystem.cpp`, `test_renderer_subsystem.cpp`), cases named
    `"<type> - <behaviour>"`:
    - registration: the type gets a valid id and the registered name; registering again returns the same
@@ -117,7 +139,7 @@ Scripts and the editor pick the type up from those; a C# mirror is extra work on
    Run `python tools/build.py --test -R <module>` (`-R bindings` with the .NET runtime for a mirror) and,
    after a change under `managed/`, `dotnet format --verify-no-changes` on the project you changed.
 
-8. **Finish.** The docs lane writes the wiki and handbook pages. When the public header changed, run
+9. **Finish.** The docs lane writes the wiki and handbook pages. When the public header changed, run
    `python tools/docs.py regenerate` so `docs.check` and `docs.generated_up_to_date` stay green, then list
    the pages the type owes (the module's pages under `docs/api/<module>/`, the mirror row of
    `15_bindings.md` 2.6) as DOCS OWED in the report and the commit body. Run the review checklist.
@@ -133,4 +155,4 @@ Scripts and the editor pick the type up from those; a C# mirror is extra work on
   components registered by the engine)
 - `docs/design/15_bindings.md` 2.6 (`[NativeComponent]` mirrors) and 10 (binding tests)
 - `docs/design/04_editor.md` 4.4 (`component.set` and aliases)
-- `docs/design/08_testing.md` 7.4 (definition of done for a module)
+- `docs/design/08_testing.md` 7.2 (the `feature_test` sample) and 7.4 (definition of done for a module)
