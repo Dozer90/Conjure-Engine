@@ -292,8 +292,9 @@ namespace conjure::editor::kit {
             {"value", COLOUR, "", {}, EDITED, "The colour (a theme colour or channels)."},
         }};
 
-        constexpr std::array<prop_desc, 5> ASSET_SLOT_PROPS = {{
+        constexpr std::array<prop_desc, 6> ASSET_SLOT_PROPS = {{
             {"thumbnail", COLOUR, "none", {}, BOUND_NULLABLE, "The thumbnail's colour; none: an empty slot."},
+            {"display", STRING, "", {}, BOUND, "What the name field shows at rest (the asset's name for a guid)."},
             {"placeholder", STRING, "", {}, BOUND, "Shown in faint while the path is empty."},
             {"marks", FLAGS, "none", FIELD_MARK_BITS, BOUND, "The field marks."},
             {"width", NUMBER, "0", {}, FIXED, "Its width in pixels; 0 takes the width left on the line."},
