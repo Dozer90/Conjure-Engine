@@ -48,8 +48,8 @@ namespace conjure::editor::ui {
     inline constexpr f32 SCENE_OVERLAY_INSET = 12.0f;
 
     /// <summary>
-    /// The cursor chip and the play banner lie SCENE_OVERLAY_INSET in from the picture's sides and this far up from its
-    /// bottom (3.16.3: "bottom left 12 / 10", "bottom right 12 / 10").
+    /// The cursor chip lies SCENE_OVERLAY_INSET in from the picture's left side and this far up from its bottom
+    /// (3.16.3: "bottom left 12 / 10").
     /// </summary>
     inline constexpr f32 SCENE_OVERLAY_BOTTOM_INSET = 10.0f;
 
@@ -122,12 +122,11 @@ namespace conjure::editor::ui {
     inline constexpr math::vec2 CHIP_PADDING = math::vec2(8.0f, 4.0f);
 
     /// <summary>
-    /// The Scene view's overlays that compete for the picture's room, in the order of their claim: the play banner
-    /// (play mode is never hidden), the view-axes disc, the stats chip, the cursor chip.
+    /// The Scene view's overlays that compete for the picture's room, in the order of their claim: the view-axes disc,
+    /// the stats chip, the cursor chip (the play outline around the picture says that play is on; no banner does).
     /// </summary>
     enum class scene_overlay : u8 {
-        PLAY_BANNER = 0,
-        VIEW_AXES,
+        VIEW_AXES = 0,
         STATS,
         CURSOR,
         COUNT
@@ -562,18 +561,9 @@ namespace conjure::editor::ui {
     [[nodiscard]] std::string_view partial_overlays_text(bool boundsPartial, bool collidersPartial) noexcept;
 
     /// <summary>
-    /// The play banner's pin count, "<count> persisted". Written into 'buffer'; returns the text.
+    /// The camera frame's label: the camera's name alone, "Camera" for an empty one. Written into 'buffer' without
+    /// allocating; a name too long for it is cut at a character boundary and ends in the ellipsis (in a buffer too
+    /// small for the ellipsis, the whole characters that fit). Returns the text.
     /// </summary>
-    [[nodiscard]] std::string_view format_persisted(std::span<char> buffer, usize count) noexcept;
-
-    /// <summary>
-    /// The camera frame's label: "<name>, orthographic <height> units" (the height in its shortest form up to two
-    /// decimals: "10", "7.5"), or "Camera, ..." for an empty name. Written into 'buffer'; a name too long for it is cut
-    /// at a character boundary and ends in the ellipsis, so the height and "units" stay whole. Returns the text.
-    /// </summary>
-    [[nodiscard]] std::string_view format_camera_label(
-      std::span<char> buffer,
-      std::string_view name,
-      f32 orthographicHeight
-    ) noexcept;
+    [[nodiscard]] std::string_view format_camera_label(std::span<char> buffer, std::string_view name) noexcept;
 }

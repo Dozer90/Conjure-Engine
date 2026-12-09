@@ -22,9 +22,9 @@
 
 // The view.* commands of the 2D view's zoom and the Scene view's gizmos (docs/design/04b_editor_widget_kit.md
 // 3.16.12): view.set_mode 2d at a zoom of 100 % (editor_camera::DEFAULT_ORTHOGRAPHIC_HEIGHT), the zoom view.get_camera,
-// view.mode and view.set_mode report (null in 3d), and view.debug_draw's flags: the gizmos, and the Scene view's own
-// overlays, grid, bounds and physics (3.16.12; how the Scene view draws them: tests/editor/ui/panels/
-// test_viewport_panel.cpp).
+// view.mode and view.set_mode report (null in 3d), and view.debug_draw's flags: the gizmos, the Scene view's own
+// overlays, grid, bounds and physics (3.16.12), and its info readouts (editor UX round 2, item 8; how the Scene view
+// draws them: tests/editor/ui/panels/test_viewport_panel.cpp).
 // The catalogue fixtures under data/commands/ pin the replies; these cases follow a session through them.
 
 using namespace conjure;
@@ -144,7 +144,7 @@ TEST_SUITE("editor/commands_view") {
         application.shutdown();
     }
 
-    TEST_CASE("view.debug_draw - grid, bounds and physics each set alone, the reply holding the four flags") {
+    TEST_CASE("view.debug_draw - grid, bounds, physics and info each set alone, the reply holding the five flags") {
         testing::log_capture log = {};
         engine::application_desc desc = {};
         desc.config = engine::engine_config::headless_defaults();
@@ -157,10 +157,12 @@ TEST_SUITE("editor/commands_view") {
             bool *flag = nullptr;
         };
         editor_context::debug_draw_flags &flags = context.debug_draw();
-        const std::array<flag_case, 3> cases = {{
+        // editor UX round 2, item 8: info is one of the flags, set alone as the others are.
+        const std::array<flag_case, 4> cases = {{
             {"physics", &flags.physics},
             {"bounds", &flags.bounds},
             {"grid", &flags.grid},
+            {"info", &flags.info},
         }};
         for (const flag_case &entry : cases) {
             CAPTURE(entry.name);
@@ -171,7 +173,7 @@ TEST_SUITE("editor/commands_view") {
             CHECK(reply.ok);
             CHECK(*entry.flag == wanted);
             CHECK(reply.result.root()[entry.name].as_bool() == wanted);
-            // The others are as they were, and the reply carries all four.
+            // The others are as they were, and the reply carries all five.
             for (const flag_case &other : cases) {
                 if (other.flag != entry.flag) {
                     CHECK(reply.result.root()[other.name].as_bool() == *other.flag);
@@ -194,6 +196,51 @@ TEST_SUITE("editor/commands_view") {
         CHECK(described->summary.find("never in the Game view") != std::string::npos);
         CHECK(described->summary.find("any screenshot (the editor camera's included)") != std::string::npos);
         application.shutdown();
+    }
+
+    TEST_CASE("view.debug_draw - info is set, returned and refused headless like the other flags") {
+        // editor UX round 2, item 8: the Scene view's info readouts (the stats card and the cursor chip) are off by
+        // default, set by view.debug_draw {info} and returned with the other flags; not a boolean is refused; without a
+        // viewport the command is NOT_AVAILABLE, the flag kept.
+        testing::log_capture log = {};
+        engine::application_desc desc = {};
+        desc.config = engine::engine_config::headless_defaults();
+        desc.config.scripting.enabled = false;
+        engine::application application(std::move(desc));
+        CONJURE_REQUIRE_OK(application.initialise());
+        editor_context context(application, nullptr, editor_display_mode::HEADLESS_OFFSCREEN);
+        CHECK_FALSE(context.debug_draw().info);
+        protocol_response reply = send(context, "view.debug_draw", core::json::document::object());
+        CHECK(reply.ok);
+        CHECK(reply.result.root()["info"].is_bool());
+        CHECK_FALSE(reply.result.root()["info"].as_bool(true));
+        reply = send(context, "view.debug_draw", core::json::object({{"info", true}}));
+        CHECK(reply.ok);
+        CHECK(reply.result.root()["info"].as_bool());
+        CHECK(context.debug_draw().info);
+        // The other flags are left as they were.
+        CHECK(context.debug_draw().grid);
+        CHECK(context.debug_draw().gizmos);
+        CHECK_FALSE(context.debug_draw().bounds);
+        CHECK_FALSE(context.debug_draw().physics);
+        reply = send(context, "view.debug_draw", core::json::object({{"info", "on"}}));
+        CHECK_FALSE(reply.ok);
+        CHECK(reply.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(context.debug_draw().info);
+        reply = send(context, "view.debug_draw", core::json::object({{"info", false}}));
+        CHECK(reply.ok);
+        CHECK_FALSE(context.debug_draw().info);
+        // The summary says what it shows.
+        const command_descriptor *described = context.registry().find("view.debug_draw");
+        REQUIRE(described != nullptr);
+        CHECK(described->summary.find("info readouts (the stats card and the cursor chip)") != std::string::npos);
+        application.shutdown();
+
+        // Without a viewport: NOT_AVAILABLE, the flag kept.
+        editor_test::headless_editor editor = {};
+        CHECK(editor.fail("view.debug_draw", core::json::object({{"info", true}})) ==
+          protocol_error_code::NOT_AVAILABLE);
+        CHECK_FALSE(editor.context().debug_draw().info);
     }
 
     TEST_CASE("view.debug_draw - without a viewport the gizmos flag is NOT_AVAILABLE too") {

@@ -191,16 +191,18 @@ namespace conjure::editor {
             };
 
             /// <summary>
-            /// What the Scene view draws besides the scene (view.debug_draw, the options strip's checkboxes): the
-            /// colliders' shapes, each entity's bounds, the grid (on by default), and its gizmos (the transform gizmo
-            /// and the game camera's frame; the selection outline shows either way). The editor's own overlays: the
-            /// Scene panel paints them, never the renderer's debug draw, so no game view shows them (04b 3.16.12).
+            /// What the Scene view draws besides the scene (view.debug_draw, the options strip's icon toggles): the
+            /// colliders' shapes, each entity's bounds, the grid (on by default), its gizmos (the transform gizmo and
+            /// the game camera's frame; the selection outline shows either way) and its info readouts (off by default).
+            /// The editor's own overlays: the Scene panel paints them, never the renderer's debug draw, so no game view
+            /// shows them (04b 3.16.12). Kept in memory only, never on disk.
             /// </summary>
             struct debug_draw_flags {
                 bool physics = false;
                 bool bounds = false;
                 bool grid = true;
                 bool gizmos = true;
+                bool info = false;              // the Scene view's info readouts: the stats card and the cursor chip
             };
 
         private:

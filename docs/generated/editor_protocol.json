@@ -4460,7 +4460,7 @@
         },
         {
             "name": "view.debug_draw",
-            "summary": "Toggles the Scene view's own overlays, drawn in the Scene panel alone, never in the Game view, a game or any screenshot (the editor camera's included): the collision shapes (physics), each entity's bounds, the grid, and the gizmos (the transform gizmo and the game camera's frame; the selection outline stays) (NOT_AVAILABLE headless).",
+            "summary": "Toggles the Scene view's own overlays, drawn in the Scene panel alone, never in the Game view, a game or any screenshot (the editor camera's included): the collision shapes (physics), each entity's bounds, the grid, the gizmos (the transform gizmo and the game camera's frame; the selection outline stays) and the info readouts (the stats card and the cursor chip), off by default (NOT_AVAILABLE headless).",
             "flags": [],
             "owner": "editor",
             "args": {
@@ -4476,6 +4476,9 @@
                         "type": "boolean"
                     },
                     "gizmos": {
+                        "type": "boolean"
+                    },
+                    "info": {
                         "type": "boolean"
                     }
                 }
@@ -4493,6 +4496,9 @@
                         "type": "boolean"
                     },
                     "gizmos": {
+                        "type": "boolean"
+                    },
+                    "info": {
                         "type": "boolean"
                     }
                 }
@@ -4972,5 +4978,5 @@
         "STALE_STATE",
         "INTERNAL"
     ],
-    "schemaHash": "e70fa6359ed6896d"
+    "schemaHash": "2b8e50e79c8569c7"
 }

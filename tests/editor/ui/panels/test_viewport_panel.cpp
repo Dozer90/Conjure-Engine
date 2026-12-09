@@ -13,6 +13,7 @@
 #include "ui/picture_test_support.h"
 
 #include "editor/core/overlay_shapes.h"
+#include "editor/ui/display_text.h"
 #include "editor/ui/scene_overlays.h"
 
 #include "conjure/core/image.h"
@@ -61,14 +62,16 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // viewport_panel.h, the Scene panel, drawn with the widget kit (04b 3.16.3, "View-options strip" and "Scene overlays"):
-// the options strip and its commands, the editor camera's picture with the input surface over it (picking, camera
-// input, the gizmo and its W / E / R shortcuts), the overlays over the picture at the mockup's places (the 2D view's
-// zoom in the cursor chip), the Gizmos flag hiding the gizmo and the camera's frame, the drag that ends when the panel
-// is hidden or the gizmos are, a drag pinned during play that Stop keeps, and the sweep (no canary vertex and no stock
-// item in six themes at 100 and 150 %). The gizmo's tools (operation, space, snapping) are the workspace toolbar's:
+// the options strip of icon toggles and buttons and its commands, the editor camera's picture with the input surface
+// over it (picking, camera input, the gizmo and its Q / W / E / R shortcuts), the overlays over the picture at the
+// mockup's places (with Info on: the stats card and the cursor chip with the 2D view's zoom), the Gizmos flag hiding
+// the gizmo and the camera's frame, the play outline drawn last, the drag that ends when the panel is hidden or the
+// gizmos are, a drag pinned during play that Stop keeps, and the sweep (no canary vertex and no stock item in six
+// themes at 100 and 150 %). The gizmo's tools (operation, space, snapping) are the workspace toolbar's:
 // test_toolbar_panel.cpp. The overlays' geometry without a frame: test_scene_overlays.cpp.
 
 using namespace conjure;
@@ -141,6 +144,18 @@ namespace {
 
     [[nodiscard]] std::string recorded_text(std::string_view key) {
         return std::string(record().text_of(recorded(key)));
+    }
+
+    /// <summary>
+    /// The last frame's first record item of this kind with exactly this text (a tooltip's label), or null.
+    /// </summary>
+    [[nodiscard]] const kit::record_item *find_text(kit::widget_kind kind, std::string_view text) {
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kind && record().text_of(item) == text) {
+                return &item;
+            }
+        }
+        return nullptr;
     }
 
     /// <summary>
@@ -803,7 +818,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
     }
 
     TEST_CASE("viewport_panel - the options strip: 2D, Orthographic, Shaded, spacer, Grid, Bounds, Physics, Gizmos, "
-      "Focus") {
+      "Info, Focus") {
         editor_test::headless_editor editor = {};
         viewport_panel panel = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
@@ -811,7 +826,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         draw_pinned(editor, panel, scope);
         draw_pinned(editor, panel, scope);
         const kit::rect strip = recorded(viewport_panel::STRIP_KEY).bounds;
-        const std::array<std::string_view, 8> order = {
+        // editor UX round 2, items 7 and 8: Info joins the flags, between Gizmos and the separator before Focus.
+        const std::array<std::string_view, 9> order = {
             viewport_panel::TWO_D_KEY,
             viewport_panel::ORTHOGRAPHIC_KEY,
             viewport_panel::SHADED_KEY,
@@ -819,39 +835,195 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
             viewport_panel::BOUNDS_KEY,
             viewport_panel::PHYSICS_KEY,
             viewport_panel::GIZMOS_KEY,
+            viewport_panel::INFO_KEY,
             viewport_panel::FOCUS_KEY,
         };
         // Left to right in the mockup's order, inside the strip, centred on it; 2D first after the 8 px padding.
         f32 previous = strip.min.x;
         for (const std::string_view key : order) {
             CAPTURE(key);
-            const kit::rect area = recorded(key).bounds;
+            const kit::record_item &item = recorded(key);
+            const kit::rect area = item.bounds;
             CHECK(area.min.x >= previous);
             CHECK(area.min.y >= strip.min.y);
             CHECK(area.max.y <= strip.max.y);
             CHECK(area.centre().y == doctest::Approx(strip.centre().y).epsilon(0.02));
+            // editor UX round 2, item 7: every control is 24 tall (the toggles and Focus the SMALL icon size, Shaded
+            // the small value button), and no control draws text.
+            CHECK(area.height() == 24.0f);
+            const kit::widget_kind expected = key == viewport_panel::SHADED_KEY ? kit::widget_kind::BUTTON :
+              key == viewport_panel::FOCUS_KEY ? kit::widget_kind::ICON_BUTTON :
+                                                 kit::widget_kind::TOGGLE;
+            CHECK(item.kind == expected);
+            if (key != viewport_panel::SHADED_KEY) {
+                CHECK(area.width() == 24.0f);
+            }
             previous = area.max.x;
         }
         CHECK(recorded(viewport_panel::TWO_D_KEY).bounds.min.x == strip.min.x + 8.0f);
-        // The buttons are the small value buttons (24 tall); the checkboxes their labels; Focus ends 8 px in.
-        CHECK(recorded(viewport_panel::TWO_D_KEY).bounds.height() == 24.0f);
-        CHECK(recorded(viewport_panel::FOCUS_KEY).bounds.height() == 24.0f);
-        CHECK(recorded(viewport_panel::SHADED_KEY).bounds.height() == 24.0f);
+        // Focus ends 8 px in.
         CHECK(recorded(viewport_panel::FOCUS_KEY).bounds.max.x == doctest::Approx(strip.max.x - 8.0f));
-        CHECK(recorded(viewport_panel::GRID_KEY).kind == kit::widget_kind::CHECKBOX);
-        CHECK(recorded_text(viewport_panel::GRID_KEY) == "Grid");
+        // editor UX round 2, item 7: the recorded texts are the controls' accessible names, never drawn.
         CHECK(recorded_text(viewport_panel::TWO_D_KEY) == "2D");
         CHECK(recorded_text(viewport_panel::ORTHOGRAPHIC_KEY) == "Orthographic");
-        CHECK(recorded_text(viewport_panel::FOCUS_KEY).find("Focus") != std::string::npos);
+        CHECK(recorded_text(viewport_panel::SHADED_KEY) == "Shading: Lit");
+        CHECK(recorded_text(viewport_panel::GRID_KEY) == "Grid");
+        CHECK(recorded_text(viewport_panel::BOUNDS_KEY) == "Bounds");
+        CHECK(recorded_text(viewport_panel::PHYSICS_KEY) == "Physics");
+        CHECK(recorded_text(viewport_panel::GIZMOS_KEY) == "Gizmos");
+        CHECK(recorded_text(viewport_panel::INFO_KEY) == "Info");
+        CHECK(recorded_text(viewport_panel::FOCUS_KEY) == "Focus (F)");
+        CHECK(viewport_panel::INFO_KEY == "info");
         // The spacer puts the flags at the right: a gap after Shaded.
         const f32 spacer =
           recorded(viewport_panel::GRID_KEY).bounds.min.x - recorded(viewport_panel::SHADED_KEY).bounds.max.x;
         CHECK(spacer > 100.0f);
-        // The mockup's Gizmos checkbox, ticked as the mockup draws it (the flag is on by default).
-        CHECK(recorded(viewport_panel::GIZMOS_KEY).kind == kit::widget_kind::CHECKBOX);
-        CHECK(recorded_text(viewport_panel::GIZMOS_KEY) == "Gizmos");
+        // Gizmos on by default, lit as Grid is (also on by default); Info off by default (item 8), clear.
         CHECK(recorded(viewport_panel::GIZMOS_KEY).fill == recorded(viewport_panel::GRID_KEY).fill);
+        CHECK(recorded(viewport_panel::INFO_KEY).fill != recorded(viewport_panel::GRID_KEY).fill);
         CHECK(editor.context().debug_draw().gizmos);
+        CHECK_FALSE(editor.context().debug_draw().info);
+    }
+
+    TEST_CASE("viewport_panel - every options-strip control shows its icon and its name in a tooltip, Focus with F") {
+        // editor UX round 2, item 7: icons instead of text; each control's tooltip is its name, with its key where it
+        // has one.
+        editor_test::headless_editor editor = {};
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        struct strip_control {
+            std::string_view key;
+            std::string_view icon;
+            std::string_view tooltip;
+        };
+        const std::array<strip_control, 9> controls = {{
+            {viewport_panel::TWO_D_KEY, "view.2d", "2D"},
+            {viewport_panel::ORTHOGRAPHIC_KEY, "view.orthographic", "Orthographic"},
+            {viewport_panel::SHADED_KEY, "view.shading", "Shading: Lit"},
+            {viewport_panel::GRID_KEY, "view.grid", "Grid"},
+            {viewport_panel::BOUNDS_KEY, "view.bounds", "Bounds"},
+            {viewport_panel::PHYSICS_KEY, "view.physics", "Physics"},
+            {viewport_panel::GIZMOS_KEY, "view.gizmos", "Gizmos"},
+            {viewport_panel::INFO_KEY, "view.info", "Info"},
+            {viewport_panel::FOCUS_KEY, "view.focus", "Focus (F)"},
+        }};
+        const kit::rect strip = recorded(viewport_panel::STRIP_KEY).bounds;
+        // An icon's mesh at a size (the strip's, metric ICON, unless said), drawn alone into a draw list of its own (in
+        // body text: the house icons paint in the caller's colour alone, so the mesh is the same in any).
+        const auto icon_mesh = [&uiKit](std::string_view icon, kit::metric size = kit::metric::ICON) {
+            ImDrawList scratch(ImGui::GetDrawListSharedData());
+            scratch._ResetForNewFrame();
+            scratch.PushClipRect(ImVec2(0.0f, 0.0f), ImVec2(4096.0f, 4096.0f));
+            const kit::painter paint(scratch, uiKit.kit());
+            paint.icon(icon, math::vec2(100.0f), paint.tokens().px(size), kit::colour_token::BODY_TEXT);
+            return std::pair<usize, kit::rect>(
+              kit_test::count_vertices(scratch, token(kit::colour_token::BODY_TEXT)),
+              kit_test::vertex_bounds(scratch, token(kit::colour_token::BODY_TEXT))
+            );
+        };
+        const testing::log_capture logs;
+        for (const strip_control &control : controls) {
+            CAPTURE(control.key);
+            draw_pinned(editor, panel, scope);
+            const kit::record_item &item = recorded(control.key);
+            const kit::rect area = item.bounds;
+            // Its icon, in the control's content colour: the same mesh as that icon drawn alone (Shaded's with its
+            // dropdown chevron after it), so the right icon shows and no crossed box stands in for a missing one.
+            REQUIRE(kit::current()->icons().contains(control.icon));
+            const theme_colour &content = token(item.text);
+            const std::pair<usize, kit::rect> expected = icon_mesh(control.icon);
+            REQUIRE(expected.first > 0);
+            if (control.key == viewport_panel::SHADED_KEY) {
+                // Its icon and the dropdown's chevron (a closed one, metric ICON_TINY) and nothing else: no text
+                // naming the mode beside them.
+                const usize chevron = icon_mesh("chevron.down", kit::metric::ICON_TINY).first;
+                REQUIRE(chevron > 0);
+                CHECK(vertices_in(panel, content, area) == expected.first + chevron);
+            } else {
+                CHECK(vertices_in(panel, content, area) == expected.first);
+                const kit::rect drawn = bounds_in(panel, content, area);
+                CHECK(drawn.width() == doctest::Approx(expected.second.width()).epsilon(0.001));
+                CHECK(drawn.height() == doctest::Approx(expected.second.height()).epsilon(0.001));
+            }
+            // The pointer resting on it brings its tooltip; away from it, the tooltip goes.
+            scope.set_mouse(area.centre(), false);
+            draw_pinned(editor, panel, scope);
+            CHECK(find_text(kit::widget_kind::LABEL, control.tooltip) == nullptr);
+            for (i32 frame = 0; frame < 40; ++frame) {
+                draw_pinned(editor, panel, scope);
+            }
+            CHECK(find_text(kit::widget_kind::LABEL, control.tooltip) != nullptr);
+            scope.set_mouse(math::vec2(400.0f, 400.0f), false);
+            draw_pinned(editor, panel, scope);
+            CHECK(find_text(kit::widget_kind::LABEL, control.tooltip) == nullptr);
+        }
+        // No stray kit::label lies in the strip. This guards only against a separate label call: a button's or a
+        // toggle's own text is recorded on its BUTTON or TOGGLE item, so the mesh checks above are what show that no
+        // control draws text beside its icon.
+        for (const kit::record_item &item : record().items()) {
+            const bool inStrip = item.bounds.min.y >= strip.min.y && item.bounds.max.y <= strip.max.y;
+            CHECK_FALSE((item.kind == kit::widget_kind::LABEL && inStrip));
+        }
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        // In 2D Orthographic is disabled, always on: its tooltip says so.
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        draw_pinned(editor, panel, scope);
+        REQUIRE(recorded(viewport_panel::ORTHOGRAPHIC_KEY).has(kit::item_state_flags::DISABLED));
+        scope.set_mouse(recorded(viewport_panel::ORTHOGRAPHIC_KEY).bounds.centre(), false);
+        for (i32 frame = 0; frame < 41; ++frame) {
+            draw_pinned(editor, panel, scope);
+        }
+        CHECK(find_text(kit::widget_kind::LABEL, "Orthographic (always on in 2D)") != nullptr);
+    }
+
+    TEST_CASE("viewport_panel - an on strip toggle takes the accent, an off one is clear") {
+        // editor UX round 2, item 7: the flags are icon toggles in the accent tone: on, its soft fill and its text
+        // colour on the icon; off, a ghost (clear at rest) with the icon in body text.
+        editor_test::headless_editor editor = {};
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        const kit::tone_colours accent = kit::colours_of(kit::tone::ACCENT);
+        const auto check_on = [&](std::string_view key, bool on) {
+            CAPTURE(key);
+            CAPTURE(on);
+            const kit::record_item &item = recorded(key);
+            CHECK(item.kind == kit::widget_kind::TOGGLE);
+            CHECK(item.fill == (on ? accent.fill : kit::colour_token::CLEAR));
+            CHECK(item.text == (on ? accent.text : kit::colour_token::BODY_TEXT));
+        };
+        // The defaults: Grid and Gizmos on, Bounds, Physics and Info off; 3D, perspective.
+        check_on(viewport_panel::TWO_D_KEY, false);
+        check_on(viewport_panel::ORTHOGRAPHIC_KEY, false);
+        check_on(viewport_panel::GRID_KEY, true);
+        check_on(viewport_panel::BOUNDS_KEY, false);
+        check_on(viewport_panel::PHYSICS_KEY, false);
+        check_on(viewport_panel::GIZMOS_KEY, true);
+        check_on(viewport_panel::INFO_KEY, false);
+        // Every flag turned over (as view.debug_draw sets them): the toggles follow.
+        editor_context::debug_draw_flags &flags = editor.context().debug_draw();
+        flags.grid = false;
+        flags.bounds = true;
+        flags.physics = true;
+        flags.gizmos = false;
+        flags.info = true;
+        draw_pinned(editor, panel, scope);
+        check_on(viewport_panel::GRID_KEY, false);
+        check_on(viewport_panel::BOUNDS_KEY, true);
+        check_on(viewport_panel::PHYSICS_KEY, true);
+        check_on(viewport_panel::GIZMOS_KEY, false);
+        check_on(viewport_panel::INFO_KEY, true);
+        // 2D on: 2D lit; Orthographic on and disabled (always on in 2D), so no accent while disabled.
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        draw_pinned(editor, panel, scope);
+        check_on(viewport_panel::TWO_D_KEY, true);
+        CHECK(recorded(viewport_panel::ORTHOGRAPHIC_KEY).has(kit::item_state_flags::DISABLED));
+        CHECK(recorded(viewport_panel::ORTHOGRAPHIC_KEY).fill != accent.fill);
     }
 
     TEST_CASE("viewport_panel - the Shaded menu sits after Orthographic, shows the mode and its two entries send "
@@ -874,7 +1046,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         // (the lit scene to begin with), in the control tone; nothing is open and nothing was sent.
         const kit::record_item &shaded = recorded(viewport_panel::SHADED_KEY);
         CHECK(shaded.kind == kit::widget_kind::BUTTON);
-        CHECK(recorded_text(viewport_panel::SHADED_KEY) == "Lit");
+        // editor UX round 2, item 7: an icon with its chevron; the mode is its accessible name, never drawn.
+        CHECK(recorded_text(viewport_panel::SHADED_KEY) == "Shading: Lit");
         CHECK(shaded.fill == kit::colour_token::CONTROL);
         CHECK(shaded.bounds.min.x >= recorded(viewport_panel::ORTHOGRAPHIC_KEY).bounds.max.x);
         CHECK(shaded.bounds.max.x < recorded(viewport_panel::GRID_KEY).bounds.min.x);
@@ -903,9 +1076,10 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(editor.context().current_shading_mode() == editor_context::shading_mode::AMBIENT_OCCLUSION);
         CHECK(debug_view() == "ambient_occlusion");
         CHECK_FALSE(menu_open());
-        CHECK(recorded_text(viewport_panel::SHADED_KEY) == "Ambient occlusion");
-        // The 800 px strip holds the longest mode name: once the spacer has the new width (it uses the previous
-        // frame's total), Shaded still ends before Grid and Focus still ends 8 px in.
+        // editor UX round 2, item 7: the accessible name follows the mode.
+        CHECK(recorded_text(viewport_panel::SHADED_KEY) == "Shading: Ambient occlusion");
+        // The 800 px strip holds the button in either mode: once the spacer has the frame's width (it uses the
+        // previous frame's total), Shaded still ends before Grid and Focus still ends 8 px in.
         draw_pinned(editor, panel, scope);
         CHECK(recorded(viewport_panel::SHADED_KEY).bounds.max.x < recorded(viewport_panel::GRID_KEY).bounds.min.x);
         CHECK(
@@ -924,7 +1098,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         click(editor, panel, scope, viewport_panel::LIT_ITEM);
         CHECK(editor.context().current_shading_mode() == editor_context::shading_mode::LIT);
         CHECK(debug_view() == "lit");
-        CHECK(recorded_text(viewport_panel::SHADED_KEY) == "Lit");
+        // editor UX round 2, item 7: the accessible name, not a drawn label.
+        CHECK(recorded_text(viewport_panel::SHADED_KEY) == "Shading: Lit");
         click(editor, panel, scope, viewport_panel::SHADED_KEY);
         REQUIRE(menu_open());
         click(editor, panel, scope, viewport_panel::LIT_ITEM);
@@ -944,11 +1119,13 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
 
         // The debug-draw flags flip one by one, as view.debug_draw reports them.
         const editor_context::debug_draw_flags before = editor.context().debug_draw();
-        const std::array<std::string_view, 4> flagKeys = {
+        // editor UX round 2, item 8: Info flips its flag as the others do.
+        const std::array<std::string_view, 5> flagKeys = {
             viewport_panel::GRID_KEY,
             viewport_panel::BOUNDS_KEY,
             viewport_panel::PHYSICS_KEY,
             viewport_panel::GIZMOS_KEY,
+            viewport_panel::INFO_KEY,
         };
         for (const std::string_view key : flagKeys) {
             CAPTURE(key);
@@ -958,22 +1135,26 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(editor.context().debug_draw().bounds != before.bounds);
         CHECK(editor.context().debug_draw().physics != before.physics);
         CHECK(editor.context().debug_draw().gizmos != before.gizmos);
-        // Each checkbox shows its flag: Gizmos clear once off, as Grid is, Bounds ticked.
+        CHECK(editor.context().debug_draw().info != before.info);
+        // editor UX round 2, item 7: each toggle shows its flag: Gizmos clear once off, as Grid is, Bounds lit.
         CHECK(recorded(viewport_panel::GIZMOS_KEY).fill == recorded(viewport_panel::GRID_KEY).fill);
         CHECK(recorded(viewport_panel::GIZMOS_KEY).fill != recorded(viewport_panel::BOUNDS_KEY).fill);
         click(editor, panel, scope, viewport_panel::GRID_KEY);
         CHECK(editor.context().debug_draw().grid == before.grid);
         click(editor, panel, scope, viewport_panel::GIZMOS_KEY);
         CHECK(editor.context().debug_draw().gizmos == before.gizmos);
+        click(editor, panel, scope, viewport_panel::INFO_KEY);
+        CHECK(editor.context().debug_draw().info == before.info);
 
         // 2D: off in 3D, lit while the view is 2D (view.set_mode), and back.
         CHECK(editor.context().current_view_mode() == editor_context::view_mode::THREE_D);
-        CHECK(recorded(viewport_panel::TWO_D_KEY).fill == kit::colour_token::CONTROL);
+        // editor UX round 2, item 7: an off toggle is a ghost, clear at rest (the old value button was framed).
+        CHECK(recorded(viewport_panel::TWO_D_KEY).fill == kit::colour_token::CLEAR);
         click(editor, panel, scope, viewport_panel::TWO_D_KEY);
         CHECK(editor.context().current_view_mode() == editor_context::view_mode::TWO_D);
         CHECK(editor.context().camera().is_orthographic());
         CHECK(recorded(viewport_panel::TWO_D_KEY).fill == kit::colour_token::ACCENT_SOFT);
-        // The 2D view is always orthographic: the button shows it, disabled, and its press does nothing.
+        // The 2D view is always orthographic: the toggle shows it, disabled, and its press does nothing.
         CHECK(recorded(viewport_panel::ORTHOGRAPHIC_KEY).has(kit::item_state_flags::DISABLED));
         click(editor, panel, scope, viewport_panel::ORTHOGRAPHIC_KEY);
         CHECK(editor.context().camera().is_orthographic());
@@ -983,7 +1164,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
 
         // Orthographic in 3D: the camera's projection through view.set_camera, lit while on.
         CHECK_FALSE(recorded(viewport_panel::ORTHOGRAPHIC_KEY).has(kit::item_state_flags::DISABLED));
-        CHECK(recorded(viewport_panel::ORTHOGRAPHIC_KEY).fill == kit::colour_token::CONTROL);
+        // editor UX round 2, item 7: off, a ghost toggle, clear at rest.
+        CHECK(recorded(viewport_panel::ORTHOGRAPHIC_KEY).fill == kit::colour_token::CLEAR);
         click(editor, panel, scope, viewport_panel::ORTHOGRAPHIC_KEY);
         CHECK(editor.context().camera().is_orthographic());
         CHECK(editor.context().current_view_mode() == editor_context::view_mode::THREE_D);
@@ -1014,6 +1196,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         const testing::log_capture logs;
         draw_pinned(editor, panel, scope);
         draw_pinned(editor, panel, scope);
+        // editor UX round 2, item 7: Focus is an icon button.
+        CHECK(recorded(viewport_panel::FOCUS_KEY).kind == kit::widget_kind::ICON_BUTTON);
         CHECK(recorded(viewport_panel::FOCUS_KEY).has(kit::item_state_flags::DISABLED));
         const math::vec3 camera = editor.context().camera().position();
         click(editor, panel, scope, viewport_panel::FOCUS_KEY);
@@ -1102,7 +1286,102 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(panel.gizmo().operation() == gizmo_operation::TRANSLATE);
     }
 
-    TEST_CASE("viewport_panel - W, E and R are typed, not tools, while a text field has the keyboard") {
+    TEST_CASE("viewport_panel - Q chooses Select, as W, E and R choose their tools") {
+        // editor UX round 2, item 1: Q picks the Select tool under the rule of W, E and R (the panel focused or under
+        // the cursor, no text field with the keyboard, no modifier).
+        editor_test::headless_editor editor = {};
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        ImGuiIO &io = ImGui::GetIO();
+        const auto press = [&](ImGuiKey key) {
+            io.AddKeyEvent(key, true);
+            draw_pinned(editor, panel, scope);
+            io.AddKeyEvent(key, false);
+            draw_pinned(editor, panel, scope);
+        };
+        // Under the cursor.
+        scope.set_mouse(math::vec2(400.0f, 300.0f), false);
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.gizmo().operation() == gizmo_operation::TRANSLATE);
+        press(ImGuiKey_Q);
+        CHECK(panel.gizmo().operation() == gizmo_operation::SELECT);
+        press(ImGuiKey_W);
+        CHECK(panel.gizmo().operation() == gizmo_operation::TRANSLATE);
+        press(ImGuiKey_Q);
+        CHECK(panel.gizmo().operation() == gizmo_operation::SELECT);
+        press(ImGuiKey_E);
+        CHECK(panel.gizmo().operation() == gizmo_operation::ROTATE);
+        press(ImGuiKey_R);
+        CHECK(panel.gizmo().operation() == gizmo_operation::SCALE);
+        // With a modifier Q is someone else's shortcut.
+        io.AddKeyEvent(ImGuiMod_Ctrl, true);
+        press(ImGuiKey_Q);
+        io.AddKeyEvent(ImGuiMod_Ctrl, false);
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.gizmo().operation() == gizmo_operation::SCALE);
+        // Off the panel and without its focus, Q belongs to someone else too.
+        ImGui::SetWindowFocus(nullptr);
+        scope.set_mouse(math::vec2(900.0f, 700.0f), false);
+        draw_pinned(editor, panel, scope);
+        press(ImGuiKey_Q);
+        CHECK(panel.gizmo().operation() == gizmo_operation::SCALE);
+    }
+
+    TEST_CASE("viewport_panel - with Select chosen a click picks an entity and no gizmo is drawn") {
+        // editor UX round 2, item 1: the Select tool draws no handles, so a click over the selection's centre (inside
+        // Move's screen-move handle) picks instead of starting a drag.
+        editor_test::headless_editor editor = {};
+        const std::string guid = add_centred_sprite(editor);
+        const std::string other = editor.create_entity("Other");
+        // Autumn: its accent (the outline) is no axis colour.
+        use_theme(editor, "Autumn");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        const math::vec2 centre = panel.rect_min() + panel.rect_size() * 0.5f;
+        const kit::rect around = kit::rect::at(centre - math::vec2(150.0f), math::vec2(300.0f));
+        // Move first: its handles are drawn and the pointer at the centre is over one.
+        for (int frame = 0; frame < 3; ++frame) {
+            scope.set_mouse(centre, false);
+            draw_pinned(editor, panel, scope);
+        }
+        REQUIRE(panel.gizmo().is_over());
+        REQUIRE(vertices_in(panel, token(kit::colour_token::AXIS_X), around) > 0);
+        // Select: no handle is drawn or hovered; the outline still marks the selection.
+        panel.gizmo().set_operation(gizmo_operation::SELECT);
+        for (int frame = 0; frame < 3; ++frame) {
+            scope.set_mouse(centre, false);
+            draw_pinned(editor, panel, scope);
+        }
+        CHECK_FALSE(panel.gizmo().is_over());
+        CHECK(vertices_in(panel, token(kit::colour_token::AXIS_X), around) == 0);
+        CHECK(vertices_in(panel, token(kit::colour_token::AXIS_Y), around) == 0);
+        CHECK(vertices_in(panel, token(kit::colour_token::AXIS_Z), around) == 0);
+        CHECK(panel.outline_count() == 1);
+        // Another entity selected, then a press and a drag at the centre: the sprite is picked, nothing moves.
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({other})}}));
+        draw_pinned(editor, panel, scope);
+        const u32 picks = panel.pick_count();
+        const usize undoBefore = editor.context().undo().size();
+        scope.set_mouse(centre, true);
+        draw_pinned(editor, panel, scope);
+        scope.set_mouse(centre + math::vec2(40.0f, 0.0f), true);
+        draw_pinned(editor, panel, scope);
+        scope.set_mouse(centre + math::vec2(40.0f, 0.0f), false);
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.pick_count() == picks + 1);
+        CHECK_FALSE(panel.gizmo().is_dragging());
+        REQUIRE(editor.context().selection().size() == 1);
+        CHECK(editor.context().selection().primary().to_string() == guid);
+        CHECK(position_x(editor, guid) == doctest::Approx(0.0f));
+        CHECK(editor.context().undo().size() == undoBefore);
+    }
+
+    TEST_CASE("viewport_panel - Q, W, E and R are typed, not tools, while a text field has the keyboard") {
         editor_test::headless_editor editor = {};
         viewport_panel panel = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
@@ -1165,7 +1444,10 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         REQUIRE(io.WantTextInput);
         type(ImGuiKey_E, 'e');
         type(ImGuiKey_R, 'r');
-        CHECK(std::string(name.data()) == "er");
+        // Q follows the W, E and R rule exactly (editor UX round 2, item 1): typed, never Select, while a field
+        // has the keyboard.
+        type(ImGuiKey_Q, 'q');
+        CHECK(std::string(name.data()) == "erq");
         CHECK(panel.gizmo().operation() == gizmo_operation::TRANSLATE);
 
         // A field inside the panel's own window: the panel is focused, and only the text field guard holds.
@@ -1174,7 +1456,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         const ImGuiWindow *panelWindow = panel_window(panel);
         REQUIRE(ImGui::GetCurrentContext()->NavWindow == panelWindow);
         type(ImGuiKey_E, 'e');
-        CHECK(std::string(filter.data()) == "e");
+        type(ImGuiKey_Q, 'q');
+        CHECK(std::string(filter.data()) == "eq");
         CHECK(panel.gizmo().operation() == gizmo_operation::TRANSLATE);
 
         // The field lets go of the keyboard: the keys are tools again.
@@ -1302,6 +1585,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
     TEST_CASE("viewport_panel - the stats chip at the top left: the session's frame and time, cpu, sprites, entities") {
         editor_test::headless_editor editor = {};
         (void) add_centred_sprite(editor);
+        // editor UX round 2, item 8: the stats card and the cursor chip show with Info on (off by default).
+        editor.context().debug_draw().info = true;
         viewport_panel panel = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
         editor_test::ui_kit uiKit;
@@ -1347,6 +1632,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
     TEST_CASE("viewport_panel - the cursor chip at the bottom left names the world point under the pointer") {
         editor_test::headless_editor editor = {};
         (void) add_centred_sprite(editor);
+        // editor UX round 2, item 8: the stats card and the cursor chip show with Info on (off by default).
+        editor.context().debug_draw().info = true;
         (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
         viewport_panel panel = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
@@ -1427,36 +1714,80 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK_FALSE(has_recorded(viewport_panel::CURSOR_KEY));
     }
 
-    TEST_CASE("viewport_panel - the play banner 12 / 10 in at the bottom right while playing, with the pins' count") {
+    TEST_CASE("viewport_panel - Info is off by default: no stats card and no cursor chip") {
+        // editor UX round 2, item 8: the stats overlay and the cursor/zoom readout are hidden until Info is on.
+        editor_test::headless_editor editor = {};
+        (void) add_centred_sprite(editor);
+        // 2D, so the pointer at the picture's centre would name a point.
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        CHECK_FALSE(editor.context().debug_draw().info);
+        CHECK_FALSE(editor_context::debug_draw_flags{}.info);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        for (const char *command : {"", "play.start", "play.pause"}) {
+            CAPTURE(command);
+            if (std::string_view(command).size() > 0) {
+                (void) editor.ok(command);
+            }
+            editor.pump(2);
+            scope.set_mouse(panel.rect_min() + panel.rect_size() * 0.5f, false);
+            draw_pinned(editor, panel, scope);
+            draw_pinned(editor, panel, scope);
+            CHECK_FALSE(has_recorded(viewport_panel::STATS_KEY));
+            CHECK_FALSE(has_recorded(viewport_panel::CURSOR_KEY));
+            CHECK_FALSE(panel.cursor_point().has_value());
+            // The view-axes disc is no info readout: it stays.
+            CHECK(has_recorded(viewport_panel::VIEW_AXES_KEY));
+            // The Info toggle is there, off.
+            CHECK(recorded(viewport_panel::INFO_KEY).fill == kit::colour_token::CLEAR);
+        }
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("viewport_panel - no play banner while playing or paused, pins or not") {
+        // editor UX round 2, item 11: the banner ("Play mode: changes are discarded on Stop, except N persisted") is
+        // removed; the play outline and the Persist panel carry it. No overlay in the play tone, no banner text, in
+        // edit, playing, paused, with pins and without, Info on or off.
         editor_test::headless_editor editor = {};
         const std::string guid = add_centred_sprite(editor);
         viewport_panel panel = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
         editor_test::ui_kit uiKit;
-        draw_pinned(editor, panel, scope);
-        CHECK_FALSE(has_recorded(viewport_panel::PLAY_BANNER_KEY));
+        const auto check_no_banner = [&]() {
+            for (const bool info : {false, true}) {
+                CAPTURE(info);
+                editor.context().debug_draw().info = info;
+                draw_pinned(editor, panel, scope);
+                draw_pinned(editor, panel, scope);
+                for (const kit::record_item &item : record().items()) {
+                    const std::string_view text = record().text_of(item);
+                    CAPTURE(text);
+                    CHECK(text.find("Play mode") == std::string_view::npos);
+                    CHECK(text.find("persisted") == std::string_view::npos);
+                    CHECK(record().key_of(item) != "play");
+                    CHECK_FALSE((item.kind == kit::widget_kind::OVERLAY && item.fill == kit::colour_token::PLAY_SOFT));
+                }
+                const kit::rect bottomRight = kit::rect::at(
+                  panel.rect_min() + panel.rect_size() - math::vec2(300.0f, 60.0f),
+                  math::vec2(300.0f, 60.0f)
+                ).inset(4.0f);
+                CHECK(vertices_in(panel, token(kit::colour_token::PLAY_SOFT), bottomRight) == 0);
+                CHECK(vertices_in(panel, token(kit::colour_token::PERSIST), bottomRight) == 0);
+            }
+        };
+        check_no_banner();
         (void) editor.ok("play.start");
-        draw_pinned(editor, panel, scope);
-        const kit::record_item &banner = recorded(viewport_panel::PLAY_BANNER_KEY);
-        CHECK(banner.kind == kit::widget_kind::OVERLAY);
-        CHECK(banner.fill == kit::colour_token::PLAY_SOFT);
-        CHECK(banner.text == kit::colour_token::PLAY_TEXT);
-        CHECK(banner.bounds.max == panel.rect_min() + panel.rect_size() - math::vec2(12.0f, 10.0f));
-        CHECK(overlay_text(viewport_panel::PLAY_BANNER_KEY) == "Play mode: changes are discarded on Stop");
-        // Pins: "except" and the count in the persist colour with its pin.
+        check_no_banner();
         (void) editor.ok("play.persist", core::json::object({{"entity", guid}, {"path", "transform.position"}}));
         (void) editor.ok("play.persist", core::json::object({{"entity", guid}, {"path", "transform.scale"}}));
-        draw_pinned(editor, panel, scope);
-        CHECK(overlay_text(viewport_panel::PLAY_BANNER_KEY) ==
-          "Play mode: changes are discarded on Stop, except 2 persisted");
-        const kit::rect bannerArea = recorded(viewport_panel::PLAY_BANNER_KEY).bounds;
-        CHECK(vertices_in(panel, token(kit::colour_token::PERSIST), bannerArea) > 0);
+        REQUIRE(editor.context().play().persisted().size() == 2);
+        check_no_banner();
         (void) editor.ok("play.pause");
-        draw_pinned(editor, panel, scope);
-        CHECK(has_recorded(viewport_panel::PLAY_BANNER_KEY));
+        check_no_banner();
         (void) editor.ok("play.stop");
-        draw_pinned(editor, panel, scope);
-        CHECK_FALSE(has_recorded(viewport_panel::PLAY_BANNER_KEY));
+        check_no_banner();
     }
 
     TEST_CASE("viewport_panel - the overlay cards keep apart from an empty backdrop: a line edge in all six themes") {
@@ -1464,6 +1795,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         // (High contrast's black on black), so on an empty picture they vanished. The card's line edge shows on all.
         editor_test::headless_editor editor = {};
         (void) add_centred_sprite(editor);
+        // editor UX round 2, item 8: the stats card and the cursor chip show with Info on (off by default).
+        editor.context().debug_draw().info = true;
         // 2D, so the pointer at the picture's centre names a point and the cursor chip shows.
         (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
         (void) editor.ok("play.start");
@@ -1797,7 +2130,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         REQUIRE_FALSE(dashes.empty());
         // Named as an upright frame is, above the top-left corner of the rectangle around the turned one.
         REQUIRE(has_recorded(viewport_panel::CAMERA_FRAME_KEY));
-        CHECK(recorded_text(viewport_panel::CAMERA_FRAME_KEY) == "Main, orthographic 10 units");
+        // editor UX round 2, item 9: the camera's name alone.
+        CHECK(recorded_text(viewport_panel::CAMERA_FRAME_KEY) == "Main");
         const kit::record_item &label = recorded(viewport_panel::CAMERA_FRAME_KEY);
         CHECK(label.role == kit::type_role::CAPTION);
         CHECK(label.text == kit::colour_token::FRAME);
@@ -1853,10 +2187,10 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(dashes.max.x <= expected.max.x + 1.0f);
         CHECK(dashes.max.y >= expected.max.y - 7.0f);
         CHECK(vertices_in(panel, token(kit::colour_token::FRAME), picture) > 40);
-        // Its label above the frame's top-left corner in CAPTION, frame's colour, naming the camera's entity as the
-        // mockup's "Camera, orthographic 10 units" does.
+        // Its label above the frame's top-left corner in CAPTION, frame's colour, naming the camera's entity (editor
+        // UX round 2, item 9: its name alone, no projection or height).
         const kit::record_item &label = recorded(viewport_panel::CAMERA_FRAME_KEY);
-        CHECK(recorded_text(viewport_panel::CAMERA_FRAME_KEY) == "Main, orthographic 10 units");
+        CHECK(recorded_text(viewport_panel::CAMERA_FRAME_KEY) == "Main");
         CHECK(label.role == kit::type_role::CAPTION);
         CHECK(label.text == kit::colour_token::FRAME);
         CHECK(label.bounds.min.x == doctest::Approx(expected.min.x).epsilon(0.01));
@@ -1864,13 +2198,16 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         // Renamed, the label follows; without a name it reads as the entity's short guid, as the Hierarchy's row.
         (void) editor.ok("entity.rename", core::json::object({{"entity", camera}, {"name", "Overhead"}}));
         draw_pinned(editor, panel, scope);
-        CHECK(recorded_text(viewport_panel::CAMERA_FRAME_KEY) == "Overhead, orthographic 10 units");
+        // editor UX round 2, item 9: the name alone.
+        CHECK(recorded_text(viewport_panel::CAMERA_FRAME_KEY) == "Overhead");
         const std::optional<core::uuid> cameraGuid = core::uuid::parse(camera);
         REQUIRE(cameraGuid.has_value());
         CONJURE_REQUIRE_OK(editor.scene().set_name(editor.scene().find_guid(*cameraGuid), core::string_id()));
         draw_pinned(editor, panel, scope);
-        CHECK(recorded_text(viewport_panel::CAMERA_FRAME_KEY) ==
-          camera.substr(0, 8) + "\xE2\x80\xA6, orthographic 10 units");
+        // editor UX round 2, item 9: an unnamed camera reads exactly as its short guid (display::short_guid).
+        std::array<char, display::SHORT_GUID_TEXT> guidText = {};
+        CHECK(recorded_text(viewport_panel::CAMERA_FRAME_KEY) == display::short_guid(guidText, *cameraGuid));
+        CHECK(recorded_text(viewport_panel::CAMERA_FRAME_KEY) == camera.substr(0, 8) + "\xE2\x80\xA6");
         // The frame is a gizmo: with Gizmos off it is not drawn, its label neither; on again, it is back.
         editor.context().debug_draw().gizmos = false;
         draw_pinned(editor, panel, scope);
@@ -1896,6 +2233,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
     TEST_CASE("viewport_panel - an overlay that does not fit the picture is left out, so the window never scrolls") {
         editor_test::headless_editor editor = {};
         (void) add_centred_sprite(editor);
+        // editor UX round 2, item 8: Info on, so the stats card and the cursor chip want their room too.
+        editor.context().debug_draw().info = true;
         (void) editor.ok("play.start");
         viewport_panel panel = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
@@ -1912,7 +2251,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
                viewport_panel::STATS_KEY,
                viewport_panel::VIEW_AXES_KEY,
                viewport_panel::CURSOR_KEY,
-               viewport_panel::PLAY_BANNER_KEY,
+               // editor UX round 2, item 11: no play banner any more (its key "play" is gone).
              }) {
             CAPTURE(key);
             if (has_recorded(key)) {
@@ -2290,40 +2629,46 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
             for (const f32 scale : {1.0f, 1.5f}) {
                 uiKit.kit().apply_theme(editor.context().themes().active(), scale);
                 // Each play state; the selection outlined, the pointer over the picture (the cursor chip), the strip's
-                // toggles both ways.
+                // toggles both ways; Info off and on (editor UX round 2, item 8: the stats card and the cursor chip
+                // show only with it on).
                 for (const char *command : {"", "play.start", "play.pause"}) {
                     if (std::string_view(command).size() > 0) {
                         (void) editor.ok(command);
                     }
                     editor.context().selection().set(guids_of(guid));
                     for (const char *mode : {"3d", "2d"}) {
-                        CAPTURE(name);
-                        CAPTURE(scale);
-                        CAPTURE(command);
-                        CAPTURE(mode);
-                        (void) editor.ok("view.set_mode", core::json::object({{"mode", mode}}));
-                        if (std::string_view(mode) == "3d") {
-                            (void) editor.ok(
-                              "view.set_camera",
-                              core::json::object({
-                                {"position", core::json::array({0.0f, 6.0f, 10.0f})},
-                                {"target", core::json::array({0.0f, 0.0f, 0.0f})},
-                              })
-                            );
+                        for (const bool info : {false, true}) {
+                            CAPTURE(name);
+                            CAPTURE(scale);
+                            CAPTURE(command);
+                            CAPTURE(mode);
+                            CAPTURE(info);
+                            editor.context().debug_draw().info = info;
+                            (void) editor.ok("view.set_mode", core::json::object({{"mode", mode}}));
+                            if (std::string_view(mode) == "3d") {
+                                (void) editor.ok(
+                                  "view.set_camera",
+                                  core::json::object({
+                                    {"position", core::json::array({0.0f, 6.0f, 10.0f})},
+                                    {"target", core::json::array({0.0f, 0.0f, 0.0f})},
+                                  })
+                                );
+                            }
+                            scope.set_mouse(panel.rect_min() + math::vec2(60.0f, panel.rect_size().y * 0.5f), false);
+                            draw_at(editor, panel, scope, size);
+                            probe.reset();
+                            draw_at(editor, panel, scope, size);
+                            CHECK(kit_test::canary_vertices() == 0);
+                            CHECK(probe.stock_items() == 0);
+                            CHECK(probe.kit_items() > 10);
+                            CHECK(uiKit.kit().canary_warnings() == 0);
+                            CHECK(has_recorded(viewport_panel::STATS_KEY) == info);
+                            CHECK(has_recorded(viewport_panel::VIEW_AXES_KEY));
+                            CHECK(has_recorded(viewport_panel::CURSOR_KEY) == info);
+                            // editor UX round 2, item 11: no play banner is ever recorded (its key was "play").
+                            CHECK_FALSE(has_recorded("play"));
+                            CHECK(panel.outline_count() == 1);
                         }
-                        scope.set_mouse(panel.rect_min() + math::vec2(60.0f, panel.rect_size().y * 0.5f), false);
-                        draw_at(editor, panel, scope, size);
-                        probe.reset();
-                        draw_at(editor, panel, scope, size);
-                        CHECK(kit_test::canary_vertices() == 0);
-                        CHECK(probe.stock_items() == 0);
-                        CHECK(probe.kit_items() > 10);
-                        CHECK(uiKit.kit().canary_warnings() == 0);
-                        CHECK(has_recorded(viewport_panel::STATS_KEY));
-                        CHECK(has_recorded(viewport_panel::VIEW_AXES_KEY));
-                        CHECK(has_recorded(viewport_panel::CURSOR_KEY));
-                        CHECK(has_recorded(viewport_panel::PLAY_BANNER_KEY) == (std::string_view(command).size() > 0));
-                        CHECK(panel.outline_count() == 1);
                     }
                 }
                 (void) editor.ok("play.stop");
@@ -2366,6 +2711,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(drawn_view().debugMode == renderer::view_debug_mode::NONE);
         CHECK_FALSE(has_flag(drawn_view().flags, renderer::view_flags::SKIP_SHADOWS));
         CHECK(recorded(viewport_panel::SHADED_KEY).fill == kit::colour_token::CONTROL);
+        CHECK(recorded_text(viewport_panel::SHADED_KEY) == "Shading: Lit");
 
         // 3D and 2D alike.
         for (const bool twoD : {false, true}) {
@@ -2380,7 +2726,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
             CHECK(has_flag(drawn_view().flags, renderer::view_flags::KEEP_COVERAGE_ALPHA));
             CHECK(recorded(viewport_panel::SHADED_KEY).fill == kit::colour_token::ACCENT_SOFT);
             CHECK(recorded(viewport_panel::SHADED_KEY).line == kit::colour_token::ACCENT);
-            CHECK(recorded_text(viewport_panel::SHADED_KEY) == "Ambient occlusion");
+            // editor UX round 2, item 7: the accessible name names the mode.
+            CHECK(recorded_text(viewport_panel::SHADED_KEY) == "Shading: Ambient occlusion");
 
             // Back to lit: the next view is the lit scene again.
             (void) fixture.ok("view.set_debug_view", core::json::object({{"mode", "lit"}}));
@@ -2392,10 +2739,69 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         }
     }
 
+    TEST_CASE("viewport_panel - the Info toggle and view.debug_draw {info:true} show the stats card and the cursor "
+      "chip") {
+        // editor UX round 2, item 8: Info is a strip toggle, stored with the other view flags and set by agents
+        // through view.debug_draw (the fixture is an --offscreen session, which has a viewport).
+        editor_test::picture_editor fixture = {};
+        fixture.use_window_renderer(true);
+        editor_context &context = fixture.context();
+        (void) fixture.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        viewport_panel panel = {};
+        const auto frame = [&] {
+            panel.update(context);
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame kitFrame(context);
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(640.0f, 480.0f), ImGuiCond_Always);
+                panel.draw(context);
+            }
+            scope.end_frame();
+            fixture.end_frame();
+        };
+        const auto shows = [&](bool expected) {
+            scope.set_mouse(panel.rect_min() + panel.rect_size() * 0.5f, false);
+            frame();
+            frame();
+            CHECK(has_recorded(viewport_panel::STATS_KEY) == expected);
+            CHECK(has_recorded(viewport_panel::CURSOR_KEY) == expected);
+            CHECK(panel.cursor_point().has_value() == expected);
+        };
+        frame();
+        shows(false);
+        // The strip's toggle turns it on and off again.
+        ImGui::ActivateItemByID(recorded(viewport_panel::INFO_KEY).id);
+        frame();
+        frame();
+        CHECK(context.debug_draw().info);
+        shows(true);
+        CHECK(overlay_text(viewport_panel::STATS_KEY).find("draw calls") != std::string::npos);
+        CHECK(overlay_text(viewport_panel::CURSOR_KEY).starts_with("cursor "));
+        CHECK(recorded(viewport_panel::INFO_KEY).fill == kit::colour_token::ACCENT_SOFT);
+        ImGui::ActivateItemByID(recorded(viewport_panel::INFO_KEY).id);
+        frame();
+        frame();
+        CHECK_FALSE(context.debug_draw().info);
+        shows(false);
+        // An agent: view.debug_draw {info: true} sets it and returns it; {info: false} clears it.
+        const core::json::document on = fixture.ok("view.debug_draw", core::json::object({{"info", true}}));
+        CHECK(on.root()["info"].as_bool());
+        CHECK(context.debug_draw().info);
+        shows(true);
+        const core::json::document off = fixture.ok("view.debug_draw", core::json::object({{"info", false}}));
+        CHECK_FALSE(off.root()["info"].as_bool(true));
+        shows(false);
+    }
+
     TEST_CASE("viewport_panel - the editor camera is drawn every frame the panel is open and shown when visible") {
         editor_test::picture_editor fixture = {};
         fixture.use_window_renderer(true);
         editor_context &context = fixture.context();
+        // editor UX round 2, item 8: the stats card shows with Info on (off by default).
+        context.debug_draw().info = true;
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
         editor_test::ui_kit uiKit;
         viewport_panel panel = {};
@@ -2490,6 +2896,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         editor_test::picture_editor fixture = {};
         fixture.use_window_renderer(true);
         editor_context &context = fixture.context();
+        // editor UX round 2, item 8: the stats card shows with Info on (off by default).
+        context.debug_draw().info = true;
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
         editor_test::ui_kit uiKit;
         viewport_panel panel = {};
@@ -3095,7 +3503,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
     TEST_CASE("regression - prelanding scene-2 lines out of view count, and the chip says what is left out") {
         // The review: the line budget counted only the lines the view kept, so a big collision mesh mostly out of view
         // was walked whole every frame; and a walk cut short left shapes out silently. Every line handed over counts
-        // now, and while Bounds or Physics leaves shapes out the stats chip says so.
+        // now, and while Bounds or Physics leaves shapes out the stats chip says so. editor UX round 2, item 8: Info
+        // stays off here (its default), so the card holds that line alone: a cut-short walk is never silent.
         editor_test::headless_editor editor = {};
         const std::string first = add_centred_sprite(editor);
         const std::filesystem::path models = editor.project_directory() / "assets" / "models";
@@ -3134,32 +3543,74 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         viewport_panel panel = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
         editor_test::ui_kit uiKit;
+        // editor UX round 2, item 8: with Info off the card shows only while something is left out; empty otherwise.
+        REQUIRE_FALSE(editor.context().debug_draw().info);
         const auto chip = [&]() {
             draw_pinned(editor, panel, scope);
             draw_pinned(editor, panel, scope);
-            return overlay_text(viewport_panel::STATS_KEY);
+            return has_recorded(viewport_panel::STATS_KEY) ? overlay_text(viewport_panel::STATS_KEY) : std::string();
         };
-        // Nothing on: no such line.
-        CHECK(chip().find("left out") == std::string::npos);
-        // Physics: the strip's edges run past the budget, so the walk is cut short and the chip says so.
+        // Nothing on: no such line (and no card at all).
+        CHECK(chip().empty());
+        // Physics: the strip's edges run past the budget, so the walk is cut short and the chip says so, alone.
         editor.context().debug_draw().physics = true;
         const std::string physics = chip();
         CAPTURE(physics);
-        CHECK(physics.find("some colliders left out") != std::string::npos);
+        CHECK(physics == "some colliders left out");
         CHECK(panel.colliders_drawn() == 0);
         // Bounds of a few sprites: whole, no line.
         editor.context().debug_draw().physics = false;
         editor.context().debug_draw().bounds = true;
-        CHECK(chip().find("left out") == std::string::npos);
+        CHECK(chip().empty());
         CHECK(panel.bounds_drawn() == 1);
         // 1400 sprites in view: 16800 edges, past the budget.
         (void) editor.ok("entity.duplicate", core::json::object({{"entity", first}, {"count", 1400}}));
         editor.pump(1);
-        CHECK(chip().find("some bounds left out") != std::string::npos);
+        CHECK(chip() == "some bounds left out");
         CHECK(panel.bounds_drawn() < 1400);
         // Both.
         editor.context().debug_draw().physics = true;
-        CHECK(chip().find("some bounds and colliders left out") != std::string::npos);
+        CHECK(chip() == "some bounds and colliders left out");
+    }
+
+    TEST_CASE("viewport_panel - with Info off a cut-short Physics draw still shows the partial line") {
+        // editor UX round 2, item 8 (decided with it): the stats card is an Info readout, but the line that says the
+        // Physics overlay left shapes out shows with Info off too, alone on the card, so a missing collider is never
+        // silent (04b 2386).
+        editor_test::headless_editor editor = {};
+        (void) add_centred_sprite(editor);
+        const std::string box = add_box_collider(editor, "Box", math::vec3(0.0f), false);
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        editor.context().debug_draw().grid = false;
+        editor.context().debug_draw().physics = true;
+        REQUIRE_FALSE(editor.context().debug_draw().info);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto card = [&]() {
+            scope.set_mouse(panel.rect_min() + panel.rect_size() * 0.5f, false);
+            draw_pinned(editor, panel, scope);
+            draw_pinned(editor, panel, scope);
+            return has_recorded(viewport_panel::STATS_KEY) ? overlay_text(viewport_panel::STATS_KEY) : std::string();
+        };
+        // One box: drawn whole, nothing left out, so with Info off no card.
+        CHECK(card().empty());
+        CHECK(panel.colliders_drawn() == 1);
+        // 1400 more boxes in view: 1401 x 12 edges, past MAX_OVERLAY_LINES, so the walk is cut short.
+        (void) editor.ok("entity.duplicate", core::json::object({{"entity", box}, {"count", 1400}}));
+        editor.pump(1);
+        CHECK(card() == "some colliders left out");
+        CHECK(panel.colliders_drawn() < 1401);
+        // Still no cursor chip: Info is off.
+        CHECK_FALSE(has_recorded(viewport_panel::CURSOR_KEY));
+        CHECK_FALSE(panel.cursor_point().has_value());
+        // Info on: the card holds the readouts and the partial line after them.
+        editor.context().debug_draw().info = true;
+        const std::string withInfo = card();
+        CAPTURE(withInfo);
+        CHECK(withInfo.find("entities ") != std::string::npos);
+        CHECK(withInfo.ends_with("some colliders left out"));
+        CHECK(has_recorded(viewport_panel::CURSOR_KEY));
     }
 
     TEST_CASE("viewport_panel - steady frames with Grid, Bounds and Physics on allocate nothing, in 2D and 3D") {
@@ -3172,6 +3623,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         flags.grid = true;
         flags.bounds = true;
         flags.physics = true;
+        // editor UX round 2, item 8: Info on, so the steady frame still writes the stats card and the cursor chip.
+        flags.info = true;
         viewport_panel panel = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
         editor_test::ui_kit uiKit;
@@ -3286,6 +3739,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         editor_test::headless_editor editor = {};
         (void) add_centred_sprite(editor);
         add_game_camera(editor);
+        // editor UX round 2, item 8: the stats card shows with Info on (off by default).
+        editor.context().debug_draw().info = true;
         // The editor's 2D view at 100 % on the game camera's spot: the game's 10 units are the picture's whole height.
         (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
         viewport_panel panel = {};
@@ -3322,6 +3777,93 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(labelled > 25);
     }
 
+    TEST_CASE("viewport_panel - the play outline is drawn last, closed on all four sides") {
+        // editor UX round 2, item 10: the 2 px play outline is stroked again after the marks, the gizmo and every
+        // overlay, so nothing breaks it: here the Move gizmo at the picture's left edge, Info on (the stats card and
+        // the cursor chip), and the game camera's frame on the picture's top and bottom edges.
+        editor_test::headless_editor editor = {};
+        const std::string guid = add_centred_sprite(editor);
+        add_game_camera(editor);
+        editor.context().debug_draw().info = true;
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1600.0f, 900.0f));
+        editor_test::ui_kit uiKit;
+        const math::vec2 size(996.0f, 509.0f);
+        draw_at(editor, panel, scope, size);
+        // The sprite moved so its centre (the gizmo's) lies 6 px inside the picture's left edge, and selected.
+        const f32 unitsPerPixel = editor.context().camera().world_units_per_pixel(panel.rect_size().y);
+        const f32 edgeX = -(panel.rect_size().x * 0.5f - 6.0f) * unitsPerPixel;
+        (void) editor.ok(
+          "entity.set_transform",
+          core::json::object({{"entity", guid}, {"position", core::json::array({edgeX, 0.0f, 0.0f})}})
+        );
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        scope.set_mouse(panel.rect_min() + panel.rect_size() * 0.5f, false);
+        draw_at(editor, panel, scope, size);
+        draw_at(editor, panel, scope, size);
+        const kit::rect picture = picture_of(panel);
+        REQUIRE(panel.camera_frame_drawn());
+        REQUIRE(has_recorded(viewport_panel::STATS_KEY));
+        REQUIRE(has_recorded(viewport_panel::CURSOR_KEY));
+        // The gizmo's handles reach across the left edge.
+        const kit::rect leftEdge{
+          picture.min - math::vec2(40.0f, 0.0f),
+          math::vec2(picture.min.x + 40.0f, picture.max.y),
+        };
+        REQUIRE(vertices_in(panel, token(kit::colour_token::AXIS_X), leftEdge) +
+                  vertices_in(panel, token(kit::colour_token::AXIS_Y), leftEdge) >
+                0);
+
+        // The window's triangles over the picture in the order ImGui draws them (its commands' indices): the last ones
+        // are the outline's, in play, and no other vertex comes after them.
+        const theme_colour &play = token(kit::colour_token::PLAY);
+        const ImU32 packed = IM_COL32(play.r, play.g, play.b, play.a);
+        const kit::rect around = picture.inset(-3.0f);
+        const ImGuiWindow *window = panel_window(panel);
+        REQUIRE(window != nullptr);
+        const ImDrawList &list = *window->DrawList;
+        std::vector<ImDrawVert> drawn = {};
+        for (const ImDrawCmd &command : list.CmdBuffer) {
+            for (u32 element = 0; element < command.ElemCount; ++element) {
+                const u32 index = command.VtxOffset + list.IdxBuffer[static_cast<int>(command.IdxOffset + element)];
+                const ImDrawVert &vertex = list.VtxBuffer[static_cast<int>(index)];
+                const bool inside = vertex.pos.x >= around.min.x && vertex.pos.x <= around.max.x &&
+                  vertex.pos.y >= around.min.y && vertex.pos.y <= around.max.y;
+                if (inside) {
+                    drawn.push_back(vertex);
+                }
+            }
+        }
+        REQUIRE_FALSE(drawn.empty());
+        usize firstOfLast = drawn.size();
+        while (firstOfLast > 0 && drawn[firstOfLast - 1].col == packed) {
+            --firstOfLast;
+        }
+        REQUIRE(firstOfLast < drawn.size());
+        kit::rect last{math::vec2(1.0e9f), math::vec2(-1.0e9f)};
+        std::array<bool, 4> edges = {};
+        for (usize index = firstOfLast; index < drawn.size(); ++index) {
+            const math::vec2 at(drawn[index].pos.x, drawn[index].pos.y);
+            last.min = glm::min(last.min, at);
+            last.max = glm::max(last.max, at);
+            edges[0] = edges[0] || std::abs(at.x - picture.min.x) <= 1.5f;
+            edges[1] = edges[1] || std::abs(at.x - picture.max.x) <= 1.5f;
+            edges[2] = edges[2] || std::abs(at.y - picture.min.y) <= 1.5f;
+            edges[3] = edges[3] || std::abs(at.y - picture.max.y) <= 1.5f;
+        }
+        // The last run is the whole outline: 2 px just inside the picture's edge on all four sides (the anti-aliased
+        // quad reaching a pixel past it, as the picture's own border).
+        CHECK(kit_test::near(last, picture.inset(-1.0f), 0.01f));
+        CHECK(edges == std::array<bool, 4>{true, true, true, true});
+        // Edit mode: no outline at all.
+        (void) editor.ok("play.stop");
+        draw_at(editor, panel, scope, size);
+        CHECK(editor_test::count_vertices(panel_window(panel), play) == 0);
+    }
+
     TEST_CASE("regression - prelanding the camera frame's label at 100 % lies inside the frame, right of the chip") {
         // The fixture's 2D view at 100 %: the game camera's frame is the picture's whole height, its top on the
         // picture's, so no label fits above it. The label goes inside the frame, right of the stats chip, which in the
@@ -3329,6 +3871,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         editor_test::headless_editor editor = {};
         (void) add_centred_sprite(editor);
         add_game_camera(editor);
+        // editor UX round 2, item 8: the stats card shows with Info on (off by default).
+        editor.context().debug_draw().info = true;
         (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
         (void) editor.ok("play.start");
         editor.pump(2);
@@ -3345,7 +3889,8 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         const kit::rect label = recorded(viewport_panel::CAMERA_FRAME_KEY).bounds;
         const kit::rect stats = recorded(viewport_panel::STATS_KEY).bounds;
         const kit::rect dashes = bounds_in(panel, token(kit::colour_token::FRAME), picture.inset(-1.0f));
-        CHECK(recorded_text(viewport_panel::CAMERA_FRAME_KEY) == "Main, orthographic 10 units");
+        // editor UX round 2, item 9: the name alone.
+        CHECK(recorded_text(viewport_panel::CAMERA_FRAME_KEY) == "Main");
         CHECK(std::abs(dashes.min.y - picture.min.y) <= 3.0f);
         CHECK(label.min.x >= stats.max.x);
         CHECK(label.min.y >= picture.min.y);

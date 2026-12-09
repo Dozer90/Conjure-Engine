@@ -265,6 +265,7 @@ namespace conjure::editor::support {
               {"bounds", flags.bounds},
               {"grid", flags.grid},
               {"gizmos", flags.gizmos},
+              {"info", flags.info},
             });
         }
 
@@ -286,6 +287,9 @@ namespace conjure::editor::support {
             }
             if (args.contains("gizmos")) {
                 flags.gizmos = bool_or(args, "gizmos", flags.gizmos);
+            }
+            if (args.contains("info")) {
+                flags.info = bool_or(args, "info", flags.info);
             }
             command_outcome outcome = {};
             outcome.result = debug_json(flags);
@@ -442,12 +446,12 @@ namespace conjure::editor::support {
             "view.debug_draw",
             "Toggles the Scene view's own overlays, drawn in the Scene panel alone, never in the Game view, a game "
             "or any screenshot (the editor camera's included): the collision shapes (physics), each entity's bounds, "
-            "the grid, and the gizmos (the transform gizmo and the game camera's frame; the selection outline stays) "
-            "(NOT_AVAILABLE headless).",
+            "the grid, the gizmos (the transform gizmo and the game camera's frame; the selection outline stays) "
+            "and the info readouts (the stats card and the cursor chip), off by default (NOT_AVAILABLE headless).",
             R"({"type":"object","properties":{"physics":{"type":"boolean"},"bounds":{"type":"boolean"},)"
-            R"("grid":{"type":"boolean"},"gizmos":{"type":"boolean"}}})",
+            R"("grid":{"type":"boolean"},"gizmos":{"type":"boolean"},"info":{"type":"boolean"}}})",
             R"({"type":"object","properties":{"physics":{"type":"boolean"},"bounds":{"type":"boolean"},)"
-            R"("grid":{"type":"boolean"},"gizmos":{"type":"boolean"}}})",
+            R"("grid":{"type":"boolean"},"gizmos":{"type":"boolean"},"info":{"type":"boolean"}}})",
             command_flags::NONE,
             &view_debug_draw
           )

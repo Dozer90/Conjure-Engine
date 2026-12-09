@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `e70fa6359ed6896d`
+- schemaHash: `2b8e50e79c8569c7`
 - commands: 123
 
 ## `asset.create_folder`
@@ -2306,8 +2306,9 @@ Result:
 Flags: (none)
 
 Toggles the Scene view's own overlays, drawn in the Scene panel alone, never in the Game view, a game or any
-screenshot (the editor camera's included): the collision shapes (physics), each entity's bounds, the grid, and the
-gizmos (the transform gizmo and the game camera's frame; the selection outline stays) (NOT_AVAILABLE headless).
+screenshot (the editor camera's included): the collision shapes (physics), each entity's bounds, the grid, the
+gizmos (the transform gizmo and the game camera's frame; the selection outline stays) and the info readouts (the
+stats card and the cursor chip), off by default (NOT_AVAILABLE headless).
 
 Arguments:
 
@@ -2317,6 +2318,7 @@ Arguments:
 | `bounds` | `boolean` | no | |
 | `grid` | `boolean` | no | |
 | `gizmos` | `boolean` | no | |
+| `info` | `boolean` | no | |
 
 Result:
 
@@ -2324,6 +2326,7 @@ Result:
 - `bounds`: `boolean`
 - `grid`: `boolean`
 - `gizmos`: `boolean`
+- `info`: `boolean`
 
 ## `view.debug_view`
 

@@ -285,7 +285,6 @@ TEST_SUITE("editor/ui/scene_overlays") {
         CHECK(format_cursor(buffer, math::vec3(-0.005f, 0.005f, -0.005f), false) == "cursor 0.00, 0.00, 0.00");
         const f32 past = std::nextafter(-0.005f, -1.0f);
         CHECK(format_cursor(buffer, math::vec3(past, 0.0f, 0.0f), true) == "cursor -0.01, 0.00");
-        CHECK(format_camera_label(buffer, "Main", -0.004f) == "Main, orthographic 0 units");
         CHECK(format_simulation(buffer, 1284, 21.4) == "frame 1284 sim 21.40 s");
         CHECK(format_simulation(buffer, 0, std::numeric_limits<f64>::quiet_NaN()) == "frame 0 sim 0.00 s");
         CHECK(format_cpu(buffer, 1.214f) == "cpu 1.21 ms");
@@ -296,11 +295,11 @@ TEST_SUITE("editor/ui/scene_overlays") {
         CHECK(format_count(buffer, "draw calls", 3) == "draw calls 3");
         CHECK(format_count(buffer, "sprites", 66) == "sprites 66");
         CHECK(format_count(buffer, "entities", 67) == "entities 67");
-        CHECK(format_persisted(buffer, 4) == "4 persisted");
-        CHECK(format_camera_label(buffer, "Game camera", 10.0f) == "Game camera, orthographic 10 units");
-        CHECK(format_camera_label(buffer, "Main", 7.5f) == "Main, orthographic 7.5 units");
-        CHECK(format_camera_label(buffer, "Main", 0.25f) == "Main, orthographic 0.25 units");
-        CHECK(format_camera_label(buffer, "", 10.0f) == "Camera, orthographic 10 units");
+        // editor UX round 2, item 11: the play banner's "<count> persisted" (format_persisted) is gone with the banner.
+        // editor UX round 2, item 9: the camera frame's label is the camera's name alone, "Camera" for an empty one.
+        CHECK(format_camera_label(buffer, "Game camera") == "Game camera");
+        CHECK(format_camera_label(buffer, "Main") == "Main");
+        CHECK(format_camera_label(buffer, "") == "Camera");
         // A buffer too small keeps what fits.
         std::array<char, 8> small = {};
         CHECK(format_count(small, "entities", 67) == "entities");
@@ -327,8 +326,12 @@ TEST_SUITE("editor/ui/scene_overlays") {
         CHECK(text == "zoom 100 %");
         CONJURE_CHECK_NO_ALLOCATIONS(text = format_zoom(buffer, 0.005f));
         CHECK(text == "zoom 0.5 %");
-        CONJURE_CHECK_NO_ALLOCATIONS(text = format_camera_label(buffer, "Camera", 7.5f));
-        CHECK(text == "Camera, orthographic 7.5 units");
+        // editor UX round 2, item 9: the name alone, written without allocating.
+        CONJURE_CHECK_NO_ALLOCATIONS(text = format_camera_label(buffer, "Main camera"));
+        CHECK(text == "Main camera");
+        const std::string longName(100, 'n');
+        CONJURE_CHECK_NO_ALLOCATIONS(text = format_camera_label(buffer, longName));
+        CHECK(text.ends_with("\xE2\x80\xA6"));
         // The largest float still reads whole, its decimals after it.
         std::array<char, 64> wide = {};
         CHECK(format_cpu(wide, std::numeric_limits<f32>::max()).ends_with(".00 ms"));
@@ -416,42 +419,42 @@ TEST_SUITE("editor/ui/scene_overlays") {
     }
 #endif
 
-    TEST_CASE("format_camera_label - a name too long is cut whole characters at a time, the height kept whole") {
+    TEST_CASE("format_camera_label - a name too long is cut whole characters at a time, then the ellipsis") {
+        // editor UX round 2, item 9: the label is the name alone (no ", orthographic <height> units" tail to keep
+        // whole); a name longer than the buffer is still cut whole characters at a time and ends in the ellipsis.
         std::array<char, OVERLAY_TEXT_CAPACITY> buffer = {};
-        const std::string_view tail = ", orthographic 10 units";
-        // 48 letters: cut at the byte, the text would read "..., orthographic 1".
-        const std::string letters(48, 'n');
-        const std::string_view cut = format_camera_label(buffer, letters, 10.0f);
+        const std::string_view ellipsis = "\xE2\x80\xA6";
+        // 80 letters: cut to the buffer, the ellipsis last.
+        const std::string letters(80, 'n');
+        const std::string_view cut = format_camera_label(buffer, letters);
         CAPTURE(cut);
-        CHECK(cut.size() <= buffer.size());
-        CHECK(cut.ends_with(tail));
+        CHECK(cut.size() == buffer.size());
         CHECK(cut.starts_with("nnnn"));
-        const std::string_view name = cut.substr(0, cut.size() - tail.size());
-        CHECK(name.ends_with("\xE2\x80\xA6"));
+        CHECK(cut.ends_with(ellipsis));
         CHECK(core::str::is_valid_utf8(cut));
         // 22 three-byte characters (66 bytes): never split inside one.
         std::string wide = {};
         for (int character = 0; character < 22; ++character) {
             wide += "\xE6\xBC\xA2";
         }
-        const std::string_view wideTail = ", orthographic 7.5 units";
-        const std::string_view wideCut = format_camera_label(buffer, wide, 7.5f);
+        const std::string_view wideCut = format_camera_label(buffer, wide);
         CAPTURE(wideCut);
-        CHECK(wideCut.ends_with(wideTail));
         CHECK(core::str::is_valid_utf8(wideCut));
         CHECK(wideCut.size() <= buffer.size());
+        CHECK(wideCut.ends_with(ellipsis));
         // Its kept part is whole characters, then the ellipsis.
-        const std::string_view wideName = wideCut.substr(0, wideCut.size() - wideTail.size());
-        CHECK(wideName.ends_with("\xE2\x80\xA6"));
-        CHECK((wideName.size() - 3) % 3 == 0);
+        CHECK((wideCut.size() - ellipsis.size()) % 3 == 0);
         // A name that fits is whole, without an ellipsis; one that only just fits too.
-        const std::string fits(buffer.size() - tail.size(), 'f');
-        CHECK(format_camera_label(buffer, fits, 10.0f) == fits + std::string(tail));
-        // A buffer too small for the ellipsis and the tail keeps what fits of the tail alone, whole characters.
-        std::array<char, 20> tiny = {};
-        const std::string_view tinyCut = format_camera_label(tiny, wide, 10.0f);
-        CHECK(tinyCut == ", orthographic 10 un");
-        CHECK(core::str::is_valid_utf8(tinyCut));
+        const std::string fits(buffer.size(), 'f');
+        CHECK(format_camera_label(buffer, fits) == fits);
+        const std::string over(buffer.size() + 1, 'f');
+        const std::string kept(buffer.size() - ellipsis.size(), 'f');
+        CHECK(format_camera_label(buffer, over) == kept + std::string(ellipsis));
+        // A buffer too small for the ellipsis keeps the whole characters that fit.
+        std::array<char, 2> tiny = {};
+        const std::string_view tinyCut = format_camera_label(tiny, wide);
+        CHECK(tinyCut.empty());
+        CHECK(format_camera_label(tiny, "Main") == "Ma");
     }
 
     TEST_CASE("overlay_bounds - the rectangle the kit's card and banner draw, known before they are drawn") {
@@ -527,34 +530,35 @@ TEST_SUITE("editor/ui/scene_overlays") {
     }
 
     TEST_CASE("choose_overlays - in order of claim, each inside the picture and clear of those before it") {
+        // editor UX round 2, item 11: three overlays claim the room (the play banner is gone): the view-axes disc,
+        // the stats card, the cursor chip.
         const kit::rect picture = kit::rect::at(math::vec2(0.0f, 0.0f), math::vec2(400.0f, 300.0f));
         using wanted_set = std::array<std::optional<kit::rect>, SCENE_OVERLAY_COUNT>;
-        const kit::rect banner = kit::rect::at(math::vec2(150.0f, 266.0f), math::vec2(238.0f, 24.0f));
+        static_assert(SCENE_OVERLAY_COUNT == 3);
         const kit::rect axes = kit::rect::at(math::vec2(324.0f, 12.0f), math::vec2(64.0f, 64.0f));
         const kit::rect stats = kit::rect::at(math::vec2(12.0f, 12.0f), math::vec2(174.0f, 89.0f));
         const kit::rect cursor = kit::rect::at(math::vec2(12.0f, 266.0f), math::vec2(120.0f, 24.0f));
-        // A picture with room for all four shows them all.
-        CHECK(choose_overlays(wanted_set{banner, axes, stats, cursor}, picture) ==
-          std::array<bool, 4>{true, true, true, true});
+        // A picture with room for all three shows them all.
+        CHECK(choose_overlays(wanted_set{axes, stats, cursor}, picture) == std::array<bool, 3>{true, true, true});
         // One not wanted is not shown.
-        CHECK(choose_overlays(wanted_set{std::nullopt, axes, stats, std::nullopt}, picture) ==
-          std::array<bool, 4>{false, true, true, false});
-        // A cursor chip under a wide banner gives way to it; a stats card under the disc gives way to the disc.
-        const kit::rect wideBanner = kit::rect::at(math::vec2(100.0f, 266.0f), math::vec2(288.0f, 24.0f));
+        CHECK(choose_overlays(wanted_set{axes, stats, std::nullopt}, picture) ==
+          std::array<bool, 3>{true, true, false});
+        // A stats card under the disc gives way to it; a cursor chip under a tall stats card gives way to the card.
         const kit::rect wideStats = kit::rect::at(math::vec2(12.0f, 12.0f), math::vec2(330.0f, 89.0f));
-        CHECK(choose_overlays(wanted_set{wideBanner, axes, wideStats, cursor}, picture) ==
-          std::array<bool, 4>{true, true, false, false});
+        CHECK(choose_overlays(wanted_set{axes, wideStats, cursor}, picture) == std::array<bool, 3>{true, false, true});
+        const kit::rect tallStats = kit::rect::at(math::vec2(12.0f, 12.0f), math::vec2(174.0f, 270.0f));
+        CHECK(choose_overlays(wanted_set{axes, tallStats, cursor}, picture) == std::array<bool, 3>{true, true, false});
         // Edges that touch do not meet.
-        const kit::rect touching = kit::rect::at(math::vec2(132.0f, 266.0f), math::vec2(18.0f, 24.0f));
-        CHECK(choose_overlays(wanted_set{banner, std::nullopt, std::nullopt, touching}, picture) ==
-          std::array<bool, 4>{true, false, false, true});
+        const kit::rect touching = kit::rect::at(math::vec2(12.0f, 101.0f), math::vec2(120.0f, 24.0f));
+        CHECK(choose_overlays(wanted_set{std::nullopt, stats, touching}, picture) ==
+          std::array<bool, 3>{false, true, true});
         // Past the picture's edge nothing shows: the disc in a picture too short for it.
         const kit::rect shortPicture = kit::rect::at(math::vec2(0.0f, 0.0f), math::vec2(400.0f, 60.0f));
-        CHECK(choose_overlays(wanted_set{std::nullopt, axes, std::nullopt, std::nullopt}, shortPicture) ==
-          std::array<bool, 4>{false, false, false, false});
+        CHECK(choose_overlays(wanted_set{axes, std::nullopt, std::nullopt}, shortPicture) ==
+          std::array<bool, 3>{false, false, false});
         // An empty rectangle is never shown.
-        CHECK(choose_overlays(wanted_set{kit::rect{}, std::nullopt, std::nullopt, std::nullopt}, picture) ==
-          std::array<bool, 4>{false, false, false, false});
+        CHECK(choose_overlays(wanted_set{kit::rect{}, std::nullopt, std::nullopt}, picture) ==
+          std::array<bool, 3>{false, false, false});
     }
 
     /*===========================================================================*/

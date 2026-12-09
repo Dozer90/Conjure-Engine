@@ -787,50 +787,22 @@ namespace conjure::editor::ui {
         return {};
     }
 
-    std::string_view format_persisted(std::span<char> buffer, usize count) noexcept {
-        return written(buffer, std::format_to_n(buffer.data(), std::ssize(buffer), "{} persisted", count));
-    }
-
-    std::string_view format_camera_label(
-      std::span<char> buffer,
-      std::string_view name,
-      f32 orthographicHeight
-    ) noexcept {
-        // The height in its shortest form up to two decimals: "10", "7.5", "0.25".
-        std::array<char, FIXED_TEXT_CAPACITY> height = {};
-        const f32 shown = std::isfinite(orthographicHeight) ? orthographicHeight : 0.0f;
-        const std::string_view full = fixed_text(height, static_cast<f64>(without_negative_zero(shown)), 2);
-        std::string_view trimmed = full;
-        if (trimmed.find('.') != std::string_view::npos) {
-            while (!trimmed.empty() && trimmed.back() == '0') {
-                trimmed.remove_suffix(1);
-            }
-            if (!trimmed.empty() && trimmed.back() == '.') {
-                trimmed.remove_suffix(1);
-            }
-        }
+    std::string_view format_camera_label(std::span<char> buffer, std::string_view name) noexcept {
         const std::string_view shownName = name.empty() ? std::string_view("Camera") : name;
-        std::array<char, OVERLAY_TEXT_CAPACITY> tailText = {};
-        const std::string_view tail = written(
-          std::span<char>(tailText),
-          std::format_to_n(tailText.data(), std::ssize(tailText), ", orthographic {} units", trimmed)
-        );
-        // A name too long for the buffer is cut at a character boundary and ends in the ellipsis, so the height and
-        // its unit always show whole and no character is split.
+        // A name too long for the buffer is cut at a character boundary and ends in the ellipsis, so no character is
+        // split; a buffer too small for the ellipsis keeps the whole characters that fit.
         std::string_view kept = shownName;
         std::string_view ellipsis = {};
-        if (shownName.size() + tail.size() > buffer.size()) {
-            kept = {};
-            if (buffer.size() >= tail.size() + display::ELLIPSIS.size()) {
-                const usize room = buffer.size() - tail.size() - display::ELLIPSIS.size();
-                kept = shownName.substr(0, character_start(shownName, std::min(room, shownName.size())));
+        if (shownName.size() > buffer.size()) {
+            if (buffer.size() >= display::ELLIPSIS.size()) {
+                const usize room = buffer.size() - display::ELLIPSIS.size();
+                kept = shownName.substr(0, character_start(shownName, room));
                 ellipsis = display::ELLIPSIS;
+            } else {
+                kept = shownName.substr(0, character_start(shownName, buffer.size()));
             }
         }
-        return written(
-          buffer,
-          std::format_to_n(buffer.data(), std::ssize(buffer), "{}{}{}", kept, ellipsis, tail)
-        );
+        return written(buffer, std::format_to_n(buffer.data(), std::ssize(buffer), "{}{}", kept, ellipsis));
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER

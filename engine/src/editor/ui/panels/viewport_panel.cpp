@@ -54,10 +54,6 @@ namespace conjure::editor::ui {
         // without a project (the shape the editor assumes for a view it has no panel for).
         constexpr f32 DEFAULT_GAME_ASPECT = 16.0f / 9.0f;
 
-        // The play banner's words (3.16.3), with the pin count after them while pins exist.
-        constexpr std::string_view PLAY_TEXT_WITH_PINS = "Play mode: changes are discarded on Stop, except";
-        constexpr std::string_view PLAY_TEXT = "Play mode: changes are discarded on Stop";
-
         // The camera frame's label names the camera the Game view shows by its entity's name, else its short guid,
         // else (an entity without a guid, which only code can make) this.
         constexpr std::string_view UNNAMED_CAMERA = "Camera";
@@ -512,7 +508,8 @@ namespace conjure::editor::ui {
         // theme's viewport backdrop and the grid: the picture is transparent where the scene draws nothing (its view
         // keeps the coverage as alpha, renderer::view_flags::KEEP_COVERAGE_ALPHA), and only there do the backdrop and
         // the grid show (3.15: the scene itself is never themed), so the grid lies behind the scene. Playing or paused,
-        // the play border says that what this view shows is the play session.
+        // the play border says that what this view shows is the play session; it is stroked again last of all (below),
+        // so it stays closed on all four sides over everything drawn on the picture.
         mPicture->set_rectangle(mRectMin, mRectSize);
         (void) kit::painter::window().fill(picture, kit::fill_token::VIEWPORT);
         draw_grid(context, picture);
@@ -569,6 +566,15 @@ namespace conjure::editor::ui {
         }
 
         draw_overlays(context, picture, hovered);
+
+        // The play outline, drawn last (editor UX round 2, item 10): after the marks, the gizmo's handles and every
+        // overlay, in the picture's own clip (not the marks' inset one), so its 2 px are never broken by what lies
+        // under them. Popups and tooltips are other windows and stay above it.
+        if (!context.play().is_editing()) {
+            const kit::painter outline = kit::painter::window();
+            const kit::clip_scope clip(outline, picture);
+            outline.stroke(picture, kit::colour_token::PLAY, 0.0f, tokens.px(kit::metric::OVERLINE));
+        }
     }
 
     bool viewport_panel::draw_gizmo(editor_context &context) {
@@ -620,39 +626,37 @@ namespace conjure::editor::ui {
     }
 
     void viewport_panel::draw_options_strip(editor_context &context, kit::rect &strip) {
-        // The view-options strip (3.16.3): the view's mode, projection and shading, a spacer, the editor's debug-draw
-        // flags, a separator and Focus.
+        // The view-options strip (3.16.3; editor UX round 2, item 7: icons, no text): the view's mode, projection and
+        // shading, a spacer, the editor's debug-draw flags, a separator and Focus. Each control's name is its
+        // accessible name and its tooltip, with its key where it has one.
         kit::toolbar_strip options(STRIP_KEY, kit::strip_size::SUB);
         strip = options.bounds();
+        // A toggle's tooltip is its name, or a longer line where the name alone would not say why it is locked.
+        const auto strip_toggle = [](std::string_view key, std::string_view icon, std::string_view name, bool on,
+                                     std::string_view tip = {}) {
+            kit::toggle_props props = {};
+            props.icon = icon;
+            props.label = name;
+            props.size = kit::icon_button_size::SMALL;
+            props.iconSize = kit::metric::ICON;
+            props.emphasis = kit::tone::ACCENT;
+            props.on = on;
+            const bool pressed = kit::toggle(key, props);
+            (void) kit::tooltip(tip.empty() ? name : tip);
+            return pressed;
+        };
         const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
-        kit::button_props mode = {};
-        mode.label = "2D";
-        mode.emphasis = twoD ? kit::tone::ACCENT : kit::tone::NONE;
-        mode.height = kit::control_height::SMALL;
-        if (kit::button(TWO_D_KEY, mode)) {
+        if (strip_toggle(TWO_D_KEY, "view.2d", "2D", twoD)) {
             support::fire_command(context, "view.set_mode", core::json::object({{"mode", twoD ? "3d" : "2d"}}));
         }
-        (void) kit::tooltip(
-          twoD ? "Back to the 3D camera, which orbits" : "Look at the scene in 2D: orthographic, down the Z axis"
-        );
         {
             // The 2D view is always orthographic: view.set_mode makes it so, and its camera only pans.
             const kit::disabled_scope locked(twoD);
             const bool orthographic = context.camera().is_orthographic();
-            kit::button_props projection = {};
-            projection.label = "Orthographic";
-            projection.emphasis = orthographic ? kit::tone::ACCENT : kit::tone::NONE;
-            projection.height = kit::control_height::SMALL;
-            if (kit::button(ORTHOGRAPHIC_KEY, projection)) {
+            const std::string_view tip = twoD ? "Orthographic (always on in 2D)" : "Orthographic";
+            if (strip_toggle(ORTHOGRAPHIC_KEY, "view.orthographic", "Orthographic", orthographic, tip)) {
                 const core::json::document args = core::json::object({{"orthographic", !orthographic}});
                 support::fire_command(context, "view.set_camera", args);
-            }
-            if (twoD) {
-                (void) kit::tooltip("The 2D view is always orthographic");
-            } else {
-                (void) kit::tooltip(
-                  orthographic ? "Back to perspective" : "Look without perspective: parallel lines stay parallel"
-                );
             }
         }
         draw_shading_menu(context);
@@ -660,44 +664,47 @@ namespace conjure::editor::ui {
 
         // The flags are the editor context's own, as view.debug_draw reports them.
         editor_context::debug_draw_flags &flags = context.debug_draw();
-        if (kit::checkbox(GRID_KEY, {.label = "Grid", .checked = flags.grid})) {
+        if (strip_toggle(GRID_KEY, "view.grid", "Grid", flags.grid)) {
             flags.grid = !flags.grid;
         }
-        (void) kit::tooltip("Show the grid");
-        if (kit::checkbox(BOUNDS_KEY, {.label = "Bounds", .checked = flags.bounds})) {
+        if (strip_toggle(BOUNDS_KEY, "view.bounds", "Bounds", flags.bounds)) {
             flags.bounds = !flags.bounds;
         }
-        (void) kit::tooltip("Show the entities' bounds");
-        if (kit::checkbox(PHYSICS_KEY, {.label = "Physics", .checked = flags.physics})) {
+        if (strip_toggle(PHYSICS_KEY, "view.physics", "Physics", flags.physics)) {
             flags.physics = !flags.physics;
         }
-        (void) kit::tooltip("Show the physics shapes");
-        if (kit::checkbox(GIZMOS_KEY, {.label = "Gizmos", .checked = flags.gizmos})) {
+        if (strip_toggle(GIZMOS_KEY, "view.gizmos", "Gizmos", flags.gizmos)) {
             flags.gizmos = !flags.gizmos;
         }
-        (void) kit::tooltip("Show the transform gizmo and the game camera's frame");
+        // The stats card and the cursor chip (editor UX round 2, item 8), off by default.
+        if (strip_toggle(INFO_KEY, "view.info", "Info", flags.info)) {
+            flags.info = !flags.info;
+        }
         options.separator();
         {
             const kit::disabled_scope noScene(!context.has_scene());
-            kit::button_props focus = {};
-            focus.label = "Focus";
-            focus.shortcut = "F";
-            focus.height = kit::control_height::SMALL;
-            if (kit::button(FOCUS_KEY, focus)) {
+            kit::icon_button_props focus = {};
+            focus.icon = "view.focus";
+            focus.label = "Focus (F)";
+            focus.size = kit::icon_button_size::SMALL;
+            focus.iconSize = kit::metric::ICON;
+            if (kit::icon_button(FOCUS_KEY, focus)) {
                 support::fire_command(context, "view.focus", core::json::document::object());
             }
-            (void) kit::tooltip("Frame the selection, or the whole scene without one (F)");
+            (void) kit::tooltip("Focus (F)");
         }
     }
 
     void viewport_panel::draw_shading_menu(editor_context &context) {
-        // The mockup's Shaded menu (3.16.3), labelled with the mode it draws in rather than the fixed word, since the
-        // label is then the state ("mockup not sacred", 3.16.12); in the accent tone while it is not the lit scene.
-        // Enabled in 2D too: there the ambient-occlusion term of flat sprites simply reads white.
+        // The mockup's Shaded menu (3.16.3) as an icon with its dropdown arrow (editor UX round 2, item 7). No text
+        // shows the mode, so the button's accessible name and its tooltip name it; in the accent tone while it is not
+        // the lit scene. Enabled in 2D too: there the ambient-occlusion term of flat sprites simply reads white.
         const editor_context::shading_mode mode = context.current_shading_mode();
         const bool occlusion = mode == editor_context::shading_mode::AMBIENT_OCCLUSION;
+        const std::string_view name = occlusion ? "Shading: Ambient occlusion" : "Shading: Lit";
         kit::button_props shaded = {};
-        shaded.label = occlusion ? AMBIENT_OCCLUSION_ITEM : LIT_ITEM;
+        shaded.icon = "view.shading";
+        shaded.name = name;
         shaded.emphasis = occlusion ? kit::tone::ACCENT : kit::tone::NONE;
         shaded.height = kit::control_height::SMALL;
         shaded.dropdown = true;
@@ -706,7 +713,7 @@ namespace conjure::editor::ui {
             // In the strip's window, at the button's id level, where the menu below is drawn.
             kit::open_popup(SHADED_MENU_KEY);
         }
-        (void) kit::tooltip("Shading of the Scene view: lit, or the ambient-occlusion term alone (for tuning SSAO)");
+        (void) kit::tooltip(name);
         // Under the button (the item submitted last; the tooltip's window gives it back).
         const kit::popup_menu menu(SHADED_MENU_KEY);
         if (!menu.open()) {
@@ -881,9 +888,9 @@ namespace conjure::editor::ui {
         mCameraFrame = true;
         mCameraFrameArea = around;
 
-        // Its label in CAPTION: which camera (its entity's name, or its short guid when it has none, as the Hierarchy
-        // reads it) and how much it shows. It is placed once the overlays have claimed their room (draw_camera_label),
-        // so neither covers the other.
+        // Its label in CAPTION: which camera, by its name alone (editor UX round 2, item 9: its entity's name, or its
+        // short guid when it has none, as the Hierarchy reads it). It is placed once the overlays have claimed their
+        // room (draw_camera_label), so neither covers the other.
         const scene::scene &scene = context.scene();
         std::array<char, display::SHORT_GUID_TEXT> guidText = {};
         std::string_view name = scene.name_of(chosen->entity).view();
@@ -891,7 +898,7 @@ namespace conjure::editor::ui {
             const std::optional<core::uuid> guid = scene.guid_of(chosen->entity);
             name = guid.has_value() ? display::short_guid(guidText, *guid) : UNNAMED_CAMERA;
         }
-        mCameraLabelLength = format_camera_label(mCameraLabel, name, camera.orthographicHeight).size();
+        mCameraLabelLength = format_camera_label(mCameraLabel, name).size();
 #else
         (void) context;
         (void) picture;
@@ -937,10 +944,12 @@ namespace conjure::editor::ui {
         std::array<char, OVERLAY_TEXT_CAPACITY> entitiesText = {};
         std::array<char, OVERLAY_TEXT_CAPACITY> cursorText = {};
         std::array<char, OVERLAY_TEXT_CAPACITY> zoomText = {};
-        std::array<char, OVERLAY_TEXT_CAPACITY> pinsText = {};
-        // The mockup's four lines: the session's frame and time; cpu and gpu; draw calls and sprites; entities. A
-        // value that is not known is left out, and a line without any is not drawn. A fifth while the Bounds or Physics
-        // overlay leaves shapes out (more than one frame draws), so a missing box or collider is never silent.
+        // With Info on (editor UX round 2, item 8: off by default), the mockup's four lines: the session's frame and
+        // time; cpu and gpu; draw calls and sprites; entities. A value that is not known is left out, and a line
+        // without any is not drawn. Info off, none of them is built (no CPU average, no renderer numbers are read). A
+        // fifth while the Bounds or Physics overlay leaves shapes out (more than one frame draws), with Info off too,
+        // then alone on the card: a missing box or collider is never silent.
+        const bool info = context.debug_draw().info;
         std::array<kit::overlay_span, 7> stats = {};
         usize statsCount = 0;
         bool lineStarted = false;
@@ -952,38 +961,42 @@ namespace conjure::editor::ui {
         const auto end_line = [&lineStarted]() {
             lineStarted = false;
         };
-        // The play session's frame and time while it runs; outside it they would be the last session's.
-        if (!play.is_editing()) {
-            add_stat(format_simulation(simulationText, play.simulation_frame(), play.simulation_time()));
-            end_line();
-        }
-        const std::optional<f32> cpu = cpu_milliseconds(context.engine().stats(), CPU_FRAMES);
-        if (cpu.has_value()) {
-            add_stat(format_cpu(cpuText, *cpu));
-        }
-        // The renderer's own numbers for this view (02_renderer.md render_stats::views): its passes' GPU time where a
-        // GPU timed them, its draw calls where it drew the picture; none headless.
-        const picture_frame_stats rendered = picture_numbers(context, mPicture->target_id());
-        if (rendered.gpuMilliseconds.has_value()) {
-            add_stat(format_gpu(gpuText, *rendered.gpuMilliseconds));
-        }
-        end_line();
-        if (rendered.drawCalls.has_value()) {
-            add_stat(format_count(drawCallsText, "draw calls", *rendered.drawCalls));
-        }
-        if (context.has_scene()) {
-            const ecs::world &world = context.world();
-            // The renderer registers the sprite component; a build without it has no sprites to count. Looked up by
-            // a name hashed at compile time, so the steady frame allocates nothing.
-            const ecs::component_id sprite = overlay_pick_components(context.scene()).sprite;
-            if (sprite.is_valid()) {
-                add_stat(format_count(spritesText, "sprites", world.instance_count(sprite)));
+        if (info) {
+            // The play session's frame and time while it runs; outside it they would be the last session's.
+            if (!play.is_editing()) {
+                add_stat(format_simulation(simulationText, play.simulation_frame(), play.simulation_time()));
+                end_line();
+            }
+            const std::optional<f32> cpu = cpu_milliseconds(context.engine().stats(), CPU_FRAMES);
+            if (cpu.has_value()) {
+                add_stat(format_cpu(cpuText, *cpu));
+            }
+            // The renderer's own numbers for this view (02_renderer.md render_stats::views): its passes' GPU time
+            // where a GPU timed them, its draw calls where it drew the picture; none headless.
+            const picture_frame_stats rendered = picture_numbers(context, mPicture->target_id());
+            if (rendered.gpuMilliseconds.has_value()) {
+                add_stat(format_gpu(gpuText, *rendered.gpuMilliseconds));
             }
             end_line();
-            // The scene's entities, as the Hierarchy's footer counts them: the raw entities a script makes in play
-            // carry no guid, are in no scene file and are listed nowhere.
-            add_stat(format_count(entitiesText, "entities", context.scene().guids().size()));
-            end_line();
+            if (rendered.drawCalls.has_value()) {
+                add_stat(format_count(drawCallsText, "draw calls", *rendered.drawCalls));
+            }
+            if (context.has_scene()) {
+                const ecs::world &world = context.world();
+                // The renderer registers the sprite component; a build without it has no sprites to count. Looked up
+                // by a name hashed at compile time, so the steady frame allocates nothing.
+                const ecs::component_id sprite = overlay_pick_components(context.scene()).sprite;
+                if (sprite.is_valid()) {
+                    add_stat(format_count(spritesText, "sprites", world.instance_count(sprite)));
+                }
+                end_line();
+                // The scene's entities, as the Hierarchy's footer counts them: the raw entities a script makes in play
+                // carry no guid, are in no scene file and are listed nowhere.
+                add_stat(format_count(entitiesText, "entities", context.scene().guids().size()));
+                end_line();
+            }
+        }
+        if (context.has_scene()) {
             const std::string_view partial = partial_overlays_text(mBoundsPartial, mCollidersPartial);
             if (!partial.empty()) {
                 add_stat(partial);
@@ -993,7 +1006,7 @@ namespace conjure::editor::ui {
         mCursorPoint = std::nullopt;
         const std::optional<math::vec2> mouse = kit::mouse_position();
         const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
-        if (hovered && mouse.has_value()) {
+        if (info && hovered && mouse.has_value()) {
             const editor_camera &camera = context.camera();
             const math::ray ray = camera.screen_ray((*mouse - picture.min) / mRectSize, mRectSize.x / mRectSize.y);
             // The 2D view's plane faces its camera through the target; the 3D view's is the ground.
@@ -1015,27 +1028,6 @@ namespace conjure::editor::ui {
             }
         }
 
-        const usize pins = play.persisted().size();
-        std::array<kit::overlay_span, 2> banner = {};
-        usize bannerCount = 0;
-        if (!play.is_editing()) {
-            banner[0] = kit::overlay_span{
-              .text = pins > 0 ? PLAY_TEXT_WITH_PINS : PLAY_TEXT,
-              .role = kit::type_role::CAPTION,
-              .colour = kit::colour_token::PLAY_TEXT,
-            };
-            bannerCount = 1;
-            if (pins > 0) {
-                banner[1] = kit::overlay_span{
-                  .text = format_persisted(pinsText, pins),
-                  .icon = "persist.pin",
-                  .role = kit::type_role::CAPTION,
-                  .colour = kit::colour_token::PERSIST,
-                };
-                bannerCount = 2;
-            }
-        }
-
         const kit::overlay_anchor statsAnchor = {
           picture,
           kit::overlay_corner::TOP_LEFT,
@@ -1046,17 +1038,7 @@ namespace conjure::editor::ui {
           kit::overlay_corner::BOTTOM_LEFT,
           math::vec2(SCENE_OVERLAY_INSET, SCENE_OVERLAY_BOTTOM_INSET),
         };
-        const kit::overlay_anchor bannerAnchor = {
-          picture,
-          kit::overlay_corner::BOTTOM_RIGHT,
-          math::vec2(SCENE_OVERLAY_INSET, SCENE_OVERLAY_BOTTOM_INSET),
-        };
         std::array<std::optional<kit::rect>, SCENE_OVERLAY_COUNT> wanted = {};
-        if (bannerCount > 0) {
-            const math::vec2 padding = kit::banner_padding(kit::tone::PLAY, tokens);
-            wanted[static_cast<usize>(scene_overlay::PLAY_BANNER)] =
-              overlay_bounds(std::span(banner.data(), bannerCount), padding, 0.0f, bannerAnchor, metrics, tokens);
-        }
         wanted[static_cast<usize>(scene_overlay::VIEW_AXES)] = arrange_view_axes(
           context.camera().view_matrix(),
           picture,
@@ -1109,12 +1091,6 @@ namespace conjure::editor::ui {
             kit::overlay_card chip(CURSOR_KEY, {.anchor = cursorAnchor, .look = kit::overlay_look::CHIP});
             for (usize index = 0; index < cursorCount; ++index) {
                 chip.span(cursor[index]);
-            }
-        }
-        if (shown[static_cast<usize>(scene_overlay::PLAY_BANNER)]) {
-            kit::banner notice(PLAY_BANNER_KEY, {.emphasis = kit::tone::PLAY, .anchor = bannerAnchor});
-            for (usize index = 0; index < bannerCount; ++index) {
-                notice.span(banner[index]);
             }
         }
         if (!context.has_scene()) {
@@ -1211,15 +1187,18 @@ namespace conjure::editor::ui {
     }
 
     void viewport_panel::handle_tool_shortcuts() {
-        // W, E and R pick the gizmo operation while the panel is focused or under the cursor, unless a text field
-        // has the keyboard (typing a name in the inspector must not switch tools). Not during a gizmo drag: the drag
-        // keeps the tool it began with, and the key pressed with the button down is a slip. With a modifier the key is
-        // someone else's shortcut.
+        // Q, W, E and R pick the gizmo operation (Select, Move, Rotate, Scale; editor UX round 2, item 1 added Q) while
+        // the panel is focused or under the cursor, unless a text field has the keyboard (typing a name in the
+        // inspector must not switch tools). Not during a gizmo drag: the drag keeps the tool it began with, and the key
+        // pressed with the button down is a slip. With a modifier the key is someone else's shortcut.
         if (mGizmo.is_dragging()) {
             return;
         }
         if ((!kit::window_focused() && !kit::window_hovered()) || kit::text_input_active()) {
             return;
+        }
+        if (kit::key_chord_pressed(platform::key::Q)) {
+            mGizmo.set_operation(gizmo_operation::SELECT);
         }
         if (kit::key_chord_pressed(platform::key::W)) {
             mGizmo.set_operation(gizmo_operation::TRANSLATE);

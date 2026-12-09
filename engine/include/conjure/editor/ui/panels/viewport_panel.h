@@ -15,44 +15,49 @@
 #include <span>
 #include <string_view>
 
-// The Scene panel (docs/design/04_editor.md 3.8, 3.9, 3.10, 3.14; registry name "viewport", so a saved layout
-// keeps it), drawn with the widget kit alone (04b 3.16.3, the "View-options strip" and "Scene overlays" rows): the
-// 32 px options strip, then the scene through the editor camera, drawn into an off-screen target the size of the
-// picture and shown with kit::picture (code sweep F104), with the input surface over it: the gizmo for the selection,
-// click picking through view.pick, right-drag orbit, middle-drag pan and wheel zoom of the editor camera. The picture,
-// the pick ray and the gizmo all use the editor camera and the picture's rectangle, so what is clicked is what is seen.
-// The gizmo's tools (operation, space, snapping) are driven from the workspace's toolbar through gizmo(); W, E and R
-// pick the operation while the panel is focused or hovered, no text field has the keyboard and no gizmo drag is open.
-// Over a gizmo handle the left button is the gizmo's, while the wheel, F and a right or middle drag still move the
-// camera; a camera drag goes on from its press over the picture until its release, wherever the cursor goes.
+// The Scene panel (docs/design/04_editor.md 3.8, 3.9, 3.10, 3.14; registry name "viewport", so a saved layout keeps
+// it), drawn with the widget kit alone (04b 3.16.3, the "View-options strip" and "Scene overlays" rows): the 32 px
+// options strip, then the scene through the editor camera, drawn into an off-screen target the size of the picture and
+// shown with kit::picture (code sweep F104), with the input surface over it: the gizmo for the selection, click picking
+// through view.pick, right-drag orbit, middle-drag pan and wheel zoom of the editor camera. The picture, the pick ray
+// and the gizmo all use the editor camera and the picture's rectangle, so what is clicked is what is seen. The gizmo's
+// tools (operation, space, snapping) are driven from the workspace's toolbar through gizmo(); Q, W, E and R pick the
+// operation (Select, Move, Rotate, Scale) while the panel is focused or hovered, no text field has the keyboard and no
+// gizmo drag is open. A click picks in every tool, Select included (it draws no handles). Over a gizmo handle the left
+// button is the gizmo's, while the wheel, F and a right or middle drag still move the camera; a camera drag goes on
+// from its press over the picture until its release, wherever the cursor goes.
 //
-// The options strip holds the controls whose features exist: 2D (view.set_mode), Orthographic (the 3D camera's
-// projection, view.set_camera), Shaded (the mockup's menu, labelled with the Scene view's shading mode: Lit or Ambient
-// occlusion, chosen through view.set_debug_view; the picture is drawn in it, apply_debug_view), the Grid, Bounds,
-// Physics and Gizmos flags of the editor context (view.debug_draw), and Focus (view.focus, F). Grid, Bounds and Physics
-// are the editor's own overlays (04b 3.16.12, code sweep F519), painted with the kit into this panel alone and never
-// into the renderer's debug draw, so the Game view, no screenshot (the editor camera's included) and no exported game
-// show them: Grid draws the theme's grid and gridMajor lines behind the scene (2D on the XY plane at the camera's scale
-// step, 3D on the ground fading with the distance from the eye, an orthographic eye's as a perspective one showing the
-// same height would), Bounds each entity's world bounds (muted, a selected one's in the accent), Physics each body's
-// collision shape as the physics world builds it (in script, a trigger's dashed, a convex collider's hull, a
-// character's capsule), each only where the view may show it; while either leaves shapes out (more than a frame draws)
-// the stats chip says so in a line of its own. Over the picture: the selection outline around each selected entity's
-// screen bounds, the game camera's frame when it is orthographic with its label (placed clear of the overlays), the
-// stats chip (the play session's frame and time, the frame's CPU time, the GPU time of this view's passes where a GPU
-// timed them and the draw calls the renderer recorded for it, the scene's sprites and entities), the view-axes disc
-// (whose balls snap the 3D camera to an axis), the cursor chip (the world point under the pointer, and in 2D the view's
-// zoom: 100 % at the height view.set_mode 2d sets), the play banner with the pin count while playing or paused, and the
-// play border. With Gizmos off the transform gizmo and the game camera's frame are not drawn (a gizmo drag in progress
-// ends with its transaction); the selection outline still is.
+// The options strip holds the controls whose features exist, each an icon with its name in its tooltip and no text
+// drawn: the 2D and Orthographic toggles (view.set_mode; the 3D camera's projection, view.set_camera), Shaded (an icon
+// button with a dropdown arrow, whose menu chooses the Scene view's shading mode, Lit or Ambient occlusion, through
+// view.set_debug_view; its accessible name and tooltip name the mode, and the picture is drawn in it,
+// apply_debug_view), the Grid, Bounds, Physics, Gizmos and Info toggles of the editor context's flags
+// (view.debug_draw), and the Focus icon button (view.focus, F). Grid, Bounds and Physics are the editor's own overlays
+// (04b 3.16.12, code sweep F519), painted with the kit into this panel alone and never into the renderer's debug draw,
+// so the Game view, no screenshot (the editor camera's included) and no exported game show them: Grid draws the theme's
+// grid and gridMajor lines behind the scene (2D on the XY plane at the camera's scale step, 3D on the ground fading
+// with the distance from the eye, an orthographic eye's as a perspective one showing the same height would), Bounds
+// each entity's world bounds (muted, a selected one's in the accent), Physics each body's collision shape as the
+// physics world builds it (in script, a trigger's dashed, a convex collider's hull, a character's capsule), each only
+// where the view may show it; while either leaves shapes out (more than a frame draws) the stats card says so in a line
+// of its own, shown with Info off too (that line alone), so a missing shape is never silent. Over the picture: the
+// selection outline around each selected entity's screen bounds, the game camera's frame when it is orthographic with
+// its label (the camera's name alone, placed clear of the overlays), the view-axes disc (whose balls snap the 3D camera
+// to an axis) and, with Info on, the stats card (the play session's frame and time, the frame's CPU time, the GPU time
+// of this view's passes where a GPU timed them and the draw calls the renderer recorded for it, the scene's sprites and
+// entities) and the cursor chip (the world point under the pointer, and in 2D the view's zoom: 100 % at the height
+// view.set_mode 2d sets). While playing or paused the play outline frames the picture, drawn last so it is closed on
+// all four sides above the picture, the marks, the gizmo and every overlay; no banner is shown. With Gizmos off the
+// transform gizmo and the game camera's frame are not drawn (a gizmo drag in progress ends with its transaction); the
+// selection outline still is.
 //
-// The picture is submitted in update(), before any panel draws, every frame the panel is open, also while its
-// tab is hidden behind another one: the editor camera's view is then always the first view the renderer draws
-// (after a screenshot's), so the per-view state the renderer keeps by view index (auto-exposure history, the
-// shadow atlas's importance, measured from the first view) never passes to the Game panel's camera and back when
-// the user switches tabs. Without a window there is no ImGui renderer: the view is still drawn when a renderer
-// exists (tests on the null device), and nothing is shown. Without a current kit context (no editor layer) the panel
-// draws nothing and counts as hidden.
+// The picture is submitted in update(), before any panel draws, every frame the panel is open, also while its tab is
+// hidden behind another one: the editor camera's view is then always the first view the renderer draws (after a
+// screenshot's), so the per-view state the renderer keeps by view index (auto-exposure history, the shadow atlas's
+// importance, measured from the first view) never passes to the Game panel's camera and back when the user switches
+// tabs. Without a window there is no ImGui renderer: the view is still drawn when a renderer exists (tests on the null
+// device), and nothing is shown. Without a current kit context (no editor layer) the panel draws nothing and counts as
+// hidden.
 
 namespace conjure::editor {
     class convex_hull_cache;
@@ -76,12 +81,12 @@ namespace conjure::editor::ui {
             static constexpr std::string_view BOUNDS_KEY = "bounds";
             static constexpr std::string_view PHYSICS_KEY = "physics";
             static constexpr std::string_view GIZMOS_KEY = "gizmos";
+            static constexpr std::string_view INFO_KEY = "info";
             static constexpr std::string_view FOCUS_KEY = "focus";
             static constexpr std::string_view PICTURE_KEY = "picture";
             static constexpr std::string_view SURFACE_KEY = "surface";
             static constexpr std::string_view STATS_KEY = "stats";
             static constexpr std::string_view CURSOR_KEY = "cursor";
-            static constexpr std::string_view PLAY_BANNER_KEY = "play";
             static constexpr std::string_view VIEW_AXES_KEY = "view_axes";
             static constexpr std::string_view CAMERA_FRAME_KEY = "camera_frame";
             static constexpr std::string_view NO_SCENE_KEY = "no_scene";
@@ -232,7 +237,8 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// The world point the cursor chip showed in the last frame: where the pointer's ray met the 2D view's
-            /// plane or the 3D view's ground; nullopt while the pointer was off the picture or met neither.
+            /// plane or the 3D view's ground; nullopt while Info was off (no cursor chip), the pointer was off the
+            /// picture or met neither.
             /// </summary>
             [[nodiscard]] const std::optional<math::vec3> &cursor_point() const noexcept {
                 return mCursorPoint;
