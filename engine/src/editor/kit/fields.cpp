@@ -1885,10 +1885,9 @@ namespace conjure::editor::kit {
             const f32 start = std::min(square.max.x + tokens.px(metric::GAP_ROW), std::max(area.min.x, area.max.x));
             const rect field{math::vec2(start, area.min.y), math::vec2(std::max(start, area.max.x), area.max.y)};
             // The name field as text_field draws it, with the display shown at rest (editor UX round 2, item 13: an
-            // asset reference shows the asset's name, and an edit starts from its guid).
-            text_field_props name = {};
-            name.placeholder = props.placeholder;
-            name.marks = props.marks;
+            // asset reference shows the asset's name, and an edit starts from its guid). Its default props give only
+            // its size: the placeholder, the display and the marks are the look's.
+            const text_field_props name = {};
             text_look look = {};
             look.placeholder = props.placeholder;
             look.display = props.display;
