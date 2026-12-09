@@ -156,4 +156,9 @@ Presets live in `CMakePresets.json`; `tools/build.py` wraps them and sets up MSV
       by include path in `docs/api/<module>/`, a new module's handbook stub, the `mkdocs.yml` navigation entries
       of a new module's handbook stub and wiki pages, and the output of `python tools/docs.py regenerate` after a
       public header changed (generated text only, never authored prose). `python tools/docs.py check` passes.
+- [ ] `python tools/generate_agent_skills.py --check` passes (CTest `agents.skills_up_to_date`) after a change to
+      `AGENTS.md`, a skill under `.claude/skills/`, or anything they cite. Besides the generated editor skill, it
+      holds `AGENTS.md` and the code-lane skills to the tree: every cited path, design-note, `ARCHITECTURE.md` or
+      `CONVENTIONS.md` section, D row, preset and CI job must exist, and every skill must be listed in section 1. So
+      renumbering a section, removing a D row, moving a file or renaming a preset or job fails it.
 - [ ] Report lists what was built, what was tested, and anything left undone.
