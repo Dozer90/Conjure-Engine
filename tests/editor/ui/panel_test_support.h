@@ -10,6 +10,7 @@
 
 #include <imgui.h>
 
+#include <functional>
 #include <initializer_list>
 #include <string>
 #include <string_view>
@@ -17,7 +18,8 @@
 
 // Helpers of the panel tests that work a panel without a mouse: one frame of a panel in a window pinned at the
 // origin, the ImGui id of a widget computed from the ID scopes the panel pushes, a click through
-// ImGui::ActivateItemByID, the vertices a window drew in one colour, and the text a frame showed.
+// ImGui::ActivateItemByID, the vertices a window drew in one colour, and the text a frame showed; and one that does
+// use the pointer, an Alt + left click at a point (the pin of a property row, editor UX round 2, item 14).
 
 namespace editor_ui_test {
 
@@ -60,6 +62,13 @@ namespace editor_ui_test {
       conjure::editor::ui::imgui_frame_scope &scope,
       ImGuiID id
     );
+
+    /// <summary>
+    /// An Alt + left click at 'point', in screen pixels, as a backend sends it: Alt down (its modifier and the left Alt
+    /// key) with the pointer at the point for a frame and one more, the left button down for a frame and up for the
+    /// next, then Alt up for two frames; 'frame' draws each frame. The pointer then leaves, so nothing stays hovered.
+    /// </summary>
+    void alt_click(const conjure::math::vec2 &point, const std::function<void()> &frame);
 
     /// <summary>
     /// Opens or closes a tree node of a window for the next frame (its stored state).

@@ -23,14 +23,14 @@
 // slot (the kit's layout host while the row lives) or on the row's value lines (property_row::line).
 //
 // The built-in drawers: a bool is a checkbox, an integer or a float a number field (dragged, or typed with Enter or a
-// click), a string a text field, a guid or an asset reference a field of its guid, an entity reference a reference
-// field showing the entity's name, a vector a vector field with axis tags (a colour, by its name: a swatch; a UV rect,
-// stored as its two corners: its corner and size, tagged X Y W H), a rotation an angle field of its Euler angles in
-// degrees, a matrix four rows of four numbers, a transform its position, rotation and scale on three lines, an
-// enumeration an enum field opening on its value (a flags enumeration a checkbox per flag, one a line), anything else
-// its value in short, read only. A nested struct, a list and a JSON object are
-// kit::property_groups, keyed by their JSON pointers, so a reveal (the Persist pill's pinned list) opens the groups on
-// its way to a row.
+// click), a string a text field, a guid a field of its guid, an asset reference an asset slot showing the asset's file
+// name at rest and its guid while edited (given the caller's assetName; its guid without one), an entity reference a
+// reference field showing the entity's name, a vector a vector field with axis tags (a colour, by its name: a swatch; a
+// UV rect, stored as its two corners: its corner and size, tagged X Y W H), a rotation an angle field of its Euler
+// angles in degrees, a matrix four rows of four numbers, a transform its position, rotation and scale on three lines,
+// an enumeration an enum field opening on its value (a flags enumeration a checkbox per flag, one a line), anything
+// else its value in short, read only. A nested struct, a list and a JSON object are kit::property_groups, keyed by
+// their JSON pointers, so a reveal (the Persist panel's pinned list) opens the groups on its way to a row.
 //
 // A float arrives in the reflection JSON encoding (docs/design/10_core.md C15): a number, the string "inf" or "-inf"
 // for an infinity, null for NaN. The built-in drawers show those as inf, -inf and nan, write them back unchanged when
@@ -45,7 +45,13 @@
 // The path-aware draws (draw_object, draw_json) key each row by its JSON pointer in the component ("/position",
 // "/scripts/0/fields/speed") and ask their caller for the row's marks with the field's property path and pointer
 // (property_marks): the inspector's pins and change dots during play (D16, 3.13), which replace the field hooks of the
-// stock drawers, and the persisted mark on a pinned value.
+// stock drawers, and the persisted mark on a pinned value. A row's pin is pressed by its status pin or by an Alt + left
+// click on the row (04b 3.16.5); an Alt + left click on one component of a plain vector (a VEC2, VEC3 or VEC4 drawn by
+// the built-in drawer with axis or channel tags: not a UV rect, nor a colour drawn as a swatch, while a colour with an
+// infinite or NaN channel, drawn as numbers, counts; a list of two to four numbers of draw_json) reports that component
+// (property_field::component), so the caller pins it alone ("transform.position.y"). A vector whose
+// components are kept one by one shows the persisted mark on each such component alone
+// (property_field_marks::persistedComponents).
 //
 // A module's drawer (kit_drawer_desc, 04b 3.16.9) draws the values of one reflected type: given the module consumer
 // (set_module_drawers), the path-aware draw shows a struct member or a list's struct element of a type an attached
@@ -66,6 +72,12 @@ namespace conjure::editor::ui {
     using entity_name_fn = std::function<std::optional<std::string>(std::string_view guid)>;
 
     /// <summary>
+    /// Names the asset a reference value points at: its file name for a guid the asset database knows, nullopt for one
+    /// it does not (the asset slot then shows the guid).
+    /// </summary>
+    using asset_name_fn = std::function<std::optional<std::string>(std::string_view guid)>;
+
+    /// <summary>
     /// What a drawer receives: the field description (attributes drive limits, steps, units and tooltips), how the row
     /// reads, the marks its fields take and where it draws.
     /// </summary>
@@ -77,6 +89,9 @@ namespace conjure::editor::ui {
         kit::property_row *row = nullptr;                   // the value's row; nullptr: the fields go at the layout
                                                             // position (one under the other for several lines)
         const entity_name_fn *entityName = nullptr;         // names an entity reference; nullptr: shown as its guid
+        const asset_name_fn *assetName = nullptr;           // names an asset reference at rest; nullptr: its guid
+        u8 persistedComponents = 0;                         // a vector's component k shows PERSISTED when bit k is
+                                                            // set (kit::vector_field_props::persisted)
     };
 
     /// <summary>
@@ -104,16 +119,20 @@ namespace conjure::editor::ui {
         std::string_view path = {};                         // the property path: the base, ".name", "[index]"
         std::string_view pointer = {};                      // the JSON pointer of the value in the component
         bool container = false;                             // drawn as a group: a struct, a list, a JSON object
+        std::optional<u8> component = std::nullopt;         // for a pin: the vector component an Alt + left click
+                                                            // landed on (0 x, 1 y, 2 z, 3 w); nullopt: the whole
     };
 
     /// <summary>
-    /// What a field's row shows during play: its marks (the change dot, the persisted mark of its values, its pin) and
-    /// the pin's and the dot's tooltips. The texts must outlive the draw.
+    /// What a field's row shows during play: its marks (the change dot, the persisted mark of its values, its pin), the
+    /// pin's and the dot's tooltips and, for a vector kept in part, the components a pin keeps (bit k: component k
+    /// shows the persisted mark alone). The texts must outlive the draw.
     /// </summary>
     struct property_field_marks {
         kit::row_marks marks = {};
         std::string_view pinLabel = {};
         std::string_view changeLabel = {};
+        u8 persistedComponents = 0;
     };
 
     /// <summary>
@@ -122,7 +141,8 @@ namespace conjure::editor::ui {
     using field_marks_fn = std::function<property_field_marks(const property_field &field)>;
 
     /// <summary>
-    /// Called in the frame a field's pin (on its row or its group) is pressed.
+    /// Called in the frame a field's pin (on its row or its group) is pressed, or its row Alt + clicked: the field's
+    /// 'component' names the vector component the click landed on, nullopt for the whole value.
     /// </summary>
     using field_pin_fn = std::function<void(const property_field &field)>;
 
@@ -146,16 +166,19 @@ namespace conjure::editor::ui {
                                                 // "/scripts/0/fields" for a script's fields)
         const property_marks *marks = nullptr;
         const entity_name_fn *entityName = nullptr;
+        const asset_name_fn *assetName = nullptr;
         std::string_view valueScope = {};       // an id scope every row's values take (draw_row): the inspector's
                                                 // entity guid, so an edit stays with the entity it began on
     };
 
     /// <summary>
-    /// What one property row reported: its value changed, its pin was pressed.
+    /// What one property row reported: its value changed, its pin was pressed and, for an Alt + left click on one
+    /// component of a plain vector (see the header comment), which component (nullopt: the whole value).
     /// </summary>
     struct property_row_reply {
         bool changed = false;
         bool pinPressed = false;
+        std::optional<u8> pinComponent = std::nullopt;
     };
 
     class CONJURE_API property_drawer_registry {
@@ -169,6 +192,7 @@ namespace conjure::editor::ui {
                 std::string pointer = "";
                 const property_marks *marks = nullptr;
                 const entity_name_fn *entityName = nullptr;
+                const asset_name_fn *assetName = nullptr;
                 kit::property_section *section = nullptr;
                 std::string_view valueScope = {};
 
@@ -193,13 +217,20 @@ namespace conjure::editor::ui {
                 ) const;
 
                 /// <summary>
-                /// Tells the caller the pin of the field the walk is at was pressed.
+                /// Tells the caller the pin of the field the walk is at was pressed ('component': the vector component
+                /// an Alt + left click landed on, nullopt for the whole value).
                 /// </summary>
-                void pin_pressed(const core::reflect::field_info *field, bool container) const;
+                void pin_pressed(
+                  const core::reflect::field_info *field,
+                  bool container,
+                  std::optional<u8> component = std::nullopt
+                ) const;
             };
 
             draw_fn mDrawers[static_cast<usize>(core::reflect::field_kind::COUNT)] = {};
+            bool mReplaced[static_cast<usize>(core::reflect::field_kind::COUNT)] = {};   // set() after construction
             draw_fn mFallback = {};
+            bool mInstalled = false;
             const editor_module_consumer *mModuleDrawers = nullptr;
 
         public:
@@ -214,7 +245,8 @@ namespace conjure::editor::ui {
 
         public:
             /// <summary>
-            /// Replaces the drawer of a kind (an empty function restores the built-in one).
+            /// Replaces the drawer of a kind (an empty function restores the built-in one). A replaced vector drawer's
+            /// row pins its value whole: its components' places are its own.
             /// </summary>
             void set(core::reflect::field_kind kind, draw_fn drawer);
 
@@ -255,7 +287,8 @@ namespace conjure::editor::ui {
             /// hint, value_lines(kind) lines, read only as the context says and the given marks, and the drawer of
             /// 'kind' drawing the value in it, its fields' ids under 'valueScope' when it is not empty (the row's own
             /// id, its groups' open state and its pin are the same whatever the scope: an entity's fields are its own
-            /// while what the rows show is shared). The section must be open.
+            /// while what the rows show is shared). An Alt + left click on one component of a plain vector reports it
+            /// in pinComponent. The section must be open.
             /// </summary>
             property_row_reply draw_row(
               kit::property_section &section,

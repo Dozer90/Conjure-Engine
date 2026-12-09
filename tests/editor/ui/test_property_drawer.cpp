@@ -166,6 +166,28 @@ namespace {
         (void) frame_of(frame, body);
     }
 
+    /// <summary>
+    /// An Alt + left click at 'point' (editor UX round 2, item 14d: how a row is pinned): Alt down with the pointer
+    /// there for two frames, the left button down for a frame and up for the next, Alt up, then two frames more with
+    /// the pointer away.
+    /// </summary>
+    void alt_click(kit_test::kit_test_frame &frame, const section_body &body, const math::vec2 &point) {
+        frame.set_mouse(point, false);
+        kit_test::key(ImGuiMod_Alt, true);
+        kit_test::key(ImGuiKey_LeftAlt, true);
+        (void) frame_of(frame, body);
+        (void) frame_of(frame, body);
+        frame.set_mouse(point, true);
+        (void) frame_of(frame, body);
+        frame.set_mouse(point, false);
+        (void) frame_of(frame, body);
+        kit_test::key(ImGuiMod_Alt, false);
+        kit_test::key(ImGuiKey_LeftAlt, false);
+        (void) frame_of(frame, body);
+        frame.set_mouse(math::vec2(-1000.0f, -1000.0f), false);
+        (void) frame_of(frame, body);
+    }
+
     [[nodiscard]] core::reflect::field_info float_field(const char *name, core::reflect::field_kind kind) {
         core::reflect::field_info field = {};
         field.name = name;
@@ -184,6 +206,10 @@ namespace {
     }
 
     [[nodiscard]] core::json::document scalar(u64 value) {
+        return core::json::document::from_value(core::json::object({{"v", value}}).root()["v"]);
+    }
+
+    [[nodiscard]] core::json::document text_value(const std::string &value) {
         return core::json::document::from_value(core::json::object({{"v", value}}).root()["v"]);
     }
 
@@ -1422,14 +1448,15 @@ TEST_SUITE("editor/ui/property_drawer") {
         };
         core::json::document object = core::json::object({{"first", 1.0f}, {"second", 2.0f}});
         std::vector<std::string> pressed = {};
+        bool firstPinned = true;
         property_marks marks = {};
         marks.marks = [&](const property_field &field) {
             property_field_marks out = {};
             out.marks.pinnable = true;
             if (field.path == "test.pair.first") {
-                out.marks.persisted = true;
+                out.marks.persisted = firstPinned;
                 out.marks.changedByPlay = true;
-                out.marks.pin = kit::pin_state::PINNED;
+                out.marks.pin = firstPinned ? kit::pin_state::PINNED : kit::pin_state::OFF;
                 out.pinLabel = "Pinned first";
             }
             return out;
@@ -1452,24 +1479,336 @@ TEST_SUITE("editor/ui/property_drawer") {
         REQUIRE(secondField != nullptr);
         CHECK(firstField->line == kit::colour_token::PERSIST);
         CHECK(secondField->line != kit::colour_token::PERSIST);
-        // The change dot on the first alone.
-        CHECK(inside(frame, kit::widget_kind::DOT, first.bounds) != nullptr);
+        // editor UX round 2, item 14: the status column shows the pinned first's pin in place of its change dot; the
+        // second, unchanged and unpinned, shows neither.
+        CHECK(inside(frame, kit::widget_kind::DOT, first.bounds) == nullptr);
         CHECK(inside(frame, kit::widget_kind::DOT, second.bounds) == nullptr);
-        // Each pin, named by its label (or after its row without one), reports its field's path when pressed.
+        // editor UX round 2, item 14: the status pin shows on the pinned row alone, named by its label; it reports its
+        // field's path when pressed, and an Alt + left click on the unpinned row reports that row's.
         const kit::record_item *firstPin = inside(frame, kit::widget_kind::PIN_TOGGLE, first.bounds);
         const kit::record_item *secondPin = inside(frame, kit::widget_kind::PIN_TOGGLE, second.bounds);
         REQUIRE(firstPin != nullptr);
-        REQUIRE(secondPin != nullptr);
+        CHECK(secondPin == nullptr);
         CHECK(record(frame).text_of(*firstPin) == "Pinned first");
-        CHECK(record(frame).text_of(*secondPin) == "Persist Second");
-        click(frame, body, secondPin->id);
+        click(frame, body, firstPin->id);
+        CHECK(pressed == std::vector<std::string>{"test.pair.first"});
+        pressed.clear();
+        alt_click(frame, body, math::vec2(second.bounds.min.x + 30.0f, second.bounds.min.y + 11.0f));
         CHECK(pressed == std::vector<std::string>{"test.pair.second"});
+        // Unpinned, the first shows its change dot, the second none.
+        firstPinned = false;
+        (void) frame_of(frame, body);
+        CHECK(inside(frame, kit::widget_kind::DOT, row_of(frame, "/first").bounds) != nullptr);
+        CHECK(inside(frame, kit::widget_kind::DOT, row_of(frame, "/second").bounds) == nullptr);
         // Without marks, rows carry none.
         (void) frame_of(frame, [&](kit::property_section &section) {
             (void) registry.draw_object(type, object, false, section, {.basePath = "test.pair"});
         });
         CHECK(items_of(frame, kit::widget_kind::PIN_TOGGLE).empty());
         CHECK(items_of(frame, kit::widget_kind::DOT).empty());
+    }
+
+    TEST_CASE("property_drawer_registry - an asset reference shows its name at rest and its guid while edited") {
+        // editor UX round 2, item 13: outside Advanced the inspector names assets; the stored guid is what an edit
+        // starts from and what it writes.
+        const std::string guid = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        const std::string other = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+        core::json::document value = text_value(guid);
+        const asset_name_fn names = [&](std::string_view reference) -> std::optional<std::string> {
+            if (reference == guid) {
+                return std::string("crate.png");
+            }
+            return std::nullopt;
+        };
+        property_drawer_registry registry = {};
+        kit_test::kit_test_frame frame;
+        bool named = true;
+        bool changed = false;
+        const section_body body = [&](kit::property_section &section) {
+            property_draw_context context = labelled("Texture");
+            context.assetName = named ? &names : nullptr;
+            changed = draw_value(registry, section, "/texture", core::reflect::field_kind::ASSET_REF, context, value) ||
+              changed;
+        };
+        (void) frame_of(frame, body);
+        (void) frame_of(frame, body);
+        const auto slot_text = [&]() {
+            const kit::rect &row = row_of(frame, "/texture").bounds;
+            const kit::record_item *field = inside(frame, kit::widget_kind::TEXT_FIELD, row);
+            REQUIRE(field != nullptr);
+            return std::string(record(frame).text_of(*field));
+        };
+        const auto slot_id = [&]() {
+            const kit::rect &row = row_of(frame, "/texture").bounds;
+            const kit::record_item *field = inside(frame, kit::widget_kind::TEXT_FIELD, row);
+            REQUIRE(field != nullptr);
+            return field->id;
+        };
+        // At rest: the asset's name, the value still its guid.
+        CHECK(slot_text().find("crate.png") != std::string::npos);
+        CHECK(slot_text().find(guid) == std::string::npos);
+        CHECK(value.root().as_string() == guid);
+        // Edited: a click on the slot starts the edit from the guid, and the typed guid is written.
+        const auto slot_centre = [&]() {
+            const kit::rect &row = row_of(frame, "/texture").bounds;
+            const kit::record_item *field = inside(frame, kit::widget_kind::TEXT_FIELD, row);
+            REQUIRE(field != nullptr);
+            return (field->bounds.min + field->bounds.max) * 0.5f;
+        };
+        const math::vec2 centre = slot_centre();
+        frame.set_mouse(centre, false);
+        (void) frame_of(frame, body);
+        frame.set_mouse(centre, true);
+        (void) frame_of(frame, body);
+        frame.set_mouse(centre, false);
+        (void) frame_of(frame, body);
+        (void) frame_of(frame, body);
+        CHECK(ImGui::GetCurrentContext()->ActiveId == slot_id());
+        const ImGuiInputTextState *state = ImGui::GetInputTextState(slot_id());
+        REQUIRE(state != nullptr);
+        CHECK(std::string(state->TextA.Data, static_cast<usize>(state->TextLen)) == guid);
+        kit_test::key(ImGuiMod_Ctrl, true);
+        kit_test::key(ImGuiKey_A, true);
+        (void) frame_of(frame, body);
+        kit_test::key(ImGuiKey_A, false);
+        kit_test::key(ImGuiMod_Ctrl, false);
+        kit_test::type_text(other.c_str());
+        (void) frame_of(frame, body);
+        kit_test::key(ImGuiKey_Enter, true);
+        (void) frame_of(frame, body);
+        kit_test::key(ImGuiKey_Enter, false);
+        (void) frame_of(frame, body);
+        CHECK(changed);
+        CHECK(value.root().as_string() == other);
+        // A guid the namer does not know shows as itself; without a namer (Advanced) every guid does.
+        (void) frame_of(frame, body);
+        CHECK(slot_text().find(other) != std::string::npos);
+        value = text_value(guid);
+        named = false;
+        (void) frame_of(frame, body);
+        CHECK(slot_text().find(guid) != std::string::npos);
+    }
+
+    TEST_CASE("property_drawer_registry - a named asset slot reached by Tab starts its edit from the guid on Enter or "
+      "Space, and Space typed in another field leaves it showing the name") {
+        // editor UX round 2, item 13: kit::asset_slot_props has no display text, so the drawer gives the slot its guid
+        // in the frames an edit may start; a key the slot does not take must not switch it to the guid, and a Tab
+        // only moves the keyboard to it.
+        const std::string guid = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        core::json::document title = text_value("Crate");
+        core::json::document value = text_value(guid);
+        const asset_name_fn names = [&](std::string_view reference) -> std::optional<std::string> {
+            if (reference == guid) {
+                return std::string("crate.png");
+            }
+            return std::nullopt;
+        };
+        property_drawer_registry registry = {};
+        kit_test::kit_test_frame frame;
+        // The keyboard navigates, as in the editor.
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        const section_body body = [&](kit::property_section &section) {
+            (void) draw_value(registry, section, "/title", field_kind::STRING, labelled("Title"), title);
+            property_draw_context context = labelled("Texture");
+            context.assetName = &names;
+            (void) draw_value(registry, section, "/texture", field_kind::ASSET_REF, context, value);
+        };
+        (void) frame_of(frame, body);
+        (void) frame_of(frame, body);
+        const auto field_of = [&](std::string_view key) {
+            const kit::record_item *field = inside(frame, kit::widget_kind::TEXT_FIELD, row_of(frame, key).bounds);
+            REQUIRE(field != nullptr);
+            return *field;
+        };
+        const auto slot_shows_name = [&]() {
+            const std::string shown = std::string(record(frame).text_of(field_of("/texture")));
+            return shown.find("crate.png") != std::string::npos && shown.find(guid) == std::string::npos;
+        };
+        REQUIRE(slot_shows_name());
+        // The title's edit, started by a click.
+        const kit::record_item titleField = field_of("/title");
+        const math::vec2 centre = (titleField.bounds.min + titleField.bounds.max) * 0.5f;
+        frame.set_mouse(centre, false);
+        (void) frame_of(frame, body);
+        frame.set_mouse(centre, true);
+        (void) frame_of(frame, body);
+        frame.set_mouse(centre, false);
+        (void) frame_of(frame, body);
+        (void) frame_of(frame, body);
+        REQUIRE(ImGui::GetCurrentContext()->ActiveId == titleField.id);
+        // Spaces typed into it: the slot shows the asset's name in every frame.
+        for (usize press = 0; press < 3; ++press) {
+            CAPTURE(press);
+            kit_test::key(ImGuiKey_Space, true);
+            kit_test::type_text(" ");
+            (void) frame_of(frame, body);
+            CHECK(slot_shows_name());
+            kit_test::key(ImGuiKey_Space, false);
+            (void) frame_of(frame, body);
+            CHECK(slot_shows_name());
+        }
+        // Tab: the title's edit ends and the keyboard moves to the slot, which starts no edit and keeps showing the
+        // name.
+        kit_test::key(ImGuiKey_Tab, true);
+        (void) frame_of(frame, body);
+        CHECK(slot_shows_name());
+        kit_test::key(ImGuiKey_Tab, false);
+        (void) frame_of(frame, body);
+        CHECK(slot_shows_name());
+        (void) frame_of(frame, body);
+        CHECK(slot_shows_name());
+        const u32 slotId = field_of("/texture").id;
+        REQUIRE(ImGui::GetCurrentContext()->NavId == slotId);
+        CHECK(ImGui::GetCurrentContext()->ActiveId == 0);
+        // Enter on the focused slot starts its edit, from the guid.
+        kit_test::key(ImGuiKey_Enter, true);
+        (void) frame_of(frame, body);
+        kit_test::key(ImGuiKey_Enter, false);
+        (void) frame_of(frame, body);
+        REQUIRE(ImGui::GetCurrentContext()->ActiveId == slotId);
+        const ImGuiInputTextState *state = ImGui::GetInputTextState(slotId);
+        REQUIRE(state != nullptr);
+        CHECK(std::string(state->TextA.Data, static_cast<usize>(state->TextLen)) == guid);
+        // Escape ends it unchanged: the name again, the value still the guid.
+        kit_test::key(ImGuiKey_Escape, true);
+        (void) frame_of(frame, body);
+        kit_test::key(ImGuiKey_Escape, false);
+        (void) frame_of(frame, body);
+        (void) frame_of(frame, body);
+        CHECK(ImGui::GetCurrentContext()->ActiveId == 0);
+        CHECK(slot_shows_name());
+        CHECK(value.root().as_string() == guid);
+        // Space on the slot, which keeps the navigation focus, starts its edit from the guid again.
+        kit_test::key(ImGuiKey_Space, true);
+        (void) frame_of(frame, body);
+        kit_test::key(ImGuiKey_Space, false);
+        (void) frame_of(frame, body);
+        REQUIRE(ImGui::GetCurrentContext()->ActiveId == slotId);
+        state = ImGui::GetInputTextState(slotId);
+        REQUIRE(state != nullptr);
+        CHECK(std::string(state->TextA.Data, static_cast<usize>(state->TextLen)) == guid);
+    }
+
+    TEST_CASE("property_drawer_registry - Alt+click on a channel of a colour drawn as numbers reports it, on a swatch "
+      "the whole colour") {
+        // editor UX round 2, item 14e: a colour with a NaN channel has no swatch; it is a vector field with channel
+        // tags, so its channels pin one by one, as a plain vector's components do.
+        core::reflect::field_info tint = float_field("tint", field_kind::VEC3);
+        core::json::document numbers = core::json::array({0.5f, nullptr, 0.25f});
+        core::json::document swatch = core::json::array({0.5f, 0.75f, 0.25f});
+        std::vector<std::pair<std::string, std::optional<u8>>> pressed = {};
+        property_drawer_registry registry = {};
+        kit_test::kit_test_frame frame;
+        property_field_marks marks = {};
+        marks.marks.pinnable = true;
+        const section_body body = [&](kit::property_section &section) {
+            property_draw_context context = labelled("Tint");
+            context.field = &tint;
+            const property_row_reply first =
+              registry.draw_row(section, "/numbers", field_kind::VEC3, context, numbers, marks);
+            if (first.pinPressed) {
+                pressed.emplace_back("numbers", first.pinComponent);
+            }
+            const property_row_reply second =
+              registry.draw_row(section, "/swatch", field_kind::VEC3, context, swatch, marks);
+            if (second.pinPressed) {
+                pressed.emplace_back("swatch", second.pinComponent);
+            }
+        };
+        (void) frame_of(frame, body);
+        (void) frame_of(frame, body);
+        const kit::rect &numbersRow = row_of(frame, "/numbers").bounds;
+        const kit::record_item *green = inside(frame, kit::widget_kind::NUMBER_FIELD, numbersRow, 1);
+        REQUIRE(green != nullptr);
+        alt_click(frame, body, (green->bounds.min + green->bounds.max) * 0.5f);
+        REQUIRE(pressed.size() == 1);
+        CHECK(pressed[0].first == "numbers");
+        CHECK(pressed[0].second == std::optional<u8>(u8{1}));
+        // Kept alone, that channel shows the persisted mark on its own field.
+        marks.persistedComponents = 0b010;
+        (void) frame_of(frame, body);
+        for (const u8 k : {u8{0}, u8{1}, u8{2}}) {
+            CAPTURE(k);
+            const kit::record_item *field =
+              inside(frame, kit::widget_kind::NUMBER_FIELD, row_of(frame, "/numbers").bounds, k);
+            REQUIRE(field != nullptr);
+            CHECK((field->line == kit::colour_token::PERSIST) == (k == 1));
+        }
+        marks.persistedComponents = 0;
+        // A finite colour is a swatch: it pins whole.
+        const kit::rect &swatchRow = row_of(frame, "/swatch").bounds;
+        const kit::record_item *chip = inside(frame, kit::widget_kind::COLOUR_SWATCH, swatchRow);
+        REQUIRE(chip != nullptr);
+        pressed.clear();
+        alt_click(frame, body, (chip->bounds.min + chip->bounds.max) * 0.5f);
+        REQUIRE(pressed.size() == 1);
+        CHECK(pressed[0].first == "swatch");
+        CHECK_FALSE(pressed[0].second.has_value());
+    }
+
+    TEST_CASE("property_drawer_registry - Alt+click on component k of a VEC3 reports k, on a rotation the whole "
+      "property") {
+        // editor UX round 2, item 14e: a component of a plain vector pins alone; a rotation (shown as angles) is one.
+        core::json::document vector = core::json::array({1.0f, 2.0f, 3.0f});
+        core::json::document rotation = core::json::array({0.0f, 0.0f, 0.0f, 1.0f});
+        std::vector<std::pair<std::string, std::optional<u8>>> pressed = {};
+        property_drawer_registry registry = {};
+        kit_test::kit_test_frame frame;
+        property_field_marks marks = {};
+        marks.marks.pinnable = true;
+        const section_body body = [&](kit::property_section &section) {
+            const property_row_reply offset =
+              registry.draw_row(section, "/offset", core::reflect::field_kind::VEC3, labelled("Offset"), vector, marks);
+            if (offset.pinPressed) {
+                pressed.emplace_back("offset", offset.pinComponent);
+            }
+            const property_row_reply turn = registry.draw_row(
+              section, "/rotation", core::reflect::field_kind::QUAT, labelled("Rotation"), rotation, marks
+            );
+            if (turn.pinPressed) {
+                pressed.emplace_back("rotation", turn.pinComponent);
+            }
+        };
+        (void) frame_of(frame, body);
+        (void) frame_of(frame, body);
+        const std::string before = vector.to_string();
+        for (const u8 k : {u8{0}, u8{1}, u8{2}}) {
+            CAPTURE(k);
+            const kit::rect &row = row_of(frame, "/offset").bounds;
+            const kit::record_item *field = inside(frame, kit::widget_kind::NUMBER_FIELD, row, k);
+            REQUIRE(field != nullptr);
+            pressed.clear();
+            alt_click(frame, body, (field->bounds.min + field->bounds.max) * 0.5f);
+            REQUIRE(pressed.size() == 1);
+            CHECK(pressed[0].first == "offset");
+            CHECK(pressed[0].second == std::optional<u8>(k));
+        }
+        // The label pins the whole vector; nothing was edited by the clicks.
+        pressed.clear();
+        const kit::record_item &offsetRow = row_of(frame, "/offset");
+        alt_click(frame, body, math::vec2(offsetRow.bounds.min.x + 20.0f, offsetRow.bounds.min.y + 11.0f));
+        REQUIRE(pressed.size() == 1);
+        CHECK_FALSE(pressed[0].second.has_value());
+        CHECK(vector.to_string() == before);
+        // A rotation's angle field pins the whole rotation.
+        const kit::rect &rotationRow = row_of(frame, "/rotation").bounds;
+        const kit::record_item *angle = inside(frame, kit::widget_kind::NUMBER_FIELD, rotationRow, 1);
+        REQUIRE(angle != nullptr);
+        pressed.clear();
+        alt_click(frame, body, (angle->bounds.min + angle->bounds.max) * 0.5f);
+        REQUIRE(pressed.size() == 1);
+        CHECK(pressed[0].first == "rotation");
+        CHECK_FALSE(pressed[0].second.has_value());
+        // A component kept alone shows persisted on that field only.
+        marks.persistedComponents = 0b010;
+        (void) frame_of(frame, body);
+        for (const u8 k : {u8{0}, u8{1}, u8{2}}) {
+            CAPTURE(k);
+            const kit::rect &row = row_of(frame, "/offset").bounds;
+            const kit::record_item *field = inside(frame, kit::widget_kind::NUMBER_FIELD, row, k);
+            REQUIRE(field != nullptr);
+            CHECK((field->line == kit::colour_token::PERSIST) == (k == 1));
+        }
     }
 
     TEST_CASE("property_drawer_registry - a read-only row's fields take READ_ONLY, its hint the field's tooltip") {

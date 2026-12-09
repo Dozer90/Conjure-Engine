@@ -58,9 +58,34 @@ namespace conjure::editor::ui {
         // inspector_panel::ENTITY_BLOCK_KEY, which reveals and tests name).
         constexpr std::string_view ADD_COMPONENT_BLOCK_KEY = "#add_component";
 
+        // The registered names of the entity's own components start with it ("conjure.scene.layer").
+        constexpr std::string_view OWN_COMPONENT_PREFIX = "conjure.scene.";
+
         constexpr std::string_view CHANGED_TEXT =
           "Changed during play: Stop puts back the value of before play unless it is pinned.";
         constexpr std::string_view CREATED_IN_PLAY_TEXT = "Created during play: a pin keeps the whole entity.";
+
+        // The settings button's accessible name and tooltip, and its icon (editor UX round 2, item 12).
+        constexpr std::string_view SETTINGS_TEXT = "Inspector settings";
+        constexpr std::string_view SETTINGS_ICON = "action.more";
+
+        // The Entity section's title and its rows' labels and tooltips (items 13 and 13a).
+        constexpr std::string_view ENTITY_SECTION_TITLE = "Entity";
+        constexpr std::string_view LAYER_LABEL = "Layer";
+        constexpr std::string_view LAYER_HINT =
+          "The entity's layer: a group for scripts and the editor, not what a camera draws";
+        constexpr std::string_view GUID_LABEL = "Guid";
+
+        // The Entity section pin's texts: what it persists is listed by the components' names (item 13a).
+        constexpr std::string_view SETTINGS_PIN_PINNED_TEXT = "Stop persisting the entity's settings";
+        constexpr std::string_view SETTINGS_PIN_COVERED_TEXT =
+          "Kept when play stops by a wider pin; unpin that one to change it.";
+
+        // The key of a row's value in its id scope (the drawers' too).
+        constexpr std::string_view VALUE_KEY = "value";
+
+        // The axis names of a reflected vector's components in a property path ("position.y", item 14e).
+        constexpr std::array<char, 4> AXIS_NAMES = {'x', 'y', 'z', 'w'};
 
         /// <summary>
         /// A pin's tooltip (and accessible name) for each pin_state of one kind of target, indexed by the state.
@@ -196,33 +221,28 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// The Entity pin button (the mockup's Entity button, a compact value button with its pin): plain with the
-        /// outline pin while nothing keeps the whole entity (pins inside it included, as the mockup draws it), in the
-        /// persist tone while its own pin or an ancestor's with children keeps it, its pin filled for its own.
+        /// The entity pin (editor UX round 2, item 12: the icon alone, without the word "Entity"): a compact value
+        /// button of the pin, plain with the outline pin while nothing keeps the whole entity (pins inside it
+        /// included), in the persist tone while its own pin or an ancestor's with children keeps it, its pin filled for
+        /// its own; named by its state's text.
         /// </summary>
-        [[nodiscard]] kit::button_props entity_pin_props(pin_state state) noexcept {
+        [[nodiscard]] kit::button_props entity_pin_props(pin_state state, std::string_view name) noexcept {
             const bool lit = state == pin_state::PINNED || state == pin_state::COVERED;
             return kit::button_props{
-              .label = "Entity",
               .icon = state == pin_state::PINNED ? "persist.pin" : "persist.pin.outline",
+              .name = name,
               .emphasis = lit ? kit::tone::PERSIST : kit::tone::NONE,
+              .height = kit::control_height::REGULAR,
               .iconSize = kit::metric::PIN_ICON,
               .compact = true,
             };
         }
 
         /// <summary>
-        /// The Layer slot: a compact ghost dropdown on the guid's line ("Layer: Default"), open while its list is.
+        /// The settings button: an icon button of the "more" glyph, named "Inspector settings".
         /// </summary>
-        [[nodiscard]] kit::button_props layer_props(std::string_view label, bool open) noexcept {
-            return kit::button_props{
-              .label = label,
-              .look = kit::button_look::GHOST,
-              .height = kit::control_height::TINY,
-              .dropdown = true,
-              .compact = true,
-              .open = open,
-            };
+        [[nodiscard]] kit::icon_button_props settings_props() noexcept {
+            return kit::icon_button_props{.icon = SETTINGS_ICON, .label = SETTINGS_TEXT};
         }
 
         /*-------------------------------------------------------------------*/
@@ -375,11 +395,146 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
+        /// The components of a vector field at 'pointer' a pin keeps one by one (bit k: "/k" is pinned or covered by a
+        /// pin of its own): asked only while the field is kept in part (PARTIAL), the persisted mark of each such
+        /// component (editor UX round 2, item 14f).
+        /// </summary>
+        [[nodiscard]] u8 persisted_components(
+          editor_context &context,
+          const core::uuid &guid,
+          pin_state componentState,
+          std::string_view component,
+          std::string_view pointer
+        ) {
+            u8 bits = 0;
+            for (u32 index = 0; index < AXIS_NAMES.size(); ++index) {
+                const std::string part = std::format("{}/{}", pointer, index);
+                const pin_state state = field_pin_state(context, guid, componentState, component, part);
+                if (state == pin_state::PINNED || state == pin_state::COVERED) {
+                    bits = static_cast<u8>(bits | (1u << index));
+                }
+            }
+            return bits;
+        }
+
+        /// <summary>
+        /// Toggles the pin of what a row's pin press names (item 14d, 14e): the field whole, or one component of its
+        /// vector, the property path of a reflected vector's component its axis ("transform.position.y", pointer
+        /// "/position/1"), of a script's number list its index ("fields.dir[1]"). A component a wider pin keeps is
+        /// COVERED, so the press does nothing.
+        /// </summary>
+        void toggle_field_pin(
+          editor_context &context,
+          const core::uuid &guid,
+          pin_state componentState,
+          std::string_view component,
+          const property_field &field
+        ) {
+            if (!field.component.has_value() || *field.component >= AXIS_NAMES.size()) {
+                const pin_state state = field_pin_state(context, guid, componentState, component, field.pointer);
+                toggle_pin(context, guid, state, component, field.path);
+                return;
+            }
+            const u32 index = *field.component;
+            const std::string pointer = std::format("{}/{}", field.pointer, index);
+            const std::string path = field.field != nullptr ?
+              std::format("{}.{}", field.path, AXIS_NAMES[index]) :
+              std::format("{}[{}]", field.path, index);
+            const pin_state state = field_pin_state(context, guid, componentState, component, pointer);
+            toggle_pin(context, guid, state, component, path);
+        }
+
+        /// <summary>
+        /// What the Entity section's pin keeps of the entity's own settings (item 13a): COVERED while an entity pin
+        /// (its own or an ancestor's with children) keeps the entity, PINNED when a component pin keeps each of
+        /// 'settings', PARTIAL when some are kept or a field inside one is, OFF otherwise.
+        /// </summary>
+        [[nodiscard]] pin_state settings_pin_state(
+          editor_context &context,
+          const core::uuid &guid,
+          pin_state entityState,
+          std::span<const std::string> settings
+        ) {
+            if (entityState == pin_state::PINNED || entityState == pin_state::COVERED) {
+                return pin_state::COVERED;
+            }
+            usize pinned = 0;
+            bool partial = false;
+            for (const std::string &component : settings) {
+                const pin_state state = component_pin_state(context, guid, entityState, component);
+                if (state == pin_state::PINNED) {
+                    ++pinned;
+                } else if (state == pin_state::PARTIAL) {
+                    partial = true;
+                }
+            }
+            if (!settings.empty() && pinned == settings.size()) {
+                return pin_state::PINNED;
+            }
+            return pinned > 0 || partial ? pin_state::PARTIAL : pin_state::OFF;
+        }
+
+        /// <summary>
+        /// The Entity section pin's press: from PINNED it unpins each of 'settings'; from OFF or PARTIAL it pins each
+        /// one not pinned yet (a component pin takes the field pins inside it). COVERED is never pressed; a pin that
+        /// promotes to the whole entity (one created in play) ends the press.
+        /// </summary>
+        void toggle_settings_pin(
+          editor_context &context,
+          const core::uuid &guid,
+          pin_state state,
+          std::span<const std::string> settings
+        ) {
+            if (state == pin_state::COVERED) {
+                return;
+            }
+            for (const std::string &component : settings) {
+                const pin_state entityState = entity_pin_state(context, guid);
+                if (entityState == pin_state::PINNED || entityState == pin_state::COVERED) {
+                    return;
+                }
+                const pin_state current = component_pin_state(context, guid, entityState, component);
+                if (state == pin_state::PINNED) {
+                    if (current == pin_state::PINNED) {
+                        toggle_pin(context, guid, current, component, {});
+                    }
+                } else if (current != pin_state::PINNED) {
+                    toggle_pin(context, guid, current, component, {});
+                }
+            }
+        }
+
+        /// <summary>
+        /// The Entity section pin's accessible name and tooltip: "Persist the entity's settings (name, layer)",
+        /// listing what it acts on by the components' names, "Stop persisting the entity's settings" while PINNED.
+        /// </summary>
+        [[nodiscard]] std::string settings_pin_text(pin_state state, std::span<const std::string> settings) {
+            if (state == pin_state::PINNED) {
+                return std::string(SETTINGS_PIN_PINNED_TEXT);
+            }
+            if (state == pin_state::COVERED) {
+                return std::string(SETTINGS_PIN_COVERED_TEXT);
+            }
+            std::string names = {};
+            for (const std::string &component : settings) {
+                if (!names.empty()) {
+                    names += ", ";
+                }
+                std::string name = std::string(display::component_name(component));
+                std::replace(name.begin(), name.end(), '_', ' ');
+                names += name;
+            }
+            return std::format("Persist the entity's settings ({})", names);
+        }
+
+        /// <summary>
         /// True for the entity's own components: its name, guid, parent link, disabled tag and layer, and the prefab
-        /// markers. The entity block (name, guid, enabled, layer), the prefab banner and the Hierarchy show what they
-        /// hold.
+        /// markers. The entity block shows the name and the enabled state; the Entity section shows the layer and, in
+        /// Advanced, the guid, the parent link and the prefab markers; the prefab banner and the Hierarchy show the
+        /// rest.
         /// </summary>
         [[nodiscard]] bool entity_level_component(const scene::scene &scene, ecs::component_id id) noexcept {
+            // Editor UX round 2, item 13a: the entity block and the Entity section draw them, never a section below.
             const scene::scene_component_ids &ids = scene.ids();
             return id == ids.name || id == ids.guid || id == ids.parent || id == ids.disabled || id == ids.layer ||
               id == ids.prefabInstance || id == ids.prefabLink;
@@ -474,6 +629,46 @@ namespace conjure::editor::ui {
             }
             return display::short_guid(prefab.to_string());
         }
+
+        /// <summary>
+        /// Names an entity reference by the name of the entity of 'scene' its guid finds; nullopt for a guid that names
+        /// none. The function holds 'scene' by reference.
+        /// </summary>
+        [[nodiscard]] entity_name_fn entity_names(const scene::scene &scene) {
+            return [&scene](std::string_view reference) -> std::optional<std::string> {
+                const std::optional<core::uuid> parsed = core::uuid::parse(reference);
+                const ecs::entity target = parsed.has_value() ? scene.find_guid(*parsed) : ecs::entity{};
+                if (target.is_null()) {
+                    return std::nullopt;
+                }
+                return std::string(scene.name_of(target).view());
+            };
+        }
+
+        /// <summary>
+        /// Names an asset reference by the file name of its asset path ("crate.png" of "textures/crate.png"), from the
+        /// asset database; nullopt for a guid it does not know, or without one (editor UX round 2, item 13).
+        /// </summary>
+        [[nodiscard]] asset_name_fn asset_names(editor_context &context) {
+            const assets::asset_database *database = context.asset_database();
+            return [database](std::string_view reference) -> std::optional<std::string> {
+                const std::optional<core::uuid> parsed = core::uuid::parse(reference);
+                if (database == nullptr || !parsed.has_value()) {
+                    return std::nullopt;
+                }
+                const std::optional<assets::asset_record> record = database->find(*parsed);
+                if (!record.has_value()) {
+                    return std::nullopt;
+                }
+                const std::string_view path = record->relativePath;
+                const usize slash = path.find_last_of("/\\");
+                const std::string_view file = slash == std::string_view::npos ? path : path.substr(slash + 1);
+                if (file.empty()) {
+                    return std::nullopt;
+                }
+                return std::string(file);
+            };
+        }
     }
 
     inspector_panel::inspector_panel(const property_drawer_registry &drawers) :
@@ -527,23 +722,21 @@ namespace conjure::editor::ui {
             return;
         }
         refresh_marker_key(context, primary);
-        // The rows keep their pin column only while pins can exist (3.13): while playing or paused.
+        // Pins exist only while playing or paused (3.13): the section headers show theirs then.
         kit::property_grid grid(GRID_KEY, {.reveal = &mReveal, .pinColumn = !context.play().is_editing()});
+        // Editor UX round 2, item 13a: the entity block, the Entity section, then the components the entity was given
+        // (the mockup's Transform, Sprite and script, 3.16.3); its own components (name, guid, parent, disabled, layer,
+        // prefab markers) are shown by the entity block and the Entity section alone.
         draw_entity_block(context, grid, primary);
-        // The components the entity was given first (the mockup's Transform, Sprite and script, 3.16.3), then its own
-        // ones (name, guid, parent, disabled, layer, prefab markers): the entity block, the banner and the Hierarchy
-        // show those, so the panel opens on the others, and they stay sections below, collapsed until opened,
-        // editable and pinnable as before (the mockup shows none of them).
+        draw_entity_section(context, grid, primary);
         const std::vector<ecs::component_id> components = access::components_of(scene.world(), entity);
-        for (const bool entityLevel : {false, true}) {
-            for (const ecs::component_id id : components) {
-                if (entity_level_component(scene, id) != entityLevel) {
-                    continue;
-                }
-                const std::string registered = access::component_name(context.components(), id);
-                draw_component(context, grid, primary, registered, !entityLevel);
-                ++mComponentsDrawn;
+        for (const ecs::component_id id : components) {
+            if (entity_level_component(scene, id)) {
+                continue;
             }
+            const std::string registered = access::component_name(context.components(), id);
+            draw_component(context, grid, primary, registered);
+            ++mComponentsDrawn;
         }
         draw_add_component(context, grid, primary);
     }
@@ -552,6 +745,28 @@ namespace conjure::editor::ui {
         if (entry.scope == persist_scope::ENTITY) {
             mReveal.request(ENTITY_BLOCK_KEY);
             return;
+        }
+        // The entity's own components are shown by the entity block and the Entity section (editor UX round 2, item
+        // 13a): the name and the disabled tag in the block, the layer as the Layer row, the parent link and the prefab
+        // markers as their groups in Advanced, else the section's header.
+        const std::string_view own = display::component_name(entry.component);
+        if (entry.component.starts_with(OWN_COMPONENT_PREFIX)) {
+            if (own == "name" || own == "disabled" || own == "guid") {
+                mReveal.request(ENTITY_BLOCK_KEY);
+                return;
+            }
+            if (own == "layer") {
+                mReveal.request(ENTITY_SECTION_KEY, LAYER_KEY);
+                return;
+            }
+            if (own == "parent" || own == "prefab_instance" || own == "prefab_link") {
+                if (mAdvanced) {
+                    mReveal.request(ENTITY_SECTION_KEY, entry.component);
+                } else {
+                    mReveal.request(ENTITY_SECTION_KEY);
+                }
+                return;
+            }
         }
         const std::string section = section_key(entry.component, entry.pointer);
         if (entry.scope == persist_scope::COMPONENT) {
@@ -596,12 +811,12 @@ namespace conjure::editor::ui {
         return std::string(component);
     }
 
-    std::string inspector_panel::layer_text(editor_context &context, u8 layer) {
+    std::string inspector_panel::layer_name(editor_context &context, u8 layer) {
         const core::string_id name = context.scene_manager().layers().name(layer);
         if (name.is_null()) {
-            return std::format("Layer: {}", layer);
+            return std::format("Layer {}", layer);
         }
-        return std::format("Layer: {}", name.view());
+        return std::string(name.view());
     }
 
     bool inspector_panel::changed_in_play(std::string_view component) const noexcept {
@@ -626,12 +841,12 @@ namespace conjure::editor::ui {
         const bool playing = !context.play().is_editing();
         const std::string guidText = guid.to_string();
 
-        // What the block shows, so its height is known before it is drawn (its highlight goes behind it).
+        // What the block shows, so its height is known before it is drawn (its highlight goes behind it). Editor UX
+        // round 2, item 13: no guid line (the Entity section shows the guid in Advanced).
         const usize selected = context.selection().size();
         const std::string selectionNote = selected > 1 ?
           std::format("{} entities selected; showing the one selected last.", selected) :
           std::string();
-        const std::string guidLine = std::format("guid {}", guidText);
         const scene::scene_snapshot *snapshot = context.play().snapshot();
         // persist_list promotes any pin on an entity created in play to the whole entity: say so before the click.
         const bool createdInPlay = playing && snapshot != nullptr && !snapshot->contains(guid);
@@ -672,13 +887,9 @@ namespace conjure::editor::ui {
         const f32 bottom = scaled_px(ENTITY_BLOCK_BOTTOM, tokens);
         const f32 caption = metrics.measure(kit::type_role::CAPTION, "Ag").y;
         const f32 nameHeight = kit::height_of(kit::field_height::REGULAR, tokens);
-        const f32 guidHeight = metrics.measure(kit::type_role::MONO_SMALL, guidLine).y;
         const f32 bannerHeight = kit::banner_height(kit::tone::PREFAB, shownSpans, metrics, tokens);
         const f32 applyHeight = kit::height_of(kit::control_height::SMALL, tokens);
-        // The guid's line holds the Layer slot, a ghost dropdown as tall as a TINY control.
-        const f32 layerHeight = kit::height_of(kit::control_height::TINY, tokens);
-        const f32 guidLineHeight = std::max(guidHeight, layerHeight);
-        f32 content = nameHeight + gap + guidLineHeight;
+        f32 content = nameHeight;
         if (!selectionNote.empty()) {
             content += caption + gap;
         }
@@ -704,7 +915,8 @@ namespace conjure::editor::ui {
             kit::label({selectionNote, kit::type_role::CAPTION, kit::colour_token::FAINT}, lines.take(caption));
         }
 
-        // Row 1: the enabled checkbox, the name field and, while pins can exist, the Entity pin button.
+        // Row 1 (editor UX round 2, item 12): the enabled checkbox, the name field, while pins can exist the entity
+        // pin, and the settings button at the row's end.
         const kit::rect row = lines.take(nameHeight);
         const f32 box = tokens.px(kit::metric::CHECKBOX);
         const kit::rect check = kit::rect::at(
@@ -720,15 +932,31 @@ namespace conjure::editor::ui {
             );
         }
         (void) kit::tooltip(enabled ? "Enabled: click to switch the entity off" : "Off: click to switch the entity on");
-        // The pin button's place is known first, so the name ends before it; the name is submitted first, so Tab goes
-        // checkbox, name, pin, as they read from left to right.
-        f32 nameRight = row.max.x;
+        // The settings button's and the pin's places are known first (the pin's left of the settings button's), so the
+        // name ends before them; the name is submitted first, so Tab goes checkbox, name, pin, settings, as they read
+        // from left to right.
+        const math::vec2 settingsSize = kit::measure(settings_props(), metrics, tokens);
+        const kit::rect settingsButton = kit::rect::at(
+          math::vec2(
+            std::max(row.min.x, row.max.x - settingsSize.x),
+            kit::centre_in(row.min.y, row.height(), settingsSize.y)
+          ),
+          settingsSize
+        );
+        f32 nameRight = settingsButton.min.x - gap;
         kit::rect pinButton = {};
         if (playing) {
-            const f32 width = kit::measure(entity_pin_props(entity_pin_state(context, guid)), metrics, tokens).x;
-            pinButton = kit::rect{math::vec2(std::max(row.min.x, row.max.x - width), row.min.y), row.max};
-            nameRight = std::max(check.max.x + gap, pinButton.min.x - gap);
+            const pin_state state = entity_pin_state(context, guid);
+            const kit::button_props pin = entity_pin_props(state, pin_text(ENTITY_PIN_TEXTS, state));
+            const f32 width = kit::measure(pin, metrics, tokens).x;
+            const f32 pinRight = std::max(row.min.x, settingsButton.min.x - gap);
+            pinButton = kit::rect{
+              math::vec2(std::max(row.min.x, pinRight - width), row.min.y),
+              math::vec2(pinRight, row.max.y),
+            };
+            nameRight = pinButton.min.x - gap;
         }
+        nameRight = std::max(check.max.x + gap, nameRight);
         std::string name = std::string(scene.name_of(entity).view());
         const kit::rect nameArea{math::vec2(check.max.x + gap, row.min.y), math::vec2(nameRight, row.max.y)};
         const kit::text_field_props nameProps = {.role = kit::type_role::TITLE, .height = kit::field_height::REGULAR};
@@ -753,22 +981,7 @@ namespace conjure::editor::ui {
         if (playing) {
             draw_entity_pin(context, guid, pinButton);
         }
-
-        // Row 2: the guid, elided where the block is narrow, and the Layer slot at its end.
-        const kit::rect guidRow = lines.take(guidLineHeight);
-        const std::string layerLabel = layer_text(context, scene.layer_of(entity));
-        const f32 layerWidth = kit::measure(layer_props(layerLabel, false), metrics, tokens).x;
-        const kit::rect layerSlot{
-          math::vec2(std::max(guidRow.min.x, guidRow.max.x - layerWidth), guidRow.min.y),
-          guidRow.max,
-        };
-        const f32 guidTop = kit::centre_in(guidRow.min.y, guidRow.height(), guidHeight);
-        const kit::rect guidArea{
-          math::vec2(guidRow.min.x, guidTop),
-          math::vec2(std::max(guidRow.min.x, layerSlot.min.x - gap), guidTop + guidHeight),
-        };
-        kit::label({guidLine, kit::type_role::MONO_SMALL, kit::colour_token::MUTED}, guidArea);
-        draw_layer(context, guid, layerSlot);
+        draw_settings(settingsButton);
 
         if (!prefabPath.empty()) {
             // The prefab banner, then Revert and Apply side by side. The mockup's Open is left out: the editor cannot
@@ -820,7 +1033,7 @@ namespace conjure::editor::ui {
 
     void inspector_panel::draw_entity_pin(editor_context &context, const core::uuid &guid, const kit::rect &bounds) {
         const pin_state state = entity_pin_state(context, guid);
-        if (kit::button(ENTITY_PIN_KEY, entity_pin_props(state), bounds)) {
+        if (kit::button(ENTITY_PIN_KEY, entity_pin_props(state, pin_text(ENTITY_PIN_TEXTS, state)), bounds)) {
             toggle_pin(context, guid, state, {}, {});
         }
         (void) kit::tooltip(pin_text(ENTITY_PIN_TEXTS, state));
@@ -853,32 +1066,151 @@ namespace conjure::editor::ui {
         }
     }
 
-    void inspector_panel::draw_layer(editor_context &context, const core::uuid &guid, const kit::rect &bounds) {
+    void inspector_panel::draw_settings(const kit::rect &bounds) {
+        // Editor UX round 2, item 12: the inspector's settings, a menu under the button whose one item is Advanced.
+        if (kit::icon_button(SETTINGS_KEY, settings_props(), bounds)) {
+            kit::open_popup(SETTINGS_MENU_KEY);
+        }
+        (void) kit::tooltip(SETTINGS_TEXT);
+        const kit::popup_menu menu(SETTINGS_MENU_KEY, {.anchor = bounds, .openerWidth = false});
+        if (!menu.open()) {
+            return;
+        }
+        if (kit::menu_item(ADVANCED_ITEM, {.label = ADVANCED_ITEM, .checked = mAdvanced})) {
+            mAdvanced = !mAdvanced;
+        }
+    }
+
+    void inspector_panel::draw_entity_section(
+      editor_context &context,
+      kit::property_grid &grid,
+      const core::uuid &guid
+    ) {
+        // Editor UX round 2, items 13 and 13a: the entity's own settings above its components, styled as a component's
+        // section and open by default.
+        scene::scene &scene = context.scene();
+        const ecs::entity entity = scene.find_guid(guid);
+        if (entity.is_null()) {
+            return;
+        }
+        const scene::scene_component_ids &ids = scene.ids();
+        const bool playing = !context.play().is_editing();
+
+        // What the section's pin acts on: each of the entity's name, layer, prefab instance and prefab link it has
+        // that a component pin can keep (the guid, the parent link and the disabled tag are the entity's own pin's).
+        std::vector<std::string> settings = {};
+        for (const ecs::component_id id : {ids.name, ids.layer, ids.prefabInstance, ids.prefabLink}) {
+            if (scene.world().has_raw(entity, id) && pinnable_component(scene, id)) {
+                settings.push_back(access::component_name(context.components(), id));
+            }
+        }
+        const std::string layerName = access::component_name(context.components(), ids.layer);
+        core::result<core::json::document> layer = core::json::document::object();
+        const bool hasLayer = scene.world().has_raw(entity, ids.layer);
+        if (playing && hasLayer) {
+            layer = access::read_component(scene, entity, ids.layer);
+        }
+        const pin_state entityState = playing ? entity_pin_state(context, guid) : pin_state::OFF;
+        const pin_state state = playing ? settings_pin_state(context, guid, entityState, settings) : pin_state::OFF;
+        const std::string pinLabel = settings_pin_text(state, settings);
+        // Its header's dot, shown while its rows hide (collapsed) or show none of it (a name changed in play).
+        bool changed = false;
+        if (playing) {
+            for (const std::string &component : settings) {
+                const core::json::document *live =
+                  component == layerName && layer.has_value() ? &layer.value() : nullptr;
+                changed = marker_of(context, guid, component, live).changed || changed;
+            }
+        }
+
+        kit::property_section_props props = {};
+        props.title = ENTITY_SECTION_TITLE;
+        props.marks.changedByPlay = changed;
+        props.marks.pinnable = playing && !settings.empty();
+        props.marks.pin = state;
+        props.pinLabel = pinLabel;
+        props.changeLabel = CHANGED_TEXT;
+        props.defaultOpen = true;
+        kit::property_section section(grid, ENTITY_SECTION_KEY, props);
+        if (section.pin_pressed()) {
+            toggle_settings_pin(context, guid, state, settings);
+        }
+        if (!section.open()) {
+            return;
+        }
+        draw_layer(context, section, guid, playing && hasLayer && layer.has_value() ? &layer.value() : nullptr);
+        if (!mAdvanced) {
+            return;
+        }
+        // Advanced: the guid in full, read only, and the entity's own components, each a group of its fields under its
+        // registered name (their rows' keys never meet), without pins.
+        {
+            const kit::property_row row(section, GUID_KEY, {.label = GUID_LABEL, .readOnly = true});
+            const kit::id_scope values(guid.to_string());
+            std::string text = guid.to_string();
+            const kit::text_field_props field = {.role = kit::type_role::MONO, .marks = row.field_marks()};
+            (void) kit::text_field(VALUE_KEY, text, field, row.line(0));
+        }
+        for (const ecs::component_id id : {ids.parent, ids.prefabInstance, ids.prefabLink}) {
+            if (scene.world().has_raw(entity, id)) {
+                draw_own_component(context, section, guid, access::component_name(context.components(), id));
+            }
+        }
+    }
+
+    void inspector_panel::draw_layer(
+      editor_context &context,
+      kit::property_section &section,
+      const core::uuid &guid,
+      const core::json::document *live
+    ) {
+        // Editor UX round 2, item 13a: the layer is a property row of the Entity section, an enum field of every
+        // layer by the project's names.
         scene::scene &scene = context.scene();
         const ecs::entity entity = scene.find_guid(guid);
         const u8 current = scene.layer_of(entity);
-        const std::string label = layer_text(context, current);
-        if (kit::button(LAYER_KEY, layer_props(label, kit::is_popup_open(LAYER_LIST_KEY)), bounds)) {
-            kit::open_popup(LAYER_LIST_KEY);
+        const std::string layerName = access::component_name(context.components(), scene.ids().layer);
+        const std::string pointer = "/index";
+        const std::string path = std::format("{}.index", layerName);
+        const bool playing = !context.play().is_editing();
+
+        // Its marks in play: the change dot against the snapshot of play.start, and its pin while the entity has a
+        // layer component (one play added makes it pinnable).
+        kit::property_row_props props = {};
+        props.label = LAYER_LABEL;
+        props.hint = LAYER_HINT;
+        props.changeLabel = CHANGED_TEXT;
+        pin_state state = pin_state::OFF;
+        if (playing && live != nullptr) {
+            const component_marker &marker = marker_of(context, guid, layerName, live);
+            props.marks.changedByPlay = field_changed(context, layerName, *live, marker.before, pointer);
+            if (pinnable_component(scene, scene.ids().layer)) {
+                const pin_state entityState = entity_pin_state(context, guid);
+                const pin_state componentState = component_pin_state(context, guid, entityState, layerName);
+                state = field_pin_state(context, guid, componentState, layerName, pointer);
+                props.marks.pinnable = true;
+                props.marks.pin = state;
+                props.marks.persisted = state == pin_state::PINNED || state == pin_state::COVERED;
+                props.pinLabel = pin_text(VALUE_PIN_TEXTS, state);
+            }
         }
-        (void) kit::tooltip("The entity's layer: a group for scripts and the editor, not what a camera draws");
-        if (!kit::is_popup_open(LAYER_LIST_KEY)) {
-            return;
+        const kit::property_row row(section, LAYER_KEY, props);
+        if (row.pin_pressed()) {
+            toggle_pin(context, guid, state, layerName, path);
         }
-        // Every layer, by its name in the project's layer table, or by its index where the table names none.
-        const scene::layer_table &layers = context.scene_manager().layers();
+
+        // Every layer, by its name in the project's layer table, or "Layer N" where the table names none.
         std::array<std::string, scene::layer_table::LAYER_COUNT> names = {};
-        std::array<std::string, scene::layer_table::LAYER_COUNT> indices = {};
-        std::array<kit::list_row, scene::layer_table::LAYER_COUNT> rows = {};
+        std::array<std::string_view, scene::layer_table::LAYER_COUNT> shown = {};
         for (u32 index = 0; index < scene::layer_table::LAYER_COUNT; ++index) {
-            const core::string_id name = layers.name(static_cast<u8>(index));
-            names[index] = name.is_null() ? std::format("Layer {}", index) : std::string(name.view());
-            indices[index] = std::format("{}", index);
-            rows[index] = kit::list_row{.text = names[index], .detail = indices[index]};
+            names[index] = layer_name(context, static_cast<u8>(index));
+            shown[index] = names[index];
         }
-        const kit::popup_list_props props = {.anchor = bounds, .selected = static_cast<usize>(current)};
-        const std::optional<usize> chosen = kit::popup_list(LAYER_LIST_KEY, rows, props);
-        if (!chosen.has_value() || *chosen == current || entity.is_null()) {
+        usize selected = current;
+        const kit::id_scope values(guid.to_string());
+        const kit::enum_field_props field = {.names = shown, .marks = row.field_marks()};
+        const kit::edit_result chosen = kit::enum_field(VALUE_KEY, selected, field, row.line(0));
+        if (!chosen.committed || selected == current || entity.is_null() || selected >= shown.size()) {
             return;
         }
         // Through the component's own commands, so undo puts back the entity's layer component as it was: set where
@@ -888,7 +1220,7 @@ namespace conjure::editor::ui {
             support::fire_command(
               context,
               "component.set",
-              core::json::object({{"entity", guidText}, {"path", "layer.index"}, {"value", static_cast<u32>(*chosen)}})
+              core::json::object({{"entity", guidText}, {"path", "layer.index"}, {"value", static_cast<u32>(selected)}})
             );
             return;
         }
@@ -898,9 +1230,59 @@ namespace conjure::editor::ui {
           core::json::object({
             {"entity", guidText},
             {"type", "layer"},
-            {"value", core::json::object({{"index", static_cast<u32>(*chosen)}})},
+            {"value", core::json::object({{"index", static_cast<u32>(selected)}})},
           })
         );
+    }
+
+    void inspector_panel::draw_own_component(
+      editor_context &context,
+      kit::property_section &section,
+      const core::uuid &guid,
+      std::string_view typeName
+    ) {
+        // Editor UX round 2, item 13: in Advanced, one of the entity's own components (its parent link, its prefab
+        // markers), editable as before, never pinned (the entity's own pin keeps them), asset ids as their guids.
+        scene::scene &scene = context.scene();
+        const ecs::entity entity = scene.find_guid(guid);
+        const core::result<ecs::component_id> id = access::resolve_component_type(context.components(), typeName);
+        if (!id.has_value() || entity.is_null()) {
+            return;
+        }
+        const std::string title = display::component_title(typeName);
+        const kit::property_group group(section, typeName, {.label = title, .defaultOpen = true});
+        if (!group.open()) {
+            return;
+        }
+        core::result<core::json::document> value = access::read_component(scene, entity, id.value());
+        if (!value.has_value()) {
+            section.note(support::error_text(value.get_error()), kit::colour_token::ERR);
+            return;
+        }
+        const entity_name_fn entityName = entity_names(scene);
+        const std::string valueScope = guid.to_string();
+        property_walk walk = {};
+        walk.basePath = typeName;
+        walk.entityName = &entityName;
+        walk.valueScope = valueScope;
+        core::json::document edited = value.value();
+        bool changed = false;
+        const ecs::component_info &info = context.components().info(id.value());
+        if (info.reflection != nullptr) {
+            changed = mDrawers->draw_object(*info.reflection, edited, false, section, walk);
+        } else if (edited.root().is_object() && edited.root().size() > 0) {
+            changed = mDrawers->draw_json(title, edited, false, section, walk);
+        } else {
+            section.note("No editable data.");
+        }
+        if (changed) {
+            (void) support::run_command(
+              context,
+              "component.set",
+              core::json::object({{"entity", guid.to_string()}, {"path", std::string(typeName)}, {"value", edited}}),
+              support::coalesce_key(guid.to_string(), typeName)
+            );
+        }
     }
 
     std::optional<u32> inspector_panel::override_count(editor_context &context, const core::uuid &guid) {
@@ -937,8 +1319,7 @@ namespace conjure::editor::ui {
       editor_context &context,
       kit::property_grid &grid,
       const core::uuid &guid,
-      std::string_view typeName,
-      bool openByDefault
+      std::string_view typeName
     ) {
         scene::scene &scene = context.scene();
         const ecs::entity entity = scene.find_guid(guid);
@@ -961,7 +1342,7 @@ namespace conjure::editor::ui {
         const std::string key = std::string(typeName);
         const bool playing = !context.play().is_editing();
         // Only an open section reads its component (a collapsed one is read for its change marker alone).
-        const bool predictedOpen = grid.section_open(key, openByDefault);
+        const bool predictedOpen = grid.section_open(key, true);
         core::result<core::json::document> value = core::json::document::object();
         if (predictedOpen) {
             value = access::read_component(scene, entity, id.value());
@@ -986,7 +1367,7 @@ namespace conjure::editor::ui {
         props.marks.pin = componentState;
         props.pinLabel = pin_text(COMPONENT_PIN_TEXTS, componentState);
         props.changeLabel = CHANGED_TEXT;
-        props.defaultOpen = openByDefault;
+        props.defaultOpen = true;
         kit::property_section section(grid, key, props);
         if (section.pin_pressed()) {
             toggle_pin(context, guid, componentState, typeName, {});
@@ -1027,24 +1408,24 @@ namespace conjure::editor::ui {
                     const pin_state state = field_pin_state(context, guid, componentState, typeName, field.pointer);
                     out.marks.pinnable = true;
                     out.marks.pin = state;
+                    // The value's persisted mark while it is kept whole; kept in part, the components kept alone
+                    // (editor UX round 2, item 14f).
                     out.marks.persisted = state == pin_state::PINNED || state == pin_state::COVERED;
+                    if (state == pin_state::PARTIAL && !field.container) {
+                        out.persistedComponents =
+                          persisted_components(context, guid, componentState, typeName, field.pointer);
+                    }
                     out.pinLabel = pin_text(VALUE_PIN_TEXTS, state);
                 }
                 return out;
             };
+            // The status pin or an Alt + left click: the whole value, or one component of a vector (items 14d, 14e).
             marks.pinPressed = [&](const property_field &field) {
-                const pin_state state = field_pin_state(context, guid, componentState, typeName, field.pointer);
-                toggle_pin(context, guid, state, typeName, field.path);
+                toggle_field_pin(context, guid, componentState, typeName, field);
             };
         }
-        const entity_name_fn entityName = [&scene](std::string_view reference) -> std::optional<std::string> {
-            const std::optional<core::uuid> parsed = core::uuid::parse(reference);
-            const ecs::entity target = parsed.has_value() ? scene.find_guid(*parsed) : ecs::entity{};
-            if (target.is_null()) {
-                return std::nullopt;
-            }
-            return std::string(scene.name_of(target).view());
-        };
+        const entity_name_fn entityName = entity_names(scene);
+        const asset_name_fn assetName = asset_names(context);
         // The values' ids are the entity's own: an edit left open as another entity is selected (a click in the
         // Hierarchy ends it) never writes into the next entity's component (code sweep F525's kind).
         const std::string valueScope = guid.to_string();
@@ -1052,6 +1433,8 @@ namespace conjure::editor::ui {
         walk.basePath = typeName;
         walk.marks = playing ? &marks : nullptr;
         walk.entityName = &entityName;
+        // Editor UX round 2, item 13: asset ids follow the guid, shown in Advanced; outside it an asset's name.
+        walk.assetName = mAdvanced ? nullptr : &assetName;
         walk.valueScope = valueScope;
 
         core::json::document edited = live;
@@ -1100,14 +1483,8 @@ namespace conjure::editor::ui {
         const std::optional<core::json::document> *before = marker != nullptr ? &marker->before : nullptr;
         const core::json::document live = value;
         const std::string valueScope = guid.to_string();
-        const entity_name_fn entityName = [&scene](std::string_view reference) -> std::optional<std::string> {
-            const std::optional<core::uuid> parsed = core::uuid::parse(reference);
-            const ecs::entity target = parsed.has_value() ? scene.find_guid(*parsed) : ecs::entity{};
-            if (target.is_null()) {
-                return std::nullopt;
-            }
-            return std::string(scene.name_of(target).view());
-        };
+        const entity_name_fn entityName = entity_names(scene);
+        const asset_name_fn assetName = asset_names(context);
 
         bool changed = false;
         const usize count = live.root()["scripts"].size();
@@ -1171,14 +1548,18 @@ namespace conjure::editor::ui {
                         out.marks.pinnable = true;
                         out.marks.pin = fieldState;
                         out.marks.persisted = fieldState == pin_state::PINNED || fieldState == pin_state::COVERED;
+                        // A number list kept in part: its components kept alone (editor UX round 2, item 14f).
+                        if (fieldState == pin_state::PARTIAL && !field.container) {
+                            out.persistedComponents =
+                              persisted_components(context, guid, componentState, typeName, field.pointer);
+                        }
                         out.pinLabel = pin_text(VALUE_PIN_TEXTS, fieldState);
                     }
                     return out;
                 };
+                // The status pin or an Alt + left click: the whole value, or one number of a list (items 14d, 14e).
                 marks.pinPressed = [&](const property_field &field) {
-                    const pin_state fieldState =
-                      field_pin_state(context, guid, componentState, typeName, field.pointer);
-                    toggle_pin(context, guid, fieldState, typeName, field.path);
+                    toggle_field_pin(context, guid, componentState, typeName, field);
                 };
             }
             property_walk walk = {};
@@ -1186,6 +1567,7 @@ namespace conjure::editor::ui {
             walk.basePointer = fieldsPointer;
             walk.marks = playing ? &marks : nullptr;
             walk.entityName = &entityName;
+            walk.assetName = mAdvanced ? nullptr : &assetName;
             walk.valueScope = valueScope;
             if (mDrawers->draw_json(title, fields, false, section, walk)) {
                 (void) value.set_pointer(fieldsPointer, fields);

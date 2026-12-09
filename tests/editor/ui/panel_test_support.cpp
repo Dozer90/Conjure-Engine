@@ -49,6 +49,24 @@ namespace editor_ui_test {
         draw_panel(editor, panel, scope);
     }
 
+    void alt_click(const conjure::math::vec2 &point, const std::function<void()> &frame) {
+        ImGuiIO &io = ImGui::GetIO();
+        io.AddMousePosEvent(point.x, point.y);
+        io.AddKeyEvent(ImGuiMod_Alt, true);
+        io.AddKeyEvent(ImGuiKey_LeftAlt, true);
+        frame();
+        frame();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        frame();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        frame();
+        io.AddKeyEvent(ImGuiMod_Alt, false);
+        io.AddKeyEvent(ImGuiKey_LeftAlt, false);
+        frame();
+        frame();
+        io.AddMousePosEvent(-1000.0f, -1000.0f);
+    }
+
     void set_tree_open(std::string_view window, ImGuiID id, bool open) {
         ImGuiWindow *found = ImGui::FindWindowByName(std::string(window).c_str());
         REQUIRE(found != nullptr);

@@ -5,6 +5,8 @@
 #include "conjure/editor/editor_module_consumer.h"
 #include "conjure/editor/kit/controls.h"
 #include "conjure/editor/kit/fields.h"
+#include "conjure/editor/kit/input.h"
+#include "conjure/editor/kit/kit_context.h"
 
 #include "conjure/core/math.h"
 #include "conjure/core/reflect/type_info.h"
@@ -39,6 +41,11 @@
 // and typed in degrees, and its min, max and step, authored in radians, are converted with it; a DEGREES field is
 // shown as stored. Both show the degree sign after the value (kit::ANGLE_UNIT, "90°"). What is written back is in the
 // stored unit, and only when the user changed the value, so a field that is merely shown keeps its exact value.
+//
+// An Alt + left click on a row pins it (04b 3.16.5); on one component of a plain vector (editor UX round 2, item 14e)
+// the row reports that component, found from the click's point with the vector field's own arrangement
+// (kit::arrange_vector), so the caller pins it alone. Rotations, colour swatches, UV rects, matrices and transforms pin
+// whole; a colour with an infinite or NaN channel, drawn as numbers with channel tags, pins by channel.
 
 namespace conjure::editor::ui {
 
@@ -387,12 +394,80 @@ namespace conjure::editor::ui {
             return true;
         }
 
+        /// <summary>
+        /// The key under which an asset slot's row remembers, for the next frame, whether the slot's text field had the
+        /// keyboard navigation focus.
+        /// </summary>
+        constexpr std::string_view ASSET_FOCUSED_KEY = "value.focused";
+
+        /// <summary>
+        /// True in a frame an asset slot at 'bounds' may start an edit (editor UX round 2, item 13): a left click on
+        /// it, or Enter, Space or F2 while its own text field held the navigation focus at the end of the last frame
+        /// and its window has the focus (an activation of the focused field). A Tab only moves the focus to the field
+        /// and starts no edit. An edit starts from the text the slot is given in that frame, so it is given the guid
+        /// then, never the asset's name; once editing, the text field keeps its own text. kit::asset_slot_props has no
+        /// display text, as kit::reference_field_props has (reported to ux2.integration, which would make this guess
+        /// unnecessary).
+        /// </summary>
+        [[nodiscard]] bool asset_edit_may_start(const kit::rect &bounds) {
+            if (kit::mouse_clicked(kit::mouse_button::LEFT)) {
+                const std::optional<math::vec2> pointer = kit::mouse_position();
+                if (pointer.has_value() && pointer->x >= bounds.min.x && pointer->x < bounds.max.x &&
+                    pointer->y >= bounds.min.y && pointer->y < bounds.max.y) {
+                    return true;
+                }
+            }
+            if (!kit::window_focused() || !kit::stored_bool(ASSET_FOCUSED_KEY)) {
+                return false;
+            }
+            for (const platform::key key : {
+                   platform::key::ENTER, platform::key::KP_ENTER, platform::key::SPACE, platform::key::F2,
+                 }) {
+                if (kit::key_pressed(key)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Remembers for the next frame's asset_edit_may_start whether the asset slot just drawn under VALUE_KEY had
+        /// the navigation focus: its text field's frame record item says FOCUSED.
+        /// </summary>
+        void remember_asset_focus() {
+            u32 fieldId = 0;
+            {
+                const kit::id_scope slot(VALUE_KEY);
+                fieldId = kit::field_id("name");
+            }
+            const kit::record_item *field = kit::require_kit().record().find_id(fieldId);
+            kit::store_bool(ASSET_FOCUSED_KEY, field != nullptr && field->has(kit::item_state_flags::FOCUSED));
+        }
+
+        /// <summary>
+        /// An asset reference: an asset slot of its guid, which shows the asset's name instead at rest when the caller
+        /// names assets (property_draw_context::assetName) and knows this one (editor UX round 2, item 13: internal
+        /// ids follow the guid, shown in Advanced); an edit starts from the guid and writes the guid typed. A text that
+        /// is no guid is marked invalid and shown as it is.
+        /// </summary>
         bool draw_asset(const property_draw_context &context, core::json::document &value) {
-            std::string current = std::string(value.root().as_string(""));
+            const std::string stored = std::string(value.root().as_string(""));
+            std::string current = stored;
+            const std::optional<kit::rect> bounds = line_of(context, 0);
+            const bool named = !stored.empty() && context.assetName != nullptr && *context.assetName &&
+              bounds.has_value() && core::uuid::parse(stored).has_value();
+            if (named && !asset_edit_may_start(*bounds)) {
+                std::optional<std::string> name = (*context.assetName)(stored);
+                if (name.has_value() && !name->empty()) {
+                    current = std::move(*name);
+                }
+            }
             kit::asset_slot_props props = {};
             props.placeholder = NO_REFERENCE;
-            props.marks = context.marks | guid_marks(current);
-            if (!kit::asset_slot(VALUE_KEY, current, props, line_of(context, 0)).committed) {
+            props.marks = context.marks | guid_marks(stored);
+            const bool committed = kit::asset_slot(VALUE_KEY, current, props, bounds).committed;
+            remember_asset_focus();
+            if (!committed) {
                 return false;
             }
             const std::optional<std::string> guid = typed_guid(current);
@@ -525,6 +600,9 @@ namespace conjure::editor::ui {
                 props.number.speed = drag_speed(context, FLOAT_SPEED);
                 props.marks = context.marks;
                 props.tags = asColour ? kit::vector_tags::CHANNELS : kit::vector_tags::AXES;
+                // A component a pin keeps alone shows the persisted mark on its own field (item 14f); a colour edited
+                // as numbers is pinned by channel as any plain vector is (item 14e).
+                props.persisted = context.persistedComponents;
                 (void) kit::vector_field(key, components, props, bounds);
             }
             return accept_float_edit(std::span<const f32>(before.data(), components.size()), components);
@@ -697,7 +775,10 @@ namespace conjure::editor::ui {
             return true;
         }
 
-        bool draw_transform(const property_draw_context &context, core::json::document &value) {
+        bool draw_transform(const property_draw_context &whole, core::json::document &value) {
+            // A transform pins whole: no component of its parts is kept alone.
+            property_draw_context context = whole;
+            context.persistedComponents = 0;
             if (!value.root().is_object()) {
                 value = core::json::object({
                   {"position", core::json::array({0.0f, 0.0f, 0.0f})},
@@ -861,6 +942,60 @@ namespace conjure::editor::ui {
         [[nodiscard]] std::string element_label(usize index) {
             return std::format("[{}]", index);
         }
+
+        /// <summary>
+        /// How many components a value of 'kind' shows as a plain vector field with axis or channel tags, which an
+        /// Alt + left click pins one by one (item 14e): 2 to 4 for a VEC2, VEC3 or VEC4 that is not a UV rect and not
+        /// a colour drawn as a swatch (a colour with an infinite or NaN channel is drawn as numbers with channel tags,
+        /// so it counts); 0 for everything else (a rotation, a colour swatch, a rect, a matrix, a transform), which
+        /// pins whole.
+        /// </summary>
+        [[nodiscard]] usize plain_vector_components(
+          field_kind kind,
+          const property_draw_context &context,
+          const core::json::document &value
+        ) {
+            std::array<f32, 4> channels = {};
+            const auto swatch = [&](usize count) {
+                const std::span<f32> shown = std::span<f32>(channels).first(count);
+                (void) read_floats(value.root(), shown);
+                return looks_like_colour(context) && all_finite(shown);
+            };
+            switch (kind) {
+                case field_kind::VEC2:
+                    return 2;
+                case field_kind::VEC3:
+                    return swatch(3) ? 0 : 3;
+                case field_kind::VEC4:
+                    return looks_like_corner_rect(context) || swatch(4) ? 0 : 4;
+                default:
+                    return 0;
+            }
+        }
+
+        /// <summary>
+        /// The component of a plain vector of 'components' drawn at 'line' that 'point' lands on (its tag or its
+        /// field), as kit::vector_field arranges them; nullopt off the vector (the label, the status column).
+        /// </summary>
+        [[nodiscard]] std::optional<u8> vector_component_at(
+          usize components,
+          const kit::rect &line,
+          const math::vec2 &point,
+          const kit::token_set &tokens
+        ) {
+            if (components < 2 || point.y < line.min.y || point.y > line.max.y) {
+                return std::nullopt;
+            }
+            const kit::row_arrangement placed = kit::arrange_vector(components, line, tokens, true);
+            for (usize index = 0; index < components; ++index) {
+                const f32 start = placed.box(index * 2).start;
+                const f32 end = placed.box(index * 2 + 1).end();
+                if (point.x >= start && point.x < end) {
+                    return static_cast<u8>(index);
+                }
+            }
+            return std::nullopt;
+        }
     }
 
     u32 value_lines(core::reflect::field_kind kind, const core::reflect::field_info *field) noexcept {
@@ -938,7 +1073,8 @@ namespace conjure::editor::ui {
 
     void property_drawer_registry::field_walk::pin_pressed(
       const core::reflect::field_info *field,
-      bool container
+      bool container,
+      std::optional<u8> component
     ) const {
         if (marks == nullptr || !marks->pinPressed) {
             return;
@@ -948,6 +1084,7 @@ namespace conjure::editor::ui {
         current.path = path;
         current.pointer = pointer;
         current.container = container;
+        current.component = component;
         marks->pinPressed(current);
     }
 
@@ -957,6 +1094,7 @@ namespace conjure::editor::ui {
 
     property_drawer_registry::property_drawer_registry() {
         install_defaults();
+        mInstalled = true;
     }
 
     property_drawer_registry::~property_drawer_registry() = default;
@@ -967,6 +1105,7 @@ namespace conjure::editor::ui {
             return;
         }
         mDrawers[index] = std::move(drawer);
+        mReplaced[index] = mInstalled;
     }
 
     const draw_fn &property_drawer_registry::drawer(field_kind kind) const noexcept {
@@ -1037,6 +1176,7 @@ namespace conjure::editor::ui {
         // The row is the layout host while it lives: the drawer's fields land in its values slot.
         inner.row = &row;
         inner.marks = context.marks | row.field_marks();
+        inner.persistedComponents = static_cast<u8>(context.persistedComponents | marks.persistedComponents);
         property_row_reply reply = {};
         if (module == nullptr) {
             reply.changed = draw(kind, inner, value);
@@ -1048,6 +1188,18 @@ namespace conjure::editor::ui {
             (void) module->draw(&row, &shown, module->userData);
         }
         reply.pinPressed = row.pin_pressed();
+        // An Alt + left click on one component of a plain vector the built-in drawer drew pins that component alone.
+        const usize kindIndex = static_cast<usize>(kind);
+        const bool builtIn = module == nullptr && kindIndex < static_cast<usize>(field_kind::COUNT) &&
+          !mReplaced[kindIndex];
+        if (const std::optional<math::vec2> at = row.alt_pin_at(); reply.pinPressed && at.has_value() && builtIn) {
+            reply.pinComponent = vector_component_at(
+              plain_vector_components(kind, inner, value),
+              row.line(0),
+              *at,
+              kit::require_kit().tokens()
+            );
+        }
         return reply;
     }
 
@@ -1063,6 +1215,7 @@ namespace conjure::editor::ui {
         state.pointer = std::string(walk.basePointer);
         state.marks = walk.marks;
         state.entityName = walk.entityName;
+        state.assetName = walk.assetName;
         state.section = &section;
         state.valueScope = walk.valueScope;
         return draw_fields(type, object, readOnly, state);
@@ -1080,6 +1233,7 @@ namespace conjure::editor::ui {
         state.pointer = std::string(walk.basePointer);
         state.marks = walk.marks;
         state.entityName = walk.entityName;
+        state.assetName = walk.assetName;
         state.section = &section;
         state.valueScope = walk.valueScope;
         if (value.root().is_object() || (value.root().is_array() && !json_leaf_kind(value.root()).has_value())) {
@@ -1090,6 +1244,7 @@ namespace conjure::editor::ui {
         context.label = std::string(label);
         context.readOnly = readOnly;
         context.entityName = walk.entityName;
+        context.assetName = walk.assetName;
         const field_kind kind = json_leaf_kind(value.root()).value_or(field_kind::COUNT);
         const std::string_view key = state.pointer.empty() ? label : std::string_view(state.pointer);
         return draw_row(section, key, kind, context, value, {}, walk.valueScope).changed;
@@ -1111,6 +1266,7 @@ namespace conjure::editor::ui {
             context.label = display::field_title(field.name);
             context.readOnly = readOnly || field.attributes.readOnly;
             context.entityName = walk.entityName;
+            context.assetName = walk.assetName;
             const core::json::value member = object.root()[field.name];
             core::json::document value = core::json::document::from_value(member);
             if (!member.is_valid() && (field.kind == field_kind::F32 || field.kind == field_kind::F64)) {
@@ -1281,6 +1437,7 @@ namespace conjure::editor::ui {
         context.label = std::string(label);
         context.readOnly = readOnly;
         context.entityName = walk.entityName;
+        context.assetName = walk.assetName;
         if (!container) {
             // A null (or anything else without a field) shows its short text, read only.
             return draw_leaf(leafKind.value_or(field_kind::COUNT), context, value, walk, nullptr);
@@ -1318,7 +1475,7 @@ namespace conjure::editor::ui {
         const property_row_reply reply =
           draw_row_with(*walk.section, key, kind, context, value, marks, walk.valueScope, module);
         if (reply.pinPressed) {
-            walk.pin_pressed(field, false);
+            walk.pin_pressed(field, false, reply.pinComponent);
         }
         return reply.changed;
     }
