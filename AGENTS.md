@@ -23,6 +23,7 @@ every AI agent (and human) working in the repository. Read it fully before touch
 | Review checklist before every commit | `.claude/skills/code-review-checklist/SKILL.md` |
 | Driving the editor as an agent | `.claude/skills/editor-ai-control/SKILL.md`; every command with its arguments and result: `.claude/skills/editor-ai-control/commands.md` (generated from `docs/generated/editor_protocol.json` by `python tools/generate_agent_skills.py`; after `conjure_editor_tests --conjure-update-golden` rewrites the dump, rerun `python tools/generate_agent_skills.py` and commit both in the same commit (CTest `agents.skills_up_to_date`)); wiki page `docs/api/editor/ai-protocol.md` |
 | Benchmarks (harness, scenarios, thresholds, how to run them) | `tests/benchmarks/README.md`, `docs/handbook/development/testing-and-benchmarks.md` (Benchmarks) |
+| Golden images (cases, references, how to regenerate them) | `tests/golden/README.md`, `docs/handbook/development/testing-and-benchmarks.md` (GPU golden images) |
 | Module internals | `engine/src/<module>/README.md` |
 | Which design note covers a topic | `docs/ARCHITECTURE.md` section 10 |
 | Console-portability rules for new code | `docs/CONVENTIONS.md` section 9 |
@@ -93,7 +94,8 @@ scripting is built) -> editor, runtime`.
    executable (each one is its own CTest entry). The support library (`tests/support`, namespace
    `conjure::testing`) provides `log_capture`, `expect_assert` / `CONJURE_CHECK_ASSERTS`,
    `memory_guard`, `allocation_scope` / `CONJURE_CHECK_NO_ALLOCATIONS`, `temp_directory`,
-   `CONJURE_REQUIRE_OK` / `CONJURE_CHECK_ERROR`, `CONJURE_CHECK_APPROX` and
+   `CONJURE_REQUIRE_OK` / `CONJURE_CHECK_ERROR`, `CONJURE_REQUIRE_NOT_NULL` (a pointer the case
+   goes on to use), `CONJURE_CHECK_APPROX` and
    `CONJURE_TEST_REQUIRE(precondition::...)`; see `docs/CONVENTIONS.md` section 6. Aim for
    behaviour coverage: construction, happy path, failure path, edge cases, threading where relevant.
 4. Build the Debug preset and run the tests. Fix every warning. Run `python tools/check_style.py

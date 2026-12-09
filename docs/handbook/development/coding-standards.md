@@ -108,6 +108,8 @@ Initialiser lists put the colon on the constructor line and one member per follo
 | Engine code never throws or catches | `result<T>` for runtime failure, `CONJURE_ASSERT` for programmer error | `throw std::runtime_error` |
 | No `using namespace` in headers (allowed in a class's own `.cpp`) | `using namespace conjure::core::jobs;` in `job_system.cpp` | the same line in a header |
 | Members without a default initialiser only when no sensible default exists, with a comment saying why | `std::variant<ValueType, error> mStorage;   // set by every constructor` | an uninitialised `int mCount;` |
+| A record made from several values is built whole, with designated initialisers | `entry added = {.descriptor = std::move(descriptor), .argsSchema = ...};` | `entry added = {};` and then one assignment per member, which GCC 15 at `-O2` reports as `-Wmaybe-uninitialized` |
+| An object's bytes are read while it is alive | copy the bytes, then `std::destroy_at(object)` | `std::destroy_at(object)`, then copy: GCC's lifetime dead-store elimination at `-O2` may drop the object's writes |
 
 > [!TIP]
 > Prefer `core::string_id` over `std::string` for names compared at runtime, and `slot_map` keys over raw
@@ -257,6 +259,25 @@ continuing would dereference an invalid result, `CHECK` otherwise; results throu
 public type gets construction, happy path, failure path (each `error_code` the function can return) and edge
 cases. Follow the conventions in the testing chapter.
 
+A pointer the case goes on to use (a `find()`, an asset's `get()`) goes through
+`CONJURE_REQUIRE_NOT_NULL(expression)` from `conjure/testing/doctest.h`. It evaluates the expression once and
+yields a reference to the object; a null is logged at the caller's line and ends the case as a failed `REQUIRE`
+does. GCC's `-Wnull-dereference` then sees the dereference on the non-null path only, which a
+`REQUIRE(pointer != nullptr)` before the use cannot show it.
+
+```cpp
+// From tests/assets/test_asset_manager_load.cpp
+CHECK(CONJURE_REQUIRE_NOT_NULL(root.value().get<test_asset>()).content == "root");
+```
+
+> [!WARNING]
+> `CONJURE_REQUIRE_NOT_NULL` works inside `CHECK(...)`, because the support header defines
+> `DOCTEST_CONFIG_SUPER_FAST_ASSERTS` and doctest's assertions then have no try/catch. Never use it inside
+> `CHECK_NOTHROW` or `CHECK_THROWS*`: they catch the exception that ends the case and report it as their own result.
+
+Fixed-index writes into a byte vector use `.at()` (`badMagic.at(0) = std::byte{'X'};`), not `[]`, `front()` or
+`back()`.
+
 <a id="10-review-checklist-and-tooling"></a>
 
 ## Review checklist and tooling
@@ -276,6 +297,12 @@ the doctest include, test case names, forbidden calls in tests, `std::thread` / 
 `core/jobs` and snake_case file names. Commit subjects are `module: imperative summary`; every commit builds and
 passes tests on its own. The `dotnet format` line is the C# layout gate of CI: run it for `Conjure.Managed`,
 `Conjure.Bootstrap` and `Conjure.TestScripts` (rules in the `[*.cs]` section of `.editorconfig`).
+
+Warnings are errors on every compiler. A warning in Conjure's own code is fixed in the code. The warning set's few
+deliberate exceptions live in `cmake/ConjureWarnings.cmake`. A pragma, pushed and popped around the lines it covers
+with a comment saying why, is only for a warning that a third-party interface causes, such as stb's macros expanding
+in a Conjure file or Jolt's printf-style trace callback. The Linux GCC 15 Development build (`linux-gcc-dev`,
+`-O2 -Werror`) compiles clean that way.
 
 ## Related
 

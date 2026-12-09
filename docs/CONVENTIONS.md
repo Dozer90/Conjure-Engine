@@ -58,6 +58,13 @@ No Hungarian notation beyond the `m`/`s` prefixes.
 - No `new`/`delete` outside allocators. No `malloc` outside `core::memory`.
 - Prefer `std::span`, `std::string_view`, `std::array`, `std::optional`.
 - All variables initialised at declaration. One declaration per line.
+- A record made from several values is built whole with designated initialisers
+  (`entry added = {.descriptor = ..., .argsSchema = ...};`), not value-initialised and then assigned member by
+  member: GCC 15 at `-O2` reports `-Wmaybe-uninitialized` on the second form
+  (`engine/src/editor/core/command_registry.cpp`).
+- An object's bytes are read while it is alive, never after `std::destroy_at`: GCC's lifetime dead-store
+  elimination at `-O2` may drop the writes of an object that is destroyed before they are read
+  (`default_component_bytes` in `conjure/ecs/component.h`).
 - `enum class` with explicit underlying type for every enumeration, including flag sets. Flag
   enumerations end in `_flags`, have a `NONE = 0` member and get their operators from
   `CONJURE_ENUM_FLAGS(type);` (the macro call takes a semicolon). This is the project-specific
@@ -132,6 +139,14 @@ is its summary.
   `doctest::Approx` or `CONJURE_CHECK_APPROX`. Results use `CONJURE_REQUIRE_OK`, `CONJURE_CHECK_OK`
   and `CONJURE_CHECK_ERROR(expression, errorCode)`. Every fixture is a local in the case body
   (`TEST_CASE_FIXTURE` allowed; fixture inheritance not).
+- A pointer the case goes on to use (a `find()`, an asset's `get()`) goes through
+  `CONJURE_REQUIRE_NOT_NULL(expression)`, which yields a reference to the object. It evaluates the expression
+  once, logs a null at the caller's line and ends the case as `REQUIRE` does, so GCC's `-Wnull-dereference` sees
+  the dereference on the non-null path only; a `REQUIRE(pointer != nullptr)` before the use cannot show it that.
+  `DOCTEST_CONFIG_SUPER_FAST_ASSERTS` lets it work inside `CHECK(...)`, but never use it inside
+  `CHECK_NOTHROW` or `CHECK_THROWS*`: they catch the exception that ends the case.
+- Fixed-index writes into a byte vector use `.at()` (`badMagic.at(0) = std::byte{'X'};`), not `[]`, `front()`
+  or `back()`.
 - Support types (`tests/support/include/conjure/testing/`, namespace `conjure::testing`):
   `log_capture` (fails the case on an ERROR unless `allow_errors()`), `expect_assert` and
   `CONJURE_CHECK_ASSERTS(statement)` for code that must assert, `memory_guard` (live allocations
@@ -171,7 +186,11 @@ is its summary.
   beside the pin; `THIRD_PARTY_NOTICES.md` is generated from those
   (`python tools/third_party_notices.py --build-dir <tree>`; CTest `notices.up_to_date` fails until then).
 - Warnings are errors. The warning set is in `cmake/ConjureWarnings.cmake`. Third-party targets
-  have warnings suppressed via `SYSTEM` includes.
+  have warnings suppressed via `SYSTEM` includes. A warning in Conjure's own code is fixed in the code. The
+  warning set's few deliberate exceptions live in `cmake/ConjureWarnings.cmake`, and a pragma (push and pop
+  around the lines it covers, with a comment saying why) is only for a warning that a third-party interface
+  causes: stb's macros expanding in a Conjure file, or Jolt's printf-style trace callback. The Linux GCC 15
+  Development build (`linux-gcc-dev`, `-O2 -Werror`) compiles clean that way.
 - No globbing for sources. List every file.
 
 ## 8. Git

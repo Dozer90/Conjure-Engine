@@ -105,8 +105,8 @@ A module is a static library `conjure_<name>` (alias `conjure::<name>`) living i
    `TEST_CASE("<type> - <behaviour>")`. Use the `conjure::testing` helpers from
    `conjure/testing/*.h`: `log_capture`, `expect_assert` / `CONJURE_CHECK_ASSERTS`,
    `memory_guard`, `allocation_scope` / `CONJURE_CHECK_NO_ALLOCATIONS`, `temp_directory`,
-   `CONJURE_REQUIRE_OK` / `CONJURE_CHECK_ERROR`, `CONJURE_CHECK_APPROX` (see
-   `docs/CONVENTIONS.md` section 6).
+   `CONJURE_REQUIRE_OK` / `CONJURE_CHECK_ERROR`, `CONJURE_REQUIRE_NOT_NULL` (a pointer the case goes
+   on to use), `CONJURE_CHECK_APPROX` (see `docs/CONVENTIONS.md` section 6).
 
    A module whose systems run in the frame also gets an engine subsystem in
    `engine/src/engine/subsystems/<name>_subsystem.{h,cpp}` (an `engine_subsystem`,
