@@ -230,8 +230,12 @@ The test files:
 - `test_exit_codes.cpp`: bad arguments -> 3 with `conjure_runtime:` plus the usage text or the help hint on
   standard error; a failed startup -> 1; `--log-file` holds the engine's failed step and the runtime's summary.
 
-`tests/integration/test_export_roundtrip.cpp` exports `tests/assets/projects/minimal` and boots the result the
-same way. The runtime has no public headers, so there is no header-mirroring test file.
+`tests/downloaded/test_export_roundtrip.cpp` (label `downloaded`, so `ctest -L downloaded` runs it) exports a staged
+copy of `samples/feature_test` with its downloaded assets, names in `alwaysInclude` the sub-scene that only a script
+loads, checks that both roots were cooked, and boots the result the same way, headless for 60 frames
+(🛠 Handbook: [Downloaded-asset tests](../development/testing-and-benchmarks.md#downloaded-asset-tests)). The CI
+export smoke exports the same sample with the editor and boots it with `--headless --scripting --frames 120`. The
+runtime has no public headers, so there is no header-mirroring test file.
 
 ```
 python tools/build.py --build-dir build/mod_runtime --target conjure_runtime_tests --test -R runtime

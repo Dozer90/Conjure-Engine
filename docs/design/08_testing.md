@@ -57,7 +57,8 @@ tests/support/include/conjure/testing/
                                             memory_guard.h allocation_scope.h temp_directory.h test_assets.h
                                 engine lib: headless_engine.h input_script.h world_builder.h protocol_client.h
                                             golden_image.h; stress_sample.h only where editor_core is built,
-                                            and in the static library only (not test_support_engine_shared)
+                                            and in the static library only (not test_support_engine_shared);
+                                            binding_exclusions.h where the bindings are (both variants)
 tests/support/{src,tests}/      test_main.cpp, tracked_global_new.cpp, one .cpp per header; self-tests (sec. 11)
 tests/assets/                   tiny in-repo fixtures: primitives .gltf, two_materials.glb, malformed.gltf, 8x8 PBR
                                 textures, 16x8 sky.hdr, sprites.png, beep.wav, tone.ogg, scenes/, prefabs/,
@@ -167,6 +168,15 @@ summary, requestCount, entityCount, output }`, which `replay_stress_sample` retu
 `headless_editor_options` (any test's in-process headless editor: no protocol server, a scratch user folder, the
 project trusted for that editor only, the 30 s timeout for an asynchronous reply), `stress_sample_mesh_id`,
 `stage_stress_sample` and `replay_stress_sample`.
+
+`binding_exclusions.h` (where the bindings are built, in both variants: `conjure_shared` holds the bindings too)
+holds the rules of `tests/binding_exclusions.json` (7.2) in one place for the two tests that apply them, the offline
+`bindings.call_counters` case and the scene test (6.1). `read_binding_exclusions(root)` and
+`load_binding_exclusions(path)` return `binding_exclusion_list { exclusions, problems }`: the entries
+(`binding_exclusion { id, function, reason }`) that keep every rule, in document order, and one message per broken
+rule (a `schema` other than 1, no `exclusions` array, a name that is no native entry, a repeat, an empty or
+multi-line reason); an entry that breaks a rule is left out of `exclusions`. `load_binding_exclusions` fails only for
+a file that cannot be read or is not JSON.
 
 ### 2.4 Benchmark types (`conjure::bench`)
 
@@ -643,23 +653,27 @@ scenario, one case per file (so one CTest entry each).
 | `test_determinism.cpp` | (a) same options, two runs of 300 frames of `assets/scenes/determinism.scene.json` (physics + scripting off) -> identical per-frame hash sequences; (b) threads 0, 2, 8 -> identical sequences with physics disabled; (c) physics enabled, same thread count, two runs -> identical. The scene spawns only from EXCLUSIVE / MAIN_THREAD systems and command buffers flushed in grain order, because entity id *values* reserved inside PARALLEL grains are not stable across worker counts (`01_ecs.md` 3.5; R41). |
 | `test_script_lifecycle.cpp` `[scripting]` | `LifecycleProbe` entity, 10 frames, destroy: checks `script.on_create`, `script.update_count==10`, `script.on_destroy`. |
 | `test_hot_reload.cpp` `[scripting]` | rebuild `Conjure.TestScripts` variant B into a temp dir, trigger reload: `[Serialized]` field preserved, removed type -> component disabled with WARN. |
-| `test_export_roundtrip.cpp` | export in-repo `assets/projects/minimal` to `temp_directory` through `engine::export_pipeline`; an `application` built from `--project <dir> --headless --frames 60` returns 0 (R21); component counts equal the editor load. |
 | `test_ai_protocol_e2e.cpp` | `assets/commands/build_grid_sweeper.json` through `editor::headless_runner::run` (R15): a minesweeper-style grid of cell prefab instances, reveal/flag scripts, timer and win/lose state script (docs/design/17_demo_games.md 2.1); saved scene reloads with equal `world_hash`. |
-| `test_stress_sample.cpp` `[slow]` | `samples/stress_test/commands/build_stress_test.json` replayed in process over a staged copy through `testing::replay_stress_sample` (a headless editor with a 30 s timeout for an asynchronous reply): every request succeeds and the editor's scene holds 10,004 entities. The saved scene boots as the project's startup scene (physics on with sleeping off in its `project.json`, the renderer on the null device) and holds, before any frame, 10,000 root DYNAMIC boxes with a 0.5 m box collider and the committed cube mesh at exactly the authored 100 x 100 grid positions (2 m cells), one STATIC ground with half extents (110, 0.5, 110), 10,001 mesh renderers, one main camera and one directional light. Once the cube mesh has loaded, 120 frames: 10,001 bodies with 10,000 active, no box sleeping, every box at y in [0.49, 0.51] and within 0.01 m of its authored x and z; zero ERROR; no timing (7.1). Built where `editor_core` and physics are; labelled `unit;integration;slow` through `tests/integration`'s tag-label side file (as in `tests/editor`), so only the nightly presets run it. |
+| `test_stress_sample.cpp` `[slow]` | `samples/stress_test/commands/build_stress_test.json` replayed in process over a staged copy through `testing::replay_stress_sample` (a headless editor with a 30 s timeout for an asynchronous reply): every request succeeds and the editor's scene holds 10,004 entities. The saved scene boots as the project's startup scene (physics on with sleeping off in its `project.json`, the renderer on the null device) and holds, before any frame, 10,000 root DYNAMIC boxes with a 0.5 m box collider and the committed cube mesh at exactly the authored 100 x 100 grid positions (2 m cells), one STATIC ground with half extents (110, 0.5, 110), 10,001 mesh renderers, one main camera and one directional light. Once the cube mesh has loaded, 120 frames: 10,001 bodies with 10,000 active, no box sleeping, every box at y in [0.49, 0.51] and within 0.01 m of its authored x and z; zero ERROR; no timing (7.1). Built where `editor_core`, physics and the renderer are (it requires the renderer on); labelled `unit;integration;slow` through `tests/integration`'s tag-label side file (as in `tests/editor`), so only the nightly presets run it. |
 
 `tests/downloaded/` (`conjure_downloaded_tests`, label `downloaded`, every case starts with
 `CONJURE_TEST_REQUIRE(precondition::DOWNLOADED_ASSETS)` and carries `[downloaded]` in its name; `ENGINE` +
-`LINK_ENGINE_SHARED`, `TIMEOUT 900`). The `feature_test` scene file is not written yet: it waits for engine fixes and
-authoring that the replay found (7.2). The replay and the import files exist. Both import files build their project
-with `stage_downloaded_asset_project` (7.2) and run it through `headless_engine` with `checkMemory = false`. The
-import files compile where the renderer is built. The replay is guarded only on what its source needs to compile
-(`editor_core`, `scripting` and the sample plugin), so a tree that has those but not the renderer, physics or audio
-builds it and fails it at run time on the components it cannot set.
+`LINK_ENGINE_SHARED`, `TIMEOUT 900`). Both import files build their project with `stage_downloaded_asset_project`
+(7.2), run it through `headless_engine` with `checkMemory = false` and compile where the renderer is built. The three
+`feature_test` files stage the sample with `stage_sample_project` (7.2). The replay compiles where `editor_core`,
+`scripting` and the sample plugin are, and the scene run where `scripting`, the bindings, the sample's `Game.dll`
+target and the sample plugin are: each is guarded only on what its source needs to compile, so a tree that has those
+but not the renderer, physics or audio the sample uses builds it and fails it at run time (the replay on the
+components it cannot set, the scene run on its renderer `REQUIRE`, its component type lists and the script checks).
+The export round trip compiles where `conjure_runtime` is built; it loads the sample with the renderer, physics,
+audio and scripting off, so it needs none of them. The directory adds no tag labels: every case is `unit;downloaded`,
+`[slow]` included, so `ctest -L downloaded --no-tests=error` runs them all.
 
 | File | Scenario |
 |---|---|
-| `test_feature_test_scene.cpp` `[scripting]` | `samples/feature_test`, 600 frames with scripted input (W at frame 10, mouse delta at 20, gamepad A at 30): zero ERROR; every registered component type without `component_flags::INTERNAL` present at least once (D8a); every binding call counter > 0 except entries in `binding_exclusions.json`, each with a reason (D8b); `checks().all_passed()` with failed records printed (D8d); check count >= 120, not counting the informational records a run makes in place of checks it cannot make (`FieldZoo.path_lookups_not_supported` in a cooked project, `PluginProbe.sample_plugin_not_loaded` without the plugin, `FeatureChecklist.call_count` with the detail `no call counters in this build` in Distribution). |
+| `test_feature_test_scene.cpp` `[scripting]` | `samples/feature_test` staged with the downloaded assets, its built `Game.dll` and the sample plugin, in a `headless_engine` with the real CLR, the scripting bindings (`addSubsystems`), the renderer on the null device (`REQUIRE(renderer_enabled())`), physics and the null audio backend, 600 frames with scripted input: W tapped at frame 10 (released a frame later), the cursor at (400, 300) on frame 19 and moved by (32, 16) on frame 20, gamepad 0 connected with A tapped at frame 30. Then: zero ERROR; two type lists, each reported on its own: every registered component type that is neither `component_flags::EDITOR_HIDDEN` (the INTERNAL of D8a) nor `TRANSIENT` (the types the command file authors), and every `TRANSIENT` type that is not `EDITOR_HIDDEN` (the types the runtime adds), carried by an alive entity (D8a); every native entry `binding_exclusions.json` does not list called at least once, and no listed entry called (a called one is reachable: remove its exclusion), with the file read through `testing::binding_exclusions` and each broken rule failing the case (D8b; Distribution keeps no counters, so it prints a `MESSAGE` instead); `checks().all_passed()` with failed records printed (D8d); at least 120 distinct check names, not counting the informational records (`feature_test.complete`, `feature_test.call_counts`, `FieldZoo.path_lookups_not_supported` in a cooked project, `PluginProbe.sample_plugin_not_loaded` without the plugin, `FeatureChecklist.call_count` with the detail `no call counters in this build` in Distribution); `feature_test.complete` reported (the run reached frame 600) and `PluginProbe.sample_plugin_not_loaded` not (the plugin is staged). Its only skip is `DOWNLOADED_ASSETS`: a missing .NET runtime or `Game.dll` fails it. Timeout 300 s. |
 | `test_feature_test_replay.cpp` | `commands/build_feature_test.json` replayed through a headless editor (the null script host, no `Game.dll`, the sample plugin staged, a dotnet that does not exist) over a staged copy of the sample that leaves out the files `commands/generated.json` lists under `compare` and keeps the two scene `.meta` files it lists under `pinned`: every request succeeds; every `compare` file is byte-equal to the committed one (a differing one is written below `test_output/conjure_downloaded_tests/feature_test_replay/` for review); the `pinned` files stay byte-equal and the two scene ids are their pinned ids; any other scene or prefab file, or `.meta` of one, in the replayed project's `assets` folder fails the case; `compare` and `pinned` may not share an entry; the committed and the replayed `feature_test` scene, each loaded into a fresh `headless_engine` (scripting off) and stepped one frame, have equal `world_hash` (the editor's live world reuses entity slots, so only fresh loads compare; D9). |
+| `test_export_roundtrip.cpp` `[slow]` | R21 on the `feature_test` sample (here, not in `tests/integration`, because the sample needs the downloaded assets, D12): a copy staged with its downloaded assets (no `Game.dll`, no sample plugin) exported to a `temp_directory` through `engine::export_pipeline` with the runtime and its licence notices, no native module, no managed code, no shaders, and `alwaysInclude` naming `assets://scenes/sub_scene.scene.json` (only `SceneLoader` names it): the cooked `manifest.json` lists both roots, the startup scene and `sub_scene`, and as many entries as the report counts; the notices equal the build's byte for byte and are named in the report with no warning about them; the exported `conjure_runtime`, run as a process with `--project <dir> --headless --frames 60` (scripting off), exits 0 within 180 s and logs its 60-frame shutdown; the development and the exported project, each loaded headless for one frame (renderer, physics, audio and scripting off), hold as many entities and each registered component type on as many of them (a type a load does not register, such as the script component with scripting off or `plugin_counter` without the plugin, counts only through the unresolved-component carriers). Built where `conjure_runtime` is. |
 | `test_gltf_damaged_helmet.cpp` `[slow]` | Khronos `DamagedHelmet.glb` scanned and imported at startup through the glTF importer: one node, one mesh of one submesh (14556 vertices, 46356 indices), one material (`Material_MR`) whose five texture slots name the file's five textures, each resident at 2048 x 2048 with a full mip chain in the colour space of its use (base colour and emissive sRGB; metallic-roughness, occlusion and normal linear); the five textures exceed one frame's `UPLOAD_BUDGET_BYTES_PER_FRAME`, so the null device takes the seven uploads (mesh, material, five textures) over several frames; five textures are created and the texture writes equal their mip counts. |
 | `test_hdri_import.cpp` `[slow]` | 1k `kloofendal_48d_partly_cloudy_puresky` through the environment importer, whose default settings equal the `environment_bake_options` defaults: the sky (512) and prefiltered (128) cubemaps hold `ENVIRONMENT_MIP_COUNT` mips each, every texel a finite half in [0, 65504] and the sky not black; SH9 coefficients finite with positive irradiance from above; one upload on the null device in one frame (two cube textures, one write per face and mip). No pass names are checked. |
 
@@ -771,8 +785,11 @@ Layout (committed in the scaffold):
 - `scripts/`: `Game.csproj`, a byte copy of the template `managed/Conjure.Templates/Game/Game.csproj` (not a
   `FeatureTest.csproj`), and the `*.cs` files;
 - `assets/`, in-repo, each file with its `.meta`: `models/primitives.gltf` (Cube, Sphere, Capsule, Plane, Wedge,
-  Terrain), `textures/sprites.jxl` and `textures/texcoord_test.jxl`, `audio/beep.ogg` and `audio/ambient.ogg` (no
-  `.png` or `.wav`), and `materials/*.cmat` (`ground`, `helmet_override` and the 25 `sphere_m<m>_r<r>`);
+  Terrain), `models/wedge_collision.gltf` and `models/terrain_collision.gltf` (the positions and indices of that
+  Wedge and Terrain, imported by `conjure.physics.collision_mesh_importer`), `textures/sprites.jxl` and
+  `textures/texcoord_test.jxl`, `audio/beep.ogg` and `audio/ambient.ogg` (no `.png` or `.wav`), and
+  `materials/*.cmat` (`ground`, `helmet_override`, `texcoord_test`, whose base colour is `texcoord_test.jxl`, and the
+  25 `sphere_m<m>_r<r>`);
 - `downloaded_assets.json`: the downloaded assets, Khronos `DamagedHelmet.glb` and Poly Haven's 1k
   `kloofendal_48d_partly_cloudy_puresky.hdr` only, placed under `assets/downloaded/` when staged, with their metas in
   `downloaded_meta/`.
@@ -784,19 +801,23 @@ over the staged sample (6.1, `test_feature_test_replay.cpp`) and writes `assets/
 scene `.meta` files are pinned inputs: committed, staged with the sample, kept byte-equal by the replay and never
 copied from one (a difference means an id changed, an engine finding). `commands/generated.json` lists both sets
 (`compare`, the ten files the replay writes; `pinned`, the two scene `.meta` files) and gives the recipe in its
-`description`: edit the command file, run the replay case (`ctest -R downloaded`), review each replayed file it
-writes below `test_output/conjure_downloaded_tests/feature_test_replay/` and copy the reviewed files over the sample.
-The description also records the id rule for extending the command file: every entity guid is the version-5 uuid of
-namespace `6f1e2d3c-4b5a-5968-8776-a5b4c3d2e1f0` and the name `feature_test/<entity name>` (the one exception, the
-`CoinCrate` instance made under `CoinTemplate`, uses `feature_test/CoinTemplate/CoinCrate`); every prefab uuid is the
-version-5 uuid of the same namespace and `feature_test/prefab/<file name without .prefab.json>`; the two scene ids
-are the version-4 ids of the pinned `.meta` files; every other uuid is the id of a committed or downloaded asset.
+`description`: edit the command file, run the replay case (`ctest -L downloaded --no-tests=error --test-dir
+<build>`), review each replayed file it writes below `test_output/conjure_downloaded_tests/feature_test_replay/` and
+copy the reviewed files over the sample. The description also records the id rule for extending the command file:
+every entity guid is the version-5 uuid of namespace `6f1e2d3c-4b5a-5968-8776-a5b4c3d2e1f0` and the name
+`feature_test/<entity name>` (the one exception, the `CoinCrate` instance made under `CoinTemplate`, uses
+`feature_test/CoinTemplate/CoinCrate`); every prefab uuid is the version-5 uuid of the same namespace and
+`feature_test/prefab/<file name without .prefab.json>`; the two scene ids are the version-4 ids of the pinned `.meta`
+files; every other uuid is the id of a committed or downloaded asset.
 
-Not authored yet, and awaited by the scene test (6.1): `FieldZoo`'s `Link` and `Links` entity fields; collision
-meshes for `ConvexProp` and `Terrain`, whose `convex_collider` and `mesh_collider` name none (a collider without a
-mesh is left out of the body); a material for `TexCoordTest`, whose `mesh_renderer` names only its mesh, so
-`texcoord_test.jxl` is not shown yet; and an `EventBus` row, absent from the table below: no entity or script
-exists for it because the managed API has no custom-events API to exercise (`15_bindings.md` 10).
+The command file authors everything the scene test (6.1) needs: `FieldZoo`'s `Link` and `Links` entity fields name
+`Sun` (`script.attach` takes them as `entityRefs`, a JSON pointer and a guid each); `ConvexProp`'s `convex_collider`
+and `Terrain`'s `mesh_collider` name `wedge_collision.gltf` and `terrain_collision.gltf`; `TexCoordTest`'s
+`mesh_renderer` uses `texcoord_test.cmat`, so `texcoord_test.jxl` is shown; and the `EventBus` entity carries
+`EventSender` and `EventReceiver`. The managed API has no custom-event API, so the sample keeps its own in
+`scripts/EventBus.cs`: a static typed bus `EventBus<TEvent>` that delivers synchronously, in subscription order, to
+the handlers subscribed when `Send` starts, subscribes a handler at most once, and starts empty after a hot reload, so
+a subscriber subscribes again.
 
 The sample is never opened in place: opening a project writes `.meta` sidecars, `.conjure/` and `scripts/obj/` into
 it. Tests and editor sessions stage a copy with `conjure::testing::stage_sample_project`
@@ -818,20 +839,21 @@ exact; component names follow areas A/B/E/G.
 | Cameras | `MainCamera` | name, tag `MainCamera`, transform, camera (perspective 60 deg), audio_listener, post_process (ACES, bloom, fixed exposure, SSAO on) | `CameraOrbit`: Input keyboard/mouse/gamepad, Transform get/set, `Time.DeltaTime`; `CameraToggle`: finds `OrthoCamera2D` by name and enables / disables it (it sits here because a disabled entity's script never updates) |
 | | `OrthoCamera2D` | transform, camera (orthographic, layer mask `UI2D`), disabled | - (toggled by `CameraToggle` on `MainCamera`) |
 | Lights | `Sun`; `PointLight_Shadowed`, `PointLight_Plain`, `SpotLight_Soft`, `SpotLight_Hard`; `Sky` | directional_light (4 cascades, soft PCF); point_light / spot_light with shadow settings; sky_light (HDRI IBL asset ref) | `DayCycle` on `Sun`: native component field get/set |
-| Geometry | `Helmet`; `SphereGrid` + 25 `Sphere_<m>_<r>`; `TexCoordTest`; `DeepChain_0..7` | mesh_renderer (DamagedHelmet) + material override (`helmet_override.cmat`); hierarchy + metal/rough sweep: the in-repo `Sphere` of `primitives.gltf` with the 25 committed `sphere_m<m>_r<r>.cmat` (metallic m/4, roughness r/4; not Khronos `MetalRoughSpheres`); mesh_renderer textured with the in-repo `texcoord_test.jxl` (not `TextureCoordinateTest.glb`); hierarchy depth 8 | `Spinner`; `ChainWiggle`: Parent/Children, local vs world, reparent |
-| Physics | `Ground`; `Stack_0..9`; `BouncySphere`, `Capsule`, `ConvexProp`, `Terrain` | rigid_body static + box_collider + physics_material; dynamic box_collider + mesh_renderer; dynamic sphere / capsule / convex colliders, static mesh_collider | `ForceApplier` on `BouncySphere`: force, impulse, velocity |
-| | `KinematicPlatform`; `Player`; `Raycaster` | rigid_body kinematic + box_collider; character_controller + capsule_collider + mesh_renderer + audio_source; transform | `PlatformMover`: kinematic move; `PlayerController`: input, move, jump, ground raycast, `OnCollisionEnter` plays `beep.ogg`; `RaycastProbe`: raycast, sphere cast, overlap box, layer masks |
+| Geometry | `Helmet`; `SphereGrid` + 25 `Sphere_<m>_<r>`; `TexCoordTest`; `DeepChain_0..7` | mesh_renderer (DamagedHelmet) + material override (`helmet_override.cmat`); hierarchy + metal/rough sweep: the in-repo `Sphere` of `primitives.gltf` with the 25 committed `sphere_m<m>_r<r>.cmat` (metallic m/4, roughness r/4; not Khronos `MetalRoughSpheres`); mesh_renderer with `texcoord_test.cmat`, which shows the in-repo `texcoord_test.jxl` (not `TextureCoordinateTest.glb`); hierarchy depth 8 | `Spinner`; `ChainWiggle`: Parent/Children, local vs world, reparent |
+| Physics | `Ground`; `Stack_0..9`; `BouncySphere`, `Capsule`, `ConvexProp`, `Terrain` | rigid_body static + box_collider + physics_material; dynamic box_collider + mesh_renderer; dynamic sphere / capsule / convex colliders, static mesh_collider (the convex and mesh colliders name `wedge_collision.gltf` and `terrain_collision.gltf`) | `ForceApplier` on `BouncySphere`: force, impulse, velocity; the gravity round trip spans a fixed step (a new gravity written on frame 1, read back and the original written on frame 2, both reads checked on frame 3) |
+| | `KinematicPlatform`; `Player`; `Raycaster` | rigid_body kinematic + box_collider; character_controller + capsule_collider + mesh_renderer + audio_source; transform | `PlatformMover`: kinematic move; `PlayerController`: input, move, jump, ground raycast, `OnCollisionEnter` plays `beep.ogg`; it checks the ground and its ray on frame 150 and walks along +X over frames 155..170, checked on frame 170 (the scene test's gamepad A at frame 30 makes it jump, about 61 frames in the air); `RaycastProbe`: raycast, sphere cast, overlap box, layer masks |
 | | `TriggerVolume`; `LayerA_Body`, `LayerB_Body`, `LayerC_Body` | box_collider (trigger); rigid_body + sphere_collider, layers with A-B filtered | `TriggerLogger`: `OnTriggerEnter/Exit`; `LayerAsserter`: collision events, layer API |
-| Audio | `MusicLoop`; `OneShotEmitter` | audio_source (loop, 3D, group `Music`); audio_source (one-shot) | `AudioParams`: volume, pitch, group gain, pause/resume; `OneShotTrigger`: Play/Stop/IsPlaying, timers |
+| Audio | `MusicLoop`; `OneShotEmitter` | audio_source (loop, 3D, group `Music`); audio_source (one-shot) | `AudioParams`: volume, pitch, group gain, pause/resume (`IsPlaying` stays true while paused: a paused voice still counts as playing); `OneShotTrigger`: Play/Stop/IsPlaying, timers |
 | 2D | `SpriteGridRoot`; `AnimatedSprite` | transform, layer `UI2D`; sprite_renderer showing `sprites.jxl` (a sheet of 4 x 4 frames; there is no sprite_animation component) | `SpriteGridSpawner`: spawns 500 `sprite_cell` prefabs; `SpriteFlipper`: animates the sheet itself by writing the sprite's `UvRect`, and mirrors it |
 | Prefabs | `CoinSpawner`; `NestedPrefabInstance` | transform; prefab_instance (crate nested in coin) | `CoinSpawner`: spawn 50 `coin`, parent, override field, duplicate, destroy after 2 s, `IsValid` |
 | Stress | `ParticleRoot`; `Churner` | transform | `ParticleSpawner`: 1,000 `particle` prefabs, each given the sample's own component `ParticleMotion` + `DodSpanMover`: one `ComponentQuery` over `LocalTransform` and `ParticleMotion` moves all per frame through spans; `Churner`: 300 entities created and 300 destroyed per frame (100 each through create, create-many and spawn) |
 | Module | `PluginUser` | plugin_counter (from `sample_plugin`) | `PluginProbe`: reads the module component through generic `GetComponent` |
-| Scripting | `FieldZoo` | script | `FieldZoo`: every serialised field type (bool, int, float, string, Vector2/3/4, Quaternion, Color, Entity, AssetRef<T>, enum, List<T>) round-trip; the asset entries on its two texture references (`texcoord_test.jxl`, `sprites.jxl`), where a cooked or exported run, which has no path table, records the informational `FieldZoo.path_lookups_not_supported` in place of `FieldZoo.find` and `FieldZoo.path_of` |
-| | `LifecycleProbe`; `ComponentAccessor`; `QueryUser` | script; transform; transform | `LifecycleProbe`: OnCreate/OnEnable/OnStart/OnUpdate/OnFixedUpdate/OnLateUpdate/OnDisable/OnDestroy order; `ComponentApi`: Has/Get/Add/Remove native and script components; `QueryApi`: `ComponentQuery.Begin<Tag>()` to count by tag, plus the finders by name, tag, layer and guid |
+| Scripting | `FieldZoo` | script | `FieldZoo`: every serialised field type (bool, int, float, string, Vector2/3/4, Quaternion, Color, Entity, AssetRef<T>, enum, List<T>) round-trip, `Link` and `Links` naming `Sun`; the asset entries on its two texture references (`texcoord_test.jxl`, `sprites.jxl`), where a cooked or exported run, which has no path table, records the informational `FieldZoo.path_lookups_not_supported` in place of `FieldZoo.find` and `FieldZoo.path_of` |
+| | `LifecycleProbe`; `ComponentAccessor`; `QueryUser` | script; transform; transform | `LifecycleProbe`: OnCreate/OnEnable/OnStart/OnUpdate/OnFixedUpdate/OnLateUpdate/OnDisable/OnDestroy order; `ComponentApi`: Has/Get/Add/Remove native and script components; `QueryApi`: `ComponentQuery.Begin<Tag>()` to count by tag, plus the finders by name, tag, layer and guid; it retags, renames and moves `QueryUser` to the `Gameplay` layer, finds it under each and restores each (`QueryApi.set_layer` for the layer) |
 | | `SceneLoader`; `Logger`; `TimeProbe` | script | `SceneLoader`: additive load/unload of `sub_scene`, async load, `IsLoaded`; `LogProbe`: Trace/Debug/Info/Warn; `TimeProbe`: DeltaTime, FixedDeltaTime, TimeScale, CurrentPhase, `FrameIndex`, `Seconds`, `UnscaledSeconds`, `FixedStepIndex`, the latest frame stats |
 | | `InputProbe`; `RenderingProbe` | script; script | `InputProbe`: every `Input.Inject` entry read back through the next frame's snapshot, cursor mode, clipboard, gamepad name; `RenderingProbe`: MSAA/FXAA round trip, resolved render settings of `MainCamera`'s view and of the scene level |
 | | `DebugDrawer`; `HotReloadProbe`; `ChecklistReporter` | transform; script; script | `DebugDrawProbe`: DrawLine/Box/Sphere/Text; `HotReloadProbe`: `[Serialized]` counter used by `test_hot_reload`; `FeatureChecklist`: reports the informational `feature_test.complete` and `feature_test.call_counts` (every native entry not called so far) on frame 600 |
+| | `EventBus` | transform | `EventSender`: frame 5 sends one `BeaconEvent` through the sample's `EventBus<T>` and checks that it reached one handler (`EventBus.send`); `EventReceiver`: subscribes on every update until an event arrived, and on frame 6 checks that exactly one arrived, from this entity, sent on frame 5 with its text (`EventBus.receive`) |
 | Misc | `DisabledEntity`; `TaggedOnly` | transform + mesh_renderer, disabled; name, tag `Pickup`, layer `Gameplay` | `MustNotRun`: reports failure if ever updated |
 
 Binding call counters: the `bindings` module keeps a `uint32_t` per function id, incremented in the
@@ -840,10 +862,13 @@ native thunk when `!CONJURE_DISTRIBUTION`; `bindings::call_counters()` returns t
 entries a clean run of the sample does not reach, each with a one-line reason that names the test covering it:
 `script_mark_faulted`, reached only by a script that faults three times in a row, which logs an ERROR per fault
 (`tests/scripting/test_script_exceptions.cpp`); and `transform_set_parent`, `asset_state_of` and `asset_type_of`,
-which no managed API calls (`Entity.SetParent` uses `transform_set_parent_ex`, and managed asset state and type are
-read through `asset_ref_get`; ticket #236), covered in `tests/bindings/`. Two offline `bindings.call_counters` cases
-hold the file to its rules on every leg that builds the bindings: schema 1, every name a native entry, none twice,
-and a reason that is neither empty nor more than one line.
+which no managed API calls (`Transform.SetParent` uses `transform_set_parent_ex`, and managed asset state and type
+are read through `asset_ref_get`; ticket #236), covered in `tests/bindings/`. The file's rules (schema 1, every name a
+native entry, none twice, and a reason that is neither empty nor more than one line) live in one place,
+`testing::binding_exclusions` (2.3; its self-test is `tests/support/tests/engine/test_binding_exclusions.cpp`). One
+offline `bindings.call_counters` case applies them to the committed file on every leg that builds the bindings, and
+the scene test (6.1) applies them before its run, failing on each broken rule. The scene test also fails when an
+excluded entry is called: the entry is reachable, so its exclusion is removed.
 
 ### 7.3 CI (`.github/workflows/ci.yml`: push to `main` and pull requests; `fail-fast: false`, 120 min)
 
@@ -857,7 +882,7 @@ removed (commit 2189d97) until a macOS runner exists.
 | Job | Runner | Preset | Notes |
 |---|---|---|---|
 | `windows-msvc-debug` (`build-test`) | Windows | `windows-msvc-debug` | full unit + integration incl. `[scripting]`; the configure must report scripting on |
-| `windows-msvc-dev` (`build-test`) | Windows | `windows-msvc-dev` | Development config; plus the export smoke: `conjure_editor --headless --trust-project --export` of a copy of `tests/assets/projects/minimal` and `conjure_runtime --headless --frames 120` on the result |
+| `windows-msvc-dev` (`build-test`) | Windows | `windows-msvc-dev` | Development config; plus the export smoke: `conjure_editor --headless --trust-project --export` of a copy of `samples/feature_test` given the assets its `downloaded_assets.json` lists (each from `tests/.downloaded`, with the sample's `.meta` beside it; no sample plugin), which publishes its scripts into `managed/Game.dll`, then `conjure_runtime --headless --scripting --frames 120` on the result, which runs that `Game.dll` on the CLR; the step fails on either exit code and reads no log (the editor's export names no `alwaysInclude`, so `sub_scene` is not cooked and its load logs an ERROR that leaves the exit code alone) |
 | `linux-gcc-debug` (`build-test-linux`) | Linux | `linux-gcc-debug` | the configure must report scripting on; compilers, CMake, Ninja, git-lfs and the libraries are on the machine (no apt step) |
 | `linux-clang-sanitize` (`build-test-linux`) | Linux | `linux-clang-sanitize` + `-DCONJURE_WITH_SCRIPTING=OFF` through the leg's `configure-args` (D13) | `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1`, `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`; no suppression files; `VK_DRIVER_FILES` names Mesa's lavapipe alone (the workaround for a leak in that driver) |
 | `style-and-headers` | Windows | - | Set up MSVC, `python tools/check_style.py --tests-mirror-headers`, the Distribution path check tests, `tools/check_exports.py` and its self-test, the tool self-tests, the documentation checks (`check_docs.py`, the documentation tools' self-tests, `regenerate_docs.py --check`, `mkdocs build --strict`), `cmake --build --preset windows-msvc-debug --target conjure_header_check`, then as the last step, run after a failed step too, `dotnet format --verify-no-changes` on `Conjure.Managed`, `Conjure.Bootstrap` and `Conjure.TestScripts` with the SDK the repository's `global.json` selects (blocking; C++ has no formatter step, D17) |
@@ -1107,6 +1132,12 @@ to observe a fixture failing its case.
   sidecar and one without `mesh/0`; the stage leaves out the generated scenes; `replay_stress_sample` runs every
   request, counts the scene's entities and saves the scene, stops at a failed request and reports it in the
   summary rather than as an error, and fails for a command file it cannot read and an editor that does not start.
+- `test_binding_exclusions.cpp` (engine library, only where the bindings are built): an empty list and valid entries
+  keep the rules, in document order with their id and reason; a schema other than 1 (the entries still read) and no
+  `exclusions` array each give their own message; a stale name, a repeat (the first entry kept, and a repeat of an
+  entry left out for its reason still counted) and a missing, empty or multi-line reason each give their own message
+  and leave the entry out; `load_binding_exclusions` reads a file, succeeds with the problems of one that breaks a
+  rule, and fails for a missing file or one that is not JSON.
 - `test_benchmark.cpp` (in `tests/benchmarks/tests/`): `summarise` exact p50/p95/p99 on known samples,
   allocation gate exact, `load_thresholds` missing scenario is unthresholded, `--enforce` fails on
   breach, `write_json` round trip.

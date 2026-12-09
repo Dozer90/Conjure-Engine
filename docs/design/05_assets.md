@@ -898,7 +898,8 @@ reachable from the AI JSON protocol; `import_log.txt` and events for console and
 10. `file_watcher.h`, `hot_reload.h`. Tests: `test_file_watcher`, `test_hot_reload`.
 11. `asset_pack.h`, `pack_asset_source`, `composite_asset_source`. Tests: `test_asset_pack`,
     `test_asset_source` (contract suite over all sources).
-12. `asset_cooker.h`. Tests: `test_asset_cooker`, `test_export_roundtrip`.
+12. `asset_cooker.h`. Tests: `test_asset_cooker`, `test_export_roundtrip` (this module's own, in `tests/assets/`: a
+    cooked pack loads like the editor cache).
 13. `assets.h`, `engine/src/assets/README.md`, CMake registration, CI green on all three platforms
     with ASan/UBSan.
 
@@ -932,7 +933,9 @@ in parallel after step 5 (6-8 independent; 9 needs 6-8; 10 needs 9; 11 needs 3-4
 Integration (`tests/integration/`): `test_assets_renderer_headless.cpp` (wave 3: PNG -> texture
 through the null RHI; glTF -> model/mesh/material/texture sub-assets with external and embedded
 images; texture reload propagates to material version), `test_assets_scene.cpp` (scene load acquires
-handles, unload + `collect()` releases the whole tree), `test_export_roundtrip.cpp`.
+handles, unload + `collect()` releases the whole tree). The engine-level export round trip,
+`tests/downloaded/test_export_roundtrip.cpp` (`08_testing.md` 6.1), exports the staged `samples/feature_test` and
+checks that both roots, the startup scene and the `alwaysInclude` sub-scene, were cooked.
 Benchmarks (`tests/benchmarks/`): `bench_asset_ref_get.cpp` (10k `get()` < 20 us),
 `bench_asset_load.cpp` (1,000 blobs through jobs, < 250 ms main-thread time), `bench_pack_lookup.cpp`.
 

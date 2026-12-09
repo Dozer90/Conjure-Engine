@@ -138,7 +138,8 @@ twin for `LINK_ENGINE_SHARED` executables) on top of the core library and `conju
 renderer, physics, audio and scripting libraries when they are compiled. In a tree with ImGui (an editor build) it
 also takes ImGui's include directories and definitions, never its code, for `soft_raster`. Where the editor core is
 built, the static library (not the `_shared` twin, whose executables have the editor core inside `conjure_shared`)
-also compiles `stress_sample` and links `conjure::editor_core`. Headers are under
+also compiles `stress_sample` and links `conjure::editor_core`. Where the bindings are built, both variants compile
+`binding_exclusions` (`conjure_shared` holds the bindings too). Headers are under
 `tests/support/engine/include/conjure/testing/`, self-tests in `tests/support/tests/engine/`
 (`conjure_support_engine_tests`), and `check_style.py --tests-mirror-headers` pairs the two like a module.
 
@@ -152,6 +153,7 @@ also compiles `stress_sample` and links `conjure::editor_core`. Headers are unde
 | `conjure/testing/stress_sample.h` | the sample's names and counts (`STRESS_SAMPLE_COMMAND_FILE`, `STRESS_SAMPLE_SCENE_FILE`, `STRESS_SAMPLE_GENERATED_SCENES`, `STRESS_SAMPLE_MESH_META_FILE`, `STRESS_SAMPLE_MESH_SUB_ASSET`, `STRESS_SAMPLE_GRID_SIDE`, `STRESS_SAMPLE_BOX_COUNT`, `STRESS_SAMPLE_ENTITY_COUNT`, `STRESS_SAMPLE_BODY_COUNT`), `HEADLESS_EDITOR_REPLY_TIMEOUT_SECONDS` (30 s), `MISSING_DOTNET_EXECUTABLE`, `stress_sample_replay`, `headless_editor_options`, `stress_sample_mesh_id`, `stage_stress_sample`, `replay_stress_sample` | staging `samples/stress_test`, replaying its command file through an in-process headless editor over the copy and then booting the scene the replay saved, as `integration.stress_sample` and `benchmark.engine.full_frame_10k_stress_sample` do; `headless_editor_options` (headless, no protocol server, the engine at `WARN`, a scratch user configuration folder, the 30 s asynchronous-reply timeout, the project trusted for that editor only) serves any test's in-process headless editor; built only where `conjure::editor_core` exists, and only in the static library |
 | `conjure/testing/golden_image.h` | `golden_options`, `golden_result`, `golden_reference_format`, `golden_image::render_headless`, `render_offscreen`, `platform_backend_name`, `compare`, `compare_images`, `make_diff`, `reference_path`, `output_directory` | the golden-image scenarios. `render_headless` renders a scene through a `headless_engine` on the software adapter of the backend `backendName` names (`"d3d12"`, WARP, or `"vulkan"`; `platform_backend_name()` is the platform's) into a `width` x `height` off-screen target, steps `settleFrames` frames at 1/60 s and reads the picture back; it refuses a bad size, any other backend name and, without `projectDirectory`, a scene path that is not absolute before it builds a fixture, and returns `INVALID_STATE` when no camera drew a view. `render_offscreen` is the same behind `CONJURE_TEST_GOLDEN_IMAGES`. References are `reference/<scene>/<backend>.jxl`, lossless JPEG XL tagged sRGB that the renderer module reads and writes (`.png` with `referenceFormat` `PNG`); update mode writes in the reference's format, and `actual.png` and `diff.png` stay PNG. The default limits let up to 0.5 % of the pixels be wholly wrong (a 33x33 block at 640x360), so review the reference images of a PR, which is the guard against a small missing object |
 | `conjure/testing/soft_raster.h` | `soft_raster` (`add_texture`, `clear`, `draw`, `pixels`, `pixel`, `width`, `height`, `pixel_hash`, `to_image`, `write_png`), `raster_texture`, `raster_stats` (`outOfRangeTriangles` among its counters) | rasterising ImGui's `ImDrawData` on the CPU into the same bytes on every compiler and platform (integer pipeline after one rounding to 8 sub-pixel bits, top-left fill rule, the renderer backend's scissor arithmetic), for the [widget kit goldens](#widget-kit-goldens) and the painter's pixel-coverage cases; built only in a tree with ImGui, and the header itself includes no ImGui |
+| `conjure/testing/binding_exclusions.h` | `binding_exclusion` (`id`, `function`, `reason`), `binding_exclusion_list` (`exclusions`, `problems`, `valid()`), `read_binding_exclusions(root)`, `load_binding_exclusions(path)` | the rules of `tests/binding_exclusions.json` in one place for the two tests that apply them, `bindings.call_counters` (offline) and the `feature_test` scene run: `schema` 1, an `exclusions` array, every `function` a native entry named once, every `reason` non-empty and on one line. Each broken rule is one message in `problems` and its entry is left out of `exclusions`; loading fails only for a file that cannot be read or is not JSON. Self-test: `tests/support/tests/engine/test_binding_exclusions.cpp`; built only where `conjure::bindings` exists |
 | `conjure/testing/log_category.h` | `LOG_TESTING` | the library's own messages |
 
 > [!WARNING]
@@ -251,13 +253,19 @@ plus `--allow-tag gpu` on Linux, where no D3D12 WARP adapter exists ([Continuous
 | `test_gltf_damaged_helmet.cpp` | Khronos' DamagedHelmet through the glTF importer and the asset database: one node, one mesh of 14,556 vertices and 46,356 indices, one material and five 2048 x 2048 textures in their colour spaces, uploaded by the renderer on the null device over several frames |
 | `test_hdri_import.cpp` | the 1k `kloofendal_48d_partly_cloudy_puresky` HDRI through the environment importer and its bake: the sky and prefiltered cubemaps at the default sizes and mip counts, finite texels, the SH9 irradiance, and the upload on the null device in one frame |
 | `test_feature_test_replay.cpp` | `samples/feature_test/commands/build_feature_test.json` replayed by an in-process headless editor (no protocol server, the null script host) over a stage of the sample with the downloaded assets and the sample plugin, which leaves out the files the replay writes: every file `commands/generated.json` lists under `compare` must equal the committed one byte for byte, the two scene `.meta` files under `pinned` must stay unchanged and the scenes keep their ids, no other scene or prefab file (or `.meta` of one) may appear in the replayed project's assets folder, the two lists may not share an entry, and the committed and the replayed scene must load into fresh `headless_engine`s with equal world hashes |
+| `test_feature_test_scene.cpp` | the sample staged with the downloaded assets, its built `Game.dll` and the sample plugin, run for 600 frames in a `headless_engine` with the real CLR, the scripting bindings, the renderer on the null device, physics and the null audio backend, with scripted input (W tapped at frame 10, a mouse move of (32, 16) at frame 20, gamepad 0 connected with A tapped at frame 30); see [The feature_test scene run](#the-feature_test-scene-run) |
+| `test_export_roundtrip.cpp` `[slow]` | the sample staged with the downloaded assets (no `Game.dll`, no plugin) exported through `engine::export_pipeline` with the runtime and its licence notices, and `alwaysInclude` naming `assets://scenes/sub_scene.scene.json`, the scene only the `SceneLoader` script names: the cooked `manifest.json` holds both roots, the startup scene and `sub_scene`; the notices travel byte for byte; the exported `conjure_runtime`, spawned with `--project <dir> --headless --frames 60`, exits 0 within 180 s and reports its 60-frame shutdown; and the development and the exported project, each loaded headless for one frame with the renderer, physics, audio and scripting off, hold as many entities with each component type on as many of them |
 
 Each case starts with `CONJURE_TEST_REQUIRE(precondition::DOWNLOADED_ASSETS)` and carries `[downloaded]` in its name,
 so a run without the stamp `tests/.assets_ready` reports it as *Not Run*. With the stamp present but a file missing,
 the case fails instead: `stage_downloaded_asset_project` or `stage_sample_project` returns `NOT_FOUND` naming the file
 ([Staging a sample project](#staging-a-sample-project)). The two import scenarios run through `headless_engine` and
 compile only where `conjure::renderer` exists. The replay compiles where the editor core, scripting and the sample
-plugin are built; a tree without the renderer, physics or audio that the sample uses builds it and fails it.
+plugin are built, and the scene run where scripting, the bindings, the sample's `Game.dll` target and the sample plugin
+are; a tree without the renderer, physics or audio that the sample uses builds them and fails them at run time. The
+export round trip compiles where `conjure_runtime` is built and needs nothing else, since it loads the sample with
+every optional subsystem off. The directory writes no tag-label file, so every case is labelled `unit;downloaded`, the
+`[slow]` export round trip included, and `ctest -L downloaded` runs them all.
 
 The `feature_test` sample's scenes and prefabs are the replay's output, committed as written. To change them, edit
 `build_feature_test.json`, run the replay, review each replayed file it writes below
@@ -265,10 +273,11 @@ The `feature_test` sample's scenes and prefabs are the replay's output, committe
 file is never edited by hand, and a `pinned` file is never copied from a replay, since a difference there means an id
 changed. `generated.json` also records how the command file's ids are made.
 
-The executable is registered with `ENGINE` and `LINK_ENGINE_SHARED`, because the replay's editor loads the staged
-`feature_test` sample's `sample_plugin`, which links `conjure_shared` as well: the process must hold one engine copy. A
-`LINK_ENGINE_SHARED` executable keeps the C runtime's allocation functions, so these cases have no leak gate and set
-`checkMemory = false`. Its timeout is 900 s (`TIMEOUT 900`).
+The executable is registered with `ENGINE` and `LINK_ENGINE_SHARED`, because the replay and the scene run load the
+staged `feature_test` sample's `sample_plugin`, which links `conjure_shared` as well: the process must hold one engine
+copy. A `LINK_ENGINE_SHARED` executable keeps the C runtime's allocation functions, so these cases have no leak gate
+and set `checkMemory = false`. Its timeout is 900 s (`TIMEOUT 900`). The export round trip reads the runtime's paths
+through `tests/integration/integration_engine_support.h`, which the executable compiles as well.
 
 The test presets leave the label out. Fetch the assets once, then run the label through the build tree:
 
@@ -276,6 +285,37 @@ The test presets leave the label out. Fetch the assets once, then run the label 
 python tools/download_test_assets.py
 ctest --test-dir build/<preset> -L downloaded --no-tests=error
 ```
+
+#### The feature_test scene run
+
+`test_feature_test_scene.cpp` is the gate that the sample covers the engine. After its 600 frames it checks:
+
+- no `ERROR` was logged;
+- every registered component type that is neither `EDITOR_HIDDEN` nor `TRANSIENT` (the types the command file
+  authors) is carried by an alive entity, and so is every `TRANSIENT`, non-hidden type (the types the runtime adds);
+  the two lists are reported separately;
+- every native entry is called at least once unless `tests/binding_exclusions.json` lists it, and no listed entry is
+  called: a listed entry that is called is reachable, so its exclusion is removed. The file is read through
+  `testing::binding_exclusions`, and each broken rule fails the case. Distribution keeps no call counters, so there
+  the case prints a message and skips this part;
+- every check the scripts reported passed, at least 120 distinct checks ran (informational records such as
+  `feature_test.complete` and `PluginProbe.sample_plugin_not_loaded` do not count), `feature_test.complete` was
+  reported, so the run reached frame 600, and `PluginProbe.sample_plugin_not_loaded` was not, since the plugin is
+  staged.
+
+The scripts are written for that input and those frames. `PlayerController` jumps on gamepad A at frame 30 and is
+back on the ground for its checks on frame 150 (the ground and a ray down to it) and frame 170 (a walk along +X over
+frames 155 to 170). `ForceApplier` writes a gravity on frame 1, reads it back and restores it on frame 2 and checks
+both reads on frame 3, so the round trip spans a fixed step. `AudioParams` checks that `IsPlaying` stays true while
+its voice is paused. `QueryApi` moves `QueryUser` to the `Gameplay` layer and finds it there. `FieldZoo` reads its
+authored `Link` and `Links` entity fields, which name `Sun`. `EventSender` and `EventReceiver`, on the `EventBus`
+entity, send and receive one event through the sample's own `EventBus<T>`. The command file also gives `ConvexProp`
+and `Terrain` their collision meshes (`models/wedge_collision.gltf`, `models/terrain_collision.gltf`) and
+`TexCoordTest` its material (`materials/texcoord_test.cmat`).
+
+Its only skip is `DOWNLOADED_ASSETS`. In a tree that builds scripting and the sample's `Game.dll`, a missing .NET
+runtime or `Game.dll` fails it: a skip there would pass every leg that allows `[downloaded]` skips. The case has its
+own 300 s timeout. `samples/feature_test/README.md` describes the sample, its scripts and its assets.
 
 <a id="7-writing-a-test"></a>
 
@@ -452,7 +492,7 @@ leak; an unexpected `CONJURE_ASSERT` prints its source location and aborts the p
 | `integration`, `engine`, `bindings`, `editor`, `runtime`, `benchmarks` | the suites (`benchmarks` is the harness self-test, not the scenarios) | run |
 | `dotnet` | cases that start the real CLR (`tests/scripting`, `tests/bindings`, the `[scripting]` integration scenarios, the scripting benchmarks) | run; *Not Run* without the SDK |
 | `benchmark` | one entry per scenario of `conjure_benchmarks` (`benchmark.<module>.<scenario>`, plus the module label) | excluded; nightly `benchmarks-ci-class` |
-| `golden`, `downloaded`, `slow`, `process` | GPU golden images, downloaded fixtures (`conjure_downloaded_tests`, [Downloaded-asset tests](#downloaded-asset-tests)), > 1 s cases, tests that spawn an executable (`tests/runtime`, `test_editor_process`, the export round trip) | excluded; `nightly-test` excludes only `benchmark` and `kit_visual`; CI runs `downloaded|process` in a second step |
+| `golden`, `downloaded`, `slow`, `process` | GPU golden images, downloaded fixtures (`conjure_downloaded_tests`, [Downloaded-asset tests](#downloaded-asset-tests)), > 1 s cases, tests that spawn an executable (`tests/runtime`, `test_editor_process`) | excluded; `nightly-test` excludes only `benchmark` and `kit_visual`; CI runs `downloaded|process` in a second step |
 
 Doctest's discovery gives every case of an executable the same labels. `tests/editor`, `tests/engine` and
 `tests/integration` therefore each write a file of label rules that CTest reads after discovery

@@ -91,8 +91,10 @@ your game brings on its own (📘 API: [Export and diagnostics](../engine/export
 
 > [!TIP]
 > `--headless --frames N` is the whole smoke test of an export: it boots the cooked project on the null window,
-> runs `N` frames and exits 0. The integration suite and the CI export smoke run exactly that. It does not run the
-> game's scripts; for a scripted game `--headless --scripting --frames N` does, on a machine with .NET.
+> runs `N` frames and exits 0. The engine's
+> [downloaded-asset tests](../../handbook/development/testing-and-benchmarks.md#downloaded-asset-tests) run exactly
+> that on an exported sample. It does not run the game's scripts; for a scripted game
+> `--headless --scripting --frames N` does, on a machine with .NET, and the CI export smoke runs the sample that way.
 
 > [!WARNING]
 > The runtime loads `conjure_shared` from its own directory (`$ORIGIN` / `@loader_path`). Copy the executable
