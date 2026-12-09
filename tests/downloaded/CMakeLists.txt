@@ -87,6 +87,25 @@ conjure_add_test_module(downloaded
     TIMEOUT 900
 )
 
+# A case whose name carries the [slow] tag (the export round trip and the two import scenarios) takes longer than a
+# second (CONVENTIONS.md 6): it gets the label slow besides downloaded, as tests/integration's and tests/editor's side
+# files give it, so ctest -L slow lists it with the other slow cases. Keeping downloaded is deliberate: pull-request
+# CI's label step selects -L "downloaded|process", a regular expression, so these cases still run there beside the
+# other downloaded scenarios, and the nightly presets run them as before; the test presets leave out both labels. No
+# CI run gains or loses a case through this label. doctest's discovery already registered every case; this
+# side file runs after the module's label file.
+set(downloadedTagLabelsFile "${CMAKE_CURRENT_BINARY_DIR}/conjure_downloaded_tests_tag_labels.cmake")
+file(WRITE "${downloadedTagLabelsFile}"
+    "if(DEFINED conjure_downloaded_tests_TESTS)\n"
+    "    foreach(entry IN LISTS conjure_downloaded_tests_TESTS)\n"
+    "        if(entry MATCHES \"\\\\[slow\\\\]\")\n"
+    "            set_tests_properties(\"\${entry}\" PROPERTIES LABELS \"unit;downloaded;slow\")\n"
+    "        endif()\n"
+    "    endforeach()\n"
+    "endif()\n"
+)
+set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${downloadedTagLabelsFile}")
+
 # The sample is named from the source tree, never from a variable samples/feature_test sets: a tree configured
 # without the samples (or with an earlier value left in the cache) still names the right folder.
 target_compile_definitions(conjure_downloaded_tests PRIVATE

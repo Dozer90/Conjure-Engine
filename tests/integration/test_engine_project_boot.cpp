@@ -26,9 +26,12 @@
 // scene, runs 60 frames and quits clean with no leaks. Two cases: the headless_engine fixture (its memory check is
 // the leak gate; a frame at a time) and the executables' own path, an application built from the command line
 // `--project <dir> --headless --frames 60` whose run() stops at the frame limit and returns exit_code::OK. The
-// design names samples/feature_test, which wave 5 delivers (09_cross_area_resolutions.md 4 item 15c); until then
-// the in-repo project tests/assets/projects/minimal is the project that boots here, and the expected entity count is
-// read from its startup scene rather than written down twice.
+// design's table names samples/feature_test, but that sample needs the downloaded assets its downloaded_assets.json
+// lists, and this executable runs in the default suite of a fresh clone without network (08_testing.md D12), so it
+// boots the in-repo project tests/assets/projects/minimal (09_cross_area_resolutions.md 4 item 15c). The downloaded
+// suite boots feature_test itself: test_feature_test_scene runs it for 600 frames and test_export_roundtrip runs the
+// exported copy for 60 frames in conjure_runtime. The expected entity count is read from the startup scene rather
+// than written down twice.
 
 using namespace conjure;
 using namespace conjure::testing;
