@@ -1956,4 +1956,58 @@ TEST_SUITE("editor/persist_list") {
         CHECK_FALSE(list.clear());
         CHECK(list.version() == 0);
     }
+
+    TEST_CASE("persist_list - persist_covers follows the pin rules") {
+        // editor UX round 2, item 15: the list's own coverage rule, public for the hierarchy's dot.
+        constexpr std::string_view TRANSFORM = "conjure.scene.local_transform";
+        constexpr std::string_view NAME = "conjure.scene.name";
+        const core::uuid cell = core::uuid(1, 2);
+        const core::uuid other = core::uuid(3, 4);
+        persist_entry field = {};
+        field.entity = cell;
+        field.scope = persist_scope::FIELD;
+        field.component = std::string(TRANSFORM);
+        field.path = "conjure.scene.local_transform.position";
+        field.pointer = "/position";
+        persist_entry component = {};
+        component.entity = cell;
+        component.scope = persist_scope::COMPONENT;
+        component.component = std::string(TRANSFORM);
+        persist_entry entity = {};
+        entity.entity = cell;
+        entity.scope = persist_scope::ENTITY;
+        persist_entry family = entity;
+        family.children = true;
+
+        // FIELD: its pointer and every place below it, nothing beside it, never the whole component or entity.
+        CHECK(persist_covers(field, cell, TRANSFORM, "/position"));
+        CHECK(persist_covers(field, cell, TRANSFORM, "/position/1"));
+        CHECK_FALSE(persist_covers(field, cell, TRANSFORM, "/positions"));
+        CHECK_FALSE(persist_covers(field, cell, TRANSFORM, "/rotation"));
+        CHECK_FALSE(persist_covers(field, cell, TRANSFORM, ""));
+        CHECK_FALSE(persist_covers(field, cell, NAME, "/position"));
+        CHECK_FALSE(persist_covers(field, cell, "", ""));
+        // A narrower FIELD pin does not keep the value around it.
+        persist_entry element = field;
+        element.path = "conjure.scene.local_transform.position.y";
+        element.pointer = "/position/1";
+        CHECK(persist_covers(element, cell, TRANSFORM, "/position/1"));
+        CHECK_FALSE(persist_covers(element, cell, TRANSFORM, "/position"));
+        // COMPONENT: every place of its component, the whole one too; never another component or the entity.
+        CHECK(persist_covers(component, cell, TRANSFORM, "/rotation"));
+        CHECK(persist_covers(component, cell, TRANSFORM, ""));
+        CHECK_FALSE(persist_covers(component, cell, NAME, ""));
+        CHECK_FALSE(persist_covers(component, cell, "", ""));
+        // ENTITY, with children or not: every place of its entity, the entity as a whole too.
+        for (const persist_entry &whole : {entity, family}) {
+            CHECK(persist_covers(whole, cell, TRANSFORM, "/scale"));
+            CHECK(persist_covers(whole, cell, NAME, ""));
+            CHECK(persist_covers(whole, cell, "", ""));
+        }
+        // Another entity is never covered here, a children pin's subtree included (the caller walks the tree).
+        for (const persist_entry &pin : {field, component, entity, family}) {
+            CHECK_FALSE(persist_covers(pin, other, TRANSFORM, "/position"));
+            CHECK_FALSE(persist_covers(pin, other, "", ""));
+        }
+    }
 }

@@ -24,8 +24,10 @@
 // refreshed for the visible rows only (refresh_labels), so no frame's work grows with the rows outside the view (04b
 // 3.16.10: the hierarchy under 0.15 ms at any entity count). During play the rows also carry the play-mode markers
 // (D16, 3.13): PINNED for an entity a pin names (with how many FIELD and COMPONENT pins, and whether an ENTITY pin
-// keeps it whole), TOUCHED for one an editor command changed; the rows are rebuilt when
-// play_controller::marker_version() moves, and the hierarchy never diffs the scene for them.
+// keeps it whole), TOUCHED for one an editor command changed, and UNPINNED_CHANGE for a touched one with a logged
+// change no pin keeps (persist_covers; an ancestor's children pin keeps its whole subtree). The rows are rebuilt when
+// play_controller::marker_version() or the edit log's places_version() moves, never for a repeat of a place already
+// logged, and the hierarchy never diffs the scene for them: a change the game made without a command marks nothing.
 
 namespace conjure::editor {
     class play_controller;
@@ -43,7 +45,8 @@ namespace conjure::editor::ui {
         PINNED = 1 << 5,                // a pin of the play session names the entity (D16)
         TOUCHED = 1 << 6,               // an editor command changed the entity during the play session
         PINNED_WHOLE = 1 << 7,          // an ENTITY pin names the entity: it is kept whole
-        PINNED_WITH_CHILDREN = 1 << 8   // an ENTITY pin keeps its children too
+        PINNED_WITH_CHILDREN = 1 << 8,  // an ENTITY pin keeps its children too
+        UNPINNED_CHANGE = 1 << 9        // TOUCHED, and some logged change of the entity is kept by no pin (the dot)
     };
     CONJURE_ENUM_FLAGS(hierarchy_row_flags);
 
@@ -73,6 +76,7 @@ namespace conjure::editor::ui {
             std::string mFilter = "";
             u64 mStructureVersion = 0;
             u64 mMarkerVersion = 0;                         // play_controller::marker_version() of the last rebuild
+            u64 mPlacesVersion = 0;                         // play_edit_log::places_version() of the last rebuild
             u32 mRebuilds = 0;
             bool mDirty = true;
 
@@ -86,10 +90,13 @@ namespace conjure::editor::ui {
         public:
             /// <summary>
             /// Rebuilds when the scene's structure version, the expansion set, the filter or, with 'play', its
-            /// marker_version() changed since the last call. With 'play' the rows of a play session carry PINNED,
-            /// PINNED_WHOLE, PINNED_WITH_CHILDREN, the pin count and TOUCHED; without it they never do. The selection
-            /// is read for SELECTED; a selection change alone needs no rebuild (refresh_labels). Returns true when a
-            /// rebuild happened.
+            /// marker_version() or its edit log's places_version() changed since the last call. With 'play' the rows
+            /// of a play session carry PINNED, PINNED_WHOLE, PINNED_WITH_CHILDREN, the pin count, TOUCHED and
+            /// UNPINNED_CHANGE; without it they never do. UNPINNED_CHANGE marks a TOUCHED row when some place the edit
+            /// log holds for its entity is kept by none of its pins (persist_covers) and by no ENTITY pin with
+            /// children on an ancestor, or when the log holds no place for it (forgotten past MAX_PLACES) and no ENTITY
+            /// pin keeps it. The selection is read for SELECTED; a selection change alone needs no rebuild
+            /// (refresh_labels). Returns true when a rebuild happened.
             /// </summary>
             bool refresh_if_dirty(
               const scene::scene &target,

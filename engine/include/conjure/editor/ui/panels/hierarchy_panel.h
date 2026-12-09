@@ -24,12 +24,14 @@
 // counting the scene's entities and the selection.
 //
 // - The rows: each entity's type icon (a prefab instance, a camera, a script, a group of children; none for an entity
-//   of no particular type, whose name keeps the column), its name (an unnamed one's short guid), its child count, and
-//   in play the pins that name it (a pin and "entity" for an entity pinned whole, "2 pinned" for its values or
-//   components) and the change dot of an entity an editor command changed, each explained in a tooltip that says what
-//   is kept when play stops (the whole entity, with its children or not, or the values and components the pins name)
-//   or that Stop puts an unpinned edit back. A disabled entity's row is dimmed, name and icon alike; a selected row
-//   has the selected look.
+//   of no particular type, whose name keeps the column), its name (an unnamed one's short guid) and its child count.
+//   In play (editor UX round 2, item 15) every row keeps two marker columns at its right edge, filled or not, so they
+//   line up down the tree: the dot's at the edge and the pin's just left of it, the child count left of both. No text
+//   names a pin: the pin icon shows when a pin names the entity, the dot while an editor command's change of the
+//   entity is kept by no pin (hierarchy_row_flags::UNPINNED_CHANGE; a change the running game made marks nothing).
+//   Resting on the columns explains them: "Pinned: kept when play stops", "Changed in play, not pinned" (both when
+//   both show), or "Changed in play, every change pinned". A disabled entity's row is dimmed, name and icon alike; a
+//   selected row has the selected look.
 // - Selection: a click selects, Ctrl+click toggles, Shift+click (and Shift with a key) selects the range from the last
 //   clicked row, a click below the rows or on the scene's row clears it; the arrows, Home, End and the page keys move
 //   it, never onto the scene's row (Home and Up stop at the first root); a double click or Enter frames the entity

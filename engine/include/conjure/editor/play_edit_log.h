@@ -75,6 +75,7 @@ namespace conjure::editor {
         private:
             std::vector<play_edit> mEdits = {};
             u64 mNextOrder = 1;
+            u64 mPlacesVersion = 0;
 
         public:
             play_edit_log();
@@ -89,11 +90,14 @@ namespace conjure::editor {
             /// <summary>
             /// Records what a command that just ran changed, read from its inverse (which names the places it puts
             /// back) and its result: component.set and set_many their values, component.add and remove a whole
-            /// component, entity.rename, set_enabled, set_parent and set_transform the name, the disabled tag, the
-            /// parent link and the transform, editor.batch each child; any other command the entities its inverse and
-            /// result name, as wholes (a created or duplicated entity, a destroyed or restored subtree, a reverted
-            /// prefab). Each place keeps its latest edit and what the command left, read now from the scene: the
-            /// component, every editable component of an entity changed as a whole, or that the entity is gone.
+            /// component, entity.rename, set_enabled and set_parent the name, the disabled tag and the parent link,
+            /// entity.set_transform each member of the local transform it changed (/position, /rotation, /scale: the
+            /// inverse's previous transform against the result's 'local'; the whole transform when no member changed
+            /// or the result has no 'local' object, as for a step of a batch), editor.batch each child; any other
+            /// command the entities its inverse and result name, as wholes (a created or duplicated entity, a
+            /// destroyed or restored subtree, a reverted prefab). Each place keeps its latest edit and what the command
+            /// left, read now from the scene: the component, every editable component of an entity changed as a whole,
+            /// or that the entity is gone.
             /// </summary>
             void note(
               editor_context &context,
@@ -103,12 +107,21 @@ namespace conjure::editor {
             );
 
             /// <summary>
-            /// Forgets every edit.
+            /// Forgets every edit. places_version() keeps counting: it moves once when a place was forgotten.
             /// </summary>
             void clear() noexcept;
 
             [[nodiscard]] std::span<const play_edit> edits() const noexcept {
                 return mEdits;
+            }
+
+            /// <summary>
+            /// Moves when the log gains a place it did not hold (a later edit of a place it holds does not move it) and
+            /// when clear() forgets any place. It never goes back for the log's lifetime, so a UI cache (the
+            /// hierarchy's unpinned-change dot) never sees one number in two play sessions.
+            /// </summary>
+            [[nodiscard]] u64 places_version() const noexcept {
+                return mPlacesVersion;
             }
 
             /// <summary>
@@ -124,7 +137,10 @@ namespace conjure::editor {
             [[nodiscard]] edit_origin changed_by(editor_context &context, const persist_entry &entry) const;
 
         private:
-            void keep(play_edit edit);
+            /// <summary>
+            /// Keeps the edit as its place's latest; true when the log did not hold the place (places_version moved).
+            /// </summary>
+            bool keep(play_edit edit);
             [[nodiscard]] const play_edit *latest(
               const core::uuid &entity,
               std::string_view component,

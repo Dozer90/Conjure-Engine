@@ -11,8 +11,10 @@
 #include "conjure/editor/ui/hierarchy_cache.h"
 
 #include <array>
+#include <cmath>
 #include <optional>
 #include <string>
+#include <string_view>
 
 // hierarchy_cache.h (docs/design/04_editor.md D11, 2.5; docs/design/04b_editor_widget_kit.md 3.16.10): the flat
 // pre-order rows with their parent rows, child counts, flags and play-mode markers, refreshed for the visible rows
@@ -25,6 +27,33 @@ using namespace conjure::editor::ui;
 namespace {
     ecs::entity entity_of(editor_test::headless_editor &editor, const std::string &guid) {
         return editor.scene().find_guid(*core::uuid::parse(guid));
+    }
+
+    /// <summary>
+    /// The flags of the entity's row; FAILs when no row shows it.
+    /// </summary>
+    [[nodiscard]] hierarchy_row_flags flags_in(
+      editor_test::headless_editor &editor,
+      const hierarchy_cache &cache,
+      const std::string &guid
+    ) {
+        const std::optional<usize> index = cache.find_row(entity_of(editor, guid));
+        REQUIRE(index.has_value());
+        return cache.rows()[*index].flags;
+    }
+
+    /// <summary>
+    /// entity.set_transform of one member of an entity's local transform, as an agent or the Inspector sends it.
+    /// </summary>
+    void move(editor_test::headless_editor &editor, const std::string &guid, std::string_view member, f32 value) {
+        core::json::document args = core::json::object({{"entity", guid}});
+        if (member == "rotation") {
+            const f32 half = value * 0.5f;
+            args.set(member, core::json::array({0.0f, std::sin(half), 0.0f, std::cos(half)}));
+        } else {
+            args.set(member, core::json::array({value, value, value}));
+        }
+        (void) editor.ok("entity.set_transform", std::move(args));
     }
 }
 
@@ -279,6 +308,139 @@ TEST_SUITE("editor/ui/hierarchy_cache") {
         CHECK_FALSE(marked(pinned, hierarchy_row_flags::PINNED));
         CHECK_FALSE(marked(touched, hierarchy_row_flags::TOUCHED));
         static_assert(sizeof(hierarchy_row) <= 32);
+    }
+
+    TEST_CASE("hierarchy_cache - UNPINNED_CHANGE: set for an unpinned edit, cleared when a FIELD, COMPONENT or ENTITY "
+      "pin covers it, kept when part is pinned, covered by an ancestor's children pin") {
+        // editor UX round 2, item 15: the dot shows only while a logged change of the entity is kept by no pin.
+        editor_test::headless_editor editor = {};
+        const std::string field = editor.create_entity("Field");
+        const std::string part = editor.create_entity("Part");
+        const std::string component = editor.create_entity("Component");
+        const std::string whole = editor.create_entity("Whole");
+        const std::string family = editor.create_entity("Family");
+        const std::string kid = editor.create_entity("Kid", family);
+        const std::string grandkid = editor.create_entity("Grandkid", kid);
+        const std::string renamed = editor.create_entity("Renamed");
+        const play_controller &play = editor.context().play();
+        hierarchy_cache cache = {};
+        selection_set selection = {};
+        cache.reveal(editor.scene(), entity_of(editor, grandkid));
+        const auto unpinned = [&](const std::string &guid) {
+            (void) cache.refresh_if_dirty(editor.scene(), selection, &play);
+            const hierarchy_row_flags flags = flags_in(editor, cache, guid);
+            // The dot is a touched row's.
+            if (has_flag(flags, hierarchy_row_flags::UNPINNED_CHANGE)) {
+                CHECK(has_flag(flags, hierarchy_row_flags::TOUCHED));
+            }
+            return has_flag(flags, hierarchy_row_flags::UNPINNED_CHANGE);
+        };
+        (void) editor.ok("play.start");
+        for (const std::string &guid : {field, part, component, whole, kid, grandkid}) {
+            move(editor, guid, "position", 2.0f);
+        }
+        (void) editor.ok("entity.rename", core::json::object({{"entity", renamed}, {"name", "Other"}}));
+        for (const std::string &guid : {field, part, component, whole, family, kid, grandkid, renamed}) {
+            CAPTURE(guid);
+            CHECK(unpinned(guid) == (guid != family));
+        }
+
+        // FIELD: the pin of the member moved keeps it; a pin of another member does not.
+        (void) editor.ok("play.persist", core::json::object({{"entity", field}, {"path", "transform.scale"}}));
+        CHECK(unpinned(field));
+        (void) editor.ok("play.persist", core::json::object({{"entity", field}, {"path", "transform.position"}}));
+        CHECK_FALSE(unpinned(field));
+        // A FIELD pin below the place moved (one element of the position) does not keep all of it.
+        (void) editor.ok("play.persist", core::json::object({{"entity", part}, {"path", "transform.position.x"}}));
+        CHECK(unpinned(part));
+        // Kept when part is pinned: a second change outside the pin keeps the dot.
+        (void) editor.ok("play.persist", core::json::object({{"entity", part}, {"path", "transform.position"}}));
+        CHECK_FALSE(unpinned(part));
+        move(editor, part, "scale", 3.0f);
+        CHECK(unpinned(part));
+        // COMPONENT: every place of the component, the whole one too.
+        (void) editor.ok("play.persist", core::json::object({{"entity", component}, {"component", "transform"}}));
+        CHECK_FALSE(unpinned(component));
+        // A rename's place is the name component: a transform pin does not keep it, an ENTITY pin does.
+        (void) editor.ok("play.persist", core::json::object({{"entity", renamed}, {"component", "transform"}}));
+        CHECK(unpinned(renamed));
+        (void) editor.ok("play.persist", core::json::object({{"entity", renamed}}));
+        CHECK_FALSE(unpinned(renamed));
+        // ENTITY: every place.
+        (void) editor.ok("play.persist", core::json::object({{"entity", whole}}));
+        CHECK_FALSE(unpinned(whole));
+        // An ancestor's children pin keeps its whole subtree, at any depth; one without children keeps only itself.
+        (void) editor.ok("play.persist", core::json::object({{"entity", family}}));
+        CHECK(unpinned(kid));
+        CHECK(unpinned(grandkid));
+        (void) editor.ok("play.persist", core::json::object({{"entity", family}, {"children", true}}));
+        CHECK_FALSE(unpinned(kid));
+        CHECK_FALSE(unpinned(grandkid));
+        CHECK(has_flag(flags_in(editor, cache, kid), hierarchy_row_flags::TOUCHED));
+        CHECK_FALSE(has_flag(flags_in(editor, cache, kid), hierarchy_row_flags::PINNED));
+        // Unpinned again: the dot comes back.
+        (void) editor.ok("play.unpersist", core::json::object({{"entity", field}, {"path", "transform.position"}}));
+        CHECK(unpinned(field));
+
+        // Without the play controller, and after the stop, no row carries it.
+        CHECK(cache.refresh_if_dirty(editor.scene(), selection));
+        CHECK_FALSE(has_flag(flags_in(editor, cache, part), hierarchy_row_flags::UNPINNED_CHANGE));
+        (void) editor.ok("play.stop");
+        for (const std::string &guid : {field, part, renamed}) {
+            CHECK_FALSE(unpinned(guid));
+        }
+    }
+
+    TEST_CASE("hierarchy_cache - a new unpinned place on an already-touched entity brings the dot back, and a "
+      "repeated edit of the same place does not rebuild") {
+        // editor UX round 2, item 15: the cache rebuilds when the log gains a place, not on every frame of a drag.
+        editor_test::headless_editor editor = {};
+        const std::string cell = editor.create_entity("Cell");
+        const play_controller &play = editor.context().play();
+        hierarchy_cache cache = {};
+        selection_set selection = {};
+        (void) editor.ok("play.start");
+        (void) editor.ok("play.persist", core::json::object({{"entity", cell}, {"path", "transform.position"}}));
+        move(editor, cell, "position", 1.0f);
+        CHECK(cache.refresh_if_dirty(editor.scene(), selection, &play));
+        CHECK(has_flag(flags_in(editor, cache, cell), hierarchy_row_flags::TOUCHED));
+        CHECK_FALSE(has_flag(flags_in(editor, cache, cell), hierarchy_row_flags::UNPINNED_CHANGE));
+        // A drag sends the same place every frame: no rebuild.
+        const u32 rebuilds = cache.rebuild_count();
+        for (int frame = 0; frame < 5; ++frame) {
+            move(editor, cell, "position", 2.0f + static_cast<f32>(frame));
+            CHECK_FALSE(cache.refresh_if_dirty(editor.scene(), selection, &play));
+        }
+        // The gizmo's translate drag sends component.set_many of transform.position: the same place, no rebuild.
+        for (int frame = 0; frame < 3; ++frame) {
+            const core::json::document sets = core::json::array({core::json::object({
+              {"entity", cell},
+              {"path", "transform.position"},
+              {"value", core::json::array({7.0f + static_cast<f32>(frame), 0.0f, 0.0f})},
+            })});
+            (void) editor.ok("component.set_many", core::json::object({{"sets", sets}}));
+            CHECK_FALSE(cache.refresh_if_dirty(editor.scene(), selection, &play));
+        }
+        CHECK(cache.rebuild_count() == rebuilds);
+        // The entity is touched already (marker_version stays): a new place alone brings the dot back.
+        const u64 markers = play.marker_version();
+        move(editor, cell, "rotation", 0.5f);
+        CHECK(play.marker_version() == markers);
+        CHECK(cache.refresh_if_dirty(editor.scene(), selection, &play));
+        CHECK(has_flag(flags_in(editor, cache, cell), hierarchy_row_flags::UNPINNED_CHANGE));
+        move(editor, cell, "rotation", 0.75f);
+        CHECK_FALSE(cache.refresh_if_dirty(editor.scene(), selection, &play));
+
+        // The next session's first place is never taken for the last session's state.
+        (void) editor.ok("play.stop");
+        (void) cache.refresh_if_dirty(editor.scene(), selection, &play);
+        (void) editor.ok("play.start");
+        (void) cache.refresh_if_dirty(editor.scene(), selection, &play);
+        CHECK_FALSE(has_flag(flags_in(editor, cache, cell), hierarchy_row_flags::TOUCHED));
+        move(editor, cell, "scale", 2.0f);
+        CHECK(cache.refresh_if_dirty(editor.scene(), selection, &play));
+        CHECK(has_flag(flags_in(editor, cache, cell), hierarchy_row_flags::UNPINNED_CHANGE));
+        (void) editor.ok("play.stop");
     }
 
     TEST_CASE("hierarchy_cache - each row names its parent's row and counts its entity's children, shown or not") {

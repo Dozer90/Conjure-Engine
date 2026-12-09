@@ -70,6 +70,21 @@ namespace conjure::editor {
     [[nodiscard]] CONJURE_API core::json::document to_json(const persist_entry &entry);
 
     /// <summary>
+    /// True when the pin keeps a place of its own entity, by the list's rules: 'component' is the registered name
+    /// ("" = the entity as a whole) and 'pointer' the place inside it ("" = all of it). An ENTITY pin keeps every place
+    /// of its entity; a COMPONENT pin every place of its component; a FIELD pin the places within its pointer, so a
+    /// whole component is kept only by a COMPONENT or an ENTITY pin and the entity as a whole only by an ENTITY pin. A
+    /// place of another entity is false: what a children pin keeps below its entity depends on the tree, which the
+    /// caller walks.
+    /// </summary>
+    [[nodiscard]] CONJURE_API bool persist_covers(
+      const persist_entry &entry,
+      const core::uuid &entity,
+      std::string_view component,
+      std::string_view pointer
+    ) noexcept;
+
+    /// <summary>
     /// What play.persist asks for: no component and no path is ENTITY, a component without a path COMPONENT, a path
     /// FIELD (the component then is the path's first segment; one given as well must name the same type).
     /// </summary>

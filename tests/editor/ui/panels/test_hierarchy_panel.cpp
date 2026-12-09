@@ -36,8 +36,8 @@
 
 // hierarchy_panel.h: the scene tree drawn with the widget kit (04b 3.16.3, 3.16.11 phase 3) from hierarchy_cache
 // against the null rhi: the scene's heading row and the entities' rows, selection by the pointer and the keyboard,
-// reparenting by drag and drop, the context menu, inline rename, the filter, the play-mode badges, the footer, the
-// budget of 3.16.10 and the enforcement sweep (zero canary vertices, zero stock items).
+// reparenting by drag and drop, the context menu, inline rename, the filter, the play-mode pins and dots, the footer,
+// the budget of 3.16.10 and the enforcement sweep (zero canary vertices, zero stock items).
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -172,6 +172,47 @@ namespace {
 
     [[nodiscard]] theme_colour token(kit::colour_token which) {
         return kit::current()->tokens().colour(which);
+    }
+
+    /// <summary>
+    /// Where the vertices of the tree's draw list in exactly this colour inside 'area' lie; nullopt when none do.
+    /// </summary>
+    [[nodiscard]] std::optional<kit::rect> drawn_in(const theme_colour &colour, const kit::rect &area) {
+        const ImU32 wanted = packed(colour);
+        std::optional<kit::rect> found = std::nullopt;
+        for (const ImDrawVert &vertex : tree_window()->DrawList->VtxBuffer) {
+            const bool inside = vertex.pos.x >= area.min.x && vertex.pos.x <= area.max.x &&
+              vertex.pos.y >= area.min.y && vertex.pos.y <= area.max.y;
+            if (vertex.col != wanted || !inside) {
+                continue;
+            }
+            const math::vec2 at(vertex.pos.x, vertex.pos.y);
+            if (!found.has_value()) {
+                found = kit::rect{at, at};
+                continue;
+            }
+            found->min = math::vec2(std::min(found->min.x, at.x), std::min(found->min.y, at.y));
+            found->max = math::vec2(std::max(found->max.x, at.x), std::max(found->max.y, at.y));
+        }
+        return found;
+    }
+
+    /// <summary>
+    /// The pin's and the dot's columns of a row in play (kit::tree_row::markers): the same on every row, whatever it
+    /// shows, so a row with neither part tells where they go.
+    /// </summary>
+    [[nodiscard]] kit::tree_row_parts marker_columns(const kit::rect &bounds) {
+        kit::tree_row probe = {};
+        probe.markers = true;
+        return kit::arrange_tree_row(probe, bounds, kit::current()->metrics(), kit::current()->tokens());
+    }
+
+    /// <summary>
+    /// True when what is drawn in 'colour' inside 'row' lies inside 'column' (one pixel of anti-aliasing either side).
+    /// </summary>
+    [[nodiscard]] bool drawn_inside(const theme_colour &colour, const kit::rect &row, const kit::rect &column) {
+        const std::optional<kit::rect> drawn = drawn_in(colour, row);
+        return drawn.has_value() && drawn->min.x >= column.min.x - 1.0f && drawn->max.x <= column.max.x + 1.0f;
     }
 
     /// <summary>
@@ -737,17 +778,22 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         (void) editor.ok("play.start");
         (void) editor.ok("play.persist", core::json::object({{"entity", pinned}}));
         draw(editor, panel, scope);
-        // Pinned whole: a pin and "entity" in the persist tone after its name.
-        CHECK(record().text_of(row_of("Pinned")) == "Pinned entity");
+        // editor UX round 2, item 15: pinned whole shows the pin alone, in the persist tone in the pin's column; no
+        // "entity" text follows the name.
+        CHECK(record().text_of(row_of("Pinned")) == "Pinned");
         CHECK(vertices_in(token(kit::colour_token::PERSIST), row_of("Pinned").bounds) > 0);
+        const kit::rect pinnedRow = row_of("Pinned").bounds;
+        CHECK(drawn_inside(token(kit::colour_token::PERSIST), pinnedRow, marker_columns(pinnedRow).pin));
         CHECK(vertices_in(token(kit::colour_token::PLAY), row_of("Touched").bounds) == 0);
         (void) editor.ok(
           "entity.set_transform",
           core::json::object({{"entity", touched}, {"position", core::json::array({1.0f, 0.0f, 0.0f})}})
         );
         draw(editor, panel, scope);
-        // Changed by an edit: the change dot in play.
+        // Changed by an edit no pin keeps: the change dot in play, in its column.
         CHECK(vertices_in(token(kit::colour_token::PLAY), row_of("Touched").bounds) > 0);
+        const kit::rect touchedRow = row_of("Touched").bounds;
+        CHECK(drawn_inside(token(kit::colour_token::PLAY), touchedRow, marker_columns(touchedRow).dot));
         (void) editor.ok("play.stop");
         draw(editor, panel, scope);
         CHECK(record().text_of(row_of("Pinned")) == "Pinned");
@@ -1171,7 +1217,7 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         CHECK(selection.empty());
     }
 
-    TEST_CASE("hierarchy_panel - type icons, an unnamed entity's short guid, counts, pin badges and their hints") {
+    TEST_CASE("hierarchy_panel - type icons, an unnamed entity's short guid, counts, pins and their hints") {
         editor_test::headless_editor editor = {};
         const std::string parent = editor.create_entity("Parent");
         (void) editor.create_entity("One", parent);
@@ -1198,14 +1244,14 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         (void) editor.ok("play.persist", core::json::object({{"entity", values}, {"path", "transform.scale"}}));
         (void) editor.ok("play.persist", core::json::object({{"entity", family}, {"children", true}}));
         frames(editor, panel, scope, 2);
-        CHECK(record().text_of(row_of("Values")) == "Values 2 pinned");
-        CHECK(record().text_of(row_of("Family")) == "Family entity + children 1");
-        // Resting on the badge explains it, after ImGui's tooltip delay; on the name, nothing.
-        constexpr std::string_view valuesHint =
-          "2 pinned: the values and components those pins name are kept when play stops; the rest of the entity goes "
-          "back as it was.";
+        // editor UX round 2, item 15: no pin text after the name, the child count kept ("Family 1").
+        CHECK(record().text_of(row_of("Values")) == "Values");
+        CHECK(record().text_of(row_of("Family")) == "Family 1");
+        // editor UX round 2, item 15: resting on the pin's column explains it, after ImGui's tooltip delay; on the
+        // name, nothing.
+        constexpr std::string_view valuesHint = "Pinned: kept when play stops";
         const kit::rect valuesRow = row_of("Values").bounds;
-        scope.set_mouse(math::vec2(valuesRow.max.x - 30.0f, valuesRow.centre().y), false);
+        scope.set_mouse(marker_columns(valuesRow).pin.centre(), false);
         frames(editor, panel, scope, 40);
         CHECK(label_shown(valuesHint));
         scope.set_mouse(math::vec2(valuesRow.min.x + 60.0f, valuesRow.centre().y), false);
@@ -1359,7 +1405,7 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         }
     }
 
-    TEST_CASE("hierarchy_panel - a pin's hint says what is kept: the whole entity, with its children, or the pinned") {
+    TEST_CASE("hierarchy_panel - the markers' hint says what the pin and the dot mean") {
         editor_test::headless_editor editor = {};
         const std::string whole = editor.create_entity("Whole");
         const std::string family = editor.create_entity("Family");
@@ -1367,6 +1413,7 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         const std::string one = editor.create_entity("One");
         const std::string two = editor.create_entity("Two");
         const std::string touched = editor.create_entity("Touched");
+        const std::string partly = editor.create_entity("Partly");
         hierarchy_panel panel = {};
         imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
         editor_test::ui_kit uiKit;
@@ -1385,36 +1432,175 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
           "component.set",
           core::json::object({{"entity", touched}, {"path", "transform.position"}, {"value", moved}})
         );
+        // Partly: its position pinned, its scale changed as well.
+        (void) editor.ok("play.persist", core::json::object({{"entity", partly}, {"path", "transform.position"}}));
+        (void) editor.ok(
+          "component.set",
+          core::json::object({{"entity", partly}, {"path", "transform.position"}, {"value", moved}})
+        );
+        (void) editor.ok(
+          "component.set",
+          core::json::object({{"entity", partly}, {"path", "transform.scale"}, {"value", moved}})
+        );
         frames(editor, panel, scope, 2);
         const auto hint_over = [&](std::string_view name) -> std::string {
-            const kit::rect bounds = row_of(name).bounds;
-            // On the row's last trailing part (its count, badge or change dot), which ends 12 px in from its side.
-            scope.set_mouse(math::vec2(bounds.max.x - 15.0f, bounds.centre().y), false);
+            // editor UX round 2, item 15: on the row's pin column, which every row keeps in play.
+            scope.set_mouse(marker_columns(row_of(name).bounds).pin.centre(), false);
             frames(editor, panel, scope, 40);
             for (const kit::record_item &item : record().items()) {
                 if (item.kind != kit::widget_kind::LABEL) {
                     continue;
                 }
                 const std::string_view text = record().text_of(item);
-                const bool hint = text.find("play stops") != std::string_view::npos ||
-                  text.find("Stop puts") != std::string_view::npos;
-                if (hint) {
+                if (text.starts_with("Pinned:") || text.starts_with("Changed in play")) {
                     return std::string(text);
                 }
             }
             return {};
         };
-        CHECK(hint_over("Whole") == "Pinned whole: the entity is kept as it is when play stops.");
-        CHECK(hint_over("Family") ==
-          "Pinned whole with its children: the entity and its children are kept as they are when play stops.");
-        CHECK(hint_over("One") ==
-          "1 pinned: the value or component that pin names is kept when play stops; the rest of the entity goes back "
-          "as it was.");
-        CHECK(hint_over("Two") ==
-          "Changed by an edit during play. 2 pinned: the values and components those pins name are kept when play "
-          "stops; the rest of the entity goes back as it was.");
-        CHECK(hint_over("Touched") == "Changed by an edit during play and not pinned: Stop puts it back as it was.");
+        // editor UX round 2, item 15: one hint for every pin, whatever it keeps; the dot's when a change is kept by no
+        // pin; and a change every pin keeps says so (Two's position change is pinned: no dot).
+        CHECK(hint_over("Whole") == "Pinned: kept when play stops");
+        CHECK(hint_over("Family") == "Pinned: kept when play stops");
+        CHECK(hint_over("One") == "Pinned: kept when play stops");
+        CHECK(hint_over("Two") == "Changed in play, every change pinned");
+        CHECK(vertices_in(token(kit::colour_token::PLAY), row_of("Two").bounds) == 0);
+        CHECK(hint_over("Touched") == "Changed in play, not pinned");
+        CHECK(hint_over("Partly") == "Pinned: kept when play stops. Changed in play, not pinned");
+        CHECK(vertices_in(token(kit::colour_token::PLAY), row_of("Partly").bounds) > 0);
         (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("hierarchy_panel - the dot is hidden when every change is pinned") {
+        // editor UX round 2, item 15 (spec Checks): the dot shows only while a change of the play session is kept by no
+        // pin; the pin that keeps it hides it, a change outside every pin brings it back.
+        editor_test::headless_editor editor = {};
+        const std::string cell = editor.create_entity("Cell");
+        const std::string board = editor.create_entity("Board");
+        const std::string piece = editor.create_entity("Piece", board);
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        // Selected to reveal Piece, then cleared: a selected row draws its markers in accentText.
+        select(editor, piece);
+        frames(editor, panel, scope, 2);
+        (void) editor.ok("selection.clear");
+        frames(editor, panel, scope, 2);
+        const auto dot_shown = [&](std::string_view name) {
+            const kit::rect bounds = row_of(name).bounds;
+            const bool drawn = vertices_in(token(kit::colour_token::PLAY), bounds) > 0;
+            if (drawn) {
+                CHECK(drawn_inside(token(kit::colour_token::PLAY), bounds, marker_columns(bounds).dot));
+            }
+            return drawn;
+        };
+        const auto move = [&](const std::string &guid, std::string_view member, core::json::document value) {
+            core::json::document args = core::json::object({{"entity", guid}});
+            args.set(member, value);
+            (void) editor.ok("entity.set_transform", std::move(args));
+            draw(editor, panel, scope);
+        };
+        (void) editor.ok("play.start");
+        draw(editor, panel, scope);
+        CHECK_FALSE(dot_shown("Cell"));
+
+        // A move (entity.set_transform of the position, as an agent or the Inspector sends it): the dot.
+        move(cell, "position", core::json::array({1.0f, 0.0f, 0.0f}));
+        CHECK(dot_shown("Cell"));
+        // Its position pinned (the Inspector's Alt+click): every change is kept, the dot goes, the pin shows.
+        (void) editor.ok("play.persist", core::json::object({{"entity", cell}, {"path", "transform.position"}}));
+        draw(editor, panel, scope);
+        CHECK_FALSE(dot_shown("Cell"));
+        CHECK(vertices_in(token(kit::colour_token::PERSIST), row_of("Cell").bounds) > 0);
+        // A turn no pin keeps: the dot again, beside the pin.
+        move(cell, "rotation", core::json::array({0.0f, 0.70710677f, 0.0f, 0.70710677f}));
+        CHECK(dot_shown("Cell"));
+        // The whole transform pinned keeps both.
+        (void) editor.ok("play.persist", core::json::object({{"entity", cell}, {"component", "transform"}}));
+        draw(editor, panel, scope);
+        CHECK_FALSE(dot_shown("Cell"));
+
+        // A child moved under a parent pinned with its children: kept by the parent's pin, no dot on either row.
+        move(piece, "position", core::json::array({0.0f, 2.0f, 0.0f}));
+        CHECK(dot_shown("Piece"));
+        (void) editor.ok("play.persist", core::json::object({{"entity", board}, {"children", true}}));
+        draw(editor, panel, scope);
+        CHECK_FALSE(dot_shown("Piece"));
+        CHECK_FALSE(dot_shown("Board"));
+        (void) editor.ok("play.stop");
+        draw(editor, panel, scope);
+        CHECK_FALSE(dot_shown("Cell"));
+    }
+
+    TEST_CASE("hierarchy_panel - pins and dots keep their columns down the tree in play") {
+        // editor UX round 2, item 15: in play every row keeps the dot's column at its right edge and the pin's just
+        // left of it, filled or not, so pins and dots line up whatever the row's depth, count or name; the child count
+        // stays, left of them. While editing no row reserves them.
+        editor_test::headless_editor editor = {};
+        const std::string parent = editor.create_entity("Parent");
+        const std::string middle = editor.create_entity("Middle", parent);
+        const std::string leaf = editor.create_entity("Leaf", middle);
+        const std::string loose = editor.create_entity("Loose");
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 2000.0f));
+        editor_test::ui_kit uiKit;
+        // Selected to reveal Leaf, then cleared: a selected row draws its markers in accentText.
+        select(editor, leaf);
+        frames(editor, panel, scope, 2);
+        (void) editor.ok("selection.clear");
+        frames(editor, panel, scope, 2);
+        CHECK(record().text_of(row_of("Parent")) == "Parent 1");
+
+        (void) editor.ok("play.start");
+        (void) editor.ok("play.persist", core::json::object({{"entity", parent}}));
+        (void) editor.ok("play.persist", core::json::object({{"entity", leaf}, {"path", "transform.scale"}}));
+        for (const std::string &guid : {middle, leaf, loose}) {
+            (void) editor.ok(
+              "entity.set_transform",
+              core::json::object({{"entity", guid}, {"position", core::json::array({3.0f, 0.0f, 0.0f})}})
+            );
+        }
+        frames(editor, panel, scope, 2);
+        // The child count stays in play, beside the markers.
+        CHECK(record().text_of(row_of("Parent")) == "Parent 1");
+        CHECK(record().text_of(row_of("Middle")) == "Middle 1");
+        const theme_colour persist = token(kit::colour_token::PERSIST);
+        const theme_colour play = token(kit::colour_token::PLAY);
+        // Parent: the pin alone; Middle and Loose: the dot alone; Leaf: both (its scale is pinned, its move is not).
+        const std::optional<kit::rect> parentPin = drawn_in(persist, row_of("Parent").bounds);
+        const std::optional<kit::rect> leafPin = drawn_in(persist, row_of("Leaf").bounds);
+        const std::optional<kit::rect> middleDot = drawn_in(play, row_of("Middle").bounds);
+        const std::optional<kit::rect> leafDot = drawn_in(play, row_of("Leaf").bounds);
+        const std::optional<kit::rect> looseDot = drawn_in(play, row_of("Loose").bounds);
+        REQUIRE(parentPin.has_value());
+        REQUIRE(leafPin.has_value());
+        REQUIRE(middleDot.has_value());
+        REQUIRE(leafDot.has_value());
+        REQUIRE(looseDot.has_value());
+        CHECK_FALSE(drawn_in(play, row_of("Parent").bounds).has_value());
+        CHECK_FALSE(drawn_in(persist, row_of("Middle").bounds).has_value());
+        CHECK(row_of("Parent").bounds.min.x == row_of("Leaf").bounds.min.x);
+        // The same columns at depth 0, 1 and 2.
+        CHECK(parentPin->min.x == doctest::Approx(leafPin->min.x));
+        CHECK(parentPin->max.x == doctest::Approx(leafPin->max.x));
+        CHECK(middleDot->min.x == doctest::Approx(leafDot->min.x));
+        CHECK(looseDot->min.x == doctest::Approx(leafDot->min.x));
+        CHECK(leafPin->max.x < leafDot->min.x);
+        const kit::tree_row_parts columns = marker_columns(row_of("Leaf").bounds);
+        CHECK(drawn_inside(persist, row_of("Parent").bounds, columns.pin));
+        CHECK(drawn_inside(play, row_of("Middle").bounds, columns.dot));
+        // The count's glyphs lie left of the pin's column.
+        const kit::rect parentRow = row_of("Parent").bounds;
+        const kit::rect rightOfPin = kit::rect{
+          math::vec2(columns.pin.min.x - 1.0f, parentRow.min.y),
+          math::vec2(parentRow.max.x, parentRow.max.y),
+        };
+        CHECK(vertices_in(token(kit::colour_token::MUTED), rightOfPin, true) == 0);
+
+        (void) editor.ok("play.stop");
+        draw(editor, panel, scope);
+        CHECK_FALSE(drawn_in(persist, row_of("Parent").bounds).has_value());
+        CHECK_FALSE(drawn_in(play, row_of("Leaf").bounds).has_value());
     }
 
     TEST_CASE("regression - a selection that exists when the hierarchy first draws is scrolled into view") {

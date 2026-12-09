@@ -47,30 +47,23 @@ namespace conjure::editor::ui {
         constexpr std::string_view MOVE_TO_ROOT_ITEM = "move_to_root";
         constexpr std::string_view DELETE_ITEM = "delete";
 
-        // What the play-mode markers mean, shown while the pointer rests on them: what a pin keeps when play stops,
-        // whole or in part, and what Stop does to an edit no pin keeps.
-        constexpr std::string_view TOUCHED_PREFIX = "Changed by an edit during play. ";
-        constexpr std::string_view WHOLE_HINT = "Pinned whole: the entity is kept as it is when play stops.";
-        constexpr std::string_view WHOLE_WITH_CHILDREN_HINT =
-          "Pinned whole with its children: the entity and its children are kept as they are when play stops.";
-        constexpr std::string_view PINS_HINT_SUFFIX =
-          " pinned: the values and components those pins name are kept when play stops; the rest of the entity goes "
-          "back as it was.";
-        constexpr std::string_view ONE_PIN_HINT_SUFFIX =
-          " pinned: the value or component that pin names is kept when play stops; the rest of the entity goes back "
-          "as it was.";
-        constexpr std::string_view TOUCHED_HINT =
-          "Changed by an edit during play and not pinned: Stop puts it back as it was.";
+        // What the play-mode markers mean, shown while the pointer rests on their columns (editor UX round 2, item 15):
+        // the pin, the dot (a change no pin keeps), or a change every pin keeps.
+        constexpr std::string_view PINNED_HINT = "Pinned: kept when play stops";
+        constexpr std::string_view UNPINNED_HINT = "Changed in play, not pinned";
+        constexpr std::string_view ALL_PINNED_HINT = "Changed in play, every change pinned";
+        // A row with both the pin and the dot has one hint, so it joins the two (a recorded choice for the owner's
+        // approval, not one of the three hints the design names).
+        constexpr std::string_view PINNED_AND_UNPINNED_HINT =
+          "Pinned: kept when play stops. Changed in play, not pinned";
 
         /// <summary>
         /// The buffers one row's texts are written into, so drawing a row allocates nothing: the short guid of an
-        /// unnamed entity, its child count and its pin count ("12 pinned").
+        /// unnamed entity and its child count.
         /// </summary>
         struct row_texts {
             std::array<char, display::SHORT_GUID_TEXT> name = {};
             std::array<char, 16> count = {};
-            std::array<char, 32> pins = {};
-            std::array<char, 192> hint = {};
         };
 
         [[nodiscard]] std::string_view write_number(std::span<char> out, u64 value, std::string_view suffix) noexcept {
@@ -104,39 +97,20 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// Appends 'text' to the 'length' bytes written into 'out' so far, as far as it fits; the new length.
+        /// What the row's play-mode markers mean: the pin, the dot, both, or a change every pin keeps (a touched entity
+        /// without the dot); empty for a row without markers.
         /// </summary>
-        [[nodiscard]] usize append_text(std::span<char> out, usize length, std::string_view text) noexcept {
-            const usize copied = std::min(out.size() - std::min(length, out.size()), text.size());
-            std::copy_n(text.data(), copied, out.data() + length);
-            return length + copied;
-        }
-
-        /// <summary>
-        /// What the row's play-mode markers mean, written into 'out': what its pins keep when play stops (the whole
-        /// entity, with its children or not, or the values and components "N pinned" counts), after a note that an edit
-        /// changed it during play when one did; or, for an entity changed and not pinned, that Stop puts it back. Empty
-        /// for a row without markers.
-        /// </summary>
-        [[nodiscard]] std::string_view hint_of(const hierarchy_row &row, std::span<char> out) noexcept {
+        [[nodiscard]] std::string_view hint_of(const hierarchy_row &row) noexcept {
+            const bool pinned = has_flag(row.flags, hierarchy_row_flags::PINNED);
             const bool touched = has_flag(row.flags, hierarchy_row_flags::TOUCHED);
-            const bool whole = has_flag(row.flags, hierarchy_row_flags::PINNED_WHOLE);
-            const bool pinned = whole || row.pins > 0;
-            if (!pinned) {
-                return touched ? TOUCHED_HINT : std::string_view();
+            const bool unpinned = has_flag(row.flags, hierarchy_row_flags::UNPINNED_CHANGE);
+            if (unpinned) {
+                return pinned ? PINNED_AND_UNPINNED_HINT : UNPINNED_HINT;
             }
-            usize length = touched ? append_text(out, 0, TOUCHED_PREFIX) : 0;
-            if (whole) {
-                const bool children = has_flag(row.flags, hierarchy_row_flags::PINNED_WITH_CHILDREN);
-                length = append_text(out, length, children ? WHOLE_WITH_CHILDREN_HINT : WHOLE_HINT);
-                return std::string_view(out.data(), length);
+            if (touched) {
+                return ALL_PINNED_HINT;
             }
-            const std::to_chars_result written = std::to_chars(out.data() + length, out.data() + out.size(), row.pins);
-            if (written.ec == std::errc()) {
-                length = static_cast<usize>(written.ptr - out.data());
-            }
-            length = append_text(out, length, row.pins == 1 ? ONE_PIN_HINT_SUFFIX : PINS_HINT_SUFFIX);
-            return std::string_view(out.data(), length);
+            return pinned ? PINNED_HINT : std::string_view();
         }
 
         /// <summary>
@@ -428,6 +402,7 @@ namespace conjure::editor::ui {
           ecs::entity{};
         const std::string_view sceneName = scene.name().empty() ? UNTITLED : scene.name();
         const icon_components iconIds = icon_components_of(context);
+        const bool playing = !context.play().is_editing();
 
         while (tree.step()) {
             const usize first = tree.first();
@@ -472,19 +447,15 @@ namespace conjure::editor::ui {
                 row.expanded = has_flag(entry.flags, hierarchy_row_flags::EXPANDED);
                 row.selected = has_flag(entry.flags, hierarchy_row_flags::SELECTED);
                 row.dimmed = has_flag(entry.flags, hierarchy_row_flags::DISABLED);
-                row.changed = has_flag(entry.flags, hierarchy_row_flags::TOUCHED);
-                if (has_flag(entry.flags, hierarchy_row_flags::PINNED_WHOLE)) {
-                    row.badgeIcon = "persist.pin";
-                    row.badge = has_flag(entry.flags, hierarchy_row_flags::PINNED_WITH_CHILDREN) ?
-                      std::string_view("entity + children") :
-                      std::string_view("entity");
-                } else if (entry.pins > 0) {
-                    row.badge = write_number(texts.pins, entry.pins, " pinned");
-                }
+                // In play the pin and the dot keep their columns on every row, so they line up down the tree; the
+                // child count stays left of them (editor UX round 2, item 15).
+                row.pinned = has_flag(entry.flags, hierarchy_row_flags::PINNED);
+                row.changed = has_flag(entry.flags, hierarchy_row_flags::UNPINNED_CHANGE);
+                row.markers = playing;
                 if (row.hasChildren) {
                     row.count = write_number(texts.count, entry.children, {});
                 }
-                row.hint = hint_of(entry, texts.hint);
+                row.hint = hint_of(entry);
                 if (!dragged.is_null() && lies_under(rows, cacheIndex, dragged)) {
                     row.drops = kit::tree_drop_flags::NONE;
                 }

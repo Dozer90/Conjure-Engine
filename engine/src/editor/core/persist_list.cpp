@@ -84,16 +84,16 @@ namespace conjure::editor {
                 const ecs::entity inside = scene.find_guid(narrow.entity);
                 return !root.is_null() && !inside.is_null() && is_below(scene, inside, root);
             }
-            switch (wide.scope) {
-                case persist_scope::ENTITY:
-                    return narrow.scope != persist_scope::ENTITY || wide.children || !narrow.children;
-                case persist_scope::COMPONENT:
-                    return narrow.scope != persist_scope::ENTITY && narrow.component == wide.component;
-                case persist_scope::FIELD:
-                    return narrow.scope == persist_scope::FIELD && narrow.component == wide.component &&
-                      pointer_within(narrow.pointer, wide.pointer);
+            if (wide.scope == persist_scope::ENTITY && narrow.scope == persist_scope::ENTITY) {
+                // An entity pin without children does not keep what a children pin of the same entity keeps.
+                return wide.children || !narrow.children;
             }
-            return false;
+            // Otherwise the narrow pin is a place of the entity: its component and, for FIELD, its pointer.
+            const std::string_view component = narrow.scope == persist_scope::ENTITY ? std::string_view() :
+              std::string_view(narrow.component);
+            const std::string_view pointer = narrow.scope == persist_scope::FIELD ? std::string_view(narrow.pointer) :
+              std::string_view();
+            return persist_covers(wide, narrow.entity, component, pointer);
         }
 
         /// <summary>
@@ -1226,6 +1226,29 @@ namespace conjure::editor {
           {"clientId", entry.clientId},
           {"pinnedAtFrame", entry.pinnedAtFrame},
         });
+    }
+
+    bool persist_covers(
+      const persist_entry &entry,
+      const core::uuid &entity,
+      std::string_view component,
+      std::string_view pointer
+    ) noexcept {
+        if (entry.entity != entity) {
+            return false;
+        }
+        switch (entry.scope) {
+            case persist_scope::ENTITY:
+                return true;
+            case persist_scope::COMPONENT:
+                return !component.empty() && component == entry.component;
+            case persist_scope::FIELD:
+                // A FIELD pin's pointer is never empty (a path naming a whole component pins it as COMPONENT), so a
+                // whole-component place is never within it.
+                return !component.empty() && component == entry.component && !pointer.empty() &&
+                  pointer_within(pointer, entry.pointer);
+        }
+        return false;
     }
 
     core::json::document persist_report::to_json() const {

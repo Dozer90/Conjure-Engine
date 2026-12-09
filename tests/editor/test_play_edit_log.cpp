@@ -16,6 +16,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // play_edit_log.h: who changed what during play (04b 3.16.3, the Persist table's "Changed by"): the dispatcher logs
 // every scene edit a command makes while playing with the command's origin, and a value that changed without a
@@ -67,6 +68,19 @@ namespace {
         math::transform transform = scene.local_transform_of(entity).value();
         transform.position.x = x;
         CONJURE_REQUIRE_OK(scene.set_local_transform(entity, transform));
+    }
+
+    /// <summary>
+    /// The places the play controller's log holds for an entity's local transform, as their pointers in log order.
+    /// </summary>
+    [[nodiscard]] std::vector<std::string> transform_places(editor_test::headless_editor &editor) {
+        std::vector<std::string> pointers = {};
+        for (const play_edit &edit : editor.context().play().edits().edits()) {
+            if (edit.component == "conjure.scene.local_transform") {
+                pointers.push_back(edit.pointer);
+            }
+        }
+        return pointers;
     }
 
     [[nodiscard]] core::json::document set_position(const std::string &guid, f32 x) {
@@ -373,6 +387,186 @@ TEST_SUITE("editor/play_edit_log") {
         CHECK(changed_by(editor, position) == edit_origin::NONE);
         (void) editor.ok("play.start");
         CHECK(editor.context().play().edits().edits().empty());
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("play_edit_log - set_transform logs each changed member as its own place") {
+        // editor UX round 2, item 15: a move is a /position place, so a pin of the position alone keeps it.
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Cell");
+        (void) editor.ok("play.start");
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", guid},
+          {"position", core::json::array({1.0f, 2.0f, 3.0f})},
+        }));
+        CHECK(transform_places(editor) == std::vector<std::string>{"/position"});
+        // Two members at once: one place each; the position's place is kept once, as its latest edit.
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", guid},
+          {"position", core::json::array({4.0f, 2.0f, 3.0f})},
+          {"scale", core::json::array({2.0f, 2.0f, 2.0f})},
+        }));
+        CHECK(transform_places(editor) == std::vector<std::string>{"/position", "/scale"});
+        const play_edit &scale = editor.context().play().edits().edits().back();
+        REQUIRE(scale.after.has_value());
+        CHECK(scale.after->root()["scale"][0].as_f64() == doctest::Approx(2.0));
+        CHECK(scale.origin == edit_origin::CLIENT);
+        // A turn: its member alone.
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", guid},
+          {"rotation", core::json::array({0.0f, 90.0f, 0.0f})},
+        }));
+        CHECK(transform_places(editor) == std::vector<std::string>{"/position", "/scale", "/rotation"});
+        // Nothing changed: the whole transform, as before members were told apart.
+        (void) editor.ok("entity.set_transform", core::json::object({{"entity", guid}}));
+        CHECK(transform_places(editor) == std::vector<std::string>{"/position", "/scale", "/rotation", ""});
+        (void) editor.ok("play.stop");
+
+        // A world-space move of a child: the local transform is worked out through its parent's, and only the
+        // member that moved is a place.
+        const std::string parent = editor.create_entity("Parent");
+        const std::string child = editor.create_entity("Child", parent);
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", parent},
+          {"position", core::json::array({10.0f, 0.0f, 0.0f})},
+        }));
+        (void) editor.ok("play.start");
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", child},
+          {"position", core::json::array({12.0f, 0.0f, 0.0f})},
+          {"space", "world"},
+        }));
+        CHECK(transform_places(editor) == std::vector<std::string>{"/position"});
+        const play_edit &moved = editor.context().play().edits().edits().back();
+        CHECK(moved.entity.to_string() == child);
+        REQUIRE(moved.after.has_value());
+        CHECK(moved.after->root()["position"][0].as_f64() == doctest::Approx(2.0));
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("play_edit_log - a set_transform without a local result (editor.batch) logs the whole component") {
+        // editor UX round 2, item 15: a batch's steps are noted without their results, so nothing tells which member
+        // changed: the whole transform is the place, as before.
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Cell");
+        (void) editor.ok("play.start");
+        (void) editor.ok("editor.batch", core::json::object({
+          {"commands", core::json::array({
+            core::json::object({{"cmd", "entity.set_transform"}, {"args", core::json::object({
+              {"entity", guid},
+              {"position", core::json::array({1.0f, 0.0f, 0.0f})},
+            })}}),
+          })},
+        }));
+        CHECK(transform_places(editor) == std::vector<std::string>{""});
+        // The same through the log alone: a result with no 'local', or one that is not an object.
+        play_edit_log log = {};
+        core::json::document inverse = core::json::object({
+          {"entity", guid},
+          {"position", core::json::array({0.0f, 0.0f, 0.0f})},
+          {"space", "local"},
+        });
+        const command_inverse step = {"entity.set_transform", std::move(inverse)};
+        const core::json::document none = core::json::document::object();
+        log.note(editor.context(), step, none.root(), edit_origin::GIZMO);
+        const core::json::document notObject = core::json::object({{"local", 3}});
+        log.note(editor.context(), step, notObject.root(), edit_origin::GIZMO);
+        REQUIRE(log.edits().size() == 1);
+        CHECK(log.edits()[0].component == "conjure.scene.local_transform");
+        CHECK(log.edits()[0].pointer.empty());
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("play_edit_log - places_version moves only on a new place") {
+        // editor UX round 2, item 15: the hierarchy's dot is rebuilt on a new place, never on every frame of a drag.
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Cell");
+        (void) editor.ok("play.start");
+        const play_edit_log &log = editor.context().play().edits();
+        const u64 start = log.places_version();
+        (void) editor.ok("component.set", set_position(guid, 1.0f));
+        CHECK(log.places_version() == start + 1);
+        for (int frame = 0; frame < 4; ++frame) {
+            (void) editor.ok("component.set", set_position(guid, 2.0f + static_cast<f32>(frame)));
+        }
+        CHECK(log.places_version() == start + 1);
+        // set_transform's position is the same place as component.set's.
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", guid},
+          {"position", core::json::array({9.0f, 0.0f, 0.0f})},
+        }));
+        CHECK(log.places_version() == start + 1);
+        (void) editor.ok("entity.rename", core::json::object({{"entity", guid}, {"name", "Renamed"}}));
+        CHECK(log.places_version() == start + 2);
+        (void) editor.ok("entity.rename", core::json::object({{"entity", guid}, {"name", "Again"}}));
+        CHECK(log.places_version() == start + 2);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("play_edit_log - places_version never goes back: clear() keeps counting") {
+        // editor UX round 2, item 15: a cache that saw a number in one session never sees it again in the next.
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Cell");
+        (void) editor.ok("play.start");
+        play_edit_log log = {};
+        CHECK(log.places_version() == 0);
+        const core::json::document none = core::json::document::object();
+        const command_inverse rename = {"entity.rename", core::json::object({{"entity", guid}, {"name", "Cell"}})};
+        log.note(editor.context(), rename, none.root(), edit_origin::EDITOR);
+        CHECK(log.places_version() == 1);
+        // A clear that forgets a place moves it once; one with nothing to forget does not.
+        log.clear();
+        CHECK(log.edits().empty());
+        CHECK(log.places_version() == 2);
+        log.clear();
+        CHECK(log.places_version() == 2);
+        log.note(editor.context(), rename, none.root(), edit_origin::EDITOR);
+        CHECK(log.places_version() == 3);
+
+        // The play controller's log across sessions: play.stop and play.start clear it and it still only grows.
+        (void) editor.ok("component.set", set_position(guid, 1.0f));
+        const u64 during = editor.context().play().edits().places_version();
+        (void) editor.ok("play.stop");
+        const u64 stopped = editor.context().play().edits().places_version();
+        CHECK(stopped == during + 1);
+        (void) editor.ok("play.start");
+        CHECK(editor.context().play().edits().places_version() == stopped);
+        (void) editor.ok("component.set", set_position(guid, 1.0f));
+        CHECK(editor.context().play().edits().places_version() == stopped + 1);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("play_edit_log - changed_by: a position-only move changes a /position pin, not a /rotation pin, and a "
+      "whole-component place changes both") {
+        // editor UX round 2, item 15 (intended change, DESIGN section 7): a member's place overlaps only the pins on
+        // that member; before, a move's whole-transform place made every member's pin "changed by" it.
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Cell");
+        (void) editor.ok("play.start");
+        const persist_entry position =
+          pin(editor, core::json::object({{"entity", guid}, {"path", "transform.position"}}));
+        const persist_entry rotation =
+          pin(editor, core::json::object({{"entity", guid}, {"path", "transform.rotation"}}));
+        {
+            const edit_origin_scope scope(editor.context().play(), edit_origin::GIZMO);
+            ui_command(editor, "entity.set_transform", core::json::object({
+              {"entity", guid},
+              {"position", core::json::array({1.0f, 0.0f, 0.0f})},
+            }));
+        }
+        CHECK(changed_by(editor, position) == edit_origin::GIZMO);
+        CHECK(changed_by(editor, rotation) == edit_origin::NONE);
+        // A whole-transform place (a batch's step) reaches every member's pin.
+        (void) editor.ok("editor.batch", core::json::object({
+          {"commands", core::json::array({
+            core::json::object({{"cmd", "entity.set_transform"}, {"args", core::json::object({
+              {"entity", guid},
+              {"position", core::json::array({2.0f, 0.0f, 0.0f})},
+            })}}),
+          })},
+        }));
+        CHECK(changed_by(editor, position) == edit_origin::CLIENT);
+        CHECK(changed_by(editor, rotation) == edit_origin::CLIENT);
         (void) editor.ok("play.stop");
     }
 

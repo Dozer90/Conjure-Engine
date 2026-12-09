@@ -2,6 +2,7 @@
 
 #include "conjure/editor/persist_list.h"
 #include "conjure/editor/play_controller.h"
+#include "conjure/editor/play_edit_log.h"
 
 #include "conjure/core/string_utils.h"
 #include "conjure/scene/hierarchy.h"
@@ -36,13 +37,20 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// A pin of a live entity as the rows read it: the entity's packed id, whether it keeps the entity whole and
-        /// whether its children too.
+        /// A pin of a live entity as the rows read it: the entity's packed id and the pin itself (its scope, component
+        /// and pointer, for what it keeps).
         /// </summary>
         struct live_pin {
             u64 entity = 0;
-            bool whole = false;
-            bool children = false;
+            const persist_entry *entry = nullptr;
+
+            [[nodiscard]] bool whole() const noexcept {
+                return entry != nullptr && entry->scope == persist_scope::ENTITY;
+            }
+
+            [[nodiscard]] bool children() const noexcept {
+                return whole() && entry->children;
+            }
 
             [[nodiscard]] bool operator<(const live_pin &other) const noexcept {
                 return entity < other.entity;
@@ -63,10 +71,51 @@ namespace conjure::editor::ui {
                 if (entity.is_null()) {
                     continue;
                 }
-                const bool whole = entry.scope == persist_scope::ENTITY;
-                out.push_back(live_pin{entity.to_u64(), whole, whole && entry.children});
+                out.push_back(live_pin{entity.to_u64(), &entry});
             }
             std::stable_sort(out.begin(), out.end());
+        }
+
+        /// <summary>
+        /// A place the edit log holds for a live entity: the entity's packed id and the logged edit.
+        /// </summary>
+        struct live_place {
+            u64 entity = 0;
+            const play_edit *edit = nullptr;
+
+            [[nodiscard]] bool operator<(const live_place &other) const noexcept {
+                return entity < other.entity;
+            }
+        };
+
+        /// <summary>
+        /// The logged places of live entities, sorted by entity: one guid lookup per place, not per row.
+        /// </summary>
+        void collect_places(
+          const scene::scene &target,
+          std::span<const play_edit> edits,
+          std::vector<live_place> &out
+        ) {
+            out.reserve(edits.size());
+            for (const play_edit &edit : edits) {
+                const ecs::entity entity = target.find_guid(edit.entity);
+                if (!entity.is_null()) {
+                    out.push_back(live_place{entity.to_u64(), &edit});
+                }
+            }
+            std::stable_sort(out.begin(), out.end());
+        }
+
+        /// <summary>
+        /// True when one of the entity's own pins keeps the logged place (persist_covers).
+        /// </summary>
+        [[nodiscard]] bool kept_by(std::span<const live_pin> pins, const play_edit &edit) noexcept {
+            for (const live_pin &pin : pins) {
+                if (persist_covers(*pin.entry, edit.entity, edit.component, edit.pointer)) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>
@@ -106,7 +155,10 @@ namespace conjure::editor::ui {
       const play_controller *play
     ) {
         const u64 markerVersion = play != nullptr ? play->marker_version() : 0;
-        if (!mDirty && mStructureVersion == target.structure_version() && mMarkerVersion == markerVersion) {
+        const u64 placesVersion = play != nullptr ? play->edits().places_version() : 0;
+        const bool same = mStructureVersion == target.structure_version() && mMarkerVersion == markerVersion &&
+          mPlacesVersion == placesVersion;
+        if (!mDirty && same) {
             return false;
         }
         rebuild(target, selection, play);
@@ -199,6 +251,7 @@ namespace conjure::editor::ui {
         mRows.clear();
         mStructureVersion = target.structure_version();
         mMarkerVersion = play != nullptr ? play->marker_version() : 0;
+        mPlacesVersion = play != nullptr ? play->edits().places_version() : 0;
         mDirty = false;
         ++mRebuilds;
         const bool filtering = !mFilter.empty();
@@ -209,22 +262,26 @@ namespace conjure::editor::ui {
         const ecs::component_id prefabInstance = target.ids().prefabInstance;
         std::vector<live_pin> pins = {};
         std::vector<u64> touched = {};
+        std::vector<live_place> places = {};
         if (play != nullptr && !play->is_editing()) {
             collect_pins(target, play->persisted().entries(), pins);
             collect_live(target, play->touched_entities(), touched);
+            collect_places(target, play->edits().edits(), places);
         }
 
-        // Explicit stack of (entity, depth, parent row): a pre-order walk without recursion, children in sibling order.
+        // Explicit stack of (entity, depth, parent row, kept by an ancestor's children pin): a pre-order walk without
+        // recursion, children in sibling order.
         struct pending {
             ecs::entity entity = {};
             u32 parent = NO_HIERARCHY_PARENT;
             u16 depth = 0;
+            bool kept = false;
         };
         std::vector<pending> stack = {};
         stack.reserve(64);
         const std::span<const scene::root_entry> roots = target.roots();
         for (usize index = roots.size(); index > 0; --index) {
-            stack.push_back(pending{roots[index - 1].entity, NO_HIERARCHY_PARENT, 0});
+            stack.push_back(pending{roots[index - 1].entity, NO_HIERARCHY_PARENT, 0, false});
         }
         while (!stack.empty()) {
             const pending current = stack.back();
@@ -256,27 +313,44 @@ namespace conjure::editor::ui {
             set_flag(row, hierarchy_row_flags::PREFAB_INSTANCE, target.world().has_raw(current.entity, prefabInstance));
             set_flag(row, hierarchy_row_flags::DISABLED, !target.is_enabled(current.entity));
             const u64 packed = current.entity.to_u64();
-            const auto [firstPin, lastPin] = std::equal_range(pins.begin(), pins.end(), live_pin{packed});
+            const auto [firstPin, lastPin] = std::equal_range(pins.begin(), pins.end(), live_pin{packed, nullptr});
             for (auto pin = firstPin; pin != lastPin; ++pin) {
                 row.flags |= hierarchy_row_flags::PINNED;
-                if (pin->whole) {
+                if (pin->whole()) {
                     row.flags |= hierarchy_row_flags::PINNED_WHOLE;
-                    if (pin->children) {
+                    if (pin->children()) {
                         row.flags |= hierarchy_row_flags::PINNED_WITH_CHILDREN;
                     }
                 } else {
                     ++row.pins;
                 }
             }
+            // Kept whole by an ENTITY pin of its own or by an ancestor's children pin; its children are kept by this
+            // row's children pin or by the one that keeps this row.
+            const bool keptWhole = current.kept || has_flag(row.flags, hierarchy_row_flags::PINNED_WHOLE);
+            const bool keepsChildren =
+              current.kept || has_flag(row.flags, hierarchy_row_flags::PINNED_WITH_CHILDREN);
             if (std::binary_search(touched.begin(), touched.end(), packed)) {
                 row.flags |= hierarchy_row_flags::TOUCHED;
+                if (!keptWhole) {
+                    // The dot: a logged change no pin keeps; with no logged change (forgotten past MAX_PLACES) only a
+                    // whole pin can say the entity's changes are kept.
+                    const std::span<const live_pin> own(firstPin, lastPin);
+                    const auto [firstPlace, lastPlace] =
+                      std::equal_range(places.begin(), places.end(), live_place{packed, nullptr});
+                    bool unpinned = firstPlace == lastPlace;
+                    for (auto place = firstPlace; place != lastPlace && !unpinned; ++place) {
+                        unpinned = !kept_by(own, *place->edit);
+                    }
+                    set_flag(row, hierarchy_row_flags::UNPINNED_CHANGE, unpinned);
+                }
             }
             const u32 rowIndex = clamp_to_u32(mRows.size());
             mRows.push_back(row);
             if (expanded) {
                 const u16 childDepth = static_cast<u16>(std::min<u32>(current.depth + 1u, 0xFFFFu));
                 for (usize index = children.size(); index > 0; --index) {
-                    stack.push_back(pending{children[index - 1], rowIndex, childDepth});
+                    stack.push_back(pending{children[index - 1], rowIndex, childDepth, keepsChildren});
                 }
             }
         }

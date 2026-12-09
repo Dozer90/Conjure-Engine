@@ -18,6 +18,7 @@
     #include "conjure/scripting/script_runtime.h"
 #endif
 
+#include <array>
 #include <utility>
 
 namespace conjure::editor {
@@ -28,6 +29,9 @@ namespace conjure::editor {
         constexpr std::string_view SET_ENABLED = "entity.set_enabled";
         constexpr std::string_view SET_PARENT = "entity.set_parent";
         constexpr std::string_view SET_TRANSFORM = "entity.set_transform";
+
+        // The members of entity.set_transform's local transform, each its own place in the local transform component.
+        constexpr std::array<std::string_view, 3> TRANSFORM_MEMBERS = {"position", "rotation", "scale"};
 
         /// <summary>
         /// True when 'pointer' is 'prefix' or lies below it ("/position/0" below "/position"; everything below "").
@@ -372,7 +376,25 @@ namespace conjure::editor {
         } else if (inverse.name == SET_PARENT) {
             component_place(args["entity"], ids.parent, std::string());
         } else if (inverse.name == SET_TRANSFORM) {
-            component_place(args["entity"], ids.localTransform, std::string());
+            // One place per member the command changed: the inverse holds the local transform before it, the result
+            // the one after. With no 'local' object to compare (a step of a batch) or no member changed, the whole
+            // transform, as a place inside it would claim more than is known.
+            const core::json::value local = result["local"];
+            bool member = false;
+            if (local.is_object()) {
+                for (const std::string_view name : TRANSFORM_MEMBERS) {
+                    const core::json::value before = args[name];
+                    const core::json::value after = local[name];
+                    if (before.is_valid() && after.is_valid() && same_json_value(before, after)) {
+                        continue;
+                    }
+                    component_place(args["entity"], ids.localTransform, member_pointer(name, ""));
+                    member = true;
+                }
+            }
+            if (!member) {
+                component_place(args["entity"], ids.localTransform, std::string());
+            }
         } else if (inverse.name == "editor.batch") {
             // Each step of an inverse made of several (a nested batch is refused, so this goes one level deep).
             const core::json::document none = core::json::document::object();
@@ -406,6 +428,11 @@ namespace conjure::editor {
     }
 
     void play_edit_log::clear() noexcept {
+        // The version never goes back: a cache that saw a place of this session must not take the next session's
+        // first place for the same state.
+        if (!mEdits.empty()) {
+            ++mPlacesVersion;
+        }
         mEdits.clear();
         mNextOrder = 1;
     }
@@ -480,9 +507,9 @@ namespace conjure::editor {
         return last != nullptr ? last->origin : edit_origin::NONE;
     }
 
-    void play_edit_log::keep(play_edit edit) {
+    bool play_edit_log::keep(play_edit edit) {
         // One edit per place: the latest.
-        std::erase_if(mEdits, [&edit](const play_edit &kept) {
+        const usize replaced = std::erase_if(mEdits, [&edit](const play_edit &kept) {
             return kept.entity == edit.entity && kept.component == edit.component && kept.pointer == edit.pointer;
         });
         edit.order = mNextOrder;
@@ -492,6 +519,11 @@ namespace conjure::editor {
             // The oldest first: the edits are kept in the order they were made.
             mEdits.erase(mEdits.begin());
         }
+        if (replaced > 0) {
+            return false;
+        }
+        ++mPlacesVersion;
+        return true;
     }
 
     const play_edit *play_edit_log::latest(
