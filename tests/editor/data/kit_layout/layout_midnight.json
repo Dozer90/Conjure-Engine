@@ -7,7 +7,7 @@
   ],
   "scale": 1.0,
   "tolerance": 1,
-  "source": "captured from the editor's frame record of the owner-approved build (<commit>, <date>) by the structural case run with --conjure-update-golden, which rewrites only the rect and token keys an entry already has (DESIGN.md section 0: the approved editor, not the mockup, is the reference since 2026-12-09). Rectangles are the frame record's, in px of the 1600 x 867 client area; a missing edge or size is not compared. Colours are token names, fonts type roles; text is not compared. 'within' names an entry matched before or a panel window by its registry name.",
+  "source": "captured from the editor's frame record of the owner-approved build (<commit>, <date>) by the structural case run with --conjure-update-golden, which rewrites only the rect and token keys an entry already has (docs/design/04b_editor_widget_kit.md 3.16.10 item 5 and the owner's 2026-12-09 ruling: the approved editor, not the mockup, is the reference). Rectangles are the frame record's, in px of the 1600 x 867 client area; a missing edge or size is not compared. Colours are token names, fonts type roles; text is not compared. 'within' names an entry matched before or a panel window by its registry name.",
   "fixture": "Grid Sweeper (tests/editor/data/commands/build_grid_sweeper.json): Cell (19) selected, play paused, four pins, Info off; the mockup's tabs open (History, Profiler and AI session), Persist and Console in front",
   "items": [
     {
