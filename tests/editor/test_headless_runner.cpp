@@ -574,4 +574,47 @@ TEST_SUITE("editor/headless_runner") {
         CHECK(warningLine > openLine);
         CHECK(infoLine > warningLine);
     }
+
+    TEST_CASE(
+      "regression - code sweep W5-DOCS-FOLLOWUPS a project.open whose restart fails for both projects exits 2"
+    ) {
+        editor_test::headless_editor editor = {};
+        editor.log().allow_errors();
+        // project::load accepts the broken project; the engine refuses to start over it (no cooked root).
+        const std::string_view brokenMembers = R"("cooked": true, "cooked_root": "nowhere")";
+        const std::filesystem::path broken = editor.project_directory() / "broken";
+        editor_test::write_project(broken, "broken", brokenMembers);
+        editor.trust_project(broken);
+        bool fallbackFails = false;
+        SUBCASE("the previous project starts again: the run goes on and exits 0") {
+        }
+        SUBCASE("the previous project does not start again either: the editor quits and the run exits 2") {
+            fallbackFails = true;
+            // The running project breaks while it is open, so its engine does not start again either.
+            editor_test::write_project(editor.project_directory(), "editor_test", brokenMembers);
+        }
+        CAPTURE(fallbackFails);
+        const core::result<std::vector<protocol_request>> requests = headless_runner::parse_command_file(
+          R"([{"id":"open","cmd":"project.open","args":{"path":"${project}/broken"}},)"
+          R"({"id":"info","cmd":"project.info"}])"
+        );
+        CONJURE_REQUIRE_OK(requests);
+        std::ostringstream out = {};
+        headless_runner runner = {};
+        const exec_summary summary = runner.run_requests(editor.application(), requests.value(), out, false);
+
+        // project.open answers before the restart runs, so it counts as a success either way.
+        CHECK(summary.failed == 0);
+        if (!fallbackFails) {
+            CHECK_FALSE(editor.application().is_quit_requested());
+            CHECK(summary.executed == 2);
+            CHECK(summary.exitCode == 0);
+            return;
+        }
+        // 04_editor.md 3.11: a startup or project failure is 2; 1 means a command failed, which none did.
+        CHECK(editor.application().is_quit_requested());
+        CHECK(editor.application().exit_code() == EXIT_STARTUP_FAILURE);
+        CHECK(summary.executed == 1);
+        CHECK(summary.exitCode == EXIT_STARTUP_FAILURE);
+    }
 }

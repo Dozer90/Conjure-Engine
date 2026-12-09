@@ -626,7 +626,7 @@ namespace conjure::editor {
                   fallback.generic_string(),
                   started.get_error().to_string()
                 );
-                request_quit(static_cast<int>(engine::exit_code::INIT_FAILURE));
+                request_quit(EXIT_STARTUP_FAILURE);
                 return started;
             }
             mOptions.projectPath = fallback;

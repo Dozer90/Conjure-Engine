@@ -235,8 +235,8 @@ namespace conjure::editor {
         } else {
             summary.exitCode = summary.failed == 0 ? 0 : 1;
         }
-        // A non-zero quit code wins: editor.quit's exitCode, or INIT_FAILURE from a project.open whose restart failed
-        // for both projects (that quit ends the run through the failed frame, not through the check above).
+        // A non-zero quit code wins: editor.quit's exitCode, or EXIT_STARTUP_FAILURE (2) from a project.open whose
+        // restart failed for both projects (that quit ends the run through the failed frame, not the check above).
         // editor.quit's default 0 still reports an earlier failure under --keep-going.
         if (application.is_quit_requested() && application.exit_code() != 0) {
             summary.exitCode = application.exit_code();

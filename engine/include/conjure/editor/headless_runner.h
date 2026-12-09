@@ -30,6 +30,13 @@ namespace conjure::editor {
 
     class editor_application;
 
+    /// <summary>
+    /// conjure_editor's exit code for an engine or project startup failure (04_editor.md 3.11), shared by its
+    /// main and by editor_application, which quits with it when a project.open restart fails for both projects.
+    /// The editor's table, not engine::exit_code's: there 2 is RUNTIME_FAILURE.
+    /// </summary>
+    inline constexpr int EXIT_STARTUP_FAILURE = 2;
+
     struct CONJURE_API exec_summary {
         u32 executed = 0;
         u32 succeeded = 0;
@@ -88,7 +95,8 @@ namespace conjure::editor {
             /// up after twice that plus five seconds and ends the run. editor.quit ends the run after its reply. A
             /// response that cannot be written (the stream failed) ends the run after that request, which is still
             /// counted, with exitCode RUNTIME_FAILURE (2). A non-zero quit code the application holds at the end
-            /// (editor.quit's exitCode, or INIT_FAILURE from a failed project restart) becomes exitCode.
+            /// (editor.quit's exitCode, or EXIT_STARTUP_FAILURE (2) from a project.open whose restart failed for
+            /// both projects) becomes exitCode.
             /// </summary>
             [[nodiscard]] exec_summary run_requests(
               editor_application &application,

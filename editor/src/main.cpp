@@ -2,6 +2,7 @@
 
 #include "conjure/editor/editor_application.h"
 #include "conjure/editor/editor_options.h"
+#include "conjure/editor/headless_runner.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/project_trust.h"
 #include "conjure/editor/ui/editor_layer.h"
@@ -54,7 +55,7 @@
 namespace {
     using namespace conjure;
 
-    constexpr int EXIT_STARTUP_FAILURE = 2;         // 04_editor.md 3.11: engine or project startup failure
+    constexpr int EXIT_STARTUP_FAILURE = editor::EXIT_STARTUP_FAILURE;  // 04_editor.md 3.11
     constexpr int EXIT_BAD_ARGUMENTS = static_cast<int>(engine::exit_code::BAD_ARGUMENTS);
     constexpr std::string_view HELP_HINT = "conjure_editor: run 'conjure_editor --help' for the options\n";
 

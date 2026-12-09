@@ -33,6 +33,12 @@ kind: header
 class editor_application;
 ```
 
+## Constants
+
+| Name | Type | Value | Description |
+|---|---|---|---|
+| <a id="variable-EXIT_STARTUP_FAILURE"></a><code>EXIT_STARTUP_FAILURE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <span class="k">int</span></code> | <code class="signature"><span class="mi">2</span></code> | <code>conjure_editor</code>&#x27;s exit code for an engine or project startup failure, shared by its main and by <code><a href="editor-application/editor-application.html">editor_application</a></code>, which quits with it when a <code>project.open</code> restart fails for both projects. The editor&#x27;s table, not <code><a href="../../engine/engine/exit-code.html#symbol-exit-code">engine::exit_code</a></code>&#x27;s: there 2 is <code>RUNTIME_FAILURE</code>. |
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
