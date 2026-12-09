@@ -737,6 +737,7 @@ namespace {
         return result;
     }
 
+#if CONJURE_RHI_VULKAN
     /// <summary>
     /// Says so with MESSAGE when the software Vulkan device of a case runs without the Khronos validation layer, or
     /// without the debug-utils route its messages take to the log: the device then logged one of its two warnings
@@ -750,6 +751,7 @@ namespace {
                     "exercises nothing, only its image checks do");
         }
     }
+#endif
 }
 
 TEST_SUITE("renderer/gpu") {
@@ -3145,6 +3147,9 @@ TEST_SUITE("renderer/gpu") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+#if CONJURE_RHI_VULKAN
+    // Registered only where the Vulkan backend is compiled, as the rhi recording case is: elsewhere the two cases
+    // would only skip, and a Windows leg allows no [gpu] skip.
     // Code sweep W5-VULKAN-MESHES: every perspective frame on lavapipe was black. glslang, unlike dxc, has no -Zpr, so
     // the SPIR-V read every matrix of a buffer transposed and threw each projected vertex out of the clip volume; only
     // orthographic frames without translation survived. The two cases below fail without common.hlsli's row-major
@@ -3274,4 +3279,5 @@ TEST_SUITE("renderer/gpu") {
         }
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
+#endif
 }
