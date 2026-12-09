@@ -96,11 +96,14 @@ TEST_SUITE("editor/theme") {
         testing::log_capture logs = {};
         const std::span<const builtin_theme_file> files = builtin_theme_files();
         const std::span<const theme> themes = builtin_themes();
-        REQUIRE(files.size() == 6);
+        // editor UX round 2, OWNER ADDENDUM 'More built-in themes': nine simple dark built-ins follow High contrast,
+        // 15 in all (was 6); the six originals keep their places.
+        REQUIRE(files.size() == 15);
         REQUIRE(themes.size() == files.size());
 
-        constexpr std::array<std::string_view, 6> NAMES = {
+        constexpr std::array<std::string_view, 15> NAMES = {
             "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
+            "Emerald", "Citrine", "Amethyst", "Ruby", "Tangerine", "Teal", "Rose", "Sky", "Graphite",
         };
         for (usize index = 0; index < files.size(); ++index) {
             CAPTURE(files[index].fileName);
@@ -118,6 +121,44 @@ TEST_SUITE("editor/theme") {
         CHECK(midnight().base == DARK_THEME_BASE);
         // Loading the built-ins logged nothing: no built-in file lacks a member or breaks a rule.
         CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("theme - the added built-ins are dark variations of Midnight, each with its own accent") {
+        // The OWNER ADDENDUM 'More built-in themes' (DESIGN 8a): after the six originals come simple colour themes on
+        // the dark base, with Midnight's fonts and metrics, flat chrome and an accent of their own.
+        const std::span<const builtin_theme_file> files = builtin_theme_files();
+        const std::span<const theme> themes = builtin_themes();
+        constexpr usize ORIGINALS = 6;
+        REQUIRE(themes.size() == 15);
+        REQUIRE(files.size() == themes.size());
+        for (usize index = ORIGINALS; index < themes.size(); ++index) {
+            const theme &value = themes[index];
+            CAPTURE(value.name);
+            CHECK(value.base == DARK_THEME_BASE);
+            CHECK(value.fonts == midnight().fonts);
+            CHECK(value.fonts.ui == "Inter");
+            CHECK(value.fonts.mono == "Fira Code");
+            CHECK(value.metrics == midnight().metrics);
+            CHECK(files[index].fileName == theme_file_name(value.name));
+            // Flat chrome: no gradient anywhere.
+            CHECK(value.chrome.title.kind == theme_fill_kind::FLAT);
+            CHECK(value.chrome.toolbar.kind == theme_fill_kind::FLAT);
+            CHECK(value.chrome.status.kind == theme_fill_kind::FLAT);
+            CHECK(value.chrome.viewportBackdrop.kind == theme_fill_kind::FLAT);
+            // Its own panel tint, not Midnight's.
+            CHECK_FALSE(value.colours.panel == midnight().colours.panel);
+        }
+        // No two of the 15 share an accent: every pair differs by at least a CIEDE2000 of 2, where
+        // theme_colour_difference says a difference is seen at a glance (the nearest pair, Rose and Synthwave, is 3.3).
+        constexpr f64 MIN_ACCENT_DIFFERENCE = 2.0;
+        for (usize first = 0; first < themes.size(); ++first) {
+            for (usize second = first + 1; second < themes.size(); ++second) {
+                CAPTURE(themes[first].name);
+                CAPTURE(themes[second].name);
+                CHECK(theme_colour_difference(themes[first].colours.accent, themes[second].colours.accent) >=
+                  MIN_ACCENT_DIFFERENCE);
+            }
+        }
     }
 
     TEST_CASE("theme - the built-ins and a new theme name the shipped families, Inter and Fira Code") {

@@ -643,7 +643,13 @@ TEST_SUITE("editor/kit/golden") {
         CHECK(kit_test::KIT_LIMITS.maxMeanAbsoluteError == 0.25f);
 
         // Every theme's file name, as the references are named, and its mockup render's.
-        CHECK(kit_test::GOLDEN_THEMES.size() == builtin_themes().size());
+        // editor UX round 2, OWNER ADDENDUM 'More built-in themes': the golden themes are the first six built-ins in
+        // order; the added themes get no goldens (was GOLDEN_THEMES.size() == builtin_themes().size()).
+        REQUIRE(builtin_themes().size() >= kit_test::GOLDEN_THEMES.size());
+        for (usize index = 0; index < kit_test::GOLDEN_THEMES.size(); ++index) {
+            CAPTURE(index);
+            CHECK(kit_test::GOLDEN_THEMES[index].name == builtin_themes()[index].name);
+        }
         for (const kit_test::golden_theme &theme : kit_test::GOLDEN_THEMES) {
             CAPTURE(theme.name);
             CHECK(find_builtin_theme(theme.name) != nullptr);

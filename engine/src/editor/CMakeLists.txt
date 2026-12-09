@@ -307,6 +307,15 @@ set(CONJURE_EDITOR_THEME_FILES
     ${CONJURE_EDITOR_THEME_DIR}/aurora.conjure-theme.json
     ${CONJURE_EDITOR_THEME_DIR}/synthwave.conjure-theme.json
     ${CONJURE_EDITOR_THEME_DIR}/high-contrast.conjure-theme.json
+    ${CONJURE_EDITOR_THEME_DIR}/emerald.conjure-theme.json
+    ${CONJURE_EDITOR_THEME_DIR}/citrine.conjure-theme.json
+    ${CONJURE_EDITOR_THEME_DIR}/amethyst.conjure-theme.json
+    ${CONJURE_EDITOR_THEME_DIR}/ruby.conjure-theme.json
+    ${CONJURE_EDITOR_THEME_DIR}/tangerine.conjure-theme.json
+    ${CONJURE_EDITOR_THEME_DIR}/teal.conjure-theme.json
+    ${CONJURE_EDITOR_THEME_DIR}/rose.conjure-theme.json
+    ${CONJURE_EDITOR_THEME_DIR}/sky.conjure-theme.json
+    ${CONJURE_EDITOR_THEME_DIR}/graphite.conjure-theme.json
 )
 set(CONJURE_EDITOR_THEME_SCRIPT "${CONJURE_EDITOR_THEME_DIR}/embed_builtin_themes.cmake")
 set(CONJURE_EDITOR_THEME_DATA "${CMAKE_CURRENT_BINARY_DIR}/generated/builtin_theme_data.cpp")

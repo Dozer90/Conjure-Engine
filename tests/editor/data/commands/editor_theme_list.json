@@ -39,6 +39,51 @@
           "name": "High contrast",
           "builtIn": true,
           "valid": true
+        },
+        {
+          "name": "Emerald",
+          "builtIn": true,
+          "valid": true
+        },
+        {
+          "name": "Citrine",
+          "builtIn": true,
+          "valid": true
+        },
+        {
+          "name": "Amethyst",
+          "builtIn": true,
+          "valid": true
+        },
+        {
+          "name": "Ruby",
+          "builtIn": true,
+          "valid": true
+        },
+        {
+          "name": "Tangerine",
+          "builtIn": true,
+          "valid": true
+        },
+        {
+          "name": "Teal",
+          "builtIn": true,
+          "valid": true
+        },
+        {
+          "name": "Rose",
+          "builtIn": true,
+          "valid": true
+        },
+        {
+          "name": "Sky",
+          "builtIn": true,
+          "valid": true
+        },
+        {
+          "name": "Graphite",
+          "builtIn": true,
+          "valid": true
         }
       ]
     }

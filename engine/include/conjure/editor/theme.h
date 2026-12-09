@@ -475,8 +475,10 @@ namespace conjure::editor {
 
     /// <summary>
     /// The built-in themes in their fixed order: Midnight (the default and the "dark" base), Autumn, Deep Ocean,
-    /// Aurora, Synthwave, High contrast. Embedded into the editor at build time from their theme files, parsed
-    /// once on the first call (thread-safe) and complete; every one passes validate_theme.
+    /// Aurora, Synthwave, High contrast, then the simple dark variations of Midnight, each with its own accent:
+    /// Emerald, Citrine, Amethyst, Ruby, Tangerine, Teal, Rose, Sky, Graphite (15 in all). Embedded into the editor
+    /// at build time from their theme files, parsed once on the first call (thread-safe) and complete; every one
+    /// passes validate_theme.
     /// </summary>
     [[nodiscard]] CONJURE_API std::span<const theme> builtin_themes();
 
