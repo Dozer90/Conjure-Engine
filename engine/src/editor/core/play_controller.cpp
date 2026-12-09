@@ -399,6 +399,7 @@ namespace conjure::editor {
     core::result<persist_pin_result> play_controller::pin(const persist_request &request) {
         CONJURE_TRY_ASSIGN(persist_pin_result result, mPersist.pin(*mContext, snapshot(), request));
         if (result.added) {
+            ++mPinsAdded;
             emit_persist_changed();
         }
         return result;

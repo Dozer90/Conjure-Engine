@@ -1,26 +1,16 @@
 #include "conjure/editor/ui/panels/toolbar_panel.h"
 
-#include "editor/ui/display_text.h"
 #include "editor/ui/ui_common.h"
 
 #include "conjure/editor/kit/kit.h"
-#include "conjure/editor/persist_list.h"
 #include "conjure/editor/play_controller.h"
-#include "conjure/editor/ui/panels/persist_panel.h"
-
-#include "conjure/ecs/entity.h"
-#include "conjure/scene/scene.h"
 
 #include <algorithm>
 #include <array>
-#include <format>
-#include <optional>
-#include <span>
 #include <string_view>
-#include <utility>
 
-// The toolbar, drawn with the widget kit alone (docs/design/04b_editor_widget_kit.md 3.16.3 E3 to E9, 3.16.11), and
-// the Persist pill's pinned list (3.16.11, phase 2).
+// The toolbar, drawn with the widget kit alone (docs/design/04b_editor_widget_kit.md 3.16.3 E3 to E9). The pins of a
+// play session are the Persist panel's (editor UX round 2, items 5 and 16): no toolbar control lists them.
 
 namespace conjure::editor::ui {
 
@@ -222,19 +212,12 @@ namespace conjure::editor::ui {
             draw_space(strip, target);
             draw_snap(strip, target);
         }
+        // The play group, the only centred cluster, between two equal spacers (editor UX round 2, item 5: the
+        // Persist pill that followed it is gone).
         (void) strip.spacer();
         draw_play_controls(context, strip);
-        draw_persist(context);
         (void) strip.spacer();
         draw_layout(context);
-    }
-
-    std::string_view toolbar_panel::take_panel_request() noexcept {
-        return std::exchange(mPanelRequest, std::string_view());
-    }
-
-    std::optional<persist_entry> toolbar_panel::take_reveal_request() noexcept {
-        return std::exchange(mRevealRequest, std::nullopt);
     }
 
     f32 toolbar_panel::height() noexcept {
@@ -353,119 +336,6 @@ namespace conjure::editor::ui {
         // would do nothing (no control without a use, 3.16.12).
         if (kit::menu_item(LAYOUT_RESET_ITEM, {.label = "Reset layout"})) {
             support::fire_command(context, "editor.layout.reset", core::json::document::object());
-        }
-    }
-
-    void toolbar_panel::draw_persist(editor_context &context) {
-        // "Persist 4", one label as the mockup draws it, in a fixed buffer: the toolbar draws every frame and must
-        // not allocate for its counter.
-        std::array<char, 32> text = {};
-        const usize pins = context.play().persisted().size();
-        const auto written = std::format_to_n(text.data(), text.size() - 1, "Persist {}", pins);
-        const std::string_view shown(text.data(), static_cast<usize>(written.out - text.data()));
-        {
-            // Pins exist only while playing or paused (3.13), whatever is selected.
-            const kit::disabled_scope off(context.play().is_editing());
-            const kit::button_props props = {
-              .label = shown,
-              .icon = "persist.pin",
-              .emphasis = kit::tone::PERSIST,
-              .iconSize = kit::metric::PIN_ICON,
-              // Drawn open while its list is up, as a dropdown is (3.16.12, S2).
-              .open = kit::is_popup_open(PINNED_LIST_KEY),
-            };
-            if (kit::button(PERSIST_KEY, props)) {
-                // In the strip's window, at the pill's id level, where the list below is drawn.
-                kit::open_popup(PINNED_LIST_KEY);
-            }
-            (void) kit::tooltip("The values pinned in this play session: click to list them and go to one");
-        }
-        // Pins exist only while playing or paused: a list open when play stops (Shift+F5 or an agent's play.stop,
-        // which leave it up) closes with the session, rather than say how to pin while nothing can be pinned.
-        if (context.play().is_editing()) {
-            kit::close_popup(PINNED_LIST_KEY);
-        }
-        // Under the pill (the item submitted last; the tooltip's window gives it back). The rows are rebuilt only
-        // while the list is open, so the closed toolbar allocates nothing; the values change as the game plays.
-        if (kit::is_popup_open(PINNED_LIST_KEY)) {
-            build_pinned_rows(context);
-        }
-        const kit::popup_list_props props = {.empty = PINNED_LIST_EMPTY};
-        if (const std::optional<usize> chosen = kit::popup_list(PINNED_LIST_KEY, mPinRows, props); chosen.has_value()) {
-            go_to_pin(context, *chosen);
-        }
-    }
-
-    void toolbar_panel::build_pinned_rows(editor_context &context) {
-        const std::span<const persist_entry> entries = context.play().persisted().entries();
-        const scene::scene *scene = context.has_scene() ? &context.scene() : nullptr;
-        // Resized, not cleared: the strings keep their memory from one frame of the open list to the next.
-        mPins.resize(entries.size());
-        for (usize index = 0; index < entries.size(); ++index) {
-            const persist_entry &entry = entries[index];
-            pinned_pin &pin = mPins[index];
-            const ecs::entity entity = scene != nullptr ? scene->find_guid(entry.entity) : ecs::entity{};
-            pin.entity = entry.entity;
-            pin.destroyed = entity.is_null();
-            // "Entity > Component > Field" in the names people see (the inspector's, display_text.h), 3.16.11: the
-            // entity named as the Persist panel names it, its guid shortened where it has no name or is gone, so what
-            // was pinned still shows.
-            pin.text.clear();
-            persist_panel::append_entity_label(pin.text, scene, entry.entity);
-            if (entry.scope == persist_scope::ENTITY) {
-                if (entry.children) {
-                    pin.text += " + children";
-                }
-            } else {
-                pin.text += " > ";
-                pin.text += persist_panel::target_title(context, entry);
-            }
-            if (pin.destroyed) {
-                pin.detail.assign(DESTROYED_NOTE);
-            } else if (entry.scope == persist_scope::ENTITY) {
-                pin.detail.clear();
-            } else {
-                pin.detail = persist_panel::value_summary(context, entry);
-            }
-        }
-        // The rows view the strings above, which stay put until the next rebuild.
-        mPinRows.resize(mPins.size());
-        for (usize index = 0; index < mPins.size(); ++index) {
-            const pinned_pin &pin = mPins[index];
-            kit::list_row &row = mPinRows[index];
-            row.text = pin.text;
-            row.detail = pin.detail;
-            row.icon = {};
-            row.detailRole = pin.destroyed ? kit::type_role::BODY : kit::type_role::MONO;
-            row.detailColour = pin.destroyed ? kit::colour_token::FAINT : kit::colour_token::MUTED;
-        }
-    }
-
-    void toolbar_panel::go_to_pin(editor_context &context, usize index) {
-        if (index >= mPins.size()) {
-            return;
-        }
-        const pinned_pin &pin = mPins[index];
-        // A pin on an entity destroyed in play has nothing to select: selection.set would be refused (a WARN), so the
-        // list only closes and the selection stays as it was.
-        if (pin.destroyed) {
-            return;
-        }
-        core::json::document entities = core::json::document::array();
-        entities.push_back(pin.entity.to_string());
-        const core::result<core::json::document> selected = support::run_command(
-          context,
-          "selection.set",
-          core::json::object({{"entities", std::move(entities)}})
-        );
-        if (!selected.has_value()) {
-            return;
-        }
-        mPanelRequest = INSPECTOR_PANEL;
-        // The rows were built from the pins of this frame, in their order: the row's index is its pin's.
-        const std::span<const persist_entry> entries = context.play().persisted().entries();
-        if (index < entries.size()) {
-            mRevealRequest = entries[index];
         }
     }
 }

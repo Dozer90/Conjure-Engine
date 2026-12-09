@@ -28,8 +28,8 @@
 //
 //   menu bar     File, Edit, Assets, Entity, Play, Window, Help, then the title area: the project's name, "/", the
 //                scene's file name and, while the scene has unsaved changes, the play-tone dot (TITLE_UNSAVED_KEY)
-//   toolbar      a fixed strip drawn with the widget kit (toolbar_panel): tools, space, snap, play controls,
-//                persist, layout (undo and redo are the Edit menu's and Ctrl+Z / Ctrl+Y)
+//   toolbar      a fixed strip drawn with the widget kit (toolbar_panel): tools, space, snap, play controls, layout
+//                (undo and redo are the Edit menu's and Ctrl+Z / Ctrl+Y)
 //   dockspace    the panels, docked; a pass-through central node
 //   status bar   a fixed strip drawn with the widget kit (status_bar): the AI port and clients (only while a
 //                transport is open), build and GPU, fps
@@ -226,6 +226,7 @@ namespace conjure::editor::ui {
             std::string mDialogProblem = "";
             std::string mMessage = "";
             std::string mPanelToShow = "";              // show_panel(): focused when it next draws
+            std::string mPanelToFront = "";             // bring_forward(): its tab selected, the focus left alone
             std::string mTabMenuPanel = "";             // the panel whose tab's context menu is open or opening
             kit::rect mTabMenuAnchor = {};              // where that menu opens: the pointer at the right click
             void *mSettingsContext = nullptr;           // the ImGui context (opaque here) the open-panel settings
@@ -235,6 +236,10 @@ namespace conjure::editor::ui {
             u32 mFramesDrawn = 0;
             u32 mDefaultLayoutsBuilt = 0;
             u32 mDefaultTabsFrames = 0;                 // frames left to bring the default layout's front tabs forward
+            u32 mFrontFrames = 0;                       // frames left to bring mPanelToFront forward
+            u32 mFrontFocus = 0;                        // the ImGui id of the window focused when bring_forward()
+                                                        // opened a closed panel: it gets the focus back
+            u64 mPinsSeen = 0;                          // play_controller::pins_added() at the last draw
             usize mSceneChoice = 0;
             usize mScriptTemplate = 0;                  // New script's template: 0 Behaviour, 1 Empty
             usize mScriptChoice = 0;                    // the class chosen in Attach script's list
@@ -242,6 +247,7 @@ namespace conjure::editor::ui {
             dialog_kind mShownDialog = dialog_kind::NONE;   // the dialog whose popup was drawn last
             bool mDialogOpenRequested = false;          // open mDialog's popup on the next draw
             bool mLayoutLoaded = false;
+            bool mPinsAdopted = false;                  // mPinsSeen holds a value read by a draw
             bool mDefaultLayoutPending = false;         // build the default layout at the next draw that can
             bool mLayoutResetRequested = false;         // Reset layout / editor.layout.reset, consumed by draw()
             bool mLayoutSaveFailed = false;             // one WARN per run of failed saves
@@ -276,11 +282,28 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// Brings a registered panel to the front: opens it as open_panel() does and, when it next draws, gives its
-            /// window the focus, which shows its tab in its dock node (from the frame after). What the Persist pill's
-            /// pinned list does with the Inspector (docs/design/04b_editor_widget_kit.md 3.16.11). False when unknown.
-            /// A later request replaces one not carried out yet.
+            /// window the focus, which shows its tab in its dock node (from the frame after). What a Persist panel
+            /// row's go-to does with the Inspector (docs/design/04b_editor_widget_kit.md 3.16.11; editor UX round 2,
+            /// item 16). False when unknown. A later request replaces one not carried out yet.
             /// </summary>
             bool show_panel(std::string_view name);
+
+            /// <summary>
+            /// Brings a registered panel forward without taking the focus: opens it as open_panel() does, then over
+            /// the next few frames, once its window is in its dock node's tab bar, selects its tab there. The focus
+            /// moves with the tab only when the focused window is in that node (as a click on the tab would move it);
+            /// a floating window is put in front of the others. What a new pin does with the Persist panel while
+            /// playing or paused (editor UX round 2, item 16). False when unknown. A later request replaces one not
+            /// carried out yet.
+            /// </summary>
+            bool bring_forward(std::string_view name);
+
+            /// <summary>
+            /// The panel bring_forward() is bringing forward; "" when none.
+            /// </summary>
+            [[nodiscard]] std::string_view panel_to_front() const noexcept {
+                return mFrontFrames > 0 ? std::string_view(mPanelToFront) : std::string_view();
+            }
 
             /// <summary>
             /// The panel show_panel() will bring to the front at its next draw; "" when none.
@@ -602,11 +625,14 @@ namespace conjure::editor::ui {
             void remove_module_panels();
             void remember_open_state(std::string_view name, bool open);
             [[nodiscard]] gizmo_controller *scene_gizmo() noexcept;
+            void take_persist_go_to();
+            void front_persist_on_pin(editor_context &context);
             [[nodiscard]] bool saved_open_state(std::string_view name, bool &outOpen) const noexcept;
 
             // editor_workspace_layout.cpp
             [[nodiscard]] bool build_default_layout();
             void settle_default_tabs();
+            void settle_front_panel();
             void reset_open_states();
             void apply_saved_open_states();
             void ensure_settings_handler();

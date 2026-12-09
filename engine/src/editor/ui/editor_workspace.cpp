@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -35,6 +36,9 @@ namespace conjure::editor::ui {
 
     namespace {
         using builtin_factory = std::unique_ptr<editor_panel> (*)(const property_drawer_registry &drawers);
+
+        // The registry name of the Persist panel, which a new pin brings forward and whose rows go to their pins.
+        constexpr std::string_view PERSIST_PANEL = "persist";
 
         struct builtin_panel {
             const char *name = "";
@@ -276,18 +280,6 @@ namespace conjure::editor::ui {
         // The bars after the dockspace: each side bar reserves its strip of the work area from the next frame on.
         draw_menu_bar(context);
         mToolbar.draw(context, scene_gizmo());
-        // Right after the toolbar and before the panels: a pinned list row that selected its entity brings the
-        // Inspector forward, which takes the focus as it begins this frame, and sends it to the pin, which it scrolls
-        // to and lights as it draws (04b 3.16.11).
-        if (const std::string_view panel = mToolbar.take_panel_request(); !panel.empty()) {
-            (void) show_panel(panel);
-        }
-        if (const std::optional<persist_entry> pin = mToolbar.take_reveal_request(); pin.has_value()) {
-            editor_panel *found = find_panel(toolbar_panel::INSPECTOR_PANEL);
-            if (inspector_panel *inspector = dynamic_cast<inspector_panel *>(found); inspector != nullptr) {
-                inspector->reveal_pin(*pin);
-            }
-        }
         mStatusBar.draw(context);
         handle_global_shortcuts(context);
         // By index, never by iterator: a panel may open another one while it draws (open_panel appends).
@@ -296,12 +288,17 @@ namespace conjure::editor::ui {
         }
         // A scene the Assets panel opened goes through the unsaved-changes question, as File > Open scene does.
         take_asset_scene_request(context);
+        // A Persist row that selected its entity brings the Inspector forward and sends it to the pin (editor UX round
+        // 2, item 16); a new pin brings the Persist panel forward without the focus.
+        take_persist_go_to();
+        front_persist_on_pin(context);
         // The Window menu's hides once the panels drew: a panel hidden before its window began would leave ImGui a
         // tab in its node's bar this frame with nothing to decorate it (a blank tab over an empty node).
         hide_requested_panels();
         // After a build of the default layout, its front tabs once the panels' windows have docked (the nodes lay
-        // their bars out from this in the next frame).
+        // their bars out from this in the next frame); then a panel bring_forward() asked for.
         settle_default_tabs();
+        settle_front_panel();
         // After the panels: their begins saw this frame's right click, and the menu acts on what they drew.
         draw_tab_menu(context);
         track_open_states();
@@ -319,6 +316,45 @@ namespace conjure::editor::ui {
             save_layout_now(context);
         }
         ++mFramesDrawn;
+    }
+
+    void editor_workspace::take_persist_go_to() {
+        persist_panel *persist = dynamic_cast<persist_panel *>(find_panel(PERSIST_PANEL));
+        if (persist == nullptr) {
+            return;
+        }
+        const std::optional<persist_entry> pin = persist->take_go_to_request();
+        if (!pin.has_value()) {
+            return;
+        }
+        // The Inspector takes the focus as it next begins (show_panel), which shows its tab, and scrolls to what the
+        // pin keeps and lights it as it next draws (04b 3.16.11, phase 3).
+        if (!show_panel(persist_panel::INSPECTOR_PANEL)) {
+            return;
+        }
+        editor_panel *found = find_panel(persist_panel::INSPECTOR_PANEL);
+        if (inspector_panel *inspector = dynamic_cast<inspector_panel *>(found); inspector != nullptr) {
+            inspector->reveal_pin(*pin);
+        }
+    }
+
+    void editor_workspace::front_persist_on_pin(editor_context &context) {
+        // Only a pin that adds an entry counts (inspector pins, Alt+click, entity pins, protocol play.persist); pins
+        // made before this workspace drew are adopted, never shown for.
+        const u64 added = context.play().pins_added();
+        if (!mPinsAdopted) {
+            mPinsAdopted = true;
+            mPinsSeen = added;
+            return;
+        }
+        if (added == mPinsSeen) {
+            return;
+        }
+        const bool grew = added > mPinsSeen;
+        mPinsSeen = added;
+        if (grew && !context.play().is_editing()) {
+            (void) bring_forward(PERSIST_PANEL);
+        }
     }
 
     usize editor_workspace::open_panel_count() const noexcept {

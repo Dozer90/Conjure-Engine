@@ -92,6 +92,7 @@ namespace conjure::editor {
             f64 mSessionStartFixedTime = 0.0;
             u64 mEndedFixedSteps = 0;
             u64 mStateChanges = 0;
+            u64 mPinsAdded = 0;                         // pin() calls that added an entry, over every session
             f64 mEndedSimulationTime = 0.0;
             bool mWarnedUnrecordedEdit = false;
             bool mWarnedFileEdit = false;
@@ -261,6 +262,16 @@ namespace conjure::editor {
             /// changed. WRONG_PLAY_STATE while EDITING.
             /// </summary>
             [[nodiscard]] core::result<persist_pin_result> pin(const persist_request &request);
+
+            /// <summary>
+            /// How many pin() calls added an entry (persist_pin_result::added) since the controller was made, over
+            /// every play session: the Inspector's pins, Alt+click, entity pins and the protocol's play.persist alike.
+            /// A request an existing pin covered, an unpin and play.start's clearing of the list do not move it. The
+            /// workspace brings the Persist panel forward when it grows (editor UX round 2, item 16).
+            /// </summary>
+            [[nodiscard]] u64 pins_added() const noexcept {
+                return mPinsAdded;
+            }
 
             /// <summary>
             /// Removes pins (persist_list::unpin) and emits persist.changed when any went.

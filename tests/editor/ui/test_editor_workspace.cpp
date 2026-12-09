@@ -177,6 +177,32 @@ namespace {
         return ImGui::FindWindowByName(label.c_str());
     }
 
+    /// <summary>
+    /// The rows of the Persist panel's pins table the last frame drew, top to bottom (table rows inside its window).
+    /// </summary>
+    [[nodiscard]] std::vector<const kit::record_item *> persist_rows(const kit::frame_record &record) {
+        std::vector<const kit::record_item *> rows = {};
+        const ImGuiWindow *persist = panel_window("persist");
+        if (persist == nullptr) {
+            return rows;
+        }
+        for (const kit::record_item &item : record.items()) {
+            const math::vec2 centre = item.bounds.centre();
+            if (item.kind == kit::widget_kind::TABLE_ROW && persist->Rect().Contains(ImVec2(centre.x, centre.y))) {
+                rows.push_back(&item);
+            }
+        }
+        return rows;
+    }
+
+    /// <summary>
+    /// True while the panel's window is the one its dock node shows.
+    /// </summary>
+    [[nodiscard]] bool shown_in_node(std::string_view name) {
+        const ImGuiWindow *window = panel_window(name);
+        return window != nullptr && window->DockNode != nullptr && window->DockNode->VisibleWindow == window;
+    }
+
     [[nodiscard]] std::filesystem::path layout_path(const editor_test::headless_editor &editor) {
         return editor.project_directory() / ".conjure" / "editor_layout.ini";
     }
@@ -3982,7 +4008,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(ImGui::GetCurrentContext()->OpenPopupStack.Size == 0);
     }
 
-    TEST_CASE("editor_workspace - a pinned list row selects its entity and brings the Inspector forward, open or not") {
+    TEST_CASE("editor_workspace - a Persist row selects its entity and brings the Inspector forward, open or not") {
+        // editor UX round 2, item 16: the Persist panel's rows took the job of the toolbar pill's pinned list (item 5).
         editor_test::headless_editor editor = {};
         const std::string thing = editor.create_entity("Thing");
         imgui_frame_scope scope(math::vec2(1600.0f, 867.0f));
@@ -4002,20 +4029,13 @@ TEST_SUITE("editor/ui/editor_workspace") {
         (void) editor.ok("play.persist", core::json::object({{"entity", thing}, {"path", "transform.position"}}));
         editor.context().selection().clear();
         const auto choose_first_row = [&]() {
-            // The pill, by id, then the list's only row.
-            const kit::record_item *pill = nullptr;
-            for (const kit::record_item &item : uiKit.kit().record().items()) {
-                if (item.kind == kit::widget_kind::BUTTON && uiKit.kit().record().key_of(item) == "persist") {
-                    pill = &item;
-                }
-            }
-            REQUIRE(pill != nullptr);
-            ImGui::ActivateItemByID(pill->id);
+            // The Persist panel in front of its node, then its table's only row, by id.
+            REQUIRE(workspace.show_panel("persist"));
             draw_frame(editor, workspace, scope);
             draw_frame(editor, workspace, scope);
-            const std::vector<const kit::record_item *> rows = list_rows();
+            const std::vector<const kit::record_item *> rows = persist_rows(uiKit.kit().record());
             REQUIRE(rows.size() == 1);
-            CHECK(uiKit.kit().record().text_of(*rows[0]).starts_with("Thing > Transform > Position"));
+            CHECK(uiKit.kit().record().text_of(*rows[0]).starts_with("Thing"));
             ImGui::ActivateItemByID(rows[0]->id);
             for (int frame = 0; frame < 3; ++frame) {
                 draw_frame(editor, workspace, scope);
@@ -4031,6 +4051,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         REQUIRE(editor.context().selection().size() == 1);
         CHECK(editor.context().selection().primary().to_string() == thing);
         CHECK(inspector->DockNode->VisibleWindow == inspector);
+        // As show_panel does, the Inspector has the focus.
+        CHECK(ImGui::GetCurrentContext()->NavWindow == inspector);
 
         // Closed, the Inspector is opened again in its place, and in front.
         editor.context().selection().clear();
@@ -4045,8 +4067,9 @@ TEST_SUITE("editor/ui/editor_workspace") {
         (void) editor.ok("play.stop");
     }
 
-    TEST_CASE("editor_workspace - a pinned list row sends the Inspector to the pinned field, opened and lit") {
-        // 04b 3.16.11, phase 3: the row's click also scrolls the inspector to the pin, opening a collapsed section on
+    TEST_CASE("editor_workspace - a Persist row sends the Inspector to the pinned field, opened and lit") {
+        // 04b 3.16.11, phase 3, from the Persist panel's rows (editor UX round 2, item 16; the toolbar's pinned list
+        // did it before item 5): the row's click also scrolls the inspector to the pin, opening a collapsed section on
         // the way, and lights the row in the persist tone; a gone entity's row has nothing to scroll to.
         editor_test::headless_editor editor = {};
         const std::string thing = editor.create_entity("Thing");
@@ -4085,15 +4108,16 @@ TEST_SUITE("editor/ui/editor_workspace") {
         (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({other})}}));
         draw_frame(editor, workspace, scope);
         const auto choose_row = [&](usize index) {
-            const kit::record_item *pill = find(kit::widget_kind::BUTTON, "persist");
-            REQUIRE(pill != nullptr);
-            ImGui::ActivateItemByID(pill->id);
+            REQUIRE(workspace.show_panel("persist"));
             draw_frame(editor, workspace, scope);
             draw_frame(editor, workspace, scope);
-            const std::vector<const kit::record_item *> rows = list_rows();
+            const std::vector<const kit::record_item *> rows = persist_rows(record);
             REQUIRE(rows.size() == 2);
             ImGui::ActivateItemByID(rows[index]->id);
             draw_frame(editor, workspace, scope);
+            draw_frame(editor, workspace, scope);
+            // editor UX round 2, item 16: the go-to is taken after the panels drew (the pill's was taken right after
+            // the toolbar, before them), so the Inspector reveals the pin a frame later.
             draw_frame(editor, workspace, scope);
         };
         choose_row(0);
@@ -4117,6 +4141,165 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK_FALSE(inspector->reveal().pending());
         CHECK(inspector->reveal().highlighted() == before);
         CHECK(editor.context().selection().primary().to_string() == other);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("editor_workspace - the Persist panel comes to the front on the first pin without taking focus") {
+        // editor UX round 2, item 16: pinning anything that adds an entry brings the Persist panel forward (its tab
+        // selected, opened if it was closed) and leaves the focus where it was; a covered pin, an unpin or editing
+        // brings nothing forward.
+        editor_test::headless_editor editor = {};
+        const std::string first = editor.create_entity("First");
+        const std::string second = editor.create_entity("Second");
+        const std::string third = editor.create_entity("Third");
+        const std::string fourth = editor.create_entity("Fourth");
+        const std::string fifth = editor.create_entity("Fifth");
+        const std::string sixth = editor.create_entity("Sixth");
+        imgui_frame_scope scope(math::vec2(1600.0f, 900.0f));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        const auto frames = [&](int count) {
+            for (int frame = 0; frame < count; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+        };
+        const auto nav_window = []() {
+            return ImGui::GetCurrentContext()->NavWindow;
+        };
+        frames(4);
+        // Assets in front of the bottom-left node, the Inspector focused.
+        REQUIRE(workspace.show_panel("inspector"));
+        frames(2);
+        const ImGuiWindow *inspector = panel_window("inspector");
+        REQUIRE(inspector != nullptr);
+        REQUIRE(shown_in_node("assets"));
+        REQUIRE_FALSE(shown_in_node("persist"));
+        REQUIRE(nav_window() == inspector);
+        (void) editor.ok("play.start");
+        frames(2);
+        CHECK(shown_in_node("assets"));
+
+        // The first pin (a protocol play.persist): Persist in front of its node, the focus unchanged.
+        (void) editor.ok("play.persist", core::json::object({{"entity", first}}));
+        frames(3);
+        CHECK(shown_in_node("persist"));
+        CHECK_FALSE(shown_in_node("assets"));
+        CHECK(nav_window() == inspector);
+        CHECK(workspace.panel_to_front().empty());
+
+        // Assets shown again; a pin an existing one covers, and an unpin, bring nothing forward.
+        REQUIRE(workspace.show_panel("assets"));
+        frames(2);
+        REQUIRE(workspace.show_panel("inspector"));
+        frames(2);
+        REQUIRE(shown_in_node("assets"));
+        REQUIRE(nav_window() == inspector);
+        const u64 added = editor.context().play().pins_added();
+        (void) editor.ok("play.persist", core::json::object({{"entity", first}, {"path", "transform.position"}}));
+        REQUIRE(editor.context().play().pins_added() == added);
+        frames(3);
+        CHECK(shown_in_node("assets"));
+        (void) editor.ok("play.unpersist", core::json::object({{"entity", first}}));
+        frames(3);
+        CHECK(shown_in_node("assets"));
+        CHECK(nav_window() == inspector);
+
+        // A new entry, made as the Inspector makes one (play_controller::pin from the UI): in front again.
+        const auto request_for = [&](const std::string &guid) {
+            persist_request request = {};
+            request.entity = editor.context().scene().find_guid(*core::uuid::parse(guid));
+            return request;
+        };
+        REQUIRE(editor.context().play().pin(request_for(second)).has_value());
+        frames(3);
+        CHECK(shown_in_node("persist"));
+        CHECK(nav_window() == inspector);
+
+        // Closed, a pin opens it in its place, in front.
+        workspace.find_panel("persist")->set_open(false);
+        frames(2);
+        REQUIRE(shown_in_node("assets"));
+        (void) editor.ok("play.persist", core::json::object({{"entity", third}}));
+        frames(4);
+        REQUIRE(workspace.find_panel("persist")->is_open());
+        CHECK(shown_in_node("persist"));
+        REQUIRE(panel_window("persist")->DockNode != nullptr);
+        CHECK(panel_window("persist")->DockNode == panel_window("assets")->DockNode);
+        CHECK(nav_window() == inspector);
+
+        // Closed, two pins a frame apart: the second comes while the reopened panel holds the focus it took as it
+        // appeared, and the focus still goes back to the Inspector.
+        workspace.find_panel("persist")->set_open(false);
+        frames(2);
+        REQUIRE(shown_in_node("assets"));
+        REQUIRE(nav_window() == inspector);
+        (void) editor.ok("play.persist", core::json::object({{"entity", fifth}}));
+        frames(1);
+        (void) editor.ok("play.persist", core::json::object({{"entity", sixth}}));
+        frames(4);
+        REQUIRE(workspace.find_panel("persist")->is_open());
+        CHECK(shown_in_node("persist"));
+        CHECK(nav_window() == inspector);
+
+        // Editing: nothing is pinned and nothing comes forward.
+        (void) editor.ok("play.stop");
+        REQUIRE(workspace.show_panel("assets"));
+        frames(2);
+        REQUIRE(shown_in_node("assets"));
+        CHECK_FALSE(editor.context().play().pin(request_for(fourth)).has_value());
+        frames(3);
+        CHECK(shown_in_node("assets"));
+        // The next session's first pin fronts it again.
+        (void) editor.ok("play.start");
+        (void) editor.ok("play.persist", core::json::object({{"entity", fourth}}));
+        frames(3);
+        CHECK(shown_in_node("persist"));
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("editor_workspace - pins made before the first draw are adopted, a floating Persist comes in front") {
+        // editor UX round 2, item 16: the workspace counts the pins from its first draw (a session it never drew
+        // brings nothing forward), and a Persist panel the user undocked is put in front of the other windows.
+        editor_test::headless_editor editor = {};
+        const std::string first = editor.create_entity("First");
+        const std::string second = editor.create_entity("Second");
+        (void) editor.ok("play.start");
+        (void) editor.ok("play.persist", core::json::object({{"entity", first}}));
+        imgui_frame_scope scope(math::vec2(1600.0f, 900.0f));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        for (int frame = 0; frame < 6; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        CHECK(shown_in_node("assets"));
+        CHECK(workspace.panel_to_front().empty());
+
+        // Undocked into a window of its own, behind another floating window.
+        ImGui::DockBuilderDockWindow("###persist", 0);
+        ImGui::DockBuilderDockWindow("###history", 0);
+        REQUIRE(workspace.open_panel("history"));
+        for (int frame = 0; frame < 3; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        ImGuiWindow *persist = panel_window("persist");
+        ImGuiWindow *history = panel_window("history");
+        REQUIRE(persist != nullptr);
+        REQUIRE(history != nullptr);
+        REQUIRE(persist->DockNode == nullptr);
+        ImGui::BringWindowToDisplayFront(history);
+        const ImGuiWindow *focused = ImGui::GetCurrentContext()->NavWindow;
+        const auto display_index = [](const ImGuiWindow *window) {
+            return ImGui::FindWindowDisplayIndex(const_cast<ImGuiWindow *>(window));
+        };
+        REQUIRE(display_index(history) > display_index(persist));
+        (void) editor.ok("play.persist", core::json::object({{"entity", second}}));
+        for (int frame = 0; frame < 2; ++frame) {
+            draw_frame(editor, workspace, scope);
+        }
+        CHECK(display_index(persist) > display_index(history));
+        CHECK(ImGui::GetCurrentContext()->NavWindow == focused);
         (void) editor.ok("play.stop");
     }
 

@@ -631,6 +631,54 @@ TEST_SUITE("editor/play_controller") {
         CHECK(play.state_changes() == start + 6);
     }
 
+    TEST_CASE("play_controller - pins_added counts only pins that add an entry") {
+        // editor UX round 2, item 16: the workspace brings the Persist panel forward when this grows, so it moves for
+        // a new entry alone, through the controller (as the Inspector pins) or the protocol's play.persist alike.
+        editor_test::headless_editor editor = {};
+        const std::string thing = editor.create_entity("Thing");
+        const std::string other = editor.create_entity("Other");
+        play_controller &play = editor.context().play();
+        const u64 start = play.pins_added();
+        // Refused while editing: nothing added.
+        CHECK(editor.fail("play.persist", core::json::object({{"entity", thing}})) ==
+          protocol_error_code::WRONG_PLAY_STATE);
+        CHECK(play.pins_added() == start);
+        // play.start's clearing of the list does not move it.
+        (void) editor.ok("play.start");
+        CHECK(play.pins_added() == start);
+        // A field pin from the UI (play_controller::pin), then one the protocol makes: one each.
+        persist_request request = {};
+        request.entity = editor.scene().find_guid(core::uuid::parse(thing).value());
+        request.path = "transform.position";
+        const core::result<persist_pin_result> field = play.pin(request);
+        CONJURE_REQUIRE_OK(field);
+        REQUIRE(field.value().added);
+        CHECK(play.pins_added() == start + 1);
+        (void) editor.ok("play.persist", core::json::object({{"entity", other}}));
+        CHECK(play.pins_added() == start + 2);
+        // The same pin again, and a field a whole-entity pin covers: no new entry, no count.
+        const core::result<persist_pin_result> again = play.pin(request);
+        CONJURE_REQUIRE_OK(again);
+        CHECK_FALSE(again.value().added);
+        (void) editor.ok("play.persist", core::json::object({{"entity", other}, {"path", "transform.position"}}));
+        CHECK(play.pins_added() == start + 2);
+        CHECK(play.persisted().size() == 2);
+        // A wider pin that replaces the narrower one is a new entry.
+        (void) editor.ok("play.persist", core::json::object({{"entity", thing}, {"component", "transform"}}));
+        CHECK(play.persisted().size() == 2);
+        CHECK(play.pins_added() == start + 3);
+        // Unpins do not move it, neither does a stop or the next start.
+        (void) editor.ok("play.unpersist", core::json::object({{"entity", other}}));
+        CHECK(play.pins_added() == start + 3);
+        (void) editor.ok("play.stop");
+        (void) editor.ok("play.start");
+        CHECK(play.pins_added() == start + 3);
+        CHECK(play.persisted().empty());
+        (void) editor.ok("play.persist", core::json::object({{"entity", other}}));
+        CHECK(play.pins_added() == start + 4);
+        (void) editor.ok("play.stop");
+    }
+
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     TEST_CASE("regression - anti-aliasing design 2.5 play.stop ends a script's anti-aliasing override and the "
       "project's group renders again") {

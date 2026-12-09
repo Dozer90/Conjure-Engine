@@ -9,6 +9,7 @@
 #include "conjure/editor/kit/kit.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/play_controller.h"
+#include "conjure/editor/selection_set.h"
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/reflect/field_info.h"
@@ -33,6 +34,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 namespace conjure::editor::ui {
 
@@ -392,6 +394,10 @@ namespace conjure::editor::ui {
         draw_playing(context, shell);
     }
 
+    std::optional<persist_entry> persist_panel::take_go_to_request() noexcept {
+        return std::exchange(mGoTo, std::nullopt);
+    }
+
     std::string_view persist_panel::component_label(std::string_view registered) noexcept {
         return display::component_name(registered);
     }
@@ -603,18 +609,27 @@ namespace conjure::editor::ui {
             return;
         }
 
-        // A copy of the pin an Unpin names: the list must not change while its rows are drawn.
+        // Copies of the pin an Unpin names and of the one a row goes to: the list and the selection must not change
+        // while the rows are drawn. The table is selectable (editor UX round 2, item 16): a row's press or activation
+        // goes to its pin, the unpin in it keeps its own click.
         std::optional<persist_entry> unpinned = std::nullopt;
+        std::optional<persist_entry> chosen = std::nullopt;
         const std::span<const persist_entry> entries = play.persisted().entries();
-        kit::table_view table(TABLE_KEY, {.columns = PIN_COLUMNS, .rows = entries.size()});
+        kit::table_view table(TABLE_KEY, {.columns = PIN_COLUMNS, .rows = entries.size(), .selectable = true});
         while (table.step()) {
             for (usize index = table.first(); index < table.last(); ++index) {
                 const persist_entry &entry = entries[index];
-                if (draw_pin(context, table, entry, index) && !unpinned.has_value()) {
+                const pin_action action = draw_pin(context, table, entry, index);
+                if (action == pin_action::UNPIN && !unpinned.has_value()) {
                     unpinned = entry;
+                } else if (action == pin_action::GO_TO && !chosen.has_value()) {
+                    chosen = entry;
                 }
                 ++mRowsDrawn;
             }
+        }
+        if (chosen.has_value()) {
+            go_to_pin(context, *chosen);
         }
         if (!unpinned.has_value()) {
             return;
@@ -632,7 +647,7 @@ namespace conjure::editor::ui {
         }
     }
 
-    bool persist_panel::draw_pin(
+    persist_panel::pin_action persist_panel::draw_pin(
       editor_context &context,
       kit::table_view &table,
       const persist_entry &entry,
@@ -643,12 +658,14 @@ namespace conjure::editor::ui {
         const bool alive = !scene.find_guid(entry.entity).is_null();
         const bool inSnapshot = snapshot != nullptr && snapshot->contains(entry.entity);
 
-        const kit::table_row row(table, index);
-        // The entity as the pinned list names it; one destroyed in play by its short guid, dimmed as a tree row is
-        // (3.16.12's one dim rule: High contrast's faint is too near its text to read as dimmed).
+        // The rows of the entity the Inspector shows draw selected (editor UX round 2, item 16).
+        const kit::table_row_props look = {.selected = alive && entry.entity == context.selection().primary()};
+        const kit::table_row row(table, index, look);
+        // The entity by its name; one destroyed in play by its short guid, dimmed as a tree row is (3.16.12's one dim
+        // rule: High contrast's faint is too near its text to read as dimmed).
         const kit::colour_token entityColour = alive ? kit::colour_token::BODY_TEXT : kit::colour_token::DIMMED_TEXT;
         row.text(ENTITY_COLUMN, entity_label(scene, entry.entity), kit::type_role::BODY, entityColour);
-        // What it keeps, in the inspector's names (3.16.12: the pinned list's titles).
+        // What it keeps, in the inspector's names (3.16.12).
         row.text(TARGET_COLUMN, target_text(context, entry));
         // The edit (3.16.3): the value before play in faint, an arrow, the value as it is now in persist; then what
         // Stop does otherwise than apply it: skip it, or keep more than was asked. A value without a place before play
@@ -699,10 +716,34 @@ namespace conjure::editor::ui {
           kit::centre_in(cell.min.x, cell.width(), size),
           kit::centre_in(cell.min.y, cell.height(), size)
         );
+        // Drawn over the row, it takes the pointer there: its click unpins and never presses the row.
         const kit::pin_toggle_props unpin = {.label = UNPIN_LABEL, .icon = "action.remove", .on = true};
         const bool pressed = kit::pin_toggle(UNPIN_KEY, unpin, kit::rect::at(corner, math::vec2(size, size)));
         (void) kit::tooltip(UNPIN_HINT);
-        return pressed;
+        if (pressed) {
+            return pin_action::UNPIN;
+        }
+        return row.pressed() || row.activated() ? pin_action::GO_TO : pin_action::NONE;
+    }
+
+    void persist_panel::go_to_pin(editor_context &context, const persist_entry &entry) {
+        // A pin on an entity destroyed in play has nothing to select: selection.set would be refused (a WARN), so its
+        // row goes nowhere and the selection stays as it was.
+        if (!context.has_scene() || context.scene().find_guid(entry.entity).is_null()) {
+            return;
+        }
+        core::json::document entities = core::json::document::array();
+        entities.push_back(entry.entity.to_string());
+        const core::result<core::json::document> selected = support::run_command(
+          context,
+          "selection.set",
+          core::json::object({{"entities", std::move(entities)}})
+        );
+        if (!selected.has_value()) {
+            return;
+        }
+        // The workspace brings the Inspector forward and sends it to the pin (3.16.11, phase 3).
+        mGoTo = entry;
     }
 
     void persist_panel::draw_editing(editor_context &context, kit::panel_shell &shell) {

@@ -22,7 +22,6 @@
 #include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/gizmo_controller.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
-#include "conjure/editor/ui/panels/persist_panel.h"
 #include "conjure/editor/ui/panels/toolbar_panel.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/scene/scene.h"
@@ -44,10 +43,10 @@
 #include <vector>
 
 // toolbar_panel.h: the fixed strip under the menu bar, drawn with the widget kit (04b 3.16.3 E3 to E9): the tools, the
-// space toggle and Snap with its step (Snap drawing the edge they share), the centred play cluster (play group,
-// Persist) and Layout; every behaviour, the composition after the owner's rulings of 2026-11-18 (no step count, no Undo
-// and Redo, no state text), the Persist pill's pinned list (04b 3.16.11, phase 2) and the enforcement sweep (zero
-// canary, zero stock items).
+// space toggle and Snap with its step (Snap drawing the edge they share), the centred play group and Layout; every
+// behaviour, the composition after the owner's rulings of 2026-11-18 (no step count, no Undo and Redo, no state text)
+// and of editor UX round 2 (no All tool, no Persist pill: the Persist panel lists and goes to the pins,
+// test_persist_panel.cpp), and the enforcement sweep (zero canary, zero stock items).
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -164,13 +163,6 @@ namespace {
         (void) editor.ok("play.persist", std::move(pinArgs));
     }
 
-    void move_to(editor_test::headless_editor &editor, const std::string &guid, f32 x) {
-        (void) editor.ok(
-          "entity.set_transform",
-          args({{"entity", guid}, {"position", core::json::array({x, 0.0f, 0.0f})}})
-        );
-    }
-
 
     /// <summary>
     /// The last frame's draw data rasterised over opaque black (soft_raster, as the renderer's ImGui backend draws it,
@@ -246,26 +238,17 @@ namespace {
     }
 
     /// <summary>
-    /// True while the pinned list is open: the toolbar's only popup, so the one on ImGui's popup stack, opened from
-    /// the strip's window.
+    /// True while a popup opened from the strip's window is on ImGui's popup stack.
     /// </summary>
-    [[nodiscard]] bool pinned_list_open() {
+    [[nodiscard]] bool strip_popup_open() {
         const ImGuiContext &imgui = *ImGui::GetCurrentContext();
-        return imgui.OpenPopupStack.Size == 1 && imgui.OpenPopupStack[0].Window != nullptr &&
-          imgui.OpenPopupStack[0].Window->ParentWindow == strip_window();
-    }
-
-    /// <summary>
-    /// The rows of the pinned list the last frame drew, top to bottom (every popup list row is keyed "row").
-    /// </summary>
-    [[nodiscard]] std::vector<const kit::record_item *> list_rows() {
-        std::vector<const kit::record_item *> rows = {};
-        for (const kit::record_item &item : record().items()) {
-            if (record().key_of(item) == "row") {
-                rows.push_back(&item);
+        const ImGuiWindow *strip = strip_window();
+        for (const ImGuiPopupData &popup : imgui.OpenPopupStack) {
+            if (popup.Window != nullptr && popup.Window->ParentWindow == strip) {
+                return true;
             }
         }
-        return rows;
+        return false;
     }
 
     /// <summary>
@@ -344,9 +327,10 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
             draw_strip(editor, toolbar, &gizmo, scope);
             // The strip draws in full: every remaining control is in the record.
             // editor UX round 2, items 2 and 4: SPACE_KEY replaces Pivot, and Pause is the Play toggle (no PAUSE_KEY).
+            // editor UX round 2, item 5: no Persist pill (PERSIST_KEY is gone).
             for (const std::string_view key : {
               toolbar_panel::TOOL_KEYS[0], toolbar_panel::SPACE_KEY, toolbar_panel::SNAP_KEY, toolbar_panel::PLAY_KEY,
-              toolbar_panel::STEP_KEY, toolbar_panel::STOP_KEY, toolbar_panel::PERSIST_KEY, toolbar_panel::LAYOUT_KEY,
+              toolbar_panel::STEP_KEY, toolbar_panel::STOP_KEY, toolbar_panel::LAYOUT_KEY,
             }) {
                 CAPTURE(key);
                 CHECK(record().find(key) != nullptr);
@@ -439,7 +423,6 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         const kit::rect play = recorded(toolbar_panel::PLAY_KEY).bounds;
         const kit::rect stop = recorded(toolbar_panel::STOP_KEY).bounds;
         const kit::rect stepOnce = recorded(toolbar_panel::STEP_KEY).bounds;
-        const kit::rect persist = recorded(toolbar_panel::PERSIST_KEY).bounds;
         const kit::rect layout = recorded(toolbar_panel::LAYOUT_KEY).bounds;
         CHECK(select.min.x == doctest::Approx(10.0f + 2.0f));
         CHECK(select.size() == math::vec2(28.0f, 26.0f));
@@ -455,22 +438,23 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         CHECK(step.height() == doctest::Approx(26.0f));
         CHECK(step.min.y == doctest::Approx(snap.min.y));
         // editor UX round 2, item 4: the play group is Play/Pause, Stop, Step: three 34 x 26 buttons on a 110 x 30
-        // track, Step last, then the Persist pill straight after it.
+        // track, Step last.
         CHECK(play.size() == math::vec2(34.0f, 26.0f));
         CHECK(stop.min.x > play.max.x);
         CHECK(stepOnce.min.x > stop.max.x);
         CHECK(stepOnce.max.x - play.min.x + 4.0f == doctest::Approx(110.0f));
-        CHECK(persist.min.x == doctest::Approx(stepOnce.max.x + 2.0f + 10.0f));
-        CHECK(persist.height() == doctest::Approx(26.0f));
         // Layout, the last control, ends at the padding.
         CHECK(layout.max.x == doctest::Approx(1600.0f - 10.0f));
         CHECK(layout.height() == doctest::Approx(26.0f));
-        // The two spacers are equal: the play group and the Persist pill are centred between Snap's step and Layout.
-        const f32 before = (play.min.x - 2.0f) - step.max.x;
-        const f32 after = layout.min.x - persist.max.x;
+        // editor UX round 2, item 5: the Persist pill is gone, so the play group (its track, 2 px padding either side)
+        // is the only centred cluster: the two spacers either side of it are equal.
+        const f32 groupStart = play.min.x - 2.0f;
+        const f32 groupEnd = stepOnce.max.x + 2.0f;
+        const f32 before = groupStart - step.max.x;
+        const f32 after = layout.min.x - groupEnd;
         CHECK(before == doctest::Approx(after).epsilon(0.002));
         CHECK(before > 10.0f);
-        const f32 centre = ((play.min.x - 2.0f) + persist.max.x) * 0.5f;
+        const f32 centre = (groupStart + groupEnd) * 0.5f;
         CHECK(centre == doctest::Approx((step.max.x + layout.min.x) * 0.5f).epsilon(0.002));
         (void) editor.ok("play.stop");
     }
@@ -537,7 +521,8 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         CHECK(recorded(toolbar_panel::STEP_KEY).has(kit::item_state_flags::DISABLED));
         CHECK(recorded(toolbar_panel::STOP_KEY).has(kit::item_state_flags::DISABLED));
         const kit::rect playEditing = recorded(toolbar_panel::PLAY_KEY).bounds;
-        const kit::rect persistEditing = recorded(toolbar_panel::PERSIST_KEY).bounds;
+        // editor UX round 2, item 5: the cluster's last control is Step now that the Persist pill is gone.
+        const kit::rect stepEditing = recorded(toolbar_panel::STEP_KEY).bounds;
         (void) editor.ok("play.start");
         draw_strip(editor, toolbar, &gizmo, scope);
         CHECK(editor.context().play().state() == play_state::PLAYING);
@@ -558,7 +543,7 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         CHECK_FALSE(recorded(toolbar_panel::STOP_KEY).has(kit::item_state_flags::DISABLED));
         // The cluster does not move under the pointer when the state changes.
         CHECK(recorded(toolbar_panel::PLAY_KEY).bounds.min.x == doctest::Approx(playEditing.min.x));
-        CHECK(recorded(toolbar_panel::PERSIST_KEY).bounds.min.x == doctest::Approx(persistEditing.min.x));
+        CHECK(recorded(toolbar_panel::STEP_KEY).bounds.min.x == doctest::Approx(stepEditing.min.x));
         (void) editor.ok("play.stop");
     }
 
@@ -570,10 +555,11 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         imgui_frame_scope scope{};
         editor_test::ui_kit uiKit;
         draw_strip(editor, toolbar, nullptr, scope);
-        // editor UX round 2, items 2 and 4: SPACE_KEY replaces Pivot; no PAUSE_KEY.
+        // editor UX round 2, items 2 and 4: SPACE_KEY replaces Pivot; no PAUSE_KEY. Item 5: no Persist pill to be
+        // disabled (PERSIST_KEY is gone).
         for (const std::string_view key : {
           toolbar_panel::TOOL_KEYS[0], toolbar_panel::TOOL_KEYS[1], toolbar_panel::SPACE_KEY, toolbar_panel::SNAP_KEY,
-          toolbar_panel::PLAY_KEY, toolbar_panel::STEP_KEY, toolbar_panel::STOP_KEY, toolbar_panel::PERSIST_KEY,
+          toolbar_panel::PLAY_KEY, toolbar_panel::STEP_KEY, toolbar_panel::STOP_KEY,
         }) {
             CAPTURE(key);
             CHECK(recorded(key).has(kit::item_state_flags::DISABLED));
@@ -878,23 +864,34 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         (void) editor.ok("play.stop");
     }
 
-    TEST_CASE("toolbar_panel - no All tool in edit, playing or paused (item 1)") {
-        // editor UX round 2, item 1: All left the toolbar. Its old key, "tool.all", is never recorded, and the tool
-        // group holds exactly the four tools, in every play state.
+    TEST_CASE("toolbar_panel - no Persist pill and no All tool in any state (items 1, 5)") {
+        // editor UX round 2, item 1: All left the toolbar; item 5: so did the Persist pill and its pinned list (the
+        // Persist panel lists the pins and goes to them). Their old keys, "tool.all", "persist" (PERSIST_KEY) and
+        // "pinned" (PINNED_LIST_KEY), are never recorded, no popup list opens from the strip, and the tool group holds
+        // exactly the four tools: in edit, playing and paused, each without pins and with two.
         editor_test::headless_editor editor = {};
+        const std::string first = editor.create_entity("First");
+        const std::string second = editor.create_entity("Second");
         toolbar_panel toolbar = {};
         gizmo_controller gizmo = {};
         imgui_frame_scope scope(math::vec2(1600.0f, 720.0f));
         editor_test::ui_kit uiKit;
-        for (const char *command : {"", "play.start", "play.pause"}) {
-            CAPTURE(command);
-            if (std::string_view(command).size() > 0) {
-                (void) editor.ok(command);
+        const auto check_absent = [&](std::string_view state, usize pins) {
+            CAPTURE(state);
+            CAPTURE(pins);
+            REQUIRE(editor.context().play().persisted().size() == (state == "edit" ? 0 : pins));
+            draw_strip(editor, toolbar, &gizmo, scope);
+            draw_strip(editor, toolbar, &gizmo, scope);
+            for (const std::string_view key : {"tool.all", "persist", "pinned"}) {
+                CAPTURE(key);
+                CHECK(record().find(key) == nullptr);
             }
-            draw_strip(editor, toolbar, &gizmo, scope);
-            draw_strip(editor, toolbar, &gizmo, scope);
-            CHECK(record().find("tool.all") == nullptr);
             CHECK(find_text(kit::widget_kind::TOGGLE, "All") == nullptr);
+            CHECK(record().count(kit::widget_kind::LIST_ROW) == 0);
+            CHECK_FALSE(strip_popup_open());
+            for (const kit::record_item &item : record().items()) {
+                CHECK(record().text_of(item).find("Persist") == std::string_view::npos);
+            }
             usize tools = 0;
             for (const kit::record_item &item : record().items()) {
                 if (record().key_of(item).starts_with("tool.")) {
@@ -910,8 +907,23 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
                 CAPTURE(key);
                 CHECK(recorded(key).kind == kit::widget_kind::TOGGLE);
             }
-        }
+        };
+        // Edit mode before any play: no pins.
+        check_absent("edit", 0);
+        // Playing and paused without pins, then with two (a value pin and an entity pin).
+        (void) editor.ok("play.start");
+        check_absent("playing", 0);
+        (void) editor.ok("play.pause");
+        check_absent("paused", 0);
+        pin_value(editor, args({{"entity", first}, {"path", "transform.position"}}));
+        pin_value(editor, args({{"entity", second}}));
+        check_absent("paused", 2);
+        (void) editor.ok("play.resume");
+        check_absent("playing", 2);
+        // Edit mode after a session with two pins (play.stop applied them; no pin exists while editing).
         (void) editor.ok("play.stop");
+        REQUIRE(editor.context().play().last_persist_report().applied == 2);
+        check_absent("edit", 2);
     }
 
     TEST_CASE("toolbar_panel - the space toggle shows the globe in global space and the cube in local space, its "
@@ -1005,449 +1017,6 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
             CHECK(recorded(field_key(toolbar_panel::SNAP_STEP_KEY)).has(kit::item_state_flags::DISABLED) == !on);
             hover_tip(on ? "Snap on" : "Snap off");
         }
-    }
-
-    TEST_CASE("toolbar_panel - the Persist pill counts the pins, enabled while playing or paused, selection or not") {
-        editor_test::headless_editor editor = {};
-        const std::string thing = editor.create_entity("Thing");
-        toolbar_panel toolbar = {};
-        gizmo_controller gizmo = {};
-        imgui_frame_scope scope(math::vec2(1600.0f, 720.0f));
-        editor_test::ui_kit uiKit;
-        // Editing: no pins can exist, so the pill has nothing to list, selected entity or not.
-        editor.context().selection().set(guids_of(thing));
-        draw_strip(editor, toolbar, &gizmo, scope);
-        draw_strip(editor, toolbar, &gizmo, scope);
-        CHECK(recorded(toolbar_panel::PERSIST_KEY).has(kit::item_state_flags::DISABLED));
-        CHECK(recorded(toolbar_panel::PERSIST_KEY).text == kit::colour_token::DISABLED_TEXT);
-        CHECK(record().text_of(recorded(toolbar_panel::PERSIST_KEY)) == "Persist 0");
-        // Playing and paused, with nothing selected: enabled, in the persist tone, counting the pins.
-        const std::string other = editor.create_entity("Other");
-        (void) editor.ok("play.start");
-        editor.context().selection().clear();
-        pin_value(editor, args({{"entity", thing}, {"path", "transform.position"}}));
-        for (const char *command : {"", "play.pause"}) {
-            CAPTURE(command);
-            if (std::string_view(command).size() > 0) {
-                (void) editor.ok(command);
-            }
-            draw_strip(editor, toolbar, &gizmo, scope);
-            const kit::record_item &pill = recorded(toolbar_panel::PERSIST_KEY);
-            CHECK_FALSE(pill.has(kit::item_state_flags::DISABLED));
-            CHECK(record().text_of(pill) == "Persist 1");
-            CHECK(pill.fill == kit::colour_token::PERSIST_SOFT);
-            CHECK(pill.line == kit::colour_token::PERSIST);
-            CHECK(pill.text == kit::colour_token::PERSIST);
-        }
-        // Pressing it pins nothing (the Inspector's pins make them), not even a selected entity without a pin: it
-        // lists them, the one FIELD pin as it was.
-        editor.context().selection().set(guids_of(other));
-        click(editor, toolbar, &gizmo, scope, toolbar_panel::PERSIST_KEY);
-        const std::span<const persist_entry> pinned = editor.context().play().persisted().entries();
-        REQUIRE(pinned.size() == 1);
-        CHECK(pinned[0].entity == guids_of(thing)[0]);
-        CHECK(pinned[0].scope == persist_scope::FIELD);
-        CHECK(pinned[0].path == "conjure.scene.local_transform.position");
-        CHECK(pinned_list_open());
-        (void) editor.ok("play.stop");
-        draw_strip(editor, toolbar, &gizmo, scope);
-        CHECK(record().text_of(recorded(toolbar_panel::PERSIST_KEY)) == "Persist 0");
-        CHECK(recorded(toolbar_panel::PERSIST_KEY).has(kit::item_state_flags::DISABLED));
-    }
-
-    TEST_CASE("toolbar_panel - the pinned list has one row per pin in pin order, for every scope") {
-        editor_test::headless_editor editor = {};
-        const std::string thing = editor.create_entity("Thing");
-        const std::string box = editor.create_entity("Box");
-        const std::string solo = editor.create_entity("Solo");
-        const std::string parent = editor.create_entity("Parent");
-        (void) editor.ok("play.start");
-        pin_value(editor, args({{"entity", thing}, {"path", "transform.position"}}));
-        pin_value(editor, args({{"entity", box}, {"component", "transform"}}));
-        pin_value(editor, args({{"entity", solo}}));
-        pin_value(editor, args({{"entity", parent}, {"children", true}}));
-        move_to(editor, thing, 3.0f);
-        const std::span<const persist_entry> pins = editor.context().play().persisted().entries();
-        REQUIRE(pins.size() == 4);
-        toolbar_panel toolbar = {};
-        gizmo_controller gizmo = {};
-        imgui_frame_scope scope(math::vec2(1600.0f, 720.0f));
-        editor_test::ui_kit uiKit;
-        draw_strip(editor, toolbar, &gizmo, scope);
-        CHECK(toolbar.pinned_rows().empty());
-        click(editor, toolbar, &gizmo, scope, toolbar_panel::PERSIST_KEY);
-        REQUIRE(pinned_list_open());
-
-        // As many rows as the pill counts, in pin order: Entity > Component > Field in the names the inspector shows,
-        // the value as it is now in short (never JSON), in MONO; a component pin ends at the component with no value,
-        // an entity pin at the entity (and says it keeps its children).
-        CHECK(record().text_of(recorded(toolbar_panel::PERSIST_KEY)) == "Persist 4");
-        const std::span<const kit::list_row> rows = toolbar.pinned_rows();
-        REQUIRE(rows.size() == 4);
-        CHECK(rows[0].text == "Thing > Transform > Position");
-        CHECK(rows[0].detail == "(3, 0, 0)");
-        CHECK(rows[1].text == "Box > Transform");
-        CHECK(rows[1].detail == persist_panel::value_summary(editor.context(), pins[1]));
-        CHECK(rows[1].detail.empty());
-        CHECK(rows[2].text == "Solo");
-        CHECK(rows[2].detail.empty());
-        CHECK(rows[3].text == "Parent + children");
-        CHECK(rows[3].detail.empty());
-        for (const kit::list_row &row : rows) {
-            CHECK(row.detailRole == kit::type_role::MONO);
-            CHECK(row.detailColour == kit::colour_token::MUTED);
-        }
-        // Drawn in that order under the pill, the reference in BODY.
-        const std::vector<const kit::record_item *> drawn = list_rows();
-        REQUIRE(drawn.size() == 4);
-        CHECK(record().text_of(*drawn[0]) == "Thing > Transform > Position (3, 0, 0)");
-        CHECK(record().text_of(*drawn[2]) == "Solo");
-        CHECK(drawn[0]->kind == kit::widget_kind::LIST_ROW);
-        CHECK(drawn[0]->role == kit::type_role::BODY);
-        const kit::rect pill = recorded(toolbar_panel::PERSIST_KEY).bounds;
-        CHECK(drawn[0]->bounds.min.y >= pill.max.y);
-        CHECK(drawn[0]->bounds.min.y < drawn[1]->bounds.min.y);
-
-        // The value follows the game: the next frame shows where the entity is now.
-        move_to(editor, thing, 5.0f);
-        draw_strip(editor, toolbar, &gizmo, scope);
-        CHECK(toolbar.pinned_rows()[0].detail == "(5, 0, 0)");
-        // The list follows the pins while it is open: one taken off goes at once.
-        (void) editor.ok("play.unpersist", args({{"entity", solo}}));
-        draw_strip(editor, toolbar, &gizmo, scope);
-        REQUIRE(toolbar.pinned_rows().size() == 3);
-        CHECK(toolbar.pinned_rows()[2].text == "Parent + children");
-        CHECK(list_rows().size() == 3);
-        CHECK(record().text_of(recorded(toolbar_panel::PERSIST_KEY)) == "Persist 3");
-        (void) editor.ok("play.stop");
-    }
-
-    TEST_CASE("toolbar_panel - the pill is drawn open while its list is up, as an open dropdown") {
-        editor_test::headless_editor editor = {};
-        const std::string thing = editor.create_entity("Thing");
-        (void) editor.ok("play.start");
-        pin_value(editor, args({{"entity", thing}}));
-        toolbar_panel toolbar = {};
-        gizmo_controller gizmo = {};
-        imgui_frame_scope scope(math::vec2(1600.0f, 720.0f));
-        editor_test::ui_kit uiKit;
-        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-        // The strip's first frame lays out its centred cluster hidden (3.16.5): the pill shows from the second.
-        draw_strip(editor, toolbar, &gizmo, scope);
-        draw_strip(editor, toolbar, &gizmo, scope);
-        // How far past its rectangle the pill draws its persist: its edge's line reaches a pixel out, the open ring a
-        // pixel further.
-        const auto persist_reach = [&]() {
-            const kit::rect pill = recorded(toolbar_panel::PERSIST_KEY).bounds;
-            const editor::theme_colour persist = uiKit.kit().tokens().colour(kit::colour_token::PERSIST);
-            f32 reach = 0.0f;
-            for (const ImDrawVert &vertex : strip_window()->DrawList->VtxBuffer) {
-                if (vertex.col != IM_COL32(persist.r, persist.g, persist.b, persist.a)) {
-                    continue;
-                }
-                reach = std::max({reach, pill.min.x - vertex.pos.x, vertex.pos.x - pill.max.x,
-                  pill.min.y - vertex.pos.y, vertex.pos.y - pill.max.y});
-            }
-            return reach;
-        };
-        const auto ring_vertices = [&]() {
-            return persist_reach() > 1.5f ? 1 : 0;
-        };
-        // Closed: the persist tone at rest, no ring.
-        CHECK(recorded(toolbar_panel::PERSIST_KEY).fill == kit::colour_token::PERSIST_SOFT);
-        CHECK(recorded(toolbar_panel::PERSIST_KEY).line == kit::colour_token::PERSIST);
-        CHECK(ring_vertices() == 0);
-        // Open: the tone's hovered fill inside its own edge doubled by a ring (3.16.12, S2 in a tone: never the
-        // accent around the persist hue), the pointer away from it.
-        click(editor, toolbar, &gizmo, scope, toolbar_panel::PERSIST_KEY);
-        REQUIRE(pinned_list_open());
-        draw_strip(editor, toolbar, &gizmo, scope);
-        CHECK(recorded(toolbar_panel::PERSIST_KEY).fill == kit::colour_token::PERSIST_HOVERED);
-        CHECK(recorded(toolbar_panel::PERSIST_KEY).line == kit::colour_token::PERSIST);
-        CHECK(ring_vertices() > 0);
-        // Escape closes it and gives the keyboard back to the pill, drawn at rest again.
-        kit_test::key(ImGuiKey_Escape, true);
-        draw_strip(editor, toolbar, &gizmo, scope);
-        kit_test::key(ImGuiKey_Escape, false);
-        draw_strip(editor, toolbar, &gizmo, scope);
-        draw_strip(editor, toolbar, &gizmo, scope);
-        REQUIRE_FALSE(pinned_list_open());
-        CHECK(recorded(toolbar_panel::PERSIST_KEY).fill == kit::colour_token::PERSIST_SOFT);
-        CHECK(recorded(toolbar_panel::PERSIST_KEY).line == kit::colour_token::PERSIST);
-        CHECK(ring_vertices() == 0);
-        // Open again, then closed with the session (disabled while editing, with no ring).
-        click(editor, toolbar, &gizmo, scope, toolbar_panel::PERSIST_KEY);
-        REQUIRE(pinned_list_open());
-        draw_strip(editor, toolbar, &gizmo, scope);
-        CHECK(ring_vertices() > 0);
-        (void) editor.ok("play.stop");
-        draw_strip(editor, toolbar, &gizmo, scope);
-        draw_strip(editor, toolbar, &gizmo, scope);
-        CHECK_FALSE(pinned_list_open());
-        CHECK(recorded(toolbar_panel::PERSIST_KEY).fill != kit::colour_token::PERSIST_HOVERED);
-        CHECK(ring_vertices() == 0);
-    }
-
-    TEST_CASE("toolbar_panel - without pins the pinned list says so and how to make one") {
-        editor_test::headless_editor editor = {};
-        (void) editor.ok("play.start");
-        REQUIRE(editor.context().play().persisted().empty());
-        toolbar_panel toolbar = {};
-        gizmo_controller gizmo = {};
-        imgui_frame_scope scope(math::vec2(1600.0f, 720.0f));
-        editor_test::ui_kit uiKit;
-        draw_strip(editor, toolbar, &gizmo, scope);
-        click(editor, toolbar, &gizmo, scope, toolbar_panel::PERSIST_KEY);
-        REQUIRE(pinned_list_open());
-        CHECK(toolbar.pinned_rows().empty());
-        CHECK(list_rows().empty());
-        const kit::record_item *empty = find_text(kit::widget_kind::LABEL, toolbar_panel::PINNED_LIST_EMPTY);
-        REQUIRE(empty != nullptr);
-        CHECK(empty->text == kit::colour_token::MUTED);
-        CHECK(empty->bounds.min.y >= recorded(toolbar_panel::PERSIST_KEY).bounds.max.y);
-        (void) editor.ok("play.stop");
-    }
-
-    TEST_CASE("toolbar_panel - a pinned list row selects its entity, closes the list and asks for the Inspector") {
-        editor_test::headless_editor editor = {};
-        const std::string first = editor.create_entity("First");
-        const std::string second = editor.create_entity("Second");
-        (void) editor.ok("play.start");
-        pin_value(editor, args({{"entity", first}, {"path", "transform.position"}}));
-        pin_value(editor, args({{"entity", second}}));
-        editor.context().selection().set(guids_of(first));
-        toolbar_panel toolbar = {};
-        gizmo_controller gizmo = {};
-        imgui_frame_scope scope(math::vec2(1600.0f, 720.0f));
-        editor_test::ui_kit uiKit;
-        draw_strip(editor, toolbar, &gizmo, scope);
-        CHECK(toolbar.take_panel_request().empty());
-        CHECK_FALSE(toolbar.take_reveal_request().has_value());
-        click(editor, toolbar, &gizmo, scope, toolbar_panel::PERSIST_KEY);
-        REQUIRE(pinned_list_open());
-        const std::vector<const kit::record_item *> rows = list_rows();
-        REQUIRE(rows.size() == 2);
-        // A click on the second row: selection.set from the UI client, the list closes, the Inspector is asked for
-        // and asked to go to the pin (phase 3: it scrolls to what the pin keeps and lights it).
-        const testing::log_capture logs;
-        const u64 revision = editor.context().revision();
-        ImGui::ActivateItemByID(rows[1]->id);
-        draw_strip(editor, toolbar, &gizmo, scope);
-        draw_strip(editor, toolbar, &gizmo, scope);
-        CHECK_FALSE(pinned_list_open());
-        REQUIRE(editor.context().selection().size() == 1);
-        CHECK(editor.context().selection().primary().to_string() == second);
-        CHECK(toolbar.take_panel_request() == toolbar_panel::INSPECTOR_PANEL);
-        // Asked once: the request is taken.
-        CHECK(toolbar.take_panel_request().empty());
-        const std::optional<persist_entry> revealed = toolbar.take_reveal_request();
-        REQUIRE(revealed.has_value());
-        CHECK(*revealed == editor.context().play().persisted().entries()[1]);
-        CHECK_FALSE(toolbar.take_reveal_request().has_value());
-        // The first row hands over its field pin, the pointer the Inspector scrolls to.
-        click(editor, toolbar, &gizmo, scope, toolbar_panel::PERSIST_KEY);
-        REQUIRE(pinned_list_open());
-        ImGui::ActivateItemByID(list_rows()[0]->id);
-        draw_strip(editor, toolbar, &gizmo, scope);
-        draw_strip(editor, toolbar, &gizmo, scope);
-        CHECK(editor.context().selection().primary().to_string() == first);
-        CHECK(toolbar.take_panel_request() == toolbar_panel::INSPECTOR_PANEL);
-        const std::optional<persist_entry> field = toolbar.take_reveal_request();
-        REQUIRE(field.has_value());
-        CHECK(field->scope == persist_scope::FIELD);
-        CHECK(field->pointer == "/position");
-        // Selecting is UI state: the scene's revision stays, and nothing was refused.
-        CHECK(editor.context().revision() == revision);
-        CHECK(logs.count(core::log_level::WARN) == 0);
-        (void) editor.ok("play.stop");
-    }
-
-    TEST_CASE("toolbar_panel - the pinned list takes the keyboard, Enter goes to a row, Escape gives the pill back") {
-        editor_test::headless_editor editor = {};
-        const std::string first = editor.create_entity("First");
-        const std::string second = editor.create_entity("Second");
-        const std::string third = editor.create_entity("Third");
-        (void) editor.ok("play.start");
-        for (const std::string &guid : {first, second, third}) {
-            pin_value(editor, args({{"entity", guid}}));
-        }
-        toolbar_panel toolbar = {};
-        gizmo_controller gizmo = {};
-        imgui_frame_scope scope(math::vec2(1600.0f, 720.0f));
-        editor_test::ui_kit uiKit;
-        // Keyboard navigation on, as the editor's ImGui layer turns it on.
-        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-        draw_strip(editor, toolbar, &gizmo, scope);
-        const auto tap = [&](ImGuiKey key) {
-            kit_test::key(key, true);
-            draw_strip(editor, toolbar, &gizmo, scope);
-            kit_test::key(key, false);
-            draw_strip(editor, toolbar, &gizmo, scope);
-        };
-
-        // Opened, the list has the keyboard on its first row; Down moves it, Up back, Enter goes to the row.
-        click(editor, toolbar, &gizmo, scope, toolbar_panel::PERSIST_KEY);
-        REQUIRE(pinned_list_open());
-        REQUIRE(list_rows().size() == 3);
-        CHECK(ImGui::GetCurrentContext()->NavId == list_rows()[0]->id);
-        tap(ImGuiKey_DownArrow);
-        tap(ImGuiKey_DownArrow);
-        REQUIRE(list_rows().size() == 3);
-        CHECK(ImGui::GetCurrentContext()->NavId == list_rows()[2]->id);
-        tap(ImGuiKey_UpArrow);
-        CHECK(ImGui::GetCurrentContext()->NavId == list_rows()[1]->id);
-        tap(ImGuiKey_Enter);
-        CHECK_FALSE(pinned_list_open());
-        CHECK(editor.context().selection().primary().to_string() == second);
-        CHECK(toolbar.take_panel_request() == toolbar_panel::INSPECTOR_PANEL);
-        const std::optional<persist_entry> revealed = toolbar.take_reveal_request();
-        REQUIRE(revealed.has_value());
-        CHECK(revealed->entity.to_string() == second);
-
-        // Escape closes it without a choice and gives the keyboard back to the pill in the toolbar.
-        editor.context().selection().clear();
-        click(editor, toolbar, &gizmo, scope, toolbar_panel::PERSIST_KEY);
-        REQUIRE(pinned_list_open());
-        tap(ImGuiKey_Escape);
-        CHECK_FALSE(pinned_list_open());
-        CHECK(editor.context().selection().empty());
-        CHECK(toolbar.take_panel_request().empty());
-        CHECK_FALSE(toolbar.take_reveal_request().has_value());
-        const ImGuiContext &imgui = *ImGui::GetCurrentContext();
-        REQUIRE(imgui.NavWindow != nullptr);
-        CHECK(imgui.NavWindow == strip_window());
-        CHECK(imgui.NavId == recorded(toolbar_panel::PERSIST_KEY).id);
-        (void) editor.ok("play.stop");
-    }
-
-    TEST_CASE("toolbar_panel - a destroyed entity's pin reads its guid shortened and its row sends nothing") {
-        editor_test::headless_editor editor = {};
-        const std::string kept = editor.create_entity("Kept");
-        const std::string gone = editor.create_entity("Gone");
-        (void) editor.ok("play.start");
-        pin_value(editor, args({{"entity", gone}, {"path", "transform.position"}}));
-        pin_value(editor, args({{"entity", kept}}));
-        (void) editor.ok("entity.destroy", args({{"entity", gone}}));
-        // Stop skips it, but until then it is a pin like any other: the pill counts it.
-        REQUIRE(editor.context().play().persisted().size() == 2);
-        editor.context().selection().set(guids_of(kept));
-        toolbar_panel toolbar = {};
-        gizmo_controller gizmo = {};
-        imgui_frame_scope scope(math::vec2(1600.0f, 720.0f));
-        editor_test::ui_kit uiKit;
-        draw_strip(editor, toolbar, &gizmo, scope);
-        click(editor, toolbar, &gizmo, scope, toolbar_panel::PERSIST_KEY);
-        REQUIRE(pinned_list_open());
-        const std::span<const kit::list_row> rows = toolbar.pinned_rows();
-        REQUIRE(rows.size() == 2);
-        // What was pinned still shows: the guid shortened to its first group, then the component and the field
-        // (04b 3.16.12; the whole guid filled the row's text before, so they never showed).
-        CHECK(rows[0].text == gone.substr(0, 8) + "\xE2\x80\xA6 > Transform > Position");
-        CHECK(rows[0].detail == toolbar_panel::DESTROYED_NOTE);
-        CHECK(rows[0].detailRole == kit::type_role::BODY);
-        CHECK(rows[0].detailColour == kit::colour_token::FAINT);
-        CHECK(rows[1].text == "Kept");
-
-        // Its click only closes the list: no selection.set (it would be refused with a WARN), the selection as it
-        // was, and no Inspector.
-        const testing::log_capture logs;
-        ImGui::ActivateItemByID(list_rows()[0]->id);
-        draw_strip(editor, toolbar, &gizmo, scope);
-        draw_strip(editor, toolbar, &gizmo, scope);
-        CHECK_FALSE(pinned_list_open());
-        CHECK(logs.count(core::log_level::WARN) == 0);
-        REQUIRE(editor.context().selection().size() == 1);
-        CHECK(editor.context().selection().primary().to_string() == kept);
-        CHECK(toolbar.take_panel_request().empty());
-        // A gone entity has nothing to scroll to: no reveal either.
-        CHECK_FALSE(toolbar.take_reveal_request().has_value());
-        (void) editor.ok("play.stop");
-    }
-
-    TEST_CASE("toolbar_panel - the pinned list allocates nothing once it is closed") {
-        editor_test::headless_editor editor = {};
-        const std::string thing = editor.create_entity("Thing");
-        (void) editor.ok("play.start");
-        (void) editor.ok("play.pause");
-        pin_value(editor, args({{"entity", thing}, {"path", "transform.position"}}));
-        toolbar_panel toolbar = {};
-        gizmo_controller gizmo = {};
-        imgui_frame_scope scope(math::vec2(1600.0f, 720.0f));
-        editor_test::ui_kit uiKit;
-        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-        draw_strip(editor, toolbar, &gizmo, scope);
-        click(editor, toolbar, &gizmo, scope, toolbar_panel::PERSIST_KEY);
-        REQUIRE(pinned_list_open());
-        kit_test::key(ImGuiKey_Escape, true);
-        draw_strip(editor, toolbar, &gizmo, scope);
-        kit_test::key(ImGuiKey_Escape, false);
-        for (i32 frame = 0; frame < 4; ++frame) {
-            draw_strip(editor, toolbar, &gizmo, scope);
-        }
-        REQUIRE_FALSE(pinned_list_open());
-        CONJURE_CHECK_NO_ALLOCATIONS(draw_strip(editor, toolbar, &gizmo, scope));
-        (void) editor.ok("play.stop");
-    }
-
-    TEST_CASE("toolbar_panel - the open pinned list: zero canary and zero stock items in six themes at 100 and 150 % "
-      "[kit_conformance]") {
-        editor_test::headless_editor editor = {};
-        const std::string kept = editor.create_entity("Kept");
-        const std::string gone = editor.create_entity("Gone");
-        (void) editor.ok("play.start");
-        pin_value(editor, args({{"entity", kept}, {"path", "transform.position"}}));
-        pin_value(editor, args({{"entity", gone}}));
-        (void) editor.ok("entity.destroy", args({{"entity", gone}}));
-        toolbar_panel toolbar = {};
-        gizmo_controller gizmo = {};
-        imgui_frame_scope scope(math::vec2(1600.0f, 720.0f));
-        editor_test::ui_kit uiKit;
-        draw_strip(editor, toolbar, &gizmo, scope);
-        click(editor, toolbar, &gizmo, scope, toolbar_panel::PERSIST_KEY);
-        REQUIRE(pinned_list_open());
-        kit_test::kit_probe_scope probe;
-        const auto sweep = [&](usize rows) {
-            for (const std::string_view name : THEMES) {
-                editor.context().user_settings().activeTheme = std::string(name);
-                editor.context().sync_themes();
-                REQUIRE(editor.context().themes().active().name == name);
-                for (const f32 scale : {1.0f, 1.5f}) {
-                    CAPTURE(name);
-                    CAPTURE(scale);
-                    CAPTURE(rows);
-                    uiKit.kit().apply_theme(editor.context().themes().active(), scale);
-                    draw_strip(editor, toolbar, &gizmo, scope);
-                    probe.reset();
-                    draw_strip(editor, toolbar, &gizmo, scope);
-                    REQUIRE(pinned_list_open());
-                    CHECK(list_rows().size() == rows);
-                    // Without rows, its one line.
-                    const std::string_view line = toolbar_panel::PINNED_LIST_EMPTY;
-                    const kit::record_item *empty = find_text(kit::widget_kind::LABEL, line);
-                    CHECK((empty != nullptr) == (rows == 0));
-                    CHECK(kit_test::canary_vertices() == 0);
-                    CHECK(probe.stock_items() == 0);
-                    CHECK(probe.kit_items() > 0);
-                    CHECK(uiKit.kit().canary_warnings() == 0);
-                }
-            }
-        };
-        // A value pin and a pin on an entity destroyed in play (its note instead of a value).
-        sweep(2);
-        // A click outside closes the list; a new play session has no pins: the list without rows.
-        for (const bool down : {false, true, false}) {
-            scope.set_mouse(math::vec2(800.0f, 600.0f), down);
-            draw_strip(editor, toolbar, &gizmo, scope);
-        }
-        REQUIRE_FALSE(pinned_list_open());
-        (void) editor.ok("play.stop");
-        (void) editor.ok("play.start");
-        REQUIRE(editor.context().play().persisted().empty());
-        draw_strip(editor, toolbar, &gizmo, scope);
-        click(editor, toolbar, &gizmo, scope, toolbar_panel::PERSIST_KEY);
-        REQUIRE(pinned_list_open());
-        sweep(0);
-        (void) editor.ok("play.stop");
     }
 
     TEST_CASE("regression - phase5 images v12-2 Layout opens its menu, and a reset takes two deliberate clicks") {
@@ -1643,121 +1212,5 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
                 CHECK(toolbar_panel::height() == doctest::Approx(scale == 1.0f ? 41.0f : 62.0f));
             }
         }
-    }
-
-    TEST_CASE("toolbar_panel - the pinned list closes when play stops while it is open, which an agent's stop does") {
-        editor_test::headless_editor editor = {};
-        const std::string thing = editor.create_entity("Thing");
-        toolbar_panel toolbar = {};
-        gizmo_controller gizmo = {};
-        imgui_frame_scope scope(math::vec2(1600.0f, 720.0f));
-        editor_test::ui_kit uiKit;
-        for (const char *ending : {"play.stop", "pause then play.stop"}) {
-            CAPTURE(ending);
-            (void) editor.ok("play.start");
-            if (std::string_view(ending).starts_with("pause")) {
-                (void) editor.ok("play.pause");
-            }
-            pin_value(editor, args({{"entity", thing}, {"path", "transform.position"}}));
-            draw_strip(editor, toolbar, &gizmo, scope);
-            click(editor, toolbar, &gizmo, scope, toolbar_panel::PERSIST_KEY);
-            REQUIRE(pinned_list_open());
-            // Stopped by an agent (or Shift+F5): nothing clicks outside the list, and no pin can exist now.
-            (void) editor.ok("play.stop");
-            draw_strip(editor, toolbar, &gizmo, scope);
-            CHECK_FALSE(pinned_list_open());
-            CHECK(find_text(kit::widget_kind::LABEL, toolbar_panel::PINNED_LIST_EMPTY) == nullptr);
-            draw_strip(editor, toolbar, &gizmo, scope);
-            CHECK(list_rows().empty());
-            CHECK(recorded(toolbar_panel::PERSIST_KEY).has(kit::item_state_flags::DISABLED));
-            // The keyboard is back on the toolbar's window.
-            CHECK(ImGui::GetCurrentContext()->NavWindow == strip_window());
-        }
-    }
-
-#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
-    TEST_CASE("toolbar_panel - a pinned script field reads under its script, a value in short, never JSON") {
-        editor_test::headless_editor editor = {};
-        const std::string thing = editor.create_entity("Thing");
-        // A class the runtime does not know: its fields are JSON, which play keeps as they are.
-        (void) editor.ok("script.attach", args({
-          {"entity", thing},
-          {"className", "Game.Unknown"},
-          {"fields", args({{"aim", core::json::array({0.2f, 0.7f})}})},
-        }));
-        (void) editor.ok("play.start");
-        editor.pump(2);
-        pin_value(editor, args({{"entity", thing}, {"path", "script.scripts[0].fields.aim"}}));
-        const std::span<const persist_entry> pins = editor.context().play().persisted().entries();
-        REQUIRE(pins.size() == 1);
-        toolbar_panel toolbar = {};
-        gizmo_controller gizmo = {};
-        imgui_frame_scope scope(math::vec2(1600.0f, 720.0f));
-        editor_test::ui_kit uiKit;
-        draw_strip(editor, toolbar, &gizmo, scope);
-        click(editor, toolbar, &gizmo, scope, toolbar_panel::PERSIST_KEY);
-        REQUIRE(pinned_list_open());
-        const std::span<const kit::list_row> rows = toolbar.pinned_rows();
-        REQUIRE(rows.size() == 1);
-        // The names the inspector shows, from the one shared place the Persist panel words a pin with.
-        CHECK(rows[0].text == "Thing > " + persist_panel::target_title(editor.context(), pins[0]));
-        CHECK(rows[0].text.ends_with(" > Aim"));
-        CHECK(rows[0].text.find("scripts[0]") == std::string::npos);
-        CHECK(rows[0].detail == persist_panel::value_summary(editor.context(), pins[0]));
-        CHECK(rows[0].detail == "(0.2, 0.7)");
-        (void) editor.ok("play.stop");
-    }
-#endif
-
-    TEST_CASE("toolbar_panel - the pinned list reads as the mockup: titles, a vector, a colour, an unnamed entity") {
-        editor_test::headless_editor editor = {};
-        const std::string cell = editor.create_entity("Cell (19)");
-        const std::string board = editor.create_entity("Board");
-        const std::string unnamed = editor.create_entity("Unnamed");
-        (void) editor.ok("component.add", args({{"entity", cell}, {"type", "sprite"}}));
-        (void) editor.ok("component.add", args({{"entity", board}, {"type", "sprite"}}));
-        (void) editor.ok("play.start");
-        // An entity a script or a module made without a name (the editor's commands refuse an empty one).
-        scene::scene &scene = editor.context().scene();
-        const ecs::entity nameless = scene.find_guid(guids_of(unnamed)[0]);
-        CONJURE_REQUIRE_OK(scene.set_name(nameless, core::string_id()));
-        REQUIRE(scene.name_of(nameless).view().empty());
-        (void) editor.ok("entity.set_transform", args({
-          {"entity", cell},
-          {"position", core::json::array({-1.25f, -0.5f, 0.0f})},
-        }));
-        (void) editor.ok("component.set", args({
-          {"entity", cell},
-          {"path", "sprite.colour"},
-          {"value", core::json::array({1.0f, 226.0f / 255.0f, 184.0f / 255.0f, 1.0f})},
-        }));
-        pin_value(editor, args({{"entity", cell}, {"path", "transform.position"}}));
-        pin_value(editor, args({{"entity", cell}, {"path", "sprite.colour"}}));
-        pin_value(editor, args({{"entity", board}, {"component", "sprite"}}));
-        pin_value(editor, args({{"entity", unnamed}}));
-        toolbar_panel toolbar = {};
-        gizmo_controller gizmo = {};
-        imgui_frame_scope scope(math::vec2(1600.0f, 720.0f));
-        editor_test::ui_kit uiKit;
-        draw_strip(editor, toolbar, &gizmo, scope);
-        click(editor, toolbar, &gizmo, scope, toolbar_panel::PERSIST_KEY);
-        REQUIRE(pinned_list_open());
-        const std::span<const kit::list_row> rows = toolbar.pinned_rows();
-        REQUIRE(rows.size() == 4);
-        CHECK(rows[0].text == "Cell (19) > Transform > Position");
-        CHECK(rows[0].detail == "(-1.25, -0.5, 0)");
-        CHECK(rows[1].text == "Cell (19) > Sprite > Colour");
-        CHECK(rows[1].detail == "#ffe2b8");
-        // A whole component has no short value: none, never its JSON.
-        CHECK(rows[2].text == "Board > Sprite");
-        CHECK(rows[2].detail.empty());
-        // An entity without a name reads as its guid, shortened.
-        CHECK(rows[3].text == unnamed.substr(0, 8) + "\xE2\x80\xA6");
-        for (const kit::list_row &row : rows) {
-            CHECK(row.text.find("local_transform") == std::string::npos);
-            CHECK(row.detail.find('[') == std::string::npos);
-            CHECK(row.detail.find('{') == std::string::npos);
-        }
-        (void) editor.ok("play.stop");
     }
 }

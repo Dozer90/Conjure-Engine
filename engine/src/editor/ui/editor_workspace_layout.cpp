@@ -87,6 +87,10 @@ namespace conjure::editor::ui {
         // window's) in the frame after; a few frames settle it.
         constexpr u32 DEFAULT_TABS_FRAMES = 8;
 
+        // How many frames bring_forward() tries to bring its panel forward at most: a panel it opened begins its
+        // window in the next frame and joins its node's tab bar as it does (editor UX round 2, item 16).
+        constexpr u32 FRONT_FRAMES = DEFAULT_TABS_FRAMES;
+
         /// <summary>
         /// The ImGui id of the window of the panel registered as 'name' ("<title>###<name>" hashes as "###<name>").
         /// </summary>
@@ -401,6 +405,88 @@ namespace conjure::editor::ui {
         }
         if (settled) {
             mDefaultTabsFrames = 0;
+        }
+    }
+
+    bool editor_workspace::bring_forward(std::string_view name) {
+        const editor_panel *existing = find_panel(name);
+        const bool wasOpen = existing != nullptr && existing->is_open();
+        if (!open_panel(name)) {
+            return false;
+        }
+        // A restore still owed for this panel (it opened a frame or two ago and has taken, or is about to take, the
+        // focus) is kept: the window focused now may be this panel itself, never the one to give the focus back to.
+        const bool restorePending = mFrontFrames > 0 && mFrontFocus != 0 && mPanelToFront == name;
+        mPanelToFront.assign(name);
+        mFrontFrames = FRONT_FRAMES;
+        if (restorePending) {
+            return true;
+        }
+        // A window ImGui begins again takes the focus as it appears: the window focused now gets it back then.
+        const ImGuiContext *imgui = ImGui::GetCurrentContext();
+        const bool focused = imgui != nullptr && imgui->NavWindow != nullptr;
+        mFrontFocus = !wasOpen && focused ? static_cast<u32>(imgui->NavWindow->RootWindow->ID) : 0;
+        return true;
+    }
+
+    void editor_workspace::settle_front_panel() {
+        if (mFrontFrames == 0) {
+            return;
+        }
+        --mFrontFrames;
+        const editor_panel *panel = find_panel(mPanelToFront);
+        if (panel == nullptr || !panel->is_open()) {
+            // Closed again (or gone) before it came forward: nothing to show.
+            mFrontFrames = 0;
+            return;
+        }
+        ImGuiWindow *window = ImGui::FindWindowByID(panel_window_id(mPanelToFront));
+        if (window == nullptr || window->LastFrameActive != ImGui::GetFrameCount()) {
+            // Opened by the request: its window begins in the next frame.
+            return;
+        }
+        ImGuiDockNode *node = window->DockNode;
+        if (mFrontFocus != 0) {
+            // It began again and took the focus as it appeared: the focus goes back where it was, unless that window
+            // shares its node (where the focused window's tab is the one shown).
+            ImGuiWindow *before = ImGui::FindWindowByID(static_cast<ImGuiID>(mFrontFocus));
+            const ImGuiWindow *now = ImGui::GetCurrentContext()->NavWindow;
+            mFrontFocus = 0;
+            const bool taken = now != nullptr && now->RootWindow == window;
+            if (taken && before != nullptr && before != window && before->WasActive &&
+              (node == nullptr || before->DockNode != node)) {
+                ImGui::FocusWindow(before);
+            }
+        }
+        const ImGuiDockNode *root = node != nullptr ? ImGui::DockNodeGetRootNode(node) : nullptr;
+        if (root == nullptr || root->IsFloatingNode()) {
+            // Loose, or in a floating node: in front of the other windows, the focus left where it is (its tab, if
+            // it has one, is selected below).
+            ImGui::BringWindowToDisplayFront(window->RootWindowDockTree);
+        }
+        if (node == nullptr) {
+            mFrontFrames = 0;
+            return;
+        }
+        ImGuiTabBar *bar = node->TabBar;
+        if (bar == nullptr || ImGui::TabBarFindTabByID(bar, window->TabId) == nullptr) {
+            // Not in its node's bar yet: it joins as it next begins.
+            return;
+        }
+        // As settle_default_tabs: a node selects the focused window's tab every frame, so where the focus is on
+        // another window of this node it moves with the tab (as a click on the tab moves it); elsewhere the tab is
+        // selected and the focus stays where it is (the Inspector keeps the keyboard while a pin is made).
+        const ImGuiContext &context = *ImGui::GetCurrentContext();
+        const ImGuiWindow *focused = context.NavWindow != nullptr ? context.NavWindow->RootWindow : nullptr;
+        const bool focusedHere = focused != nullptr && focused->DockNode == node;
+        const bool shown = bar->SelectedTabId == window->TabId && bar->VisibleTabId == window->TabId;
+        if (shown && (!focusedHere || focused == window)) {
+            mFrontFrames = 0;
+            return;
+        }
+        bar->SelectedTabId = window->TabId;
+        if (focusedHere && focused != window) {
+            ImGui::FocusWindow(window);
         }
     }
 

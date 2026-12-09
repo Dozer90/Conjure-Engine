@@ -654,16 +654,21 @@ TEST_SUITE("editor/ui/default_layout") {
                 // Playing.
                 (void) editor.ok("play.resume");
                 sweep_frame();
-                // The pinned list open under the pill, then its first row (Cell (19)'s position) sent to the
-                // inspector, which lights the field's row in the persist tone.
-                const kit::record_item *pill = session.find(kit::widget_kind::BUTTON, toolbar_panel::PERSIST_KEY);
-                REQUIRE(pill != nullptr);
-                ImGui::ActivateItemByID(pill->id);
+                // editor UX round 2, items 5 and 16a: the pill is gone, so the Persist panel's first row (Cell (19)'s
+                // position) is sent to the inspector, which lights the field's row in the persist tone.
+                REQUIRE(workspace.show_panel("persist"));
                 session.frames(2);
                 probe.reset();
                 session.frame();
                 check_clean();
-                const kit::record_item *row = session.find(kit::widget_kind::LIST_ROW, "row");
+                const kit::record_item *row = nullptr;
+                for (const kit::record_item &item : kit.record().items()) {
+                    const bool cell = kit.record().text_of(item).starts_with("Cell (19)");
+                    if (item.kind == kit::widget_kind::TABLE_ROW && cell) {
+                        row = &item;
+                        break;
+                    }
+                }
                 REQUIRE(row != nullptr);
                 ImGui::ActivateItemByID(row->id);
                 session.frames(2);

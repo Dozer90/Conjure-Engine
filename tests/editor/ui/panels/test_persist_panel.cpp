@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/allocation_scope.h"
 #include "conjure/testing/temp_directory.h"
 
 #include "editor_test_support.h"
@@ -19,6 +20,7 @@
 #include "conjure/editor/persist_list.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/play_edit_log.h"
+#include "conjure/editor/selection_set.h"
 #include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/persist_panel.h"
@@ -33,14 +35,16 @@
 
 #include <array>
 #include <initializer_list>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 
-// persist_panel.h: the pins of the play session in a kit table, their unpins and Unpin all, and the report of the last
-// stop with the skipped pins (04_editor.md D16, 3.13; 04b 3.16.3, 3.16.11 phase 3), with the names and short values of
-// a pin (worded by editor/ui/display_text.h, test_display_text.cpp), and the enforcement sweep.
+// persist_panel.h: the pins of the play session in a kit table, their unpins and Unpin all, the rows that select their
+// entity and go to their pin (editor UX round 2, item 16: the job of the toolbar's Persist pill, item 5), and the
+// report of the last stop with the skipped pins (04_editor.md D16, 3.13; 04b 3.16.3, 3.16.11 phase 3), with the names
+// and short values of a pin (worded by editor/ui/display_text.h, test_display_text.cpp), and the enforcement sweep.
 
 namespace persist_panel_test {
 
@@ -141,6 +145,26 @@ namespace {
         return ids;
     }
 
+    /// <summary>
+    /// A left click at 'point' (the pointer there, down, up), then enough frames that the next click is a single one.
+    /// </summary>
+    void click_at(
+      editor_test::headless_editor &editor,
+      persist_panel &panel,
+      imgui_frame_scope &scope,
+      math::vec2 point
+    ) {
+        scope.set_mouse(point, false);
+        draw_panel(editor, panel, scope);
+        scope.set_mouse(point, true);
+        draw_panel(editor, panel, scope);
+        scope.set_mouse(point, false);
+        draw_panel(editor, panel, scope);
+        for (int frame = 0; frame < 30; ++frame) {
+            draw_panel(editor, panel, scope);
+        }
+    }
+
     [[nodiscard]] std::vector<kit::record_item> items_of(kit::widget_kind kind) {
         std::vector<kit::record_item> found = {};
         for (const kit::record_item &item : record().items()) {
@@ -157,6 +181,33 @@ namespace {
 
     [[nodiscard]] std::span<const persist_entry> pins(editor_test::headless_editor &editor) {
         return editor.context().play().persisted().entries();
+    }
+
+    /// <summary>
+    /// The centre of the pins' table row 'index' as the last frame drew it.
+    /// </summary>
+    [[nodiscard]] math::vec2 row_centre(usize index) {
+        const std::vector<kit::record_item> rows = items_of(kit::widget_kind::TABLE_ROW);
+        REQUIRE(index < rows.size());
+        return rows[index].bounds.centre();
+    }
+
+    /// <summary>
+    /// True when row 'index' of the last frame is drawn selected (everything on it in accentText, on a selected fill).
+    /// </summary>
+    [[nodiscard]] bool row_selected(usize index) {
+        const std::vector<kit::record_item> rows = items_of(kit::widget_kind::TABLE_ROW);
+        REQUIRE(index < rows.size());
+        const kit::colour_token fill = rows[index].fill;
+        const bool selectedFill = fill == kit::colour_token::ACCENT_SOFT ||
+          fill == kit::colour_token::SELECTED_HOVERED || fill == kit::colour_token::SELECTED_HELD;
+        return selectedFill && rows[index].text == kit::colour_token::ACCENT_TEXT;
+    }
+
+    [[nodiscard]] core::uuid guid_of(const std::string &text) {
+        const std::optional<core::uuid> parsed = core::uuid::parse(text);
+        REQUIRE(parsed.has_value());
+        return *parsed;
     }
 
     void pin(editor_test::headless_editor &editor, core::json::document pinArgs) {
@@ -726,7 +777,8 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
         shown = shown_text(editor, panel, scope);
         CHECK_FALSE(contains(shown, "Last stop"));
         CHECK(contains(shown, "Nothing pinned."));
-        // The toolbar's Persist pill lists the pins and pins nothing (04b 3.16.11): the hint names the Inspector only.
+        // editor UX round 2, item 5: no toolbar control pins (the Persist pill that listed the pins is gone): the hint
+        // names the Inspector only.
         CHECK_FALSE(contains(shown, "toolbar"));
         (void) editor.ok("play.stop");
         shown = shown_text(editor, panel, scope);
@@ -797,9 +849,10 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
         CHECK(text == named.substr(0, 8) + "\xE2\x80\xA6");
     }
 
-    TEST_CASE("regression - phase3a polish-5 the Persist panel and the pinned list name a gone entity alike") {
-        // One wording: the toolbar's pinned list names a pin's entity through append_entity_label, the Persist
-        // panel's own: "992d13ba..." for an entity that is gone, never the full guid in one and the short in the other.
+    TEST_CASE("regression - phase3a polish-5 the Persist panel names a gone entity by its short guid, as everywhere") {
+        // One wording: a pin's entity is named through append_entity_label, "992d13ba..." for an entity that is gone,
+        // never the full guid. editor UX round 2, item 5: the toolbar's pinned list that shared it is gone; the pins'
+        // table and the skipped pins' table keep it.
         editor_test::headless_editor editor = {};
         const scene::scene &scene = editor.scene();
         const core::uuid gone = core::uuid::generate();
@@ -908,14 +961,26 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
         CHECK(headers[4].bounds.width() == doctest::Approx(26.0f));
         CHECK(headers[1].bounds.min.x - headers[0].bounds.max.x == doctest::Approx(10.0f));
         CHECK(headers[3].bounds.min.x - headers[2].bounds.max.x == doctest::Approx(10.0f));
-        // Not selectable, as in the mockup: a row takes no hover.
+        // editor UX round 2, item 16: the table is selectable (the mockup's was not): a row takes the hover in the
+        // ghost's hovered fill and the press in its held one.
+        editor.context().selection().clear();
         const std::vector<kit::record_item> rows = items_of(kit::widget_kind::TABLE_ROW);
         REQUIRE(rows.size() == 1);
         CHECK(rows[0].bounds.height() == doctest::Approx(30.0f));
+        CHECK(rows[0].fill == kit::colour_token::CLEAR);
         scope.set_mouse(rows[0].bounds.centre(), false);
         draw_panel(editor, panel, scope);
         draw_panel(editor, panel, scope);
-        CHECK(items_of(kit::widget_kind::TABLE_ROW)[0].fill == kit::colour_token::CLEAR);
+        CHECK(items_of(kit::widget_kind::TABLE_ROW)[0].fill == kit::colour_token::GHOST_HOVERED);
+        scope.set_mouse(rows[0].bounds.centre(), true);
+        draw_panel(editor, panel, scope);
+        const kit::colour_token held = items_of(kit::widget_kind::TABLE_ROW)[0].fill;
+        CHECK((held == kit::colour_token::GHOST_HELD || held == kit::colour_token::SELECTED_HELD));
+        scope.set_mouse(rows[0].bounds.centre(), false);
+        draw_panel(editor, panel, scope);
+        draw_panel(editor, panel, scope);
+        scope.set_mouse(math::vec2(1200.0f, 780.0f), false);
+        draw_panel(editor, panel, scope);
         // The unpin: the persist tone's pin toggle with the remove icon, named for what it does, in its 26 px column.
         const kit::record_item *unpin = record().find(persist_panel::UNPIN_KEY);
         REQUIRE(unpin != nullptr);
@@ -925,6 +990,235 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
         CHECK(record().text_of(*unpin) == "Unpin");
         CHECK(unpin->bounds.min.x >= headers[4].bounds.min.x);
         CHECK(unpin->bounds.max.x <= headers[4].bounds.max.x);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("persist_panel - a row click selects its entity and hands out the go-to request (FIELD, COMPONENT, "
+      "ENTITY)") {
+        // editor UX round 2, item 16: the Persist pill's pinned list (phases 2 and 3, item 5) moved here. A row's
+        // click selects its entity from the UI client and asks the workspace, once, to bring the Inspector forward and
+        // send it to the pin; the row of the primary selection's entity draws selected.
+        editor_test::headless_editor editor = {};
+        const std::string alpha = editor.create_entity("Alpha");
+        const std::string beta = editor.create_entity("Beta");
+        const std::string gamma = editor.create_entity("Gamma");
+        (void) editor.ok("play.start");
+        pin(editor, args({{"entity", alpha}, {"path", "transform.position"}}));
+        pin(editor, args({{"entity", beta}, {"component", "transform"}}));
+        pin(editor, args({{"entity", gamma}}));
+        REQUIRE(pins(editor).size() == 3);
+        editor.context().selection().clear();
+        persist_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        scope.set_mouse(math::vec2(1200.0f, 780.0f), false);
+        draw_panel(editor, panel, scope);
+        draw_panel(editor, panel, scope);
+        REQUIRE(items_of(kit::widget_kind::TABLE_ROW).size() == 3);
+        for (usize index = 0; index < 3; ++index) {
+            CHECK_FALSE(row_selected(index));
+        }
+        CHECK(persist_panel::INSPECTOR_PANEL == "inspector");
+        CHECK_FALSE(panel.take_go_to_request().has_value());
+
+        const u64 revision = editor.context().revision();
+        const u32 warnings = editor.log().count(core::log_level::WARN);
+        const std::array<std::pair<std::string, persist_scope>, 3> expected = {{
+            {alpha, persist_scope::FIELD},
+            {beta, persist_scope::COMPONENT},
+            {gamma, persist_scope::ENTITY},
+        }};
+        // Last row first: the request names the row clicked, never the first.
+        for (usize step = 0; step < expected.size(); ++step) {
+            const usize index = expected.size() - 1 - step;
+            CAPTURE(index);
+            click_at(editor, panel, scope, row_centre(index));
+            REQUIRE(editor.context().selection().size() == 1);
+            CHECK(editor.context().selection().primary() == guid_of(expected[index].first));
+            const std::optional<persist_entry> request = panel.take_go_to_request();
+            REQUIRE(request.has_value());
+            CHECK(*request == pins(editor)[index]);
+            CHECK(request->scope == expected[index].second);
+            // Handed out once.
+            CHECK_FALSE(panel.take_go_to_request().has_value());
+            // The selected entity's row draws selected, the others do not.
+            for (usize other = 0; other < 3; ++other) {
+                CAPTURE(other);
+                CHECK(row_selected(other) == (other == index));
+            }
+        }
+        // The field pin hands over the place the Inspector scrolls to.
+        click_at(editor, panel, scope, row_centre(0));
+        const std::optional<persist_entry> field = panel.take_go_to_request();
+        REQUIRE(field.has_value());
+        CHECK(field->pointer == "/position");
+        // Selecting is UI state, sent as selection.set from the UI client: the scene's revision stays, nothing was
+        // refused, and the pins are as they were.
+        CHECK(editor.context().revision() == revision);
+        CHECK(editor.log().count(core::log_level::WARN) == warnings);
+        CHECK(pins(editor).size() == 3);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("persist_panel - Enter on a row goes to it") {
+        // editor UX round 2, item 16: as the pinned list's Enter did (item 5), Enter on the row the keyboard is on
+        // goes to its pin.
+        editor_test::headless_editor editor = {};
+        const std::string first = editor.create_entity("First");
+        const std::string second = editor.create_entity("Second");
+        (void) editor.ok("play.start");
+        pin(editor, args({{"entity", first}, {"path", "transform.position"}}));
+        pin(editor, args({{"entity", second}}));
+        persist_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        draw_panel(editor, panel, scope);
+        draw_panel(editor, panel, scope);
+        // A click puts the keyboard on the second row (and goes to it).
+        click_at(editor, panel, scope, row_centre(1));
+        REQUIRE(panel.take_go_to_request().has_value());
+        editor.context().selection().clear();
+        scope.set_mouse(math::vec2(1200.0f, 780.0f), false);
+        draw_panel(editor, panel, scope);
+        CHECK_FALSE(panel.take_go_to_request().has_value());
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true);
+        draw_panel(editor, panel, scope);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
+        draw_panel(editor, panel, scope);
+        draw_panel(editor, panel, scope);
+        REQUIRE(editor.context().selection().size() == 1);
+        CHECK(editor.context().selection().primary() == guid_of(second));
+        const std::optional<persist_entry> request = panel.take_go_to_request();
+        REQUIRE(request.has_value());
+        CHECK(*request == pins(editor)[1]);
+        CHECK(request->scope == persist_scope::ENTITY);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("persist_panel - a destroyed entity's row sends nothing") {
+        // editor UX round 2, item 16 (the pinned list's rule, item 5): a pin whose entity was destroyed in play has
+        // nothing to select or go to: no selection.set (it would be refused with a WARN), the selection as it was,
+        // no request; its row never draws selected.
+        editor_test::headless_editor editor = {};
+        const std::string kept = editor.create_entity("Kept");
+        const std::string gone = editor.create_entity("Gone");
+        (void) editor.ok("play.start");
+        pin(editor, args({{"entity", gone}, {"path", "transform.position"}}));
+        pin(editor, args({{"entity", kept}}));
+        (void) editor.ok("entity.destroy", args({{"entity", gone}}));
+        REQUIRE(pins(editor).size() == 2);
+        editor.context().selection().set(std::vector<core::uuid>{guid_of(kept)});
+        persist_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        draw_panel(editor, panel, scope);
+        draw_panel(editor, panel, scope);
+        CHECK(row_selected(1));
+        const u32 warnings = editor.log().count(core::log_level::WARN);
+        click_at(editor, panel, scope, row_centre(0));
+        CHECK_FALSE(panel.take_go_to_request().has_value());
+        REQUIRE(editor.context().selection().size() == 1);
+        CHECK(editor.context().selection().primary() == guid_of(kept));
+        CHECK_FALSE(row_selected(0));
+        // Enter on it, the keyboard there from the click, sends nothing either.
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true);
+        draw_panel(editor, panel, scope);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
+        draw_panel(editor, panel, scope);
+        CHECK_FALSE(panel.take_go_to_request().has_value());
+        CHECK(editor.context().selection().primary() == guid_of(kept));
+        CHECK(editor.log().count(core::log_level::WARN) == warnings);
+        // The live entity's row still goes to its pin.
+        editor.context().selection().clear();
+        click_at(editor, panel, scope, row_centre(1));
+        const std::optional<persist_entry> request = panel.take_go_to_request();
+        REQUIRE(request.has_value());
+        CHECK(request->entity == guid_of(kept));
+        // A selection that still names the gone entity (set directly, before anything rebuilds it from the scene)
+        // never draws the gone pin's row selected.
+        editor.context().selection().set(std::vector<core::uuid>{guid_of(gone)});
+        draw_panel(editor, panel, scope);
+        draw_panel(editor, panel, scope);
+        REQUIRE(editor.context().selection().primary() == guid_of(gone));
+        CHECK_FALSE(row_selected(0));
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("persist_panel - the unpin toggle unpins without pressing its row") {
+        // editor UX round 2, item 16: the unpin in a row keeps its own click (the row lets it take the pointer):
+        // it unpins, and the row neither selects its entity nor asks to go to it.
+        editor_test::headless_editor editor = {};
+        const std::string first = editor.create_entity("First");
+        const std::string second = editor.create_entity("Second");
+        (void) editor.ok("play.start");
+        pin(editor, args({{"entity", first}, {"path", "transform.position"}}));
+        pin(editor, args({{"entity", second}}));
+        editor.context().selection().clear();
+        persist_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        draw_panel(editor, panel, scope);
+        draw_panel(editor, panel, scope);
+        const kit::record_item *unpin = record().find(persist_panel::UNPIN_KEY);
+        REQUIRE(unpin != nullptr);
+        // The first row's unpin lies inside its row.
+        const kit::rect row = items_of(kit::widget_kind::TABLE_ROW)[0].bounds;
+        const math::vec2 point = unpin->bounds.centre();
+        REQUIRE(row.contains(point));
+        click_at(editor, panel, scope, point);
+        REQUIRE(pins(editor).size() == 1);
+        CHECK(pins(editor)[0].entity == guid_of(second));
+        CHECK(editor.context().selection().empty());
+        CHECK_FALSE(panel.take_go_to_request().has_value());
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("persist_panel - a steady frame allocates nothing without pins, and no more than the frame before with "
+      "pins") {
+        // editor UX round 2, item 16: the selectable rows, the selected look and the go-to request cost a frame in
+        // which no row is pressed nothing. Editing (its hint) and playing without pins allocate nothing at all; with
+        // pins every row summarises its values from the components each frame (the game changes them; a cached
+        // summary is a follow-up), so there a steady frame allocates exactly what the frame before it did, the
+        // hovered and selected rows included.
+        editor_test::headless_editor editor = {};
+        const std::string thing = editor.create_entity("Thing");
+        const std::string box = editor.create_entity("Box");
+        persist_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        for (int frame = 0; frame < 4; ++frame) {
+            draw_panel(editor, panel, scope);
+        }
+        CONJURE_CHECK_NO_ALLOCATIONS(draw_panel(editor, panel, scope));
+        (void) editor.ok("play.start");
+        for (int frame = 0; frame < 4; ++frame) {
+            draw_panel(editor, panel, scope);
+        }
+        REQUIRE(record().find(persist_panel::EMPTY_KEY) != nullptr);
+        CONJURE_CHECK_NO_ALLOCATIONS(draw_panel(editor, panel, scope));
+
+        pin(editor, args({{"entity", thing}, {"path", "transform.position"}}));
+        pin(editor, args({{"entity", box}}));
+        editor.context().selection().set(std::vector<core::uuid>{guid_of(box)});
+        // The pointer over the first row, so it is hovered; the second is the selected entity's.
+        draw_panel(editor, panel, scope);
+        scope.set_mouse(row_centre(0), false);
+        for (int frame = 0; frame < 4; ++frame) {
+            draw_panel(editor, panel, scope);
+        }
+        REQUIRE(row_selected(1));
+        REQUIRE(items_of(kit::widget_kind::TABLE_ROW)[0].fill == kit::colour_token::GHOST_HOVERED);
+        std::array<u64, 3> counts = {};
+        for (u64 &count : counts) {
+            const testing::allocation_scope allocations = {};
+            draw_panel(editor, panel, scope);
+            count = allocations.allocation_count();
+        }
+        CHECK(counts[1] == counts[0]);
+        CHECK(counts[2] == counts[0]);
+        CHECK_FALSE(panel.take_go_to_request().has_value());
         (void) editor.ok("play.stop");
     }
 
@@ -1017,6 +1311,9 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
                 pin(editor, args({{"entity", thing}, {"path", "transform.position"}}));
                 pin(editor, args({{"entity", thing}, {"component", "transform"}}));
                 pin(editor, args({{"entity", lost}}));
+                // editor UX round 2, item 16: the rows select, so the sweep draws thing's row (its component pin
+                // covers the value pin) selected and lost's row hovered.
+                editor.context().selection().set(std::vector<core::uuid>{guid_of(thing)});
             }
             for (const std::string_view name : THEMES) {
                 editor.context().user_settings().activeTheme = std::string(name);
@@ -1028,8 +1325,17 @@ TEST_SUITE("editor/ui/panels/persist_panel") {
                     CAPTURE(scale);
                     uiKit.kit().apply_theme(editor.context().themes().active(), scale);
                     draw_panel(editor, panel, scope);
+                    if (playing) {
+                        scope.set_mouse(row_centre(1), false);
+                        draw_panel(editor, panel, scope);
+                    }
                     probe.reset();
                     draw_panel(editor, panel, scope);
+                    if (playing) {
+                        REQUIRE(items_of(kit::widget_kind::TABLE_ROW).size() == 2);
+                        CHECK(row_selected(0));
+                        CHECK(items_of(kit::widget_kind::TABLE_ROW)[1].fill == kit::colour_token::GHOST_HOVERED);
+                    }
                     CHECK(kit_test::canary_vertices() == 0);
                     CHECK(probe.stock_items() == 0);
                     CHECK(probe.stock_labels().empty());

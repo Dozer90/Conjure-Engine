@@ -11,6 +11,7 @@
 #include "conjure/core/types.h"
 #include "conjure/ecs/component.h"
 
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -21,16 +22,25 @@ namespace conjure::scene {
 // The Persist panel (docs/design/04_editor.md D16, 3.13, 3.14; docs/design/04b_editor_widget_kit.md 3.16.3; registry
 // name "persist", open by default, docked beside Assets), drawn with the widget kit alone. While playing or paused a
 // tool row says what Stop does with the pins and offers Unpin all, and a kit::table_view lists every pin of the play
-// session in pin order (the mockup's columns 150 170 1fr 150 26): the entity as the pinned list names it, what the pin
-// keeps in the inspector's names (target_text: "Transform > Position", "Sprite", "Whole entity"), the edit (a value's
-// short form when play started, before_summary, an arrow, and as it is now, value_summary: the value Stop keeps, read
-// when play stops) with what Stop does otherwise than apply it (destroyed in play: skipped; created in play or a
-// component added in play: kept whole), who changed it last in play (changed_by_text of play_controller::changed_by:
-// the Inspector, a gizmo drag, the editor, an AI client or the game), and a persist-toned unpin on each row; the table
-// is not selectable, as in the mockup. While editing it says how pins are made and shows what the last stop did with
-// them (applied, and a table of the skipped pins with the reason) until the next play.start. It works on
-// play_controller directly as the UI client (0): pins are UI state, not commands, so drawing and unpinning never
-// change the scene revision; the toolbar and the status bar count the same list.
+// session in pin order (the mockup's columns 150 170 1fr 150 26): the entity by its name (its guid shortened where it
+// has none or is gone), what the pin keeps in the inspector's names (target_text: "Transform > Position", "Sprite",
+// "Whole entity"), the edit (a value's short form when play started, before_summary, an arrow, and as it is now,
+// value_summary: the value Stop keeps, read when play stops) with what Stop does otherwise than apply it (destroyed in
+// play: skipped; created in play or a component added in play: kept whole), who changed it last in play
+// (changed_by_text of play_controller::changed_by: the Inspector, a gizmo drag, the editor, an AI client or the game),
+// and a persist-toned unpin on each row. While editing it says how pins are made and shows what the last stop did with
+// them (applied, and a table of the skipped pins with the reason) until the next play.start.
+//
+// The pins' table is selectable (editor UX round 2, item 16: the panel took the job of the toolbar's Persist pill,
+// item 5). A row's click, or its activation (a double click, Enter on the row the keyboard is on), goes to its pin:
+// the entity is selected through selection.set from the UI client, and the workspace takes the go-to request
+// (take_go_to_request) to bring the Inspector forward and send it to the pin (inspector_panel::reveal_pin: it scrolls
+// to what the pin keeps and lights it, 3.16.11 phase 3). A pin whose entity was destroyed in play goes nowhere: its row
+// sends nothing and the selection stays. The rows of the primary selection's entity draw selected; the unpin in a row
+// takes its own click and does not press the row. The tab counts the pins (decorate).
+//
+// It works on play_controller directly as the UI client (0) for the pins themselves: pins are UI state, not commands,
+// so drawing and unpinning never change the scene revision; the tab's badge counts the same list.
 
 namespace conjure::editor::ui {
 
@@ -50,6 +60,12 @@ namespace conjure::editor::ui {
             static constexpr std::string_view UNPIN_ALL_LABEL = "Unpin all";
 
             /// <summary>
+            /// The registry name of the panel a row's go-to brings forward (the workspace shows it and hands it the
+            /// pin).
+            /// </summary>
+            static constexpr std::string_view INSPECTOR_PANEL = "inspector";
+
+            /// <summary>
             /// What an ENTITY pin keeps, as its row in the table says it.
             /// </summary>
             static constexpr std::string_view WHOLE_ENTITY = "Whole entity";
@@ -62,6 +78,16 @@ namespace conjure::editor::ui {
             static constexpr usize SUMMARY_LENGTH = 48;
 
         private:
+            /// <summary>
+            /// What a pin's row asked for in the frame it was drawn.
+            /// </summary>
+            enum class pin_action : u8 {
+                NONE = 0,
+                GO_TO,          // the row was pressed or activated
+                UNPIN           // its unpin was pressed
+            };
+
+            std::optional<persist_entry> mGoTo = std::nullopt;     // the pin take_go_to_request() hands out
             u32 mRowsDrawn = 0;
             u32 mSkipsDrawn = 0;
 
@@ -74,11 +100,19 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// The tab's badge: the count of values pinned in the play session (persisted()) while there is one, in
-            /// the persist tone, as the toolbar's Persist pill counts them. In play the body begins at the window's
-            /// edges (kit::panel_shell::set_flush) so the tool row and the table run across the panel; while editing
-            /// its sentences keep the window's padding.
+            /// the persist tone. In play the body begins at the window's edges (kit::panel_shell::set_flush) so the
+            /// tool row and the table run across the panel; while editing its sentences keep the window's padding.
             /// </summary>
             void decorate(editor_context &context, kit::panel_shell &shell) override;
+
+            /// <summary>
+            /// The pin a row went to since the last call (nullopt when none), and forgets it: a copy of the entry whose
+            /// row was pressed or activated, set once its entity was selected (never for a pin whose entity is gone, or
+            /// when selection.set was refused). The workspace takes it after its panels drew, shows INSPECTOR_PANEL
+            /// (editor_workspace::show_panel, which gives it the focus) and hands it the pin
+            /// (inspector_panel::reveal_pin).
+            /// </summary>
+            [[nodiscard]] std::optional<persist_entry> take_go_to_request() noexcept;
 
             /// <summary>
             /// Pins the last draw listed (the visible rows; 0 while editing).
@@ -144,7 +178,7 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// What a COMPONENT or FIELD pin keeps, in the names people see (the inspector's section titles and row
-            /// labels, display_text.h), as the toolbar's pinned list reads it after the entity: "Transform > Position",
+            /// labels, display_text.h), as the table's Value column reads it after the entity: "Transform > Position",
             /// "Sprite"; a script's field under its class's own name ("CellBehaviour > Revealed", read from the
             /// entity's script while it is there, else "Script > Revealed"). "" for an ENTITY pin.
             /// </summary>
@@ -157,7 +191,7 @@ namespace conjure::editor::ui {
             [[nodiscard]] static std::string target_text(editor_context &context, const persist_entry &entry);
 
             /// <summary>
-            /// Appends to 'text' the name a pin's row gives its entity, here and in the toolbar's pinned list: the
+            /// Appends to 'text' the name a pin's row gives its entity, here and in the skipped pins' table: the
             /// entity's name in 'scene', or its guid shortened to its first group (display::short_guid) when 'scene' is
             /// null, the entity is gone (destroyed in play) or it has no name.
             /// </summary>
@@ -182,13 +216,21 @@ namespace conjure::editor::ui {
             void draw_editing(editor_context &context, kit::panel_shell &shell);
 
             /// <summary>
-            /// One pin's row of the table; true when its unpin was pressed.
+            /// One pin's row of the table, drawn selected while its entity is the primary selection; what the row
+            /// asked for (its unpin's press wins over the row's).
             /// </summary>
-            [[nodiscard]] bool draw_pin(
+            [[nodiscard]] pin_action draw_pin(
               editor_context &context,
               kit::table_view &table,
               const persist_entry &entry,
               usize index
             );
+
+            /// <summary>
+            /// Goes to a pin (a row's press or activation): nothing for a pin whose entity is gone (selection.set
+            /// would be refused with a WARN); otherwise selection.set from the UI client and, when it worked, the
+            /// go-to request (a copy of 'entry').
+            /// </summary>
+            void go_to_pin(editor_context &context, const persist_entry &entry);
     };
 }
